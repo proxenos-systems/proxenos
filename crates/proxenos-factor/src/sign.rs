@@ -267,8 +267,8 @@ fn card_failure_before_ready(e: CardError) -> Failure {
 }
 
 /// A card fault after `ready`. A busy card is `token_busy`, an unreachable
-/// service `smartcard_unavailable`; a card that left, or any other fault, is
-/// `helper_unavailable` (the default the arbiter ruled reversible: a removed
+/// service `smartcard_unavailable`; a card that left or was reset, or any
+/// other fault, is `helper_unavailable` (the default the arbiter ruled reversible: a removed
 /// card after `ready` could also read `token_absent` — an operator check).
 fn card_failure(e: CardError) -> Failure {
     match e {

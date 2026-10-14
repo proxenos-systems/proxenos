@@ -143,6 +143,20 @@ fn readiness_steps_one_to_three_map_in_order() {
         open(Ok(vec![(c"a".to_owned(), Ok(contended))])),
         Err(OpenFailure::Busy)
     );
+    // A mute or unpowered card at connect cannot be identified and may be
+    // anyone's (a card left in a laptop's reader): skipped, so an unplugged
+    // YubiKey still reads absent...
+    assert_eq!(
+        open(Ok(vec![(c"a".to_owned(), Err(CardError::Reset))])),
+        Err(OpenFailure::Absent)
+    );
+    // ...but a reset after our connect is another client acting on the card
+    // mid-identification: busy, never absent.
+    let (reset, _) = ReplayCard::new(vec![Step::error(&apdu::select(), CardError::Reset)], &clock);
+    assert_eq!(
+        open(Ok(vec![(c"a".to_owned(), Ok(reset))])),
+        Err(OpenFailure::Busy)
+    );
     // The service going away mid-scan is step 1, not "absent".
     assert_eq!(
         open(Ok(vec![(c"a".to_owned(), Err(CardError::Unavailable))])),

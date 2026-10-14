@@ -125,11 +125,14 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
         let mut card = match cards.connect(&reader) {
             Ok(card) => card,
             Err(CardError::Unavailable) => return Err(OpenFailure::Unavailable),
-            Err(CardError::Busy | CardError::Reset | CardError::Other) => {
+            Err(CardError::Busy | CardError::Other) => {
                 busy = true;
                 continue;
             }
-            Err(CardError::Removed | CardError::Malformed) => continue,
+            // A mute or unpowered card cannot be identified, and may be any
+            // card (one left in a laptop's reader): skipped, so it never
+            // turns an unplugged token into `token_busy`.
+            Err(CardError::Removed | CardError::Reset | CardError::Malformed) => continue,
         };
         match identify(&mut card) {
             Ok(Some(found)) if found == serial => return Ok(card),
