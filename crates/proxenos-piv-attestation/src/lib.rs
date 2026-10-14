@@ -17,7 +17,7 @@
 //! helper's `enroll`, and the Mac helper's `enroll` through its FFI. Two
 //! parsers of one private extension format would drift, so there is one, and
 //! it depends on nothing but RustCrypto's `x509-cert` (strict DER, over the
-//! `der` stack proxd already links).
+//! `der` 0.8 stack proxd's default `mesh` build already links).
 //!
 //! **What it does NOT do:** verify the leaf's signature or its chain to
 //! Yubico's root (deferred, `docs/future/0242`). A leaf whose bytes were edited
@@ -42,7 +42,7 @@ use std::fmt;
 
 use x509_cert::Certificate;
 use x509_cert::der::Decode as _;
-use x509_cert::der::asn1::{ObjectIdentifier, PrintableStringRef, Utf8StringRef};
+use x509_cert::der::asn1::{Ia5StringRef, ObjectIdentifier, PrintableStringRef, Utf8StringRef};
 use x509_cert::ext::Extension;
 use x509_cert::name::Name;
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
@@ -223,17 +223,19 @@ fn subject_slot(subject: &Name) -> Result<u8, AttestationError> {
             "the subject is not a common name",
         ));
     }
-    // Yubico writes a UTF8String (G5, both firmwares); a PrintableString
-    // spells the same characters.
-    let name = cn
-        .value
+    // Yubico writes a UTF8String (G5, both firmwares); a PrintableString or
+    // an IA5String spells the same characters. (A NumericString cannot hold
+    // the prefix's letters.)
+    let value = &cn.value;
+    let name = value
         .decode_as::<Utf8StringRef<'_>>()
         .map(|s| s.as_str())
         .or_else(|_| {
-            cn.value
+            value
                 .decode_as::<PrintableStringRef<'_>>()
                 .map(|s| s.as_str())
         })
+        .or_else(|_| value.decode_as::<Ia5StringRef<'_>>().map(|s| s.as_str()))
         .ok();
     name.and_then(|name| name.strip_prefix(SUBJECT_PREFIX))
         .and_then(lower_hex_byte)

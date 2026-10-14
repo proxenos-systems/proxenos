@@ -11,10 +11,13 @@ daemon's enrollment read (`proxenos-daemon`, on every read of a format-2
 file), the Linux helper's `enroll` (`proxenos-factor`, gortyn/7.2a) and the
 Mac helper's `enroll` through `proxenos-factor-ffi` (gortyn/7.2b).
 
-- **One dependency**, RustCrypto's `x509-cert` (strict DER, over the `der` /
-  `spki` / `const-oid` crates proxd already links; chosen over `x509-parser`,
-  operator ruling 2026-10-13). No Proxenos crate, so the helpers link it
-  without the grant plane. No `unsafe`.
+- **One dependency**, RustCrypto's `x509-cert` (strict DER; chosen over
+  `x509-parser`, operator ruling 2026-10-13). proxd's default `mesh` build
+  already links its `der` 0.8 / `spki` 0.8 / `const-oid` 0.10, so it adds
+  three crates there (itself, `flagset`, the build-time `der_derive`); the
+  mesh-less `--no-default-features` proxd gains those three and the stack.
+  No Proxenos crate, so the helpers link it without the grant plane. No
+  `unsafe`.
 - **No signature or chain verification** — deferred (`docs/future/0242`). A
   leaf whose bytes were edited decodes like a real one; the tests' forged
   arms are exactly such splices.

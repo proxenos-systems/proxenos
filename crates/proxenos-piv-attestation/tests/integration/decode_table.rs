@@ -175,6 +175,18 @@ fn a_spliced_9a_subject_decodes_and_the_predicate_refuses_it() {
     let a = decode(&splice(&v.leaf, SUBJECT_9C, "6f6e203961")).unwrap();
     assert_eq!(a.slot, 0x9a);
     assert_eq!(check(&a), Err(Refusal::WrongSlot(0x9a)));
+    // The same characters as a PrintableString or an IA5String read the
+    // same; a NumericString cannot hold them.
+    for tag in ["13", "16"] {
+        let a = decode(&splice(
+            &v.leaf,
+            "0c1a59756269",
+            &format!("{tag}1a59756269"),
+        ))
+        .unwrap();
+        assert_eq!(a.slot, SLOT_9C, "string tag {tag}");
+    }
+    assert!(malformed(&splice(&v.leaf, "0c1a59756269", "121a59756269")));
     // "9C", "9 ", and a renamed prefix are not the subject.
     for bad in ["6f6e203943", "6f6e203920", "6f6f203963"] {
         assert!(malformed(&splice(&v.leaf, SUBJECT_9C, bad)), "{bad}");
