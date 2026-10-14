@@ -2,14 +2,25 @@
 // Copyright 2026 Proxenos Systems PBC
 
 // proxenos-approval — the runtime-approval factor's helper (gortyn/phase-6,
-// P6-1; promoted from the gortyn/6.0 spike, spikes/touch-approval/).
+// P6-1; promoted from the gortyn/6.0 spike, spikes/touch-approval/), one binary
+// for both Mac factor kinds (gortyn/phase-7, decision 3):
 //
-// A P-256 key in this Mac's Secure Enclave, behind Touch ID with the enrolled
-// finger set (`.biometryCurrentSet`: an added finger never inherits the power;
-// no passcode fallback). proxd spawns `sign` once per ask; the operator runs
-// `enroll` once per Mac (and again after changing fingerprints).
+// - `macos_secure_enclave` (format 1): a P-256 key in this Mac's Secure
+//   Enclave, behind Touch ID with the enrolled finger set
+//   (`.biometryCurrentSet`: an added finger never inherits the power; no
+//   passcode fallback).
+// - `yubikey_piv` (format 2): slot 9c of a YubiKey, PIN ALWAYS + touch ALWAYS,
+//   through CryptoTokenKit — macOS draws its own PIN dialog inside the one
+//   signing call. The attestation decode and the low-S rule are the linked
+//   Rust shim's, called only from FactorFFI.swift.
+//
+// proxd spawns `sign` once per ask; the file names its own kind. The operator
+// runs `enroll` once per Mac (Touch ID; again after changing fingerprints) or
+// once per token at each seat (YubiKey).
 //
 //   proxenos-approval enroll <factors-dir> [--replace]
+//   proxenos-approval enroll --kind yubikey_piv <factors-dir> [--replace]
+//       --serial <n> --attestation <leaf.der> --attestation-issuer <f9.der>
 //   proxenos-approval sign <factor-file>
 //
 // The protocol is lines on stdout; NOTHING is written to stderr (P6-1). The
@@ -30,6 +41,14 @@
 // <kind> is proxd's closed `factor_failure` set (proxenos_grants::approval::
 // FactorFailure) minus `signature_invalid`, which only proxd may author. An
 // error no row names is `helper_unavailable`, never a new free-text value.
+//
+// The YubiKey mode's one-dialog rule (gortyn/phase-7, ruled (a) 2026-10-14):
+// ONE `SecKeyCreateSignature` per ask, so one PIN dialog. CryptoTokenKit asks
+// the PIN per operation (7.0 G9), and its dialog re-asks IN PLACE on a wrong
+// PIN, up to the token's remaining tries: one ask can therefore spend every
+// remaining try (G9 d2: three wrong entries in one call blocked the PIN). A
+// touch that never comes ends the call; the helper then answers nothing and
+// proxd's deadline ends the ask, never a second dialog.
 
 import CoreGraphics
 import CryptoKit
@@ -42,6 +61,9 @@ let factorFileName = "macos_secure_enclave.json"
 let maxRequestBytes = 1024
 let maxSheetBytes = 2048
 let maxEnrollmentBytes = 16 * 1024
+/// An attestation leaf or its f9 issuer, as `enroll` reads it: the shim's own
+/// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
+let maxAttestationBytes = 16 * 1024
 
 func out(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
@@ -64,6 +86,8 @@ enum Kind: String {
     case keyInvalidated = "key_invalidated"
     case notMatched = "not_matched"
     case helperUnavailable = "helper_unavailable"
+    case tokenAbsent = "token_absent"
+    case pinBlocked = "pin_blocked"
 }
 
 /// LocalAuthentication's answer to "can biometry be evaluated", and the same
@@ -184,16 +208,23 @@ func readEnrollment(_ path: String) -> Enrollment? {
 
 // MARK: - sign
 
+/// A locked session passes every other check and then fails the sign at once,
+/// with no sheet or dialog — so it is read first, from the session itself. No
+/// session dictionary at all (no GUI session) cannot show one either. Both
+/// kinds' first readiness check (the CryptoTokenKit dialog cannot draw on a
+/// locked or absent session either).
+func requireUnlockedSession() {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+        (session["CGSSessionScreenIsLocked"] as? Bool) != true
+    else { finish("failed \(Kind.sessionLocked.rawValue)") }
+}
+
 /// The four readiness checks, in order (decision 5, as measured at 6.0 G3):
 /// the session's lock state, `canEvaluatePolicy`, the enrolled finger set, and
 /// the blob's load. Everything here runs BEFORE any sheet.
 func readiness(_ path: String, _ context: LAContext) -> SecureEnclave.P256.Signing.PrivateKey {
-    // 1. A locked session passes every other check and then fails the sign at
-    //    once, with no sheet — so it is read here, from the session itself. No
-    //    session dictionary at all (no GUI session) cannot show a sheet either.
-    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-        (session["CGSSessionScreenIsLocked"] as? Bool) != true
-    else { finish("failed \(Kind.sessionLocked.rawValue)") }
+    // 1. The session (`requireUnlockedSession`).
+    requireUnlockedSession()
 
     guard let enrollment = readEnrollment(path),
         let publicKey = unhex(enrollment.public_key_sec1_hex),
@@ -223,7 +254,20 @@ func readiness(_ path: String, _ context: LAContext) -> SecureEnclave.P256.Signi
     return key
 }
 
+/// The file's own `format` picks the mode (review F5: `--kind` exists only on
+/// `enroll`). Anything that is not a readable format-2 file takes the format-1
+/// path, which reports it exactly as before the YubiKey mode existed.
 func sign(_ path: String) -> Never {
+    struct FormatProbe: Decodable { var format: Int }
+    if let data = readBounded(path, maxEnrollmentBytes),
+        (try? JSONDecoder().decode(FormatProbe.self, from: data))?.format == 2
+    {
+        signYubikey(path)
+    }
+    signSecureEnclave(path)
+}
+
+func signSecureEnclave(_ path: String) -> Never {
     let context = LAContext()
     // Every ask is its own touch: no reuse window from an earlier unlock.
     context.touchIDAuthenticationAllowableReuseDuration = 0
@@ -254,7 +298,7 @@ func sign(_ path: String) -> Never {
 /// Write `data` as a new 0600 file: never following a link, never replacing an
 /// existing name unless asked, and replacing atomically when asked.
 func writeEnrollment(_ data: Data, to path: String, replace: Bool, in dir: String) -> Bool {
-    let target = replace ? dir + "/." + factorFileName + "." + UUID().uuidString : path
+    let target = replace ? dir + "/." + (path as NSString).lastPathComponent + "." + UUID().uuidString : path
     let fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard fd >= 0 else { return false }
     let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
@@ -316,6 +360,327 @@ func enroll(_ dir: String, replace: Bool) -> Never {
     finish("ok \(path) \(fingerprint(publicKey))")
 }
 
+// MARK: - yubikey_piv (format 2)
+
+/// Read at most `max` bytes of a regular file without following a link.
+func readBounded(_ path: String, _ max: Int) -> Data? {
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    guard let data = try? handle.read(upToCount: max + 1), data.count <= max else { return nil }
+    return data
+}
+
+/// The `yubikey_piv` object of a format-2 file (crates/proxenos-daemon/src/
+/// approval/enrollment.rs `YubikeyPivFields`).
+struct YubikeyPivFields: Codable {
+    var serial: UInt32
+    var slot: String
+    var firmware: String
+    var attestation_der_hex: String
+    var attestation_issuer_der_hex: String
+}
+
+/// Format 2 (`EnrollmentFileV2`): its own shape, so format 1's fields stay
+/// required for format 1 — a format-1 file without `blob_hex` still finishes
+/// `helper_unavailable`.
+struct EnrollmentV2: Codable {
+    var format: Int
+    var factor_kind: String
+    var policy: String
+    var public_key_sec1_hex: String
+    var created_at: String
+    var yubikey_piv: YubikeyPivFields
+}
+
+func readEnrollmentV2(_ path: String) -> EnrollmentV2? {
+    guard let data = readBounded(path, maxEnrollmentBytes),
+        let e = try? JSONDecoder().decode(EnrollmentV2.self, from: data),
+        e.format == 2, e.factor_kind == "yubikey_piv", e.policy == "pin_touch",
+        e.yubikey_piv.slot == "9c"
+    else { return nil }
+    return e
+}
+
+/// The CryptoTokenKit key whose public key is `publicKey`, among the token keys
+/// the system exposes. Matched by key, not by `kSecAttrTokenID`: CTK names a
+/// PIV token by its CHUID's GUID, not the serial (7.0 G4), and format 2 carries
+/// no token id. Without a raw read beside CTK an unplugged token and a
+/// regenerated 9c both read here as `token_absent` — before `ready`, nothing
+/// spent.
+enum TokenKey {
+    case found(SecKey)
+    case absent
+    case failed
+}
+
+func tokenKey(_ publicKey: Data) -> TokenKey {
+    let query: [String: Any] = [
+        kSecClass as String: kSecClassKey,
+        kSecAttrAccessGroup as String: kSecAttrAccessGroupToken,
+        kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+        kSecReturnRef as String: true,
+        kSecReturnAttributes as String: true,
+        kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return .absent }
+    guard status == errSecSuccess, let items = result as? [[String: Any]] else { return .failed }
+    for item in items {
+        guard let ref = item[kSecValueRef as String] else { continue }
+        let key = ref as! SecKey  // a CF type: the cast cannot fail
+        if let pub = SecKeyCopyPublicKey(key),
+            let sec1 = SecKeyCopyExternalRepresentation(pub, nil) as Data?, sec1 == publicKey
+        {
+            return .found(key)
+        }
+    }
+    return .absent
+}
+
+/// How the one `SecKeyCreateSignature` ended, walked down the NSError chain
+/// (7.0 G9, measured from a LaunchAgent-spawned helper). Touch ID's `classify`
+/// stays its own: there, CryptoTokenKit −3 means the finger set changed.
+enum TokenOutcome {
+    case declined
+    case failed(Kind)
+    case touchExpired
+}
+
+func classifyToken(_ error: Error) -> TokenOutcome {
+    var current: NSError? = error as NSError
+    var depth = 0
+    while let e = current, depth < 6 {
+        switch e.domain {
+        case LAErrorDomain:
+            // −2: Cancel at the PIN dialog ("Authentication canceled.").
+            return e.code == LAError.userCancel.rawValue ? .declined : .failed(.helperUnavailable)
+        case NSOSStatusErrorDomain:
+            if e.code == Int(errSecUserCanceled) { return .declined }
+            // −25308: the session locked in the gap after readiness.
+            if e.code == Int(errSecInteractionNotAllowed) { return .failed(.sessionLocked) }
+            return .failed(.helperUnavailable)
+        case "CryptoTokenKit":
+            switch e.code {
+            // −5 "PIN verification failed, PIN blocked": the dialog re-asked in
+            // place until the last try was spent (G9 d2, PIN 0/3 after). A −5
+            // without the block is unmeasured; it would read as blocked here.
+            case -5: return .failed(.pinBlocked)
+            // −3 "SmartCard returned error 6982": the touch window ended inside
+            // the call (G9 b, ~14.5 s after the PIN). Matched by code alone,
+            // never by the (localizable) text.
+            case -3: return .touchExpired
+            default: return .failed(.helperUnavailable)
+            }
+        default:
+            current = e.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+    }
+    return .failed(.helperUnavailable)
+}
+
+/// The touch never came. A second call would raise a second PIN dialog (G9 b),
+/// which the one-dialog rule forbids, and no `factor_failure` names a withheld
+/// touch — so the helper answers nothing and proxd's deadline ends the ask
+/// (`approval_timeout`, spent, as on Linux and as Touch ID's unanswered
+/// sheet). The call has returned, so nothing holds the card while this waits.
+func waitForTheDeadline() -> Never {
+    while true { pause() }
+}
+
+/// The banner (decision 9): Notification Center, title "Proxenos", carrying the
+/// sheet line, posted BEFORE the signing call so it lands with the PIN dialog.
+/// A bare binary cannot post through `UNUserNotificationCenter` (it aborts:
+/// "bundleProxyForCurrentProcess is nil", 7.0 G9), so `osascript` posts it
+/// (shown under Script Editor's icon). The line is an ARGUMENT, never script
+/// text, so no sheet can be read as AppleScript; `--` ends osascript's options.
+/// Waited at most 1 s (G9 measured 102 ms); a failure is silent — the helper
+/// writes nothing to stderr and the protocol has no warning line — and never
+/// refuses the ask.
+func postBanner(_ sheet: String) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    p.arguments = [
+        "-e", "on run argv",
+        "-e", "display notification (item 1 of argv) with title \"Proxenos\"",
+        "-e", "end run", "--", sheet,
+    ]
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return }
+    let deadline = Date().addingTimeInterval(1)
+    while p.isRunning && Date() < deadline { usleep(10_000) }
+}
+
+/// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
+/// nothing): the session, the file, then the enrolled key among the token's.
+func yubikeyReadiness(_ path: String) -> SecKey {
+    requireUnlockedSession()
+    guard let enrollment = readEnrollmentV2(path),
+        let publicKey = unhex(enrollment.public_key_sec1_hex), publicKey.count == 65
+    else { finish("failed \(Kind.helperUnavailable.rawValue)") }
+    switch tokenKey(publicKey) {
+    case .found(let key): return key
+    case .absent: finish("failed \(Kind.tokenAbsent.rawValue)")
+    case .failed: finish("failed \(Kind.helperUnavailable.rawValue)")
+    }
+}
+
+func signYubikey(_ path: String) -> Never {
+    let key = yubikeyReadiness(path)
+    out("ready")
+
+    guard let requestLine = readLine(strippingNewline: true),
+        let request = unhex(requestLine), !request.isEmpty, request.count <= maxRequestBytes,
+        let sheet = readLine(strippingNewline: true), !sheet.isEmpty,
+        sheet.utf8.count <= maxSheetBytes,
+        !sheet.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+    else { finish("failed \(Kind.helperUnavailable.rawValue)") }
+
+    postBanner(sheet)
+    // proxd verifies ECDSA over SHA-256(request): the token signs the digest.
+    let digest = Data(SHA256.hash(data: request))
+    var cfError: Unmanaged<CFError>?
+    guard
+        let der = SecKeyCreateSignature(
+            key, .ecdsaSignatureDigestX962SHA256, digest as CFData, &cfError) as Data?
+    else {
+        let error: Error = cfError?.takeRetainedValue() ?? NSError(domain: "", code: 0)
+        switch classifyToken(error) {
+        case .declined: finish("declined")
+        case .failed(let kind): finish("failed \(kind.rawValue)")
+        case .touchExpired: waitForTheDeadline()
+        }
+    }
+    guard let signature = lowS(der) else { finish("failed \(Kind.helperUnavailable.rawValue)") }
+    finish("ok \(hex(signature))")
+}
+
+/// `enroll --kind yubikey_piv`'s arguments: the factors dir, `--replace`, and
+/// the three inputs, each exactly once. Anything else is a usage error.
+func enrollYubikeyCommand(_ args: [String]) -> Never {
+    // The kind is the first argument after `--kind`; only this one has a mode.
+    guard args.first == "yubikey_piv" else { usage() }
+    var dir: String?
+    var replace = false
+    var options: [String: String] = [:]
+    var i = 1
+    while i < args.count {
+        let a = args[i]
+        switch a {
+        case "--replace" where !replace:
+            replace = true
+        case "--serial", "--attestation", "--attestation-issuer":
+            guard options[a] == nil, i + 1 < args.count else { usage() }
+            options[a] = args[i + 1]
+            i += 1
+        case _ where !a.hasPrefix("-") && dir == nil:
+            dir = a
+        default:
+            usage()
+        }
+        i += 1
+    }
+    guard let dir,
+        let serialText = options["--serial"], !serialText.isEmpty,
+        serialText.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+        let serial = UInt32(serialText),
+        let leafPath = options["--attestation"], let issuerPath = options["--attestation-issuer"]
+    else { usage() }
+    enrollYubikey(dir, replace: replace, serial: serial, leafPath: leafPath, issuerPath: issuerPath)
+}
+
+func usage() -> Never {
+    out("failed usage")
+    exit(64)
+}
+
+/// Enroll slot 9c of the YubiKey with serial `serial`: decode the LEAF through
+/// the shim (decision 18; the f9 issuer is stored as given, never decoded) and
+/// refuse BEFORE writing — a slot policy other than PIN ALWAYS + touch ALWAYS,
+/// firmware older than 5.3, a slot other than 9c, a serial other than
+/// `--serial`; then the token's own key must be the attested one, and one PIN +
+/// touch signature proves it before the file is written.
+func enrollYubikey(
+    _ dir: String, replace: Bool, serial: UInt32, leafPath: String, issuerPath: String
+) -> Never {
+    let path = dir + "/yubikey_piv-\(serial)-9c.json"
+    var existing = stat()
+    if lstat(path, &existing) == 0 && !replace { finish("failed exists") }
+
+    guard let leaf = readBounded(leafPath, maxAttestationBytes), !leaf.isEmpty else {
+        finish("failed attestation_unreadable")
+    }
+    guard let issuer = readBounded(issuerPath, maxAttestationBytes), !issuer.isEmpty else {
+        finish("failed attestation_issuer_unreadable")
+    }
+    let attested: LeafAttestation
+    switch decodeLeaf(leaf) {
+    case .success(let a): attested = a
+    case .failure(let refusal): finish("failed \(refusal.rawValue)")
+    }
+    guard attested.serial == serial else { finish("failed serial_mismatch") }
+
+    // The GET METADATA / GET SERIAL cross-check (decision 3, run by default on
+    // G4's pass) waits for the operator's D1 ruling: how the helper reads the
+    // card beside CryptoTokenKit.
+
+    let key: SecKey
+    switch tokenKey(attested.publicKey) {
+    case .found(let k): key = k
+    case .absent: finish("failed \(Kind.tokenAbsent.rawValue)")
+    case .failed: finish("failed \(Kind.helperUnavailable.rawValue)")
+    }
+
+    // One PIN + touch signature over a fresh challenge, verified against the
+    // ATTESTED key: the token holds the key the leaf names.
+    var challenge = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, challenge.count, &challenge) == errSecSuccess else {
+        finish("failed \(Kind.helperUnavailable.rawValue)")
+    }
+    let digest = SHA256.hash(data: challenge)
+    var cfError: Unmanaged<CFError>?
+    guard
+        let der = SecKeyCreateSignature(
+            key, .ecdsaSignatureDigestX962SHA256, Data(digest) as CFData, &cfError) as Data?
+    else {
+        let error: Error = cfError?.takeRetainedValue() ?? NSError(domain: "", code: 0)
+        switch classifyToken(error) {
+        case .declined: finish("failed declined")
+        case .failed(let kind): finish("failed \(kind.rawValue)")
+        case .touchExpired: finish("failed touch_timeout")
+        }
+    }
+    guard let raw = lowS(der),
+        let signature = try? P256.Signing.ECDSASignature(rawRepresentation: raw),
+        let publicKey = try? P256.Signing.PublicKey(x963Representation: attested.publicKey),
+        publicKey.isValidSignature(signature, for: digest)
+    else { finish("failed signature_invalid") }
+
+    let enrollment = EnrollmentV2(
+        format: 2, factor_kind: "yubikey_piv", policy: "pin_touch",
+        public_key_sec1_hex: hex(attested.publicKey),
+        created_at: ISO8601DateFormatter().string(from: Date()),
+        yubikey_piv: YubikeyPivFields(
+            serial: attested.serial, slot: "9c", firmware: attested.firmware,
+            attestation_der_hex: hex(leaf), attestation_issuer_der_hex: hex(issuer)))
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    guard let data = try? encoder.encode(enrollment) else { finish("failed write") }
+    // proxd reads at most this much; a larger file would never be read back.
+    guard data.count <= maxEnrollmentBytes else { finish("failed attestation_too_large") }
+    guard
+        (try? FileManager.default.createDirectory(
+            atPath: dir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])) != nil,
+        writeEnrollment(data, to: path, replace: replace, in: dir)
+    else { finish("failed write") }
+    finish("ok \(path) \(fingerprint(attested.publicKey))")
+}
+
 // MARK: - main
 
 out(protocolVersion)
@@ -327,6 +692,8 @@ case ("enroll", 2):
     enroll(args[1], replace: false)
 case ("enroll", 3) where args[2] == "--replace":
     enroll(args[1], replace: true)
+case ("enroll", _) where args.count > 2 && args[1] == "--kind":
+    enrollYubikeyCommand(Array(args.dropFirst(2)))
 default:
     out("failed usage")
     exit(64)
