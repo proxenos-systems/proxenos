@@ -222,8 +222,25 @@ fn malformed_contents_are_no_factor() {
         ),
         (
             "unknown kind",
-            with("factor_kind", serde_json::json!("yubikey_piv")),
+            with("factor_kind", serde_json::json!("yubikey_fido2")),
             Rejected::UnknownKind,
+        ),
+        // gortyn/7.1: `yubikey_piv` is a KNOWN kind now, and format 1 is the
+        // Touch ID kind's alone — with the kind's own policy too.
+        (
+            "format 1 naming yubikey_piv",
+            with("factor_kind", serde_json::json!("yubikey_piv")),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "format 1 naming yubikey_piv with pin_touch",
+            {
+                let mut v: serde_json::Value = serde_json::from_str(&valid_json()).unwrap();
+                v["factor_kind"] = serde_json::json!("yubikey_piv");
+                v["policy"] = serde_json::json!("pin_touch");
+                v.to_string()
+            },
+            Rejected::KindDataMismatch,
         ),
         (
             "weaker policy",
@@ -314,6 +331,7 @@ fn every_rejection_reason_has_its_own_log_string() {
         Rejected::BadBlob,
         Rejected::BadDomainStateHash,
         Rejected::BadCreatedAt,
+        Rejected::KindDataMismatch,
     ];
     let strings: std::collections::BTreeSet<&str> = all.iter().map(|r| r.as_str()).collect();
     assert_eq!(strings.len(), all.len());

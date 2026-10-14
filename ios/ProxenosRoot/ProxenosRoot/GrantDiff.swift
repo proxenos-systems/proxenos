@@ -539,23 +539,25 @@ struct GrantCard: Equatable {
                         : "Unbounded"),
                 emphasis: .plain))
         if isAllowance {
-            // The operator's words (2026-10-05: W1, X1, X4); every claim is
-            // one the verifier enforces (decision 8). A finite allowance's
-            // asks each spend a use; an unlimited one's spend nothing, so its
-            // copy drops that clause (X1). "Touch ID" names the one factor
-            // kind the verifier accepts today: a kind appended to
+            // The operator's words (2026-10-05: W1, X1, X4; the factor clause
+            // re-voiced 2026-10-13 for gortyn/7.1); every claim is one the
+            // verifier enforces (decision 8). A finite allowance's asks each
+            // spend a use; an unlimited one's spend nothing, so its copy drops
+            // that clause (X1). "Touch ID or a YubiKey PIN and a touch" names
+            // the factor kinds the verifier accepts today: a kind appended to
             // `proxenos_grants::approval::FACTOR_KINDS` fails the Rust
             // tripwire until this copy is reviewed for it and marked here.
             // FACTOR-COPY-REVIEWED: macos_secure_enclave
+            // FACTOR-COPY-REVIEWED: yubikey_piv
             let spend = record.useCount == nil ? "" : "; each ask spends a use, answered or not"
             rows.append(
                 Row(
                     label: "human in loop",
                     value: "An allowance: each use needs a user-verified human approval "
-                        + "(today: Touch ID at this seat), asked only for sandboxes the "
-                        + "owner allowed to ask\(spend). Unanswered or declined → refused. "
-                        + "Other seats' requests → refused. At audit posture: proceeds "
-                        + "without asking, logged.",
+                        + "at this seat, today by Touch ID or a YubiKey PIN and a touch, "
+                        + "asked only for sandboxes the owner allowed to ask\(spend). "
+                        + "Unanswered or declined → refused. Other seats' requests → "
+                        + "refused. At audit posture: proceeds without asking, logged.",
                     emphasis: .warning))
         } else if record.humanInLoop {
             rows.append(

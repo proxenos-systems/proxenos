@@ -159,8 +159,9 @@ cargo run --bin mesh-root -- compose-request \
 ```
 
 On the phone the allowance is a new card. Its `human in loop` row reads "An
-allowance: each use needs a user-verified human approval (today: Touch ID at
-this seat), asked only for sandboxes the owner allowed to ask; …", and an
+allowance: each use needs a user-verified human approval at this seat, today
+by Touch ID or a YubiKey PIN and a touch, asked only for sandboxes the owner
+allowed to ask; …", and an
 unlimited allowance's budget row reads "Unbounded — asks are not capped;
 unanswered asks slow down".
 

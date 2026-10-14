@@ -113,6 +113,10 @@ pub(crate) enum Rejected {
     BadBlob,
     BadDomainStateHash,
     BadCreatedAt,
+    /// The file's per-kind data is not its kind's: a format-1 file (the
+    /// Secure Enclave blob and the Touch ID domain-state hash) naming another
+    /// kind (gortyn/7.1).
+    KindDataMismatch,
 }
 
 impl Rejected {
@@ -137,6 +141,7 @@ impl Rejected {
             Self::BadBlob => "bad_blob",
             Self::BadDomainStateHash => "bad_domain_state_hash",
             Self::BadCreatedAt => "bad_created_at",
+            Self::KindDataMismatch => "kind_data_mismatch",
         }
     }
 }
@@ -246,6 +251,11 @@ pub(crate) fn parse(text: &str) -> Result<EnrolledFactor, Rejected> {
         return Err(Rejected::UnknownFormat);
     }
     let kind = FactorKind::from_str_exact(&file.factor_kind).ok_or(Rejected::UnknownKind)?;
+    // Format 1 is the Touch ID kind's format: its required blob and
+    // domain-state hash exist only for a Secure Enclave key.
+    if kind != FactorKind::MacosSecureEnclave {
+        return Err(Rejected::KindDataMismatch);
+    }
     if file.policy != kind.policy().as_str() {
         return Err(Rejected::WrongPolicy);
     }

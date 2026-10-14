@@ -346,12 +346,14 @@ fn the_factor_fingerprint_is_the_hex_sha256_of_the_point() {
 /// in order; a new kind APPENDS here (and to `GrantDiff.swift`'s
 /// `FACTOR-COPY-REVIEWED` markers, which the tripwire checks against
 /// `FACTOR_KINDS`). Editing or reordering an existing row is the failure.
+/// gortyn/7.1 (P7-1) appended `yubikey_piv`, `pin_touch` and the six token
+/// failures after `signature_invalid`.
 #[test]
 fn the_factor_vocabularies_are_append_only() {
     let kinds: Vec<&str> = FACTOR_KINDS.iter().map(|k| k.as_str()).collect();
-    assert_eq!(kinds, ["macos_secure_enclave"]);
+    assert_eq!(kinds, ["macos_secure_enclave", "yubikey_piv"]);
     let policies: Vec<&str> = FACTOR_POLICIES.iter().map(|p| p.as_str()).collect();
-    assert_eq!(policies, ["biometry_current_set"]);
+    assert_eq!(policies, ["biometry_current_set", "pin_touch"]);
     let failures: Vec<&str> = FACTOR_FAILURES.iter().map(|f| f.as_str()).collect();
     assert_eq!(
         failures,
@@ -364,8 +366,15 @@ fn the_factor_vocabularies_are_append_only() {
             "not_matched",
             "helper_unavailable",
             "signature_invalid",
+            "token_absent",
+            "token_busy",
+            "smartcard_unavailable",
+            "pin_required",
+            "pin_wrong",
+            "pin_blocked",
         ]
     );
+    assert_eq!(FactorKind::YubikeyPiv.policy(), FactorPolicy::PinTouch);
     assert_eq!(FactorRegistration::SeatEnrolled.as_str(), "seat_enrolled");
 }
 
@@ -379,15 +388,27 @@ fn every_vocabulary_string_round_trips_and_nothing_else_parses() {
     for policy in FACTOR_POLICIES {
         assert_eq!(FactorPolicy::from_str_exact(policy.as_str()), Some(*policy));
     }
+    // gortyn/7.1 (P7-1): the inverted pin FLIPPED — `yubikey_piv` and
+    // `pin_touch` parse now; a near-miss still does not.
+    assert_eq!(
+        FactorKind::from_str_exact("yubikey_piv"),
+        Some(FactorKind::YubikeyPiv)
+    );
+    assert_eq!(
+        FactorPolicy::from_str_exact("pin_touch"),
+        Some(FactorPolicy::PinTouch)
+    );
     for bad in [
         "",
         "Macos_Secure_Enclave",
         "macos_secure_enclave ",
-        "yubikey_piv",
+        "yubikey_fido2",
+        "yubikey-piv",
     ] {
         assert_eq!(FactorKind::from_str_exact(bad), None, "{bad:?}");
     }
     assert_eq!(FactorPolicy::from_str_exact("biometry_any"), None);
+    assert_eq!(FactorPolicy::from_str_exact("pin_touch_cached"), None);
 }
 
 /// The helper may name every failure but the daemon's own verdict on its
@@ -402,6 +423,18 @@ fn the_helper_may_report_every_failure_but_signature_invalid() {
         } else {
             assert_eq!(parsed, Some(*failure));
         }
+    }
+    // P7-1: the runner maps a real `failed <token kind>` to its own value,
+    // never to `helper_unavailable` — by the exact strings a helper writes.
+    for (token, want) in [
+        ("token_absent", FactorFailure::TokenAbsent),
+        ("token_busy", FactorFailure::TokenBusy),
+        ("smartcard_unavailable", FactorFailure::SmartcardUnavailable),
+        ("pin_required", FactorFailure::PinRequired),
+        ("pin_wrong", FactorFailure::PinWrong),
+        ("pin_blocked", FactorFailure::PinBlocked),
+    ] {
+        assert_eq!(FactorFailure::from_helper(token), Some(want), "{token}");
     }
     for bad in [
         "",
