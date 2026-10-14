@@ -26,7 +26,6 @@ import {
   isAppError,
   launchAgentStatus,
   proxdRestart,
-  sandboxesList,
   type FleetSelectionStatus,
   type LaunchAgentStatus,
   type MeshStatusView,
@@ -69,8 +68,6 @@ export type RelayConfirm = {
   action: "save-restart" | "restart";
   /** The change labels the dialog lists. */
   changes: string[];
-  /** Running sandboxes from a fresh `sandboxes_list` read; null = unknown. */
-  sandboxes: number | null;
   /** The selection being applied leaves no relay (the red line). */
   noRelay: boolean;
   /** What the review was built on; a change before confirming voids it. */
@@ -451,12 +448,12 @@ function reviewKey(): string {
 }
 
 /** Save and restart now (`save-restart`) or Restart now (`restart`): the
- * one cost review. A fresh sandbox read showing none running, with a relay
- * left, needs no dialog; anything running, an unknown count, or a
- * no-relay result opens it. */
+ * one cost review, opened on every restart path. Sandbox activity is not
+ * read: PRD ux.md E rules out a new activity read for this, so activity is
+ * unknown and the review always shows, with the generic cost text. */
 export async function requestRestart(action: "save-restart" | "restart"): Promise<void> {
   const v = relayView();
-  if (!v.restartOffered || relays.busy !== null) return;
+  if (!v.restartOffered || relays.busy !== null || relays.confirm !== null) return;
   if (action === "save-restart" && (!v.canWrite || v.draft === undefined)) return;
   // The same gate as the Restart now button: its review lists S against R.
   // Reached from Retry restart after the echo went stale, say so.
@@ -469,32 +466,7 @@ export async function requestRestart(action: "save-restart" | "restart"): Promis
     action === "save-restart"
       ? v.draftChanges.map((c) => draftChangeLabel(c, v.running ?? null, v.facts?.authorized ?? []))
       : v.savedChanges.map(changeLabel);
-  // The review is built on what is on screen now; the sandbox read below
-  // awaits while the table stays editable.
-  const key = reviewKey();
-  let sandboxes: number | null = null;
-  try {
-    sandboxes = (await sandboxesList(false)).filter((s) => s.terminated_at == null).length;
-  } catch {
-    sandboxes = null;
-  }
-  // A second click (or another action) may have started while the count
-  // was read: never run two restarts or open a review over a busy one.
-  if (relays.busy !== null || relays.confirm !== null) return;
-  if (reviewKey() !== key) {
-    relays.outcome = {
-      tone: "warn",
-      text: "The selection changed before you confirmed. Review it and try again.",
-    };
-    return;
-  }
-  const confirm: RelayConfirm = { action, changes, sandboxes, noRelay: v.noRelay, key };
-  if (sandboxes === 0 && !v.noRelay) {
-    relays.confirm = confirm;
-    await proceed();
-    return;
-  }
-  relays.confirm = confirm;
+  relays.confirm = { action, changes, noRelay: v.noRelay, key: reviewKey() };
 }
 
 export function cancelConfirm() {

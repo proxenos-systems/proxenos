@@ -258,10 +258,9 @@ describe("connection changes", () => {
 });
 
 describe("restart", () => {
-  it("skips the dialog only when a fresh read shows no sandboxes and a relay is left", async () => {
+  it("every restart opens the cost review, and nothing reads sandboxes", async () => {
     vi.useFakeTimers();
     R.toggle("beta", false);
-    ipc.sandboxesList.mockResolvedValue([]);
     ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
     ipc.proxdRestart.mockResolvedValue({});
     daemonMock.connect.mockImplementation(async () => {
@@ -269,58 +268,33 @@ describe("restart", () => {
     });
     ipc.fleetStatus.mockResolvedValue(mesh({ selection: ["fsn1"] }));
     ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"], "r2"));
-    const done = R.requestRestart("save-restart");
+    await R.requestRestart("save-restart");
+    expect(relays.confirm).not.toBeNull();
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+    const done = R.proceed();
     await vi.runAllTimersAsync();
     await done;
     expect(ipc.proxdRestart).toHaveBeenCalledOnce();
-    expect(relays.confirm).toBeNull();
+    expect(ipc.sandboxesList).not.toHaveBeenCalled();
     expect(relays.outcome).toBeNull();
     expect(relayView().savedPending).toBe(false);
   });
-
-  it("opens the dialog when sandboxes run, the count is unknown, or no relay is left", async () => {
+  it("the review lists the changes and carries the no-relay consequence", async () => {
     R.toggle("beta", false);
-    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }, { terminated_at: null }]);
     await R.requestRestart("save-restart");
     expect(relays.confirm).toMatchObject({
-      sandboxes: 2,
       noRelay: false,
       // The policy flip is reviewed before it is committed.
       changes: ["Stop using beta", "Future authorized relays will no longer join automatically"],
     });
     R.cancelConfirm();
-
-    ipc.sandboxesList.mockRejectedValue(new Error("gone"));
-    await R.requestRestart("save-restart");
-    expect(relays.confirm?.sandboxes).toBeNull();
-    R.cancelConfirm();
-
     R.toggle("fsn1", false);
-    ipc.sandboxesList.mockResolvedValue([]);
     await R.requestRestart("save-restart");
     expect(relays.confirm?.noRelay).toBe(true);
     expect(ipc.proxdRestart).not.toHaveBeenCalled();
   });
-
-  it("an edit while the sandbox count is read voids the review", async () => {
-    R.toggle("beta", false);
-    ipc.sandboxesList.mockImplementation(async () => {
-      // The operator unticks the last relay while the read is in flight.
-      R.toggle("fsn1", false);
-      return [];
-    });
-    await R.requestRestart("save-restart");
-    expect(relays.confirm).toBeNull();
-    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
-    expect(ipc.proxdRestart).not.toHaveBeenCalled();
-    expect(relays.outcome?.text).toBe(
-      "The selection changed before you confirmed. Review it and try again.",
-    );
-  });
-
   it("voids a review whose basis changed before confirming", async () => {
     R.toggle("beta", false);
-    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
     await R.requestRestart("save-restart");
     relays.saved = saved(null, "r5");
     await R.proceed();
@@ -331,7 +305,6 @@ describe("restart", () => {
 
   it("a failed restart with a fresh echo says saved, not applied, and offers retry", async () => {
     R.toggle("beta", false);
-    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
     ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
     ipc.proxdRestart.mockRejectedValue({ code: "io", message: "launchctl failed" });
     ipc.fleetStatus.mockResolvedValue(mesh());
@@ -351,7 +324,6 @@ describe("restart", () => {
 
   it("a failed restart without a fresh echo says the running selection is unavailable", async () => {
     R.toggle("beta", false);
-    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
     ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
     ipc.proxdRestart.mockRejectedValue({ code: "io", message: "launchctl failed" });
     ipc.fleetStatus.mockRejectedValue({ code: "io", message: "broken pipe" });
@@ -364,7 +336,6 @@ describe("restart", () => {
   it("a returned restart is not proof: no reconnect means unavailable", async () => {
     vi.useFakeTimers();
     relays.saved = saved(["fsn1"]);
-    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
     ipc.proxdRestart.mockResolvedValue({});
     daemonMock.connect.mockImplementation(async () => {
       daemonMock.daemon.status = { connected: false, session_id: null };
@@ -377,20 +348,20 @@ describe("restart", () => {
     expect(relays.outcome?.text).toBe("Running selection unavailable.");
   });
 
-  it("a double click runs one restart", async () => {
+  it("a double click opens one review and runs one restart", async () => {
     vi.useFakeTimers();
     relays.saved = saved(["fsn1"]);
-    ipc.sandboxesList.mockResolvedValue([]);
     ipc.proxdRestart.mockResolvedValue({});
     ipc.fleetStatus.mockResolvedValue(mesh({ selection: ["fsn1"] }));
     ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"]));
     daemonMock.connect.mockImplementation(async () => {});
-    const both = Promise.all([R.requestRestart("restart"), R.requestRestart("restart")]);
+    await Promise.all([R.requestRestart("restart"), R.requestRestart("restart")]);
+    const first = R.proceed();
+    const second = R.proceed();
     await vi.runAllTimersAsync();
-    await both;
+    await Promise.all([first, second]);
     expect(ipc.proxdRestart).toHaveBeenCalledOnce();
   });
-
   it("is not offered for a daemon the app does not manage", async () => {
     relays.saved = { ...saved(["fsn1"]), default_state_dir: false };
     expect(relayView().restartOffered).toBe(false);
@@ -511,7 +482,6 @@ describe("review-round regressions", () => {
     relays.status = mesh({ selection: ["fsn1"] });
     relays.saved = saved(["beta"]);
     R.toggle("fsn1", true);
-    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
     await R.requestRestart("save-restart");
     expect(relays.confirm?.changes[0]).toBe("Keep fsn1");
   });
@@ -590,17 +560,17 @@ describe("review-round regressions", () => {
     expect(ipc.closeGuardSet.mock.calls.filter((c) => c[0] === true)).toHaveLength(2);
   });
 
-  it("an echo gone stale during the sandbox read voids the restart review", async () => {
+  it("an echo gone stale after the review opened voids it", async () => {
     relays.saved = saved(["fsn1"]);
-    ipc.sandboxesList.mockImplementation(async () => {
-      R.noteReload(null, "s1", false);
-      return [{ terminated_at: null }];
-    });
     await R.requestRestart("restart");
-    expect(relays.confirm).toBeNull();
+    expect(relays.confirm).not.toBeNull();
+    R.noteReload(null, "s1", false);
+    await R.proceed();
     expect(ipc.proxdRestart).not.toHaveBeenCalled();
+    expect(relays.outcome?.text).toBe(
+      "The selection changed before you confirmed. Review it and try again.",
+    );
   });
-
   it("a failed arm of the close guard is retried on the next draft change", async () => {
     // A known starting state: disarmed, and the core told so.
     R.armCloseGuard(true);

@@ -466,11 +466,6 @@
     <p>
       Restarting ends every running sandbox and terminal on this seat. Work outside mounted
       folders is lost.
-      {#if c.sandboxes !== null && c.sandboxes > 0}
-        {c.sandboxes === 1
-          ? "1 sandbox is running now."
-          : `${c.sandboxes} sandboxes are running now.`}
-      {/if}
     </p>
     {#if c.noRelay}
       <p class="err-text">
