@@ -16,8 +16,6 @@
 // Off Linux only the tests reach the modules.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-mod apdu;
-mod card;
 #[cfg(unix)]
 mod desktop;
 #[cfg(unix)]
@@ -35,6 +33,10 @@ mod session;
 mod sign;
 
 use std::process::ExitCode;
+
+// The PIV commands and the PC/SC transport live in `proxenos-piv-card` (7.2b:
+// shared with the Mac helper's FFI); the rest of the crate names them here.
+use proxenos_piv_card::{apdu, card};
 
 /// What the command line asked: paths stay `OsString` — a factor file or a
 /// directory need not be UTF-8 (#647's review, F3) — and only the words are

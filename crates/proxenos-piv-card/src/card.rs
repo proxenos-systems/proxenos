@@ -3,8 +3,8 @@
 
 //! The transport under the APDU module: the smart-card service, its readers,
 //! one card, one exchange. Two implementers of each seam: PC/SC through
-//! `pcsc` on Linux (`pcsc_cards`), and the test rig's replay of the
-//! exchanges 7.0 recorded.
+//! `pcsc` on Linux and macOS (`pcsc_cards`), and the replay rig's exchanges
+//! 7.0 recorded (`crate::rig`, feature `rig`).
 //!
 //! **Serial pinning (§7.0).** [`open_pinned`] is the ONLY way to a card the
 //! helper will VERIFY or sign on. Only readers whose PC/SC name identifies a
@@ -41,7 +41,7 @@ use crate::apdu;
 
 /// Why an exchange (or the service) failed, by what the helper does about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CardError {
+pub enum CardError {
     /// The smart-card service cannot be reached, or refused this caller.
     Unavailable,
     /// Another process holds the card exclusively.
@@ -59,12 +59,12 @@ pub(crate) enum CardError {
 }
 
 /// One command APDU out, the raw response (data + status word) back.
-pub(crate) trait Transmit {
+pub trait Transmit {
     fn transmit(&mut self, apdu: &[u8]) -> Result<Vec<u8>, CardError>;
 }
 
 /// A connected card.
-pub(crate) trait Card: Transmit {
+pub trait Card: Transmit {
     /// Run `f` inside one exclusive transaction, so no other client's SELECT
     /// can land between a VERIFY and the GENERAL AUTHENTICATE it authorizes.
     fn transaction<R>(&mut self, f: impl FnOnce(&mut dyn Transmit) -> R) -> Result<R, CardError>;
@@ -79,7 +79,7 @@ pub(crate) trait Card: Transmit {
 /// is reconnected ONCE and the transaction begun again (#644's delta
 /// review). The begin is the only thing retried — a transaction that began
 /// has run `f`, so `f` runs at most once.
-pub(crate) fn transaction_after_prompt<C: Card, R>(
+pub fn transaction_after_prompt<C: Card, R>(
     card: &mut C,
     mut f: impl FnMut(&mut dyn Transmit) -> R,
 ) -> Result<R, CardError> {
@@ -93,7 +93,7 @@ pub(crate) fn transaction_after_prompt<C: Card, R>(
 }
 
 /// The smart-card service: its readers, and a SHARED connection to one.
-pub(crate) trait Cards {
+pub trait Cards {
     type Card: Card;
     /// Every reader; none attached is an empty list, not an error.
     fn readers(&mut self) -> Result<Vec<CString>, CardError>;
@@ -102,8 +102,7 @@ pub(crate) trait Cards {
 
 /// The longest response one command may return, `61xx` chaining included:
 /// the attestation crate's DER bound plus the object's TLV framing.
-pub(crate) const MAX_RESPONSE_BYTES: usize =
-    proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES + 256;
+pub const MAX_RESPONSE_BYTES: usize = proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES + 256;
 
 /// The most GET RESPONSE rounds one command may take (each returns up to 256
 /// bytes, so [`MAX_RESPONSE_BYTES`] needs at most 65).
@@ -111,13 +110,13 @@ const MAX_CHAINED: usize = 80;
 
 /// A response, chaining resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Response {
-    pub(crate) data: Vec<u8>,
-    pub(crate) sw: u16,
+pub struct Response {
+    pub data: Vec<u8>,
+    pub sw: u16,
 }
 
 impl Response {
-    pub(crate) fn ok(&self) -> bool {
+    pub fn ok(&self) -> bool {
         self.sw == apdu::SW_OK
     }
 }
@@ -125,10 +124,7 @@ impl Response {
 /// Send `command` and follow `61xx` with GET RESPONSE, bounded in bytes and in
 /// rounds. The command itself is sent once and never copied (a VERIFY carries
 /// the PIN).
-pub(crate) fn exchange<T: Transmit + ?Sized>(
-    card: &mut T,
-    command: &[u8],
-) -> Result<Response, CardError> {
+pub fn exchange<T: Transmit + ?Sized>(card: &mut T, command: &[u8]) -> Result<Response, CardError> {
     let mut data = Vec::new();
     let mut raw = card.transmit(command)?;
     for round in 0..=MAX_CHAINED {
@@ -150,7 +146,7 @@ pub(crate) fn exchange<T: Transmit + ?Sized>(
 
 /// Why no card was opened — readiness steps 1–3, in their strings' order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OpenFailure {
+pub enum OpenFailure {
     /// `smartcard_unavailable`.
     Unavailable,
     /// `token_absent`: no reader answered the enrolled serial.
@@ -164,7 +160,7 @@ pub(crate) enum OpenFailure {
 /// unreadable answer is skipped; one that is held or errors mid-identification
 /// counts as busy (a service that drops away is `smartcard_unavailable`, as at
 /// connect), so a held enrolled token reads `token_busy`, never `token_absent`.
-pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Card, OpenFailure> {
+pub fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Card, OpenFailure> {
     let readers = cards.readers().map_err(|_| OpenFailure::Unavailable)?;
     let mut busy = false;
     for reader in readers.into_iter().filter(|r| is_yubico_reader(r)) {
@@ -207,7 +203,7 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
 /// GET METADATA, firmware 5.3), so they are never sent a command — querying
 /// them would only move a second key's selected applet under scdaemon on
 /// every ask (#643's delta review, the operator's ruling 2026-10-14).
-pub(crate) fn is_yubico_reader(name: &CStr) -> bool {
+pub fn is_yubico_reader(name: &CStr) -> bool {
     name.to_bytes().starts_with(b"Yubico YubiKey")
 }
 
@@ -234,22 +230,22 @@ fn identify<T: Transmit + ?Sized>(card: &mut T) -> Result<Option<u32>, CardError
     Ok(None)
 }
 
-/// PC/SC through `pcsc` (pcsc-lite's `libpcsclite.so.1` and pcscd). No
-/// `unsafe` here: the FFI is `pcsc-sys`'s.
-#[cfg(target_os = "linux")]
-pub(crate) mod pcsc_cards {
+/// PC/SC through `pcsc`: pcsc-lite's `libpcsclite.so.1` and pcscd on Linux,
+/// PCSC.framework on macOS. No `unsafe` here: the FFI is `pcsc-sys`'s.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod pcsc_cards {
     use std::ffi::{CStr, CString};
 
     use pcsc::{Context, Disposition, Error, Protocols, Scope, ShareMode};
 
     use super::{Card, CardError, Cards, Transmit};
 
-    pub(crate) struct PcscCards(Context);
+    pub struct PcscCards(Context);
 
     impl PcscCards {
         /// `SCardEstablishContext`: fails when pcscd is absent or refuses
         /// this caller (polkit, 7.0 G3).
-        pub(crate) fn establish() -> Result<Self, CardError> {
+        pub fn establish() -> Result<Self, CardError> {
             Context::establish(Scope::User)
                 .map(Self)
                 .map_err(|_| CardError::Unavailable)
@@ -278,7 +274,7 @@ pub(crate) mod pcsc_cards {
     /// A connected card, disconnected with `LeaveCard` on drop: `pcsc`'s own
     /// drop RESETS the card, which would clear another client's state on a
     /// reader whose serial was not ours.
-    pub(crate) struct PcscCard(Option<pcsc::Card>);
+    pub struct PcscCard(Option<pcsc::Card>);
 
     impl Drop for PcscCard {
         fn drop(&mut self) {

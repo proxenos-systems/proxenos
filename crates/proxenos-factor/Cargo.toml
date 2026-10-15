@@ -20,6 +20,9 @@ path = "src/main.rs"
 # Decision 18's one attestation decode (used by `enroll` only). No
 # `proxenos-grants`: the helper links no grant plane (Q17).
 proxenos-piv-attestation.workspace = true
+# The PIV commands and the PC/SC transport (7.2b: shared with the Mac
+# helper's FFI); its `pcsc` binding is the helper's smart-card edge.
+proxenos-piv-card.workspace = true
 zeroize.workspace = true
 sha2.workspace = true
 p256.workspace = true
@@ -32,10 +35,9 @@ time.workspace = true
 # the live-session check's uid, and `enroll`'s write.
 rustix.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-pcsc.workspace = true
-
 [dev-dependencies]
+# The replay of 7.0's recorded exchanges.
+proxenos-piv-card = { workspace = true, features = ["rig"] }
 tempfile.workspace = true
 proptest.workspace = true
 

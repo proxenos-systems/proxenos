@@ -14,9 +14,10 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 
 use super::*;
-use crate::apdu::tests::G1_DIGEST;
 use crate::protocol::{hex, unhex};
-use crate::rig::{Clock, FakeDesktop, ReplayCard, ReplayCards, Sent, Step, recorded_one};
+use crate::rig::{
+    Clock, FakeDesktop, G1_DIGEST, ReplayCard, ReplayCards, Sent, Step, recorded_one,
+};
 
 /// 7.0's G1 request (`docs/prds/gortyn/results/transcripts/M7.0-g1-vector.txt`).
 const G1_REQUEST: &str = "70726f78656e6f732d617070726f76616c2d76310000000000000000087373682d7369676e000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f4ee6f8515170e090669387ae3f7fd9f109a47ba2be609bb7225ad7e5759d6ff3";

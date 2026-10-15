@@ -5,7 +5,8 @@
 //! over bytes: build the command APDU, parse the response data. Promoted from
 //! the 7.0 spike's `piv.rs` (its shape; the recorded exchanges in
 //! `tests/vectors/recorded-7.0.json` are its vectors). The transport, and the
-//! `61xx` GET RESPONSE chaining, are [`crate::card`]'s.
+//! `61xx` GET RESPONSE chaining, are [`crate::card`]'s. Shared by the Linux
+//! helper `proxenos-factor` and the Mac helper's FFI (7.2b).
 //!
 //! Every parser is bounded: a length that runs past its buffer, a tag nested
 //! deeper than the PIV objects use, or a field of the wrong size is `None`,
@@ -19,35 +20,35 @@ use zeroize::Zeroizing;
 const PIV_AID: [u8; 5] = [0xa0, 0x00, 0x00, 0x03, 0x08];
 
 /// The PIV PIN's key reference (VERIFY's P2, GET METADATA's slot).
-pub(crate) const SLOT_PIN: u8 = 0x80;
+pub const SLOT_PIN: u8 = 0x80;
 
 /// The approval key's slot (decision 4: `9c`, Digital Signature).
-pub(crate) const SLOT_9C: u8 = proxenos_piv_attestation::SLOT_9C;
+pub const SLOT_9C: u8 = proxenos_piv_attestation::SLOT_9C;
 
 /// GENERAL AUTHENTICATE's algorithm reference for ECC P-256.
-pub(crate) const ALG_ECCP256: u8 = 0x11;
+pub const ALG_ECCP256: u8 = 0x11;
 
 /// `9000`: success.
-pub(crate) const SW_OK: u16 = 0x9000;
+pub const SW_OK: u16 = 0x9000;
 /// `6982`: security status not satisfied. After a VERIFY it is GENERAL
 /// AUTHENTICATE's answer when the touch window expires (7.0, G2: 14.46–14.49 s).
-pub(crate) const SW_SECURITY_STATUS: u16 = 0x6982;
+pub const SW_SECURITY_STATUS: u16 = 0x6982;
 /// `6a88`: referenced data not found (an empty key slot).
-pub(crate) const SW_NOT_FOUND: u16 = 0x6a88;
+pub const SW_NOT_FOUND: u16 = 0x6a88;
 /// `6983`: the PIN is blocked.
-pub(crate) const SW_PIN_BLOCKED: u16 = 0x6983;
+pub const SW_PIN_BLOCKED: u16 = 0x6983;
 
 /// A PIV PIN is 6 to 8 bytes (SP 800-73-4 §3.2.1), padded with `ff` to 8.
-pub(crate) const PIN_LEN: std::ops::RangeInclusive<usize> = 6..=8;
+pub const PIN_LEN: std::ops::RangeInclusive<usize> = 6..=8;
 
 /// GET METADATA's origin value for a key generated ON the token.
-pub(crate) const ORIGIN_GENERATED: u8 = 0x01;
+pub const ORIGIN_GENERATED: u8 = 0x01;
 
 /// The length of an uncompressed SEC1 P-256 point.
-pub(crate) const SEC1_P256_LEN: usize = 65;
+pub const SEC1_P256_LEN: usize = 65;
 
 /// SELECT the PIV application.
-pub(crate) fn select() -> Vec<u8> {
+pub fn select() -> Vec<u8> {
     let mut apdu = vec![0x00, 0xa4, 0x04, 0x00, PIV_AID.len() as u8];
     apdu.extend_from_slice(&PIV_AID);
     apdu.push(0x00);
@@ -55,36 +56,36 @@ pub(crate) fn select() -> Vec<u8> {
 }
 
 /// GET SERIAL (YubiKey, firmware 5+): four bytes, big-endian.
-pub(crate) fn get_serial() -> [u8; 5] {
+pub fn get_serial() -> [u8; 5] {
     [0x00, 0xf8, 0x00, 0x00, 0x00]
 }
 
 /// GET METADATA (YubiKey, firmware 5.3+) for a key slot or the PIN.
-pub(crate) fn get_metadata(slot: u8) -> [u8; 5] {
+pub fn get_metadata(slot: u8) -> [u8; 5] {
     [0x00, 0xf7, 0x00, slot, 0x00]
 }
 
 /// ATTEST (YubiKey): the slot's attestation certificate, signed by f9.
-pub(crate) fn attest(slot: u8) -> [u8; 5] {
+pub fn attest(slot: u8) -> [u8; 5] {
     [0x00, 0xf9, slot, 0x00, 0x00]
 }
 
 /// GET DATA for the f9 attestation certificate's object (`5fff01`).
-pub(crate) fn get_f9_certificate() -> [u8; 11] {
+pub fn get_f9_certificate() -> [u8; 11] {
     [
         0x00, 0xcb, 0x3f, 0xff, 0x05, 0x5c, 0x03, 0x5f, 0xff, 0x01, 0x00,
     ]
 }
 
 /// GET RESPONSE for the rest of a `61xx` answer.
-pub(crate) fn get_response(remaining: u8) -> [u8; 5] {
+pub fn get_response(remaining: u8) -> [u8; 5] {
     [0x00, 0xc0, 0x00, 0x00, remaining]
 }
 
 /// VERIFY the PIN, or `None` for a PIN no token would accept (outside
 /// [`PIN_LEN`]) — which is never sent, so it spends no retry. The APDU holds
 /// the PIN, so it is zeroized on drop like the PIN itself.
-pub(crate) fn verify(pin: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+pub fn verify(pin: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     if !PIN_LEN.contains(&pin.len()) {
         return None;
     }
@@ -97,7 +98,7 @@ pub(crate) fn verify(pin: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
 
 /// GENERAL AUTHENTICATE, slot 9c, ECC P-256, over a 32-byte digest: the
 /// token blinks and waits for the touch inside this command.
-pub(crate) fn general_authenticate(digest: &[u8; 32]) -> Vec<u8> {
+pub fn general_authenticate(digest: &[u8; 32]) -> Vec<u8> {
     // 7C 24 { 82 00 (response requested), 81 20 <digest> (challenge) }
     let mut apdu = vec![0x00, 0x87, ALG_ECCP256, SLOT_9C, 0x26, 0x7c, 0x24];
     apdu.extend_from_slice(&[0x82, 0x00, 0x81, 0x20]);
@@ -108,27 +109,27 @@ pub(crate) fn general_authenticate(digest: &[u8; 32]) -> Vec<u8> {
 
 /// The data and the status word of one raw R-APDU, or `None` when it is
 /// shorter than a status word.
-pub(crate) fn split_status(raw: &[u8]) -> Option<(&[u8], u16)> {
+pub fn split_status(raw: &[u8]) -> Option<(&[u8], u16)> {
     let (data, sw) = raw.split_at_checked(raw.len().checked_sub(2)?)?;
     Some((data, u16::from_be_bytes([sw[0], sw[1]])))
 }
 
 /// GET SERIAL's data.
-pub(crate) fn parse_serial(data: &[u8]) -> Option<u32> {
+pub fn parse_serial(data: &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(data.try_into().ok()?))
 }
 
 /// A key slot's GET METADATA (Yubico's PIV extensions: `01` algorithm, `02`
 /// PIN + touch policy, `03` origin, `04` public key).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct KeyMetadata {
-    pub(crate) algorithm: u8,
-    pub(crate) pin_policy: u8,
-    pub(crate) touch_policy: u8,
+pub struct KeyMetadata {
+    pub algorithm: u8,
+    pub pin_policy: u8,
+    pub touch_policy: u8,
     /// [`ORIGIN_GENERATED`] or `02` (imported).
-    pub(crate) origin: u8,
+    pub origin: u8,
     /// The uncompressed SEC1 point (tag `86` inside tag `04`).
-    pub(crate) public_key: [u8; SEC1_P256_LEN],
+    pub public_key: [u8; SEC1_P256_LEN],
 }
 
 /// A P-256 key slot's GET METADATA, or `None` unless every field is present,
@@ -137,7 +138,7 @@ pub(crate) struct KeyMetadata {
 /// GET METADATA's algorithm (tag `01`), whatever the rest of the answer
 /// holds — what tells a slot holding another key type from an unreadable
 /// answer.
-pub(crate) fn metadata_algorithm(data: &[u8]) -> Option<u8> {
+pub fn metadata_algorithm(data: &[u8]) -> Option<u8> {
     Tlvs(data).find_map(|item| match item {
         Some((0x01, value)) => Some(single(value)),
         Some(_) => None,
@@ -145,7 +146,7 @@ pub(crate) fn metadata_algorithm(data: &[u8]) -> Option<u8> {
     })?
 }
 
-pub(crate) fn parse_key_metadata(data: &[u8]) -> Option<KeyMetadata> {
+pub fn parse_key_metadata(data: &[u8]) -> Option<KeyMetadata> {
     let (mut algorithm, mut policy, mut origin, mut public_key) = (None, None, None, None);
     for item in Tlvs(data) {
         let (tag, value) = item?;
@@ -182,7 +183,7 @@ pub(crate) fn parse_key_metadata(data: &[u8]) -> Option<KeyMetadata> {
 }
 
 /// The PIN's GET METADATA: tag `06` = (total, remaining) retries.
-pub(crate) fn parse_pin_retries(data: &[u8]) -> Option<(u8, u8)> {
+pub fn parse_pin_retries(data: &[u8]) -> Option<(u8, u8)> {
     for item in Tlvs(data) {
         if let (0x06, value) = item? {
             let [total, remaining] = <[u8; 2]>::try_from(value).ok()?;
@@ -193,12 +194,12 @@ pub(crate) fn parse_pin_retries(data: &[u8]) -> Option<(u8, u8)> {
 }
 
 /// The DER ECDSA signature inside GENERAL AUTHENTICATE's `7C { 82 <der> }`.
-pub(crate) fn parse_signature(data: &[u8]) -> Option<&[u8]> {
+pub fn parse_signature(data: &[u8]) -> Option<&[u8]> {
     only_child(data, 0x7c, 0x82)
 }
 
 /// The certificate inside GET DATA's `53 { 70 <der> 71 <info> … }`.
-pub(crate) fn parse_certificate_object(data: &[u8]) -> Option<&[u8]> {
+pub fn parse_certificate_object(data: &[u8]) -> Option<&[u8]> {
     only_child(data, 0x53, 0x70)
 }
 
@@ -281,4 +282,4 @@ fn tlv(b: &[u8]) -> Option<(u32, &[u8], &[u8])> {
 
 #[cfg(test)]
 #[path = "apdu_tests.rs"]
-pub(crate) mod tests;
+mod tests;

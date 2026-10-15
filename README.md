@@ -265,8 +265,9 @@ LM Studio is the proven local engine there.
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
 - **`pcsc-lite`** development files — for `proxenos-factor`, the Linux YubiKey PIV
-  approval helper, whose `pcsc-sys` finds `libpcsclite` through `pkg-config` (Linux
-  only). A host carrying only the runtime `libpcsclite.so.1` (an atomic image without
+  approval helper, and `proxenos-piv-card`, its PIV card crate, whose `pcsc-sys` finds
+  `libpcsclite` through `pkg-config` (Linux only; on macOS it links the system's
+  `PCSC.framework`, nothing to install). A host carrying only the runtime `libpcsclite.so.1` (an atomic image without
   its `-devel` package) can build against it directly instead:
   `PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'` in the
   build's environment — a build-time setting of `pcsc-sys`, nothing Proxenos reads.
@@ -609,6 +610,7 @@ proxenos/
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
 │   ├── proxenos-piv-attestation/   # YubiKey PIV attestation decode + refusal predicate (gortyn)
+│   ├── proxenos-piv-card/          # YubiKey PIV APDUs + the PC/SC transport, Linux + Mac helpers (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
 │   ├── proxenos-ssh-agent-broker/  # ssh-agent protocol core: framing, allow-list, TBS, session-bind (gortyn)
 │   │

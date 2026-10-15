@@ -172,8 +172,9 @@ jobs:
         # gate itself. This also rebuilds the REAL base image via rootless
         # podman (no prebuilt hatch on this lane), re-proving that cold path.
         # PROXENOS_GATE_NO_PCSC: the pool carries no pcsc-lite, so the gate
-        # skips proxenos-factor by name, as the linux lane excludes it (CI's
-        # hosted factor-helper job builds it; gortyn/7.2a).
+        # skips proxenos-factor and proxenos-piv-card by name, as the linux
+        # lane excludes them (CI's hosted factor-helper job builds them;
+        # gortyn/7.2a, 7.2b).
         env:
           PROXENOS_GATE_NO_PCSC: "1"
         run: scripts/gate.sh
