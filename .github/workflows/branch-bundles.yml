@@ -226,7 +226,15 @@ jobs:
         # proxenos-factor, the YubiKey approval helper (gortyn/phase-7, P7-15),
         # links pcsc-lite (libpcsclite-dev above); package-proxd-bundle.sh
         # refuses a Linux bundle without it.
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh -p proxenos-factor
+        #
+        # proxd in a cargo invocation of its own, as the AppImage builds it:
+        # cargo unifies dependency features across the packages one build
+        # names, so a proxd built beside its companions could differ from the
+        # AppImage's. One rule on every Linux path that ships proxd (#651's
+        # review): its features never depend on which path built it.
+        run: |
+          cargo build --release -p proxenos-daemon
+          cargo build --release -p proxenos-test-client -p proxenos-ssh -p proxenos-factor
       - name: Fetch the pinned Firecracker VMM
         # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
         # built 2026-10-01): fetch.sh downloads the upstream release, refuses

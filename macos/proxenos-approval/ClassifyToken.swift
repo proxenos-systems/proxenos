@@ -84,14 +84,21 @@ func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
 }
 
 /// A −5's failure, from the PIN's retries read after the call returned
-/// (#644's review, F2): none left is `pin_blocked`. Otherwise `pin_wrong` —
-/// any left, and also a count that could not be read (a token still busy for
-/// a moment, or pulled): the verification failing is the one certain fact, a
-/// block is a claim only a zero proves, and the next ask's readiness reads
-/// the count again before `ready`. The ask has failed either way.
+/// (#644's review, F2). CryptoTokenKit's −5 reads "PIN verification failed,
+/// PIN blocked", and G9 d2 measured exactly that: Apple's dialog re-asks in
+/// place until the retries are spent, so a −5 is a block, `pin_blocked`,
+/// unless the read says otherwise. Retries left is `pin_wrong` (a −5 no
+/// measurement has shown). A token the read finds held or gone is that state,
+/// `token_busy` / `token_absent`, the fact the read observed. Any other read
+/// failure keeps CryptoTokenKit's own words (#651's review rounds). The ask
+/// has failed whichever it names, and the next ask's readiness reads the
+/// count again before `ready`.
 func pinFailure(retries: Result<UInt8, Kind>) -> Kind {
     switch retries {
     case .success(0): return .pinBlocked
-    case .success, .failure: return .pinWrong
+    case .success: return .pinWrong
+    case .failure(.tokenBusy): return .tokenBusy
+    case .failure(.tokenAbsent): return .tokenAbsent
+    case .failure: return .pinBlocked
     }
 }

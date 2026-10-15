@@ -97,7 +97,8 @@ fi
 #    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
 #    Its own invocation: cargo unifies dependency features across the
 #    packages one build names, so building the two together could change the
-#    shipped proxd's dependencies.
+#    shipped proxd's dependencies. Every Linux path that ships proxd builds it
+#    alone (ci.yml's and branch-bundles.yml's bundle jobs too; #651's review).
 echo "==> building proxd (release)"
 cargo build --release -p proxenos-daemon "${UNOPT[@]}"
 echo "==> building proxenos-factor (release)"

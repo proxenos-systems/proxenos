@@ -85,9 +85,12 @@ for (name, error, elapsed, want) in rows {
 // The −5's name, from the retries read after the call (F2).
 let retryRows: [(String, Result<UInt8, Kind>, Kind)] = [
     ("−5, no retries left", .success(0), .pinBlocked),
-    ("−5, retries left", .success(2), .pinWrong),
-    ("−5, the count unreadable: busy", .failure(.tokenBusy), .pinWrong),
-    ("−5, the count unreadable: pulled", .failure(.tokenAbsent), .pinWrong),
+    ("−5, one retry left", .success(1), .pinWrong),
+    ("−5, two retries left", .success(2), .pinWrong),
+    ("−5, the token held at the read", .failure(.tokenBusy), .tokenBusy),
+    ("−5, the token gone at the read", .failure(.tokenAbsent), .tokenAbsent),
+    ("−5, no PC/SC service at the read", .failure(.smartcardUnavailable), .pinBlocked),
+    ("−5, an unreadable answer", .failure(.helperUnavailable), .pinBlocked),
 ]
 for (name, retries, want) in retryRows {
     let got = pinFailure(retries: retries)

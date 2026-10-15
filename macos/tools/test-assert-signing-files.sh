@@ -106,6 +106,10 @@ for path in "${PINNED[@]}"; do
   # sed, not head: it reads the whole listing, so a long one never SIGPIPEs
   # git under pipefail.
   file="$(git_ ls-files -- "$path" | sed -n 1p)"
+  if [ -z "$file" ]; then
+    bad "the pinned path ${path} lists no tracked file (renamed? the pin list must follow)"
+    continue
+  fi
   printf 'x' >>"${REPO}/${file}"
   expect_fail_naming "a one-byte edit under ${path} fails (uncommitted)" "$file"
   git_ commit -qam "edit ${file}"
@@ -116,6 +120,7 @@ done
 for path in "${PINNED[@]}"; do
   case "$path" in
     */)
+      [ -d "${REPO}/${path}" ] || continue # already named above
       new="${path}twin-untracked.rs"
       printf 'x' >"${REPO}/${new}"
       expect_fail_naming "a new untracked file in ${path} fails" "$new"
@@ -124,7 +129,8 @@ for path in "${PINNED[@]}"; do
   esac
 done
 
-victim="${PINNED[${#PINNED[@]}-1]}"
+# A fixed pinned FILE, so a stale entry in the list can never be the victim.
+victim="macos/proxenos-approval/FactorFFI.swift"
 git_ rm -q -- "$victim"
 git_ commit -qm "delete ${victim}"
 expect_fail_naming "a deleted pinned file fails" "$victim"

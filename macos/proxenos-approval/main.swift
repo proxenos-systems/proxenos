@@ -497,7 +497,8 @@ func yubikeyReadiness(_ file: Data, _ context: LAContext) -> (SecKey, UInt32) {
 }
 
 /// After CryptoTokenKit's −5, with the call returned (never during it: G4):
-/// the token's retries, read raw, name the failure (`pinFailure(retries:)`).
+/// a block, as G9 d2 measured and CryptoTokenKit's own words say, unless the
+/// token's retries, read raw, say otherwise (`pinFailure(retries:)`).
 func pinFailure(serial: UInt32) -> Kind {
     pinFailure(retries: cardPinRetries(serial: serial))
 }
