@@ -1483,7 +1483,9 @@ splice below was run, failed and restored):*
   prompt, a reset at the transaction's begin (another client's, while the person typed)
   is reconnected once (`SCardReconnect`) and begun again, the one VERIFY held until then;
   a key of another algorithm in 9c reads `key_invalidated` (#644's delta review, routed
-  here). Discriminates:
+  here); a card removed after `ready` reads `token_absent` (spent, `approval_failed`;
+  ruled 2026-10-14, it names the fact — 7.2a's reversible default read
+  `helper_unavailable`), as the Mac's retry read already does. Discriminates:
   the VERIFY transaction's SELECT spliced out → `the_g1_vector_signs_end_to_end` red;
   `normalize_s` skipped → `the_high_s_twin_normalizes_to_the_low_s_vector` red; the floor
   test `>=` → `>` → `a_6982_sooner_than_the_floor_ends_the_ask_and_the_floor_itself_re_issues`
@@ -1772,7 +1774,7 @@ field, second key, migration or repair path).
 | Approval request | Unchanged from phase-6: domain label, op kind, nonce, the sign-request digest, grant id, sandbox id | proxd → the helper (stdin) → the token (as a SHA-256 digest) | RAM only | The life of the ask |
 | Sheet text | Unchanged: sandbox label, recipe, destination, user or namespace, short key fingerprint, allowance id | proxd → the helper → the PIN prompt (Linux desktop), the banner | Not stored by Proxenos. The banner: Linux desktops keep notification HISTORY per the desktop (GNOME: until dismissed or logout; KDE: its history applet); macOS Notification Center: until dismissed or the system's limit | On screen for the ask's life; the history is the desktop's, outside Proxenos, cleared by the user or the desktop's own policy |
 | The PIN prompt's text | The sheet line (Linux desktop) or Apple's own text (macOS); never the PIN | the helper → the prompt program / ctkd | Not stored | The prompt's life |
-| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY on the card (Linux); the human → ctkd → the token (macOS) | NEVER proxd, NEVER disk, NEVER the socket; macOS: ctkd's cache per G9 | Linux desktop: the ask's life; macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
+| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY on the card (Linux); the human → ctkd → the token (macOS) | NEVER proxd, NEVER disk, NEVER the socket; macOS: ctkd's cache per G9 | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
 | Factor signature | P-256 r‖s over the request | the token → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file (format 2) | format, kind, policy, SEC1 public key, created_at; serial, slot, firmware, attestation DER, issuer DER (public key, slot, serial, firmware and policy re-derived from the DER on every read, decision 18) | `enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`, 0600 | Until removal or `--replace` |
 | Approval rows | Unchanged fields; new STRING values: `factor_kind = yubikey_piv`, `factor_policy = pin_touch`, the six `factor_failure` values; the key fingerprint. The serial NEVER reaches a row (Q11) | proxd → the seat's audit chain | `audit_entries` | Permanent |

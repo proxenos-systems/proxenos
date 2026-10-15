@@ -666,20 +666,27 @@ fn after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry() {
             "{bad:?}"
         );
     }
-    // The token left during the touch wait.
+    // The token left during the touch wait: `token_absent`, the fact
+    // (operator ruling 2026-10-14); a reset there stays `helper_unavailable`.
     let ga = crate::apdu::general_authenticate(&unhex(G1_DIGEST).unwrap().try_into().unwrap());
-    assert_eq!(
-        rig_with(
-            entered(PIN),
-            vec![
-                recorded_one("select_piv"),
-                recorded_one("verify_ok"),
-                Step::error(&ga, CardError::Removed)
-            ],
-            &stdin()
-        ),
-        ("failed helper_unavailable".into(), vec![0xa4, 0x20, 0x87])
-    );
+    for (fault, want) in [
+        (CardError::Removed, "failed token_absent"),
+        (CardError::Reset, "failed helper_unavailable"),
+    ] {
+        assert_eq!(
+            rig_with(
+                entered(PIN),
+                vec![
+                    recorded_one("select_piv"),
+                    recorded_one("verify_ok"),
+                    Step::error(&ga, fault)
+                ],
+                &stdin()
+            ),
+            (want.into(), vec![0xa4, 0x20, 0x87]),
+            "{fault:?}"
+        );
+    }
 }
 
 /// The one transaction (SELECT + VERIFY + GA, after `ready`) failing to
