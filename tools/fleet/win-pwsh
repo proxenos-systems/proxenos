@@ -14,6 +14,7 @@
 #   tools/fleet/win-pwsh < script.ps1                 # script on stdin
 #   echo 'Get-Date' | tools/fleet/win-pwsh
 #   tools/fleet/win-pwsh --host other-win -c '...'    # override the host
+#   tools/fleet/win-pwsh --batch -c '...'             # never prompt (ssh BatchMode)
 #
 # Host: $FLEET_WIN_HOST from fleet.env, else the `mjolnir` ssh alias.
 # File copy is just scp (already reliable): scp local 'mjolnir:C:/path/file'.
@@ -28,9 +29,13 @@ fi
 host="${FLEET_WIN_HOST:-mjolnir}"
 
 mode="stdin" arg=""
+# `--batch`: ssh/scp with BatchMode, so an unattended caller (the exposure
+# scanner's on-node leg) fails instead of waiting on a password prompt.
+declare -a ssh_opts=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --host) host="$2"; shift 2;;
+    --batch) ssh_opts=(-o BatchMode=yes); shift;;
     -c) mode="cmd";  arg="$2"; shift 2;;
     -f) mode="file"; arg="$2"; shift 2;;
     -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "${BASH_SOURCE[0]}"; exit 0;;
@@ -67,7 +72,7 @@ run_filtered() {
 
 # ~8191-char Windows command-line limit; stay well under it (prefix + ssh overhead).
 if [[ ${#b64} -le 7000 ]]; then
-  run_filtered ssh "$host" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $b64"
+  run_filtered ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$host" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $b64"
 else
   # Too long to pass inline: drop the script in the remote home and run with -File.
   # sshd starts non-interactive commands in the user's home, so a bare filename
@@ -76,9 +81,9 @@ else
   remote="win-pwsh-$$.ps1"
   # $remote (our local PID) is meant to expand client-side; it has no spaces/metachars.
   # shellcheck disable=SC2029
-  cleanup() { rm -f "$tmp_local"; ssh "$host" "del \"$remote\"" >/dev/null 2>&1 || true; }
+  cleanup() { rm -f "$tmp_local"; ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$host" "del \"$remote\"" >/dev/null 2>&1 || true; }
   trap cleanup EXIT
   printf '%s' "$full" > "$tmp_local"
-  scp -q "$tmp_local" "${host}:${remote}"
-  run_filtered ssh "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File $remote"
+  scp -q ${ssh_opts[@]+"${ssh_opts[@]}"} "$tmp_local" "${host}:${remote}"
+  run_filtered ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File $remote"
 fi

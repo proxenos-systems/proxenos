@@ -1600,7 +1600,7 @@ async fn main() -> anyhow::Result<()> {
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
-            .unwrap_or_else(|| std::path::PathBuf::from("/etc/ssh"));
+            .unwrap_or_else(|| default_ssh_host_keys_dir(cfg!(windows)));
         let ssh_target_port = mesh_file
             .ssh_target_port
             .map(std::num::NonZeroU16::get)
@@ -2276,24 +2276,204 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `[mesh].ssh_host_keys_dir` when absent: where the platform's OpenSSH
+/// server keeps its host keys — `/etc/ssh`, and on Windows the inbox
+/// OpenSSH's `C:\ProgramData\ssh` (gortyn/8.4 P8-23). `windows` is
+/// `cfg!(windows)` at the one caller, a parameter so both arms are tabled
+/// on every lane.
+#[cfg(feature = "mesh")]
+fn default_ssh_host_keys_dir(windows: bool) -> std::path::PathBuf {
+    std::path::PathBuf::from(if windows {
+        "C:\\ProgramData\\ssh"
+    } else {
+        "/etc/ssh"
+    })
+}
+
 /// The operator's SSH trust stores every Unix backend derives a sandbox's
 /// `known_hosts` from (gortyn/3.2, ADR 0037 D3; the VM tiers at
 /// gortyn/3.3): OpenSSH's own defaults — the daemon user's
-/// `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`. No config key
-/// until one is asked for; `HOME` is the same resolution the kernel's
-/// `.ssh`-bind warn uses.
-#[cfg(unix)]
+/// `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`; on Windows
+/// (gortyn/8.4 P8-23) `%USERPROFILE%\.ssh\known_hosts` then
+/// `C:\ProgramData\ssh\ssh_known_hosts`. No config key until one is asked
+/// for; `HOME` is the same resolution the kernel's `.ssh`-bind warn uses.
+#[cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "no Windows reader yet: the HCS tier's client files and a \
+                  Windows approval sheet (the gortyn/phase-8 successor) consume it"
+    )
+)]
 fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    operator_known_hosts_sources_for(cfg!(windows), home)
+}
+
+/// [`operator_known_hosts_sources`] with the platform and the home value
+/// passed in. The Windows arm appends with explicit `\` rather than `join`
+/// so the table reads the same on every lane's separator.
+#[cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "no Windows reader yet: the HCS tier's client files and a \
+                  Windows approval sheet (the gortyn/phase-8 successor) consume it"
+    )
+)]
+fn operator_known_hosts_sources_for(
+    windows: bool,
+    home: Option<std::ffi::OsString>,
+) -> Vec<std::path::PathBuf> {
     let mut sources = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        sources.push(
-            std::path::PathBuf::from(home)
-                .join(".ssh")
-                .join("known_hosts"),
+    if windows {
+        if let Some(mut profile) = home.filter(|h| !h.is_empty()) {
+            // One separator: a profile value that already ends in one keeps
+            // it. Read on the encoded bytes, so a non-UTF-8 value is judged
+            // the same way (both separators are ASCII in either encoding).
+            let has_sep = matches!(profile.as_encoded_bytes().last(), Some(b'\\' | b'/'));
+            profile.push(if has_sep {
+                ".ssh\\known_hosts"
+            } else {
+                "\\.ssh\\known_hosts"
+            });
+            sources.push(std::path::PathBuf::from(profile));
+        }
+        sources.push(std::path::PathBuf::from(
+            "C:\\ProgramData\\ssh\\ssh_known_hosts",
+        ));
+    } else {
+        // An empty value is no home: joined, it would name a path relative
+        // to the daemon's working directory.
+        if let Some(home) = home.filter(|h| !h.is_empty()) {
+            sources.push(
+                std::path::PathBuf::from(home)
+                    .join(".ssh")
+                    .join("known_hosts"),
+            );
+        }
+        sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
+    }
+    sources
+}
+
+#[cfg(test)]
+mod windows_defaults_tests {
+    use std::path::PathBuf;
+
+    /// gortyn/8.4 P8-23: both arms of both defaults, on every lane.
+    #[test]
+    fn the_known_hosts_sources_per_platform_table() {
+        let rows: [(bool, Option<&str>, &[&str]); 8] = [
+            (
+                false,
+                Some("/home/op"),
+                &["/home/op/.ssh/known_hosts", "/etc/ssh/ssh_known_hosts"],
+            ),
+            (false, None, &["/etc/ssh/ssh_known_hosts"]),
+            (
+                true,
+                Some("C:\\Users\\op"),
+                &[
+                    "C:\\Users\\op\\.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
+            (true, None, &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
+            (false, Some(""), &["/etc/ssh/ssh_known_hosts"]),
+            (true, Some(""), &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
+            (
+                true,
+                Some("C:\\Users\\op\\"),
+                &[
+                    "C:\\Users\\op\\.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
+            (
+                true,
+                Some("C:\\Users\\op/"),
+                &[
+                    "C:\\Users\\op/.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
+        ];
+        for (windows, home, want) in rows {
+            let got = super::operator_known_hosts_sources_for(windows, home.map(Into::into));
+            let want: Vec<PathBuf> = want.iter().map(PathBuf::from).collect();
+            assert_eq!(got, want, "windows={windows} home={home:?}");
+        }
+    }
+
+    /// A non-UTF-8 profile ending in a separator gets no second one: the check
+    /// reads bytes, not `to_str`. Built with Unix's byte constructor, the one
+    /// lane where an arbitrary non-UTF-8 value is constructible directly.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_profile_ending_in_a_separator_gets_no_second_one() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let profile = std::ffi::OsString::from_vec(b"C:\\Users\\op\xff\\".to_vec());
+        let got = super::operator_known_hosts_sources_for(true, Some(profile));
+        assert_eq!(
+            got[0].as_os_str().as_bytes(),
+            b"C:\\Users\\op\xff\\.ssh\\known_hosts"
         );
     }
-    sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
-    sources
+
+    #[cfg(feature = "mesh")]
+    #[test]
+    fn the_ssh_host_keys_dir_default_per_platform_table() {
+        for (windows, want) in [(false, "/etc/ssh"), (true, "C:\\ProgramData\\ssh")] {
+            assert_eq!(
+                super::default_ssh_host_keys_dir(windows),
+                PathBuf::from(want),
+                "windows={windows}"
+            );
+        }
+    }
+
+    /// `main` is not callable from a test: a scrape pins that the absent
+    /// `ssh_host_keys_dir` resolves through the build's OWN platform, the
+    /// one call site, so a constant `false` (or `true`) there is red on
+    /// every lane rather than only on the lane it breaks.
+    #[cfg(feature = "mesh")]
+    #[test]
+    fn the_host_keys_default_is_wired_with_this_builds_platform() {
+        let code = super::main_rs_code();
+        // Spelled in two halves so this test's own text is not a match; the
+        // definition and this module's `super::` table calls are not sites.
+        let call = concat!("default_ssh_host_keys_dir", "(");
+        let sites: Vec<&str> = code
+            .lines()
+            .filter(|l| {
+                l.contains(call)
+                    && !l.trim_start().starts_with("fn ")
+                    && !l.contains(concat!("super::", "default_ssh"))
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [concat!(
+                "            .unwrap_or_else(|| default_ssh_host_keys_dir",
+                "(cfg!(windows)));"
+            )],
+            "one call site, passing cfg!(windows)"
+        );
+    }
+
+    /// The wiring passes the build's own platform: this lane's answer is
+    /// its own arm (the Windows lane asserts the Windows pair).
+    #[test]
+    fn the_live_known_hosts_sources_are_this_platforms_arm() {
+        let got = super::operator_known_hosts_sources();
+        let tail = if cfg!(windows) {
+            "C:\\ProgramData\\ssh\\ssh_known_hosts"
+        } else {
+            "/etc/ssh/ssh_known_hosts"
+        };
+        assert_eq!(got.last(), Some(&PathBuf::from(tail)));
+    }
 }
 
 /// The host-key pin store as every Unix backend's per-seat `known_hosts`

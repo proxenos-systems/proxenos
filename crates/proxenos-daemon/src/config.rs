@@ -235,9 +235,10 @@ pub struct MeshFileConfig {
     pub serve_ssh: Option<bool>,
     /// Where a serving seat's sshd host PUBLIC keys are read from
     /// (gortyn/2.1): every `ssh_host_*_key.pub` here rides `SshAccepted` to
-    /// the dialer as first-connect pin material. **Absent = `/etc/ssh`**
-    /// (applied at wiring). Only the `.pub` halves are ever read; an empty or
-    /// mis-pointed dir serves no keys, which the dialer refuses pre-splice.
+    /// the dialer as first-connect pin material. **Absent = `/etc/ssh`**,
+    /// `C:\ProgramData\ssh` on Windows (gortyn/8.4; applied at wiring).
+    /// Only the `.pub` halves are ever read; an empty or mis-pointed dir
+    /// serves no keys, which the dialer refuses pre-splice.
     /// Meaningless without `serve_ssh`.
     pub ssh_host_keys_dir: Option<PathBuf>,
     /// The loopback port an admitted `"ssh"` stream splices to (gortyn/2.1).
