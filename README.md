@@ -218,8 +218,9 @@ published build yet (no tagged release, Homebrew Cask, or AppImage download; tho
 at the public-release gate). Until then, build it from source — the
 [DMG](scripts/build-app-dmg-macos.sh) on macOS, the
 [AppImage](scripts/build-app-appimage-linux.sh) on Linux (in a toolbox/distrobox on an
-immutable host) — then complete the short onboarding (optionally enroll a
-hosted-provider key and/or point it at a local engine — LM Studio or vLLM on Linux,
+immutable host, with the build dependencies below, `libpcsclite-dev` among them) — then
+complete the short onboarding (optionally enroll a hosted-provider key and/or point it
+at a local engine — LM Studio or vLLM on Linux,
 oMLX/LM Studio on macOS) and launch a harness. See
 [`docs/architecture/app.md`](docs/architecture/app.md),
 [`docs/architecture/linux-packaging.md`](docs/architecture/linux-packaging.md), and

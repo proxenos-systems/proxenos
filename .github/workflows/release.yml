@@ -442,7 +442,8 @@ jobs:
         # attestation and SHA256SUMS.
         #
         # proxenos-test-client is built HERE because build-app-appimage-linux.sh
-        # builds only the daemon — the AppImage has no use for the client. A
+        # builds only the daemon and the YubiKey helper — the AppImage has no
+        # use for the client. A
         # bundle without it is not merely thinner: selfhost's register_backend
         # is guarded on that binary being executable, so a fresh
         # `update --from <tag>` would come up healthy with NO backend
@@ -450,11 +451,13 @@ jobs:
         # not be the one that ships the green-by-skip case.
         #
         # proxenos-factor, the YubiKey approval helper (gortyn/phase-7, P7-15),
-        # likewise: the AppImage build does not make it, it links pcsc-lite
-        # (libpcsclite-dev above), and package-proxd-bundle.sh refuses a Linux
-        # bundle without it.
+        # is NOT rebuilt here: the AppImage build made it (step 1, beside
+        # proxd), and this cargo call, with its own feature set, could rebuild
+        # it over that binary. So the bundle carries the very helper the
+        # AppImage ships. package-proxd-bundle.sh refuses a Linux bundle
+        # without it.
         run: |
-          cargo build --release -p proxenos-test-client -p proxenos-factor
+          cargo build --release -p proxenos-test-client
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \

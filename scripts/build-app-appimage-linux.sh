@@ -94,7 +94,7 @@ fi
 # 1. Build proxd (release). build.rs embeds the Linux base image, or copies
 #    PROXENOS_PREBUILT_BASE_IMAGE when set (skipping the podman rootfs rebuild).
 #    And proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
-#    links pcsc-lite (libpcsclite-dev); it rides beside proxd (step 4b).
+#    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
 echo "==> building proxd + proxenos-factor (release)"
 cargo build --release -p proxenos-daemon -p proxenos-factor "${UNOPT[@]}"
 

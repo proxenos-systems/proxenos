@@ -131,8 +131,9 @@ one DER certificate; no field of it is read. Before writing, it refuses:
 - the token itself, read raw beside CryptoTokenKit with the Linux helper's
   cross-check (`crates/proxenos-piv-card`, linked through the shim): no token
   with `--serial` (`token_absent`, also when the YubiKey attached has another
-  serial: it is skipped, never opened; `token_busy` when it is held,
-  `smartcard_unavailable` when the PC/SC service is), a slot 9c with no
+  serial: it is skipped once its serial is read; `token_busy` when a YubiKey
+  is held by another program, `smartcard_unavailable` when the PC/SC service
+  is out of reach), a slot 9c with no
   metadata (`slot_no_metadata`), a key that is not P-256 (`slot_not_p256`),
   imported (`slot_key_imported`) or not PIN ALWAYS + touch ALWAYS
   (`slot_policy_not_pin_touch_always`), or an attested key that is not slot

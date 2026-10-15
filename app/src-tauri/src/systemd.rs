@@ -37,7 +37,9 @@
 //! ADR 0023 decision 7 as built 2026-10-01), and the daemon looks for a
 //! `firecracker` beside its own executable after env and config.toml. So the
 //! copy step copies the VMM beside the stable `proxd` too, and removes a stale
-//! one when the bundle carries none.
+//! one when the bundle carries none. The YubiKey approval helper
+//! (`proxenos-factor`, gortyn/phase-7) rides the same way: the daemon resolves
+//! it beside its own executable and never from `PATH` (`BUNDLED_SIBLINGS`).
 //!
 //! Like launchd.rs, the unit runs a BARE `proxd`; its launch settings (above
 //! all `--http-listen`, on for the loopback inference endpoint) come from
