@@ -1722,6 +1722,91 @@ failed and restored):*
 - **P7-19 Fake helpers for two kinds** in the ask rig; every phase-6
   lifecycle pin re-run with two enrolled factors.
 
+*Close texts (2026-10-15, gortyn/7.3 — the selection, the fallback and `prefer_factor`,
+landed DARK until the security review; built on mac-dev and odin-dev, the operator present
+for the plan and the PRD lines and away for the reviews, one sub-PR into `gortyn/phase-7`:
+#654 (code head `8975dd8c`, CI run 38708960545 green on every lane; its `/review` rounds
+38706441014 and the delta 38707897929 closed at the round cap with no MAJOR); the record
+`results/M7.3.jsonl`; every splice below was run on `8975dd8c`, failed its named pin and was
+restored. Also carried from 7.2a, ruled 2026-10-14 with its PRD lines approved in session:
+`proxenos-factor` reads a card removed after `ready` as `token_absent`, was
+`helper_unavailable` — spliced back, `after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry`
+red, `20261015-092433Z-63898-000000`):*
+
+- **P7-16 — Selection** One pure order, `ask::ordered`: the preferred kind first, then
+  native first (`macos_secure_enclave` → `yubikey_piv`, an exhaustive `native_rank`), then
+  `read_enrolled`'s file-name order within a kind (a stable sort), built ONCE per ask from
+  the ask's own enrollment read. `[approval] prefer_factor` is file-only
+  (`ApprovalFileConfig.prefer_factor: Option<String>`, the normative surface's type), judged
+  against the FULL `FactorKind` vocabulary on every platform; an unknown name refuses startup
+  beside `timeout_secs`'s refusal, naming the key and the set; a non-string is serde's error
+  naming the key. A known kind with no helper here parses and never leads:
+  `a_preferred_kind_leads_only_where_its_platform_serves_it` runs BOTH unix helper maps on
+  every lane (Linux's: the token answers; macOS's: the preference leads) and pins
+  `Platform::CURRENT` to the lane's map. The file-only guard
+  `no_flag_or_env_var_sets_the_approval_keys` extends to "prefer_factor" and now reads `-`
+  as `_`. NOT routed in production: `const SELECTION: Selection = Selection::Dark`
+  (`grants/signing/ask.rs`) keeps phase-6's `enrolled.first()`, `prefer_factor` read and
+  logged only, until 7.5 flips it (with `Live`'s `expect(dead_code)` and
+  `the_production_selection_is_dark_until_the_review`). Discriminates: Dark routing the
+  selection → `native_first_is_not_file_name_order_and_dark_keeps_the_first_file` red
+  (`20261015-092355Z-62131-000000`); the preference ignored →
+  `prefer_factor_tries_the_token_first_and_touch_id_answers_without_it` red (`20261015-092425Z-63545-000000`);
+  `ordered` returning nothing → `the_order_is_preferred_then_native_then_file_name` red
+  (`20261015-092501Z-65048-000000`); the property twin `ask_selection_proptest` (512 cases: a permutation, the
+  preference a prefix, native rank after it, file order within a kind).
+- **P7-17 — Fallback inside one ask** The readiness step loops over the candidates under
+  the ONE deadline (from enqueue) and the ONE sheet permit; withdrawal is read before each
+  try; the next is tried only after `Readiness::Failed` — never after `DeadlinePassed`
+  (`approval_timeout`, unspent) and never after `ready` (today's path verbatim: one spend
+  over the set, one sheet, one answer, `counted` only on a finite allowance). The row's
+  factor fields name the factor that answered `ready`, absent otherwise; a pre-`ready` exit
+  carries only the last-tried factor's failure; an earlier one is a tracing WARN naming its
+  kind, fingerprint and failure (Q8), pinned through a thread-local subscriber (Q1, the
+  `grants/install.rs` pattern; no production counter). Both orderings tested, plus every
+  candidate failing (one streak advance), the deadline and a withdrawal during a later try,
+  a factor enrolled mid-ask never tried, and G6's shape (two tokens of one kind, the first
+  absent, the second answers). "Fall back on `DeadlinePassed`" is an equivalent mutant: the
+  deadline is shared and `start_sign` checks the clock before spawning, so a further try
+  returns at once and the row is the same. Discriminates: a fallback after `ready` →
+  `a_factor_failing_after_ready_never_falls_back` red (`20261015-092308Z-59745-000000`); a second spend in one
+  ask → `a_factor_failing_before_ready_falls_back_inside_the_one_ask` red (`20261015-092332Z-60836-000000`);
+  `counted = true` on an unlimited allowance → the same pin red (`20261015-092340Z-61203-000000`); factor fields
+  on a no-`ready` row → `every_factor_failing_before_ready_is_one_exit_with_the_last_failure`
+  red (`20261015-092348Z-61717-000000`); withdrawal unread on the last try →
+  `a_withdrawal_during_a_later_try_ends_the_ask_unspent` red (`20261015-092410Z-62821-000000`); no candidates →
+  `a_factor_failing_after_ready_never_falls_back` red (`20261015-092437Z-64198-000000`). The mutation gate over
+  the milestone's production diff (`20261015-085418Z-98865-000000`): 29 mutants generated, 18 caught,
+  7 unviable; 2 timed out — `candidates` / `ordered` → empty, where every ask ends
+  `prompt_unavailable` and the rig's 15 s waits overrun the mutant timeout (the gate's
+  verdict is therefore `instrument_error`), each proved caught by a fast splice above —
+  and 2 missed: the Live order arm's `unserved.is_empty()` guard → true / false,
+  unreachable while SELECTION is the `Dark` constant (P7-18's line).
+- **P7-18 — `log_startup` on `unix`** The enrollment-reading block is `cfg(unix)` (the
+  stub `not(unix)`), naming each helper by kind; every platform names `prefer_factor`.
+  Where the line describes asks (posture `on`, a helper) it states the selection — while
+  dark, that the key is read but not yet routed; at `audit` and `on` a preferred kind with
+  no helper in the map "never leads here", then the one clause about the preference; it
+  never branches on a helper file's presence or an enrollment (D2). Pinned by
+  `the_startup_line_names_prefer_factor_and_whether_it_can_lead_here` (seven rows: three
+  maps × postures, each its own state dir). Discriminates: `log_startup` emptied (the
+  mutation gate's `replace log_startup with ()`, caught); the notice's posture gate, the
+  one-clause guard and the `asks` posture half each removed → red; under a temporarily
+  `Live` SELECTION (its control green) the Live arm's guard removed → red
+  (`20261015-092541Z-66363-000000`), the mutation gate's two survivors. `scripts/gate.sh win`
+  before every push.
+- **P7-19 — Fake helpers for two kinds** `ask_tests.rs` is compiled three times: one
+  factor; two factors (a YubiKey's format-2 file — 7.0's recorded 5.8.0 leaf with its point
+  spliced to a rig key, `future/0242` — beside Touch ID's) under the production `Dark`
+  selection; and the same two `Live` with `prefer_factor = "yubikey_piv"`, so the YubiKey
+  answers every phase-6 lifecycle pin (spend, sheet, verify, decline, timeout,
+  withdrawal). The `audit` posture's would-be ask with two factors is the two-factor build
+  of `the_posture_table`. The tables over a fixed enrolled set (7.1's and 7.3's) run once
+  (`one_factor_only!`, `ask_factor_tests.rs`). Deviation: the two-factor pass covers
+  `ask_tests.rs` (the ask's lifecycle), not the door's `agent/approval_tests.rs`, whose
+  subject is the door. Discriminates: dropping the third build's preference →
+  20 of its 48 tests red (restored, 2026-10-15, `e9824633`'s body).
+
 **7.4 — docs**
 - **P7-20 The ADR 0034 amendment** (below). **P7-21 The invariants delta**
   (below). **P7-22 The runbook + fragments.**
