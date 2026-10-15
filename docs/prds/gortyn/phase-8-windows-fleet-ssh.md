@@ -1150,6 +1150,8 @@ findings); the record `results/M8.3.jsonl`, the transcript
   3) — the gate, rollback (§7's shape), and the session-0 limitation. Pin:
   the runbook text + the transcript of its first run, including one
   deliberate firing of each trigger on a throwaway generation.
+  *(Decision 9 as amended 2026-10-15: the rule stays enabled, so the flip
+  does not touch it and the dead-man neither records nor restores it.)*
 - **P8-26 the scanner's Windows leg.** An on-node command over `win-pwsh`
   returning the port's LISTEN rows; classified by the Linux rules; any
   inconclusive leg fails closed; `n/a-windows` retired. Pin: the scanner's
@@ -1220,7 +1222,7 @@ for a claim the gate already expresses is transcription):
 | Grant rows | `grant.allowed` / `grant.denied`, `enforcement_point = ssh_signing`, `peer_device_uuid` set; no new kind (60) | mjolnir's chain | `audit_entries` | permanent (hash chain) |
 | `agent.*` rows | the two existing kinds, their reason sets | mjolnir's chain | `audit_entries` | permanent |
 | Startup WARNs | the live-requester rows; the door's seat and pipe name | proxd → `proxd.log` | the log | the log's rotation |
-| 8.4's edit | `ListenAddress` lines; the firewall rule's state | the operator → `C:\ProgramData\ssh\sshd_config`, the firewall | the file; the recorded before-state | until rollback |
+| 8.4's edit | `ListenAddress` lines | the operator → `C:\ProgramData\ssh\sshd_config` | the file; the recorded before-state | until rollback |
 | The dead-man | the recorded before-state and the restore command | the operator → a scheduled task | the task definition | until disarmed |
 | The scanner's output | per-seat external probe + on-node LISTEN rows (the raw `ss`/`nmap`/`Get-NetTCPConnection` lines carry addresses) | thor → the stage dir | raw lines: the stage dir only, deleted on exit; names + class: the evidence transcript | raw: the run; names + class: permanent in git |
 | The `IdentityAgent` line | the twin's pipe path, for hosts named `*.mesh` | `enable` → the user's ssh config include | `%USERPROFILE%\.ssh\` (the existing include file) | until `enable --force` regenerates it or the operator removes it |
