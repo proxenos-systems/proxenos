@@ -6,12 +6,15 @@
 # The Windows twin of loopback-sshd-{linux,macos}.sh (runbook section 4b). On Windows
 # the inbox OpenSSH `sshd` service owns its own bind, so `ListenAddress` in
 # %ProgramData%\ssh\sshd_config decides; the flip writes the two loopback
-# lines, restarts the service and disables the inbound firewall rule
-# `OpenSSH-Server-In-TCP` ("OpenSSH SSH Server (sshd)").
+# lines and restarts the service. The inbound firewall rule
+# `OpenSSH-Server-In-TCP` ("OpenSSH SSH Server (sshd)") stays ENABLED: the
+# loopback bind is the exposure control (PRD decision 9, amended
+# 2026-10-15). The script records the rule's state and puts it back on
+# revert if something else turned it off.
 #
 #   loopback-sshd-windows.ps1 status            # what is recorded, what is listening
 #   loopback-sshd-windows.ps1 deadman [-DeadmanMinutes 20]   # FIRST: the two-trigger revert task
-#   loopback-sshd-windows.ps1 arm               # the edit, the restart, the rule off
+#   loopback-sshd-windows.ps1 arm               # the edit and the restart (the rule stays on)
 #   loopback-sshd-windows.ps1 verify            # loopback-only? claim verified + cancel the dead-man
 #   loopback-sshd-windows.ps1 revert            # put the box back as recorded
 #   loopback-sshd-windows.ps1 self-test         # hermetic; fakes every system call
@@ -305,7 +308,6 @@ function Invoke-Arm {
   [IO.File]::WriteAllText($cfg, $new, (New-Object Text.UTF8Encoding $false))
   Write-Log $g "ARMING ${g}: sshd_config written; restarting sshd"
   Sys-RestartSshd
-  if ($before['rule_enabled'] -eq 'True') { Sys-SetRule $false }
   $null = New-Exclusive (Armed-Path $g) 'armed'
   Write-Log $g "ARMED ${g}: listen=$(Get-ListenClass (Sys-Listeners $Port)) rule_enabled=$(Sys-RuleEnabled). Now: verify through the mesh, then the off-box gate"
 }
@@ -320,7 +322,6 @@ function Invoke-Verify {
   $addrs = Sys-Listeners $Port
   $cls = Get-ListenClass $addrs
   if ($cls -ne 'loopback') { throw "port $Port listens as '$cls', not loopback-only: the dead-man stays armed" }
-  if ((Read-Before $g)['rule_enabled'] -eq 'True' -and (Sys-RuleEnabled)) { throw "the firewall rule $($script:RuleName) is still enabled: the dead-man stays armed" }
   $server = Sys-SshServerAddress
   if ((Get-ListenClass @($server)) -ne 'loopback') {
     throw "this session's SSH_CONNECTION server address is '$server', not the loopback listener: verify from a session that came in through the mesh"
@@ -512,7 +513,7 @@ function Invoke-SelfTest {
     Chk 'deadman: the durable callback is a copy of this script' ((Get-FileHash (Join-Path (Gen-Dir $g) 'callback.ps1')).Hash) ((Get-FileHash $PSCommandPath).Hash)
     Throws 'a second deadman refuses' { Invoke-Deadman } 'already recorded'
     Invoke-Arm | Out-Null
-    Chk 'arm: loopback, rule off, one restart' ("$(Get-ListenClass (Sys-Listeners 22)) $($script:box.rule) $($script:box.restarts)") 'loopback False 1'
+    Chk 'arm: loopback, the rule left enabled, one restart' ("$(Get-ListenClass (Sys-Listeners 22)) $($script:box.rule) $($script:box.restarts)") 'loopback True 1'
     $script:box.ssh = '192.168.1.25'
     Throws 'verify refuses a LAN session' { Invoke-Verify } 'not the loopback listener'
     $script:box.ssh = '::1'
@@ -522,18 +523,19 @@ function Invoke-SelfTest {
     Chk 'a late callback after verify is a no-op' (Get-ListenClass (Sys-Listeners 22)) 'loopback'
     Invoke-Revert | Out-Null
     Chk 'manual revert of a verified flip restores the bytes' ([IO.File]::ReadAllText((Config-Path))) $orig
-    Chk 'manual revert: rule back on, generation released' ("$($script:box.rule) $(Test-Path (Current-Path))") 'True False'
+    Chk 'manual revert: rule on, generation released' ("$($script:box.rule) $(Test-Path (Current-Path))") 'True False'
 
     # (b) the dead-man fires before verify: rollback.
     Reset-Box
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.rule = $false   # something else turned the rule off mid-flip
     $Generation = $g; Invoke-Callback | Out-Null
     Chk 'callback before verify restores the recorded bytes' ([IO.File]::ReadAllText((Config-Path))) $orig
-    Chk 'callback: rule on, task gone, decision reverting' ("$($script:box.rule) $($script:box.tasks.ContainsKey($g)) $(Read-Small (Decision-Path $g))") 'True False reverting'
+    Chk 'callback: the recorded rule state back, task gone, decision reverting' ("$($script:box.rule) $($script:box.tasks.ContainsKey($g)) $(Read-Small (Decision-Path $g))") 'True False reverting'
     # A verifier paused before the decision wakes after the rollback, on a
     # box that (somehow) looks flipped again: the decision still refuses it.
     $null = New-Exclusive (Current-Path) $g
-    [IO.File]::WriteAllText((Config-Path), (Get-FlippedConfig $g5 $g 22)); $script:box.rule = $false
+    [IO.File]::WriteAllText((Config-Path), (Get-FlippedConfig $g5 $g 22))
     Throws 'a verify after the rollback cannot claim it' { Invoke-Verify } "decided 'reverting' first"
     Remove-Item -LiteralPath (Current-Path) -Force
 

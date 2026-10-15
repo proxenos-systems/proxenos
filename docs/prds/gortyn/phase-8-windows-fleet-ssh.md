@@ -290,6 +290,14 @@ kickoff's question number is in brackets.
    the Task Scheduler [Q12], rollback from the console mjolnir has. The
    runbook's five rules hold verbatim; the GATE stays off-box
    (`scan-ssh-exposure.sh --expect-loopback` from another machine).
+   **Amended 2026-10-15 (the operator, in the gortyn/8.4 session):** the
+   `OpenSSH SSH Server (sshd)` rule stays ENABLED; sshd's loopback bind is
+   the exposure control. Measured the same day from thor: mjolnir drops a
+   SYN to any port with no listener, allowed or not, so the off-box gate
+   (rule 4) can prove `:22` closed only with Windows Firewall's stealth mode
+   off for the Private profile — off permanently. VERIFY at the attended
+   flip, before relying on it: a SYN to mjolnir's LAN address on :22 draws
+   a refusal once the bind is loopback-only.
 10. **The carve-out is proven through the mesh FIRST; `win-pwsh` is a
     config line, not mechanism [Q2].** Before the sshd edit, `ssh <mjolnir
     uuid>.mesh` from mac-dev works (needs decision 9's `serve_ssh` and the

@@ -273,12 +273,36 @@ section's evidence and must include one deliberate firing of EACH dead-man
 trigger on a throwaway generation (PRD P8-25). Script:
 [`tools/gortyn-m24/loopback-sshd-windows.ps1`](../../../tools/gortyn-m24/loopback-sshd-windows.ps1).
 
+**House fleet only.** Like the rest of this runbook (§9), this is an operator
+action on the house fleet. Customers do not need it, and nothing in `proxd`
+performs, requires or checks it.
+
+**The flip card's first step: stealth mode off (an operator line on mjolnir,
+done once).** Windows Firewall silently drops a SYN to any port with no
+listener, allowed or not. Measured 2026-10-15 from thor: ports 23, 2222,
+5358, 2869, 10246, 10247 and 9955 all timed out at 3 s and none refused;
+5358, 2869, 10246 and 10247 have enabled allow rules. A drop reads `error`
+in the gate (§6: "A DROP firewall reads `error`, not `closed`"), so by PRD
+decision 9 as amended 2026-10-15, stealth mode is turned OFF permanently for
+the Private profile. In an elevated console:
+
+```powershell
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile'
+$null = New-Item -Path $k -Force
+Set-ItemProperty -Path $k -Name DisableStealthMode -Type DWord -Value 1
+```
+
+The registry location is assumed (the "Disable stealth mode" policy); the
+probe is the proof. From thor, `nc -z -G 3 mjolnir.idealsolenoid.com 23`
+must answer with a refusal, not a timeout, before anything below runs.
+
 **Which box.** mjolnir, alone (rule 1: one box at a time). It comes after
 the four Unix seats, and its only rollback path is its own console. **saga is
 NOT flipped:** its sshd is how the CI runner is reached, and saga is a
-test-mesh seat that holds no keys. Whether saga appears in the gate's seat list
-with `expect=open` or is left out of the list is the operator's decision
-before the gate run (kickoff Q1). It is open as of this writing.
+test-mesh seat that holds no keys. It stays in the gate's seat list, marked
+`expect=open` (the operator, 2026-10-15, kickoff Q1). The exception is
+recorded in every report rather than hidden, and the gate still catches
+saga becoming unobservable. Flipping saga later means deleting the marker.
 
 **The mechanism.** The inbox OpenSSH `sshd` service owns its own bind, so
 `ListenAddress` in `C:\ProgramData\ssh\sshd_config` decides (cited:
@@ -367,11 +391,12 @@ directory holding the script:
     `ListenAddress 127.0.0.1` and `ListenAddress ::1` before the first
     `Match` line and keeps CRLF. VERIFY at the attended run that `::1`
     parses; this `sshd -t` is the proof.
-  - It writes the file in place, keeping its ACL, runs `Restart-Service
-    sshd`, and disables the rule if it was enabled.
-- **N = 20 min** is a default pending the attended measurement; the Unix
-  twins use 15. Measure the bridge check plus two gate runs from thor, then
-  keep or change N.
+  - It writes the file in place, keeping its ACL, and runs `Restart-Service
+    sshd`. The rule `OpenSSH-Server-In-TCP` stays ENABLED (PRD decision 9,
+    amended 2026-10-15): the loopback bind is the exposure control.
+- **N = 20 min** (the operator, 2026-10-15); the Unix twins use 15. Time
+  the flip from `arm` through the second gate run, record it in the
+  transcript, and shorten N afterwards if the flip takes well under 10 min.
 - **Run `arm` from the console, never over ssh:** restarting the service may
   end ssh sessions. VERIFY at the attended run.
 
@@ -387,7 +412,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <dir>\loopback-sshd-windows.
 decision file for `verified` and cancels the task:
 
 - the port's listening set is loopback-only;
-- the rule is off, if it was on before;
 - this session's `SSH_CONNECTION` server address is loopback.
 
 An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
@@ -419,16 +443,12 @@ external leg `closed`. Two blockers to settle before the window:
   2026-09-30, and thor's `fleet.env` notes them back on LAN `:22`, where they
   would fail `--expect-loopback`. The operator removed them from the list on
   2026-10-15, and the transcript says so.
-- **Windows Firewall drops; it does not refuse.** Measured 2026-10-15 from
-  thor: ports 23 and 2222 on mjolnir, which have no allow rule and no
-  listener, timed out at 3 s and never refused. Once the flip disables the
-  sshd rule, the external leg on `:22` will read `error` (§6: "A DROP
-  firewall reads `error`, not `closed`") and the gate fails closed on this
-  run and every later one. **OPEN QUESTION for the operator** (decision 9
-  names the rule disabled): keep the rule enabled, or turn Windows' silent
-  drop off for the gate (§6's macOS stealth-mode precedent). With the rule
-  enabled, the listener is the exposure and a SYN to the LAN address should
-  draw a refusal (VERIFY). The tool is not changed for either.
+- **The external leg needs stealth mode off** (the flip card's first step,
+  above). VERIFY before relying on the gate: once the bind is loopback-only,
+  a SYN to mjolnir's LAN address on `:22` draws a refusal. Check with `nc -z
+  -G 3 mjolnir.idealsolenoid.com 22` from thor, which must be refused, not
+  time out. If it times out, the gate reads `error` and fails closed. That is
+  the posture to fix, never the tool.
 
 **Rollback (§7's shape).** From the console:
 
@@ -437,16 +457,18 @@ external leg `closed`. Two blockers to settle before the window:
 ```
 
 - It writes the recorded `sshd_config` back byte for byte (its sha256 is
-  G5's), restarts sshd and re-enables the rule only if it was on.
+  G5's) and restarts sshd. If the rule was on when `deadman` recorded it and
+  something has since turned it off, `revert` turns it back on.
 - It cancels the task and releases the generation, keeping the decision and
   ownership tombstones.
 - It is idempotent and safe on a generation that never armed.
 - With the checkout unavailable: copy
   `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over
-  `C:\ProgramData\ssh\sshd_config`, then run `Restart-Service sshd` and
-  `Enable-NetFirewallRule -Name OpenSSH-Server-In-TCP`. Later, run `revert`
-  from a checkout to clear the task and the generation. Escalation when a
-  dead-man does not fire: the console.
+  `C:\ProgramData\ssh\sshd_config` and run `Restart-Service sshd`. Later,
+  run `revert` from a checkout to clear the task and the generation.
+  Escalation when a dead-man does not fire: the console.
+- Stealth mode stays off after a rollback: it is a standing posture (decision
+  9 as amended), not part of the flip.
 
 **Session 0 (PRD §Risks).**
 
@@ -455,6 +477,16 @@ external leg `closed`. Two blockers to settle before the window:
   measured that such a process cannot SIGN through the agent pipe at proxd's
   level. So `win-pwsh` over the mesh can administer mjolnir, but a proxd
   started from such a session is not a supported seat.
+
+**The flip card's last step: cleanup (one operator line on mjolnir, after
+the gate has passed twice).**
+
+```powershell
+Remove-Item -Recurse -Force "$env:TEMP\lsw-selftest-*", 'C:\Users\dustin\m84\selftest', 'C:\Users\dustin\m83\state-20261015T054924Z'
+```
+
+These are the self-test copies (kept through the flip) and the 8.3 live
+check's state copy, which holds mjolnir's mesh keys.
 
 ## §5 The dead-man
 
