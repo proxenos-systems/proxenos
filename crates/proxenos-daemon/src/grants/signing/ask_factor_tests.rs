@@ -549,14 +549,20 @@ async fn a_factor_enrolled_mid_ask_is_never_a_candidate() {
 /// no-helper case too: on Linux's map Touch ID has no helper, so its file is
 /// dropped by the read and the preferred kind never leads — the token
 /// answers; on macOS's map both kinds are served, and the preference leads.
-/// This lane's own map is one of the two.
+/// `Platform::CURRENT`, the map the daemon actually uses, is pinned to this
+/// lane's, one of the two.
 #[tokio::test]
 async fn a_preferred_kind_leads_only_where_its_platform_serves_it() {
     use crate::approval::runner::{Platform, helper_file_name_on};
-    assert!(matches!(
-        Platform::CURRENT,
-        Platform::Macos | Platform::Linux
-    ));
+    // The daemon resolves its helpers by `Platform::CURRENT`: pin it to this
+    // lane's map, one of the two the table runs (a Mac resolving as Linux, or
+    // the reverse, turns this red).
+    let lane = if cfg!(target_os = "macos") {
+        Platform::Macos
+    } else {
+        Platform::Linux
+    };
+    assert_eq!(Platform::CURRENT, lane);
     for (platform, want) in [
         (Platform::Linux, FactorKind::YubikeyPiv),
         (Platform::Macos, FactorKind::MacosSecureEnclave),
