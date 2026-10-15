@@ -8,7 +8,8 @@
 #   scripts/gate.sh fast     inner-loop:     lockfiles, fmt, clippy, spike check, nextest
 #                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
-#                            x86_64-pc-windows-gnu (~30 s warm; see below)
+#                            x86_64-pc-windows-gnu, plus CI's rustdoc for the
+#                            host and that target (~30 s warm; see below)
 #   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
 #   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
 #                            checks (~6 s warm; ALSO run by the full tier)
@@ -87,6 +88,17 @@ if [ "$tier" = win ]; then
     exit 2
   fi
   run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --all-targets -- -D warnings
+  # CI's rustdoc step, as the linux, macos and windows jobs all run it. An
+  # intra-doc link to an item behind cfg(windows), cfg(unix) or a test seam
+  # resolves on one target and is a broken link on another, so it fails CI
+  # with every clippy green (gortyn/8.3's PR #648 lost a round to it). The
+  # host build is CI's command for this host's own lane (a Mac does not see a
+  # cfg(target_os = "linux") link); the gnu target stands in for the windows
+  # lane, as clippy does above. Measured on a Mac (2026-10-14): both together
+  # add ~3 s after an edit to a leaf crate, ~15-18 s after an edit to
+  # proxenos-types, ~27 s when no doc output exists yet.
+  run "win (doc host)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+  run "win (doc $win_target)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --target "$win_target"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (win)"; exit 1; fi
   echo "GATE: PASSED (win)"; exit 0
 fi
