@@ -417,6 +417,9 @@ struct NamedPipeState {
     /// [`PendingInstance`] return a cancelled accept's instance there without
     /// ever dropping one that is already connected.
     accept_lock: tokio::sync::Mutex<()>,
+    /// The pids of anonymous clients [`Listener::accept`] already WARNed for
+    /// (gortyn/8.3 review, N4); bounded by [`UNATTRIBUTED_WARN_CAP`].
+    unattributed_warned: std::sync::Mutex<std::collections::HashSet<i32>>,
     name: std::ffi::OsString,
     /// `Some` for a `bind_pipe_scoped` listener: the scoped security descriptor
     /// re-applied to every successor instance minted on accept. `None` keeps the
@@ -442,6 +445,21 @@ pub enum RawPipeClient {
         /// The connected instance, for the caller to close.
         server: NamedPipeServer,
     },
+}
+
+/// How many distinct anonymous client pids [`Listener::accept`] WARNs for
+/// before the rest log at debug: the host agent door's cap for its own
+/// refused principals (proxenos-daemon's `REFUSAL_WARN_CAP`).
+#[cfg_attr(not(windows), allow(dead_code))]
+const UNATTRIBUTED_WARN_CAP: usize = 64;
+
+/// Whether this anonymous client is the first of its pid, and so WARNs
+/// (gortyn/8.3 review, N4). The pid is the only handle such a client has, so
+/// a recycled pid reads as a repeat; the set is bounded, so a process looping
+/// on fresh pids cannot grow it. Pure, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn first_unattributed(warned: &mut std::collections::HashSet<i32>, pid: i32) -> bool {
+    warned.len() < UNATTRIBUTED_WARN_CAP && warned.insert(pid)
 }
 
 /// An instance taken from the slot while its `connect` is pending. Dropped
@@ -650,6 +668,7 @@ impl Listener {
             inner: ListenerInner::NamedPipe(NamedPipeState {
                 server: std::sync::Mutex::new(Some(server)),
                 accept_lock: tokio::sync::Mutex::new(()),
+                unattributed_warned: std::sync::Mutex::default(),
                 name,
                 security,
             }),
@@ -780,12 +799,31 @@ impl Listener {
                     return Ok((peer.clone(), Connection::from_parts(server, peer)));
                 }
                 // R39: a client without a readable SID is never served here.
+                // Each pid WARNs once, as the door's refusals do (review N4):
+                // a process opening this pipe anonymously in a loop must not
+                // flood the log.
                 RawPipeClient::Unattributed { pid, error, server } => {
-                    tracing::warn!(
+                    let first = first_unattributed(
+                        &mut state
+                            .unattributed_warned
+                            .lock()
+                            .expect("named-pipe listener mutex poisoned"),
                         pid,
-                        %error,
-                        "named-pipe client pid {pid} read, its SID unreadable; closing"
                     );
+                    if first {
+                        tracing::warn!(
+                            pid,
+                            %error,
+                            "named-pipe client pid {pid} read, its SID unreadable; closing \
+                             (later connections from this process log at debug)"
+                        );
+                    } else {
+                        tracing::debug!(
+                            pid,
+                            %error,
+                            "named-pipe client pid {pid} read, its SID unreadable; closing"
+                        );
+                    }
                     self.rejected.fetch_add(1, Ordering::Relaxed);
                     drop(server);
                 }
@@ -982,21 +1020,31 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
 ///
 /// `None` unless `pipe` is a local pipe path whose twin is one too (the
 /// 256-unit name limit, [`is_local_pipe_path`]), and unless its name is one
-/// Win32's open leaves as written: no `/` (turned into `\`, with `.` and `..`
-/// resolved) and no trailing dot or space (dropped). Such a name would be
-/// listed under one spelling and opened under another, so proxd's early
-/// check, its bind and `enable` could each name a different pipe. It is
-/// refused, never rewritten (gortyn/8.3 review, D4). Each caller phrases its
-/// own refusal. Pure string arithmetic, so every lane compiles and tables it.
+/// Win32's open leaves as written ([`pipe_name_opens_as_written`]). Such a
+/// name would be listed under one spelling and opened under another, so
+/// proxd's early check, its bind and `enable` could each name a different
+/// pipe. It is refused, never rewritten (gortyn/8.3 review, D4). Each caller
+/// phrases its own refusal. Pure string arithmetic, so every lane compiles and
+/// tables it.
 pub fn agent_door_pipe_name(pipe: &Path) -> Option<PathBuf> {
     let name = local_pipe_name(pipe)?;
-    if name.contains('/') || name.ends_with(['.', ' ']) {
+    if !pipe_name_opens_as_written(name) {
         return None;
     }
     let mut twin = pipe.as_os_str().to_os_string();
     twin.push("-agent");
     let twin = PathBuf::from(twin);
     is_local_pipe_path(&twin).then_some(twin)
+}
+
+/// Whether Win32's open leaves a pipe NAME as written: no `/` (turned into
+/// `\`, with `.` and `..` resolved) and no trailing dot or space (dropped),
+/// as proxenos-daemon's `the_door_pipe_refusal_agrees_with_what_the_os_opens`
+/// measures on the Windows lane. The ONE predicate: [`agent_door_pipe_name`]
+/// applies it to the daemon pipe's name, and `enable` applies it again to the
+/// door name it writes (gortyn/8.3 review, N3).
+pub fn pipe_name_opens_as_written(name: &str) -> bool {
+    !(name.contains('/') || name.ends_with(['.', ' ']))
 }
 
 /// The two local pipe-path prefixes, matched case-insensitively.
@@ -1305,7 +1353,10 @@ mod accept_fault_tests {
 // tables run identically on every lane — Windows is not their only reader.
 #[cfg(test)]
 mod pipe_name_tests {
-    use super::{agent_door_pipe_name, is_local_pipe_path, local_pipe_name, runtime_dir_listeners};
+    use super::{
+        UNATTRIBUTED_WARN_CAP, agent_door_pipe_name, first_unattributed, is_local_pipe_path,
+        local_pipe_name, runtime_dir_listeners,
+    };
     use std::path::{Path, PathBuf};
 
     /// P8-11 / gortyn/8.1 kickoff Q1 (moved with the predicate at 8.3): what
@@ -1358,6 +1409,26 @@ mod pipe_name_tests {
             "the name, as spelled, after either prefix"
         );
         assert_eq!(local_pipe_name(Path::new("/run/user/501/x.sock")), None);
+    }
+
+    /// gortyn/8.3 review, N4: the host IPC pipe WARNs once per anonymous pid —
+    /// a repeat is silent, a NEW pid still WARNs — and past the cap every new
+    /// pid logs at debug.
+    #[test]
+    fn the_unattributed_pipe_client_warnings_table() {
+        let mut warned = std::collections::HashSet::new();
+        assert!(first_unattributed(&mut warned, 20));
+        assert!(!first_unattributed(&mut warned, 20), "a repeat of the pid");
+        assert!(first_unattributed(&mut warned, 21), "a NEW anonymous pid");
+
+        let mut full = std::collections::HashSet::new();
+        for pid in 0..i32::try_from(UNATTRIBUTED_WARN_CAP).unwrap() {
+            assert!(first_unattributed(&mut full, pid));
+        }
+        assert!(
+            !first_unattributed(&mut full, -1),
+            "past the cap a new pid logs at debug"
+        );
     }
 
     /// P8-17: ONE derivation, the socket rule's pipe arm — the daemon pipe's

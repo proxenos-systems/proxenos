@@ -519,24 +519,25 @@ mod proptests {
 
 /// gortyn/8.3 (P8-18; operator ruling 2026-10-14 on review Q-B): the Windows
 /// door's SID gate, as a pure table on every lane. STRICT equality, so
-/// `LocalSystem` — which the R39 DACL admits — is refused like anyone else.
+/// `LocalSystem` — which the R39 DACL admits — is refused like anyone else. A
+/// client with no SID never reaches it (review N7): the order table's
+/// unattributed rows refuse it first.
 #[test]
 fn the_pipe_peer_verdict_table() {
     use super::host_door::pipe_peer_verdict;
     const OWNER: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
     // (peer sid, daemon sid, admitted)
     for (peer, daemon, want) in [
-        (Some(OWNER), OWNER, true),
+        (OWNER, OWNER, true),
         (
-            Some("S-1-5-21-720390108-2935705586-3133287330-1005"),
+            "S-1-5-21-720390108-2935705586-3133287330-1005",
             OWNER,
             false,
         ),
-        (Some("S-1-5-18"), OWNER, false),
-        (Some("S-1-5-20"), OWNER, false),
-        (None, OWNER, false),
-        (Some(""), OWNER, false),
-        (Some("S-1-5-18"), "S-1-5-18", true),
+        ("S-1-5-18", OWNER, false),
+        ("S-1-5-20", OWNER, false),
+        ("", OWNER, false),
+        ("S-1-5-18", "S-1-5-18", true),
     ] {
         assert_eq!(
             pipe_peer_verdict(peer, daemon),
@@ -584,36 +585,66 @@ fn the_pipe_client_refusal_order_table() {
     }
 }
 
-/// gortyn/8.3 review, D2: which door refusals WARN. The first of each
-/// distinct (kind, SID) does, so a NEW foreign principal is never hidden behind
-/// an earlier one. An anonymous client (no SID) WARNs once per kind. Past the
-/// cap, every new key logs at debug.
+/// gortyn/8.3 review, D2, N1 and N2: which door refusals WARN. Each refused
+/// principal once: another account by SID, an anonymous client by pid, so a
+/// NEW one is never hidden behind an earlier one. Those share the cap, and the
+/// first of proxd's own refusals and the first anonymous client are reserved.
 #[test]
 fn the_door_refusal_warnings_table() {
     use super::host_door::{PipeRefusal, REFUSAL_WARN_CAP, RefusalWarnings};
     let mut warned = RefusalWarnings::default();
     let system = Some("S-1-5-18");
     let other = Some("S-1-5-21-720390108-2935705586-3133287330-1005");
-    assert!(warned.first(PipeRefusal::OtherAccount, system));
-    assert!(!warned.first(PipeRefusal::OtherAccount, system), "a repeat");
+    assert!(warned.first(PipeRefusal::OtherAccount, system, Some(10)));
     assert!(
-        warned.first(PipeRefusal::OtherAccount, other),
+        !warned.first(PipeRefusal::OtherAccount, system, Some(11)),
+        "a repeat of the account, whatever its pid"
+    );
+    assert!(
+        warned.first(PipeRefusal::OtherAccount, other, Some(10)),
         "a NEW foreign principal WARNs after another one did"
     );
-    assert!(warned.first(PipeRefusal::Unattributed, None));
+    assert!(warned.first(PipeRefusal::Unattributed, None, Some(20)));
     assert!(
-        !warned.first(PipeRefusal::Unattributed, None),
-        "anonymous clients share one key per kind"
+        !warned.first(PipeRefusal::Unattributed, None, Some(20)),
+        "a repeat of the anonymous process"
     );
-    assert!(warned.first(PipeRefusal::SelfDial, None));
+    assert!(
+        warned.first(PipeRefusal::Unattributed, None, Some(21)),
+        "a NEW anonymous process WARNs (review N2)"
+    );
+    assert!(warned.first(PipeRefusal::SelfDial, None, Some(1)));
+    assert!(
+        !warned.first(PipeRefusal::SelfDial, None, Some(1)),
+        "a repeat"
+    );
 
+    // Foreign SIDs and anonymous pids share the cap; neither crowds out
+    // proxd's own first refusal or the first anonymous client (review N1).
     let mut full = RefusalWarnings::default();
     for n in 0..REFUSAL_WARN_CAP {
-        assert!(full.first(PipeRefusal::OtherAccount, Some(&format!("S-1-5-21-{n}"))));
+        let sid = format!("S-1-5-21-{n}");
+        assert!(full.first(PipeRefusal::OtherAccount, Some(&sid), Some(7)));
     }
     assert!(
-        !full.first(PipeRefusal::OtherAccount, Some("S-1-5-21-cap")),
+        !full.first(PipeRefusal::OtherAccount, Some("S-1-5-21-cap"), Some(7)),
         "past the cap a new principal logs at debug"
+    );
+    assert!(
+        full.first(PipeRefusal::SelfDial, None, Some(1)),
+        "the self-dial's first WARN is reserved"
+    );
+    assert!(
+        full.first(PipeRefusal::OwnProcess, other, Some(1)),
+        "the own-process first WARN is reserved"
+    );
+    assert!(
+        full.first(PipeRefusal::Unattributed, None, Some(30)),
+        "the first anonymous client's WARN is reserved"
+    );
+    assert!(
+        !full.first(PipeRefusal::Unattributed, None, Some(31)),
+        "past the cap a second anonymous process logs at debug"
     );
 }
 
@@ -1929,7 +1960,8 @@ fn every_declared_close_reason_is_reachable_and_the_writers_are_counted() {
 #[cfg(windows)]
 mod pipe {
     use super::super::host_door::{
-        DoorPipeIdentity, bind_door_pipe, classify_door_pipe, run_door_pipe_accept_loop,
+        DoorPipeIdentity, PipeRefusals, bind_door_pipe, classify_door_pipe,
+        run_door_pipe_accept_loop,
     };
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -2002,14 +2034,17 @@ mod pipe {
 
     /// One door, one client, under the given daemon identity: whether the
     /// client reached the driver queue, whether it was disconnected, and what
-    /// the loop counted as refused.
-    async fn one_client_under(daemon: DoorPipeIdentity) -> (bool, bool, u64) {
+    /// the loop counted as refused, by kind (review N5).
+    async fn one_client_under(daemon: DoorPipeIdentity) -> (bool, bool, PipeRefusals) {
         one_client_with_qos(daemon, None).await
     }
 
     /// [`one_client_under`], the client opening at the given security QoS
     /// (`None`: tokio's default, identification).
-    async fn one_client_with_qos(daemon: DoorPipeIdentity, qos: Option<u32>) -> (bool, bool, u64) {
+    async fn one_client_with_qos(
+        daemon: DoorPipeIdentity,
+        qos: Option<u32>,
+    ) -> (bool, bool, PipeRefusals) {
         let door = unique_door();
         let listener = bind_door_pipe(&door).expect("bind");
         let (handle, mut queue) = watched_handle();
@@ -2059,7 +2094,7 @@ mod pipe {
             admitted,
             "a client at the daemon's own SID must be admitted"
         );
-        assert_eq!(refused, 0);
+        assert_eq!(refused, PipeRefusals::default());
     }
 
     /// A client of ANOTHER account — here, the daemon is named as
@@ -2075,7 +2110,14 @@ mod pipe {
         .await;
         assert!(!admitted, "a foreign account reached the driver queue");
         assert!(disconnected, "the refused client is disconnected");
-        assert_eq!(refused, 1, "the refusal is counted");
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                other_account: 1,
+                ..PipeRefusals::default()
+            },
+            "the refusal is counted, as another account's"
+        );
     }
 
     /// proxd's OWN process never reaches its door's queue, even carrying the
@@ -2094,14 +2136,22 @@ mod pipe {
             "the daemon's own process reached the driver queue"
         );
         assert!(disconnected, "the daemon's own connection is disconnected");
-        assert_eq!(refused, 1);
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                own_process: 1,
+                ..PipeRefusals::default()
+            },
+            "refused as proxd's own process, not as a self-dial or another account"
+        );
     }
 
     /// Review F6: proxd's OWN upstream dial — anonymous, as
     /// `proxenos_ipc::UPSTREAM_PIPE_QOS` opens it — now REACHES the door's
     /// gates and is refused and counted there, instead of vanishing inside
-    /// `proxenos_ipc` as an unreadable credential. Which gate refuses it is
-    /// the order table's (`the_pipe_client_refusal_order_table`).
+    /// `proxenos_ipc` as an unreadable credential. It is refused as the
+    /// self-dial on the live pipe, as in the order table
+    /// (`the_pipe_client_refusal_order_table`; review N5).
     #[tokio::test]
     async fn the_daemons_own_anonymous_dial_is_refused_at_the_door() {
         let (admitted, disconnected, refused) = one_client_with_qos(
@@ -2114,7 +2164,14 @@ mod pipe {
         .await;
         assert!(!admitted, "an anonymous self-dial reached the driver queue");
         assert!(disconnected, "the self-dial is disconnected");
-        assert_eq!(refused, 1, "the door counts it: it reached the gates");
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                self_dial: 1,
+                ..PipeRefusals::default()
+            },
+            "the door counts it as the self-dial: it reached the gates"
+        );
     }
 
     /// An anonymous client that is not proxd is refused as unattributed:
@@ -2131,6 +2188,13 @@ mod pipe {
         .await;
         assert!(!admitted, "an anonymous client reached the driver queue");
         assert!(disconnected, "the anonymous client is disconnected");
-        assert_eq!(refused, 1);
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                unattributed: 1,
+                ..PipeRefusals::default()
+            },
+            "refused as unattributed"
+        );
     }
 }

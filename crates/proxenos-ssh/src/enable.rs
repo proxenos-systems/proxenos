@@ -436,13 +436,18 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 /// verbatim and listed the agent's key. (`"\\\\.\\pipe\\<name>"` worked too,
 /// and reads badly in `ssh -G` and in the notice.)
 ///
-/// `None` for a path that is not a local pipe. Its input is always
-/// `proxenos_ipc::agent_door_pipe_name`'s twin, which refuses a name Win32's
-/// open would rewrite (gortyn/8.3 review, D4). So the name written here is
-/// the one the existence check listed, and the one OpenSSH opens.
+/// `None` for a path that is not a local pipe, and for a name Win32's open
+/// would rewrite (`proxenos_ipc::pipe_name_opens_as_written`): the existence
+/// check reads the name as given, verbatim under `\\?\`, while OpenSSH opens
+/// `//./pipe/<name>` through the rewrite, so for such a name the line could
+/// reach a different pipe than the one checked. `enable` passes the twin
+/// from `proxenos_ipc::agent_door_pipe_name`, which already refuses such a
+/// name (D4); the check is repeated here so that no input, from any caller,
+/// can break that agreement (gortyn/8.3 review, N3).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
-    proxenos_ipc::local_pipe_name(door).map(|name| format!("//./pipe/{name}"))
+    let name = proxenos_ipc::local_pipe_name(door)?;
+    proxenos_ipc::pipe_name_opens_as_written(name).then(|| format!("//./pipe/{name}"))
 }
 
 /// The Windows host agent door `--identity-agent` will point OpenSSH at
@@ -1659,10 +1664,18 @@ mod tests {
             assert!(!listed, "{daemon}: refused before any listing");
         }
 
-        // The form, for both local prefixes and any case — and nothing else.
+        // The form, for both local prefixes and any case — and nothing else:
+        // never a name the open's rewrite would change, under either prefix,
+        // whoever the caller (review N3; these rows were F2's, dropped at D4).
         for (door, form) in [
             (r"\\.\pipe\proxenos-agent", Some("//./pipe/proxenos-agent")),
             (r"\\?\PIPE\Proxenos-Agent", Some("//./pipe/Proxenos-Agent")),
+            (r"\\?\pipe\a/../proxenos-agent", None),
+            (r"\\.\pipe\x/proxenos-agent", None),
+            (r"\\?\pipe\proxenos-agent.", None),
+            (r"\\.\pipe\proxenos-agent ", None),
+            (r"\\?\pipe\..", None),
+            (r"\\.\pipe\proxenos.agent", Some("//./pipe/proxenos.agent")),
             ("//./pipe/proxenos-agent", None),
             ("/run/user/501/proxenos-501-agent.sock", None),
         ] {
