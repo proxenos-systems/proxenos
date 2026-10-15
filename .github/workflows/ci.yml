@@ -785,16 +785,20 @@ jobs:
     # Bounds a wedged box. The self-hosted arm measures ~2 min warm; the
     # hosted arm builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
+    # Git for Windows sets core.autocrlf=true in its system config, which
+    # writes every text file CRLF unless an eol rule says otherwise. Turned
+    # off here, a checkout writes the repository's bytes (LF) on every
+    # branch, whether or not that branch carries the .gitattributes rules.
+    # Environment config, not `git config --global`: the self-hosted
+    # runner's service account has no writable global config (its HOME
+    # resolves under Program Files). It outranks the system file, reaches
+    # every git the job starts, actions/checkout's included, and persists
+    # nothing on the box.
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
     steps:
-      - name: Check out files as committed, no CRLF conversion
-        # Git for Windows defaults to core.autocrlf=true, which writes every
-        # text file CRLF unless an eol rule says otherwise. With it off, a
-        # checkout writes the repository's bytes (LF) on every branch,
-        # whether or not that branch carries the .gitattributes rules. Set
-        # before checkout, which carries the global config into its own runs.
-        # On the persistent runner it stays set for its account.
-        shell: bash
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # See the macos job's checkout comment: default `clean` runs
@@ -810,7 +814,7 @@ jobs:
         # byte for byte. A checkout made before a rule existed keeps its CRLF
         # files (checkout and reset rewrite only what changed), so a persistent
         # runner's tree can disagree with the rules this commit carries; the
-        # autocrlf step above stops new CRLF, not the CRLF already written.
+        # job's autocrlf setting stops new CRLF, not the CRLF already written.
         # The job heals it here: drop ONLY the CRLF paths from the index and
         # reset, which rewrites those files under this commit's attributes.
         # Every other file keeps its mtime, so cargo rebuilds only the crates
