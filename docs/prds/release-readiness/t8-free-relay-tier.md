@@ -127,8 +127,19 @@ Three goals, each answered once in §Warrant:
      configured BASIC issuer key at startup, and has no identifying-line
      lift at all.
    - **Rig keys exist only in a rig/test build:** a separate build whose
-     compiled-in production set is EMPTY, and which reads its rig key from
-     config. The identifying-line lift exists only in that build.
+     trusted production set is EMPTY. It reads its rig key from config,
+     but accepts it only if it matches a test-only public key compiled
+     into that rig artifact. An arbitrary configured key is not authority:
+     in particular, copying a production public key into rig config must
+     refuse startup. Rig keys are generated separately and never promoted
+     to production issuers; changing the rig's allowed key needs a rebuild.
+     The identifying-line lift exists only in this artifact.
+   - **Build selection is explicit and exclusive.** Mixed production/rig
+     features fail the build; a release artifact with an empty production
+     set refuses startup. Neither `debug_assertions` nor an empty set
+     selects the rig or enables its lift. The release packaging check
+     rejects a rig artifact and any overlap between production and test
+     issuer keys.
    - So no config edit on a serving box can add an issuer key or turn the
      lift on.
 
@@ -237,10 +248,10 @@ Every stream the test period adds or changes. Numbers marked N are in
 | FREE issuer key: generation | the entitlementd host, at T8.10's entry, by the operator, before the free-box release build (its public half is compiled in) | software P-256 | the service operator |
 | FREE issuer key: at rest | entitlementd, a file of mode 0600, zeroized in use | plaintext file, software | the service operator |
 | FREE issuer key: public halves | a PLURAL set compiled into the free-box build (finding #17; §Calls 5) | public | anyone; trusted only on free boxes |
-| FREE issuer key: rotation | a new key joins the pinned set before the old one leaves | as at rest | the service operator |
+| FREE issuer key: rotation | release and roll a build pinning old + new public keys, then switch entitlementd's mint; after old vouchers expire, release and roll a build removing the old key (a compromise may require immediate removal) | private key as at rest; public pins in the two release artifacts; no config-pinned addition | the service operator |
 | FREE issuer key: backup | none (hypothesis H5: FREE vouchers are short-lived, so a lost key is replaced by rotation); the key file lives off any backed-up volume | — | — |
 | FREE issuer key: leak | mints FREE admission for any root; recovered by rotation; never trusted on paid boxes (rule 13) | — | — |
-| Rig FREE key (T8.5–T8.10 tests) | the rig box only; never in a production pinned set | software | the session's builder |
+| Rig FREE key (T8.5–T8.10 tests) | generated for tests separately; private half on the rig only, public half compiled into its rig artifact and matched against config; never promoted to a production issuer | software private key; public build pin | the session's builder |
 | Mesh root private key | the phone's Secure Enclave; signs the three root proofs | hardware-held | no one else (decision 8) |
 | Device transport keys | unchanged | unchanged | unchanged |
 
@@ -1122,8 +1133,9 @@ file. B-numbers are build sessions (§Session plan).
   refuses any label outside {box, tier}.
 - Rule 9's logging: the INFO ceiling in code, `iroh_relay` at `error`, no
   span fields, `events_jsonl` unset. The rig lift is key-coupled through
-  the compiled-in production key set (§Calls 5): the lift is available only
-  when no compiled-in production key is pinned.
+  the two exclusive artifact kinds (§Calls 5). The rig's compiled test-key
+  allow-list constrains its config; an empty production set alone never
+  authorizes a configured key or enables identifying lines.
 - **D1 (ruled option 2):** vendor iroh-relay under `third_party/iroh-relay`
   with the patch (tenant tags and live byte counters) kept as a `.patch`
   beside it, under a security review. Wire the tag, and wire the rolling
@@ -1139,6 +1151,12 @@ file. B-numbers are build sessions (§Session plan).
   rig box (the expiry sweep, caps, journal by fixture values, metrics
   export) on a CI-green head. The deny-list arm moves to `T8.7.jsonl` (it
   needs B6's reload).
+  Build/startup tests cover both artifacts: a release refuses every
+  configured issuer and cannot lift logging; a rig refuses production
+  public keys (including a rotated overlap set) and any unlisted test key;
+  mixed features and release packaging of a rig fail. Splicing out the
+  rig-key comparison must turn its production-key fixture RED. Rotation
+  exercises old-only, old + new, and new-only release artifacts.
 
 ### T8.7 — the budgets and the deny-list (B6; after T8.2)
 
