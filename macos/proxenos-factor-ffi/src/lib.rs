@@ -13,7 +13,8 @@
 //! place. Nothing is allocated across the boundary, so the Swift side frees
 //! nothing. The Swift wrapper calls these functions from ONE file,
 //! `macos/proxenos-approval/FactorFFI.swift`, which the macOS signing-files
-//! check (P7-15, not yet landed) will byte-pin beside this crate.
+//! check (`macos/tools/assert-signing-files.sh`, P7-15) byte-pins beside this
+//! crate.
 //!
 //! **The card reads** run through PCSC.framework (no entitlement: 7.0 G4),
 //! SHARED and with no transaction, each call opening the card by its serial

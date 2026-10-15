@@ -11,9 +11,10 @@
 // (crates/proxenos-piv-card, 7.2b), over PCSC.framework with no entitlement,
 // made before or after a CryptoTokenKit signature and never during one.
 //
-// The macOS signing-files check (P7-15, a later gortyn/7.2b commit: not yet
-// landed) will byte-pin this file with the shim and the build script; main.swift declares no C binding, so an edit to the
-// Touch ID or banner code never fires the pin.
+// The macOS signing-files check (macos/tools/assert-signing-files.sh, P7-15)
+// byte-pins this file with the shim, the two crates it links and the build
+// script. main.swift, Kind.swift and ClassifyToken.swift declare no C binding,
+// so an edit to the Touch ID or banner code never fires the pin.
 
 import Foundation
 import ProxenosFactorFFI

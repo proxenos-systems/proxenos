@@ -2,8 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 
 // Kind.swift — the helper's failure kinds: proxd's closed `factor_failure` set
-// (proxenos_grants::approval::FactorFailure) as this helper reports it, minus
-// `signature_invalid`, which only proxd may author. Its own file so the
+// (proxenos_grants::approval::FactorFailure) as this helper reports it — every
+// kind but `signature_invalid`, which only proxd may author, and
+// `pin_required`, which only the Linux helper reports. Its own file so the
 // classifier's test executable (tests/main.swift) compiles without main.swift.
 
 enum Kind: String, Error {

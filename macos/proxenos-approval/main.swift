@@ -38,9 +38,11 @@
 // enroll: proxenos-approval/1
 //         ok <file> <factor fingerprint> | failed <reason>
 //
-// <kind> is proxd's closed `factor_failure` set (proxenos_grants::approval::
-// FactorFailure) minus `signature_invalid`, which only proxd may author. An
-// error no row names is `helper_unavailable`, never a new free-text value.
+// <kind> is one of proxd's closed `factor_failure` set (proxenos_grants::
+// approval::FactorFailure) this helper reports (Kind.swift): every kind but
+// `signature_invalid`, which only proxd may author, and `pin_required`, the
+// Linux helper's. An error no row names is `helper_unavailable`, never a new
+// free-text value.
 //
 // The YubiKey mode's one-dialog rule (gortyn/phase-7, ruled (a) 2026-10-14):
 // ONE `SecKeyCreateSignature` per ask, so one PIN dialog. CryptoTokenKit asks
