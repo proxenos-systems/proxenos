@@ -550,7 +550,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0260: unfiled -->
 
-<!-- future/0261: unfiled -->
+**[0261](./0261-consecutive-approval-asks-invite-a-reflex-approval.md)** Consecutive approval asks invite a reflex approval, and a repeat of the same action reads the same — Open · design-input. Not a release gate today. Whether anything is built in gortyn/phase-7 is decided at 7.4's kickoff (the operator's ruling, 2026-10-14); any build needs the operator's words first, since it changes the approval door's behaviour on every factor.
 
 <!-- future/0262: unfiled -->
 
