@@ -570,9 +570,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0270: unfiled -->
 
-<!-- future/0271: unfiled -->
+**[0271](./0271-an-unelevated-windows-seat-cannot-read-the-ssh-host-public-keys.md)** An unelevated Windows seat cannot read the ssh host public keys — Open · defect · moderate. Not blocking the house fleet: mjolnir's seat account was granted read on the three files by hand (2026-10-15), and its `serve_ssh` now depends on that grant. Host-key files that are regenerated (deleted and re-created, and likely a reinstall of the OpenSSH capability) come back without it. The installer-time grant below is the product fix; the readability check detects a lost grant and drives an honest refusal. It blocks `serve_ssh` on any other Windows seat until someone does the same: the inbox OpenSSH install lets only SYSTEM and Administrators read `C:\ProgramData\ssh\ssh_host_*_key.pub`, the seat runs unelevated, so every admitted stream's acceptance carries no host keys and the dialer refuses before any ssh bytes cross. It fails closed. The dialer's text blames version skew, which misleads.
 
-<!-- future/0272: unfiled -->
+**[0272](./0272-the-windows-dead-mans-startup-trigger-and-its-late-changes-are-unproven.md)** The Windows dead-man's startup trigger and its late changes are unproven — Open · limitation. Not blocking the house fleet, which flips no Windows seat (the gortyn/phase-8 PRD's decision 9 as re-amended, 2026-10-15). It blocks any Windows seat's loopback flip: runbook §4b's dead-man has reverted a throwaway generation on its T+N trigger, but its at-startup trigger has never fired on a box, and two late changes to the script have no discrimination proof. An operator who flips first relies on a reboot path nobody has seen work.
 
 <!-- future/0273: unfiled -->
 

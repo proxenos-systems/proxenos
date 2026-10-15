@@ -391,7 +391,12 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   via target never reaches the report; `local` and `via=` are exclusive.
 - **A seat marked `expect=open`** (gortyn/8.4, kickoff Q1) is a seat whose
   sshd is meant to stay on the LAN — saga, whose sshd is the CI runner's
-  access path. Gate mode does not fail on its exposure, but an inconclusive
+  access path, and mjolnir: no Windows seat is flipped (operator ruling
+  2026-10-15), because mjolnir never refused on its LAN address (measured
+  2026-10-15, one box, the Private profile), so the external leg cannot read
+  `closed` there, and a seat whose proxd is down would be
+  reachable only at its console. Strictly mesh-only Windows, and what it
+  costs: the phase-2 runbook's §4b. Gate mode does not fail on its exposure, but an inconclusive
   leg (`error`, `unresolved`, no family) still fails it; its row keeps the
   real class and adds `"expect":"open"`. The reason belongs in the run's
   transcript beside the row. `expect=open` is the only expectation defined.
