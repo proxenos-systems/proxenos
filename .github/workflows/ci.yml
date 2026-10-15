@@ -2586,6 +2586,7 @@ jobs:
     # the PR's text shaped, is silent until a review relies on it. And
     # scripts/check-action-pins.py: a pin check that wrongly passes lets a
     # movable `@v5` back into every lane, so its fixtures run before the tree.
+    # And the Mac signing-files pin's mutation twin (gortyn/phase-7, P7-15).
     # It needs PyYAML on the system python3; the runner image's yamllint
     # carries its own copy in a pipx venv, so the step below checks first.
     needs: preflight
@@ -2607,6 +2608,13 @@ jobs:
         run: python3 .codex/hooks/test_patch_parser.py
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
+      - name: Mac signing-files pin, its mutation twin (macos/tools/test-assert-signing-files.sh)
+        # gortyn/phase-7 P7-15 (ruled 2026-10-13): the pin itself
+        # (macos/tools/assert-signing-files.sh) is hand-run against the
+        # integration branch, never on the PR lane, so a pin that wrongly
+        # passes is silent; this twin proves it fires, on one-byte edits to
+        # each pinned path in a scratch repository, never the checkout.
+        run: macos/tools/test-assert-signing-files.sh
       - name: ci-gate table (scripts/ci-gate-table.py)
         run: python3 scripts/ci-gate-table.py
       - name: change-filter table (scripts/ci-change-filter-table.py)

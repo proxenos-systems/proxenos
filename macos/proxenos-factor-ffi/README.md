@@ -49,6 +49,12 @@ so a token reads the same verdict on both.
   the Rust constants, name and value.
 - **Its own `Cargo.lock`**, resolved `--locked` (`scripts/check-lockfiles.sh`).
   It sits in Dependabot's security-PRs-ON cargo entry.
+- **Byte-pinned**, with the attestation and card crates, the helper's build
+  script and `FactorFFI.swift`, by `macos/tools/assert-signing-files.sh
+  <base-ref>`: hand-run in the pre-push review round and the security review,
+  never on the PR lane (only its mutation twin,
+  `macos/tools/test-assert-signing-files.sh`, runs there). An intended change
+  lands with the script's FAIL line in its commit body.
 
 ## Build and test
 
