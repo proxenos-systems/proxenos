@@ -243,7 +243,9 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// On every `unix` seat the line reads the factors directory (gortyn/7.3,
 /// P7-18: Linux maps its YubiKey helper since gortyn/7.2a); Windows has no
 /// agent door, reads nothing and says "no factor on this platform". Every
-/// platform names `prefer_factor` (decision 16).
+/// platform names `prefer_factor` (decision 16), and while the selection is
+/// dark (`ask::SELECTION`, decision 10) the line says the key is read but
+/// not yet routed.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,
@@ -301,6 +303,19 @@ pub(crate) fn log_startup(
                  present"
             }
         };
+        let order = match (crate::grants::signing::ask::SELECTION, prefer_factor) {
+            (crate::grants::signing::ask::Selection::Dark, Some(_)) => {
+                "; prefer_factor is read but not yet routed (the selection lands dark until \
+                 the security review): an ask uses the first enrolled factor by file name"
+            }
+            (crate::grants::signing::ask::Selection::Dark, None) => {
+                "; an ask uses the first enrolled factor by file name"
+            }
+            (crate::grants::signing::ask::Selection::Live, _) => {
+                "; an ask tries the enrolled factors in order (prefer_factor, then native \
+                 first), the next only after a failure before ready"
+            }
+        };
         tracing::info!(
             target: "approval",
             posture = posture.as_str(),
@@ -308,7 +323,7 @@ pub(crate) fn log_startup(
             prefer_factor,
             helpers = ?helpers,
             factors = ?factors,
-            "{what}"
+            "{what}{order}"
         );
     }
     #[cfg(not(unix))]

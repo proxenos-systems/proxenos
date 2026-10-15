@@ -38,7 +38,7 @@ use tokio::sync::oneshot;
 use tokio_util::task::TaskTracker;
 
 use super::*;
-use crate::approval::encode_lower_hex;
+use crate::approval::{Helpers, encode_lower_hex};
 use crate::grants::signing::{
     SigningDecision, SigningRequest, SigningVerdict, signing_verdict_asking,
 };
@@ -301,6 +301,11 @@ impl Rig {
         second: Duration,
         helper: Helper,
     ) -> Arc<Self> {
+        Arc::new(Self::build(posture, timeout_secs, second, helper))
+    }
+
+    /// [`Self::with`], unshared: a table that swaps the approvals in first.
+    fn build(posture: EnforcePosture, timeout_secs: u32, second: Duration, helper: Helper) -> Self {
         assert!(
             second * timeout_secs + WAIT_SLACK <= WAIT,
             "a rig's ask ({timeout_secs} x {second:?}) must end WAIT_SLACK before its waits do"
@@ -363,24 +368,57 @@ impl Rig {
         )
         .unwrap();
         std::fs::set_permissions(&enrollment, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let helper_path = match helper {
-            Helper::Puppet => {
-                let path = dir.path().join("proxenos-approval");
-                std::fs::write(&path, puppet(dir.path())).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-                Some(path)
+        // P7-19: the second factor (RIG_FACTORS = 2) is a YubiKey's, served by
+        // its own copy of the puppet reading the SAME control files.
+        let kinds: &[(FactorKind, &str)] = match RIG_FACTORS {
+            1 => &[(FactorKind::MacosSecureEnclave, "proxenos-approval")],
+            2 => {
+                enroll_token_key(&factors, &token_key());
+                &[
+                    (FactorKind::MacosSecureEnclave, "proxenos-approval"),
+                    (FactorKind::YubikeyPiv, "proxenos-factor"),
+                ]
             }
-            Helper::Missing => Some(dir.path().join("absent").join("proxenos-approval")),
-            Helper::None => None,
+            n => panic!("the rig enrolls one or two factors, not {n}"),
         };
-        let approvals = Arc::new(Approvals::scaled(
-            timeout_secs,
-            helper_path,
-            factors,
+        let read = crate::approval::enrollment::read_enrolled(
+            &factors,
             rustix::process::geteuid().as_raw(),
-            second,
-        ));
-        Arc::new(Self {
+        );
+        assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+        assert_eq!(
+            read.factors
+                .iter()
+                .map(|e| e.factor.kind)
+                .collect::<Vec<_>>(),
+            kinds.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+            "the rig's factors are each a usable enrollment to the read"
+        );
+        let helpers = Helpers::of(kinds.iter().filter_map(|(kind, name)| {
+            let path = match helper {
+                Helper::Puppet => {
+                    let path = dir.path().join(name);
+                    std::fs::write(&path, puppet(dir.path())).unwrap();
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                        .unwrap();
+                    path
+                }
+                Helper::Missing => dir.path().join("absent").join(name),
+                Helper::None => return None,
+            };
+            Some((*kind, path))
+        }));
+        let approvals = Arc::new(
+            Approvals::scaled(
+                timeout_secs,
+                None,
+                factors,
+                rustix::process::geteuid().as_raw(),
+                second,
+            )
+            .with_factors(helpers, None),
+        );
+        Self {
             plane,
             audit: Arc::new(RecordingAudit::default()),
             ledger,
@@ -392,7 +430,7 @@ impl Rig {
             dir,
             shutdown: CancellationToken::new(),
             work: TaskTracker::new(),
-        })
+        }
     }
 
     /// Install `records`; the `now` their windows were minted against.
@@ -742,6 +780,30 @@ impl Rig {
         }
         false
     }
+}
+
+/// The YubiKey factor's key (P7-19), distinct from Touch ID's, so a row's
+/// fingerprint and the verify say which factor answered.
+fn token_key() -> SigningKey {
+    let mut scalar = [0u8; 32];
+    scalar[0] = 0x21;
+    scalar[31] = 0x0b;
+    SigningKey::from_slice(&scalar).unwrap()
+}
+
+/// Enroll gortyn/7.0's recorded 5.8.0 token with its attested key SPLICED to
+/// `key`'s: a format-2 file the read accepts (nothing verifies the leaf's
+/// signature, `docs/future/0242` — the enrollment tables' own technique) whose
+/// public key is one the rig can sign with.
+fn enroll_token_key(factors: &Path, key: &SigningKey) {
+    use crate::approval::enrollment::tests::{splice_hex, token_580, v2_name, v2_value};
+    let mut token = token_580();
+    let key_hex = encode_lower_hex(key.verifying_key().to_encoded_point(false).as_bytes());
+    token.leaf_hex = splice_hex(&token.leaf_hex, &token.key_hex, &key_hex);
+    token.key_hex = key_hex;
+    let path = factors.join(v2_name(token.serial, "9c"));
+    std::fs::write(&path, v2_value(&token).to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 fn puppet(dir: &Path) -> String {
@@ -3404,82 +3466,9 @@ async fn a_denial_keeps_the_deciding_records_mark_across_replacement() {
     }
 }
 
-// ============================================================================
-// gortyn/7.1 (P7-3, P7-5) — a format-2 file is read, validated and dropped
-// until its kind's helper lands: inert beside Touch ID, and alone it asks
-// nothing, exactly as a seat with no helper
-// ============================================================================
-
-impl Rig {
-    /// Enroll gortyn/7.0's recorded 5.8.0 token beside whatever is there: a
-    /// VALID format-2 file (the read accepts it), whose kind no helper serves.
-    fn enroll_token(&self) {
-        use crate::approval::enrollment::tests::{token_580, v2_name, v2_value};
-        let token = token_580();
-        let path = self.file("factors").join(v2_name(token.serial, "9c"));
-        std::fs::write(&path, v2_value(&token).to_string()).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let read = crate::approval::enrollment::read_enrolled(
-            &self.file("factors"),
-            rustix::process::geteuid().as_raw(),
-        );
-        assert!(read.rejected.is_empty(), "{:?}", read.rejected);
-        assert!(
-            read.factors
-                .iter()
-                .any(|e| e.factor.kind == proxenos_grants::approval::FactorKind::YubikeyPiv),
-            "the token file is a usable enrollment to the read"
-        );
-    }
-}
-
-/// P7-5: a valid format-2 file beside the Touch ID file changes nothing — the
-/// ask runs Touch ID's helper (the token's file sorts after it, and its kind
-/// has no helper), and the approval is the rig's Touch ID stand-in's.
-#[tokio::test]
-async fn a_token_file_beside_touch_id_changes_nothing() {
-    let rig = Rig::new(EnforcePosture::On);
-    rig.enroll_token();
-    rig.install(&[allowance("allow").uses(3)]);
-    let (a, line) = (sandbox(1), Rig::line());
-    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
-    let pid = rig.nth_started(1).await;
-    rig.approve(&pid).await;
-    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
-    let Row::Allowed(row) = rig.row(a) else {
-        panic!()
-    };
-    assert_eq!(row.factor_kind, "macos_secure_enclave");
-    assert_eq!(row.factor_policy, "biometry_current_set");
-    assert_eq!(rig.started().len(), 1, "one helper, Touch ID's");
-}
-
-/// P7-3 / P7-5: a seat whose ONLY enrollment is a format-2 file asks nothing —
-/// no helper starts, nothing is spent — and its decision and rows are exactly
-/// those of a seat with no helper at all (today's `prompt_unavailable`).
-#[tokio::test]
-async fn only_a_token_file_asks_nothing_like_a_seat_with_no_helper() {
-    let token_only = Rig::new(EnforcePosture::On);
-    std::fs::remove_file(token_only.file("factors").join("macos_secure_enclave.json")).unwrap();
-    token_only.enroll_token();
-    let no_helper = Rig::with(
-        EnforcePosture::On,
-        30,
-        Duration::from_millis(200),
-        Helper::None,
-    );
-    let mut outcomes = Vec::new();
-    for rig in [&token_only, &no_helper] {
-        rig.install(&[allowance("allow").uses(3)]);
-        let a = sandbox(1);
-        let decision = rig
-            .sign(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()))
-            .await;
-        assert_eq!(denied(&decision), DenyReason::PromptUnavailable);
-        assert!(rig.started().is_empty(), "no helper starts");
-        assert_eq!(rig.ledger.uses("allow"), 0, "nothing is spent");
-        let rows: Vec<Row> = rig.rows().into_iter().map(|(_, row)| row).collect();
-        outcomes.push((decision.verdict, rows));
-    }
-    assert_eq!(outcomes[0], outcomes[1]);
+// The tables that fix their own enrolled set — gortyn/7.1's inertness and
+// gortyn/7.3's selection and fallback — run once, in the one-factor build.
+one_factor_only! {
+    #[path = "ask_factor_tests.rs"]
+    mod factor_sets;
 }
