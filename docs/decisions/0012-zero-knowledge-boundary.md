@@ -145,8 +145,18 @@ revocation alone.
 >     fingerprint, endpoint id, connection id, expiry), plus iroh-relay's
 >     note of which devices talk through it.
 >   - It holds no snapshot.
->   - A removed device keeps access until its cert's `not_after`, at most 90
->     days under the member-cert ceiling (decision 20), enforced by a sweep.
+>   - A removed device loses mesh access as soon as the seats install the
+>     epoch that removes it: they refuse its new connections and tear down
+>     its live ones, SSH sessions included, because the seat's admission is
+>     the security boundary. The free relay keeps no membership and checks
+>     admission only at connect, so until its cert's `not_after` (at most 90
+>     days under decision 20, less if the phone chose a shorter lifetime) the
+>     device can still hold a relay connection. Over it, the device can push
+>     datagrams that its former seats drop, and it can exchange traffic with
+>     a willing endpoint on the same relay. That traffic counts against the
+>     mesh's free allowance and could get the mesh blocked. The sweep ends
+>     the connection at expiry. A per-destination forwarding policy that
+>     would close this is an open design item (`future/0190` §12 a).
 > - **No device marks in the test period.** Free registration calls neither
 >   Apple nor Google (decision 17). If decision 17's release ruling adds a
 >   device gate, its marks at Apple and Google, and the timing-join residual

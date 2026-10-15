@@ -424,8 +424,19 @@ carries a note.
     - Free boxes hold no snapshot, no slot membership and no warming. They
       never act as coordinator for free meshes, which coordinate through their
       own embedded coordinator (ADR 0020) or by members re-feeding each other.
-    - Accepted residual: a revoked device keeps free-relay access until its
-      cert's `not_after`.
+    - Accepted residual: a removed device loses mesh access as soon as the
+      seats install the epoch that removes it: they refuse its new
+      connections and tear down its live ones, SSH sessions included, because
+      the seat's admission is the security boundary. The free relay keeps no
+      membership and checks admission only at connect, so until its cert's
+      `not_after` (at most 90 days under decision 20, less if the phone chose
+      a shorter lifetime) the device can still hold a relay connection. Over
+      it, the device can push datagrams that its former seats drop, and it
+      can exchange traffic with a willing endpoint on the same relay. That
+      traffic counts against the mesh's free allowance and could get the mesh
+      blocked. The sweep ends the connection at expiry. A per-destination
+      forwarding policy that would close this is an open design item
+      (`future/0190` §12 a).
 
     *Annotation (S2 round 2):* "until its cert's `not_after`" holds
     only because binding rule 2a's sweep enforces it. A live iroh connection
@@ -575,7 +586,19 @@ invariants at the build.
      DeviceCert under the victim's root that binds its own endpoint. Three
      parties can, until that cert's `not_after`, which is at most 90 days
      after signing under decision 20's ceiling:
-     - a removed device;
+     - a removed device. It loses mesh access as soon as the seats install
+       the epoch that removes it: they refuse its new connections and tear
+       down its live ones, SSH sessions included, because the seat's
+       admission is the security boundary. The free relay keeps no
+       membership and checks admission only at connect, so until its cert's
+       `not_after` (at most 90 days under decision 20, less if the phone
+       chose a shorter lifetime) the device can still hold a relay
+       connection. Over it, the device can push datagrams that its former
+       seats drop, and it can exchange traffic with a willing endpoint on the
+       same relay. That traffic counts against the mesh's free allowance and
+       could get the mesh blocked. The sweep (rule 2a) ends the connection at
+       expiry. A per-destination forwarding policy that would close this is
+       an open design item (`future/0190` §12 a);
      - an older cert of a current device;
      - a thief of a seat's transport key.
 
@@ -740,9 +763,18 @@ invariants at the build.
     - **The per-connection and per-mesh limits.**
     - **Cross-mesh liveness,** including to former members.
     - **The tier oracle,** on the FREE route.
-    - **A removed device** keeps free-relay access until its cert expires, up
-      to 90 days. It can use the mesh's free allowance meanwhile, and could
-      get the mesh blocked.
+    - **A removed device** loses mesh access as soon as the seats install
+      the epoch that removes it: they refuse its new connections and tear
+      down its live ones, SSH sessions included, because the seat's admission
+      is the security boundary. The free relay keeps no membership and checks
+      admission only at connect, so until its cert's `not_after` (at most 90
+      days under decision 20, less if the phone chose a shorter lifetime) the
+      device can still hold a relay connection. Over it, the device can push
+      datagrams that its former seats drop, and it can exchange traffic with
+      a willing endpoint on the same relay. That traffic counts against the
+      mesh's free allowance and could get the mesh blocked. The sweep (rule
+      2a) ends the connection at expiry. A per-destination forwarding policy
+      that would close this is an open design item (`future/0190` §12 a).
     - **Blocks and their expiry.**
     - If decision 17's ruling adds a device or purchase gate, what Apple or
       Google keep and see is disclosed before the gate ships.
