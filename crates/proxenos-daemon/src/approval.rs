@@ -498,6 +498,67 @@ mod tests {
         }
     }
 
+    /// P7-18: on a `unix` seat the startup line reads the factors and names
+    /// `prefer_factor`; while the selection is dark it says the key is read
+    /// but not yet routed; and it says when the preferred kind has no helper
+    /// on this seat (review F12's accepted-but-inert case). The line is
+    /// captured through a thread-local subscriber (never global).
+    #[cfg(unix)]
+    #[test]
+    fn the_startup_line_names_prefer_factor_and_whether_it_can_lead_here() {
+        let state = tempfile::tempdir().unwrap();
+        let helper = state.path().join("helper");
+        let settings = Settings {
+            timeout_secs: 30,
+            prefer_factor: Some(FactorKind::MacosSecureEnclave),
+        };
+        for (helpers, can_lead) in [
+            (Helpers::only(FactorKind::YubikeyPiv, helper.clone()), false),
+            (
+                Helpers::of([
+                    (FactorKind::MacosSecureEnclave, helper.clone()),
+                    (FactorKind::YubikeyPiv, helper.clone()),
+                ]),
+                true,
+            ),
+        ] {
+            let log = tempfile::NamedTempFile::new().unwrap();
+            {
+                let _guard = tracing::subscriber::set_default(
+                    tracing_subscriber::fmt()
+                        .without_time()
+                        .with_ansi(false)
+                        .with_writer(log.reopen().unwrap())
+                        .finish(),
+                );
+                log_startup(
+                    &settings,
+                    state.path(),
+                    &helpers,
+                    proxenos_kernel::EnforcePosture::On,
+                );
+            }
+            let text = std::fs::read_to_string(log.path()).unwrap();
+            let line = text
+                .lines()
+                .find(|l| l.contains("runtime approval: posture on"))
+                .unwrap_or_else(|| panic!("no startup line in {text:?}"));
+            assert!(line.contains("macos_secure_enclave"), "{line}");
+            assert!(line.contains("timeout_secs=30"), "{line}");
+            assert_eq!(
+                line.contains("prefer_factor is read but not yet routed"),
+                crate::grants::signing::ask::SELECTION
+                    == crate::grants::signing::ask::Selection::Dark,
+                "{line}"
+            );
+            assert_eq!(
+                line.contains("no helper on this seat, so it never leads here"),
+                !can_lead,
+                "{line}"
+            );
+        }
+    }
+
     #[test]
     fn hex_is_strict_lowercase_and_round_trips() {
         assert_eq!(decode_lower_hex(""), Some(Vec::new()));
