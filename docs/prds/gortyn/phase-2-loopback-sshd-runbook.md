@@ -271,7 +271,7 @@ LAN `:22`, key-only, beside the mesh path (PRD decision 9 as re-amended); no
 house Windows seat is flipped. This section is the procedure for an operator
 who wants a Windows seat strictly mesh-only, and what that costs: with sshd on
 loopback only, a seat whose proxd is down is reachable only at its console,
-and no off-box probe can show `:22` closed (below). What has run on a box
+and on mjolnir no off-box probe could show `:22` closed (below). What has run on a box
 (gortyn/8.4, `results/transcripts/M8.4-*`): the self-test, the bridge proof,
 and one throwaway generation that its T+N trigger reverted on time. The
 startup trigger has not fired on a box. Script:
@@ -282,15 +282,16 @@ action on the house fleet. Customers do not need it, and nothing in `proxd`
 performs, requires or checks it.
 
 **mjolnir never refused on its LAN address (measured 2026-10-15 from thor, one
-box, the Private profile, 3 s timeouts throughout).** A SYN to mjolnir's LAN address went unanswered on a
-port with no rule, on a port with a port-only allow rule and no listener, and
-on `:22` while a generation held sshd on loopback (the built-in rule
-`OpenSSH-Server-In-TCP` is scoped to `sshd.exe`). Stealth mode off — the
-Private profile's `DisableStealthMode = 1` in the policy store, then
-`gpupdate`, and in the firewall's local store (`StandardProfile`), then a
-profile reload — changed none of it, and both values were removed again. So
-the scanner's external leg reads `error` for a flipped Windows seat and
-`--expect-loopback` fails closed (§6: a DROP reads `error`, not `closed`). On
+box, the Private profile, 3 s timeouts throughout).** A SYN to mjolnir's LAN
+address went unanswered on a port with no rule, on a port with a port-only
+allow rule and no listener, and on `:22` while a generation held sshd on
+loopback (the built-in rule `OpenSSH-Server-In-TCP` is scoped to `sshd.exe`).
+Stealth mode off — the Private profile's `DisableStealthMode = 1` in the
+policy store, then `gpupdate`, and in the firewall's local store
+(`StandardProfile`), then a profile reload — changed none of it, and both
+values were removed again. So, flipped, mjolnir's external leg would read
+`error` (a timeout; §6: a DROP reads `error`, not `closed`) and
+`--expect-loopback` would fail closed; another Windows seat is unmeasured. On
 such a seat the evidence is the on-node leg (`Get-NetTCPConnection` lists only
 `127.0.0.1:22` and `[::1]:22`); the gate as built does not accept that alone.
 
@@ -441,12 +442,12 @@ An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
 - A callback for any generation but the current one never touches the
   listener.
 
-**The gate (§6) from thor, twice.** As built it cannot pass a flipped Windows
-seat: `--expect-loopback` needs the external leg `closed`, and on mjolnir that
-leg reads `error` (the second bullet). For such a seat the evidence is the
-on-node class `loopback` (only `127.0.0.1:22` and `[::1]:22` listening),
-recorded beside the gate's result, and the gate is not loosened for it. The
-house gate runs with its Windows seats unflipped and marked `expect=open`
+**The gate (§6) from thor, twice.** As built it cannot pass a flipped mjolnir:
+`--expect-loopback` needs the external leg `closed`, and a SYN to mjolnir's
+LAN `:22` under R1 timed out, which the scanner classifies as `error` (§6).
+For such a seat the evidence is the on-node class `loopback` (only
+`127.0.0.1:22` and `[::1]:22` listening), recorded beside the gate's result.
+The house gate runs with its Windows seats unflipped and marked `expect=open`
 (gortyn/8.4: exit 0 twice). Two notes for the window:
 
 - **The seat list is the operator's `fleet.env` on thor.** For this run,
@@ -457,8 +458,9 @@ house gate runs with its Windows seats unflipped and marked `expect=open`
   2026-09-30, and thor's `fleet.env` notes them back on LAN `:22`, where they
   would fail `--expect-loopback`. The operator removed them from the list on
   2026-10-15, and the transcript says so.
-- **The external leg cannot read `closed` on Windows** (measured above). A
-  flipped Windows seat fails `--expect-loopback` as built; that is the
+- **The external leg cannot read `closed` on mjolnir** (measured above;
+  another Windows seat is unmeasured). Flipped, mjolnir fails
+  `--expect-loopback` as built; that is the
   posture's cost, recorded, and the gate is not loosened for it.
 
 **Rollback (§7's shape).** From the console:
@@ -607,10 +609,10 @@ Two preconditions the scanner cannot fix for you:
 - **A DROP firewall reads `error`, not `closed`** (macOS stealth mode,
   firewalld's `reject`): only a refused connection proves closed. Turn
   stealth mode off on thor and fulla for the gate run. Fix the posture,
-  never the tool. On a Windows seat no posture fix exists: stealth mode off,
-  in the policy store and in the local store, changed nothing on mjolnir
-  (§4b, measured 2026-10-15), so a flipped Windows seat reads `error` and the
-  gate fails closed.
+  never the tool. On mjolnir no posture fix was found: stealth mode off, in
+  the policy store and in the local store, changed nothing (§4b, measured
+  2026-10-15), so a flipped mjolnir would read `error` and the gate would
+  fail closed; another Windows seat is unmeasured.
 - **After a flip, one `target` cannot serve both legs.** The external leg
   must probe the seat's LAN address (that is the address whose :22 must be
   closed), while the on-node leg can no longer ssh there. Give the seat a

@@ -161,11 +161,14 @@ The coordinator's read the same day: `sshd -T`, and `sshd -T -C user=dustin,…`
   administrators-group user, both print passwordauthentication no, kbdinteractiveauthentication no,
   permitemptypasswords no, with listeners 0.0.0.0:22 and [::]:22.
 
-=== 10. Cleanup on the seat (runbook §4b's last step) — OWED at this commit ===
-Checked read-only 2026-10-15 after the gate: still present on mjolnir, each to be removed by one
-operator `!` line (offered, not yet run):
-  C:\Users\dustin\m84                               (the bundle staging + the self-test copies)
-  C:\Users\dustin\m83\state-20261015T054924Z        (8.3's copy of the seat state; holds the mesh keys)
-  C:\ProgramData\proxenos-loopback-sshd             (R1's state root and tombstones; its log is §6 above)
-  %TEMP%\lsw-selftest-*                             (1 folder, an interrupted self-test run)
-Kept on purpose: the .pub read grant (serve_ssh needs it); the seat on the a290d7e6 build.
+=== 10. Cleanup on the seat (runbook §4b's last step) — DONE ===
+The operator's `!` line, 2026-10-15, after the narrowed review round:
+$ Remove-Item -Recurse -Force C:\Users\dustin\m83\state-20261015T054924Z, C:\Users\dustin\m84;
+  Get-ChildItem $env:TEMP -Directory -Filter "lsw-selftest-*" | Remove-Item -Recurse -Force
+C:\Users\dustin\m83\state-20261015T054924Z exists=False     (8.3's copy of the seat state; it held the mesh keys)
+C:\Users\dustin\m84 exists=False                            (the bundle staging + the self-test copies)
+lsw-selftest folders: 0                                     (was 1, an interrupted self-test run)
+Kept on purpose: the .pub read grant (serve_ssh needs it); the seat on the a290d7e6 build; R1's
+  state root and its tombstones (§7: cheap, and the script's own record). The rest of
+  C:\Users\dustin\m83 and C:\Users\Public\proxenos-8.3 are 8.3's scripts and binaries (no keys),
+  left to the operator.

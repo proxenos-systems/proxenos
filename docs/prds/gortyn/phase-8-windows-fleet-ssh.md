@@ -308,8 +308,8 @@ kickoff's question number is in brackets.
    in the local store as well, not on a port with a port-only allow rule and
    no listener, and not on `:22` while a throwaway generation held sshd on
    loopback (the built-in rule is scoped to `sshd.exe`). The off-box leg
-   therefore cannot read `closed` on a Windows seat, so the stealth-off step
-   is withdrawn and both values were removed. The reason for keeping both
+   therefore cannot read `closed` on mjolnir (another Windows seat is
+   unmeasured), so the stealth-off step is withdrawn and both values were removed. The reason for keeping both
    paths: on Windows a seat whose proxd is down is reachable only at its
    console. No address-scoped firewall rule. Strictly mesh-only remains
    available to an operator who accepts that (runbook §4b).
@@ -1266,7 +1266,8 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   Both are `future/0272`, owed before any Windows seat flips. Deviations: the
   stealth-off step is withdrawn, measured ineffective (`M8.4` §7; decision 9
   as re-amended); the host-key read grant joined the preconditions (P8-23).
-  Sweep: §4b's edited lines are the classified hits.
+  Sweep: the runbook's edited lines are the classified hits: §4b's, and §6's
+  two (`expect=open` in use by the 8.4 runs; no posture fix found on mjolnir).
 
 - **P8-26 — the scanner's Windows leg: MET.** The on-node leg runs `win-pwsh
   --batch` with `hostname` and every `Get-NetTCPConnection -State Listen` row

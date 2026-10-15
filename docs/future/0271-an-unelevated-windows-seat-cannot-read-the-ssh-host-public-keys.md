@@ -5,9 +5,10 @@
 > **Severity:** moderate
 > **Blocking:** Not blocking the house fleet: mjolnir's seat account was
 > granted read on the three files by hand (2026-10-15), and its `serve_ssh`
-> now depends on that grant, which `ssh-keygen -A` or a reinstall of the
-> OpenSSH capability silently removes; the readability check below is the
-> product fix. It blocks
+> now depends on that grant. Host-key files that are regenerated (deleted and
+> re-created, and likely a reinstall of the OpenSSH capability) come back
+> without it. The installer-time grant below is the product fix; the
+> readability check detects a lost grant and drives an honest refusal. It blocks
 > `serve_ssh` on any other Windows seat until someone does the same: the
 > inbox OpenSSH install lets only SYSTEM and Administrators read
 > `C:\ProgramData\ssh\ssh_host_*_key.pub`, the seat runs unelevated, so
@@ -62,9 +63,10 @@ for byte.
   sent the operator to the wrong fix. The acceptance cannot carry the target's
   reason today; at least the dialer's text should list "the target could not
   read its host keys" beside version skew.
-- **The grant can be lost.** Reinstalling the OpenSSH capability or running
-  `ssh-keygen -A` rewrites the files and their ACLs, so the check above has to
-  catch it.
+- **The grant can be lost.** Host-key files that are deleted and re-created
+  come back with the inbox ACL and without the grant; a reinstall of the
+  OpenSSH capability likely does the same (not measured). `ssh-keygen -A`
+  alone only creates missing keys. The check above has to catch it.
 
 ## Rejected
 
