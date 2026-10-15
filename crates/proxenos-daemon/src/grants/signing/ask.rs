@@ -1024,6 +1024,8 @@ impl Run<'_> {
                 Readiness::Failed(failure) => tracing::warn!(
                     target: "approval",
                     factor_kind = enrollment.factor.kind.as_str(),
+                    // Two keys of one kind (G6) are told apart only by this.
+                    factor_fingerprint = %enrollment.factor.public_key.fingerprint(),
                     factor_failure = failure.as_str(),
                     "an approval factor failed before ready; asking with the next enrolled factor"
                 ),
@@ -1216,10 +1218,11 @@ where
 
 // The ask's tables against the rig's fake helpers. Compiled three times: here
 // with ONE enrolled factor (Touch ID's); in `two_factor` with a YubiKey factor
-// enrolled beside it, Touch ID answering; in `token_first` with the same two
-// and `prefer_factor = "yubikey_piv"`, the YubiKey answering (gortyn/7.3,
-// P7-19). Tables that fix their own enrolled set sit under
-// `one_factor_only!` and run once.
+// enrolled beside it under the production `Dark` selection, Touch ID
+// answering; in `token_first` with the same two, `Live` and
+// `prefer_factor = "yubikey_piv"`, the YubiKey answering (gortyn/7.3, P7-19).
+// Tables that fix their own enrolled set sit under `one_factor_only!` and run
+// once.
 #[cfg(test)]
 macro_rules! one_factor_only {
     ($($item:item)*) => { $($item)* };
@@ -1228,6 +1231,8 @@ macro_rules! one_factor_only {
 const RIG_FACTORS: usize = 1;
 #[cfg(test)]
 const RIG_PREFER: Option<FactorKind> = None;
+#[cfg(test)]
+const RIG_SELECTION: Selection = Selection::Live;
 #[cfg(test)]
 #[path = "ask_tests.rs"]
 mod tests;

@@ -17,6 +17,7 @@ macro_rules! one_factor_only {
 
 const RIG_FACTORS: usize = 2;
 const RIG_PREFER: Option<FactorKind> = Some(FactorKind::YubikeyPiv);
+const RIG_SELECTION: Selection = Selection::Live;
 
 #[allow(
     clippy::duplicate_mod,

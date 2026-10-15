@@ -335,6 +335,7 @@ async fn a_factor_failing_before_ready_falls_back_inside_the_one_ask() {
         assert!(
             warned[0].contains("WARN")
                 && warned[0].contains("macos_secure_enclave")
+                && warned[0].contains(&fingerprint(&rig, FactorKind::MacosSecureEnclave))
                 && warned[0].contains("biometry_unavailable"),
             "{warned:?}"
         );

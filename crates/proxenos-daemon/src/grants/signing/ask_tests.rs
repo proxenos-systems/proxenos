@@ -417,7 +417,8 @@ impl Rig {
                 rustix::process::geteuid().as_raw(),
                 second,
             )
-            .with_factors(helpers, RIG_PREFER),
+            .with_factors(helpers, RIG_PREFER)
+            .with_selection(RIG_SELECTION),
         );
         // The tables' "human" signs with the key of the factor that answers.
         let key = match ANSWERING {

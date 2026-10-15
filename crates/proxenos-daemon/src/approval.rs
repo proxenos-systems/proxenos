@@ -119,47 +119,49 @@ impl Settings {
     /// `FactorKind` vocabulary, never against the helpers this seat resolved.
     /// The refusal names the key and the set, whatever the bad value's type.
     pub fn resolve(file: Option<&ApprovalFileConfig>) -> anyhow::Result<Self> {
+        let timeout_secs = match file.and_then(|a| a.timeout_secs.as_ref()) {
+            None => DEFAULT_TIMEOUT_SECS,
+            Some(value) => {
+                let secs = match value {
+                    toml::Value::Integer(n) => TIMEOUT_SECS_SET
+                        .iter()
+                        .copied()
+                        .find(|s| i64::from(*s) == *n),
+                    _ => None,
+                };
+                let Some(secs) = secs else {
+                    anyhow::bail!(
+                        "[approval] timeout_secs must be one of 15, 30, 60 or 90 (seconds; \
+                         default 30), got {}",
+                        shown(value)
+                    );
+                };
+                secs
+            }
+        };
+        let prefer_factor = match file.and_then(|a| a.prefer_factor.as_deref()) {
+            None => None,
+            Some(name) => match FactorKind::from_str_exact(name) {
+                Some(kind) => Some(kind),
+                None => {
+                    let set: Vec<&str> = proxenos_grants::approval::FACTOR_KINDS
+                        .iter()
+                        .map(|k| k.as_str())
+                        .collect();
+                    anyhow::bail!(
+                        "[approval] prefer_factor must be one of {} (default: native first), \
+                         got {}",
+                        set.join(", "),
+                        shown(&toml::Value::String(name.to_owned()))
+                    );
+                }
+            },
+        };
         Ok(Self {
-            timeout_secs: resolve_timeout(file.and_then(|a| a.timeout_secs.as_ref()))?,
-            prefer_factor: resolve_prefer_factor(file.and_then(|a| a.prefer_factor.as_deref()))?,
+            timeout_secs,
+            prefer_factor,
         })
     }
-}
-
-fn resolve_timeout(value: Option<&toml::Value>) -> anyhow::Result<u32> {
-    let Some(value) = value else {
-        return Ok(DEFAULT_TIMEOUT_SECS);
-    };
-    if let toml::Value::Integer(n) = value
-        && let Some(secs) = TIMEOUT_SECS_SET
-            .iter()
-            .copied()
-            .find(|s| i64::from(*s) == *n)
-    {
-        return Ok(secs);
-    }
-    anyhow::bail!(
-        "[approval] timeout_secs must be one of 15, 30, 60 or 90 (seconds; default 30), got {}",
-        shown(value)
-    );
-}
-
-fn resolve_prefer_factor(value: Option<&str>) -> anyhow::Result<Option<FactorKind>> {
-    let Some(name) = value else {
-        return Ok(None);
-    };
-    if let Some(kind) = FactorKind::from_str_exact(name) {
-        return Ok(Some(kind));
-    }
-    let set: Vec<&str> = proxenos_grants::approval::FACTOR_KINDS
-        .iter()
-        .map(|k| k.as_str())
-        .collect();
-    anyhow::bail!(
-        "[approval] prefer_factor must be one of {} (default: native first), got {}",
-        set.join(", "),
-        shown(&toml::Value::String(name.to_owned()))
-    );
 }
 
 /// The refused value, bounded: it reaches a startup line, so a long string is
@@ -255,6 +257,14 @@ pub(crate) fn log_startup(
     let prefer_factor = settings.prefer_factor.map(FactorKind::as_str);
     #[cfg(unix)]
     {
+        // A shared config may prefer a kind this seat cannot serve (review
+        // F12): accepted, and said so — it never leads here.
+        let unserved = settings
+            .prefer_factor
+            .filter(|kind| helpers.for_kind(*kind).is_none())
+            .map_or("", |_| {
+                "; prefer_factor names a kind with no helper on this seat, so it never leads here"
+            });
         let uid = rustix::process::geteuid().as_raw();
         let read = enrollment::read_enrolled(&enrollment::factors_dir(state_dir), uid);
         for (path, why) in &read.rejected {
@@ -306,10 +316,11 @@ pub(crate) fn log_startup(
         let order = match (crate::grants::signing::ask::SELECTION, prefer_factor) {
             (crate::grants::signing::ask::Selection::Dark, Some(_)) => {
                 "; prefer_factor is read but not yet routed (the selection lands dark until \
-                 the security review): an ask uses the first enrolled factor by file name"
+                 the security review): an ask uses the first enrolled factor by file name \
+                 whose kind has a helper"
             }
             (crate::grants::signing::ask::Selection::Dark, None) => {
-                "; an ask uses the first enrolled factor by file name"
+                "; an ask uses the first enrolled factor by file name whose kind has a helper"
             }
             (crate::grants::signing::ask::Selection::Live, _) => {
                 "; an ask tries the enrolled factors in order (prefer_factor, then native \
@@ -323,7 +334,7 @@ pub(crate) fn log_startup(
             prefer_factor,
             helpers = ?helpers,
             factors = ?factors,
-            "{what}{order}"
+            "{what}{order}{unserved}"
         );
     }
     #[cfg(not(unix))]
