@@ -2302,7 +2302,7 @@ fn default_ssh_host_keys_dir(windows: bool) -> std::path::PathBuf {
     allow(
         dead_code,
         reason = "no Windows reader yet: the HCS tier's client files and a \
-                  Windows approval sheet (the phase-8 successor) consume it"
+                  Windows approval sheet (the gortyn/phase-8 successor) consume it"
     )
 )]
 fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
@@ -2318,7 +2318,7 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     allow(
         dead_code,
         reason = "no Windows reader yet: the HCS tier's client files and a \
-                  Windows approval sheet (the phase-8 successor) consume it"
+                  Windows approval sheet (the gortyn/phase-8 successor) consume it"
     )
 )]
 fn operator_known_hosts_sources_for(
@@ -2327,7 +2327,7 @@ fn operator_known_hosts_sources_for(
 ) -> Vec<std::path::PathBuf> {
     let mut sources = Vec::new();
     if windows {
-        if let Some(mut profile) = home {
+        if let Some(mut profile) = home.filter(|h| !h.is_empty()) {
             profile.push("\\.ssh\\known_hosts");
             sources.push(std::path::PathBuf::from(profile));
         }
@@ -2335,7 +2335,9 @@ fn operator_known_hosts_sources_for(
             "C:\\ProgramData\\ssh\\ssh_known_hosts",
         ));
     } else {
-        if let Some(home) = home {
+        // An empty value is no home: joined, it would name a path relative
+        // to the daemon's working directory.
+        if let Some(home) = home.filter(|h| !h.is_empty()) {
             sources.push(
                 std::path::PathBuf::from(home)
                     .join(".ssh")
@@ -2354,7 +2356,7 @@ mod windows_defaults_tests {
     /// gortyn/8.4 P8-23: both arms of both defaults, on every lane.
     #[test]
     fn the_known_hosts_sources_per_platform_table() {
-        let rows: [(bool, Option<&str>, &[&str]); 4] = [
+        let rows: [(bool, Option<&str>, &[&str]); 6] = [
             (
                 false,
                 Some("/home/op"),
@@ -2370,6 +2372,8 @@ mod windows_defaults_tests {
                 ],
             ),
             (true, None, &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
+            (false, Some(""), &["/etc/ssh/ssh_known_hosts"]),
+            (true, Some(""), &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
         ];
         for (windows, home, want) in rows {
             let got = super::operator_known_hosts_sources_for(windows, home.map(Into::into));

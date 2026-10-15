@@ -344,8 +344,11 @@ before-state, from that same §G5 (2026-10-13):
   elevated PowerShell. It is the only out-of-band path; "I can ssh in" is not
   one.
 - `loopback-sshd-windows.ps1 self-test` passes ON THE SEAT. It ran
-  2026-10-15 from mac-dev over `win-pwsh`: 36 checks, OK, under Windows
-  PowerShell 5.1.26100, the host the SYSTEM task uses. The self-test drives
+  2026-10-15 from mac-dev over `win-pwsh` under Windows PowerShell 5.1.26100,
+  the host the SYSTEM task uses: 42 checks, OK, on the bytes the PR's local
+  review round 2 left (sha256 `08ef1543…3c2a`). Any later change to the script
+  re-runs it on the seat before the flip, and the transcript names the sha256
+  it ran. The self-test drives
   the transaction against fakes, never the box, and a tripwire makes any real
   effect throw.
 

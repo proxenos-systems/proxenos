@@ -73,9 +73,17 @@ $ErrorActionPreference = 'Stop'
 $script:RuleName = 'OpenSSH-Server-In-TCP'
 $script:TaskPath = '\Proxenos\'
 $script:TaskPrefix = 'proxenos-loopback-deadman-'
-$script:Root = Join-Path $env:ProgramData 'proxenos-loopback-sshd'
-$script:SshDir = Join-Path $env:ProgramData 'ssh'
-$script:SshdExe = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
+# Paths from the system, never the caller's environment: a user-scope
+# %ProgramData% or %SystemRoot% would otherwise point the SYSTEM task (and
+# `sshd -t`, run elevated) at a directory outside the protected root.
+# GetFolderPath('Windows') is GetWindowsDirectory (the kernel); ProgramData
+# is cross-checked against that drive by Sys-CheckPaths before any effect.
+$script:WinDir = [Environment]::GetFolderPath('Windows')
+$script:ProgramDataDir = [Environment]::GetFolderPath('CommonApplicationData')
+$script:Root = [IO.Path]::Combine($script:ProgramDataDir, 'proxenos-loopback-sshd')
+$script:SshDir = [IO.Path]::Combine($script:ProgramDataDir, 'ssh')
+$script:SshdExe = [IO.Path]::Combine($script:WinDir, 'System32\OpenSSH\sshd.exe')
+$script:PowerShellExe = [IO.Path]::Combine($script:WinDir, 'System32\WindowsPowerShell\v1.0\powershell.exe')
 $script:ArmWaitPolls = 360        # x 5 s = 30 min
 $script:ArmWaitSeconds = 5
 
@@ -93,6 +101,15 @@ function Armed-Path([string]$g) { Join-Path $script:Root "armed-$g" }
 $script:SelfTesting = $false
 function Trip([string]$what) { if ($script:SelfTesting) { throw "self-test reached the REAL $what" } }
 
+function Sys-CheckPaths {
+  $want = [IO.Path]::Combine([IO.Path]::GetPathRoot($script:WinDir), 'ProgramData')
+  if (-not $script:WinDir -or $script:ProgramDataDir -ne $want) {
+    throw "ProgramData resolves to '$($script:ProgramDataDir)', not '$want' on the Windows drive: refusing"
+  }
+  if ($env:ProgramData -and $env:ProgramData -ne $script:ProgramDataDir) {
+    throw "this session's %ProgramData% ('$env:ProgramData') is not the system's ('$($script:ProgramDataDir)'): refusing"
+  }
+}
 function Sys-IsAdmin {
   $id = [Security.Principal.WindowsIdentity]::GetCurrent()
   (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -102,6 +119,11 @@ function Sys-SecureRoot([string]$path) {
   $system = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
   $admins = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
   if (Test-Path -LiteralPath $path) {
+    # Get-Acl follows a junction or symlink to its target: a link is refused
+    # outright, so the checks below always read the directory itself.
+    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw "state root $path is a reparse point (a junction or link): refusing"
+    }
     $acl = Get-Acl -LiteralPath $path
     $owner = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier])
     if ($owner -ne $system -and $owner -ne $admins) { throw "state root $path is owned by $($acl.Owner), not SYSTEM/Administrators: refusing" }
@@ -122,7 +144,17 @@ function Sys-SecureRoot([string]$path) {
   }
   Set-Acl -LiteralPath $path -AclObject $acl
   # Anything created in the window before the ACL landed is refused, not trusted.
-  if (@(Get-ChildItem -LiteralPath $path -Force).Count -ne 0) { throw "state root $path was not empty after it was secured: refusing" }
+  # The root goes back to inheriting first: the existing-root branch above
+  # refuses that, so a later run cannot adopt a root holding an entry made
+  # (and owned) by someone else.
+  if (@(Get-ChildItem -LiteralPath $path -Force).Count -ne 0) {
+    try {
+      $acl.SetAccessRuleProtection($false, $false)
+      Set-Acl -LiteralPath $path -AclObject $acl
+    } finally {
+      throw "state root $path was not empty after it was secured: refusing (remove it by hand, then rerun)"
+    }
+  }
 }
 function Sys-TestConfig([string]$path) {
   Trip 'sshd -t'
@@ -151,8 +183,7 @@ function Sys-SshServerAddress {
 }
 function Sys-RegisterTask([string]$g, [datetime]$at, [string]$scriptPath) {
   Trip 'task registration'
-  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-    -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$scriptPath`" callback -Generation $g"
+  $action = New-ScheduledTaskAction -Execute $script:PowerShellExe -Argument (Callback-Arguments $scriptPath $g)
   $triggers = @((New-ScheduledTaskTrigger -Once -At $at), (New-ScheduledTaskTrigger -AtStartup))
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
@@ -160,17 +191,20 @@ function Sys-RegisterTask([string]$g, [datetime]$at, [string]$scriptPath) {
   $null = Register-ScheduledTask -TaskName "$($script:TaskPrefix)$g" -TaskPath $script:TaskPath `
     -Action $action -Trigger $triggers -Principal $principal -Settings $settings
 }
-# @{ Exists; Enabled; Once (datetime or $null); Boot (bool) }
+# @{ Exists; Enabled; Once (datetime or $null); Boot (bool); Execute; Arguments }
 function Sys-TaskState([string]$g) {
   $t = Get-ScheduledTask -TaskName "$($script:TaskPrefix)$g" -TaskPath $script:TaskPath -ErrorAction SilentlyContinue
-  if ($null -eq $t) { return @{ Exists = $false; Enabled = $false; Once = $null; Boot = $false } }
+  if ($null -eq $t) { return @{ Exists = $false; Enabled = $false; Once = $null; Boot = $false; Execute = ''; Arguments = '' } }
   $once = $null; $boot = $false
   foreach ($tr in $t.Triggers) {
     $kind = $tr.CimClass.CimClassName
     if ($kind -eq 'MSFT_TaskTimeTrigger' -and $tr.Enabled) { $once = [datetime]::Parse($tr.StartBoundary) }
     if ($kind -eq 'MSFT_TaskBootTrigger' -and $tr.Enabled) { $boot = $true }
   }
-  @{ Exists = $true; Enabled = ($t.State -ne 'Disabled'); Once = $once; Boot = $boot }
+  $act = @($t.Actions)
+  $exe = ''; $arg = ''
+  if ($act.Count -eq 1) { $exe = [string]$act[0].Execute; $arg = [string]$act[0].Arguments }
+  @{ Exists = $true; Enabled = ($t.State -ne 'Disabled'); Once = $once; Boot = $boot; Execute = $exe; Arguments = $arg }
 }
 function Sys-OtherDeadmanTasks {
   @(Get-ScheduledTask -TaskPath $script:TaskPath -ErrorAction SilentlyContinue |
@@ -185,6 +219,26 @@ function Sys-Now { [datetime]::UtcNow }
 function Sys-Sleep([int]$s) { Start-Sleep -Seconds $s }
 
 # ---- pure helpers ----
+
+function Callback-Arguments([string]$scriptPath, [string]$g) {
+  "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$scriptPath`" callback -Generation $g"
+}
+
+# The rollback path is only as good as what its triggers launch: the durable
+# copy must still be the bytes `deadman` recorded, and the task's ONE action
+# must run exactly that copy (runbook section 5: READY, and `arm` again, revalidate
+# the durable copy and both paths).
+function Assert-DeadmanIntact([string]$g, $t) {
+  $durable = Join-Path (Gen-Dir $g) 'callback.ps1'
+  if (-not (Test-Path -LiteralPath $durable)) { throw "generation ${g}'s durable callback is missing: refusing" }
+  $want = (Read-Before $g)['callback_sha256']
+  if (-not $want -or (Get-FileHash -LiteralPath $durable -Algorithm SHA256).Hash -ne $want) {
+    throw "generation ${g}'s durable callback no longer matches what deadman recorded: refusing"
+  }
+  if ($t.Execute -ne $script:PowerShellExe -or $t.Arguments -cne (Callback-Arguments $durable $g)) {
+    throw "generation ${g}'s dead-man task does not run its durable callback: refusing"
+  }
+}
 
 # Exactly one creator wins: a complete temp file renamed into an ABSENT name
 # (File.Move never replaces), so no reader ever sees a partial decision.
@@ -241,7 +295,10 @@ function Write-Log([string]$g, [string]$msg) {
   $d = Gen-Dir $g
   if ($g -and (Test-Path -LiteralPath $d)) { Add-Content -LiteralPath (Join-Path $d 'log.txt') -Value $line }
 }
-function Need-Admin { if (-not (Sys-IsAdmin)) { throw 'run elevated (an Administrator PowerShell)' } }
+function Need-Admin {
+  if (-not (Sys-IsAdmin)) { throw 'run elevated (an Administrator PowerShell)' }
+  Sys-CheckPaths
+}
 function Read-Before([string]$g) {
   $h = @{}
   foreach ($l in [IO.File]::ReadAllLines((Join-Path (Gen-Dir $g) 'before.txt'))) {
@@ -268,13 +325,18 @@ function Invoke-Deadman {
   $sha = (Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash
   $ruleWas = Sys-RuleEnabled
   $cls = Get-ListenClass (Sys-Listeners $Port)
-  [IO.File]::WriteAllLines((Join-Path $d 'before.txt'), [string[]]@("sha256=$sha", "rule_enabled=$ruleWas", "port=$Port", "listen_class=$cls"))
+  # The durable copy goes first and before.txt records its hash; a deadman
+  # that dies before before.txt is a half-made generation (Restore-Generation).
   $durable = Join-Path $d 'callback.ps1'
   [IO.File]::WriteAllBytes($durable, [IO.File]::ReadAllBytes($PSCommandPath))
+  $cbsha = (Get-FileHash -LiteralPath $durable -Algorithm SHA256).Hash
+  if ($cbsha -ne (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash) { throw 'the durable callback copy does not match this script: refusing' }
+  [IO.File]::WriteAllLines((Join-Path $d 'before.txt'), [string[]]@("sha256=$sha", "rule_enabled=$ruleWas", "port=$Port", "listen_class=$cls", "callback_sha256=$cbsha"))
   $at = (Sys-Now).AddMinutes($DeadmanMinutes).ToLocalTime()
   Sys-RegisterTask $g $at $durable
   $t = Sys-TaskState $g
   if (-not ($t.Exists -and $t.Enabled -and $t.Boot -and $null -ne $t.Once)) { throw "the dead-man task for $g did not register with both triggers" }
+  Assert-DeadmanIntact $g $t
   $null = New-Exclusive (Join-Path $d 'ready') 'ready'
   Write-Log $g "READY generation ${g}: revert at $($at.ToString('o')) and at startup (task $($script:TaskPath)$($script:TaskPrefix)$g); before: rule_enabled=$ruleWas listen=$cls sha256=$sha"
 }
@@ -290,12 +352,16 @@ function Invoke-Arm {
   if (-not ($t.Exists -and $t.Enabled -and $t.Boot -and $null -ne $t.Once -and $t.Once.ToUniversalTime() -gt (Sys-Now))) {
     throw "generation ${g}'s dead-man task lacks a live T+N trigger or the startup trigger: refusing"
   }
+  Assert-DeadmanIntact $g $t
   $before = Read-Before $g
+  # The port deadman recorded, not this invocation's -Port: the flip, verify
+  # and the SYSTEM callback (which passes no -Port) all judge the same one.
+  $p = [int]$before['port']
   $cfg = Config-Path
   if ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $before['sha256']) { throw 'sshd_config changed since deadman recorded it: refusing (revert, then deadman again)' }
   # Everything that can refuse runs BEFORE the ownership claim, so a refused
   # arm leaves no record a callback would have to wait out.
-  $new = Get-FlippedConfig ([IO.File]::ReadAllText($cfg)) $g $Port
+  $new = Get-FlippedConfig ([IO.File]::ReadAllText($cfg)) $g $p
   $staged = Join-Path $d 'sshd_config.flipped'
   [IO.File]::WriteAllText($staged, $new, (New-Object Text.UTF8Encoding $false))
   Sys-TestConfig $staged
@@ -309,7 +375,7 @@ function Invoke-Arm {
   Write-Log $g "ARMING ${g}: sshd_config written; restarting sshd"
   Sys-RestartSshd
   $null = New-Exclusive (Armed-Path $g) 'armed'
-  Write-Log $g "ARMED ${g}: listen=$(Get-ListenClass (Sys-Listeners $Port)) rule_enabled=$(Sys-RuleEnabled). Now: verify through the mesh, then the off-box gate"
+  Write-Log $g "ARMED ${g}: listen=$(Get-ListenClass (Sys-Listeners $p)) rule_enabled=$(Sys-RuleEnabled). Now: verify through the mesh, then the off-box gate"
 }
 
 function Invoke-Verify {
@@ -319,9 +385,10 @@ function Invoke-Verify {
   $g = Read-Small (Current-Path)
   if (-not $g) { throw 'no flip generation recorded' }
   if (-not (Test-Path -LiteralPath (Armed-Path $g))) { throw "generation $g is not armed" }
-  $addrs = Sys-Listeners $Port
+  $p = [int](Read-Before $g)['port']
+  $addrs = Sys-Listeners $p
   $cls = Get-ListenClass $addrs
-  if ($cls -ne 'loopback') { throw "port $Port listens as '$cls', not loopback-only: the dead-man stays armed" }
+  if ($cls -ne 'loopback') { throw "port $p listens as '$cls', not loopback-only: the dead-man stays armed" }
   $server = Sys-SshServerAddress
   if ((Get-ListenClass @($server)) -ne 'loopback') {
     throw "this session's SSH_CONNECTION server address is '$server', not the loopback listener: verify from a session that came in through the mesh"
@@ -358,9 +425,16 @@ function Restore-Generation([string]$g) {
   if ($changed -or (Test-Path -LiteralPath (Armed-Path $g))) { Sys-RestartSshd }
   if ($before['rule_enabled'] -eq 'True' -and -not (Sys-RuleEnabled)) { Sys-SetRule $true }
   if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
-  Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners $Port)) rule_enabled=$(Sys-RuleEnabled)"
+  Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners ([int]$before['port']))) rule_enabled=$(Sys-RuleEnabled)"
   # Last: the callback may be the task's own running instance.
   Sys-UnregisterTask $g
+}
+
+# Is the `arm *` ownership record's process still the one that wrote it?
+# pid + start time + boot time, so a recycled pid or a reboot reads dead.
+function Test-ArmOwnerAlive([string]$rec) {
+  $f = $rec -split ' '
+  $f.Count -ge 4 -and (Sys-BootId) -eq $f[3] -and (Sys-ProcessStart ([int]$f[1])) -eq $f[2]
 }
 
 function Wait-ArmOwner([string]$g) {
@@ -368,9 +442,7 @@ function Wait-ArmOwner([string]$g) {
     $rec = Read-Small (Arming-Path $g)
     if ($null -eq $rec -or $rec -notlike 'arm *') { return }
     if (Test-Path -LiteralPath (Armed-Path $g)) { return }
-    $f = $rec -split ' '
-    $alive = ($f.Count -ge 4 -and (Sys-BootId) -eq $f[3] -and (Sys-ProcessStart ([int]$f[1])) -eq $f[2])
-    if (-not $alive) { Write-Log $g "arm owner pid $($f[1]) is gone without armed-${g}: resuming rollback"; return }
+    if (-not (Test-ArmOwnerAlive $rec)) { Write-Log $g "arm owner ($rec) is gone without armed-${g}: resuming rollback"; return }
     Sys-Sleep $script:ArmWaitSeconds
   }
   Write-Log $g "arm owner still alive after $($script:ArmWaitPolls * $script:ArmWaitSeconds) s: proceeding with rollback"
@@ -404,9 +476,8 @@ function Invoke-Revert {
   if (-not $g) { Write-Output 'revert: no flip generation recorded; nothing to do'; return }
   if (-not (New-Exclusive (Arming-Path $g) "reverting $PID")) {
     $rec = Read-Small (Arming-Path $g)
-    if ($rec -like 'arm *' -and -not (Test-Path -LiteralPath (Armed-Path $g))) {
-      $f = $rec -split ' '
-      if ((Sys-BootId) -eq $f[3] -and (Sys-ProcessStart ([int]$f[1])) -eq $f[2]) { throw "arm (pid $($f[1])) is still running for ${g}: wait for it, then revert" }
+    if ($rec -like 'arm *' -and -not (Test-Path -LiteralPath (Armed-Path $g)) -and (Test-ArmOwnerAlive $rec)) {
+      throw "arm ($rec) is still running for ${g}: wait for it, then revert"
     }
   }
   # A verified decision stays as its tombstone; a manual revert is the
@@ -485,6 +556,7 @@ function Invoke-SelfTest {
     $script:box.procs[$PID] = 'start-self'
   }
   function script:Sys-IsAdmin { $true }
+  function script:Sys-CheckPaths { }
   function script:Sys-SecureRoot([string]$p) { if (-not (Test-Path -LiteralPath $p)) { $null = New-Item -ItemType Directory -Path $p } }
   function script:Sys-TestConfig([string]$p) { if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' } }
   function script:Sys-RestartSshd { $script:box.restarts++ }
@@ -496,8 +568,8 @@ function Invoke-SelfTest {
   function script:Sys-BootId { $script:box.boot }
   function script:Sys-ProcessStart([int]$i) { $script:box.procs[$i] }
   function script:Sys-SshServerAddress { $script:box.ssh }
-  function script:Sys-RegisterTask([string]$g, [datetime]$at, [string]$sp) { $script:box.tasks[$g] = @{ Exists = $true; Enabled = $true; Once = $at; Boot = $true } }
-  function script:Sys-TaskState([string]$g) { if ($script:box.tasks.ContainsKey($g)) { $script:box.tasks[$g] } else { @{ Exists = $false; Enabled = $false; Once = $null; Boot = $false } } }
+  function script:Sys-RegisterTask([string]$g, [datetime]$at, [string]$sp) { $script:box.tasks[$g] = @{ Exists = $true; Enabled = $true; Once = $at; Boot = $true; Execute = $script:PowerShellExe; Arguments = (Callback-Arguments $sp $g) } }
+  function script:Sys-TaskState([string]$g) { if ($script:box.tasks.ContainsKey($g)) { $script:box.tasks[$g] } else { @{ Exists = $false; Enabled = $false; Once = $null; Boot = $false; Execute = ''; Arguments = '' } } }
   function script:Sys-OtherDeadmanTasks { @($script:box.tasks.Keys) }
   function script:Sys-UnregisterTask([string]$g) { $script:box.tasks.Remove($g) }
   function script:Sys-Now { $script:box.now }
@@ -609,6 +681,23 @@ function Invoke-SelfTest {
     Chk 'revert releases a half-made generation' (Test-Path (Current-Path)) $false
     Invoke-Deadman | Out-Null
     Chk 'deadman runs again after the release' ((Read-Small (Current-Path)) -ne 'G-half') $true
+
+    # (h) the rollback path must still be what deadman published: arm
+    # refuses a durable callback that changed or vanished, and a task whose
+    # action runs anything else.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $cb = Join-Path (Gen-Dir $g) 'callback.ps1'
+    [IO.File]::AppendAllText($cb, "`n# altered")
+    Throws 'arm refuses an altered durable callback' { Invoke-Arm } 'no longer matches'
+    Remove-Item -LiteralPath $cb -Force
+    Throws 'arm refuses a missing durable callback' { Invoke-Arm } 'durable callback is missing'
+    Invoke-Revert | Out-Null
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $script:box.tasks[$g].Arguments = (Callback-Arguments 'C:\elsewhere\x.ps1' $g)
+    Throws 'arm refuses a task that runs another script' { Invoke-Arm } 'does not run its durable callback'
+    Chk 'none of the refused arms touched sshd_config' ([IO.File]::ReadAllText((Config-Path))) $orig
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }
