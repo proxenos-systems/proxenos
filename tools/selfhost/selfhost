@@ -19,8 +19,9 @@
 # the service runs) and `lkg` (last promoted-good). update swaps `current` to a
 # new build; rollback swaps it back to `lkg`; promote marks the running build good.
 # Since gortyn/6.1 each build lives in its own directory, `builds/<gitsha>/`,
-# holding `proxd` and (macOS) the runtime-approval helper `proxenos-approval`,
-# and `proxd-<gitsha>` is a link into it: proxd finds the helper beside its own
+# holding `proxd` and its runtime-approval helper — `proxenos-approval` on
+# macOS, `proxenos-factor` (the YubiKey helper, gortyn/phase-7) on Linux — and
+# `proxd-<gitsha>` is a link into it: proxd finds the helper beside its own
 # RESOLVED executable, so a rollback can never pair one build's daemon with
 # another's helper, and the helper's file name stays exactly
 # `proxenos-approval` — the name the Touch ID sheet shows the operator.
@@ -116,6 +117,10 @@ TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
 # The runtime-approval helper (gortyn/phase-6), macOS only: built beside proxd
 # by scripts/build-approval-helper-macos.sh, or carried in a macOS bundle.
 HELPER_BUILT="$REPO_ROOT/target/$PROFILE/proxenos-approval"
+# The YubiKey approval helper (gortyn/phase-7, P7-15), Linux only: built beside
+# proxd (`cargo build -p proxenos-factor`, which links pcsc-lite), or carried
+# in a Linux bundle. Empty when a source build could not build it.
+FACTOR_BUILT="$REPO_ROOT/target/$PROFILE/proxenos-factor"
 # The Firecracker VMM a Linux bundle ships beside proxd (ADR 0023 decision 7,
 # as built 2026-10-01). Set by prepare_artifact only; a source build has none
 # and the daemon falls back to config.toml / PATH.
@@ -970,10 +975,12 @@ prepare_artifact() {
     BUILT="$payload/proxd"
     TEST_CLIENT="$payload/proxenos-test-client"
     HELPER_BUILT="$payload/proxenos-approval"
+    FACTOR_BUILT="$payload/proxenos-factor"
     [ -f "$BUILT" ] || die "bundle has no proxd"
     chmod +x "$BUILT" 2>/dev/null || true
     [ -f "$TEST_CLIENT" ] && chmod +x "$TEST_CLIENT" 2>/dev/null
     [ -f "$HELPER_BUILT" ] && chmod +x "$HELPER_BUILT" 2>/dev/null
+    [ -f "$FACTOR_BUILT" ] && chmod +x "$FACTOR_BUILT" 2>/dev/null
     if [ -f "$payload/firecracker" ]; then
         FIRECRACKER_BUILT="$payload/firecracker"
         chmod +x "$FIRECRACKER_BUILT" 2>/dev/null || true
@@ -1040,6 +1047,16 @@ build() {
         "$REPO_ROOT/scripts/build-approval-helper-macos.sh" "$HELPER_BUILT" >/dev/null \
             || die "building proxenos-approval failed (it needs swiftc: xcode-select --install)"
     fi
+    # The YubiKey helper: its own cargo step, so a host without pcsc-lite's
+    # development files still installs a daemon — one with no YubiKey
+    # approval, said at stamp — instead of failing the update. A stale binary
+    # from an earlier build is never installed in its place.
+    if [ "$OS" = Linux ]; then
+        info "building proxenos-factor (links pcsc-lite)..."
+        # shellcheck disable=SC2086
+        (cd "$REPO_ROOT" && cargo build $profile_flag -p proxenos-factor) \
+            || { warn "proxenos-factor did not build (pcsc-lite's development files? README, \"Building from source\")"; FACTOR_BUILT=""; }
+    fi
 }
 
 # A script that ships both in the checkout and inside a macOS bundle: the
@@ -1081,6 +1098,15 @@ stamp() {
             # A bundle from before gortyn/6.1 has none. Its proxd never asks, so
             # installing it is still correct; say what is missing.
             warn "this build carries no proxenos-approval — runtime approval is unavailable with it" >&2
+        fi
+    fi
+    # The YubiKey helper (Linux), beside its daemon for the same reason.
+    if [ "$OS" = Linux ]; then
+        if [ -n "$FACTOR_BUILT" ] && [ -f "$FACTOR_BUILT" ]; then
+            install_file "$FACTOR_BUILT" "$build_dir/proxenos-factor"
+        else
+            # A bundle from before gortyn/7.2b, or a host without pcsc-lite.
+            warn "this build carries no proxenos-factor — YubiKey approval is unavailable with it" >&2
         fi
     fi
     # The bundled VMM (Linux), beside its daemon in the build's own directory:
@@ -1484,7 +1510,7 @@ prune() {
         s="${f##*/proxd-}"
         if [ -d "$BUILDS_DIR/$s" ]; then
             rm -f "$BUILDS_DIR/$s/proxd" "$BUILDS_DIR/$s/proxenos-approval" \
-                "$BUILDS_DIR/$s/firecracker"
+                "$BUILDS_DIR/$s/proxenos-factor" "$BUILDS_DIR/$s/firecracker"
             rmdir "$BUILDS_DIR/$s" 2>/dev/null \
                 || warn "left $BUILDS_DIR/$s in place: it holds files selfhost did not put there"
         fi
@@ -1658,11 +1684,17 @@ cmd_status() {
         done <<<"$rows"
     fi
     printf '  control app   : %s\n' "$astate"
-    # The runtime-approval factor (gortyn/phase-6): the running build's helper
-    # and whether this seat has enrolled. Nothing asks until the door is live.
-    if [ "$OS" = Darwin ]; then
-        if [ -f "$BUILDS_DIR/$cur/proxenos-approval" ]; then
-            printf '  approval      : helper present (builds/%s/proxenos-approval)' "$cur"
+    # The runtime-approval factor (gortyn/phase-6; the Linux YubiKey helper,
+    # gortyn/phase-7): the running build's helper and whether this seat has
+    # enrolled. Nothing asks until the door is live.
+    local helper=""
+    case "$OS" in
+        Darwin) helper=proxenos-approval ;;
+        Linux) helper=proxenos-factor ;;
+    esac
+    if [ -n "$helper" ]; then
+        if [ -f "$BUILDS_DIR/$cur/$helper" ]; then
+            printf '  approval      : helper present (builds/%s/%s)' "$cur" "$helper"
         else
             printf '  approval      : no helper in this build'
         fi

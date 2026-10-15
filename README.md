@@ -271,10 +271,12 @@ LM Studio is the proven local engine there.
   its `-devel` package) can build against it directly instead:
   `PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'` in the
   build's environment — a build-time setting of `pcsc-sys`, nothing Proxenos reads.
-- **`swiftc`** — macOS only, for `proxenos-approval`, the Touch ID approval
-  helper that ships beside `proxd` (`scripts/build-approval-helper-macos.sh`; the
-  Command Line Tools suffice: `xcode-select --install`). A plain `cargo build`
-  does not need it; the bundle, DMG and selfhost builds do.
+- **`swiftc`** — macOS only, for `proxenos-approval`, the approval helper that
+  ships beside `proxd` for both Mac factor kinds, Touch ID and YubiKey
+  (`scripts/build-approval-helper-macos.sh`, which also builds the YubiKey mode's
+  Rust shim `macos/proxenos-factor-ffi`; the Command Line Tools suffice:
+  `xcode-select --install`). A plain `cargo build` does not need it; the bundle,
+  DMG and selfhost builds do.
 - **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
   the local cross-check of the Windows CI lane's clippy (`rustup target add
   x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install mingw-w64` /

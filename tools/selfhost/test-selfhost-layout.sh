@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# Hermetic table for where selfhost stages a Linux bundle's Firecracker VMM.
+# Hermetic table for where selfhost stages a Linux bundle's Firecracker VMM and
+# its YubiKey approval helper, proxenos-factor (gortyn/phase-7, P7-15).
 # proxd looks for `firecracker` beside its RESOLVED executable (on Linux
 # /proc/self/exe follows every link), and since gortyn/6.1 that is the build's
 # own directory: current -> proxd-<stamp> -> builds/<stamp>/proxd. A VMM left in
 # bin/ is never found there, the daemon falls back to PATH, and the micro-VM
 # tier drops off with no error, so each row resolves the daemon's directory the
-# way the kernel does and looks for the VMM beside it.
+# way the kernel does and looks for the VMM beside it. The helper is found the
+# same way (decision 3: beside proxd, never PATH): one left elsewhere means a
+# seat with an enrolled YubiKey that never asks.
 #
 # selfhost is SOURCED (it stops before its dispatch when not executed), with
 # OS=Linux and fake binaries, so stamp, point_current and prune run for real
@@ -22,7 +25,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/selfhost-layout-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
 
-for f in proxd vmm-a vmm-b; do printf '%s\n' "$f" >"$tmp/$f"; done
+for f in proxd vmm-a vmm-b factor-a; do printf '%s\n' "$f" >"$tmp/$f"; done
 
 # drive <scenario> <bash snippet>: run the snippet with selfhost sourced as a
 # Linux seat. `resolve` follows links like /proc/self/exe; `beside_daemon`
@@ -33,6 +36,7 @@ drive() {
     SELFHOST_ARTIFACT_TAG='' FIX="$tmp" "$BASH" -c '
       source "$1"; shift
       OS=Linux; BUILT="$FIX/proxd"; TEST_CLIENT="$FIX/none"; HELPER_BUILT="$FIX/none"
+      FACTOR_BUILT="$FIX/none"
       mkdir -p "$BIN_DIR"
       resolve() {
         local p="$1" t
@@ -117,6 +121,42 @@ drive prune '
   done
   echo "RESULT=$(cat "$(beside_daemon)/firecracker")"'
 expect prune 'RESULT=vmm-a'
+
+# A bundle with the YubiKey helper: it lands beside the daemon the service
+# resolves, executable, and nothing of it in bin/; the macOS helper is not
+# staged on Linux.
+drive factor-beside-daemon '
+  ARTIFACT_STAMP=eeee0001; FACTOR_BUILT="$FIX/factor-a"; HELPER_BUILT="$FIX/proxd"
+  s="$(stamp)"; point_current "$s"
+  d="$(beside_daemon)"
+  [ -x "$d/proxenos-factor" ] || { echo "no executable helper beside the daemon"; exit 1; }
+  [ -e "$d/proxenos-approval" ] && { echo "the macOS helper staged on Linux"; exit 1; }
+  ls "$BIN_DIR" | grep -q factor && { echo "a helper copy in bin/"; exit 1; }
+  echo "RESULT=$(cat "$d/proxenos-factor")"'
+expect factor-beside-daemon 'RESULT=factor-a'
+
+# A bundle from before gortyn/7.2b, or a source build without pcsc-lite
+# (FACTOR_BUILT empty): no helper, and stamp says so.
+drive no-factor '
+  ARTIFACT_STAMP=eeee0002; FACTOR_BUILT=""
+  s="$(stamp)"; point_current "$s"
+  [ -e "$(beside_daemon)/proxenos-factor" ] && { echo "a helper in the build dir"; exit 1; }
+  echo RESULT=none'
+expect no-factor 'RESULT=none'
+grep -q "carries no proxenos-factor" <<<"$OUT" \
+  && verdict no-factor-is-said ok || verdict no-factor-is-said "no warning that the build has no helper"
+
+# prune retires the helper with its daemon: the build directory goes whole.
+drive factor-prune '
+  KEEP=1
+  ARTIFACT_STAMP=eeee0003; FACTOR_BUILT="$FIX/factor-a"
+  old="$(stamp)"; touch -h -t 202601010000 "$old"
+  ARTIFACT_STAMP=eeee0004
+  new="$(stamp)"; point_current "$new"
+  prune >/dev/null
+  [ -e "$BUILDS_DIR/eeee0003" ] && { echo "not pruned: $BUILDS_DIR/eeee0003"; exit 1; }
+  echo "RESULT=$(cat "$(beside_daemon)/proxenos-factor")"'
+expect factor-prune 'RESULT=factor-a'
 
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'
