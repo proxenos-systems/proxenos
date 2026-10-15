@@ -1029,8 +1029,11 @@ S2's proposed fix.
     pruning is done by the on-box authoring CLI.
 - **#19, a relay-side cap on `not_after`** (`future/0130`).
   - Fix: the free relay refuses a cert with `not_after > now + 31d`, which
-    makes today's 30-day validity a structural bound rather than Root's
-    habit; or resolve 0130 first.
+    bounds remaining life at the check; or resolve 0130 first. This does
+    not establish a bound from signing or removal: an overlong signed cert
+    can become admissible later. The ratified remaining-life form and its
+    approved qualification are in the [T8 PRD](../prds/release-readiness/t8-free-relay-tier.md)
+    §D8; this older 31-day proposal does not govern that build.
 
 **The residual risks**
 - **a. No cross-mesh isolation at the relay.**
