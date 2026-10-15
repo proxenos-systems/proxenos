@@ -94,9 +94,10 @@ pub(crate) struct KernelSshHandler {
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
     flow_audit: FlowAuditSink,
-    /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`): where the sshd host
-    /// PUBLIC keys are read from, per admission — never cached, so a host-key
-    /// rotation is served without a daemon restart. Public halves only.
+    /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`; `C:\ProgramData\ssh`
+    /// on Windows): where the sshd host PUBLIC keys are read from, per
+    /// admission — never cached, so a host-key rotation is served without a
+    /// daemon restart. Public halves only.
     host_keys_dir: PathBuf,
     /// `[mesh].ssh_target_port` (default 22): the loopback port the `"ssh"`
     /// service splices to.
