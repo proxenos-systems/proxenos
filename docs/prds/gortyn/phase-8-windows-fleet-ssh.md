@@ -1236,7 +1236,8 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   the first dial needed P8-23's read grant. "BEFORE the flip": there was no
   flip (P8-27).
 
-- **P8-25 — the runbook's Windows section: MET, with stated deviations.**
+- **P8-25 — the runbook's Windows section: PARTLY MET; what is unproven is
+  `future/0272`.**
   Runbook §4b and `tools/gortyn-m24/loopback-sshd-windows.ps1` (Windows
   PowerShell 5.1, ASCII): `status`, `deadman`, `arm`, `verify`, `revert`,
   `callback`, `self-test`; ONE SYSTEM task with a T+N and an at-startup
@@ -1252,15 +1253,20 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   owner; the arm disabling the rule, the revert ignoring it). One more stayed
   green at first (a dead owner read as alive): a real hole, fixed, then
   re-spliced red (counted above). The two rule splices are moot since
-  `4cf94993` removed the rule handling. The review rounds' later changes (the
-  orphan sweep, that removal) were not spliced at the final bytes: their
-  evidence is the self-test's PASS lines and R1. Live (`M8.4` §6): a throwaway generation
-  armed at the console, its T+N callback fired one second after its time and
-  logged `REVERTED`, with `sshd_config` back to G5's sha256 and the task gone.
-  Deviations: the startup trigger was NOT fired (the flip it was to precede
-  was ruled out); the stealth-off step is withdrawn, measured ineffective
-  (`M8.4` §7; decision 9 as re-amended); the host-key read grant joined the
-  preconditions (P8-23). Sweep: §4b's edited lines are the classified hits.
+  `4cf94993` removed the rule handling. Met live (`M8.4` §6): the T+N
+  trigger. A throwaway generation armed at the console; its callback fired
+  one second after its time and logged `REVERTED` (22:17:58Z), with
+  `sshd_config` back to G5's sha256 and the task gone. NOT met:
+  - The pin's firing of the startup trigger. It never ran on a box: the flip
+    it was to precede was ruled out.
+  - A discrimination proof for the review rounds' later changes (the orphan
+    sweep, the rule handling's removal). No splice ran at the final bytes;
+    their only evidence is the self-test's PASS lines, which name them but do
+    not prove they discriminate.
+  Both are `future/0272`, owed before any Windows seat flips. Deviations: the
+  stealth-off step is withdrawn, measured ineffective (`M8.4` §7; decision 9
+  as re-amended); the host-key read grant joined the preconditions (P8-23).
+  Sweep: §4b's edited lines are the classified hits.
 
 - **P8-26 — the scanner's Windows leg: MET.** The on-node leg runs `win-pwsh
   --batch` with `hostname` and every `Get-NetTCPConnection -State Listen` row

@@ -150,3 +150,22 @@ exit=0
 ===== gate run 2 utc=2026-10-15T22:41:44Z
 (the same four rows)
 exit=0
+
+=== 9. Key-only, the premise of decision 9 as re-amended (read-only, after the ruling) ===
+Builder, over LAN ssh, sshd_config sha256 F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF (G5):
+sshd_config:34: PubkeyAuthentication yes
+sshd_config:51: PasswordAuthentication no
+sshd_config:87: KbdInteractiveAuthentication no
+sshd_config:88: Match Group administrators      (its only body: AuthorizedKeysFile)
+The coordinator's read the same day: `sshd -T`, and `sshd -T -C user=dustin,…` for an
+  administrators-group user, both print passwordauthentication no, kbdinteractiveauthentication no,
+  permitemptypasswords no, with listeners 0.0.0.0:22 and [::]:22.
+
+=== 10. Cleanup on the seat (runbook §4b's last step) — OWED at this commit ===
+Checked read-only 2026-10-15 after the gate: still present on mjolnir, each to be removed by one
+operator `!` line (offered, not yet run):
+  C:\Users\dustin\m84                               (the bundle staging + the self-test copies)
+  C:\Users\dustin\m83\state-20261015T054924Z        (8.3's copy of the seat state; holds the mesh keys)
+  C:\ProgramData\proxenos-loopback-sshd             (R1's state root and tombstones; its log is §6 above)
+  %TEMP%\lsw-selftest-*                             (1 folder, an interrupted self-test run)
+Kept on purpose: the .pub read grant (serve_ssh needs it); the seat on the a290d7e6 build.

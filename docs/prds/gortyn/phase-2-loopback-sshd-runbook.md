@@ -281,8 +281,8 @@ startup trigger has not fired on a box. Script:
 action on the house fleet. Customers do not need it, and nothing in `proxd`
 performs, requires or checks it.
 
-**Windows never refuses on the LAN address (measured 2026-10-15 from thor, 3 s
-timeouts throughout).** A SYN to mjolnir's LAN address went unanswered on a
+**mjolnir never refused on its LAN address (measured 2026-10-15 from thor, one
+box, the Private profile, 3 s timeouts throughout).** A SYN to mjolnir's LAN address went unanswered on a
 port with no rule, on a port with a port-only allow rule and no listener, and
 on `:22` while a generation held sshd on loopback (the built-in rule
 `OpenSSH-Server-In-TCP` is scoped to `sshd.exe`). Stealth mode off — the
@@ -441,9 +441,13 @@ An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
 - A callback for any generation but the current one never touches the
   listener.
 
-**The gate (§6) from thor, twice:** `tools/fleet/scan-ssh-exposure.sh
---expect-loopback` exits 0 with mjolnir's on-node class `loopback` and its
-external leg `closed`. Two blockers to settle before the window:
+**The gate (§6) from thor, twice.** As built it cannot pass a flipped Windows
+seat: `--expect-loopback` needs the external leg `closed`, and on mjolnir that
+leg reads `error` (the second bullet). For such a seat the evidence is the
+on-node class `loopback` (only `127.0.0.1:22` and `[::1]:22` listening),
+recorded beside the gate's result, and the gate is not loosened for it. The
+house gate runs with its Windows seats unflipped and marked `expect=open`
+(gortyn/8.4: exit 0 twice). Two notes for the window:
 
 - **The seat list is the operator's `fleet.env` on thor.** For this run,
   §6's "the whole fleet" means the seats in that list, and the gate's
@@ -594,8 +598,8 @@ tools/fleet/scan-ssh-exposure.sh --expect-loopback \
 
 Exit 0 iff every seat classifies `loopback` AND no seat's
 external leg is `open`; a seat line marked `expect=open` (gortyn/8.4) is
-exempt from those two checks only, and no gate run uses it as of this
-writing (§4b). An **inconclusive** leg (`unresolved`, `error`)
+exempt from those two checks only; the gortyn/8.4 gate runs mark saga and
+mjolnir with it (§4b). An **inconclusive** leg (`unresolved`, `error`)
 FAILS: "could not tell" must never read as "not exposed".
 
 Two preconditions the scanner cannot fix for you:
@@ -603,7 +607,10 @@ Two preconditions the scanner cannot fix for you:
 - **A DROP firewall reads `error`, not `closed`** (macOS stealth mode,
   firewalld's `reject`): only a refused connection proves closed. Turn
   stealth mode off on thor and fulla for the gate run. Fix the posture,
-  never the tool.
+  never the tool. On a Windows seat no posture fix exists: stealth mode off,
+  in the policy store and in the local store, changed nothing on mjolnir
+  (§4b, measured 2026-10-15), so a flipped Windows seat reads `error` and the
+  gate fails closed.
 - **After a flip, one `target` cannot serve both legs.** The external leg
   must probe the seat's LAN address (that is the address whose :22 must be
   closed), while the on-node leg can no longer ssh there. Give the seat a

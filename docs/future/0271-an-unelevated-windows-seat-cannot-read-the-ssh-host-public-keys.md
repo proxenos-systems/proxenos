@@ -4,7 +4,10 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Blocking:** Not blocking the house fleet: mjolnir's seat account was
-> granted read on the three files by hand (2026-10-15). It blocks
+> granted read on the three files by hand (2026-10-15), and its `serve_ssh`
+> now depends on that grant, which `ssh-keygen -A` or a reinstall of the
+> OpenSSH capability silently removes; the readability check below is the
+> product fix. It blocks
 > `serve_ssh` on any other Windows seat until someone does the same: the
 > inbox OpenSSH install lets only SYSTEM and Administrators read
 > `C:\ProgramData\ssh\ssh_host_*_key.pub`, the seat runs unelevated, so
