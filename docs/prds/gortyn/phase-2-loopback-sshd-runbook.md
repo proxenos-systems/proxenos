@@ -345,8 +345,9 @@ before-state, from that same §G5 (2026-10-13):
   one.
 - `loopback-sshd-windows.ps1 self-test` passes ON THE SEAT. It ran
   2026-10-15 from mac-dev over `win-pwsh` under Windows PowerShell 5.1.26100,
-  the host the SYSTEM task uses: 47 checks, OK, on the bytes after #655's
-  first review (sha256 `08237e6b…9746`). Any later change to the script
+  the host the SYSTEM task uses: 55 checks, OK, on the bytes after #655's
+  delta review (sha256 `c1e28b03…7754`); the read-only `status` verb ran for
+  real the same day and reported the G5 posture. Any later change to the script
   re-runs it on the seat before the flip, and the transcript names the sha256
   it ran. The self-test drives
   the transaction against fakes, never the box, and a tripwire makes any real
@@ -485,9 +486,12 @@ external leg `closed`. Two blockers to settle before the window:
 the gate has passed twice).** Remove the copies made for this flip and for
 earlier live checks: the self-test's copy of the script, and any copied seat
 state, which holds the seat's mesh keys. The flip card names the exact paths
-and the transcript records them. The self-test removes its own temp root in
-its `finally`, so a `lsw-selftest-*` folder under `%TEMP%` remains only from
-a run that died before that clause existed.
+(for mjolnir: the 8.3 live check's state copy and this flip's self-test
+folder) and the transcript records them; the flip card is committed with the
+M8.4 transcript under `results/transcripts/`. The self-test removes its own
+temp root in its `finally`, but a run killed mid-way (a dropped session, a
+reboot) skips it and leaves a `lsw-selftest-*` folder under `%TEMP%`: the
+cleanup removes those too.
 
 ## §5 The dead-man
 

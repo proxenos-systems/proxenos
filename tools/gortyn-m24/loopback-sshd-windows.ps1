@@ -165,24 +165,35 @@ function Sys-TestConfig([string]$path) {
   # files, and the wait is bounded: a hang refuses, never stalls `arm`. A
   # warning still refuses (an unexpected keyword is not a flip to arm).
   $err = "$path.sshd-t.err"; $out = "$path.sshd-t.out"
-  $p = Start-Process -FilePath $script:SshdExe -ArgumentList '-t', '-f', "`"$path`"" `
-    -RedirectStandardError $err -RedirectStandardOutput $out -NoNewWindow -PassThru
-  $null = $p.Handle   # cache the handle, or ExitCode reads empty after exit
-  if (-not $p.WaitForExit(60000)) {
-    Stop-Process -Id $p.Id -Force
-    throw "sshd -t did not finish on ${path} within 60 s: refusing"
+  try {
+    $p = Start-Process -FilePath $script:SshdExe -ArgumentList '-t', '-f', "`"$path`"" `
+      -RedirectStandardError $err -RedirectStandardOutput $out -NoNewWindow -PassThru
+    $null = $p.Handle   # cache the handle, or ExitCode reads empty after exit
+    if (-not $p.WaitForExit(60000)) {
+      # It may exit between the wait and the stop: the message stays ours.
+      Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      throw "sshd -t did not finish on ${path} within 60 s: refusing"
+    }
+    $lines = @(@(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue) | Where-Object { $_ })
+    if ($p.ExitCode -ne 0) { throw "sshd -t refused ${path} (exit $($p.ExitCode)): $($lines -join ' | ')" }
+    if ($lines.Count -gt 0) { throw "sshd -t accepted ${path} but printed: $($lines -join ' | '): refusing" }
+  } finally {
+    Remove-Item -LiteralPath $err, $out -Force -ErrorAction SilentlyContinue
   }
-  $lines = @(@(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue) | Where-Object { $_ })
-  if ($p.ExitCode -ne 0) { throw "sshd -t refused ${path} (exit $($p.ExitCode)): $($lines -join ' | ')" }
-  if ($lines.Count -gt 0) { throw "sshd -t accepted ${path} but printed: $($lines -join ' | '): refusing" }
 }
 function Sys-RestartSshd { Trip 'sshd restart'; Restart-Service -Name sshd }
-# True | False | 'absent': a deleted or renamed rule is reported, never a
-# throw (status is the first verb the runbook runs; revert must finish).
-function Sys-RuleEnabled {
-  $r = Get-NetFirewallRule -Name $script:RuleName -ErrorAction SilentlyContinue
-  if ($null -eq $r) { return 'absent' }
-  [string]$r.Enabled -eq 'True'
+# ONE type, compared as strings: 'enabled' | 'disabled' | 'absent' |
+# 'unknown'. Only a definite not-found is 'absent' (category ObjectNotFound,
+# measured on mjolnir 2026-10-15); any other failure (access, a stopped
+# firewall service) is 'unknown', which `status` prints and `deadman` and
+# `revert` refuse to act on.
+function Sys-RuleState {
+  try { $r = Get-NetFirewallRule -Name $script:RuleName -ErrorAction Stop }
+  catch {
+    if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { return 'absent' }
+    return 'unknown'
+  }
+  if ([string]$r.Enabled -eq 'True') { 'enabled' } else { 'disabled' }
 }
 function Sys-SetRule([bool]$enabled) {
   Trip 'firewall rule'
@@ -344,7 +355,8 @@ function Invoke-Deadman {
   $cfg = Config-Path
   [IO.File]::WriteAllBytes((Join-Path $d 'sshd_config.before'), [IO.File]::ReadAllBytes($cfg))
   $sha = (Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash
-  $ruleWas = Sys-RuleEnabled
+  $ruleWas = Sys-RuleState
+  if ($ruleWas -eq 'unknown') { throw "the state of $($script:RuleName) cannot be read: refusing (revert, then fix the firewall query)" }
   $cls = Get-ListenClass (Sys-Listeners $Port)
   # The durable copy goes first and before.txt records its hash; a deadman
   # that dies before before.txt is a half-made generation (Restore-Generation).
@@ -352,14 +364,14 @@ function Invoke-Deadman {
   [IO.File]::WriteAllBytes($durable, [IO.File]::ReadAllBytes($PSCommandPath))
   $cbsha = (Get-FileHash -LiteralPath $durable -Algorithm SHA256).Hash
   if ($cbsha -ne (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash) { throw 'the durable callback copy does not match this script: refusing' }
-  [IO.File]::WriteAllLines((Join-Path $d 'before.txt'), [string[]]@("sha256=$sha", "rule_enabled=$ruleWas", "port=$Port", "listen_class=$cls", "callback_sha256=$cbsha"))
+  [IO.File]::WriteAllLines((Join-Path $d 'before.txt'), [string[]]@("sha256=$sha", "rule_state=$ruleWas", "port=$Port", "listen_class=$cls", "callback_sha256=$cbsha"))
   $at = (Sys-Now).AddMinutes($DeadmanMinutes).ToLocalTime()
   Sys-RegisterTask $g $at $durable
   $t = Sys-TaskState $g
   if (-not ($t.Exists -and $t.Enabled -and $t.Boot -and $null -ne $t.Once)) { throw "the dead-man task for $g did not register with both triggers" }
   Assert-DeadmanIntact $g $t
   $null = New-Exclusive (Join-Path $d 'ready') 'ready'
-  Write-Log $g "READY generation ${g}: revert at $($at.ToString('o')) and at startup (task $($script:TaskPath)$($script:TaskPrefix)$g); before: rule_enabled=$ruleWas listen=$cls sha256=$sha"
+  Write-Log $g "READY generation ${g}: revert at $($at.ToString('o')) and at startup (task $($script:TaskPath)$($script:TaskPrefix)$g); before: rule=$ruleWas listen=$cls sha256=$sha"
 }
 
 function Invoke-Arm {
@@ -396,7 +408,7 @@ function Invoke-Arm {
   Write-Log $g "ARMING ${g}: sshd_config written; restarting sshd"
   Sys-RestartSshd
   $null = New-Exclusive (Armed-Path $g) 'armed'
-  Write-Log $g "ARMED ${g}: listen=$(Get-ListenClass (Sys-Listeners $p)) rule_enabled=$(Sys-RuleEnabled). Now: verify through the mesh, then the off-box gate"
+  Write-Log $g "ARMED ${g}: listen=$(Get-ListenClass (Sys-Listeners $p)) rule=$(Sys-RuleState). Now: verify through the mesh, then the off-box gate"
 }
 
 function Invoke-Verify {
@@ -444,12 +456,16 @@ function Restore-Generation([string]$g) {
     $changed = $true
   }
   if ($changed -or (Test-Path -LiteralPath (Armed-Path $g))) { Sys-RestartSshd }
-  $ruleNow = Sys-RuleEnabled
-  if ($before['rule_enabled'] -eq 'True' -and $ruleNow -eq 'absent') {
-    Write-Log $g "WARNING: $($script:RuleName) was enabled at deadman and is now absent; not recreated"
-  } elseif ($before['rule_enabled'] -eq 'True' -and $ruleNow -ne $true) { Sys-SetRule $true }
+  $ruleNow = Sys-RuleState
+  if ($before['rule_state'] -eq 'enabled') {
+    switch ($ruleNow) {
+      'disabled' { Sys-SetRule $true }
+      'absent' { Write-Log $g "WARNING: $($script:RuleName) was enabled at deadman and is now absent; not recreated" }
+      'unknown' { throw "the state of $($script:RuleName) cannot be read: sshd_config is restored but generation $g is NOT released; fix the firewall query, then revert again" }
+    }
+  }
   if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
-  Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners ([int]$before['port']))) rule_enabled=$(Sys-RuleEnabled)"
+  Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners ([int]$before['port']))) rule=$(Sys-RuleState)"
   # Last: the callback may be the task's own running instance.
   Sys-UnregisterTask $g
 }
@@ -502,9 +518,20 @@ function Invoke-Revert {
     # `current` before it unregisters, and that call can fail): a callback
     # with no current generation is a no-op anyway, so it is safe to remove,
     # and `deadman` refuses while any remains.
-    $orphans = @(Sys-OtherDeadmanTasks)
-    foreach ($o in $orphans) { Sys-UnregisterTask $o; Write-Output "revert: removed the orphaned dead-man task for $o" }
-    if ($orphans.Count -eq 0) { Write-Output 'revert: no flip generation recorded; nothing to do' }
+    # Only a task whose generation can never arm again is removed: one with a
+    # terminal decision, or one whose deadman never wrote before.txt. A live
+    # generation (a concurrent deadman that just claimed `current`) has
+    # neither, and is re-checked against `current` at the moment of removal.
+    $removed = 0
+    foreach ($o in @(Sys-OtherDeadmanTasks)) {
+      $decided = [bool](Read-Small (Decision-Path $o))
+      $halfMade = -not (Test-Path -LiteralPath (Join-Path (Gen-Dir $o) 'before.txt'))
+      if (($decided -or $halfMade) -and (Read-Small (Current-Path)) -ne $o) {
+        Sys-UnregisterTask $o; $removed++
+        Write-Output "revert: removed the orphaned dead-man task for $o"
+      } else { Write-Output "revert: kept the dead-man task for $o (its generation is live)" }
+    }
+    if ($removed -eq 0) { Write-Output 'revert: no flip generation recorded; nothing removed' }
     return
   }
   if (-not (New-Exclusive (Arming-Path $g) "reverting $PID")) {
@@ -531,7 +558,7 @@ function Invoke-Status {
     "dead-man:     exists=$($t.Exists) enabled=$($t.Enabled) once=$($t.Once) boot=$($t.Boot)"
   }
   "listen class: $(Get-ListenClass (Sys-Listeners $Port)) (port $Port)"
-  "rule enabled: $(Sys-RuleEnabled) ($($script:RuleName))"
+  "rule:         $(Sys-RuleState) ($($script:RuleName))"
   $active = @([IO.File]::ReadAllLines((Config-Path)) | Where-Object { $_.Trim() -match '^(?i)ListenAddress\s' })
   "ListenAddress lines: $(if ($active.Count) { $active -join ' | ' } else { '(none active)' })"
 }
@@ -585,7 +612,7 @@ function Invoke-SelfTest {
   function Reset-Box([bool]$ruleOn = $true) {
     if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
     [IO.File]::WriteAllText((Config-Path), $g5)
-    $script:box = @{ rule = $ruleOn; restarts = 0; tasks = @{}; now = [datetime]::SpecifyKind([datetime]'2026-10-15T08:00:00', 'Utc'); boot = 'boot-1'; ssh = '127.0.0.1'; procs = @{}; sleeps = 0 }
+    $script:box = @{ rule = $(if ($ruleOn) { 'enabled' } else { 'disabled' }); restarts = 0; tasks = @{}; now = [datetime]::SpecifyKind([datetime]'2026-10-15T08:00:00', 'Utc'); boot = 'boot-1'; ssh = '127.0.0.1'; procs = @{}; sleeps = 0 }
     $script:box.procs[$PID] = 'start-self'
   }
   function script:Sys-IsAdmin { $true }
@@ -593,8 +620,8 @@ function Invoke-SelfTest {
   function script:Sys-SecureRoot([string]$p) { if (-not (Test-Path -LiteralPath $p)) { $null = New-Item -ItemType Directory -Path $p } }
   function script:Sys-TestConfig([string]$p) { if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' } }
   function script:Sys-RestartSshd { $script:box.restarts++ }
-  function script:Sys-RuleEnabled { $script:box.rule }
-  function script:Sys-SetRule([bool]$e) { if ($script:box.rule -eq 'absent') { throw 'no such rule' }; $script:box.rule = $e }
+  function script:Sys-RuleState { $script:box.rule }
+  function script:Sys-SetRule([bool]$e) { if ($script:box.rule -ne 'enabled' -and $script:box.rule -ne 'disabled') { throw 'no such rule' }; $script:box.rule = $(if ($e) { 'enabled' } else { 'disabled' }) }
   function script:Sys-Listeners([int]$p) {
     if ([IO.File]::ReadAllText((Config-Path)) -match '(?m)^ListenAddress 127\.0\.0\.1') { @('127.0.0.1', '::1') } else { @('0.0.0.0', '::') }
   }
@@ -618,7 +645,7 @@ function Invoke-SelfTest {
     Chk 'deadman: the durable callback is a copy of this script' ((Get-FileHash (Join-Path (Gen-Dir $g) 'callback.ps1')).Hash) ((Get-FileHash $PSCommandPath).Hash)
     Throws 'a second deadman refuses' { Invoke-Deadman } 'already recorded'
     Invoke-Arm | Out-Null
-    Chk 'arm: loopback, the rule left enabled, one restart' ("$(Get-ListenClass (Sys-Listeners 22)) $($script:box.rule) $($script:box.restarts)") 'loopback True 1'
+    Chk 'arm: loopback, the rule left enabled, one restart' ("$(Get-ListenClass (Sys-Listeners 22)) $($script:box.rule) $($script:box.restarts)") 'loopback enabled 1'
     $script:box.ssh = '192.168.1.25'
     Throws 'verify refuses a LAN session' { Invoke-Verify } 'not the loopback listener'
     $script:box.ssh = '::1'
@@ -628,15 +655,15 @@ function Invoke-SelfTest {
     Chk 'a late callback after verify is a no-op' (Get-ListenClass (Sys-Listeners 22)) 'loopback'
     Invoke-Revert | Out-Null
     Chk 'manual revert of a verified flip restores the bytes' ([IO.File]::ReadAllText((Config-Path))) $orig
-    Chk 'manual revert: rule on, generation released' ("$($script:box.rule) $(Test-Path (Current-Path))") 'True False'
+    Chk 'manual revert: rule on, generation released' ("$($script:box.rule) $(Test-Path (Current-Path))") 'enabled False'
 
     # (b) the dead-man fires before verify: rollback.
     Reset-Box
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
-    $script:box.rule = $false   # something else turned the rule off mid-flip
+    $script:box.rule = 'disabled'   # something else turned the rule off mid-flip
     $Generation = $g; Invoke-Callback | Out-Null
     Chk 'callback before verify restores the recorded bytes' ([IO.File]::ReadAllText((Config-Path))) $orig
-    Chk 'callback: the recorded rule state back, task gone, decision reverting' ("$($script:box.rule) $($script:box.tasks.ContainsKey($g)) $(Read-Small (Decision-Path $g))") 'True False reverting'
+    Chk 'callback: the recorded rule state back, task gone, decision reverting' ("$($script:box.rule) $($script:box.tasks.ContainsKey($g)) $(Read-Small (Decision-Path $g))") 'enabled False reverting'
     # A verifier paused before the decision wakes after the rollback, on a
     # box that (somehow) looks flipped again: the decision still refuses it.
     $null = New-Exclusive (Current-Path) $g
@@ -696,7 +723,7 @@ function Invoke-SelfTest {
     # (f) a box whose rule was already off stays off; sshd -t gates the write.
     Reset-Box $false
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null; Invoke-Revert | Out-Null
-    Chk 'revert never enables a rule that was off' $script:box.rule $false
+    Chk 'revert never enables a rule that was off' $script:box.rule 'disabled'
     Reset-Box
     Invoke-Deadman | Out-Null
     [IO.File]::AppendAllText((Config-Path), "BROKEN`r`n")
@@ -719,6 +746,9 @@ function Invoke-SelfTest {
     # does not wedge deadman: revert with no generation removes it.
     Reset-Box
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    # The real orphan: a revert/callback decided `reverting`, released
+    # `current`, then failed to unregister.
+    $null = New-Exclusive (Decision-Path $g) 'reverting'
     Remove-Item -LiteralPath (Current-Path) -Force
     Throws 'deadman refuses while an orphaned task remains' { Invoke-Deadman } 'already registered'
     Invoke-Revert | Out-Null
@@ -726,12 +756,52 @@ function Invoke-SelfTest {
     Invoke-Deadman | Out-Null
     Chk 'deadman runs again after the sweep' (Test-Path (Current-Path)) $true
 
+    # (k) the rule's three end states at revert, each by its own branch: on
+    # and unchanged (no warning, no SetRule), turned off (re-enabled), gone
+    # since deadman recorded it on (a WARNING, not recreated).
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null; Invoke-Revert | Out-Null
+    $log = [IO.File]::ReadAllText((Join-Path (Gen-Dir $g) 'log.txt'))
+    Chk 'revert with the rule on and unchanged logs no absent-rule warning' ($log -match 'is now absent') $false
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.rule = 'absent'
+    Invoke-Revert | Out-Null
+    $log = [IO.File]::ReadAllText((Join-Path (Gen-Dir $g) 'log.txt'))
+    Chk 'revert after the rule vanished warns and does not recreate it' ("$($log -match 'is now absent') $($script:box.rule)") 'True absent'
+
+    # (m) an unreadable rule state: deadman refuses; a revert restores the
+    # config, then FAILS loudly and keeps the generation for a second revert.
+    Reset-Box
+    $script:box.rule = 'unknown'
+    Throws 'deadman refuses an unreadable rule state' { Invoke-Deadman } 'cannot be read'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.rule = 'unknown'
+    Throws 'revert fails loudly on an unreadable rule state' { Invoke-Revert } 'is NOT released'
+    Chk 'that revert restored the config and kept the generation' ("$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $((Read-Small (Current-Path)) -eq $g)") 'True True'
+    $script:box.rule = 'enabled'
+    Invoke-Revert | Out-Null
+    Chk 'a second revert releases it once the state reads' (Test-Path (Current-Path)) $false
+
+    # (l) a revert that read `current` empty never removes a LIVE
+    # generation's task: one with its before-record and no decision (a
+    # concurrent deadman). A half-made orphan beside it is removed.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    Remove-Item -LiteralPath (Current-Path) -Force
+    $script:box.tasks['G-orphan'] = @{ Exists = $true }
+    $null = New-Item -ItemType Directory -Path (Gen-Dir 'G-orphan')
+    Invoke-Revert | Out-Null
+    Chk 'a live generation keeps its task through a sweep' $script:box.tasks.ContainsKey($g) $true
+    Chk 'the half-made orphan beside it is removed' $script:box.tasks.ContainsKey('G-orphan') $false
+
     # (j) a box without the sshd rule: recorded 'absent', nothing throws, and
     # revert neither recreates it nor fails.
     Reset-Box
     $script:box.rule = 'absent'
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
-    Chk 'deadman records an absent rule' (Read-Before $g)['rule_enabled'] 'absent'
+    Chk 'deadman records an absent rule' (Read-Before $g)['rule_state'] 'absent'
     Invoke-Revert | Out-Null
     Chk 'revert with an absent rule restores and releases' ("$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $($script:box.rule)") 'True False absent'
 

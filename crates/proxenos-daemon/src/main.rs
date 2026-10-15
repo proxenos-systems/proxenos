@@ -2329,8 +2329,9 @@ fn operator_known_hosts_sources_for(
     if windows {
         if let Some(mut profile) = home.filter(|h| !h.is_empty()) {
             // One separator: a profile value that already ends in one keeps
-            // it (a non-UTF-8 value is appended as-is).
-            let has_sep = profile.to_str().is_some_and(|p| p.ends_with(['\\', '/']));
+            // it. Read on the encoded bytes, so a non-UTF-8 value is judged
+            // the same way (both separators are ASCII in either encoding).
+            let has_sep = matches!(profile.as_encoded_bytes().last(), Some(b'\\' | b'/'));
             profile.push(if has_sep {
                 ".ssh\\known_hosts"
             } else {
@@ -2363,7 +2364,7 @@ mod windows_defaults_tests {
     /// gortyn/8.4 P8-23: both arms of both defaults, on every lane.
     #[test]
     fn the_known_hosts_sources_per_platform_table() {
-        let rows: [(bool, Option<&str>, &[&str]); 7] = [
+        let rows: [(bool, Option<&str>, &[&str]); 8] = [
             (
                 false,
                 Some("/home/op"),
@@ -2389,12 +2390,35 @@ mod windows_defaults_tests {
                     "C:\\ProgramData\\ssh\\ssh_known_hosts",
                 ],
             ),
+            (
+                true,
+                Some("C:\\Users\\op/"),
+                &[
+                    "C:\\Users\\op/.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
         ];
         for (windows, home, want) in rows {
             let got = super::operator_known_hosts_sources_for(windows, home.map(Into::into));
             let want: Vec<PathBuf> = want.iter().map(PathBuf::from).collect();
             assert_eq!(got, want, "windows={windows} home={home:?}");
         }
+    }
+
+    /// A non-UTF-8 profile ending in a separator gets no second one: the check
+    /// reads bytes, not `to_str`. Built with Unix's byte constructor, the one
+    /// lane where an arbitrary non-UTF-8 value is constructible directly.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_profile_ending_in_a_separator_gets_no_second_one() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let profile = std::ffi::OsString::from_vec(b"C:\\Users\\op\xff\\".to_vec());
+        let got = super::operator_known_hosts_sources_for(true, Some(profile));
+        assert_eq!(
+            got[0].as_os_str().as_bytes(),
+            b"C:\\Users\\op\xff\\.ssh\\known_hosts"
+        );
     }
 
     #[cfg(feature = "mesh")]

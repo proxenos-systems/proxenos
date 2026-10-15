@@ -900,28 +900,41 @@ EOSW
     chk 'expect=open: an inconclusive external leg still fails the gate' ok ok
   fi
   # The exemption is per seat: a second, unmarked seat in the same run is
-  # still gated. The marked seat rides the REAL Windows leg (the fake ssh)
-  # and the unmarked one is this box in place, a closed port (`none`, which
-  # fails the gate unless the exemption leaked to it).
-  if FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' \
-      --seat "$self_name $self_os 127.0.0.1 local" --expect-loopback >/dev/null 2>&1; then
+  # still gated. Both seats ride the canned seam, which hands each its own
+  # OS's rows (the canned command receives name and os): a Windows-shaped
+  # wildcard for the marked seat, through the Windows filter and classifier,
+  # and an `ss` wildcard for the unmarked one, which fails the gate unless the
+  # exemption leaked to it. No box-dependent leg.
+  per_os_canned="if [ \"\$2\" = windows ]; then printf '[0.0.0.0]:$closed_port\\r\\n'; else printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\n'; fi"
+  if "$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --expect-loopback >/dev/null 2>&1; then
     chk 'expect=open: the exemption does not leak to another seat' passed failed
   else
     chk 'expect=open: the exemption does not leak to another seat' ok ok
   fi
-  leak_json="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' \
-      --seat "$self_name $self_os 127.0.0.1 local" --json)"
-  case "$leak_json" in
-    *'"name":"seat-win"'*'"on_node_class":"wildcard","expect":"open"'*'"on_node_class":"none"}'*)
-      chk 'expect=open: the leak run classified both seats by their own legs' ok ok ;;
-    *) chk 'expect=open: the leak run classified both seats by their own legs' "$leak_json" '…seat-win wildcard expect=open … local none…' ;;
-  esac
-  # The canned seam keeps the Windows shape check: a Linux-shaped row for a
-  # windows seat is `error`, never a guessed class.
-  canned_win_json="$("$0" --port "$closed_port" --seat 'seat-cw windows 127.0.0.1' --on-node-cmd "$wild_canned" --json)"
+  leak_json="$("$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --json)"
+  chk 'expect=open: each seat of the leak run classified by its own rows (by name)' \
+    "$(printf '%s' "$leak_json" | python3 -c '
+import json, sys
+rows = {r["name"]: r for r in json.load(sys.stdin)["seats"]}
+print(rows["seat-win"]["on_node_class"], rows["seat-win"].get("expect", "-"),
+      rows["seat-a"]["on_node_class"], rows["seat-a"].get("expect", "-"))')" \
+    'wildcard open wildcard -'
+  # The canned seam keeps the Windows SHAPE check: an `ss` row on the scanned
+  # port (so the port check alone would pass it) is `error` for a windows
+  # seat; its control, a Windows-shaped row on the same port, classifies.
+  canned_win_json="$("$0" --port "$closed_port" --seat 'seat-cw windows 127.0.0.1' \
+      --on-node-cmd "printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\n'" --json)"
   case "$canned_win_json" in
-    *'"on_node_class":"error"'*) chk 'canned seam: a non-Windows row for a windows seat is error' ok ok ;;
-    *) chk 'canned seam: a non-Windows row for a windows seat is error' "$canned_win_json" '…"on_node_class":"error"…' ;;
+    *'"on_node_class":"error"'*) chk 'canned seam: a non-Windows row on the right port is error for a windows seat' ok ok ;;
+    *) chk 'canned seam: a non-Windows row on the right port is error for a windows seat' "$canned_win_json" '…"on_node_class":"error"…' ;;
+  esac
+  canned_win_ok="$("$0" --port "$closed_port" --seat 'seat-cw windows 127.0.0.1' \
+      --on-node-cmd "printf '[0.0.0.0]:$closed_port\\r\\n'" --json)"
+  case "$canned_win_ok" in
+    *'"on_node_class":"wildcard"'*) chk 'canned seam: its control, a Windows row on the same port, classifies' ok ok ;;
+    *) chk 'canned seam: its control, a Windows row on the same port, classifies' "$canned_win_ok" '…"on_node_class":"wildcard"…' ;;
   esac
 
   # A via target the REAL ssh cannot reach makes the on-node leg `error`
