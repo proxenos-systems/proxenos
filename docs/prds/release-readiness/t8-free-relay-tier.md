@@ -357,17 +357,26 @@ entry and its expiry, never automatic.
   record carries those proofs (clauses 1 and 3), the upstream version and
   the patch/artifact identity. `T8.6.jsonl` remains the historical first
   build's record; it cannot certify a changed forwarding implementation.
+- **T8.8's two sessions:** B7's live D6 coordination run is clause 1,
+  recorded in `T8.8a.jsonl`; B8's local bounded-egress assertion and its
+  discriminating splice are clause 3, recorded in `T8.8b.jsonl`.
+  `assert-bounded-egress.sh` is runbook-invoked, not run by iOS CI
+  (`invariants.md`, Root's egress rule). Each session collects on its OWN
+  CI-accepted head and registers its own close block, so neither inherits
+  proof from the other's earlier or independently built tree.
 - **The plumbing** (`tools/evidence/README.md` is the contract). The
   results registry's `require_registered`, `^[A-Z]\d+[a-z]?\.jsonl$`,
   doesn't admit dotted names. So the first collector (M1, or B1 if it
-  collects first) widens it to `^(?:[A-Z]\d+[a-z]?|T8\.\d+)\.jsonl$`.
-  Each `T8.N` record entry then carries its OWN `file` (this PRD) and
+  collects first) widens it to
+  `^(?:[A-Z]\d+[a-z]?|T8\.\d+[a-z]?)\.jsonl$`.
+  Each `T8.N` record entry (including `T8.8a` and `T8.8b`) carries its OWN
+  `file` (this PRD) and
   `id_pattern` (`T8-\d+[a-z]?|REL-6|\d{4}`), and the anchor
   `*Close texts (<date>, release-readiness/T8.N — ` in §Close texts below.
-  Each milestone's accept criteria are the numbered item `T8-N`, which its
-  close text cites.
-- **No record:** T8.8 and T8.9. Their gate tests express the claims
-  (`future/0190` §11's list).
+  Each milestone's accept criteria are the numbered item `T8-N` (T8.8
+  splits into `T8-8a` and `T8-8b`), which its close text cites. The anchor
+  includes that same suffix for a split record.
+- **No record:** T8.9. Its gate tests and approved text express the claims.
 - **Sweeps:** T8.1 runs the ratification's owed sweep. Any measurement that
   corrects a stated fact (a rate, a lifetime, a bound) closes with a
   classified `scripts/prose-grep.sh` sweep, per the template.
@@ -1271,9 +1280,13 @@ file. B-numbers are build sessions (§Session plan).
   relays enter the relay list only through a ceremony that shows §10's copy
   (finding #14); `assert-bounded-egress.sh` covers the new root-signed
   proofs; the decision 20 lifetime copy if T8.3 didn't land it.
-- **T8-8** Accept: gate and iOS CI green; the egress assertion proved to
-  fail on an unlisted proof. No record: CI expresses the claims (the
-  assertion's output goes in the commit body).
+- **T8-8a** Accept (B7, seat + app): gate green; D6's live coordination
+  check on a rig passes, recorded in `T8.8a.jsonl` (clause 1) on B7's
+  CI-accepted head, with counts-only results.
+- **T8-8b** Accept (B8, Root): iOS CI green; the local egress assertion is
+  proved to fail on an unlisted proof. Its run and discriminating splice
+  are pinned in `T8.8b.jsonl` (clause 3) on B8's CI-accepted head, and the
+  assertion's output also goes in the commit body.
 
 ### T8.9 — the fair-use page, disclosure and normative text (B9)
 
@@ -1315,7 +1328,8 @@ file. B-numbers are build sessions (§Session plan).
 - Public dashboards, only if the operator publishes them: the ZDR pass over
   every panel first, and coarse data (N27).
 - **T8-10** Accept: the record `T8.10.jsonl` (clauses 1 and 4) on a
-  CI-green head; close texts for T8-1 … T8-10 in §Close texts; REL-6
+  CI-green head; close texts for every T8 acceptance item (including
+  T8-8a and T8-8b) in §Close texts; REL-6
   closes; README §T8 updated.
 
 ## Alternatives considered
@@ -1424,7 +1438,8 @@ B8 may run in parallel with each other.
 ## Close texts
 
 None yet. Each milestone's close opens a block
-`*Close texts (<date>, release-readiness/T8.N — ` here, registered as its
+`*Close texts (<date>, release-readiness/T8.N — ` here (including the
+`a`/`b` suffix for T8.8's split records), registered as its
 record's anchor (§Evidence, the plumbing), with one close-text line per
 `T8-N` item: what shipped, the deviation, and the pinning test proved to
 discriminate.
