@@ -345,9 +345,9 @@ before-state, from that same §G5 (2026-10-13):
   one.
 - `loopback-sshd-windows.ps1 self-test` passes ON THE SEAT. It ran
   2026-10-15 from mac-dev over `win-pwsh` under Windows PowerShell 5.1.26100,
-  the host the SYSTEM task uses: 55 checks, OK, on the bytes after #655's
-  delta review (sha256 `c1e28b03…7754`); the read-only `status` verb ran for
-  real the same day and reported the G5 posture. Any later change to the script
+  the host the SYSTEM task uses: 49 checks, OK, on the bytes after #655's
+  narrowed review (sha256 `e581011e…c702`); the read-only `status` verb ran
+  for real the same day and reported the G5 posture. Any later change to the script
   re-runs it on the seat before the flip, and the transcript names the sha256
   it ran. The self-test drives
   the transaction against fakes, never the box, and a tripwire makes any real
@@ -381,7 +381,9 @@ directory holding the script:
     lets users create files and the SYSTEM task runs a script from there. An
     existing root with any other owner or entry refuses.
   - It claims a fresh generation and records `sshd_config` byte for byte,
-    plus its sha256 and the rule's state.
+    plus its sha256. It does not record the firewall rule: the flip never
+    changes it (decision 9 as amended), and the dead-man restores only what
+    the flip changes. `status` reports the rule, read-only.
   - It copies the script durably into the generation's directory and
     registers ONE SYSTEM task with TWO triggers, once at T+N and at startup.
     Both run `callback -Generation <G>`.
@@ -461,8 +463,8 @@ external leg `closed`. Two blockers to settle before the window:
 ```
 
 - It writes the recorded `sshd_config` back byte for byte (its sha256 is
-  G5's) and restarts sshd. If the rule was on when `deadman` recorded it and
-  something has since turned it off, `revert` turns it back on.
+  G5's) and restarts sshd. It leaves the firewall rule alone, as the flip
+  did.
 - It cancels the task and releases the generation, keeping the decision and
   ownership tombstones.
 - It is idempotent and safe on a generation that never armed.

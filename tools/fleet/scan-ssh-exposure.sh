@@ -906,12 +906,23 @@ EOSW
   # and an `ss` wildcard for the unmarked one, which fails the gate unless the
   # exemption leaked to it. No box-dependent leg.
   per_os_canned="if [ \"\$2\" = windows ]; then printf '[0.0.0.0]:$closed_port\\r\\n'; else printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\n'; fi"
-  if "$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
-      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --expect-loopback >/dev/null 2>&1; then
-    chk 'expect=open: the exemption does not leak to another seat' passed failed
-  else
-    chk 'expect=open: the exemption does not leak to another seat' ok ok
-  fi
+  # The gate must fail, and ONLY because of the unmarked seat: its GATE
+  # lines name seat-a and never the marked seat-win (a broken exemption on
+  # seat-win would also fail the gate, and must not pass this check).
+  leak_rc=0
+  leak_err="$("$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --expect-loopback 2>&1 >/dev/null)" || leak_rc=$?
+  chk 'expect=open: the canned leak run fails the gate on the unmarked seat alone' \
+    "$leak_rc $(printf '%s\n' "$leak_err" | grep -c '^GATE: seat seat-a ') $(printf '%s\n' "$leak_err" | grep -c '^GATE: seat seat-win ')" \
+    '1 1 0'
+  # The same through the REAL legs: the marked seat over win-pwsh (the fake
+  # ssh), the unmarked one in place on this box (a closed port: `none`).
+  real_rc=0
+  real_err="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --seat "$self_name $self_os 127.0.0.1 local" --expect-loopback 2>&1 >/dev/null)" || real_rc=$?
+  chk 'expect=open: the real-leg leak run fails the gate on the unmarked seat alone' \
+    "$real_rc $(printf '%s\n' "$real_err" | grep -c "^GATE: seat $self_name ") $(printf '%s\n' "$real_err" | grep -c '^GATE: seat seat-win ')" \
+    '1 1 0'
   leak_json="$("$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
       --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --json)"
   chk 'expect=open: each seat of the leak run classified by its own rows (by name)' \
