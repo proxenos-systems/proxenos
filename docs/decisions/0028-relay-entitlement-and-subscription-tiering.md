@@ -495,8 +495,11 @@ carries a note.
 19. **No logging widening on free relays (2026-10-15).** The bounded
     exception proposed in binding rule 9 is dropped.
 20. **A ceiling on member-cert validity (2026-10-14, `future/0130`).**
-    - Seats enforce a ceiling of 90 days on a member cert's validity window,
-      at `verify_cert`.
+    - Seats enforce a ceiling of 90 days on a member cert's remaining
+      life, at `verify_cert`: they refuse a cert whose `not_after` is more
+      than 90 days, plus a small clock-skew allowance, past their own
+      clock. Root mints certs with `not_before = 0`, so the validity window
+      itself can't be checked.
     - 90 days is also the default lifetime. The phone may choose a shorter
       one, but never a longer one.
     - Free relays enforce the same ceiling, through binding rule 2's
@@ -587,8 +590,9 @@ invariants at the build.
      warming window, and never coordinates for a free mesh.
    - **Framing is closed against strangers.** A stranger can't hold a
      DeviceCert under the victim's root that binds its own endpoint. Three
-     parties can, until that cert's `not_after`, which is at most 90 days
-     after signing under decision 20's ceiling:
+     parties can, until that cert's `not_after`, which decision 20's
+     ceiling keeps within 90 days (plus a clock-skew allowance) of any
+     check:
      - a removed device. It loses mesh access as soon as the seats install
        the epoch that removes it: they refuse its new connections and tear
        down its live ones, SSH sessions included, because the seat's
