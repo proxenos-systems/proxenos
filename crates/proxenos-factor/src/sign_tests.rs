@@ -149,6 +149,11 @@ fn the_g1_vector_signs_end_to_end() {
     // GA run in a transaction: nothing may land between the VERIFY and the
     // signature it authorizes (#643's review).
     assert_eq!(desktop.asked.as_deref(), Some(SHEET));
+    // The banner (P7-12) carries the same line, posted just before the prompt.
+    assert_eq!(
+        desktop.calls,
+        [format!("banner {SHEET}"), format!("pin {SHEET}")]
+    );
     let sent = sent.borrow();
     assert_eq!(
         sent.instructions(),
@@ -411,6 +416,7 @@ fn each_readiness_failure_is_its_string_before_ready() {
             "{name}"
         );
         assert!(desktop.asked.is_none(), "{name}");
+        assert!(desktop.calls.is_empty(), "no banner before ready: {name}");
     }
 
     // Another client's applet switch between SELECT and GET METADATA: the

@@ -20,6 +20,8 @@ pub(crate) struct FakeDesktop {
     pub(crate) in_reach: Result<(), Failure>,
     pub(crate) entry: Option<PinEntry>,
     pub(crate) asked: Option<String>,
+    /// Each call after `ready`, in order: `banner <sheet>`, `pin <sheet>`.
+    pub(crate) calls: Vec<String>,
 }
 
 impl FakeDesktop {
@@ -28,6 +30,7 @@ impl FakeDesktop {
             in_reach: Ok(()),
             entry: Some(PinEntry::Entered(Zeroizing::new(pin.to_vec()))),
             asked: None,
+            calls: Vec::new(),
         }
     }
 }
@@ -37,7 +40,12 @@ impl Desktop for FakeDesktop {
         self.in_reach
     }
 
+    fn banner(&mut self, sheet: &str) {
+        self.calls.push(format!("banner {sheet}"));
+    }
+
     fn ask_pin(&mut self, sheet: &str) -> PinEntry {
+        self.calls.push(format!("pin {sheet}"));
         self.asked = Some(sheet.to_owned());
         self.entry.take().expect("asked once")
     }

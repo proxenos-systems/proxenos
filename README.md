@@ -303,7 +303,9 @@ A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
 desktop (an OpenSSH askpass — `ssh-askpass`, `ksshaskpass` — or GnuPG's
 `pinentry-gnome3` / `pinentry-qt`). Without them the helper `proxenos-factor` refuses
 before anything is spent (`smartcard_unavailable`, `pin_required`); the rest of the
-daemon is unaffected.
+daemon is unaffected. Each ask also posts a desktop banner carrying the request
+through `/usr/bin/notify-send` (libnotify: `libnotify-bin` on Debian/Ubuntu, `libnotify`
+on Fedora); without it the ask proceeds with no banner.
 
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 

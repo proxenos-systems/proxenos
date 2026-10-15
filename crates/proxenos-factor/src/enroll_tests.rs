@@ -469,6 +469,9 @@ fn nothing_is_on_disk_while_the_pin_is_asked() {
         fn prompt_in_reach(&mut self) -> Result<(), Failure> {
             Ok(())
         }
+        fn banner(&mut self, _sheet: &str) {
+            unreachable!("enroll posts no banner")
+        }
         fn ask_pin(&mut self, _sheet: &str) -> PinEntry {
             self.seen = Some(std::fs::read_dir(self.dir).unwrap().count());
             PinEntry::Cancelled

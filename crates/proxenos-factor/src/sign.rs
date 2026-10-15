@@ -66,6 +66,9 @@ pub(crate) trait Desktop {
     /// Readiness steps 7 and 8, before `ready`: a session the prompt can draw
     /// on, and a prompt program. `Err` is the step's failure.
     fn prompt_in_reach(&mut self) -> Result<(), Failure>;
+    /// After `ready`, just before [`Desktop::ask_pin`]: the banner carrying
+    /// the sheet line (P7-12). Never a refusal.
+    fn banner(&mut self, sheet: &str);
     /// After `ready`: ask for the PIN, the sheet line as the prompt text.
     fn ask_pin(&mut self, sheet: &str) -> PinEntry;
 }
@@ -139,6 +142,7 @@ fn answer(
     let Some((request, sheet)) = protocol::read_request(input) else {
         return Answer::Failed(Failure::HelperUnavailable);
     };
+    desktop.banner(&sheet);
     let pin = match desktop.ask_pin(&sheet) {
         PinEntry::Entered(pin) => pin,
         PinEntry::Cancelled => return Answer::Declined,

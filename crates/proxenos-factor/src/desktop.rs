@@ -3,10 +3,12 @@
 
 //! The Linux desktop the PIN prompt draws on: readiness step 7 (P7-13,
 //! [`crate::session`]) then step 8 (P7-11, [`crate::prompt`]), both BEFORE
-//! `ready`; then, after it, the one PIN entry on the display step 7 found.
+//! `ready`; then, after it, the banner (P7-12, [`crate::banner`]) and the one
+//! PIN entry, both on the display step 7 found.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::banner;
 use crate::prompt::{self, Prompt};
 use crate::protocol::Failure;
 use crate::session::{self, Display, Probe};
@@ -37,6 +39,13 @@ impl Desktop for LinuxDesktop {
         let prompt = prompt::resolve(&self.prompts).ok_or(Failure::PinRequired)?;
         self.found = Some((display, prompt));
         Ok(())
+    }
+
+    fn banner(&mut self, sheet: &str) {
+        if let Some((display, _)) = &self.found {
+            // Never a refusal, and nothing to report it on (banner.rs).
+            let _ = banner::post(Path::new(banner::NOTIFY_SEND), display, sheet);
+        }
     }
 
     fn ask_pin(&mut self, sheet: &str) -> PinEntry {

@@ -17,6 +17,8 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 #[cfg(unix)]
+mod banner;
+#[cfg(unix)]
 mod desktop;
 #[cfg(unix)]
 mod enroll;
