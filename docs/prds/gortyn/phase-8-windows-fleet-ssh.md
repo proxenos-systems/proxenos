@@ -907,6 +907,218 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   on the wire (the peer's chain shows no row). Neither needs a record. The
   covered-keys listing through the door is L3's criterion (3). Pin: `M8.3`.
 
+*Close texts (2026-10-15, gortyn/8.3 — the host pipe door and `enable
+--identity-agent`; PR #648 into `gortyn/phase-8`; the live check ran the
+Branch-bundles build of `f1f0713e` (CI run 38670062619, every lane green;
+windows job 116210923709, 2576 passed; bundle run 38672823530); reviewed by
+`/review medium` (run 38648748655, 8 findings), its delta (run 38652416059, 8
+findings, one MAJOR: D3) and the narrowed round D3 earned (run 38668502986, 9
+findings); the record `results/M8.3.jsonl`, the transcript
+`results/transcripts/M8.3-mjolnir.txt`):*
+
+- **P8-17 — the twin's name: MET, with a stated narrowing.**
+  `proxenos_ipc::agent_door_pipe_name` is the ONE derivation:
+  `agent_door_socket_path`'s rule as pipe arithmetic (`\\.\pipe\proxenos` →
+  `\\.\pipe\proxenos-agent`, either prefix, case kept). It returns `None` for
+  a twin past the 256-unit limit, for a path that is not a local pipe, and
+  (review D4) for a name Win32's open would rewrite (a `/`, a trailing dot or
+  space), so proxd's early check, its bind and `enable` all name one pipe.
+  `runtime_dir_listeners` picks its arm by the path's shape, so on Windows the
+  owner-authority list is the pipe and its twin. Pins (every lane):
+  `the_door_pipe_is_the_daemon_pipes_agent_twin_table` and
+  `the_listener_list_names_the_pipe_and_its_twin_or_the_socket_and_its_sibling`.
+  Spliced suffix (`-agent` → `-agnt`): both tables red. List's pipe arm
+  removed (the base's socket-only rule): the list table red. D4's check
+  removed: the twin table red (`30ede17e`). The real-daemon enumeration's
+  Windows arm,
+  `host_door_pipe_e2e::the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed`
+  (windows + mesh), finds proxd's
+  `proxenos*` pipes are exactly that list; it PASSED on the `windows` lane.
+  Narrowing: the e2e runs proxd on a test-only pipe name
+  (`PROXENOS_TEST_PIPE_NAME`, read only under `proxenos-ipc`'s `test-seams`
+  feature, which only a dev-dependency enables), because saga's resident
+  test-mesh seat holds `\\.\pipe\proxenos`. By the operator's Q-D ruling
+  ("keep what 8.3 built", relayed by the coordinator and confirmed in session),
+  saga's seat and every production proxd keep `\\.\pipe\proxenos`, with no
+  shipped flag and no change to decision 14.
+  Live (C5): with the 8.3 copy up, `\\.\pipe\` listed `openssh-ssh-agent`,
+  `proxenos` and `proxenos-agent`; at D, with the copy gone, the 0.29.0 seat
+  held `proxenos` and no door.
+
+- **P8-18 — the bind and the attribution: MET, with stated deviations and an
+  observed narrowing.** The
+  door binds through `Listener::bind_pipe`, the host pipe's own call. Its DACL
+  is therefore R39's owner + `LocalSystem` by construction, and that call
+  already requests the first instance (`FILE_FLAG_FIRST_PIPE_INSTANCE`), so
+  the kickoff's check finds nothing to fix. Deviation: the PRD names
+  `bind_pipe_scoped(twin, R39 SDDL)`; one call means no second SDDL string to
+  drift (`the_pipe_door_binds_through_the_host_pipes_own_call` names
+  `bind_pipe` and refuses `bind_pipe_scoped`). A taken name REFUSES STARTUP,
+  early (before the store opens) and at the bind:
+  `a_door_pipe_another_process_holds_refuses_early_and_at_the_bind`, with its
+  control `a_free_door_pipe_binds_and_then_reads_as_held` (windows).
+  `Listener::accept_raw_pipe` attributes every client inside `proxenos-ipc`
+  (pid, and the SID read under impersonation) and returns
+  `RawPipeClient::{Attributed, Unattributed}`; after review D3 (MAJOR), a
+  pipe-path `PeerInfo` carries a SID by type. The door refuses an unreadable
+  credential as `Unattributed`, naming the cause; the IPC pipe still drops
+  it. The gate, by the operator's Q-B ruling ("Yes, restrict it."): proxd's
+  own process is refused first, whatever its identity (the D7 ruling, as on
+  Unix); then no SID is unattributed; then strict SID equality, so
+  `LocalSystem`, which the DACL admits, is refused, as root is on Unix. The
+  per-request check is unchanged: the same `HostDoor` driver, tag 28 +
+  `AgentForward{[seat]}`. `host_door_pipe_e2e`: an owner's client gets
+  `SSH_AGENT_FAILURE` and writes one `agent.request{capability_denied,
+  dialed}` row naming the peer, with an empty `sandbox_id` and no slot, and
+  the chain is valid. Pins:
+  - The DACL read back off the live pipe object,
+    `windows_seam::agent_door_pipe_dacl_names_only_the_daemon_user_and_system`
+    (armed by `PROXENOS_RUN_WINDOWS_IPC_TESTS=1`; the lane's `check_count 5`
+    fails if a `windows_seam` case skips).
+  - The `mod pipe` rig rows (windows). The owner reaches the queue. Another
+    account, proxd's own process, proxd's anonymous dial and an anonymous
+    client never do, and each asserts its exact refusal tally by kind
+    (review N5).
+  - `the_pipe_client_refusal_order_table` (every lane), spliced three ways:
+    SID-first (`e2743a7c`), pid-first (`30ede17e`), and back to D7's rule
+    (`500d5266`). Each turns it red.
+
+  Kickoff correction: pipe names are machine-global, and session 0 opens the
+  session-1 seat's pipe (M8.0 §G3 leg (a)). The DACL and the SID gate are the
+  boundary. Live (C6): the 0082 probe from the second account,
+  `proxenos-probe`, at mjolnir's console in session 1, got Win32 5
+  (`ERROR_ACCESS_DENIED`) at the door and at the IPC pipe, 0 at
+  `openssh-ssh-agent` (the account can open a pipe) and 2 for a missing name;
+  the owner's leg (C6o, session 0) got 0 / 0 / 0 / 2. Observed narrowing,
+  filed as `docs/future/0263` by the operator's ruling: the owner's probe
+  opens without `SECURITY_SQOS_PRESENT` and closes without writing, and the
+  door refused it as unattributed, Win32 1368 ("Unable to impersonate using a
+  named pipe until data has been read from that pipe"). The identity is read
+  at accept, before any byte, and a client that opens without QoS is
+  attributable only once it has written (assumed: Windows' default dynamic
+  tracking), so it is refused whenever its first write lands after that
+  read. It fails closed, both live `ssh-add` opens were attributed, and the
+  IPC pipe has read identities the same way since R39.
+
+- **P8-19 — the forward-seat refusal's Windows arm goes: MET.**
+  `refuse_forward_seat_if_unsatisfiable` loses `on_windows` and its bail. The
+  canonical-uuid and `[mesh]`-required refusals are unchanged, and the
+  self-seat refusal (`refuse_forward_seat_if_local`) now runs in both
+  platforms' door blocks (the `main.rs` scrape
+  `the_local_seat_check_precedes_the_bind_in_main` pins the order in each).
+  `refuse_upstream_if_door` gains the pipe arm. Names are compared as
+  `CreateFileW` opens them (`std::path::absolute` on Windows, review m2,
+  `697d2bd7`), case-insensitively, on either prefix. Pins (every lane):
+  - `forward_seat_refuses_startup_when_unsatisfiable`, whose accepting row
+    the `windows` lane runs. With the base's Windows bail spliced back (as it
+    fires on Windows): red.
+  - `an_upstream_naming_the_door_pipe_refuses_startup_table` (9 rows). Its
+    pipe arm spliced to never refuse: red. Spliced to a case-sensitive
+    comparison: red.
+  - `the_door_pipe_refusal_agrees_with_what_the_os_opens` (windows) measures
+    all 10 Win32 rewrite premises against a real open.
+
+  `main_tells_the_forward_seat_refusal_the_real_platform` is retired with the
+  arm it pinned (8.2's F3 shape). Live (B): the 8.3 copy started with
+  `ssh_agent_forward_seat` set and opened the door, ready in 1 s, with the
+  WARN `the host agent door is OPEN …` naming the seat and
+  `pipe=\\.\pipe\proxenos-agent`.
+
+- **P8-20 — `enable --identity-agent` on Windows: MET, with a stated
+  deviation.** Measured first (M0, on mjolnir, OpenSSH_for_Windows_9.5p2,
+  read-only):
+  - The config parser folds `\\` to `\`, even inside quotes. The pipe's own
+    spelling therefore fails, bare, double- or single-quoted (Win32 error 3).
+  - `//./pipe/…` parses verbatim and connects, quoted or bare.
+
+  `enable` writes `IdentityAgent "//./pipe/<name>-agent"`. Deviation: the
+  existence check is neither of decision 8's candidates (`WaitNamedPipeW`,
+  `CreateFileW` with access 0) but a LISTING of `\\.\pipe\`
+  (`proxenos_ipc::pipe_exists`, std `read_dir`, no new `unsafe`). It opens
+  nothing and reads a busy pipe as present. A name Win32's open would rewrite
+  is refused before any listing: the twin's derivation refuses it, and the
+  written form re-applies the same predicate,
+  `proxenos_ipc::pipe_name_opens_as_written` (review F2, N3). A seat that
+  targets itself never opens a door (P8-19's self-seat refusal), so `enable`
+  finds no pipe and refuses before any write. Pins:
+  - `the_windows_door_is_the_pipes_twin_checked_by_name_and_written_measured`
+    (every lane). Spliced to the old form: red (`e2743a7c`); spliced to the
+    unchecked form: red (`f1f0713e`).
+  - `identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measured_form`
+    (windows). An absent twin exits 1 before `~/.ssh` exists. A pipe server
+    at the twin's name counts ZERO connects across `enable`, and its control
+    (one real open counts one) proves the counter counts.
+  - `pipe_exists_tests` (windows):
+    `the_existence_check_reads_absent_busy_and_a_non_pipe_apart` and
+    `the_existence_check_opens_nothing_and_a_client_open_is_counted` (zero
+    opens from the check, one from a client: the counter's control).
+  - `the_measured_pipe_form_passes_enables_validation_on_windows`.
+
+  Live (C4): `enable --identity-agent` into a scratch HOME exited 0, said it
+  points `*.mesh` hosts at `//./pipe/proxenos-agent`, and wrote
+  `IdentityAgent "//./pipe/proxenos-agent"` in both blocks; `ssh -G` resolved
+  `identityagent //./pipe/proxenos-agent`, and the account's own
+  `~\.ssh\config` was absent before and after.
+
+- **P8-21 — the flip text and the stale-include warning: MET.**
+  `identity_agent_flip`, `replaced_notice` and `stale_include_warning` lose
+  their Windows arms; no text says "the host agent door is Unix-only". The
+  include TEMPLATE is byte-unchanged, since recognition rebuilds a file byte
+  for byte. Pins (every lane):
+  - `the_identity_agent_flip_names_each_direction_and_never_cries_wolf`, with
+    both door forms. The old Windows arm spliced back for the pipe form: red.
+  - `dial_warns_once_about_a_stale_include_and_proceeds` (cli). The exclusion
+    spliced back as it fired on Windows (no `--identity-agent` for a door):
+    red.
+  - `the_replaced_notice_names_the_old_flags_and_advises_the_door_flag`.
+
+- **P8-22 — the live check (the LOCAL half): MET, with stated deviations.**
+  On mjolnir, the Branch-bundles build of `f1f0713e` ran with
+  `ssh_agent_forward_seat` set to mac-dev (`47a22b92…`), whose dogfood proxd
+  served `proxenos/agent/1` for the window only (its restart timed by the
+  coordinator, then reverted). mac-dev's installed set names no peer
+  requester, so its answer as it stands is `no_matching_grant`.
+  - A request the owner's pair did not cover (C1, before the arm): stock
+    `ssh-add -l` with `SSH_AUTH_SOCK=\\.\pipe\proxenos-agent` was refused
+    (`agent refused operation`), and the copy logged the unarmed door's arm
+    command. The copy's chain holds ONE `agent.request{refused,
+    capability_denied, dialed, message_type 11}` naming the peer, with the
+    owner as actor and an empty `sandbox_id`, then its
+    `agent.connection_closed`. mac-dev's chain holds no `agent.*` and no
+    `grant.denied` row: zero frames on the wire.
+  - After the arm (C2: `agent_forward` and `agent_brokering` issued), the same
+    `ssh-add -l` (C3) reached the peer and showed its answer, a refusal. The
+    copy's chain holds `agent.request{refused, no_matching_grant, dialed}`
+    carrying the arm's `forward_capability` and `presence_capability`, then
+    `connection_closed{mesh_closed}`. mac-dev's chain holds ONE
+    `grant.denied{no_matching_grant, ssh-signing, ssh_signing, advisory
+    false}` naming mjolnir (`605462cd…`) and its endpoint (`dbff293c…`), and
+    no `agent.request`. Of mac-dev's 352 rows over the window, it is the only
+    one that names mjolnir.
+  - The kickoff's re-run of the 0082 probe against THIS pipe, from the second
+    account, was refused (P8-18's C6), and `enable --identity-agent` wrote the
+    measured form (P8-20's C4).
+
+  Deviations, by the operator's rulings (M8.2's shape): the check ran on a
+  COPY of the seat's state under a one-shot Interactive task with `--backend
+  memory`; the seat's binary, config, store and Credential Manager were never
+  written, and the seat ran again on 0.29.0 afterwards. The copy healed its
+  CRLF migration checksums (#541's one-way step), and the arm's pair lived
+  only in the copy. The covered-keys listing stays L3's criterion (3).
+
+*Also in this milestone (no numbered item):*
+- The shared pipe listener (the host IPC pipe too), by operator ruling:
+  - A failed client connect stands the next instance up before dropping the
+    failed one (`2aa8c2d7`; a source-order pin, with the old and the swapped
+    order each spliced: red).
+  - A cancelled accept returns its instance to the slot (`edcf476b`;
+    `a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next`,
+    windows, with a control that sees a released name).
+  - The remaining gap, a failed create under resource exhaustion, predates
+    8.3 and is filed as `docs/future/0262`.
+- `mod agent`'s blanket Windows dead-code allowance is gone, and
+  `forward_tests` runs on the `windows` lane.
+
 **8.4 — the :22 carve-out (the Windows TARGET)**
 
 - **P8-23 Windows defaults.** `ssh_host_keys_dir` absent = `C:\ProgramData\ssh`

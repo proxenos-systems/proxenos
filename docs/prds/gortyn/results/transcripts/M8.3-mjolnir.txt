@@ -1,0 +1,345 @@
+# gortyn/8.3 — P8-22 live check on mjolnir: transcript of the recorded run, 2026-10-15.
+#
+# Seat: mjolnir (Windows, x86_64-pc-windows-msvc), device 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2,
+#   endpoint dbff293c…; task proxenos-seat (Interactive, at logon), proxd 0.29.0 (the attested
+#   bundle in C:\Users\dustin\proxenos-seat\bin); operator logged in at the console (session 1).
+#   Driven from mac-dev over SSH (tools/fleet/win-pwsh); every remote write was an operator `!`
+#   line (.claude/m83-live/step.sh); the C6 probe was typed by the operator at mjolnir's console.
+# Serving peer: mac-dev, device 47a22b92-ecae-4dfc-8e0b-028ea98c47c9, endpoint 7f48a6fe…; its
+#   selfhost (dogfood) proxd with `serve_agent = true` for the window only (restart timed by the
+#   coordinator, proxenos-bc, then reverted); grants enforce on; its installed set (seq 11, 7
+#   records) names no peer requester.
+# Tree: gortyn/8.3-pipe-door at f1f0713e133e1d4acf93677fa9f24127a1c1a373 (PR #648; CI run
+#   38670062619, every lane green, ci-gate pass; windows job 116210923709, 2576 passed).
+# Bundle: Branch bundles run 38672823530, artifact proxd-windows-x86_64,
+#   proxd-windows-x86_64-f1f0713.tar.zst sha256 759789a095c82f8c678be49997aa8564ff80530af663cadb4ae07f434698ae6f,
+#   manifest git_sha_full f1f0713e133e1d4acf93677fa9f24127a1c1a373, built 2026-10-15T03:11:01Z;
+#   SHA256SUMS verified on mac-dev (7 files) and on the box (proxd.exe, proxenos-ssh.exe,
+#   proxenos-test-client.exe).
+# Shape (the M8.2 shape, by the operator's rulings): the seat task and its proxd stopped; a COPY of
+#   the seat's state (state.db included, taken after the stop; owner + ACLs kept) under
+#   C:\Users\dustin\m83\state-<UTC>; ONE line added to the COPY's config.toml,
+#   `ssh_agent_forward_seat = '47a22b92-…'`; the 8.3 proxd as the one-shot Interactive task
+#   proxenos-m83-seat with --backend memory; then the seat task restarted. The seat's binary,
+#   config, store and Credential Manager were never written.
+# Scripts: m83-common.ps1, m83-stage.ps1, m83-open.ps1, m83-ssh-add.ps1, m83-arm.ps1,
+#   m83-enable.ps1, m83-close.ps1, m83-pipe-open-probe.ps1, c5-listing.ps1 and macdev.sh (the
+#   session's worktree, .claude/m83-live/).
+# Output is the scripts' own. Reductions: the machine's SID authority is shown as <mjolnir>;
+#   proxd's em dash, garbled by the console code page in transit, is restored; mac-dev rows are
+#   query-audit, read-only (counts by kind, then every grant.denied and agent.* row in full).
+
+## Pre-flight (read-only, 05:46Z)
+$ win-pwsh -f preflight.ps1
+utc=2026-10-15T05:46:02.1432956Z
+quser:  USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME
+quser:  dustin                console             1  Active      none   10/14/2026 12:18 PM
+seat task state=Running
+proxd pid=14532 session=1 path=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos
+seat config agent keys and tables:
+  [mesh]
+  [[mesh.coordinators]]
+m83 dir=False public 8.3 dir=False m83 task=False
+probe account proxenos-probe enabled=True sid=S-1-5-21-<mjolnir>-1005
+seat state without the guest image: files=20 bytes=3623214
+ssh-add present=True ssh-agent service=Running
+real ~\.ssh\config present=False
+
+## A — stage (the seat keeps running)
+$ step.sh A   (operator `!` line)
+===== stage utc=2026-10-15T05:48:27.2194167Z whoami=mjolnir\dustin session=0
+sha256 ok ./proxd.exe ef2bee3f9c4e2f45d578d60e9108418ac887ed4abf84028c8baad5e8b12da57d
+sha256 ok ./proxenos-ssh.exe 6c11eda97422eae08ad08fa275ffcf99e5e9ac465002d8b375b60f548e01bc80
+sha256 ok ./proxenos-test-client.exe 375ff546dc48b1daf6121b994971282032d6b3b6e9189033eff57bb6a2b87781
+proxd 0.29.0
+probe staged=True sha256=9bbf241730bc89eb65905e83b2c92988e2a6bea5c561d48cddcff0470c419471
+C4 home C:\Users\dustin\m83\home empty=True
+registered proxenos-m83-seat (Interactive, Limited, no trigger)
+quser:  USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME
+quser:  dustin                console             1  Active      none   10/14/2026 12:18 PM
+seat task state=Running
+proxd pid=14532 session=1 path=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos
+
+## B — open the window (the seat is down from here)
+$ step.sh B   (operator `!` line)
+===== open utc=2026-10-15T05:49:21.6013622Z
+seat stopped; both pipes free
+copy dir: C:\Users\dustin\m83\state-20261015T054924Z
+robocopy_exit=1 (0-7 = success)
+state.db sha256 src=478007FB976655B4DA2BD80E4B6EE7BD57E3042B0933B32201084534A439E57F dst=478007FB976655B4DA2BD80E4B6EE7BD57E3042B0933B32201084534A439E57F
+owner mesh\transport.key seat=MJOLNIR\Dustin copy=MJOLNIR\Dustin
+owner mesh\capability.key seat=MJOLNIR\Dustin copy=MJOLNIR\Dustin
+--- the copy config.toml (agent keys and table headers)
+ssh_agent_forward_seat = '47a22b92-ecae-4dfc-8e0b-028ea98c47c9'
+[mesh]
+[[mesh.coordinators]]
+config sha256=9192D308C1729CA5AD489EB3E48FE55478E07644A2177C36E1FFD7B56BDA505F
+--- m83-run.ps1
+$env:NO_COLOR = '1'
+Remove-Item Env:SSH_AUTH_SOCK -ErrorAction SilentlyContinue
+cmd /c ""C:\Users\dustin\m83\bin\proxd.exe" --state-dir "C:\Users\dustin\m83\state-20261015T054924Z" --backend memory --log-level info,mesh=debug,agent=debug >> "C:\Users\dustin\m83\proxd-m83.log" 2>&1"
+ready=True after 1s
+proxd pid=24568 session=1 path=C:\Users\dustin\m83\bin\proxd.exe
+--- log lines of interest
+2026-10-15T05:49:25.362923Z  WARN proxenos_store: healed migration checksums that a CRLF checkout recorded (a Windows bundle built before line-ending-independent checksums); the SQL is identical, and every such bundle now refuses this store versions=[1, 2, 3, 4, 5, 6, 7]
+2026-10-15T05:49:26.184529Z  INFO mesh: mesh_started policy=Production epoch=29 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-10-15T05:49:26.184747Z  WARN agent: the host agent door is OPEN: every process of this account, in any session, can ask the named seat to sign, under the owner's capabilities, and its requests are indistinguishable from the operator's own seat=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 source="configured (config.toml)" pipe=\\.\pipe\proxenos-agent
+2026-10-15T05:49:26.184757Z  INFO proxd: ready state_dir=C:\Users\dustin\m83\state-20261015T054924Z socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-15T05:49:26.194283Z  INFO grants: grant_set_installed seq=11 issued_at=1791310522 records=7 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos, \\.\pipe\proxenos-agent
+window-since seq=622 (the copy chain's head at ready)
+--- live user-bound capabilities before the arm
+[]
+
+## serve ON (mac-dev; relayed by the coordinator)
+mac-dev dogfood kickstarted 05:49:38Z, pid 44608 (was 838), `serve_agent = true` under [mesh].
+2026-10-15T05:49:59.664361Z WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+2026-10-15T05:49:59.688801Z INFO grants: serve_agent: no installed ssh-signing record names a peer requester, so no peer can be served yet seq=11
+
+## base — mac-dev's chain head (read-only)
+$ macdev.sh base
+mac-dev head seq=1469806 utc=2026-10-15T05:50:20Z
+
+## C1 — stock ssh-add -l at the door, unarmed
+$ step.sh C1   (operator `!` line)
+===== C1 ssh-add utc=2026-10-15T05:53:40.9125616Z whoami=mjolnir\dustin session=0
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos, \\.\pipe\proxenos-agent
+SSH_AUTH_SOCK=\\.\pipe\proxenos-agent
+ssh-add: error fetching identities: agent refused operation
+ssh-add: rc=1
+--- the copy log since this step (agent, door, forward lines)
+2026-10-15T05:53:41.009942Z  WARN agent: the host agent door is configured but NOT ARMED — every request is refused until the owner issues the pair; run the arm command seat=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 why="no live owner-issued pair covers this seat" arm=proxenos-test-client cap arm-agent-forward 47a22b92-ecae-4dfc-8e0b-028ea98c47c9
+--- the copy chain since the window opened
+copy chain rows since seq 622: 37
+  kind agent.connection_closed x1
+  kind agent.request x1
+  kind capability.checked x1
+  kind capability.issued x14
+  kind capability.revoked x14
+  kind mesh.a2a_requested x1
+  kind mesh.a2a_served x1
+  kind session.closed x2
+  kind session.opened x2
+  seq=649 2026-10-15T05:53:41.0101501Z agent.request actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":511,"forward_capability":"","grant_id":"","identities_answered":null,"identities_withheld":null,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"namespace":"","outcome":"refused","peer_attested_recipe_content_hash":"","peer_attested_sandbox_id":"","peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","posture":"","presence_capability":"","presenting_endpoint_id":"","reason":"capability_denied","request_index":null,"sandbox_id":"","service":"","sign_kind":"","suppressed":null,"tainted":false,"user":""}
+  seq=650 2026-10-15T05:53:41.0104655Z agent.connection_closed actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","direction":"dialed","duration_us":948,"peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","presenting_endpoint_id":"","reason":"capability_denied","requests":1,"sandbox_id":""}
+
+## C1 — mac-dev's rows since the base (read-only)
+$ macdev.sh C1
+== mac-dev rows since seq 1469806 (C1, utc=2026-10-15T05:53:52Z): 19
+  kind capability.checked x1
+  kind capability.issued x7
+  kind capability.revoked x7
+  kind mesh.a2a_requested x2
+  kind session.closed x1
+  kind session.opened x1
+
+## C2 — arm the door for mac-dev
+$ step.sh C2   (operator `!` line)
+===== C2 arm utc=2026-10-15T06:00:48.6193638Z whoami=mjolnir\dustin target=47a22b92-ecae-4dfc-8e0b-028ea98c47c9
+{
+  "agent_brokering": {
+    "capability_id": "31c431e3-bcea-47f7-855d-e318adc60301",
+    "state": "issued"
+  },
+  "agent_forward": {
+    "capability_id": "8f9de5d4-1574-43bd-9568-2ed5e10aed8c",
+    "state": "issued"
+  },
+  "label": "ssh-agent-forward:47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "seat": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+}
+arm rc=0
+--- the copy chain since the window opened
+copy chain rows since seq 622: 74
+  kind agent.connection_closed x1
+  kind agent.request x1
+  kind capability.checked x4
+  kind capability.issued x30
+  kind capability.revoked x28
+  kind mesh.a2a_requested x1
+  kind mesh.a2a_served x1
+  kind session.closed x4
+  kind session.opened x4
+  seq=649 2026-10-15T05:53:41.0101501Z agent.request actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":511,"forward_capability":"","grant_id":"","identities_answered":null,"identities_withheld":null,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"namespace":"","outcome":"refused","peer_attested_recipe_content_hash":"","peer_attested_sandbox_id":"","peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","posture":"","presence_capability":"","presenting_endpoint_id":"","reason":"capability_denied","request_index":null,"sandbox_id":"","service":"","sign_kind":"","suppressed":null,"tainted":false,"user":""}
+  seq=650 2026-10-15T05:53:41.0104655Z agent.connection_closed actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","direction":"dialed","duration_us":948,"peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","presenting_endpoint_id":"","reason":"capability_denied","requests":1,"sandbox_id":""}
+
+## C3 — stock ssh-add -l at the door, armed
+$ step.sh C3   (operator `!` line)
+===== C3 ssh-add utc=2026-10-15T06:01:11.7169637Z whoami=mjolnir\dustin session=0
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos, \\.\pipe\proxenos-agent
+SSH_AUTH_SOCK=\\.\pipe\proxenos-agent
+ssh-add: error fetching identities: agent refused operation
+ssh-add: rc=1
+--- the copy log since this step (agent, door, forward lines)
+2026-10-15T06:01:11.816521Z  WARN mesh: the key-holding seat refused this seat's agent stream; the connection is closed and will not be re-opened sandbox_id= peer_device_uuid=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 reason=no_matching_grant
+--- the copy chain since the window opened
+copy chain rows since seq 622: 95
+  kind agent.connection_closed x2
+  kind agent.request x2
+  kind capability.checked x7
+  kind capability.issued x37
+  kind capability.revoked x35
+  kind mesh.a2a_requested x1
+  kind mesh.a2a_served x1
+  kind session.closed x5
+  kind session.opened x5
+  seq=649 2026-10-15T05:53:41.0101501Z agent.request actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":511,"forward_capability":"","grant_id":"","identities_answered":null,"identities_withheld":null,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"namespace":"","outcome":"refused","peer_attested_recipe_content_hash":"","peer_attested_sandbox_id":"","peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","posture":"","presence_capability":"","presenting_endpoint_id":"","reason":"capability_denied","request_index":null,"sandbox_id":"","service":"","sign_kind":"","suppressed":null,"tainted":false,"user":""}
+  seq=650 2026-10-15T05:53:41.0104655Z agent.connection_closed actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","direction":"dialed","duration_us":948,"peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","presenting_endpoint_id":"","reason":"capability_denied","requests":1,"sandbox_id":""}
+  seq=707 2026-10-15T06:01:11.8167423Z agent.request actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"084e7536-6bb1-46dc-973d-4e2641ddb8e0","correlation_id":"7ee4ef56-90d3-4053-b05e-f61e7e8748e6","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":5998,"forward_capability":"8f9de5d4-1574-43bd-9568-2ed5e10aed8c","grant_id":"","identities_answered":null,"identities_withheld":null,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"namespace":"","outcome":"refused","peer_attested_recipe_content_hash":"","peer_attested_sandbox_id":"","peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","posture":"","presence_capability":"31c431e3-bcea-47f7-855d-e318adc60301","presenting_endpoint_id":"","reason":"no_matching_grant","request_index":null,"sandbox_id":"","service":"","sign_kind":"","suppressed":null,"tainted":false,"user":""}
+  seq=708 2026-10-15T06:01:11.817023Z agent.connection_closed actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"connection_id":"084e7536-6bb1-46dc-973d-4e2641ddb8e0","correlation_id":"7ee4ef56-90d3-4053-b05e-f61e7e8748e6","direction":"dialed","duration_us":6392,"peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","presenting_endpoint_id":"","reason":"mesh_closed","requests":1,"sandbox_id":""}
+
+## C3 — mac-dev's rows since the base (read-only)
+$ macdev.sh C3
+== mac-dev rows since seq 1469806 (C3, utc=2026-10-15T06:01:19Z): 37
+  kind capability.checked x2
+  kind capability.issued x14
+  kind capability.revoked x14
+  kind grant.denied x1
+  kind mesh.a2a_requested x2
+  kind session.closed x2
+  kind session.opened x2
+{"sequence":1469834,"timestamp":"2026-10-15T06:01:10.001892Z","event_kind":"grant.denied","payload":{"advisory":false,"approval_backoff_secs":null,"approval_timeout_secs":null,"approval_wait_ms":null,"approved":null,"class":"ssh-signing","counted":null,"enforcement_point":"ssh_signing","factor_failure":null,"factor_key_fp":null,"factor_kind":null,"factor_policy":null,"factor_registration":null,"grant_id":null,"human_in_loop":null,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10","reason":"no_matching_grant","suppressed":0}}
+
+## serve OFF (mac-dev; relayed by the coordinator)
+serve_agent removed; kickstarted 06:01:32Z, pid 61221; mac-dev back to its pre-window config.
+
+## C4 — enable --identity-agent into a scratch HOME
+$ step.sh C4   (operator `!` line)
+===== C4 enable utc=2026-10-15T06:01:50.2788111Z whoami=mjolnir\dustin
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos, \\.\pipe\proxenos-agent
+wrote C:\Users\dustin\m83\home\.ssh\config.d\proxenos
+wrote C:\Users\dustin\m83\home\.ssh\config
+enable: hosts named `*.mesh` now use the Proxenos host agent door //./pipe/proxenos-agent instead of your own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short alias still uses an `IdentityAgent` you set earlier — typically under `Host *` — unless its own Host block carries this line above it. Re-run `enable --force --identity-agent` if proxd's socket path or pipe name ever changes. To turn it off, regenerate WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: once the door is gone this line points at nothing, and ssh does not fall back to your own agent.
+enable: `enable` cannot verify the door is ARMED — arming is a separate capability step. Arm it with: proxenos-test-client cap arm-agent-forward <SEAT_UUID>   (the seat is the daemon's `ssh_agent_forward_seat`; proxd logs this exact command when an unarmed door is asked)
+enable rc=0
+--- what it wrote
+  C:\Users\dustin\m83\home\.ssh\config.d 1
+  C:\Users\dustin\m83\home\.ssh\config 26
+  C:\Users\dustin\m83\home\.ssh\config.d\proxenos 4576
+--- the IdentityAgent lines of the include
+    IdentityAgent "//./pipe/proxenos-agent"
+    IdentityAgent "//./pipe/proxenos-agent"
+    # IdentityAgent above is LIVE (`enable --identity-agent`): for hosts named
+    # offered. It loses to any IdentityAgent ssh obtained EARLIER: a short
+    # alias under a `Host *` IdentityAgent of yours keeps your agent unless
+--- ssh -G on the include, for the target
+hostname 47a22b92-ecae-4dfc-8e0b-028ea98c47c9.mesh
+identityagent //./pipe/proxenos-agent
+knownhostscommand "C:\Users\dustin\m83\bin\proxenos-ssh.exe" known-hosts -- "%h"
+proxycommand "C:\Users\dustin\m83\bin\proxenos-ssh.exe" dial -- "%h"
+rc=0
+the account's own ~\.ssh\config sha256 before=absent after=absent
+
+## C5 — the pipe listing (read-only)
+$ win-pwsh -f c5-listing.ps1
+C5 utc=2026-10-15T06:02:11.7775833Z
+pipes: \\.\pipe\openssh-ssh-agent, \\.\pipe\proxenos, \\.\pipe\proxenos-agent
+proxd pid=24568 session=1 path=C:\Users\dustin\m83\bin\proxd.exe
+
+## C6 — the 0082 probe as proxenos-probe, at mjolnir's console (session 1)
+$ runas /user:proxenos-probe "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Public\proxenos-8.3\m83-pipe-open-probe.ps1 -Out C:\Users\Public\proxenos-8.3\c6-out-runas.txt"   (typed by the operator; the session read the output file)
+
+
+Length           : 458
+LastWriteTimeUtc : 10/15/2026 6:05:41 AM
+
+
+
+utc=2026-10-15T06:05:41.6773672Z
+whoami=mjolnir\proxenos-probe
+sid=S-1-5-21-<mjolnir>-1005
+session_id=1
+door pipe=\\.\pipe\proxenos-agent win32=5 ERROR_ACCESS_DENIED (refused by the DACL)
+ipc pipe=\\.\pipe\proxenos win32=5 ERROR_ACCESS_DENIED (refused by the DACL)
+openssh pipe=\\.\pipe\openssh-ssh-agent win32=0 OPENED (admitted)
+missing pipe=\\.\pipe\proxenos-8.3-no-such-pipe win32=2 ERROR_FILE_NOT_FOUND (no such pipe)
+---
+
+## C6o — the probe's owner leg (this account, over SSH, session 0)
+$ step.sh C6o   (operator `!` line)
+utc=2026-10-15T06:06:47.9422936Z
+whoami=mjolnir\dustin
+sid=S-1-5-21-<mjolnir>-1000
+session_id=0
+door pipe=\\.\pipe\proxenos-agent win32=0 OPENED (admitted)
+ipc pipe=\\.\pipe\proxenos win32=0 OPENED (admitted)
+openssh pipe=\\.\pipe\openssh-ssh-agent win32=0 OPENED (admitted)
+missing pipe=\\.\pipe\proxenos-8.3-no-such-pipe win32=2 ERROR_FILE_NOT_FOUND (no such pipe)
+---
+
+## D — close: the copy's chain, stop the copy, restart the seat
+$ step.sh D   (operator `!` line)
+===== close utc=2026-10-15T06:07:04.7451827Z
+copy chain rows since seq 622: 112
+  kind agent.connection_closed x2
+  kind agent.request x2
+  kind capability.checked x8
+  kind capability.issued x44
+  kind capability.revoked x42
+  kind mesh.a2a_requested x1
+  kind mesh.a2a_served x1
+  kind session.closed x6
+  kind session.opened x6
+  seq=649 2026-10-15T05:53:41.0101501Z agent.request actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":511,"forward_capability":"","grant_id":"","identities_answered":null,"identities_withheld":null,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"namespace":"","outcome":"refused","peer_attested_recipe_content_hash":"","peer_attested_sandbox_id":"","peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","posture":"","presence_capability":"","presenting_endpoint_id":"","reason":"capability_denied","request_index":null,"sandbox_id":"","service":"","sign_kind":"","suppressed":null,"tainted":false,"user":""}
+  seq=650 2026-10-15T05:53:41.0104655Z agent.connection_closed actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"connection_id":"80f3dd10-04d8-4de2-b6ff-cee4891c9346","correlation_id":"","direction":"dialed","duration_us":948,"peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","presenting_endpoint_id":"","reason":"capability_denied","requests":1,"sandbox_id":""}
+  seq=707 2026-10-15T06:01:11.8167423Z agent.request actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"084e7536-6bb1-46dc-973d-4e2641ddb8e0","correlation_id":"7ee4ef56-90d3-4053-b05e-f61e7e8748e6","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":5998,"forward_capability":"8f9de5d4-1574-43bd-9568-2ed5e10aed8c","grant_id":"","identities_answered":null,"identities_withheld":null,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"namespace":"","outcome":"refused","peer_attested_recipe_content_hash":"","peer_attested_sandbox_id":"","peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","posture":"","presence_capability":"31c431e3-bcea-47f7-855d-e318adc60301","presenting_endpoint_id":"","reason":"no_matching_grant","request_index":null,"sandbox_id":"","service":"","sign_kind":"","suppressed":null,"tainted":false,"user":""}
+  seq=708 2026-10-15T06:01:11.817023Z agent.connection_closed actor_user=c6bd488e-cae0-498b-a060-69678c3f204c payload={"connection_id":"084e7536-6bb1-46dc-973d-4e2641ddb8e0","correlation_id":"7ee4ef56-90d3-4053-b05e-f61e7e8748e6","direction":"dialed","duration_us":6392,"peer_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","presenting_endpoint_id":"","reason":"mesh_closed","requests":1,"sandbox_id":""}
+saved C:\Users\dustin\m83\audit-agent.request.json
+saved C:\Users\dustin\m83\audit-agent.connection_closed.json
+saved C:\Users\dustin\m83\audit-grant.denied.json
+--- live user-bound capabilities at close
+[
+  {
+    "binding": "user",
+    "expires_at": null,
+    "grant_kind": "agent_forward",
+    "id": "8f9de5d4-1574-43bd-9568-2ed5e10aed8c",
+    "issued_at": "2026-10-15T06:00:48.6497915Z",
+    "label": "ssh-agent-forward:47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "parent_id": null,
+    "revoked": false
+  },
+  {
+    "binding": "user",
+    "expires_at": null,
+    "grant_kind": "agent_brokering",
+    "id": "31c431e3-bcea-47f7-855d-e318adc60301",
+    "issued_at": "2026-10-15T06:00:48.6504757Z",
+    "label": "ssh-agent-forward:47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "parent_id": null,
+    "revoked": false
+  }
+]
+--- the copy log over the window: door and forward lines
+2026-10-15T05:49:26.184747Z  WARN agent: the host agent door is OPEN: every process of this account, in any session, can ask the named seat to sign, under the owner's capabilities, and its requests are indistinguishable from the operator's own seat=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 source="configured (config.toml)" pipe=\\.\pipe\proxenos-agent
+2026-10-15T05:53:41.009942Z  WARN agent: the host agent door is configured but NOT ARMED — every request is refused until the owner issues the pair; run the arm command seat=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 why="no live owner-issued pair covers this seat" arm=proxenos-test-client cap arm-agent-forward 47a22b92-ecae-4dfc-8e0b-028ea98c47c9
+2026-10-15T06:01:11.816521Z  WARN mesh: the key-holding seat refused this seat's agent stream; the connection is closed and will not be re-opened sandbox_id= peer_device_uuid=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 reason=no_matching_grant
+2026-10-15T06:06:47.972389Z  WARN agent: refusing a host agent door connection whose identity could not be read (later connections from this process log at debug) peer_pid=Some(11628) cause=peer credential check failed: Unable to impersonate using a named pipe until data has been read from that pipe. (os error 1368) refused_peers=1
+copy daemon gone: ipc held=False door held=False
+===== window end utc=2026-10-15T06:07:28.9374127Z seat ipc held=True door held=False
+proxd pid=7732 session=1 path=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+proxd 0.29.0
+
+## final — mac-dev's rows since the base (read-only)
+$ macdev.sh final
+== mac-dev rows since seq 1469806 (final, utc=2026-10-15T06:09:12Z): 335
+  kind capability.checked x23
+  kind capability.issued x131
+  kind capability.revoked x131
+  kind grant.denied x1
+  kind grant.posture_resolved x1
+  kind grant.set_aging x1
+  kind grant.set_installed x1
+  kind mesh.a2a_requested x4
+  kind mesh.snapshot_installed x1
+  kind session.closed x18
+  kind session.opened x18
+  kind ssh.stream_closed x5
+{"sequence":1469834,"timestamp":"2026-10-15T06:01:10.001892Z","event_kind":"grant.denied","payload":{"advisory":false,"approval_backoff_secs":null,"approval_timeout_secs":null,"approval_wait_ms":null,"approved":null,"class":"ssh-signing","counted":null,"enforcement_point":"ssh_signing","factor_failure":null,"factor_key_fp":null,"factor_kind":null,"factor_policy":null,"factor_registration":null,"grant_id":null,"human_in_loop":null,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10","reason":"no_matching_grant","suppressed":0}}
+
+## final — every mac-dev row since the base that names mjolnir (device or endpoint)
+$ test-client query-audit --since 1469806 --limit 10000 | jq 'select(tostring | test("605462cd|dbff293c"))'
+rows read: 352 (this read's own session included)
+1469834 2026-10-15T06:01:10.001892Z grant.denied
