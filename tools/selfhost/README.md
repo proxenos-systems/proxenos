@@ -174,12 +174,15 @@ deploy itself reported success. The build belongs in CI.
 run listing is intermittently stale (on 2026-10-02 the same query returned
 09-28 runs first, then today's half an hour later). `selfhost` reads main's
 HEAD, then walks the commit listing, checking at most 40 commits with
-**CI push runs on main** and each run's `proxd-artifact-<os>` job. Commits
-without a matching push run consume only the separate 100-commit probe budget,
-which includes the prepended HEAD. The first success wins. If HEAD itself has no green
-build for this platform (still building, failed, or its run not registered
-yet) it says so and installs the newest green one, naming how many builds it
-passed over. An API error stops the install; it is never read as "no run". The
+**CI runs on main** and each run's `proxd-artifact-<os>` job: a commit's
+`workflow_dispatch` runs first, then its push runs. Main builds bundles on
+demand since 2026-10-14 (`gh workflow run ci.yml --ref main`); before that
+every push run carried them, and those stay installable while they live.
+Commits without a matching run consume only the separate 100-commit probe
+budget, which includes the prepended HEAD. The first success wins. If HEAD itself has no green
+build for this platform (never dispatched, still building, failed, or its run
+not registered yet) it says so, names the dispatch that would build it, and
+installs the newest green one, naming how many builds it passed over. An API error stops the install; it is never read as "no run". The
 attested manifest must name the commit it resolved. (`branch:` walks the same
 way: see "How `branch:` picks a build" below.) The budgets are not a time
 window; a green main build outside either limit requires an explicit source

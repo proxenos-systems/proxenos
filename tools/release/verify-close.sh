@@ -4,7 +4,7 @@
 #
 # Is a version closed? docs/versioning.md: "a version rev's close includes its
 # artifacts" — the merge to `main` that carries the version bump is not a close
-# until THAT merge's CI run has produced all three bundles:
+# until a CI run of THAT commit has produced all three bundles:
 #
 #   proxd-artifact-linux, proxd-artifact-macos, proxd-artifact-windows
 #
@@ -18,8 +18,19 @@
 # an exception recorded by a docs commit. The facts all live in git and in the
 # run, so they are read, not written: the bump commit is the first-parent
 # commit on `main` whose `[workspace.package].version` became <version> (its
-# first parent's did not), and the run is that commit's `push` run of CI — its
-# latest attempt, so a re-run of a cancelled producer counts.
+# first parent's did not), and the run is that commit's newest
+# `workflow_dispatch` run of CI on main — its latest attempt, so a re-run of a
+# cancelled producer counts.
+#
+# The producers run on demand since 2026-10-14 (a merge builds no bundle), so
+# the close procedure dispatches them while the bump is main's tip:
+#
+#   gh workflow run ci.yml --ref main
+#
+# A dispatch builds the branch's tip, so once a later merge lands the bump can
+# no longer get one. A version closed before the change was judged on its
+# `push` run, which carried the producers then; with no dispatch run, that push
+# run is judged when it has producer jobs.
 #
 # Exit: 0 closed (all three producers succeeded), 1 not closed (a producer did
 # not succeed, or the run has not finished or does not exist), 2 usage or a
@@ -62,20 +73,44 @@ if [[ -z "$bump" ]]; then
 fi
 echo "version ${version}: bumped on main by $(git log -1 --format='%h %s' "$bump")"
 
-run="$(gh run list --workflow ci.yml --commit "$bump" --event push --limit 1 \
-  --json databaseId,url,status,conclusion \
-  --jq '.[0] | select(. != null) | [(.databaseId|tostring), .url, .status, (.conclusion // "")] | @tsv' \
-  2>/dev/null)" || { echo "cannot list CI runs for ${bump}" >&2; exit 2; }
+# The newest CI run of the bump commit on main for one event, as
+# "<id>\t<url>\t<status>\t<conclusion>", or nothing.
+ci_run() {
+  gh run list --workflow ci.yml --commit "$bump" --branch main --event "$1" --limit 1 \
+    --json databaseId,url,status,conclusion \
+    --jq '.[0] | select(. != null) | [(.databaseId|tostring), .url, .status, (.conclusion // "")] | @tsv' \
+    2>/dev/null
+}
+run_jobs() {
+  gh run view "$1" --json jobs \
+    --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null
+}
+
+run="$(ci_run workflow_dispatch)" || { echo "cannot list CI runs for ${bump}" >&2; exit 2; }
+if [[ -n "$run" ]]; then
+  IFS=$'\t' read -r run_id run_url run_status run_conclusion <<<"$run"
+  jobs="$(run_jobs "$run_id")" || { echo "cannot read the jobs of run ${run_id}" >&2; exit 2; }
+else
+  # Before 2026-10-14 the push run carried the producers; it counts only if
+  # it has them, since a push run after that date never does.
+  run="$(ci_run push)" || { echo "cannot list CI runs for ${bump}" >&2; exit 2; }
+  if [[ -n "$run" ]]; then
+    IFS=$'\t' read -r run_id run_url run_status run_conclusion <<<"$run"
+    jobs="$(run_jobs "$run_id")" || { echo "cannot read the jobs of run ${run_id}" >&2; exit 2; }
+    awk -F'\t' '$1 ~ /^proxd-artifact-/ { found = 1 } END { exit !found }' <<<"$jobs" || run=""
+  fi
+fi
 if [[ -z "$run" ]]; then
-  echo "NOT CLOSED: no CI push run for ${bump}"
+  echo "NOT CLOSED: no CI workflow_dispatch run on main for ${bump}"
+  tip="$(git rev-parse origin/main)"
+  if [[ "$tip" == "$bump" ]]; then
+    echo "build the bundles: gh workflow run ci.yml --ref main (main's tip is the bump), then re-run this check when its producers finish"
+  else
+    echo "main's tip is now $(git log -1 --format='%h %s' "$tip"): a dispatch builds the tip, not ${bump:0:12}, so it cannot close ${version}; ask the operator how to close it"
+  fi
   exit 1
 fi
-IFS=$'\t' read -r run_id run_url run_status run_conclusion <<<"$run"
 echo "run ${run_id} (${run_status}${run_conclusion:+ / $run_conclusion}): ${run_url}"
-
-jobs="$(gh run view "$run_id" --json jobs \
-  --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null)" \
-  || { echo "cannot read the jobs of run ${run_id}" >&2; exit 2; }
 
 closed=1
 for producer in proxd-artifact-linux proxd-artifact-macos proxd-artifact-windows; do

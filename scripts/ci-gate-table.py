@@ -10,9 +10,9 @@ serves the Actions API responses and logs every call; it never contacts
 GitHub. The expectations below are this file's own statement of the rule,
 never read back from the workflow, so an edit to either side shows up as a
 failed row. Structural assertions pin what the rows cannot reach: the needs
-list is every job except the main-only producers, those producers stay
-main-gated and independent of preflight, and the job guards, permissions and
-cache settings the verdict relies on.
+list is every job except the producers, those producers stay gated to a
+dispatch on main and independent of preflight, and the job guards, permissions
+and cache settings the verdict relies on.
 """
 import difflib
 import itertools
@@ -25,7 +25,8 @@ import tempfile
 import textwrap
 
 WORKFLOW = Path(".github/workflows/ci.yml")
-# Main-only and slow (60-90 min); verify-close.sh judges them on the push run.
+# Dispatch-on-main only and slow (60-90 min); verify-close.sh judges them on the
+# close commit's workflow_dispatch run.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows", "bundle-sbom",
              "guest-image-macos", "guest-image-windows"}
 # Run on every push to main (Q8: they refresh main's caches; linux-app-build's
@@ -36,7 +37,11 @@ MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
                     "review-probe", "ios")
+# Run in the merge queue only (operator ruling 2026-10-14): required there, and
+# may be skipped (never failed or cancelled) on every other event.
+QUEUE_ONLY = ("msrv",)
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
+PRODUCER_GUARD = "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
 NEEDS = MANDATORY_ON_PUSH + MAY_SKIP_ON_PUSH
@@ -133,7 +138,7 @@ def structure(text, all_jobs):
     check("producers-exist", PRODUCERS <= set(all_jobs), f"{sorted(PRODUCERS - set(all_jobs))}")
     for producer in sorted(PRODUCERS & set(all_jobs)):
         block = all_jobs[producer]
-        check(f"producer-{producer}-main-only", job_key(block, "if") == "github.ref == 'refs/heads/main'",
+        check(f"producer-{producer}-dispatch-on-main-only", job_key(block, "if") == PRODUCER_GUARD,
               f"if: {job_key(block, 'if')}")
         chain, todo = set(), [producer]
         while todo:
@@ -143,7 +148,9 @@ def structure(text, all_jobs):
                     todo.append(dep)
         check(f"producer-{producer}-no-preflight", "preflight" not in chain, f"needs chain {sorted(chain)}")
         check(f"producer-{producer}-cache-untouched", "save-if" not in block)
-    check("gate-always", job_key(gate, "if") == "always()", f"if: {job_key(gate, 'if')}")
+    # A dispatch tests and merges nothing; its outcome is its producers'.
+    check("gate-always-but-dispatch", job_key(gate, "if") == "always() && github.event_name != 'workflow_dispatch'",
+          f"if: {job_key(gate, 'if')}")
     check("gate-hosted", job_key(gate, "runs-on") == "ubuntu-latest", f"runs-on: {job_key(gate, 'runs-on')}")
     check("gate-no-display-name", job_key(gate, "name") is None,
           "a `name:` would rename the check the ruleset and preflight look up")
@@ -162,10 +169,11 @@ def structure(text, all_jobs):
     cleanup = WORKFLOW.with_name("cache-cleanup.yml").read_text()
     check("cache-budget-main-scope", "# becomes (open PRs x their caches) + main's caches," in cleanup)
 
-    # The triggers: the queue's run, beside the PR and main-push runs.
+    # The triggers: the queue's run, beside the PR and main-push runs, and the
+    # on-demand dispatch that carries the producers.
     triggers = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
     for trigger in ("  push:\n    branches: [main]\n", "  pull_request:\n",
-                    "  merge_group:\n    types: [checks_requested]\n"):
+                    "  merge_group:\n    types: [checks_requested]\n", "  workflow_dispatch:\n"):
         check(f"trigger-{trigger.split(':')[0].strip()}", trigger in triggers + "\n", triggers)
 
     # Every lane behind preflight keeps `needs: preflight`, so a failed
@@ -178,6 +186,8 @@ def structure(text, all_jobs):
         check(f"guard-{name}-needs-preflight", "preflight" in needs_of(block), f"needs {needs_of(block)}")
         if name in PUSH_LANES:
             check(f"guard-{name}-admits-push", guard == f"{PREFLIGHT_RUN} || github.event_name == 'push'", guard)
+        elif name in QUEUE_ONLY:
+            check(f"guard-{name}-queue-only", guard == f"{PREFLIGHT_RUN} && github.event_name == 'merge_group'", guard)
         else:
             check(f"guard-{name}-preflight-only", PREFLIGHT_RUN in guard and "event_name" not in guard
                   and "always()" not in guard, guard)
@@ -406,7 +416,10 @@ def verdict_rows(gate):
         verdict_row(f"{event}-all-success", True, needs_json(), event)
         for need in NEEDS:
             for bad in ("failure", "cancelled", "skipped", "neutral"):
-                verdict_row(f"{event}-{need}-{bad}", False, needs_json(**{need: bad}), event)
+                # A queue-only lane skipped outside the queue is green: msrv
+                # skipped on a pull_request or a push passes, on merge_group fails.
+                allowed = bad == "skipped" and need in QUEUE_ONLY and event != "merge_group"
+                verdict_row(f"{event}-{need}-{bad}", allowed, needs_json(**{need: bad}), event)
         for label, run in (("absent", None), ("empty", ""), ("upper", "TRUE"), ("garbage", "yes"),
                            ("bool", True), ("null", "null")):
             verdict_row(f"{event}-run-{label}", False, needs_json(run=run), event)
@@ -416,6 +429,15 @@ def verdict_rows(gate):
                         needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH}),
                         event, "refs/heads/main")
     verdict_row("malformed-needs", False, "not json{", "pull_request")
+    # The ruling's rows, spelled out beside the loop that also makes them.
+    verdict_row("pr-msrv-skipped-green", True, needs_json(msrv="skipped"), "pull_request")
+    verdict_row("queue-msrv-skipped-red", False, needs_json(msrv="skipped"), "merge_group")
+    verdict_row("queue-msrv-success-green", True, needs_json(msrv="success"), "merge_group")
+    # Only the job guard keeps a dispatch out: the verdict itself refuses
+    # run=false there, so dropping the guard cannot pass a dispatch silently.
+    verdict_row("dispatch-run-false-red", False,
+                needs_json(run="false", **{n: "skipped" for n in NEEDS if n != "preflight"}),
+                "workflow_dispatch", "refs/heads/main")
     verdict_row("push-other-branch-run-false", False,
                 needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH}), "push", "refs/heads/other")
 
@@ -557,6 +579,10 @@ def preflight_rows(all_jobs, root):
 
     row("pull-request-runs", True, differs, event="pull_request", gh_calls=[])
     row("merge-group-runs", True, differs, event="merge_group", gh_calls=[])
+    # A dispatch carries the producers only, whatever the commit's history.
+    for label, sha in (("tree-equal", same), ("tree-differs", differs), ("direct", direct)):
+        row(f"dispatch-{label}-skips", False, sha, event="workflow_dispatch",
+            says=("workflow_dispatch — the bundle producers only",), gh_calls=[])
     row("queue-green-skips", False, differs, says=("merge_group run 101 passed ci-gate",),
         gh=green, gh_calls=[runs_url, jobs_url])
     row("no-queue-run-tree-equal-skips", False, same, says=(fall + same, "Merge tree == tested"))

@@ -53,9 +53,10 @@ case "$*" in
     qe="$(sed -n 's/.*[?&]event=\([^&]*\).*/\1/p' <<<"$2")"
     qb="$(sed -n 's/.*[?&]branch=\([^&]*\).*/\1/p' <<<"$2")"
     serve() { jq -c --arg e "$qe" --arg b "$qb" '.workflow_runs |= map(select(($e == "" or (.event // $e) == $e) and ($b == "" or (.head_branch // $b) == $b)))' "$1" | jq -r "$5"; }
-    # The unfiltered query also sees pull_request runs; the push+main one does not.
+    # The unfiltered query also sees pull_request runs; the main lane's
+    # dispatch and push queries do not.
     case "$*" in
-      *"event=push&branch=main"*) f="$FAKE/runs.$sha" ;;
+      *"event=push&branch=main"* | *"event=workflow_dispatch&branch=main"*) f="$FAKE/runs.$sha" ;;
       *) f="$FAKE/prruns.$sha"; [ -e "$f" ] || f="$FAKE/runs.$sha" ;;
     esac
     [ -e "$f" ] || { echo '{"workflow_runs":[]}' | jq -r "$4"; exit $?; }
@@ -127,11 +128,21 @@ fails=0
 scenario() { rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1"; }
 put() { printf '%s\n' "$3" >"$tmp/$1/$2"; }
 # Raw API-shaped fixtures let the shim execute the actual production filters.
+# run_json <id> <status> <conclusion> [workflow path] [event] [head_branch]: a
+# push run on main unless told otherwise, so the shim's event filter keeps a
+# fixture from answering the main lane's dispatch AND push queries at once.
 run_json() {
   jq -nc --argjson id "$1" --arg status "$2" --arg conclusion "$3" --arg path "${4:-.github/workflows/ci.yml}" \
-    '{id:$id,status:$status,conclusion:(if $conclusion == "" then null else $conclusion end),path:$path}'
+    --arg event "${5:-push}" --arg branch "${6:-main}" \
+    '{id:$id,status:$status,conclusion:(if $conclusion == "" then null else $conclusion end),path:$path,event:$event,head_branch:$branch}'
 }
 run() { run_json "$3" "$4" "$5" | jq -s '{workflow_runs:.}' >"$tmp/$1/runs.$2"; }
+# mainrun <scenario> <sha> <id> <status> <conclusion> <event> [head_branch]
+# [workflow path]: appends, so one commit can carry a dispatch AND a push run.
+mainrun() {
+  run_json "$3" "$4" "$5" "${8:-.github/workflows/ci.yml}" "$6" "${7:-main}" >>"$tmp/$1/runs.$2.lines"
+  jq -s '{workflow_runs: .}' "$tmp/$1/runs.$2.lines" >"$tmp/$1/runs.$2"
+}
 job() {
   jq -nc --arg name "proxd-artifact-$3" --arg conclusion "$4" \
     '{name:$name,conclusion:(if $conclusion == "" then null else $conclusion end)}' >>"$tmp/$1/jobs.$2"
@@ -202,19 +213,20 @@ resolve other-platform macos 0 4002/prev1 'passed over 1'
 resolve other-platform linux 0 4001/head1 'resolved main HEAD'
 
 # 5. A PR-branch commit carries a green pull_request run of the same workflow;
-#    only the push-on-main query may be asked, so it must not be picked.
+#    only the dispatch- and push-on-main queries may be asked, so it must not
+#    be picked.
 scenario pr-noise
 put pr-noise head head1; put pr-noise list $'head1\nbranch1\nprev1'
 run pr-noise head1 5001 completed failure; job pr-noise 5001 macos failure
-run_json 5002 completed success | jq -s '{workflow_runs:.}' >"$tmp/pr-noise/prruns.branch1"; job pr-noise 5002 macos success
+run_json 5002 completed success "" pull_request feat/pr | jq -s '{workflow_runs:.}' >"$tmp/pr-noise/prruns.branch1"; job pr-noise 5002 macos success
 run pr-noise prev1 5003 completed success; job pr-noise 5003 macos success
 resolve pr-noise macos 0 5003/prev1 -
 
-# 6. HEAD has no push run registered yet.
+# 6. HEAD has no dispatch or push run registered yet.
 scenario head-unregistered
 put head-unregistered head head1; put head-unregistered list $'head1\nprev1'
 run head-unregistered prev1 6001 completed success; job head-unregistered 6001 macos success
-resolve head-unregistered macos 0 6001/prev1 'no push run registered yet' '' 'passed over'
+resolve head-unregistered macos 0 6001/prev1 'no workflow_dispatch or push run registered yet' '' 'passed over'
 
 # 7. Nothing green inside the walk limit.
 scenario none-green
@@ -341,8 +353,71 @@ run probe-limit head1 9961 completed failure; job probe-limit 9961 macos failure
 run probe-limit prev1 9962 completed success; job probe-limit 9962 macos success
 resolve probe-limit macos 1 - '100 total commit probes'
 OUT="$(cat "$tmp/probe-limit/calls")"
-probes="$(awk '/^gh api .*actions\/runs\?head_sha=/ { n++ } END { print n+0 }' "$tmp/probe-limit/calls")"
+# A commit is one probe however many events it is asked about.
+probes="$(sed -n 's/^gh api .*actions\/runs?head_sha=\([^&]*\)&.*/\1/p' "$tmp/probe-limit/calls" | sort -u | wc -l | tr -d ' ')"
 if [ "$probes" -eq 100 ]; then verdict probe-limit-count ok; else verdict probe-limit-count "probed $probes commits, expected 100"; fi
+
+# --- on-demand bundles: ci.yml's producers run on a dispatch on main ----------
+
+# HEAD's push run has no producers (a merge builds no bundle); its dispatch run
+# does. The dispatch is asked first, and the push query is never made.
+scenario dispatch-head
+put dispatch-head head head1; put dispatch-head list $'head1\nprev1'
+mainrun dispatch-head head1 8001 completed success workflow_dispatch; job dispatch-head 8001 macos success
+mainrun dispatch-head head1 8002 completed success push
+resolve dispatch-head macos 0 8001/head1 'resolved main HEAD'
+OUT="$(cat "$tmp/dispatch-head/calls")"
+if grep -q 'head_sha=head1&event=push' "$tmp/dispatch-head/calls"; then verdict dispatch-head-no-push-query 'asked for push runs after a dispatch run resolved'; else verdict dispatch-head-no-push-query ok; fi
+
+# The same commit built both ways (a dispatch on a commit whose push run still
+# carried producers): the dispatch build wins.
+scenario dispatch-over-push
+put dispatch-over-push head head1; put dispatch-over-push list head1
+mainrun dispatch-over-push head1 8101 completed success push; job dispatch-over-push 8101 macos success
+mainrun dispatch-over-push head1 8102 completed success workflow_dispatch; job dispatch-over-push 8102 macos success
+resolve dispatch-over-push macos 0 8102/head1 'resolved main HEAD'
+
+# The realistic walk: merges since the last dispatch have push runs with no
+# producer job; the newest dispatched commit is installed, and the message
+# says how to build HEAD's.
+scenario dispatch-behind
+put dispatch-behind head head1; put dispatch-behind list $'head1\nprev1\nold1'
+mainrun dispatch-behind head1 8201 completed success push
+mainrun dispatch-behind prev1 8202 completed success push
+mainrun dispatch-behind old1 8203 completed success push
+mainrun dispatch-behind old1 8204 completed success workflow_dispatch; job dispatch-behind 8204 macos success
+resolve dispatch-behind macos 0 8204/old1 "gh workflow run ci.yml --ref main"
+
+# A failed dispatch does not hide a green push build of the SAME commit.
+scenario dispatch-failed-push-green
+put dispatch-failed-push-green head head1; put dispatch-failed-push-green list $'head1\nprev1'
+mainrun dispatch-failed-push-green head1 8301 completed failure workflow_dispatch; job dispatch-failed-push-green 8301 macos failure
+mainrun dispatch-failed-push-green head1 8302 completed success push; job dispatch-failed-push-green 8302 macos success
+mainrun dispatch-failed-push-green prev1 8303 completed success workflow_dispatch; job dispatch-failed-push-green 8303 macos success
+resolve dispatch-failed-push-green macos 0 8302/head1 'resolved main HEAD'
+
+# A dispatch of ci.yml from ANOTHER branch at the same sha is not main's build
+# (its producers skip, and attestation would refuse its ref anyway).
+scenario dispatch-other-branch
+put dispatch-other-branch head head1; put dispatch-other-branch list $'head1\nprev1'
+mainrun dispatch-other-branch head1 8401 completed success workflow_dispatch feat/x; job dispatch-other-branch 8401 macos success
+mainrun dispatch-other-branch prev1 8402 completed success workflow_dispatch; job dispatch-other-branch 8402 macos success
+resolve dispatch-other-branch macos 0 8402/prev1 -
+
+# A branch-bundles.yml dispatch on main is not ci.yml's, whatever its jobs say.
+scenario dispatch-other-workflow
+put dispatch-other-workflow head head1; put dispatch-other-workflow list $'head1\nprev1'
+mainrun dispatch-other-workflow head1 8501 completed success workflow_dispatch main .github/workflows/branch-bundles.yml
+job dispatch-other-workflow 8501 macos success
+mainrun dispatch-other-workflow prev1 8502 completed success workflow_dispatch; job dispatch-other-workflow 8502 macos success
+resolve dispatch-other-workflow macos 0 8502/prev1 -
+
+# Nothing dispatched within the walk: the failure names the dispatch to run.
+scenario dispatch-none
+put dispatch-none head head1; put dispatch-none list $'head1\nprev1'
+mainrun dispatch-none head1 8601 completed success push
+mainrun dispatch-none prev1 8602 completed success push
+resolve dispatch-none macos 1 - "run 'gh workflow run ci.yml --ref main'"
 
 # --- prepare_artifact and refuse_downgrade ------------------------------------
 
