@@ -434,9 +434,12 @@ carries a note.
       it, the device can push datagrams that its former seats drop, and it
       can exchange traffic with a willing endpoint on the same relay. That
       traffic counts against the mesh's free allowance and could get the mesh
-      blocked. The sweep ends the connection at expiry. A per-destination
-      forwarding policy that would close this is an open design item
-      (`future/0190` §12 a).
+      blocked. The sweep ends the connection at expiry. Same-root
+      forwarding, an open design item (`future/0190` §12 a), would stop the
+      device relaying to anyone outside the mesh, but not to endpoints that
+      still hold the mesh's root. A root-signed revocation note that the
+      mesh's seats deliver to the relay, also an open design item, would
+      close the rest without the relay keeping membership.
 
     *Annotation (S2 round 2):* "until its cert's `not_after`" holds
     only because binding rule 2a's sweep enforces it. A live iroh connection
@@ -597,8 +600,12 @@ invariants at the build.
        seats drop, and it can exchange traffic with a willing endpoint on the
        same relay. That traffic counts against the mesh's free allowance and
        could get the mesh blocked. The sweep (rule 2a) ends the connection at
-       expiry. A per-destination forwarding policy that would close this is
-       an open design item (`future/0190` §12 a);
+       expiry. Same-root forwarding, an open design item (`future/0190`
+       §12 a), would stop the device relaying to anyone outside the mesh,
+       but not to endpoints that still hold the mesh's root. A root-signed
+       revocation note that the mesh's seats deliver to the relay, also an
+       open design item, would close the rest without the relay keeping
+       membership;
      - an older cert of a current device;
      - a thief of a seat's transport key.
 
@@ -773,8 +780,12 @@ invariants at the build.
       datagrams that its former seats drop, and it can exchange traffic with
       a willing endpoint on the same relay. That traffic counts against the
       mesh's free allowance and could get the mesh blocked. The sweep (rule
-      2a) ends the connection at expiry. A per-destination forwarding policy
-      that would close this is an open design item (`future/0190` §12 a).
+      2a) ends the connection at expiry. Same-root forwarding, an open design
+      item (`future/0190` §12 a), would stop the device relaying to anyone
+      outside the mesh, but not to endpoints that still hold the mesh's
+      root. A root-signed revocation note that the mesh's seats deliver to
+      the relay, also an open design item, would close the rest without the
+      relay keeping membership.
     - **Blocks and their expiry.**
     - If decision 17's ruling adds a device or purchase gate, what Apple or
       Google keep and see is disclosed before the gate ships.

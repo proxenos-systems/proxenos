@@ -155,8 +155,12 @@ revocation alone.
 >     datagrams that its former seats drop, and it can exchange traffic with
 >     a willing endpoint on the same relay. That traffic counts against the
 >     mesh's free allowance and could get the mesh blocked. The sweep ends
->     the connection at expiry. A per-destination forwarding policy that
->     would close this is an open design item (`future/0190` §12 a).
+>     the connection at expiry. Same-root forwarding, an open design item
+>     (`future/0190` §12 a), would stop the device relaying to anyone
+>     outside the mesh, but not to endpoints that still hold the mesh's
+>     root. A root-signed revocation note that the mesh's seats deliver to
+>     the relay, also an open design item, would close the rest without the
+>     relay keeping membership.
 > - **No device marks in the test period.** Free registration calls neither
 >   Apple nor Google (decision 17). If decision 17's release ruling adds a
 >   device gate, its marks at Apple and Google, and the timing-join residual
