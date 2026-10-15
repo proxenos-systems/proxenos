@@ -15,9 +15,9 @@
 > mitigated by the full-key fetch POST; Q4/Q5 resolved in the PRD (the
 > bounded warming window; the {7 d validity / daily refresh / 24 h slack}
 > triple); Q6 decoupled (the binary gate needs no upstream ask).
-> **Taken up:** 2026-10-01, proposed — the §2–§4 fallback is being taken up
+> **Taken up:** 2026-10-01, ratified 2026-10-15 — the §2–§4 fallback is taken up
 > by [ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md)'s
-> amendment (ratification pending): a free relay tier on separate,
+> amendment: a free relay tier on separate,
 > relay-only boxes, admitted statelessly on a FREE voucher (§5's
 > `tier=free`, a proposed change to the signed voucher format) plus the
 > seat's DeviceCert. The design input is

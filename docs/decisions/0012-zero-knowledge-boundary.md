@@ -122,15 +122,14 @@ revocation alone.
 > concession — the hosted relay must not expose it to other customers as an
 > enumeration oracle (ADR 0028 build item).
 
-> ⚠ **ADR 0028 amendment (free relay tier, 2026-10-01 — PROPOSED, ratification
-> pending):** the proposed conceded entries, all outside §1:
+> ⚠ **ADR 0028 amendment (free relay tier, ratified 2026-10-15):** the
+> conceded entries, all outside §1:
 > - **A per-root free-registration row**, at the `ee/` entitlement service
 >   only. It is `root_pub_hash` and an expiry rounded up to at least a week,
 >   with no row id, no timestamps and no device field. It is the same class
->   as *"root X is paid"*. Renew and delete need root proof-of-possession
->   (decision 14).
->   Under the proposed registration proof, only the root's holder can create
->   a row; without it, anyone holding a root public key could.
+>   as *"root X is paid"*. Registration, renewal and delete each need root
+>   proof-of-possession (decisions 14 and 18), so only the root's holder can
+>   create, extend or remove its row.
 > - **An expiring deny-list of root fingerprints**, at free relays only. It is
 >   durable and operator-authored. Each entry is a fingerprint and an expiry,
 >   nothing else.
@@ -146,16 +145,12 @@ revocation alone.
 >     fingerprint, endpoint id, connection id, expiry), plus iroh-relay's
 >     note of which devices talk through it.
 >   - It holds no snapshot.
->   - If the operator keeps rule 9's logging-widening exception, a widening
->     window's identifying lines (at most N hours, volatile) join this entry.
->   - A removed device keeps access until its cert's `not_after`, enforced by
->     a sweep.
-> - **The device marks.** These live at Apple (DeviceCheck) or Google (device
->   recall), not at Proxenos, which stores nothing per device. Apple and
->   Google learn that a device ran a Proxenos app, and when it was checked.
->   They never learn which mesh. Conceded residual: their call timestamps,
->   joined with entitlementd's records, could link a root to a device and an
->   account.
+>   - A removed device keeps access until its cert's `not_after`, at most 90
+>     days under the member-cert ceiling (decision 20), enforced by a sweep.
+> - **No device marks in the test period.** Free registration calls neither
+>   Apple nor Google (decision 17). If decision 17's release ruling adds a
+>   device gate, its marks at Apple and Google, and the timing-join residual
+>   (`future/0190` §7), join this list first.
 > - **A tier oracle.** The paid voucher route, `/v1/voucher`, answers a
 >   FREE-only root exactly as an unknown root. The FREE route reveals whether
 >   a root is registered free to anyone holding its public key. Members,

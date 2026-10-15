@@ -46,7 +46,32 @@ as a starting point. The operator's decisions 12 and 14 (2026-10-02) make free
 admission stateless, and require root proof-of-possession for delete and
 renew.
 
-## 1. The platform records (verified 2026-10-01)
+## Ratified 2026-10-15: how §13 was answered
+
+The amendment was ratified on 2026-10-15. Its decisions 15–20 record the
+rulings. Where this note disagrees with the amendment, the amendment governs.
+
+**§13's questions, by how they were settled:**
+- **Q1:** sustained transport at a capped rate (decision 16).
+- **Q3:** $9.99/yr, yearly only, with the trial kept and offer codes for
+  promotions (decision 15).
+- **Q5:** tentative lean to a v1 value. It is not final (binding rule 14).
+- **Q8:** Root's egress is unchanged in the test period (decision 17).
+- **Q12:** a 90-day ceiling at `verify_cert` (decision 20).
+- **Q13:** dropped (decision 19).
+- **Q14:** both proposals ratified (decision 18).
+- **Open finding #18:** the relay only reads the deny-list (binding rule 11).
+- **Moved to the PRD:** Q2, Q4 and Q11.
+- **Already closed:** Q9 and Q10.
+
+**What doesn't apply in the test period.** There is no device or purchase
+gate in the test period (decision 17), and the public release's gate is
+still to be ruled. Until that ruling, these parts are a candidate design for
+the release, not the test-period design:
+- §1's platform records;
+- the device half of §4;
+- the Apple and Google lines of §7 and §10;
+- Q6 and Q7.
 
 **Apple DeviceCheck.** Sources:
 <https://developer.apple.com/documentation/devicecheck>,
@@ -440,12 +465,9 @@ on fsn1 today (`future/0188`).
   - nftables `log` statements.
 
   The one exception is an nftables rate meter with a timeout and no `log`.
-- **Widening the logging.** Proposed in its bounded form; whether to keep the
-  exception at all, or drop it, is the operator's call. In the bounded form:
-  - at most N hours;
-  - volatile storage, deleted at the end;
-  - announced publicly beforehand, with start and end times;
-  - never feeding a deny-list entry.
+- **No logging widening (dropped at ratification, 2026-10-15).** Identifying
+  lines above `debug` appear only in a test rig with no production FREE
+  issuer key pinned (binding rule 9).
 
 **At the seat.** iroh's relay actor logs every relay connection failure at
 WARN, denials included (`iroh-1.2.0/src/socket/transports/relay/actor.rs:330`).
@@ -1062,8 +1084,7 @@ None of these is decided here.
    - **Registration:** the cooldown; the single-flight hold; the per-source
      and route rate limits.
    - **Blocks:** the deny expiry.
-   - **Logs:** the journal `MaxRetentionSec`; entitlementd's log retention;
-     N hours for any logging widening.
+   - **Logs:** the journal `MaxRetentionSec`; entitlementd's log retention.
 5. **The FREE tier value (stop and ask).** A v1 value, or a v2 domain label?
 6. **Replay, narrowed.** App Attest is required on Apple platforms, and
    Android binds through the request hash. Is that enough?

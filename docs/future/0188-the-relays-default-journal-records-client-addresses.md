@@ -13,7 +13,7 @@
 > **Trigger:** the free-relay-tier phase, or a strict-ZDR deployment of agora,
 > whichever comes first.
 > **Related:** `docs/prds/byzantion/phase-2-fleet-coordination.md` (the agora
-> data inventory, item 3), ADR 0012 §2, the proposed ADR 0028 amendment,
+> data inventory, item 3), ADR 0012 §2, the ADR 0028 amendment (ratified 2026-10-15),
 > `future/0189` (the same class of gap at the entitlement service).
 
 ## What is true today
