@@ -257,16 +257,40 @@ pub(crate) fn log_startup(
     let prefer_factor = settings.prefer_factor.map(FactorKind::as_str);
     #[cfg(unix)]
     {
-        // A shared config may prefer a kind this seat cannot serve (review
-        // F12): accepted, and said so — it never leads here.
-        let unserved = settings
-            .prefer_factor
-            .filter(|kind| helpers.for_kind(*kind).is_none())
-            .map_or("", |_| {
-                "; prefer_factor names a kind with no helper on this seat, so it never leads here"
-            });
         let uid = rustix::process::geteuid().as_raw();
         let read = enrollment::read_enrolled(&enrollment::factors_dir(state_dir), uid);
+        // The selection is stated only where the line describes asks: posture
+        // `on` with a helper (at `off` nothing asks; `audit`'s would-be ask
+        // runs no helper and selects nothing; no helper is no factor).
+        let asks = posture == proxenos_kernel::EnforcePosture::On && !helpers.is_empty();
+        // A shared config may prefer a kind this seat cannot serve (review
+        // F12): accepted, and said so, with the reason as of startup. The two
+        // remediable reasons promise the kind can lead once fixed, true only
+        // while the selection routes the preference (`Live`); while dark,
+        // "not yet routed" already says it never leads.
+        let live = !matches!(
+            crate::grants::signing::ask::SELECTION,
+            crate::grants::signing::ask::Selection::Dark
+        );
+        let unserved = match settings.prefer_factor.filter(|_| asks) {
+            None => "",
+            Some(kind) => match helpers.for_kind(kind) {
+                None => {
+                    "; prefer_factor names a kind with no helper on this seat, so it never \
+                     leads here"
+                }
+                Some(_) if !live => "",
+                Some(path) if !path.is_file() => {
+                    "; prefer_factor's helper is absent, so its kind cannot lead until it is \
+                     installed"
+                }
+                Some(_) if !read.factors.iter().any(|e| e.factor.kind == kind) => {
+                    "; no factor of prefer_factor's kind is enrolled yet, so it leads only \
+                     once one is"
+                }
+                Some(_) => "",
+            },
+        };
         for (path, why) in &read.rejected {
             tracing::warn!(
                 target: "approval",
@@ -314,6 +338,7 @@ pub(crate) fn log_startup(
             }
         };
         let order = match (crate::grants::signing::ask::SELECTION, prefer_factor) {
+            _ if !asks => "",
             (crate::grants::signing::ask::Selection::Dark, Some(_)) => {
                 "; prefer_factor is read but not yet routed (the selection lands dark until \
                  the security review): an ask uses the first enrolled factor by file name \
@@ -499,29 +524,59 @@ mod tests {
     }
 
     /// P7-18: on a `unix` seat the startup line reads the factors and names
-    /// `prefer_factor`; while the selection is dark it says the key is read
-    /// but not yet routed; and it says when the preferred kind has no helper
-    /// on this seat (review F12's accepted-but-inert case). The line is
-    /// captured through a thread-local subscriber (never global).
+    /// `prefer_factor`. Where it describes asks (posture `on`, a helper) it
+    /// states the selection — while dark, that the key is read but not yet
+    /// routed — and why the preferred kind cannot lead, as of startup: no
+    /// helper here (review F12's accepted-but-inert case), the helper absent,
+    /// or no factor of it enrolled. At `off` it states neither. Captured
+    /// through a thread-local subscriber (never global).
     #[cfg(unix)]
     #[test]
     fn the_startup_line_names_prefer_factor_and_whether_it_can_lead_here() {
+        use proxenos_kernel::EnforcePosture::{Off, On};
+        use std::os::unix::fs::PermissionsExt as _;
         let state = tempfile::tempdir().unwrap();
-        let helper = state.path().join("helper");
+        let factors = enrollment::factors_dir(state.path());
+        std::fs::create_dir_all(&factors).unwrap();
+        std::fs::set_permissions(&factors, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let present = state.path().join("helper");
+        std::fs::write(&present, "").unwrap();
+        let absent = state.path().join("no-such-helper");
+        let both = |path: &Path| {
+            Helpers::of([
+                (FactorKind::MacosSecureEnclave, path.to_owned()),
+                (FactorKind::YubikeyPiv, path.to_owned()),
+            ])
+        };
+        let enroll_touch_id = || {
+            let mut scalar = [0u8; 32];
+            scalar[0] = 0x21;
+            scalar[31] = 0x07;
+            let key = p256::ecdsa::SigningKey::from_slice(&scalar).unwrap();
+            let file = factors.join("macos_secure_enclave.json");
+            std::fs::write(
+                &file,
+                serde_json::json!({
+                    "format": 1,
+                    "factor_kind": "macos_secure_enclave",
+                    "policy": "biometry_current_set",
+                    "public_key_sec1_hex": encode_lower_hex(
+                        key.verifying_key().to_encoded_point(false).as_bytes()
+                    ),
+                    "blob_hex": "ab".repeat(569),
+                    "domain_state_hash_hex": "59".repeat(32),
+                    "created_at": "2026-09-30T01:02:03Z",
+                })
+                .to_string(),
+            )
+            .unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        };
         let settings = Settings {
             timeout_secs: 30,
             prefer_factor: Some(FactorKind::MacosSecureEnclave),
         };
-        for (helpers, can_lead) in [
-            (Helpers::only(FactorKind::YubikeyPiv, helper.clone()), false),
-            (
-                Helpers::of([
-                    (FactorKind::MacosSecureEnclave, helper.clone()),
-                    (FactorKind::YubikeyPiv, helper.clone()),
-                ]),
-                true,
-            ),
-        ] {
+        let line = |helpers: &Helpers, posture| {
             let log = tempfile::NamedTempFile::new().unwrap();
             {
                 let _guard = tracing::subscriber::set_default(
@@ -531,31 +586,61 @@ mod tests {
                         .with_writer(log.reopen().unwrap())
                         .finish(),
                 );
-                log_startup(
-                    &settings,
-                    state.path(),
-                    &helpers,
-                    proxenos_kernel::EnforcePosture::On,
-                );
+                log_startup(&settings, state.path(), helpers, posture);
             }
             let text = std::fs::read_to_string(log.path()).unwrap();
             let line = text
                 .lines()
-                .find(|l| l.contains("runtime approval: posture on"))
-                .unwrap_or_else(|| panic!("no startup line in {text:?}"));
+                .find(|l| l.contains("runtime approval: posture"))
+                .unwrap_or_else(|| panic!("no startup line in {text:?}"))
+                .to_owned();
             assert!(line.contains("macos_secure_enclave"), "{line}");
             assert!(line.contains("timeout_secs=30"), "{line}");
-            assert_eq!(
-                line.contains("prefer_factor is read but not yet routed"),
-                crate::grants::signing::ask::SELECTION
-                    == crate::grants::signing::ask::Selection::Dark,
-                "{line}"
-            );
-            assert_eq!(
-                line.contains("no helper on this seat, so it never leads here"),
-                !can_lead,
-                "{line}"
-            );
+            line
+        };
+        let dark =
+            crate::grants::signing::ask::SELECTION == crate::grants::signing::ask::Selection::Dark;
+        const NO_HELPER: &str = "no helper on this seat, so it never leads here";
+        const ABSENT: &str = "helper is absent, so its kind cannot lead";
+        const NOT_ENROLLED: &str = "no factor of prefer_factor's kind is enrolled yet";
+        const ROUTED: &str = "prefer_factor is read but not yet routed";
+        // (helpers, posture, enrolled first, the one reason expected or none)
+        let rows: [(Helpers, _, bool, Option<&str>); 5] = [
+            (
+                Helpers::only(FactorKind::YubikeyPiv, present.clone()),
+                On,
+                false,
+                Some(NO_HELPER),
+            ),
+            (both(&absent), On, false, Some(ABSENT)),
+            (both(&present), On, false, Some(NOT_ENROLLED)),
+            (both(&present), On, true, None),
+            (
+                Helpers::only(FactorKind::YubikeyPiv, present.clone()),
+                Off,
+                true,
+                None,
+            ),
+        ];
+        for (helpers, posture, enroll, want) in rows {
+            if enroll {
+                enroll_touch_id();
+            }
+            // While dark only "never leads here" is stated: the remediable
+            // reasons would promise a lead nothing routes.
+            let want = want.filter(|reason| !dark || *reason == NO_HELPER);
+            let line = line(&helpers, posture);
+            for reason in [NO_HELPER, ABSENT, NOT_ENROLLED] {
+                assert_eq!(
+                    line.contains(reason),
+                    want == Some(reason),
+                    "{reason}: {line}"
+                );
+            }
+            assert_eq!(line.contains(ROUTED), dark && posture == On, "{line}");
+            if posture == Off {
+                assert!(!line.contains("an ask"), "nothing asks at off: {line}");
+            }
         }
     }
 

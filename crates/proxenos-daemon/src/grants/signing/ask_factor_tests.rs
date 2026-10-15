@@ -543,63 +543,76 @@ async fn a_factor_enrolled_mid_ask_is_never_a_candidate() {
     assert!(yk.started().is_empty(), "the late file was never read");
 }
 
-/// Review F12 on each platform's lane: `prefer_factor` names a KNOWN kind
-/// whose helper may not exist here. The helpers are this platform's own map
-/// (`helper_file_name_on`): on Linux Touch ID has none, so its file is dropped
-/// by the read and the preferred kind never leads — the token answers; on
-/// macOS both kinds are served, and the preference leads.
+/// Review F12: `prefer_factor` names a KNOWN kind whose helper may not exist
+/// on this seat. The helpers are a platform's own map (`helper_file_name_on`),
+/// and BOTH unix maps run on every lane, so the Mac lane proves the
+/// no-helper case too: on Linux's map Touch ID has no helper, so its file is
+/// dropped by the read and the preferred kind never leads — the token
+/// answers; on macOS's map both kinds are served, and the preference leads.
+/// This lane's own map is one of the two.
 #[tokio::test]
-async fn a_preferred_kind_with_no_helper_here_never_leads() {
+async fn a_preferred_kind_leads_only_where_its_platform_serves_it() {
     use crate::approval::runner::{Platform, helper_file_name_on};
-    let mut rig = Rig::build(
-        EnforcePosture::On,
-        30,
-        Duration::from_millis(200),
-        Helper::None,
-    );
-    let control = rig.file("control");
-    std::fs::create_dir(&control).unwrap();
-    enroll_token_key(&rig.file("factors"), &token_key());
-    let helpers = Helpers::of(
-        [FactorKind::MacosSecureEnclave, FactorKind::YubikeyPiv]
-            .into_iter()
-            .filter_map(|kind| {
-                let path = rig.file(helper_file_name_on(kind, Platform::CURRENT)?);
-                std::fs::write(&path, puppet(&control)).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-                Some((kind, path))
-            }),
-    );
-    rig.approvals = Arc::new(
-        Approvals::scaled(
+    assert!(matches!(
+        Platform::CURRENT,
+        Platform::Macos | Platform::Linux
+    ));
+    for (platform, want) in [
+        (Platform::Linux, FactorKind::YubikeyPiv),
+        (Platform::Macos, FactorKind::MacosSecureEnclave),
+    ] {
+        let mut rig = Rig::build(
+            EnforcePosture::On,
             30,
-            None,
-            rig.file("factors"),
-            rustix::process::geteuid().as_raw(),
             Duration::from_millis(200),
-        )
-        .with_factors(helpers, Some(FactorKind::MacosSecureEnclave))
-        .with_selection(Selection::Live),
-    );
-    let rig = Arc::new(rig);
-    let yk = Yk { dir: control };
-    rig.install(&[allowance("allow").uses(3)]);
-    let (a, line) = (sandbox(1), Rig::line());
-    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
-    let pid = yk.nth_started(&rig, 1).await;
-    let want = if cfg!(target_os = "macos") {
-        yk.approve_as(&rig, &pid, &rig.key).await;
-        "macos_secure_enclave"
-    } else {
-        yk.approve(&rig, &pid).await;
-        "yubikey_piv"
-    };
-    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
-    let Row::Allowed(row) = rig.row(a) else {
-        panic!()
-    };
-    assert_eq!(row.factor_kind, want);
-    assert_eq!(yk.started().len(), 1, "one try");
+            Helper::None,
+        );
+        let control = rig.file("control");
+        std::fs::create_dir(&control).unwrap();
+        enroll_token_key(&rig.file("factors"), &token_key());
+        let helpers = Helpers::of(
+            [FactorKind::MacosSecureEnclave, FactorKind::YubikeyPiv]
+                .into_iter()
+                .filter_map(|kind| {
+                    let path = rig.file(helper_file_name_on(kind, platform)?);
+                    std::fs::write(&path, puppet(&control)).unwrap();
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                        .unwrap();
+                    Some((kind, path))
+                }),
+        );
+        rig.approvals = Arc::new(
+            Approvals::scaled(
+                30,
+                None,
+                rig.file("factors"),
+                rustix::process::geteuid().as_raw(),
+                Duration::from_millis(200),
+            )
+            .with_factors(helpers, Some(FactorKind::MacosSecureEnclave))
+            .with_selection(Selection::Live),
+        );
+        let rig = Arc::new(rig);
+        let yk = Yk { dir: control };
+        rig.install(&[allowance("allow").uses(3)]);
+        let (a, line) = (sandbox(1), Rig::line());
+        let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+        let pid = yk.nth_started(&rig, 1).await;
+        match want {
+            FactorKind::MacosSecureEnclave => yk.approve_as(&rig, &pid, &rig.key).await,
+            FactorKind::YubikeyPiv => yk.approve(&rig, &pid).await,
+        }
+        assert_eq!(
+            ask.await.unwrap().verdict,
+            SigningVerdict::Sign,
+            "{platform:?}"
+        );
+        let Row::Allowed(row) = rig.row(a) else {
+            panic!("{platform:?}")
+        };
+        assert_eq!(row.factor_kind, want.as_str(), "{platform:?}");
+        assert_eq!(yk.started().len(), 1, "{platform:?}: one try");
+    }
 }
 
 /// gortyn/7.0's G6 shape (two keys of ONE kind at one seat): file-name order
