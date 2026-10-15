@@ -7,6 +7,11 @@ on:
   # The merge queue's run of an entry. checks_requested is the only type.
   merge_group:
     types: [checks_requested]
+  # The bundle producers, on demand (operator ruling 2026-10-14): a merge no
+  # longer builds bundles. `gh workflow run ci.yml --ref main` builds main's
+  # tip for a fleet update or a version close; only the producers (and the
+  # guest they embed) run, since the queue already tested the commit.
+  workflow_dispatch:
 
 # CI only reads the tree. (tracker.yml, which writes issues, declares its own.)
 permissions:
@@ -37,27 +42,37 @@ env:
 # from the one-PR-at-a-time era.)
 #
 # A `main` run is never cancelled or displaced by another: each `main`
-# commit is its OWN group. Every merge's run carries the bundle producers
-# (`proxd-artifact-*`, `guest-image-*`), and a version-bump merge's
-# producers are its release's artifacts (docs/versioning.md;
-# tools/release/verify-close.sh checks them). A shared `main` group
-# cancelled them: merging a second PR moments after a bump cancelled the
-# bump's producers (0.27.1's merge run, 36102765719). Turning only
-# cancel-in-progress off would not be enough — GitHub keeps ONE pending
-# run per group and cancels the older pending one, so the middle of three
-# quick merges would still lose its run. The cost is a redundant run when
-# merges land back to back; preflight already skips the test lanes on a
-# post-merge run whose tree CI has seen, so it is mostly the producers.
-# (Cancelling on `main` dates from limited hosted minutes and no
-# self-hosted runners for the heavy lanes.)
+# commit is its OWN group, and the event is part of the key. A dispatch
+# run carries the bundle producers (`proxd-artifact-*`, `guest-image-*`),
+# and a version bump's dispatch run is its release's artifacts
+# (docs/versioning.md; tools/release/verify-close.sh checks them). A shared
+# `main` group cancelled them: merging a second PR moments after a bump
+# cancelled the bump's producers (0.27.1's merge run, 36102765719, when the
+# producers still rode every push). Turning only cancel-in-progress off
+# would not be enough — GitHub keeps ONE pending run per group and cancels
+# the older pending one, so the middle of three quick merges would still
+# lose its run. The event in the key keeps a dispatch and the same commit's
+# push run (the optimized AppImage, main's cache saves) from cancelling each
+# other. A dispatch never cancels another dispatch either: a second one of
+# the same commit waits for the first rather than killing its in-flight
+# producers (a third replaces only the WAITING second, never a running one).
+# Pull requests keep newest-wins. The cost is a redundant run when merges
+# land back to back; preflight already skips the test lanes on a post-merge
+# run whose tree CI has seen. (Cancelling on `main` dates from limited hosted
+# minutes and no self-hosted runners for the heavy lanes.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && format('{0}-{1}', github.event_name, github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   # Decides whether the lanes behind it run. Pull requests and merge-queue
-  # entries always run them. A push to main re-tests a tree CI may already
-  # have passed, so preflight skips the lanes when it can prove that:
+  # entries always run them; a workflow_dispatch never does (it exists for
+  # the bundle producers, and every commit on main was tested on its way in).
+  # A dispatch off `main` FAILS here: the producers are main-only, so it
+  # would otherwise be a green run that built nothing (guest-image-firecracker
+  # skips such a dispatch by its own guard). A push to main re-tests a tree CI
+  # may already have passed, so preflight skips the lanes when it can prove
+  # that:
   #   (a) the merge queue tested this exact commit: a `merge_group` run of
   #       ci.yml for this head SHA whose LATEST `ci-gate` succeeded. Only that
   #       job's verdict counts: an earlier green attempt can be overturned by a
@@ -69,7 +84,8 @@ jobs:
   # never authorize a skip itself, and the queue's run may simply not be
   # visible yet. Kept rather than deleted when the queue arrived
   # (docs/release-engineering-followups.md): `push: main` still carries the
-  # bundle producers, and (b) still serves a direct merge with the queue off.
+  # optimized AppImage and main's cache saves, and (b) still serves a direct
+  # merge with the queue off.
   # ci-gate turns a failed or missing `run` output into a red, so a broken
   # preflight cannot pass by skipping everything.
   preflight:
@@ -87,13 +103,16 @@ jobs:
         with:
           # push: the merge commit + both parents (need ^2's tree). A PR or
           # queue entry: all of history, which the scan below must prove it read.
-          fetch-depth: ${{ github.event_name == 'push' && 2 || 0 }}
+          # A dispatch reads no history at all, so the shallowest checkout.
+          fetch-depth: ${{ github.event_name == 'push' && 2 || github.event_name == 'workflow_dispatch' && 1 || 0 }}
       - name: No push-skip directive in what will land
         # GitHub honours `[skip ci]` and its siblings, and a `skip-checks: true`
         # trailer, on the push to main but not on merge_group. A commit that
         # carries one could pass the queue and then suppress main's push run,
-        # and with it the bundle producers a release close is judged on
-        # (tools/release/verify-close.sh). So it never lands. In the queue the
+        # and with it the one optimized AppImage build of the merged tree and
+        # the re-test of a merge preflight cannot prove tested. So it never
+        # lands. (A workflow_dispatch, which carries the bundle producers, is
+        # not suppressed by a directive.) In the queue the
         # scan is every commit the entry brings, base_sha..HEAD, all parents,
         # the queue's own merge commit included: a preceding entry used as the
         # base passed this same gate. On a PR it is the PR's commits plus its
@@ -142,9 +161,17 @@ jobs:
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           decide() { echo "$2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$REF" != refs/heads/main ]; then
+              echo "::error::a ci.yml dispatch builds bundles from main only, and this one is on $REF: run 'gh workflow run ci.yml --ref main' (a branch bundle is 'gh workflow run branch-bundles.yml --ref <branch>')"
+              exit 1
+            fi
+            decide false "workflow_dispatch on main — the bundle producers only; skipping the lanes."
+          fi
           [ "$EVENT" = push ] || decide true "$EVENT — run."
 
           # (a) The queue's verdict on this commit.
@@ -1494,8 +1521,8 @@ jobs:
     # producers only download its output and package it
     # (scripts/package-proxd-bundle.sh --sbom). cargo-sbom reads `cargo
     # metadata` without a platform filter, so one document per commit serves
-    # all three platforms.
-    if: github.ref == 'refs/heads/main'
+    # all three platforms. Gated like the producers it feeds.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1536,13 +1563,18 @@ jobs:
     #      files, so the live tier tests the guest this commit builds, not the
     #      runner-local copies that went stale whenever the guest changed.
     #
-    # Unlike the main-only guest-image-{macos,windows}, this runs on EVERY
-    # pull_request and push: consumer 2 is a PR lane. Like them it has NO
-    # `needs: preflight` (preflight skips the normal-merge case, and a skipped
-    # image would skip the bundle). HOSTED: the image ends up inside an
-    # attested bundle, so it is never built on the self-hosted pool that runs
-    # unreviewed PR code (proxd-artifact-linux's security call). x86_64 only
-    # (aarch64-linux is docs/future/0051).
+    # Unlike the dispatch-only guest-image-{macos,windows}, this runs on
+    # every pull_request, merge_group and push (consumer 2 is a PR lane), and
+    # on a dispatch on main (consumer 1); it skips a dispatch off main, which
+    # builds nothing. Like them it has NO `needs: preflight`, so the Linux
+    # producer depends on nothing preflight decides. It runs on a post-merge
+    # push even when preflight skips `linux`, at about 4 hosted minutes per
+    # merge (measured 4m13s and 4m31s on two push runs, 2026-10-14): that run
+    # is what saves main's kernel cache below, which every PR and queue entry
+    # restores. ci-gate requires it on every push. HOSTED: the image ends up
+    # inside an attested bundle, so it is never built on the self-hosted pool
+    # that runs unreviewed PR code (proxd-artifact-linux's security call).
+    # x86_64 only (aarch64-linux is docs/future/0051).
     #
     # The kernel cache is the guest-image-windows design with two deltas,
     # both because this job also runs PR code: (a) only `main` SAVES (a PR run
@@ -1554,6 +1586,7 @@ jobs:
     # mismatched entry behind. A restore that still mismatches (corruption, a
     # poisoned entry) is dropped and rebuilt, never shipped, and the warning
     # names the key for the operator to delete.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -1707,17 +1740,23 @@ jobs:
     # the same glibc floor the AppImage targets, which is the right floor for a
     # binary meant to run on other people's distros.
     #
-    # NO `needs: preflight`. Preflight skips the redundant post-merge run when
-    # the merge tree equals the tested PR head — the normal merge case, and
-    # correct for TESTS, which already ran. Publishing is not redundant: skip it
-    # and the merge produces no bundle at all. Gate on the ref alone.
+    # ON DEMAND (operator ruling 2026-10-14): only a workflow_dispatch on
+    # `main` builds a bundle (`gh workflow run ci.yml --ref main`), never a
+    # push, so a merge spends no producer minutes. Dev bundles feed fleet
+    # updates and version closes, and each of those dispatches first
+    # (docs/build/ci-runners.md, "Bundle consumption"). The 14-day retention
+    # below is what a push run's bundle had.
+    #
+    # NO `needs: preflight`. Preflight answers run=false on every dispatch:
+    # the commit's TESTS already ran in the queue. Publishing is not
+    # redundant, so gate on the ref and the event alone.
     #
     # The Firecracker guest comes from guest-image-firecracker (this commit's
     # build) and the pinned `firecracker` VMM rides beside proxd
     # (assets/firecracker-vmm/fetch.sh; ADR 0023 decision 7, as built
     # 2026-10-01), so the bundle offers the micro-VM tier on any seat with
     # read-write /dev/kvm.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: [guest-image-firecracker, bundle-sbom]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -1864,10 +1903,10 @@ jobs:
     # guest SHA is host-CPU-specific by design) is recorded in
     # docs/release-engineering-followups.md under the guest-image item.
     #
-    # `main` only, and NO `needs: preflight`, both for the producer's reasons
-    # (see proxd-artifact-linux): preflight skips exactly the normal-merge
-    # case, and a skipped image would skip the bundle.
-    if: github.ref == 'refs/heads/main'
+    # A dispatch on `main` only, and NO `needs: preflight`, both for the
+    # producer's reasons (see proxd-artifact-linux): preflight answers
+    # run=false on every dispatch, and a skipped image would skip the bundle.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -1928,7 +1967,7 @@ jobs:
     # with no `name:` override — selfhost resolves `latest` by exact
     # per-platform job name. branch-bundles.yml carries the same job id
     # under the same contract for `run:`/`branch:`.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: [guest-image-macos, bundle-sbom]
     runs-on: macos-15
     timeout-minutes: 60
@@ -2051,10 +2090,10 @@ jobs:
     # build.sh header records it); functional fidelity is what this job
     # claims, the same posture as the emulated macOS image.
     #
-    # `main` only, and NO `needs: preflight`, both for the producer's
-    # reasons (see proxd-artifact-linux): preflight skips exactly the
-    # normal-merge case, and a skipped image would skip the bundle.
-    if: github.ref == 'refs/heads/main'
+    # A dispatch on `main` only, and NO `needs: preflight`, both for the
+    # producer's reasons (see proxd-artifact-linux): preflight answers
+    # run=false on every dispatch, and a skipped image would skip the bundle.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -2180,7 +2219,7 @@ jobs:
     # with no `name:` override — selfhost resolves `latest` by exact
     # per-platform job name. branch-bundles.yml carries the same job id
     # under the same contract for `run:`/`branch:`.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: [guest-image-windows, bundle-sbom]
     runs-on: windows-latest
     # Hosted Windows release builds are the slowest of the three producers;
@@ -2477,15 +2516,23 @@ jobs:
     # compiler we promise, and until this job nothing built at it. COMPILE
     # ONLY: `check` proves neither the tests, the desktop app (the `desktop`
     # feature stays off) nor macOS or Windows. `--locked` means only a PR that
-    # edits a lockfile can break it, and that PR goes red itself: hold the
-    # dependency back, or raise rust-version in that PR by the operator's
+    # edits a lockfile can break it, and that PR's queue entry goes red: hold
+    # the dependency back, or raise rust-version in that PR by the operator's
     # ruling (docs/release-engineering-followups.md, the toolchain item).
+    # NOT ON PULL REQUESTS (operator ruling 2026-10-14): nothing but a
+    # lockfile moves it, so one check per queue entry replaces one per PR
+    # push, and a PR learns of a break at enqueue rather than at push. It
+    # also runs on a push to main that preflight could not prove tested (a
+    # direct merge with the queue ruleset disabled, the documented rollback),
+    # so MSRV survives the queue being off. ci-gate requires it on
+    # merge_group and on a push with run=true, and accepts it skipped on a
+    # pull_request and under the push-skip rule.
     # Hosted, not the self-hosted pool: the pool's two guests already carry
     # the linux lane on every PR, and a second persistent toolchain there is
     # state nothing reaps. No rust-cache either: a cold check is minutes, and
     # the repo sits near its cache budget.
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    if: needs.preflight.outputs.run == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -2909,21 +2956,27 @@ jobs:
     # set in one place: a new job joins `needs` here, and
     # scripts/ci-gate-table.py fails when one is missing.
     #
-    # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
-    # queue entry never runs them, and verify-close.sh judges them on the push
-    # run instead.
+    # The bundle producers stay out (dispatch-only, 60-90 min timeouts): a
+    # PR, queue entry or push never runs them, and verify-close.sh judges them
+    # on the close commit's workflow_dispatch run instead.
+    #
+    # Not on a workflow_dispatch either. That run tests nothing (preflight
+    # answers run=false) and merges nothing, so there is no verdict to give;
+    # skipping the job is simpler than teaching the verdict a third shape
+    # whose push lanes are skipped too. A dispatch's outcome is its producers'.
     needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios]
-    if: always()
+    if: always() && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Verdict over every gate job
-        # Every lane must succeed with preflight's `run` exactly "true". The one
+        # Every lane must succeed with preflight's `run` exactly "true". One
         # exception is preflight's own skip of a post-merge push to main
         # (`run` exactly "false"), where the queue or the PR already tested the
-        # tree: there the lanes behind preflight may be skipped, never failed or
-        # cancelled. preflight, the guest image, and the five lanes that run on
-        # every main push (app, license, ee, linux-app-check, linux-app-build)
-        # still have to succeed.
+        # tree: there the lanes behind preflight may be skipped, never failed
+        # or cancelled. preflight, the guest image, and the five lanes that run
+        # on every main push (app, license, ee, linux-app-check,
+        # linux-app-build) still have to succeed. `msrv` does not run on pull
+        # requests: there it may be skipped, never failed or cancelled.
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
@@ -2934,6 +2987,7 @@ jobs:
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
             ["linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
              "review-probe", "ios"] as $may_skip
+            | ["msrv"] as $not_on_pr
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty
@@ -2942,6 +2996,7 @@ jobs:
                 then "run=false skips lanes only on a push to main, not \($event) on \($ref)" else empty end,
                 (to_entries[] | select(.value.result != "success")
                   | select(($push_skip and .value.result == "skipped" and (.key | IN($may_skip[]))) | not)
+                  | select(($event == "pull_request" and .value.result == "skipped" and (.key | IN($not_on_pr[]))) | not)
                   | "\(.key): \(.value.result)")
               ] | .[]' <<<"$NEEDS")"
           if [ -n "$reasons" ]; then

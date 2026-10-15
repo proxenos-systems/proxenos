@@ -330,8 +330,10 @@ links here rather than carrying the detail inline.
   lane, required by classic protection beside `windows`/`linux`/`macos` and by
   the queue's ruleset); the queue itself is a repository
   ruleset, an operator-owned setting, and turning it off restores direct
-  merges. `push: main` stays because it carries the bundle producers, whose
-  push run `tools/release/verify-close.sh` judges. `preflight` stays so that
+  merges. `push: main` stays because it carried the bundle producers, whose
+  push run `tools/release/verify-close.sh` judged (since 2026-10-14 the
+  producers run on a `workflow_dispatch` on `main` instead, and the push run
+  keeps the optimized AppImage and main's cache saves). `preflight` stays so that
   push does not re-run the lanes: it skips them when a `merge_group` run's
   latest `ci-gate` passed for that exact commit, or, failing that (no queue,
   or the API cannot say), when the merge tree equals the PR head's; anything
@@ -632,11 +634,16 @@ links here rather than carrying the detail inline.
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
   promise. **CI enforces it since release-readiness T9b (2026-10-12):** the
   required `msrv` job (ci-gate) runs `cargo +1.91.0 check --workspace
-  --locked` at the root and in `ee/`. It proves compilation only, on Linux:
-  not the tests, the `desktop` feature, macOS or Windows. Because of
-  `--locked`, only a PR that edits a lockfile can break it, and that PR goes
-  red itself. The two ways out are to hold the dependency back or to raise
-  `rust-version` in that PR, and raising it is the operator's ruling.
+  --locked` at the root and in `ee/`. Since 2026-10-14 (operator ruling) it
+  skips pull requests: it runs on queue entries and on a push to main that
+  `preflight` could not prove tested (a direct merge, the queue-off
+  rollback), and ci-gate accepts it skipped on a pull request and under the
+  push-skip rule (a push whose tree the queue or the PR already tested). It
+  proves compilation only, on Linux: not the tests, the `desktop` feature,
+  macOS or Windows. Because of `--locked`, only a PR that edits a lockfile
+  can break it, and that PR's queue entry goes red. The two ways out are to
+  hold the dependency back or to raise `rust-version` in that PR, and raising
+  it is the operator's ruling.
   **The canary was RED on both lanes the first time it ran (2026-08-20)**, and
   this is the open item it found: beta 1.99.0-beta.1 raises
   `clippy::double_must_use` in both workspaces, originating inside the
@@ -1105,8 +1112,8 @@ links here rather than carrying the detail inline.
      script normalizes it with jq, and two pinned-epoch runs of one commit
      still give one sha256. The document covers the whole workspace, a
      superset of the staged binaries (operator ruling). Local packaging keeps
-     the fallback. Producers run on main pushes only, so the first real SPDX
-     bundle is observed after merge. The original item, for the record:
+     the fallback. Producers run on main only (on a `workflow_dispatch` since
+     2026-10-14), so the first real SPDX bundle is observed after merge. The original item, for the record:
      `scripts/package-proxd-bundle.sh:168-183` writes an SPDX SBOM only when
      `cargo-sbom` is on `PATH`, and falls back to shipping `Cargo.lock`
      otherwise. No workflow installs it, so every CI bundle's "SBOM" today is

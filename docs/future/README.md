@@ -564,7 +564,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0267: unfiled -->
 
-<!-- future/0268: unfiled -->
+**[0268](./0268-key-per-sandbox-names-by-a-stable-recipe-id.md)** Key per-sandbox names by a stable recipe id, not the recipe name — Open · deferred-refinement. not blocking; planned as a fast follow to the 2026-10-14 release-readiness burst, or the first wave whose prerequisites are met.
 
 <!-- future/0269: unfiled -->
 
