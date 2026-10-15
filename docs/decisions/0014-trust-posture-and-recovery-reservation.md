@@ -67,6 +67,9 @@ exfiltrated to forge mesh trust.
   onboarding phase and **presented honestly** — "lose your phone, re-pair" is the
   correct cost of hardware-bound keys, the recovery-less posture turned into a stated
   feature for sovereignty users, not a gap.
+  A re-pair changes the mesh's root. A relay purchase bound to the old root moves to
+  the new one through entitlementd's counted, restore-only rebind (release-readiness
+  T8 PRD, D3); a succession the old root signed moves it uncounted.
 
 ### 2. Seed-escrow recovery is structurally reserved, not shipped
 

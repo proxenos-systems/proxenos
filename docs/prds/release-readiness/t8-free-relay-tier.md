@@ -4,17 +4,20 @@
 > session (Opus 5.5) after ADR 0028's amendment was ratified on 2026-10-15
 > (#653, merged at `b63e7072`). One full design review ran in-session (Opus
 > 5.5, fresh context: 1 blocker, 12 majors, 11 minors, all applied or put to
-> the operator); one cross-model round follows. Every mechanism and every number below is a HYPOTHESIS until a
-> builder executes or measures it.
+> the operator); one cross-model round follows. Every mechanism and every
+> number below is a HYPOTHESIS until a builder executes or measures it.
 > **Scope:** the free relay tier for the **test period** (ADR 0028 decision
 > 17: from the first free relay to the public release), and the named
 > decisions the public release needs (§Named decisions). Gate RELEASE item
-> REL-6 closes on this PRD's close.
-> **Not in scope:** a device or purchase gate (decisions 10 and 11 are the
-> candidate designs; decision 17's release ruling picks one or neither);
-> the Android Root app; any change to paid relays beyond binding rule 1 and
-> RT2-03; `future/0190` §14 item 2's delete cooldown (device-gate only) and
-> item 4's StoreKit config (owned by the beta track's W1/R-items).
+> REL-6 closes on T8.1–T8.10, plus T8.11 (invite codes) and T8.12 (the
+> one-time purchase) only if the operator rules them in (D3's stages are a
+> TENTATIVE direction).
+> **Not in scope:** a device gate (decision 10 is the recorded fallback,
+> D3); the Android Root app; any change to paid relays beyond binding rule
+> 1 and RT2-03 (D4's paid-box cap waits for T8.2's measurement, and nothing
+> is ruled for paid boxes now); `future/0190` §14 item 2's delete cooldown
+> (device-gate only) and item 4's StoreKit config (owned by the beta
+> track's W1/R-items).
 > **Read with:** [ADR 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)
 > §Amendment (the decisions and the binding rules govern; this PRD
 > sequences them) · [`future/0190`](../../future/0190-a-free-relay-tier-design-input.md)
@@ -86,8 +89,8 @@ Three goals, each answered once in §Warrant:
 - **Dependencies.** One possible new dev-dependency: `cargo-fuzz`'s
   `libfuzzer-sys` for a new `proxenos-mesh-cert/fuzz` crate, on the
   `crates/proxenos-ssh-agent-broker/fuzz` pattern (flagged in T8.4's
-  kickoff before it is added). A vendored `third_party/iroh-relay` only if
-  D1 rules it.
+  kickoff before it is added). A vendored `third_party/iroh-relay` (D1,
+  ruled option 2), a security review at each re-vendor.
 
 ### Calls worth vetoing
 
@@ -120,6 +123,14 @@ Three goals, each answered once in §Warrant:
    bind it: an operator could pin a production key and still call it a
    rig). So the production key set exists before the free-box release
    build (T8.10's entry), and adding a key is a release.
+   - **A release build trusts ONLY its compiled-in set.** It refuses any
+     configured BASIC issuer key at startup, and has no identifying-line
+     lift at all.
+   - **Rig keys exist only in a rig/test build:** a separate build whose
+     compiled-in production set is EMPTY, and which reads its rig key from
+     config. The identifying-line lift exists only in that build.
+   - So no config edit on a serving box can add an issuer key or turn the
+     lift on.
 
 ### Warrant
 
@@ -196,7 +207,7 @@ Every stream the test period adds or changes. Numbers marked N are in
 | Free registration, renewal, delete | root public key, a single-use server nonce, the root's proof-of-possession, the source IP of the TCP connection | Root → entitlementd (via its reverse proxy) | the nonce and a per-source rate bucket in RAM; no log line on these routes, nor at the proxy (rule 10) | nonce: until spent or its TTL (N12); bucket: its window (N13); a restart ends both |
 | The free-registration row | `root_pub_hash` and an expiry, nothing else (rule 6) | entitlementd only | SQLite `WITHOUT ROWID` table, `secure_delete=ON`, WAL truncated periodically (finding #8) | until its expiry (rounded up, N10) or a proven delete; a tick deletes expired rows; the volume is not backed up, or its backup retention ≤ the rounding |
 | FREE voucher fetch | root public key, source IP; the FREE token in the reply | seat → entitlementd's FREE route, daily cadence (rule 3) | nothing per request; no per-root identifier in any log line on the free routes | n/a; log retention named in days (N17) |
-| Connect token at a free box | the FREE voucher; the DeviceCert (root key, custody class, device keys and id, user id, role, routes, signing time); the client IP | seat → free box | a RAM record per live connection: root fingerprint, endpoint id, connection id, `expires` | until `on_disconnect` (rule 2a); a restart ends all |
+| Connect token at a free box | the FREE voucher; the DeviceCert (root key, custody class, device keys and id, user id, role, routes, `not_after`; it carries no signing time, D8); the client IP | seat → free box | a RAM record per live connection: root fingerprint, endpoint id, connection id, `expires` | until `on_disconnect` (rule 2a); a restart ends all |
 | Per-root live-connection count | root fingerprint → count | free box | RAM | until the root's last connection closes |
 | Same-root tenant tag (only if D1 builds it) | root fingerprint per connection, compared per forward | inside the relay | RAM, beside the connection | until `on_disconnect` |
 | Revocation notes (only if D7 is ruled in) | root, removed endpoint ids (or cert serials), each revoked cert's `not_after`, a monotonic counter, the root signature; reveals that and when a mesh removed a device | phone (a ceremony file) → seats → free box (a rate-limited route) | free box RAM, per root, bounded (N21) | each entry until its revoked cert's `not_after`; a restart ends all until seats re-deliver |
@@ -216,7 +227,7 @@ Every stream the test period adds or changes. Numbers marked N are in
 | entitlementd paid routes after `0189` | no per-root identifier at info or above | entitlementd → container log | the log driver | named days (N17) |
 | T8.2 measurement | per-stream-class byte rates over time from the operator's own seats; no payload, no endpoint ids | operator seats → the measuring session | the evidence record `T8.2.jsonl` (permanent, in the repo) | permanent; it holds rates and stream classes only |
 | Registration-rate counter (T8.5) | an aggregate count of new free registrations per period; no roots, no IPs | entitlementd, read on-box | RAM | the period rolls over; a restart ends it |
-| The purchase binding (only if T8.12 is built) | `(rail, original transaction id) → root`; a block flag with its expiry (only if Q-d keeps it; retention ≤ N14); the restore-rebind count and the last restore's date (for the cooldown) | Root → entitlementd; refund notifications from the store | entitlementd's store, beside the subscription rows, kept apart from usage | for the purchase's life; a refund revokes the binding; beta (sandbox) bindings end at release |
+| The purchase binding (only if T8.12 is built) | `(rail, original transaction id) → root`; a block flag with its expiry (Q-d ruled (i): no reason; retention ≤ N14); the restore-rebind count and the last restore's date (for the cooldown) | Root → entitlementd; refund notifications from the store | entitlementd's store, beside the subscription rows, kept apart from usage | for the purchase's life; a refund revokes the binding; beta (sandbox) bindings end at release; a block flag ends at its expiry (N14) |
 | Release evidence (T8.10, D3) | counts only: registrations, blocks, box totals, rate-limit hits; never per mesh | on-box reads and the entitlementd row count | the evidence record | permanent; counts only |
 
 ### Custody table
@@ -319,6 +330,23 @@ entry and its expiry, never automatic.
   doesn't re-run either, so each pins its head in a record
   (`T8.1.jsonl`, `T8.3.jsonl`, `T8.4.jsonl`, `T8.5.jsonl`). A splice that
   runs under CI (a committed `panoptest` integrity file) needs no record.
+- **T8.6's vendored iroh-relay patch** (D1, option 2) is in `T8.6.jsonl`
+  too:
+  - a splice that drops the tenant-tag compare must turn the cross-root
+    test RED;
+  - a splice that breaks a byte counter must turn the counter test RED;
+  - the rig run shows a cross-root forward dropped on a live box;
+  - the Fable security review's verdict on the vendored diff;
+  - the ZDR pass on the counters' read surface.
+- **The plumbing** (`tools/evidence/README.md` is the contract). The
+  results registry's `require_registered`, `^[A-Z]\d+[a-z]?\.jsonl$`,
+  doesn't admit dotted names. So the first collector (M1, or B1 if it
+  collects first) widens it to `^(?:[A-Z]\d+[a-z]?|T8\.\d+)\.jsonl$`.
+  Each `T8.N` record entry then carries its OWN `file` (this PRD) and
+  `id_pattern` (`T8-\d+[a-z]?|REL-6|\d{4}`), and the anchor
+  `*Close texts (<date>, release-readiness/T8.N — ` in §Close texts below.
+  Each milestone's accept criteria are the numbered item `T8-N`, which its
+  close text cites.
 - **No record:** T8.8 and T8.9. Their gate tests express the claims
   (`future/0190` §11's list).
 - **Sweeps:** T8.1 runs the ratification's owed sweep. Any measurement that
@@ -329,7 +357,7 @@ entry and its expiry, never automatic.
 
 Each is the operator's. None is decided here.
 
-### D1. The iroh-relay hook: tenant tags and byte counters (needed before T8.6 ends)
+### D1. The iroh-relay hook: tenant tags and byte counters (RULED: option 2)
 
 **What is being decided.** How we get one small hook into iroh-relay, which
 has two halves (operator ruling, 2026-10-15):
@@ -376,13 +404,31 @@ a root-signed revocation note (D7) would close the rest.
   series (binding rule 8), and their read surface takes finding #10's form
   and a ZDR pass.
 - **Rule 8 tension.** Rule 8 says counters wait for upstream, with a
-  patched pin "only on real abuse". Vendoring the counters before real
-  abuse (option 2, or option 1's V1 fallback) needs the operator's words on
-  rule 8. Upstream landing them keeps rule 8 as written.
+  patched pin "only on real abuse". Option 2 (ruled below) vendors the
+  counters before any abuse, so rule 8 changes in the operator's words.
+  - **Draft for rule 8's amendment** (for the operator to word; not ADR
+    text): "Per-connection relayed-byte counters come from a vendored
+    iroh-relay patch (`third_party/iroh-relay`), offered upstream and
+    dropped once upstream lands an equivalent. The patched pin is a
+    security review at each re-vendor. The counters stay RAM-only, keyed
+    by root fingerprint only, never joined with the `ee/` linkage, and
+    never exported as a metric label."
 - **Open ruling: the counters and decision 12.** Rolling per-mesh counters
   hold per-root state beyond a live connection, the same tension D7 names.
   Does rule 8's "if counters are ever built" settle decision 12 for the
-  counters? The operator rules; this PRD doesn't pre-decide it.
+  counters? The operator rules on it alongside D7. This PRD doesn't
+  pre-decide it.
+
+**Ruled 2026-10-15: option 2.** Build and vendor iroh-relay (tenant tags
+and live byte counters) under `third_party/` in T8.6, and offer the patch
+upstream.
+- The operator contacts n0 directly, to share the project and the features
+  it needs, and lets n0 set their own timeline.
+- Upstream landing gates nothing. The vendored copy is dropped if and when
+  an equivalent lands.
+- Filing upstream is the operator's, never a session's.
+
+The options as they were put:
 
 **Option 1 — upstream first (the coordinator's recommendation).** File the
 iroh-relay issue and offer the PR for both halves, in the shape above.
@@ -411,11 +457,263 @@ and `future/0190` §12 a; blocks rest on connection counts (rule 7).
   outsider generated with a removed device; "which mesh is heavy" stays
   unanswerable.
 
-**Reversibility.** Options 1 and 2 are reversible: a relay-side drop rule
+**Reversibility.** Options 1 and 2 were reversible: a relay-side drop rule
 and RAM-only counters, with no wire change. The normative lines above change
 in the operator's words.
 
-### D7. The root-signed revocation note (item c; needed before T8.4 if it rides B3)
+### D2. The tier value (RULED 2026-10-15: option a)
+
+Stop-and-ask, a signed format (binding rule 14).
+
+**Ruled 2026-10-15 (final): option (a).**
+- BASIC = 2, in the voucher's existing closed tier enum, under the
+  existing label `proxenos-relay-voucher-v1\0`. There is no new label.
+- The existing PREMIUM (formerly PAID) = 1 vectors stay byte-identical,
+  and a BASIC vector set is added.
+- Separation comes from three layers:
+  1. a separate BASIC issuer key, never trusted by premium boxes;
+  2. a distinct typed verify (`verify_basic_voucher`, returning
+     `VerifiedBasicVoucher`);
+  3. the tier byte (`verify_voucher` stays PREMIUM-only).
+- It ships with the fuzz target and the cross-tier property tests (binding
+  rule 14).
+- The three `tier = 2` "unknown" tests in `voucher.rs` move: the mint-side
+  test (`:756`) goes to another unknown value; `:826` and `:1000` stay, as
+  the pins that `verify_voucher` refuses BASIC (`future/0190` §5).
+
+**The names (ruled 2026-10-15, D3 Q-c and with it).**
+- The new tier's identity is BASIC, not FREE: "free" names the test
+  period's price, not a tier.
+- The existing paid tier's identifier PAID becomes PREMIUM. It is a name
+  change only: value 1 and its frozen golden vectors stay byte-identical.
+  Once BASIC is purchased too, "PAID" no longer separates the tiers.
+- ADR 0028's binding rules 1, 13 and 14 name the FREE issuer key, the
+  FREE-only route, `verify_free_voucher` and `VerifiedFreeVoucher`. Those
+  ADR names change in the operator's words at the START of B3 (its step
+  0), before any code name freezes. T8.4 starts once they are worded.
+- Identifiers stay plain and descriptive. Branding sits above the format
+  and never enters spec text, the ADR or code names.
+- This PRD's prose says "FREE" for the test-period tier, the ratified
+  ADR's word. Code names follow the BASIC/PREMIUM identity from B3 on.
+
+### D3. The gate, staged (needed before broad testing and before REL-6)
+
+Decision 17's open ruling. As ratified, the test period has no gate, and
+bad-faith usage triggers one earlier. On 2026-10-15 the operator set out a
+TENTATIVE three-stage direction, sent for the PRD as options. None of it is
+decided here. Each stage that adds a gate amends normative ADR text (decision
+17, and decisions 10 and 11) in the operator's words.
+
+**Stage 1 — friends and early testers (now): no gate, as ratified.**
+- The bounds: the per-box budgets; the per-root cap times `client_rx`; the
+  deny-list and the sweep; and the abuse catalog's box-level triggers, all
+  three N25 tiers.
+
+**Stage 2a — the private beta (invited TestFlight): invite codes.**
+- The operator issues codes, and each is bound to a root at redemption. The
+  source is either App Store Connect offer codes or codes Proxenos mints.
+- Pros: they bound Sybil with no platform mark, and the operator controls
+  the rate.
+- Cons: a code-to-root link at entitlementd (a data inventory row, with a
+  retention); codes can be shared; it changes decision 17's "no gate in
+  the test period" for this stage, in the operator's words.
+- **Unverified:** whether App Store Connect offer codes redeem under
+  TestFlight. If they don't, Proxenos-minted codes are the path.
+- If ruled in, invite codes become a T8 milestone (T8.11), placed before
+  the private beta opens.
+
+**Stage 2b — the public beta (a public TestFlight link): the one-time
+purchase, with no invite codes.**
+- Under TestFlight the purchase is a free sandbox purchase. The bound comes
+  from **binding each purchase's original transaction id to exactly ONE
+  root** (a REQUIRED rule in the operator's direction). A non-consumable is
+  bought once per Apple ID, and a restore returns the same original
+  transaction id. So the bound is one basic root per Apple ID, even in
+  sandbox.
+- entitlementd therefore redeems sandbox purchases for this plan during
+  the beta, through the narrow sandbox exception below. The exception lives
+  ONLY in entitlementd's redemption rule (`routes.rs:446-453`). Relays never
+  see a store receipt: they verify vouchers only (ADR 0012). The rule
+  exists because sandbox rows minted on a production deployment are free,
+  so the exception covers BASIC only.
+- **To verify in the stage-2 session, before any build:**
+  - a sandbox non-consumable can be bought only once per Apple ID;
+  - a restore returns the same original transaction id;
+  - Google Play's equivalent of both.
+- During the public beta, the Sybil bound is the number of Apple IDs, not
+  money.
+
+**Stage 3 — the public release (App Store and Play): the one-time purchase
+at its real price.** This is the operator's stated direction (option A
+below), and it remains their ruling at review.
+
+**The one-time purchase ("basic managed relay access"): the operator's
+direction.**
+- **Price:** $2.99 to start, with fair-use terms. After the store's 15–30%
+  cut, that nets about $2.09–2.54.
+- **What it buys:** lifetime access to Proxenos-managed relays at the basic
+  tier (a capped per-connection rate, fair use) for a mesh that can't
+  connect directly. It is NOT unlimited and NOT a subscription. Direct
+  peer-to-peer connections never need it.
+- **Tiers by throughput:**
+  - The basic tier's rate (N2) is set to be usable at low latency for
+    inference, ssh and signing, and impractical for bulk transfer (file
+    copies, video). It is measured from real traffic (T8.2), never guessed.
+  - Premium relays (the $9.99/yr plan) have much higher limits, higher
+    availability and more locations.
+- **Sustainability:** §The cost bound's worst case per mesh (from ~$0.52
+  to ~$10 a month across its rows) is the input for choosing N2 so that a
+  $2.99 lifetime purchase stays sustainable under fair use. A mesh at full
+  use spends the net price within months at even the lowest row, so the
+  bound rests on typical use being far lower, plus fair use and the
+  deny-list (H12).
+- **Why a purchase rather than a device ID (privacy shape):** it has the
+  same shape the paid plan already has. Apple or Google see a purchase,
+  and entitlementd holds a receipt-to-root link, kept apart from usage
+  (ADRs 0012 and 0020). It links less over time than a renewing
+  subscription. A device ID would add NEW marks at Apple and Google, plus
+  the timing-join residual (`future/0190` §7).
+- **Why it works:**
+  - every root costs money at release, which is an economic Sybil bound;
+  - a block follows the purchase, so evading it means paying again
+    (the binding rules below);
+  - it reuses in-app purchase and RT2-03's `(rail, plan)` table as one more
+    plan row;
+  - it works the same on both stores.
+- **Costs:**
+  - a lifetime cost obligation;
+  - the store's cut;
+  - the fair-use copy;
+  - an open question: a purchase rail for desktop-only users.
+- **It changes decision 11** ("avoid a $0.99 purchase unless strictly
+  necessary") and decision 17, in the operator's words.
+- **Rulings on this PRD's questions (2026-10-15, as recommended):**
+  - **Q-a. Beta purchases END at release.** The sandbox exception switches
+    off then. A trusted-tester ring (free managed access in return for
+    feedback and debug payloads) is recorded as a possible LATER option,
+    separate from BASIC. Nothing is built for it.
+  - **Q-c. The tier's identity is BASIC,** in the signed format and the
+    copy. "Free" names the test period's price, not a tier.
+  - **Q-b. One active root per Apple Account.** The binding rules are
+    below.
+
+**The purchase binding (the operator's rules, 2026-10-15).**
+- **The binding.** entitlementd binds `(rail, original transaction id) →
+  root`, under `UNIQUE (rail, original transaction id)` (the precedent:
+  migration 0001's `UNIQUE (rail, rail_subscription_id)`). The app presents
+  StoreKit's signed transaction plus the root's proof-of-possession.
+- **Refunds.** A refund notification revokes the binding.
+- **Family Sharing** is OFF for the product. To verify: how Family Sharing
+  treats original transaction ids.
+- **A rebind moves the binding.** The old root stops getting vouchers, and
+  lapses at its current voucher's expiry.
+- **A block follows the purchase.** A block is recorded against the
+  original transaction id as well as the root, and entitlementd refuses
+  vouchers to any root bound to a blocked transaction. The relay's root
+  deny-list still does the immediate disconnect.
+  - **Open (Q-d): this crosses the privacy split.** Until now a block lived
+    only on the relay box: a fingerprint and an expiry, recording "nothing
+    outside its entry" (binding rule 11). Recording it at entitlementd puts
+    an abuse judgment next to a purchase id that Apple can tie to a person,
+    durably. The 2026-10-01 ruling and binding rule 8 kept usage-derived
+    data away from the `ee/` billing linkage, and nothing yet gives the
+    block an expiry.
+  - Options:
+    - (i) keep it, holding only a flag and an expiry equal to the relay
+      entry's (N14), with no reason and no evidence; disclose it; amend
+      rule 11 in the operator's words;
+    - (ii) don't record blocks at entitlementd, so a block binds the root
+      only, and a restore-only rebind (counted and cooled down) is the
+      evasion bound;
+    - (iii) as (i), but in a separate store with no join key except the
+      transaction id.
+  - **Ruled 2026-10-15: option (i).** A block on a purchase is a flag only,
+    with no reason, expiring with the relay entry (N14). It is disclosed,
+    and rule 11 is amended in the operator's words before T8.12 builds.
+    - The operator's reasoning: it applies mainly to basic relays, though
+      heavy premium use could trigger it too.
+    - Users who want no record at all can self-host on a free cloud VM.
+      That needs an account, which is why no-account managed access is a
+      feature, not a privacy gap.
+  - **Draft for rule 11's amendment** (for the operator to word; not ADR
+    text): "A block on a purchased BASIC or paid mesh is also recorded at
+    entitlementd as a flag on the purchase's binding: no reason, no
+    evidence, and the same expiry as the relay entry. While it stands,
+    entitlementd mints no voucher for any root bound to that purchase."
+
+- **Three kinds of move:**
+  1. **The stable identity survives.** The binding keys on the mesh's
+     STABLE root identity (the trust anchor its certs chain to), never an
+     operational signer below it. So a `future/0035`-style rotation of the
+     operational signer under a recovery root needs NO rebind. The rule is
+     stated now, so the binding stays compatible with 0035. Today the
+     phone's root key is both the anchor and the signer.
+  2. **Signed succession** (`future/0063`-style: the old root, or a grant it
+     signed in advance, vouches for the successor). Continuity is proven,
+     so the rebind is immediate and uncounted, with no cooldown. A block on
+     the transaction carries over.
+  3. **Restore only** (a dead root and an ADR 0014 re-pair; today's only
+     path; `future/0173`). Apple's restore of the same original transaction
+     id, plus the new root's proof. It is COUNTED, with a cooldown (N28,
+     about 30 days: a hypothesis) and a lifetime cap (N29). A block stays
+     on the transaction. Support-assisted recovery is the exception path.
+- **The sandbox exception (stage 2b).** A narrow per-plan exception to the
+  redemption rule at `routes.rs:446-453`:
+  - sandbox rows redeem for the BASIC plan only;
+  - they only ever mint BASIC vouchers;
+  - the exception switches off at release (Q-a).
+
+  The paid tier keeps the full guard.
+- If ruled in, the one-time purchase, with its binding rule, is built
+  before the public beta opens, as its own milestone (T8.12) with its own
+  Warrant.
+
+**The other release options** (the operator leans to A):
+- **B. Keep invite codes into the release.** Pros: no purchase, and no
+  platform marks. Cons: the bound is the issue rate, and the codes are a
+  growth bottleneck.
+- **C. Device ID** (decision 10; `future/0190` §4). The operator leans AWAY
+  from it. It is the recorded fallback: new platform marks, the
+  timing-join residual, and no Android Root app yet.
+- **D. No gate.** Sybil is bounded only per box (abuse catalog entry 1).
+
+**Self-hosting is a first-class path.** Privacy-maximal users run their own
+relay (for example on a free cloud instance). The docs present BYO relay as
+a first-class path, so a purchase is never the price of privacy (T8.9). The
+public aggregate dashboards (§Observability) add transparency.
+
+**The evidence the ruling gets (T8.10, counts only):**
+- registrations (the aggregate counter) and blocks over the test period;
+- the box-level trigger signals (§The abuse catalog), with any crossing;
+- each box's byte totals against its budget;
+- rate-limit hits (`bytes_rx_ratelimited_total`, `conns_rx_ratelimited_total`);
+- "box full" refusals;
+- the number of blocks and their durations; no per-block description
+  (rule 11: a block records nothing outside its entry).
+
+None of it is per mesh. If D1 builds the per-mesh counters, they inform
+the operator's blocks on the box; they never enter an evidence record. A
+stage-3 gate's build is a successor PRD (or a new section) with its own
+Warrant.
+
+### D4. Paid budgets and caps (Q2)
+
+Read as per box. Does a per-root connection cap apply on paid boxes too?
+**Ruled 2026-10-15:** wait for T8.2's measurement. Until then, paid boxes
+are unchanged.
+
+### D5. The numbers (Q4)
+
+Each number in §Numbers is either ruled, derived from a named measurement,
+or a hypothesis the operator confirms. None is guessed into code.
+
+### D6. Free-mesh coordination (Q11)
+
+Does embedded (ADR 0020) or peer coordination work for a typical phone +
+laptop free mesh? M1 runs the desk check, which needs no code, so a "no"
+returns before B3–B6 build anything. B7 confirms it with a rig run.
+
+### D7. The root-signed revocation note (item c; ruled before T8.4)
 
 **What is being decided.** Whether free relays learn which endpoints a mesh
 has removed, from a note the mesh root signs, so that a removed device
@@ -481,228 +779,10 @@ after T8.7.
   idea). It contradicts decision 20 ("free relays enforce the same
   ceiling"), so it needs an ADR 0028 change in the operator's words. With
   the default 90-day lifetime, it would refuse every default mesh, so it
-  pairs only with a shorter default.
+  pairs only with a shorter default. Its number is N22.
 - **OPEN QUESTION (unmeasured):** can a seat refuse a known-revoked
   endpoint before the iroh handshake completes, so that pushes to former
   seats cost less? Nothing is measured yet.
-
-### D2. The FREE tier value, final (needed before T8.4)
-
-Stop-and-ask, a signed format (binding rule 14). The operator's lean of
-2026-10-15 is a v1 value, FREE = 2 under the existing label, tentative
-pending more data. If D3's release direction holds, the tier this value
-names becomes a paid "basic" tier at release. **Ruled 2026-10-15 (D3
-Q-c):** the tier's identity is BASIC, not FREE. The value and its form stay
-this decision's. ADR 0028's binding rules 1, 13 and 14 name things FREE
-(the FREE issuer key, the FREE-only route, `verify_free_voucher`,
-`VerifiedFreeVoucher`). Code that freezes in B3 should carry the BASIC
-identity, so those ADR names change in the operator's words BEFORE B3, not
-at T8.9. This PRD keeps "FREE" for the test-period tier until then. T8.4 does not start until the ruling is final. Whichever
-form is ruled ships with the fuzz target and the cross-tier property tests.
-
-### D3. The gate, staged (needed before broad testing and before REL-6)
-
-Decision 17's open ruling. As ratified, the test period has no gate, and
-bad-faith usage triggers one earlier. On 2026-10-15 the operator set out a
-TENTATIVE three-stage direction, sent for the PRD as options. None of it is
-decided here. Each stage that adds a gate amends normative ADR text (decision
-17, and decisions 10 and 11) in the operator's words.
-
-**Stage 1 — friends and early testers (now): no gate, as ratified.**
-- The bounds: the per-box budgets; the per-root cap times `client_rx`; the
-  deny-list and the sweep; and the abuse catalog's box-level triggers, all
-  three N25 tiers.
-
-**Stage 2a — the private beta (invited TestFlight): invite codes.**
-- The operator issues codes, and each is bound to a root at redemption. The
-  source is either App Store Connect offer codes or codes Proxenos mints.
-- Pros: they bound Sybil with no platform mark, and the operator controls
-  the rate.
-- Cons: a code-to-root link at entitlementd (a data inventory row, with a
-  retention); codes can be shared; it changes decision 17's "no gate in
-  the test period" for this stage, in the operator's words.
-- **Unverified:** whether App Store Connect offer codes redeem under
-  TestFlight. If they don't, Proxenos-minted codes are the path.
-- If ruled in, invite codes become a T8 milestone (T8.11), placed before
-  the private beta opens.
-
-**Stage 2b — the public beta (a public TestFlight link): the one-time
-purchase, with no invite codes.**
-- Under TestFlight the purchase is a free sandbox purchase. The bound comes
-  from **binding each purchase's original transaction id to exactly ONE
-  root** (a REQUIRED rule in the operator's direction). A non-consumable is
-  bought once per Apple ID, and a restore returns the same original
-  transaction id. So the bound is one basic root per Apple ID, even in
-  sandbox.
-- The relays therefore accept sandbox receipts for this plan during the
-  beta, through the narrow sandbox exception below. The redemption rule at
-  `routes.rs:446-453` exists because sandbox rows minted on a production
-  deployment are free, so the exception covers BASIC only.
-- **To verify in the stage-2 session, before any build:**
-  - a sandbox non-consumable can be bought only once per Apple ID;
-  - a restore returns the same original transaction id;
-  - Google Play's equivalent of both.
-- During the public beta, the Sybil bound is the number of Apple IDs, not
-  money.
-
-**Stage 3 — the public release (App Store and Play): the one-time purchase
-at its real price.** This is the operator's stated direction (option A
-below), and it remains their ruling at review.
-
-**The one-time purchase ("basic managed relay access"): the operator's
-direction.**
-- **Price:** $2.99 to start, with fair-use terms. After the store's 15–30%
-  cut, that nets about $2.09–2.54.
-- **What it buys:** lifetime access to Proxenos-managed relays at the basic
-  tier (a capped per-connection rate, fair use) for a mesh that can't
-  connect directly. It is NOT unlimited and NOT a subscription. Direct
-  peer-to-peer connections never need it.
-- **Tiers by throughput:**
-  - The basic tier's rate (N2) is set to be usable at low latency for
-    inference, ssh and signing, and impractical for bulk transfer (file
-    copies, video). It is measured from real traffic (T8.2), never guessed.
-  - Premium relays (the $9.99/yr plan) have much higher limits, higher
-    availability and more locations.
-- **Sustainability:** §The cost bound's worst case per mesh (from ~$0.52
-  to ~$10 a month across its rows) is the input for choosing N2 so that a
-  $2.99 lifetime purchase stays sustainable under fair use. A mesh at full
-  use spends the net price within months at even the lowest row, so the
-  bound rests on typical use being far lower, plus fair use and the
-  deny-list (H13).
-- **Why a purchase rather than a device ID (privacy shape):** it has the
-  same shape the paid plan already has. Apple or Google see a purchase,
-  and entitlementd holds a receipt-to-root link, kept apart from usage
-  (ADRs 0012 and 0020). It links less over time than a renewing
-  subscription. A device ID would add NEW marks at Apple and Google, plus
-  the timing-join residual (`future/0190` §7).
-- **Why it works:**
-  - every root costs money at release, which is an economic Sybil bound;
-  - a block follows the purchase, so evading it means paying again
-    (the binding rules below);
-  - it reuses in-app purchase and RT2-03's `(rail, plan)` table as one more
-    plan row;
-  - it works the same on both stores.
-- **Costs:**
-  - a lifetime cost obligation;
-  - the store's cut;
-  - the fair-use copy;
-  - an open question: a purchase rail for desktop-only users.
-- **It changes decision 11** ("avoid a $0.99 purchase unless strictly
-  necessary") and decision 17, in the operator's words.
-- **Rulings on this PRD's questions (2026-10-15, as recommended):**
-  - **Q-a. Beta purchases END at release.** The sandbox exception switches
-    off then. A trusted-tester ring (free managed access in return for
-    feedback and debug payloads) is recorded as a possible LATER option,
-    separate from BASIC. Nothing is built for it.
-  - **Q-c. The tier's identity is BASIC,** in the signed format and the
-    copy. "Free" names the test period's price, not a tier.
-  - **Q-b. One active root per Apple Account.** The binding rules are
-    below.
-
-**The purchase binding (the operator's rules, 2026-10-15).**
-- **The binding.** entitlementd binds `(rail, original transaction id) →
-  root`, under `UNIQUE (rail, original transaction id)` (the precedent:
-  migration 0001's `UNIQUE (rail, rail_subscription_id)`). The app presents
-  StoreKit's signed transaction plus the root's proof-of-possession.
-- **Refunds.** A refund notification revokes the binding.
-- **Family Sharing** is OFF for the product. To verify: how Family Sharing
-  treats original transaction ids.
-- **A rebind moves the binding.** The old root stops getting vouchers, and
-  lapses at its current voucher's expiry.
-- **A block follows the purchase.** A block is recorded against the
-  original transaction id as well as the root, and entitlementd refuses
-  vouchers to any root bound to a blocked transaction. The relay's root
-  deny-list still does the immediate disconnect.
-  - **Open (Q-d): this crosses the privacy split.** Until now a block lived
-    only on the relay box: a fingerprint and an expiry, recording "nothing
-    outside its entry" (binding rule 11). Recording it at entitlementd puts
-    an abuse judgment next to a purchase id that Apple can tie to a person,
-    durably. The 2026-10-01 ruling and binding rule 8 kept usage-derived
-    data away from the `ee/` billing linkage, and nothing yet gives the
-    block an expiry.
-  - Options:
-    - (i) keep it, holding only a flag and an expiry equal to the relay
-      entry's (N14), with no reason and no evidence; disclose it; amend
-      rule 11 in the operator's words;
-    - (ii) don't record blocks at entitlementd, so a block binds the root
-      only, and a restore-only rebind (counted and cooled down) is the
-      evasion bound;
-    - (iii) as (i), but in a separate store with no join key except the
-      transaction id.
-  - Recommendation: (i). It keeps the stickiness the operator asked for,
-    bounds it in time, and stores nothing but the fact and its end. Either
-    way, it needs the operator's wording in the ADR before T8.12 builds.
-- **Three kinds of move:**
-  1. **The stable identity survives.** The binding keys on the mesh's
-     STABLE root identity (the trust anchor its certs chain to), never an
-     operational signer below it. So a `future/0035`-style rotation of the
-     operational signer under a recovery root needs NO rebind. The rule is
-     stated now, so the binding stays compatible with 0035. Today the
-     phone's root key is both the anchor and the signer.
-  2. **Signed succession** (`future/0063`-style: the old root, or a grant it
-     signed in advance, vouches for the successor). Continuity is proven,
-     so the rebind is immediate and uncounted, with no cooldown. A block on
-     the transaction carries over.
-  3. **Restore only** (a dead root and an ADR 0014 re-pair; today's only
-     path; `future/0173`). Apple's restore of the same original transaction
-     id, plus the new root's proof. It is COUNTED, with a cooldown (N28,
-     about 30 days: a hypothesis) and a lifetime cap (N29). A block stays
-     on the transaction. Support-assisted recovery is the exception path.
-- **The sandbox exception (stage 2b).** A narrow per-plan exception to the
-  redemption rule at `routes.rs:446-453`:
-  - sandbox rows redeem for the BASIC plan only;
-  - they only ever mint BASIC vouchers;
-  - the exception switches off at release (Q-a).
-
-  The paid tier keeps the full guard.
-- If ruled in, the one-time purchase, with its binding rule, is built
-  before the public beta opens, as its own milestone (T8.12) with its own
-  Warrant.
-
-**The other release options** (the operator leans to A):
-- **B. Keep invite codes into the release.** Pros: no purchase, and no
-  platform marks. Cons: the bound is the issue rate, and the codes are a
-  growth bottleneck.
-- **C. Device ID** (decision 10; `future/0190` §4). The operator leans AWAY
-  from it. It is the recorded fallback: new platform marks, the
-  timing-join residual, and no Android Root app yet.
-- **D. No gate.** Sybil is bounded only per box (abuse catalog entry 1).
-
-**Self-hosting is a first-class path.** Privacy-maximal users run their own
-relay (for example on a free cloud instance). The docs present BYO relay as
-a first-class path, so a purchase is never the price of privacy (T8.9). The
-public aggregate dashboards (§Observability) add transparency.
-
-**The evidence the ruling gets (T8.10, counts only):**
-- registrations (the aggregate counter) and blocks over the test period;
-- the box-level trigger signals (§The abuse catalog), with any crossing;
-- each box's byte totals against its budget;
-- rate-limit hits (`bytes_rx_ratelimited_total`, `conns_rx_ratelimited_total`);
-- "box full" refusals;
-- the number of blocks and their durations; no per-block description
-  (rule 11: a block records nothing outside its entry).
-
-None of it is per mesh. If D1 builds the per-mesh counters, they inform
-the operator's blocks on the box; they never enter an evidence record. A
-stage-3 gate's build is a successor PRD (or a new section) with its own
-Warrant.
-
-### D4. Paid budgets and caps (Q2)
-
-Read as per box. Does a per-root connection cap apply on paid boxes too?
-T8.2 measures; the ruling goes with T8.7. Default if not ruled: paid boxes
-unchanged.
-
-### D5. The numbers (Q4)
-
-Each number in §Numbers is either ruled, derived from a named measurement,
-or a hypothesis the operator confirms. None is guessed into code.
-
-### D6. Free-mesh coordination (Q11)
-
-Does embedded (ADR 0020) or peer coordination work for a typical phone +
-laptop free mesh? M1 runs the desk check, which needs no code, so a "no"
-returns before B3–B6 build anything. B7 confirms it with a rig run.
 
 ### D8. The member-cert ceiling's form (RULED 2026-10-15: option A; S open)
 
@@ -719,7 +799,6 @@ silent git outage under enforcement `on`.
     the removed-device paragraph's "at most 90 days" holds, up to S.
   - Without S, a seat whose clock runs behind the phone's refuses a fresh
     90-day cert, because the default lifetime equals the ceiling.
-  - Decision 20's and rule 2's wording needs the operator's re-wording.
 - **Option B — Root stamps `not_before` = signing time,** and the window is
   checked. It matches the ADR text, but every live cert must be re-minted
   before any seat runs the check: a ceremony ordering constraint on the
@@ -924,11 +1003,11 @@ is saturated.
 | N22 | a free-relay cert ceiling below 90 days (D7's complement) | the operator's, only with an ADR change and a shorter default |
 | N23 | the ceiling's clock-skew allowance S (D8 option A) | the operator's |
 | N24 | the per-mesh share of a box's egress budget (bounds N2 from above) | QUESTION FOR OPERATOR |
-| N28 | the restore-only rebind cooldown (D3) | hypothesis: about 30 days; the operator confirms |
-| N29 | the lifetime cap on restore-only rebinds (D3) | the operator's |
 | N25 | the gate-trigger thresholds, three tiers (§The abuse catalog) | ruled 2026-10-15 as hypotheses; re-baselined after the first weeks of T8.10 |
 | N26 | Prometheus retention for the free boxes' metrics | the operator's |
 | N27 | public dashboards' rounding and delay | the operator's, with the ZDR pass |
+| N28 | the restore-only rebind cooldown (D3) | hypothesis: about 30 days; the operator confirms |
+| N29 | the lifetime cap on restore-only rebinds (D3) | the operator's |
 
 ## Milestones
 
@@ -950,9 +1029,10 @@ file. B-numbers are build sessions (§Session plan).
   2) if kept.
 - **The owed sweep:** the eight-term classified sweep (§Calls 3), every hit
   classified.
-- **Accept:** 0188 and 0189 Resolved with close lines; the RT2-03 tests
-  proved to discriminate (a splice that maps a non-relay plan to PAID
-  fails them); the sweep table in the PR body.
+- **T8-1** Accept: 0188 and 0189 Resolved with close lines; the RT2-03
+  tests proved to discriminate (a splice that maps a non-relay plan to
+  PREMIUM fails them), with the splice head pinned in the record
+  `T8.1.jsonl` (clause 3); the sweep table in the PR body.
 
 ### T8.2 — the measurement (M1, attended, any time after T8.1 starts)
 
@@ -973,8 +1053,9 @@ file. B-numbers are build sessions (§Session plan).
 - **Derive** N2, N3, N6 and N7 with the arithmetic shown (N4 and N24 are
   the operator's); set N3 explicitly (unset, iroh-relay bursts at rate ÷
   10); flag any stated fact the readings correct (and sweep it).
-- **Accept:** `T8.2.jsonl` committed on a CI-green head; the derivations in
-  the PR body; the operator confirms the numbers.
+- **T8-2** Accept: the record `T8.2.jsonl` committed on a CI-green head
+  (clauses 1 and 2); the derivations in the PR body; the operator confirms
+  the numbers.
 
 ### T8.3 — the member-cert ceiling (B2)
 
@@ -985,25 +1066,30 @@ file. B-numbers are build sessions (§Session plan).
   default and the maximum), with the cost copy.
 - Sequencing: Root's `CeremonyEngine` change follows R4 (`55c113b2`, the
   90-day default on `release-readiness/beta`) into `main`, or rebases on it.
-- **Accept:** table and proptest twins for the boundary (`now + N1 + S`
-  passes and one second more refuses), proved to
-  discriminate; every live fleet cert (`not_before = 0`, 30-day and R4's
-  90-day lifetimes) passes; `future/0130` Resolved for its release half.
+- **T8-3** Accept: table and proptest twins for the boundary (`now + N1 +
+  S` passes and one second more refuses), proved to discriminate, with the
+  splice head pinned in the record `T8.3.jsonl` (clause 3); every live
+  fleet cert (`not_before = 0`, 30-day and R4's 90-day lifetimes) passes;
+  `future/0130` Resolved for its release half.
 
-### T8.4 — the wire formats (B3; starts after D2)
+### T8.4 — the wire formats (B3; after step 0's naming)
 
-- The FREE tier value and its vectors, existing vectors byte-identical;
-  `verify_free_voucher` → `VerifiedFreeVoucher`; `verify_voucher`
-  unchanged (rule 13).
+- Step 0: the BASIC and PREMIUM renames, worded in the ADR by the operator
+  first (D2's names).
+- The BASIC tier value (2) and its vectors, existing (PREMIUM = 1) vectors
+  byte-identical; `verify_basic_voucher` → `VerifiedBasicVoucher`;
+  `verify_voucher` unchanged and PREMIUM-only (rule 13).
 - The root-proof domain label, with the action bound in the signed bytes
   (§Approval surface), and golden vectors for each action.
 - The connect token: encoding, its length cap N8 computed, composite
   vectors.
 - A new `proxenos-mesh-cert/fuzz` crate: decode and both verify functions.
-  Cross-tier proptests: FREE never passes `verify_voucher`, PAID never
-  passes `verify_free_voucher`, under any key pairing.
-- **Accept:** gate green; the fuzz targets run for a stated time with no
-  finding; one cross-model (Codex) round on the format before merge.
+  Cross-tier proptests: BASIC never passes `verify_voucher`, PREMIUM never
+  passes `verify_basic_voucher`, under any key pairing.
+- **T8-4** Accept: gate green; the fuzz targets run for a stated time with
+  no finding, and that time plus the splice head are pinned in the record
+  `T8.4.jsonl` (clause 3); one cross-model (Codex) round on the format
+  before merge.
 
 ### T8.5 — entitlementd's free routes (B4)
 
@@ -1019,8 +1105,9 @@ file. B-numbers are build sessions (§Session plan).
 - The aggregate registration-rate counter (§The abuse catalog; ruled
   2026-10-15), exported to Prometheus on a private interface
   (§Observability), with the label-set test.
-- **Accept:** the §11 gate tests for these routes, each proved to
-  discriminate.
+- **T8-5** Accept: the §11 gate tests for these routes, each proved to
+  discriminate, with the splice head pinned in the record `T8.5.jsonl`
+  (clause 3).
 
 ### T8.6 — stateless free-box admission (B5)
 
@@ -1037,15 +1124,21 @@ file. B-numbers are build sessions (§Session plan).
   span fields, `events_jsonl` unset. The rig lift is key-coupled through
   the compiled-in production key set (§Calls 5): the lift is available only
   when no compiled-in production key is pinned.
-- **D1:** under option 1, draft the upstream issue and the patch for both
-  halves, tenant tags and byte counters (the operator files); under option
-  2, vendor and wire it here, with the rolling per-mesh counters and their
-  on-box read, after the operator approves the vendoring and words rule 8,
-  and with a ZDR pass on the read surface before merge.
-- **Accept:** each check refuses alone (table + splices); the sweep against
-  a fake clock including re-target until `on_disconnect`; `T8.6.jsonl` from
-  a rig box (the expiry sweep, caps, journal by fixture values, metrics
-  export). The deny-list arm moves to `T8.7.jsonl` (it needs B6's reload).
+- **D1 (ruled option 2):** vendor iroh-relay under `third_party/iroh-relay`
+  with the patch (tenant tags and live byte counters) kept as a `.patch`
+  beside it, under a security review. Wire the tag, and wire the rolling
+  per-mesh counters (N18) with their on-box read. Before the counters
+  merge: the operator words rule 8, the counters-vs-decision-12 ruling is
+  taken (with D7), and a ZDR pass runs on the read surface. Draft the
+  upstream offer for the operator to send.
+- **T8-6** Accept: each check refuses alone (table + splices); the sweep
+  against a fake clock including re-target until `on_disconnect`; the
+  vendored patch's proofs (a tag-compare splice and a counter splice each
+  go RED; a cross-root forward dropped on the rig; the Fable security
+  review; the ZDR pass); all in the record `T8.6.jsonl`, collected from a
+  rig box (the expiry sweep, caps, journal by fixture values, metrics
+  export) on a CI-green head. The deny-list arm moves to `T8.7.jsonl` (it
+  needs B6's reload).
 
 ### T8.7 — the budgets and the deny-list (B6; after T8.2)
 
@@ -1062,12 +1155,14 @@ file. B-numbers are build sessions (§Session plan).
   (timeout, no `log`), provider DDoS protection, the `tc` cap as ONE
   aggregate class (per-IP classes or filters would be per-IP accounting),
   no conntrack accounting, no flow export, no packet capture, a metrics
-  listener bound to a private interface only (§Observability), a volatile journal or `MaxRetentionSec`,
-  snapshot exclusion, the deny-list prune timer (N14b). The contract states
-  what a box must hold; provisioning stays outside the repo.
-- **Accept:** `T8.7.jsonl`: a rebuilt client sending flat out to a rig box
-  is held to N2; the per-root cap bounds a synthetic mesh; the deny-list
-  reload disconnects a listed root; the byte cap record.
+  listener bound to a private interface only (§Observability), a volatile
+  journal or `MaxRetentionSec`, snapshot exclusion, and the deny-list
+  prune timer (N14b). The contract states what a box must hold;
+  provisioning stays outside the repo.
+- **T8-7** Accept: the record `T8.7.jsonl` (clauses 2 and 4): a rebuilt
+  client sending flat out to a rig box is held to N2; the per-root cap
+  bounds a synthetic mesh; the deny-list reload disconnects a listed root;
+  the byte cap record.
 
 ### T8.8 — the seat, the app and Root (B7 seat + app, B8 Root)
 
@@ -1082,8 +1177,9 @@ file. B-numbers are build sessions (§Session plan).
   relays enter the relay list only through a ceremony that shows §10's copy
   (finding #14); `assert-bounded-egress.sh` covers the new root-signed
   proofs; the decision 20 lifetime copy if T8.3 didn't land it.
-- **Accept:** gate and iOS CI green; the egress assertion proved to fail on
-  an unlisted proof.
+- **T8-8** Accept: gate and iOS CI green; the egress assertion proved to
+  fail on an unlisted proof. No record: CI expresses the claims (the
+  assertion's output goes in the commit body).
 
 ### T8.9 — the fair-use page, disclosure and normative text (B9)
 
@@ -1097,11 +1193,12 @@ file. B-numbers are build sessions (§Session plan).
   0012 note) if D1 or D7 builds what they call "an open design item";
   decision 12 itself if D7 or the counters are ruled in; rule 8 if D1
   vendors the counters. (Decision 20 and rule 2 were reworded on #653.)
-- **Entry check:** has D1's upstream landed? If not under option 1, V1 runs
-  BEFORE this session, so its normative lines are worded here.
+- ADR 0028 rule 12's "when the device's certificate was last signed":
+  the cert carries no signing time (D8), so that disclosure line is
+  re-worded in the operator's words.
 - `README.md`'s stale billing bullet; ADR 0036 decision 4's lapse note.
-- **Accept:** the operator approves every normative line; `tracker.mjs
-  lint` OK.
+- **T8-9** Accept: the operator approves every normative line;
+  `tracker.mjs lint` OK. No record.
 
 ### T8.10 — evidence and close (B10, attended)
 
@@ -1111,15 +1208,21 @@ file. B-numbers are build sessions (§Session plan).
   2. entitlementd runs with T8.1's 0189 change;
   3. the production FREE key is generated and its public half compiled into
      the free-box release build;
-  4. entitlementd's free routes are enabled (a FREE key configured), and
-     Root's free-registration flag is turned on;
-  5. the first free box is provisioned to the T8.7 contract.
+  4. entitlementd's free routes are enabled (a FREE key configured);
+  5. a Root build with free registration ENABLED ships (the flag is a BUILD
+     flag, §Calls 1). It goes through TestFlight review, a multi-day lead
+     time, so it is submitted ahead;
+  6. the operator's seats are updated to a T8.8-or-later build (the free
+     connect token, the per-tier suffixes);
+  7. the first free box is provisioned to the T8.7 contract.
 - Then the operator's own meshes on it, and the simulation load on the rig.
 - `T8.10.jsonl`; D3's counts-only evidence plan armed (what is read, when,
   by whom); the threshold states watched in the operator's Grafana.
 - Public dashboards, only if the operator publishes them: the ZDR pass over
   every panel first, and coarse data (N27).
-- Close texts per item; REL-6 closes; README §T8 updated.
+- **T8-10** Accept: the record `T8.10.jsonl` (clauses 1 and 4) on a
+  CI-green head; close texts for T8-1 … T8-10 in §Close texts; REL-6
+  closes; README §T8 updated.
 
 ## Alternatives considered
 
@@ -1142,11 +1245,13 @@ file. B-numbers are build sessions (§Session plan).
   tests at T8.10. Bounded: N2 is one value per relay process, changed live
   through iroh-relay's `set_client_rate_limit` for current and future
   connections.
-- **Upstream doesn't land the hook in time (D1 option 1).** Noticed at
-  B9's entry. Bounded: V1 vendors the drafted patch before B9.
-- **The FREE value ruling slips (D2).** T8.4 waits; T8.5–T8.7 can build
-  against a placeholder only behind the gate tests, so they wait too.
-  Bounded: T8.1–T8.3 and T8.2 don't depend on it.
+- **The vendored iroh-relay drifts from upstream (D1 option 2).** Noticed
+  at each iroh bump: the re-vendor is a rebase plus a security review.
+  Bounded: the patch is small and kept as a `.patch` file; the copy is
+  dropped once upstream lands an equivalent.
+- **Step 0's naming slips (D2's names).** T8.4 waits, and T8.5–T8.7 wait
+  with it. Bounded: T8.1–T8.3 and T8.2 don't depend on it, and D2's value
+  is ruled.
 - **A seat-side ceiling refuses a live fleet cert.** Every live cert has
   `not_before = 0`, so a window check would refuse them all (D8). Noticed:
   T8.3's accept check reads every live cert. Bounded: the ruled form checks
@@ -1179,7 +1284,7 @@ file. B-numbers are build sessions (§Session plan).
 - **H10** the provider bills egress, not ingress, so relayed bytes cost once.
 - **H11** a mesh removes few devices per 90 days, so a per-root bound in the
   tens suffices.
-- **H13** typical basic-tier use is a small fraction of `N2 × N4`, so a
+- **H12** typical basic-tier use is a small fraction of `N2 × N4`, so a
   $2.99 lifetime purchase covers its mesh's egress under fair use.
 
 ## Session plan
@@ -1193,7 +1298,7 @@ their items' Warrant lines.
 | B1 | T8.1 | 4–5 | the preconditions and RT2-03 are paid-side and must land first | unattended-OK |
 | M1 | T8.2 | 1–2 | needs the operator's seats; runs in parallel from B1 | ATTENDED |
 | B2 | T8.3 | 3–4 | a verifier change on every seat; small, reviewed alone | needs N23 |
-| B3 | T8.4 | 4–6 | the signed formats; one Codex round before merge | after D2 |
+| B3 | T8.4 | 4–6 | the signed formats; one Codex round before merge | D2 ruled; starts with step 0's naming (attended) |
 | B4 | T8.5 | 4–5 | entitlementd only | after B3 |
 | B5 | T8.6 | 5–7 | agora free mode; the D1 work | rig run attended |
 | B6 | T8.7 | 3–4 | needs T8.2's numbers | rig run attended |
@@ -1201,7 +1306,6 @@ their items' Warrant lines.
 | B8 | T8.8 Root | 3–4 | iOS; needs T8.5's routes | unattended-OK |
 | B9 | T8.9 | 2–3 | normative text in the operator's words | ATTENDED |
 | B10 | T8.10 | 2–3 | the first free box and the close | ATTENDED |
-| V1 | (D1 fallback) | 2–3 | only if D1 option 1 and upstream missed by B9's entry; runs before B9 | security review |
 
 B2 may run in parallel with B1's review. B4 follows B3 (after D2). B7 and
 B8 may run in parallel with each other.
@@ -1221,3 +1325,11 @@ B8 may run in parallel with each other.
   dated paraphrases.
 - `/review` at PR open per the review process; effort and model on merit,
   reported.
+
+## Close texts
+
+None yet. Each milestone's close opens a block
+`*Close texts (<date>, release-readiness/T8.N — ` here, registered as its
+record's anchor (§Evidence, the plumbing), with one close-text line per
+`T8-N` item: what shipped, the deviation, and the pinning test proved to
+discriminate.
