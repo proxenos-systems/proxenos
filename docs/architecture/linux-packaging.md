@@ -130,6 +130,15 @@ built). So `deploy_unit` copies the VMM to `<state_dir>/bin/firecracker` the
 same way it copies `proxd`, and removes a stale one when the bundle carries
 none. An external `proxd` gets nothing copied beside it.
 
+**So does the YubiKey approval helper (gortyn/phase-7, P7-15).** The AppImage
+carries `proxenos-factor` beside its `proxd` (`$APPDIR/usr/bin/
+proxenos-factor`), added while repacking like the VMM and not linuxdeploy'd:
+it links the HOST's `libpcsclite.so.1`, the one that speaks the host's
+`pcscd`. proxd resolves a factor kind's helper beside its own executable and
+never from `PATH` (decision 3), so `deploy_unit` copies it to
+`<state_dir>/bin/proxenos-factor` with the VMM, by the same rule
+(`BUNDLED_SIBLINGS`), and removes a stale one when the bundle carries none.
+
 ## The updater + the Linux daemon-refresh (decision 4)
 
 AppImage being the only vehicle collapses the updater story: `tauri-plugin-updater`
