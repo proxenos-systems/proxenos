@@ -570,7 +570,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0270: unfiled -->
 
-<!-- future/0271: unfiled -->
+**[0271](./0271-an-unelevated-windows-seat-cannot-read-the-ssh-host-public-keys.md)** An unelevated Windows seat cannot read the ssh host public keys — Open · defect · moderate. Not blocking the house fleet: mjolnir's seat account was granted read on the three files by hand (2026-10-15). It blocks `serve_ssh` on any other Windows seat until someone does the same: the inbox OpenSSH install lets only SYSTEM and Administrators read `C:\ProgramData\ssh\ssh_host_*_key.pub`, the seat runs unelevated, so every admitted stream's acceptance carries no host keys and the dialer refuses before any ssh bytes cross. It fails closed. The dialer's text blames version skew, which misleads.
 
 <!-- future/0272: unfiled -->
 

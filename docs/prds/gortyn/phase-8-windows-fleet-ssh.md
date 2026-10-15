@@ -1189,6 +1189,106 @@ findings); the record `results/M8.3.jsonl`, the transcript
   mesh `ProxyCommand` (decision 10), the self-test on the seat and one
   throwaway generation; the gate scan runs with mjolnir `expect=open`.)*
 
+*Close texts (2026-10-15, gortyn/8.4 — the Windows TARGET; PR #655 into
+`gortyn/phase-8` (merge `a290d7e6`; #655's head `6a2b6fe2`, CI run
+38712353309, every lane green); reviewed by `/review medium` (fable, run
+38706443530, 7 findings), its delta (opus, run 38709420116, 9 findings, one
+MAJOR: D4) and the narrowed round D4 earned (run 38710699159, 9 findings);
+the live run on the Branch-bundles build of `a290d7e6` (bundle run
+38790278497) after decision 11's signing (epoch 30, grant seq 12); the record
+`results/M8.4.jsonl`, the transcript `results/transcripts/M8.4-mjolnir.txt`):*
+
+- **P8-23 — the Windows defaults: MET, with a measured qualification
+  (`future/0271`).** `default_ssh_host_keys_dir(windows)` answers
+  `C:\ProgramData\ssh` on Windows and `/etc/ssh` elsewhere, and `main.rs`
+  wires it as `.unwrap_or_else(|| default_ssh_host_keys_dir(cfg!(windows)))`;
+  `operator_known_hosts_sources_for(windows, home)` answers
+  `%USERPROFILE%\.ssh\known_hosts` then `C:\ProgramData\ssh\ssh_known_hosts`
+  on Windows (an empty home ignored); the `config.rs` and `ssh.rs` doc
+  comments say so (`d13b67e0`). Pins, `windows_defaults_tests`: the two
+  per-platform tables over `cfg!` passed in, a scrape that the default is
+  wired with this build's platform, and a live-arm test. Splices: the
+  host-keys table's Windows arm swapped, the wiring's constant forced to
+  `false`, the system known_hosts file misnamed, the user file dropped: each
+  red. The wrapper forced to `false` stays green on macOS by construction; its
+  red leg is the windows lane's live-arm test, NOT observed (the lane ran it
+  intact, green). Live (`M8.4` §3): with no `ssh_host_keys_dir`, mjolnir's
+  seat read `C:\ProgramData\ssh` and mac-dev pinned its three keys from there,
+  byte for byte. Qualification, measured: the inbox OpenSSH install lets only
+  SYSTEM and Administrators read the `.pub` files, so the unelevated seat's
+  first acceptance carried no keys and the dialer refused ("version-skew", a
+  misleading text); a read grant to the seat's account fixed it
+  (`future/0271`: the installer grant, a readability check, an honest
+  refusal). Finding (review Q-A): the known_hosts pair has no Windows reader
+  in this release; its consumers are the successor's. The PRD's
+  `C:\ProgramData` literal stands (the first `/review`'s F3, not changed: the
+  normative text).
+
+- **P8-24 — the Windows target: MET, with a stated deviation.** mjolnir's
+  seat runs the Branch-bundles build of `a290d7e6`, installed as the seat
+  binary by operator ruling (the store's one-way CRLF heal logged at first
+  open), with `serve_ssh = true` under `[mesh]`. Decision 11's `ssh-admission`
+  record (target mjolnir, dialer mac-dev's seat, subject mjolnir's user) is
+  installed at seq 12 on both seats (`M8.4` §2). From mac-dev, `ssh <mjolnir
+  uuid>.mesh hostname` answered `Mjolnir` through the bridge at
+  `127.0.0.1:22`, and the seat logged the stream (3,122 bytes up, 2,973 down,
+  `clean=false` on a session that worked: recorded, not chased). Deviation:
+  the first dial needed P8-23's read grant. "BEFORE the flip": there was no
+  flip (P8-27).
+
+- **P8-25 — the runbook's Windows section: MET, with stated deviations.**
+  Runbook §4b and `tools/gortyn-m24/loopback-sshd-windows.ps1` (Windows
+  PowerShell 5.1, ASCII): `status`, `deadman`, `arm`, `verify`, `revert`,
+  `callback`, `self-test`; ONE SYSTEM task with a T+N and an at-startup
+  trigger; one atomic decision file per generation and an `arming-<G>` claim;
+  a protected state root; the durable callback verified before `arm`; `sshd
+  -t` bounded in its own process. The flip never touches the firewall rule
+  (decision 9 as amended), so the dead-man neither records nor restores it
+  (`4cf94993`). Self-test on the seat: 49 checks, OK, at sha256
+  `e581011e…c702` under Windows PowerShell 5.1.26100, a tripwire making any
+  real effect throw. Splices on mjolnir against the pre-review bytes, in three
+  sets, each with a green control: 9 red (the ownership claim, a late and a
+  stale callback, a verify after rollback; the live, dead and earlier-boot arm
+  owner; the arm disabling the rule, the revert ignoring it). One more stayed
+  green at first (a dead owner read as alive): a real hole, fixed, then
+  re-spliced red (counted above). The two rule splices are moot since
+  `4cf94993` removed the rule handling. The review rounds' later changes (the
+  orphan sweep, that removal) were not spliced at the final bytes: their
+  evidence is the self-test's PASS lines and R1. Live (`M8.4` §6): a throwaway generation
+  armed at the console, its T+N callback fired one second after its time and
+  logged `REVERTED`, with `sshd_config` back to G5's sha256 and the task gone.
+  Deviations: the startup trigger was NOT fired (the flip it was to precede
+  was ruled out); the stealth-off step is withdrawn, measured ineffective
+  (`M8.4` §7; decision 9 as re-amended); the host-key read grant joined the
+  preconditions (P8-23). Sweep: §4b's edited lines are the classified hits.
+
+- **P8-26 — the scanner's Windows leg: MET.** The on-node leg runs `win-pwsh
+  --batch` with `hostname` and every `Get-NetTCPConnection -State Listen` row
+  filtered to the port in PowerShell, CRLF stripped, any other shape an
+  `error`; `n/a-windows` is retired; `expect=open` exempts a seat's exposure
+  only (an inconclusive leg still fails, the row keeps its real class)
+  (`2d40a9e1`, review fixes after). Self-test 91 checks, OK; 7 splices each
+  red at the time (CRLF kept, the filter bypassed, `n/a-windows` back, batch
+  mode dropped, the exemption leaking, the exemption skipping an inconclusive
+  leg, the cmdlet's `-LocalPort`), the control green. Live (`M8.4` §8): the
+  gate from thor exited 0 twice, mjolnir and saga classified `wildcard` with
+  external `open` and `expect=open`, thor and odin `closed`/`loopback`.
+
+- **P8-27 — the flip, attended: DESCOPED by operator ruling (decision 9 as
+  re-amended).** What ran: the bridge proof (P8-24); thor's alias with the
+  mesh `ProxyCommand` (decision 10), measured, then returned to LAN by the
+  operator's naming ruling (`mjolnir` LAN, `mjolnir-mesh` the mesh); the
+  self-test on the seat; R1, whose `:22` probe from thor timed out while sshd
+  was loopback-only; four measurements that mjolnir never refuses on its LAN
+  address (`M8.4` §7); the gate with mjolnir `expect=open`, exit 0 twice. Not
+  run: a kept edit, `verify`, `--expect-loopback` with mjolnir `loopback`.
+  Sweep of the PRD, classified: decision 9, P8-25, P8-29 (4), the Warrant's
+  Windows bullet and decision 10 carry dated pointers; the Thesis, the
+  milestone row, the evidence plan's 8.4 line, the data inventory's two 8.4
+  rows (still true of the procedure R1 used), the Risks' 8.4 bullet (moot),
+  the terminal artifacts and the rejected LAN exception stand for the 8.5
+  as-built pass.
+
 **8.5 — the review gate, L3 and the close**
 
 - **P8-28 the security review.** Code-complete, 8.1–8.4's integrated diff,
