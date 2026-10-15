@@ -48,11 +48,10 @@ pub(crate) enum Banner {
 
 /// Post the banner for `sheet` on `display` with `program`.
 pub(crate) fn post(program: &Path, display: &Display, sheet: &str) -> Banner {
-    let has_bus = display
-        .vars
-        .iter()
-        .any(|(name, value)| *name == "DBUS_SESSION_BUS_ADDRESS" && !value.is_empty());
-    if !has_bus {
+    if display
+        .get("DBUS_SESSION_BUS_ADDRESS")
+        .is_none_or(str::is_empty)
+    {
         return Banner::NoBus;
     }
     let spawned = Command::new(program)

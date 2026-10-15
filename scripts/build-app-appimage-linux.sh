@@ -93,10 +93,15 @@ fi
 
 # 1. Build proxd (release). build.rs embeds the Linux base image, or copies
 #    PROXENOS_PREBUILT_BASE_IMAGE when set (skipping the podman rootfs rebuild).
-#    And proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
+#    Then proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
 #    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
-echo "==> building proxd + proxenos-factor (release)"
-cargo build --release -p proxenos-daemon -p proxenos-factor "${UNOPT[@]}"
+#    Its own invocation: cargo unifies dependency features across the
+#    packages one build names, so building the two together could change the
+#    shipped proxd's dependencies.
+echo "==> building proxd (release)"
+cargo build --release -p proxenos-daemon "${UNOPT[@]}"
+echo "==> building proxenos-factor (release)"
+cargo build --release -p proxenos-factor "${UNOPT[@]}"
 
 # 2. Stage proxd as the Tauri externalBin sidecar (triple-suffixed). Tauri
 #    strips the suffix and places `proxd` beside proxenos-app in the AppImage's

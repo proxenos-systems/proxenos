@@ -38,7 +38,7 @@ enum TokenOutcome: Equatable {
     case touchExpired
     /// CryptoTokenKit −5, "PIN verification failed, PIN blocked": which of
     /// `pin_wrong` and `pin_blocked` it was is the caller's raw read
-    /// (`pinFailure`), made after the call returned.
+    /// (`pinFailure(retries:)`), made after the call returned.
     case pinFailed
 }
 
@@ -81,4 +81,17 @@ func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
         }
     }
     return .failed(.helperUnavailable)
+}
+
+/// A −5's failure, from the PIN's retries read after the call returned
+/// (#644's review, F2): none left is `pin_blocked`. Otherwise `pin_wrong` —
+/// any left, and also a count that could not be read (a token still busy for
+/// a moment, or pulled): the verification failing is the one certain fact, a
+/// block is a claim only a zero proves, and the next ask's readiness reads
+/// the count again before `ready`. The ask has failed either way.
+func pinFailure(retries: Result<UInt8, Kind>) -> Kind {
+    switch retries {
+    case .success(0): return .pinBlocked
+    case .success, .failure: return .pinWrong
+    }
 }

@@ -4,7 +4,8 @@
 // tests/main.swift — classifyToken's rows (gortyn/7.2b; the operator's D5
 // option 3, 2026-10-14, answering the delta /review's D5): every mapping
 // unwrapped and wrapped in an OSStatus, the 12 s floor, −3 without 6982, an
-// OSStatus with nothing inside, and the depth cap. Built with Kind.swift and
+// OSStatus with nothing inside, and the depth cap; then a −5's name from the
+// retries read after the call (pinFailure(retries:)). Built with Kind.swift and
 // ClassifyToken.swift alone (scripts/test-approval-helper-macos.sh), so no
 // token, dialog or main.swift is involved. One line per row; any FAIL exits 1.
 
@@ -81,5 +82,22 @@ for (name, error, elapsed, want) in rows {
         print("FAIL  \(name): \(got), expected \(want)")
     }
 }
-print("\(rows.count - failures) of \(rows.count) rows passed")
+// The −5's name, from the retries read after the call (F2).
+let retryRows: [(String, Result<UInt8, Kind>, Kind)] = [
+    ("−5, no retries left", .success(0), .pinBlocked),
+    ("−5, retries left", .success(2), .pinWrong),
+    ("−5, the count unreadable: busy", .failure(.tokenBusy), .pinWrong),
+    ("−5, the count unreadable: pulled", .failure(.tokenAbsent), .pinWrong),
+]
+for (name, retries, want) in retryRows {
+    let got = pinFailure(retries: retries)
+    if got == want {
+        print("ok    \(name)")
+    } else {
+        failures += 1
+        print("FAIL  \(name): \(got), expected \(want)")
+    }
+}
+let total = rows.count + retryRows.count
+print("\(total - failures) of \(total) rows passed")
 exit(failures == 0 ? 0 : 1)

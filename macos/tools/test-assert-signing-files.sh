@@ -103,7 +103,9 @@ reset() {
 expect_pass "the clean tree passes"
 
 for path in "${PINNED[@]}"; do
-  file="$(git_ ls-files -- "$path" | head -n 1)"
+  # sed, not head: it reads the whole listing, so a long one never SIGPIPEs
+  # git under pipefail.
+  file="$(git_ ls-files -- "$path" | sed -n 1p)"
   printf 'x' >>"${REPO}/${file}"
   expect_fail_naming "a one-byte edit under ${path} fails (uncommitted)" "$file"
   git_ commit -qam "edit ${file}"

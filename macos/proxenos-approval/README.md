@@ -168,7 +168,7 @@ each ask's dialog names its own request. `enroll`'s dialog carries no sheet.
 | Outcome | When (gortyn/7.0 G9, measured) |
 |---|---|
 | `declined` | Cancel at the PIN dialog (LocalAuthentication −2) |
-| `failed pin_blocked` / `failed pin_wrong` | CryptoTokenKit −5, "PIN verification failed, PIN blocked": the PIN's retries, read raw after the call returned, say which (none left: `pin_blocked`; G9 d2 measured this one); a count that cannot be read keeps `pin_blocked` |
+| `failed pin_blocked` / `failed pin_wrong` | CryptoTokenKit −5, "PIN verification failed, PIN blocked": the PIN's retries, read raw after the call returned, say which (none left: `pin_blocked`, which G9 d2 measured; any left, or a count that cannot be read: `pin_wrong`, the failed verification being the one certain fact; the next ask's readiness reads the count again) |
 | a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 12 s after the call began — below every measured touch window, 14.35–14.49 s on two keys, so a real expiry on those keys is never misread; an unmeasured key with a window under 12 s would answer `helper_unavailable`; any other −3 is `helper_unavailable`) |
 | `failed session_locked` | the screen is locked (before), or −25308 (after) |
 | `failed helper_unavailable` | anything no row names |

@@ -496,16 +496,10 @@ func yubikeyReadiness(_ file: Data, _ context: LAContext) -> (SecKey, UInt32) {
     }
 }
 
-/// After CryptoTokenKit's −5, with the call returned (never during it: G4),
-/// the token's retries read raw: none left is `pin_blocked`, any left
-/// `pin_wrong` (#644's review, F2). A count that cannot be read keeps
-/// CryptoTokenKit's own words, `pin_blocked`; the next ask's readiness reads
-/// it again before `ready`.
+/// After CryptoTokenKit's −5, with the call returned (never during it: G4):
+/// the token's retries, read raw, name the failure (`pinFailure(retries:)`).
 func pinFailure(serial: UInt32) -> Kind {
-    switch cardPinRetries(serial: serial) {
-    case .success(0), .failure: return .pinBlocked
-    case .success: return .pinWrong
-    }
+    pinFailure(retries: cardPinRetries(serial: serial))
 }
 
 func signYubikey(_ file: Data) -> Never {

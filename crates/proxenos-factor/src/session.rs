@@ -75,7 +75,7 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    #[cfg(test)]
+    /// The value of one of [`Display::vars`]' names.
     pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.vars
             .iter()
