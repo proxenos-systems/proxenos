@@ -64,23 +64,6 @@ let maxEnrollmentBytes = 16 * 1024
 /// An attestation leaf or its f9 issuer, as `enroll` reads it: the shim's own
 /// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
 let maxAttestationBytes = 16 * 1024
-/// A CryptoTokenKit 6982 sooner than this after the signing call BEGAN is not
-/// a touch expiry. The touch window opens only once the PIN dialog closes, so
-/// a real expiry arrives no sooner than the window's length after the call
-/// began, however fast the PIN was typed. Measured windows: 14.35 s on the
-/// keyring key 31781758 (firmware 5.7.1, one CryptoTokenKit reading,
-/// 2026-10-14); 14.45 s on 39070350 (5.8.0, CryptoTokenKit, 7.0 G9 b) and
-/// 14.46–14.49 s there over PC/SC (7.0 G2). 12 s leaves ~2.35 s below the
-/// shortest; ASSUMED, unmeasured: that no supported key or firmware (enroll
-/// admits 5.3 and later) has a window shorter than 12 s — such a key's real
-/// expiry would answer `helper_unavailable` at once, with no "no touch"
-/// banner, spent either way. The floor catches an immediate 6982 whenever the
-/// PIN took under 12 s (measured 4.9–10.8 s for a correct entry, M7.0's g2
-/// records and G9; 4.9 s on 31781758). Linux's floor (`proxenos-factor`'s
-/// `TOUCH_WINDOW_FLOOR`, 7 s, gortyn/7.2a) times the GENERAL AUTHENTICATE
-/// alone, after the PIN; CryptoTokenKit shows the helper no such moment, so
-/// the Mac counts from the call. Operator ruling 2026-10-14: 12 s.
-let touchWindowFloor: Duration = .seconds(12)
 /// The banner's second line, under the sheet: Apple's PIN dialog never says
 /// the key must be touched after the PIN.
 let touchCue = "Enter the PIN, then touch the YubiKey when it blinks."
@@ -100,21 +83,6 @@ func finish(_ line: String) -> Never {
 
 // MARK: - The failure kinds
 
-enum Kind: String, Error {
-    case sessionLocked = "session_locked"
-    case biometryUnavailable = "biometry_unavailable"
-    case biometryNotEnrolled = "biometry_not_enrolled"
-    case biometryLockedOut = "biometry_locked_out"
-    case keyInvalidated = "key_invalidated"
-    case notMatched = "not_matched"
-    case helperUnavailable = "helper_unavailable"
-    case tokenAbsent = "token_absent"
-    case pinBlocked = "pin_blocked"
-    // The raw reads' (7.2b): the Linux helper's strings for the same states.
-    case tokenBusy = "token_busy"
-    case smartcardUnavailable = "smartcard_unavailable"
-    case pinWrong = "pin_wrong"
-}
 
 /// LocalAuthentication's answer to "can biometry be evaluated", and the same
 /// codes when a sign fails at the Enclave's evaluation (6.0, G3, measured on
@@ -467,60 +435,6 @@ func tokenKey(_ publicKey: Data, boundTo context: LAContext?) -> TokenKey {
         }
     }
     return .absent
-}
-
-/// How the one `SecKeyCreateSignature` ended, walked down the NSError chain
-/// (7.0 G9, measured from a LaunchAgent-spawned helper). Touch ID's `classify`
-/// stays its own: there, CryptoTokenKit −3 means the finger set changed.
-enum TokenOutcome {
-    case declined
-    case failed(Kind)
-    case touchExpired
-    /// CryptoTokenKit −5, "PIN verification failed, PIN blocked": which of
-    /// `pin_wrong` and `pin_blocked` it was is the caller's raw read
-    /// (`pinFailure`), made after the call returned.
-    case pinFailed
-}
-
-func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
-    var current: NSError? = error as NSError
-    var depth = 0
-    while let e = current, depth < 6 {
-        switch e.domain {
-        case LAErrorDomain:
-            // −2: Cancel at the PIN dialog ("Authentication canceled.").
-            return e.code == LAError.userCancel.rawValue ? .declined : .failed(.helperUnavailable)
-        case NSOSStatusErrorDomain where e.code == Int(errSecUserCanceled):
-            return .declined
-        // −25308: the session locked in the gap after readiness.
-        case NSOSStatusErrorDomain where e.code == Int(errSecInteractionNotAllowed):
-            return .failed(.sessionLocked)
-        case "CryptoTokenKit":
-            switch e.code {
-            // −5 "PIN verification failed, PIN blocked": the dialog re-asked in
-            // place until the last try was spent (G9 d2, PIN 0/3 after). A −5
-            // without the block is unmeasured, so the caller reads the
-            // retries (#644's review, F2).
-            case -5: return .pinFailed
-            // −3 "SmartCard returned error 6982": the touch window ended inside
-            // the call (G9 b, measured in English: 21.06 s into the call,
-            // ~14.5 s after the PIN) — and only past `touchWindowFloor`,
-            // counted from the call's start: a 6982 sooner than that cannot be
-            // an expired window, so it answers `helper_unavailable` at once. ASSUMED, unmeasured:
-            // that −3 also carries other status words (so the arm needs 6982
-            // itself), and that the word stays in the text as hex digits in
-            // every localization — a text without it answers
-            // `helper_unavailable` at once, spent either way.
-            case -3 where e.localizedDescription.contains("6982") && elapsed >= touchWindowFloor:
-                return .touchExpired
-            default: return .failed(.helperUnavailable)
-            }
-        default:
-            current = e.userInfo[NSUnderlyingErrorKey] as? NSError
-            depth += 1
-        }
-    }
-    return .failed(.helperUnavailable)
 }
 
 /// The touch never came. A second call would raise a second PIN dialog (G9 b),

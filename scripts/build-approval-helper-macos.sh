@@ -69,11 +69,14 @@ FFI_LIB="${FFI}/target/${FFI_HOST}/release"
 # Command Line Tools 16+. GitHub's hosted macos-14 image defaults to an older
 # one (`invalid value '6' in '-swift-version 6'`), so every hosted job that
 # runs this script runs macos-15. FactorFFI.swift is the ONE file that calls
-# the shim (its module map is under include/); main.swift declares no C
-# binding.
+# the shim (its module map is under include/); main.swift, Kind.swift and
+# ClassifyToken.swift declare no C binding (the last two are also built alone
+# into the helper's test executable, scripts/test-approval-helper-macos.sh).
 swiftc -O -swift-version 6 -target "$TARGET" \
     -I "${FFI}/include" \
     "${REPO_ROOT}/macos/proxenos-approval/main.swift" \
+    "${REPO_ROOT}/macos/proxenos-approval/Kind.swift" \
+    "${REPO_ROOT}/macos/proxenos-approval/ClassifyToken.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/FactorFFI.swift" \
     -L "${FFI_LIB}" -lproxenos_factor_ffi -framework PCSC \
     -o "$TMP"

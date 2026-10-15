@@ -730,6 +730,13 @@ jobs:
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
+      - name: approval helper's Swift tests (classifyToken's rows)
+        # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
+        # YubiKey mode's signing call ended, row by row — each mapping bare and
+        # wrapped in an OSStatus, the 12 s floor, −3 without 6982, an empty
+        # OSStatus, the depth cap. Built from Kind.swift + ClassifyToken.swift
+        # alone, so no token or dialog is involved; exits 1 on any FAIL row.
+        run: scripts/test-approval-helper-macos.sh "${RUNNER_TEMP}/approval-tests"
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:
