@@ -11,8 +11,8 @@ GitHub. The expectations below are this file's own statement of the rule,
 never read back from the workflow, so an edit to either side shows up as a
 failed row. Structural assertions pin what the rows cannot reach: the needs
 list is every job except the producers, those producers stay gated to a
-dispatch on main and every job they need admits that dispatch, and the job
-guards, permissions and cache settings the verdict relies on.
+dispatch on main and independent of preflight, and the job guards,
+permissions and cache settings the verdict relies on.
 """
 import difflib
 import itertools
@@ -33,20 +33,21 @@ PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-win
 # push run is also the optimized AppImage build, PRs building it unoptimized),
 # so they must succeed even when preflight skips a post-merge push.
 PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
-MANDATORY_ON_PUSH = ("preflight",) + PUSH_LANES
-# May be skipped on that push, never failed or cancelled. The Firecracker guest
-# joined them on 2026-10-14: on a push its only reader is `linux`.
-MAY_SKIP_ON_PUSH = ("guest-image-firecracker", "linux", "macos", "windows", "msrv", "docs-tracker",
-                    "agent-hooks", "fuzz", "review-probe", "ios")
+# The Firecracker guest is mandatory there too: its push run saves main's
+# kernel cache, which every PR and queue entry restores.
+MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
+# May be skipped on that push, never failed or cancelled.
+MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
+                    "review-probe", "ios")
 # Not run on pull requests (operator ruling 2026-10-14): may be skipped there,
 # never failed or cancelled; required on merge_group and on a push with run=true
 # (a direct merge, the queue-off rollback).
 NOT_ON_PR = ("msrv",)
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 PRODUCER_GUARD = "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"
-# The Firecracker guest: wherever the lanes run, and on the dispatch the
-# Linux producer needs it for.
-GUEST_IMAGE_GUARD = f"{PREFLIGHT_RUN} || ({PRODUCER_GUARD})"
+# The Firecracker guest: every event, except a dispatch off main (which
+# builds nothing).
+GUEST_IMAGE_GUARD = "github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
 NEEDS = MANDATORY_ON_PUSH + MAY_SKIP_ON_PUSH
@@ -151,12 +152,7 @@ def structure(text, all_jobs):
                 if dep not in chain:
                     chain.add(dep)
                     todo.append(dep)
-        # preflight answers run=false on every dispatch on main, so a job in
-        # the chain behind it must admit that dispatch itself, or the
-        # producer skips with it. preflight is the one job that need not.
-        gated = sorted(dep for dep in chain - {"preflight"} if "preflight" in needs_of(all_jobs[dep])
-                       and f"({PRODUCER_GUARD})" not in (job_key(all_jobs[dep], "if") or ""))
-        check(f"producer-{producer}-chain-admits-dispatch", not gated, f"preflight-gated without the dispatch arm: {gated}")
+        check(f"producer-{producer}-no-preflight", "preflight" not in chain, f"needs chain {sorted(chain)}")
         check(f"producer-{producer}-cache-untouched", "save-if" not in block)
     # A dispatch tests and merges nothing; its outcome is its producers'.
     check("gate-always-but-dispatch", job_key(gate, "if") == "always() && github.event_name != 'workflow_dispatch'",
@@ -203,8 +199,8 @@ def structure(text, all_jobs):
             check(f"guard-{name}-preflight-only", PREFLIGHT_RUN in guard and "event_name" not in guard
                   and "always()" not in guard, guard)
     guest = all_jobs["guest-image-firecracker"]
-    check("guard-guest-image-lanes-or-dispatch", job_key(guest, "if") == GUEST_IMAGE_GUARD
-          and needs_of(guest) == ["preflight"], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
+    check("guard-guest-image-all-but-dispatch-off-main", job_key(guest, "if") == GUEST_IMAGE_GUARD
+          and needs_of(guest) == [], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
 
     # A dispatch never cancels another dispatch's in-flight producers; every
     # other run keeps newest-wins within its group, and main's group is per
@@ -457,8 +453,9 @@ def verdict_rows(gate):
     verdict_row("queue-msrv-success-green", True, needs_json(msrv="success"), "merge_group")
     verdict_row("direct-merge-msrv-skipped-red", False, needs_json(msrv="skipped"), "push")
     verdict_row("direct-merge-msrv-success-green", True, needs_json(msrv="success"), "push")
-    verdict_row("push-skip-guest-image-skipped-green", True,
-                needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH}), "push")
+    verdict_row("push-skip-guest-image-skipped-red", False,
+                needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH + ("guest-image-firecracker",)}),
+                "push")
     verdict_row("direct-merge-guest-image-skipped-red", False, needs_json(**{"guest-image-firecracker": "skipped"}),
                 "push")
     # Only the job guard keeps a dispatch out: the verdict itself refuses

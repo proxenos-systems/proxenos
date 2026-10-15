@@ -18,9 +18,12 @@
 # an exception recorded by a docs commit. The facts all live in git and in the
 # run, so they are read, not written: the bump commit is the first-parent
 # commit on `main` whose `[workspace.package].version` became <version> (its
-# first parent's did not), and the run is that commit's newest
-# `workflow_dispatch` run of CI on main — its latest attempt, so a re-run of a
-# cancelled producer counts.
+# first parent's did not), and the runs are EVERY `workflow_dispatch` run of CI
+# on main for that commit (a second dispatch queues behind the first rather
+# than cancelling it, so there can be several), each at its latest attempt,
+# so a re-run of a cancelled producer counts. The version is closed when any
+# one run has all three producers green; otherwise the newest run is
+# reported, with what to do.
 #
 # The producers run on demand since 2026-10-14 (a merge builds no bundle), so
 # the close procedure dispatches them while the bump is main's tip:
@@ -29,9 +32,9 @@
 #
 # A dispatch builds the branch's tip, so once a later merge lands the bump can
 # no longer get one. A version closed before the change was judged on its
-# `push` run, which carried the producers then; with no dispatch run, that push
-# run is judged when a producer job of it ran (a push run since the change
-# lists them as skipped).
+# `push` run, which carried the producers then: a push run is judged too, but
+# only when a producer job of it ran (a push run since the change lists them
+# as skipped), and the newest dispatch run is the one reported.
 #
 # Exit: 0 closed (all three producers succeeded), 1 not closed (a producer did
 # not succeed, or the run has not finished or does not exist), 2 usage or a
@@ -74,33 +77,62 @@ if [[ -z "$bump" ]]; then
 fi
 echo "version ${version}: bumped on main by $(git log -1 --format='%h %s' "$bump")"
 
-# The newest CI run of the bump commit on main for one event, as
-# "<id>\t<url>\t<status>\t<conclusion>", or nothing.
-ci_run() {
-  gh run list --workflow ci.yml --commit "$bump" --branch main --event "$1" --limit 1 \
+# Every CI run of the bump commit on main for one event, newest first, as
+# "<id>\t<url>\t<status>\t<conclusion>" lines.
+ci_runs() {
+  gh run list --workflow ci.yml --commit "$bump" --branch main --event "$1" --limit 100 \
     --json databaseId,url,status,conclusion \
-    --jq '.[0] | select(. != null) | [(.databaseId|tostring), .url, .status, (.conclusion // "")] | @tsv' \
+    --jq '.[] | [(.databaseId|tostring), .url, .status, (.conclusion // "")] | @tsv' \
     2>/dev/null
 }
 run_jobs() {
   gh run view "$1" --json jobs \
     --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null
 }
+# Print the three producers' outcomes from a run's jobs; succeed iff all
+# three succeeded.
+producers_green() {
+  local producer line job_status job_conclusion green=0
+  for producer in proxd-artifact-linux proxd-artifact-macos proxd-artifact-windows; do
+    line="$(awk -F'\t' -v p="$producer" '$1 == p' <<<"$1")"
+    if [[ -z "$line" ]]; then
+      printf '  %-24s missing from the run\n' "$producer"
+      green=1
+      continue
+    fi
+    IFS=$'\t' read -r _ job_status job_conclusion <<<"$line"
+    printf '  %-24s %s\n' "$producer" "${job_conclusion:-$job_status}"
+    [[ "$job_conclusion" == success ]] || green=1
+  done
+  return "$green"
+}
 
-run="$(ci_run workflow_dispatch)" || { echo "cannot list CI runs for ${bump}" >&2; exit 2; }
-if [[ -n "$run" ]]; then
-  IFS=$'\t' read -r run_id run_url run_status run_conclusion <<<"$run"
-  jobs="$(run_jobs "$run_id")" || { echo "cannot read the jobs of run ${run_id}" >&2; exit 2; }
-else
-  # Before 2026-10-14 the push run carried the producers; it counts only if
-  # it has them, since a push run after that date never does.
-  run="$(ci_run push)" || { echo "cannot list CI runs for ${bump}" >&2; exit 2; }
-  if [[ -n "$run" ]]; then
-    IFS=$'\t' read -r run_id run_url run_status run_conclusion <<<"$run"
-    jobs="$(run_jobs "$run_id")" || { echo "cannot read the jobs of run ${run_id}" >&2; exit 2; }
-    awk -F'\t' '$1 ~ /^proxd-artifact-/ && $3 != "skipped" { found = 1 } END { exit !found }' <<<"$jobs" || run=""
-  fi
-fi
+# Closed by ANY run with three green producers; otherwise report the newest
+# candidate (dispatch runs first, newest first).
+run="" jobs=""
+for event in workflow_dispatch push; do
+  runs="$(ci_runs "$event")" || { echo "cannot list CI runs for ${bump}" >&2; exit 2; }
+  while IFS=$'\t' read -r id url status conclusion; do
+    [[ -n "$id" ]] || continue
+    these="$(run_jobs "$id")" || { echo "cannot read the jobs of run ${id}" >&2; exit 2; }
+    # Before 2026-10-14 a push run carried the producers; a later one lists
+    # them skipped and built nothing, so it is not a candidate.
+    if [[ "$event" == push ]] &&
+       ! awk -F'\t' '$1 ~ /^proxd-artifact-/ && $3 != "skipped" { found = 1 } END { exit !found }' <<<"$these"; then
+      continue
+    fi
+    if producers_green "$these" >/dev/null; then
+      echo "run ${id} (${status}${conclusion:+ / $conclusion}): ${url}"
+      producers_green "$these"
+      echo "CLOSED: ${version}'s three bundle producers succeeded"
+      exit 0
+    fi
+    if [[ -z "$run" ]]; then
+      run="$id" jobs="$these"
+      run_id="$id" run_url="$url" run_status="$status" run_conclusion="$conclusion"
+    fi
+  done <<<"$runs"
+done
 if [[ -z "$run" ]]; then
   echo "NOT CLOSED: no CI workflow_dispatch run on main for ${bump}"
   # GitHub's tip NOW, not the fetch at the top: the queue may have merged since.
@@ -116,24 +148,7 @@ if [[ -z "$run" ]]; then
   exit 1
 fi
 echo "run ${run_id} (${run_status}${run_conclusion:+ / $run_conclusion}): ${run_url}"
-
-closed=1
-for producer in proxd-artifact-linux proxd-artifact-macos proxd-artifact-windows; do
-  line="$(awk -F'\t' -v p="$producer" '$1 == p' <<<"$jobs")"
-  if [[ -z "$line" ]]; then
-    printf '  %-24s missing from the run\n' "$producer"
-    closed=0
-    continue
-  fi
-  IFS=$'\t' read -r _ job_status job_conclusion <<<"$line"
-  printf '  %-24s %s\n' "$producer" "${job_conclusion:-$job_status}"
-  [[ "$job_conclusion" == success ]] || closed=0
-done
-
-if [[ "$closed" -eq 1 ]]; then
-  echo "CLOSED: ${version}'s three bundle producers succeeded"
-  exit 0
-fi
+producers_green "$jobs" || true
 if [[ "$run_status" != completed ]]; then
   echo "NOT CLOSED: run ${run_id} is ${run_status}; re-run this check when it finishes"
   exit 1

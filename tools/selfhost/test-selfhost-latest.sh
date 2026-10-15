@@ -32,18 +32,24 @@ cat >"$tmp/bin/gh" <<'EOF'
 set -uo pipefail
 echo "gh $*" >>"$FAKE/calls"
 R=repos/test/repo
+listing() {
+  jq -Rn '[inputs | select(length > 0) | split("\t")
+    | {sha: .[0], commit: {committer: {date: (.[1] // "2026-10-01T00:00:00Z")}}}]' <"$1"
+}
 case "$*" in
   "api $R/commits/main --jq .sha")
     [ -e "$FAKE/headfail" ] && exit 1
     cat "$FAKE/head" ;;
-  "api $R/commits?sha=main&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
-    cat "$FAKE/list" ;;
+  # Listings are "<sha>[<TAB><committer date>]" lines, served as the API's JSON
+  # so the production --jq runs; an undated commit predates the push cutover.
+  "api $R/commits?sha=main&per_page=100 --jq "*) [ -e "$FAKE/listfail" ] && exit 1
+    listing "$FAKE/list" | jq -r "$4" ;;
   # The branch lane: a branch's head and commit listing (one branch per scenario).
   "api $R/branches/"*" --jq .commit.sha")
     [ -e "$FAKE/nobranch" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$FAKE/bhead" ;;
-  "api $R/commits?sha="*"&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
-    cat "$FAKE/blist" ;;
+  "api $R/commits?sha="*"&per_page=100 --jq "*) [ -e "$FAKE/listfail" ] && exit 1
+    listing "$FAKE/blist" | jq -r "$4" ;;
   "api $R/actions/runs?head_sha="*)
     sha="${2#"$R"/actions/runs?head_sha=}"; sha="${sha%%&*}"
     [ -e "$FAKE/err.$sha" ] && exit 1
@@ -453,6 +459,44 @@ mainrun producerless-not-red head1 8721 completed success push; job producerless
 mainrun producerless-not-red prev1 8722 completed success push
 mainrun producerless-not-red old1 8723 completed success workflow_dispatch; job producerless-not-red 8723 macos success
 resolve producerless-not-red macos 0 8723/old1 'push run 8721 built no' '' 'passed over'
+
+# A run still going with NO producer job listed yet (review #650 delta A): the
+# producer may be waiting on its needs, so it is a build in progress (passed
+# over, spends budget), not a run that built nothing.
+scenario in-progress-no-job-is-pending
+put in-progress-no-job-is-pending head head1; put in-progress-no-job-is-pending list $'head1\nprev1'
+mainrun in-progress-no-job-is-pending head1 8731 in_progress "" workflow_dispatch
+mainrun in-progress-no-job-is-pending prev1 8732 completed success workflow_dispatch; job in-progress-no-job-is-pending 8732 macos success
+resolve in-progress-no-job-is-pending macos 0 8732/prev1 'run 8731 is in_progress; proxd-artifact-macos not scheduled yet or still building' '' 'built no'
+if grep -Fq 'passed over 1 newer' <<<"$OUT"; then verdict in-progress-no-job-counts-as-build ok
+else verdict in-progress-no-job-counts-as-build 'an in-progress run with no job yet must count as a build'; fi
+# Control: the same empty job list on a COMPLETED run built nothing.
+scenario completed-no-job-built-nothing
+put completed-no-job-built-nothing head head1; put completed-no-job-built-nothing list $'head1\nprev1'
+mainrun completed-no-job-built-nothing head1 8741 completed success workflow_dispatch
+mainrun completed-no-job-built-nothing prev1 8742 completed success workflow_dispatch; job completed-no-job-built-nothing 8742 macos success
+resolve completed-no-job-built-nothing macos 0 8742/prev1 'workflow_dispatch run 8741 built no' '' 'passed over'
+
+# Push runs after the cutover never carry producers (review #650 delta D): a
+# commit committed on or after LATEST_PUSH_PRODUCERS_UNTIL is not asked for
+# push runs (post1's fixture would be green if it were); one before it still
+# finds its push bundle; HEAD, prepended with no date, asks both events.
+scenario push-cutover
+put push-cutover head head1
+printf '%s\n' head1 $'post1\t2026-10-20T09:00:00Z' $'edge1\t2026-10-16T00:00:00Z' $'pre1\t2026-10-12T09:00:00Z' >"$tmp/push-cutover/list"
+mainrun push-cutover head1 8751 completed success push; job push-cutover 8751 macos skipped
+mainrun push-cutover post1 8752 completed success push; job push-cutover 8752 macos success
+mainrun push-cutover edge1 8753 completed success push; job push-cutover 8753 macos success
+mainrun push-cutover pre1 8754 completed success push; job push-cutover 8754 macos success
+resolve push-cutover macos 0 8754/pre1 'push run 8751 built no'
+OUT="$(cat "$tmp/push-cutover/calls")"
+if grep -q 'head_sha=post1&event=push' "$tmp/push-cutover/calls" || grep -q 'head_sha=edge1&event=push' "$tmp/push-cutover/calls"; then
+  verdict push-cutover-no-post-cutover-push-call 'asked a post-cutover commit for push runs'
+elif ! grep -q 'head_sha=post1&event=workflow_dispatch' "$tmp/push-cutover/calls"; then
+  verdict push-cutover-no-post-cutover-push-call 'did not ask the post-cutover commit for dispatch runs'
+else verdict push-cutover-no-post-cutover-push-call ok; fi
+if grep -q 'head_sha=head1&event=push' "$tmp/push-cutover/calls"; then verdict push-cutover-head-asks-push ok
+else verdict push-cutover-head-asks-push 'HEAD (undated) was not asked for push runs'; fi
 
 # The walk budget counts builds, not commits (review #650 F3): 45 merges
 # whose push runs built nothing sit above the last dispatch, past the

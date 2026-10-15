@@ -182,7 +182,9 @@ them, and those stay installable while they live. A commit with no run, or
 whose runs skipped the producer (every push run since 2026-10-14), is not a
 build: it consumes only the separate 100-commit probe budget, which includes
 the prepended HEAD, so a run of merges since the last dispatch cannot crowd
-it out. The first success wins. If HEAD itself has no green build for this
+it out. A commit committed after the cutover (`LATEST_PUSH_PRODUCERS_UNTIL`,
+set a little after it) is not asked for push runs at all; HEAD always is.
+The first success wins. If HEAD itself has no green build for this
 platform (never dispatched, still building, failed, or its run not
 registered yet) it says so, names the dispatch that would build it, and
 installs the newest green one, naming how many builds it passed over. An API error stops the install; it is never read as "no run". The

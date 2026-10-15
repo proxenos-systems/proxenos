@@ -20,7 +20,7 @@ it, and what to check when something queues.
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` (with `bundle-sbom`) | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware); ON DEMAND since 2026-10-14: only a `workflow_dispatch` of `ci.yml` on `main` runs them, never a push; that run skips the test lanes, a dispatch off `main` fails in `preflight`, and dispatches never cancel each other | — | — |
-| `guest-image-firecracker` | HOSTED permanently (its image ends up in the attested Linux bundle); runs wherever the test lanes run (`preflight` `run` true) and on a `ci.yml` dispatch on `main`, so a merge `preflight` skips builds no guest | — | — |
+| `guest-image-firecracker` | HOSTED permanently (its image ends up in the attested Linux bundle); runs on every pull request, queue entry and push to `main` (the push run saves main's kernel cache, about 4 hosted minutes per merge) and on a `ci.yml` dispatch on `main`; skips a dispatch off `main` | — | — |
 | the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above, which is dispatched from `main` only) | — | — |
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |

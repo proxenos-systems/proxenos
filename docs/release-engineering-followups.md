@@ -637,7 +637,8 @@ links here rather than carrying the detail inline.
   --locked` at the root and in `ee/`. Since 2026-10-14 (operator ruling) it
   skips pull requests: it runs on queue entries and on a push to main that
   `preflight` could not prove tested (a direct merge, the queue-off
-  rollback), and ci-gate accepts it skipped only on a pull request. It
+  rollback), and ci-gate accepts it skipped on a pull request and under the
+  push-skip rule (a push whose tree the queue or the PR already tested). It
   proves compilation only, on Linux: not the tests, the `desktop` feature,
   macOS or Windows. Because of `--locked`, only a PR that edits a lockfile
   can break it, and that PR's queue entry goes red. The two ways out are to

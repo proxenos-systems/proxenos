@@ -555,23 +555,31 @@ LATEST_RUN_SHA=""
 # (including the prepended HEAD), which caps the API calls.
 LATEST_WALK_MAX=40
 LATEST_PROBE_MAX=100
+# ci.yml push runs stopped carrying producers when #650 merged (2026-10-14), so
+# a commit committed later is not asked for push runs at all: each such ask
+# would cost API calls and could only answer "built nothing". Deliberately set
+# AFTER the merge: a commit between the two is asked needlessly, never
+# skipped wrongly, so the error can only be extra calls, not a missed bundle.
+# HEAD is prepended with no date and asks every event.
+LATEST_PUSH_PRODUCERS_UNTIL="2026-10-16T00:00:00Z"
 # resolve_anchored_run <os> <ref> <head sha> <workflow path>
 #                      <events, space-separated, preferred first>
 #                      <artifact retention days> <hint for an empty result> <label>
 resolve_anchored_run() {
     local os="$1" ref="$2" head="$3" wf_path="$4" events="$5" days="$6" hint="$7" label="$8"
-    local arch name list order sha event ran built line run_id run_status job art
+    local arch name list order sha date event ran built line run_id run_status job art
     local probes=0 builds=0 passed=0 expired_id="" expired_sha=""
     local head_built="" head_unbuilt=""
     local event_label="${events// / or }"
     ANCHORED_RUN_ID="" ANCHORED_RUN_SHA="" ANCHORED_PASSED=0 ANCHORED_HEAD_REASON=""
     read -r _ arch <<<"$(host_os_arch)"
     name="proxd-${os}-${arch}"
-    list="$(gh api "repos/${GH_REPO}/commits?sha=${ref}&per_page=100" --jq '.[].sha' 2>/dev/null)" \
+    # "<sha>\t<committer date>" per commit; the date only gates the push ask.
+    list="$(gh api "repos/${GH_REPO}/commits?sha=${ref}&per_page=100" --jq '.[] | [.sha, .commit.committer.date] | @tsv' 2>/dev/null)" \
         || die "cannot list ${label}'s recent commits from the GitHub API"
     # HEAD first (the listing can lag it), then the listing minus HEAD.
-    order="$(printf '%s\n%s\n' "$head" "$list" | awk 'NF && !seen[$0]++')"
-    while read -r sha; do
+    order="$(printf '%s\n%s\n' "$head" "$list" | awk -F'\t' 'NF && !seen[$1]++')"
+    while IFS=$'\t' read -r sha date; do
         probes=$((probes + 1))
         [ "$probes" -le "$LATEST_PROBE_MAX" ] || break
         # One verdict per COMMIT across its events and runs: `ran` (any run),
@@ -582,6 +590,12 @@ resolve_anchored_run() {
         # A later event is asked only when the earlier ones have no live
         # bundle for this commit, so a dispatch build wins over a push build.
         for event in $events; do
+            # Digits only: `[[ < ]]` collates by locale, which may skip
+            # punctuation; both are GitHub's fixed `YYYY-MM-DDTHH:MM:SSZ`.
+            if [ "$event" = push ] && [ -n "$date" ] \
+                && ! [[ "${date//[!0-9]/}" < "${LATEST_PUSH_PRODUCERS_UNTIL//[!0-9]/}" ]]; then
+                continue
+            fi
             # Other workflows share the endpoint; a green CI run may be beyond
             # its first page. A failed later page is still an API error.
             line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=${event}&branch=${ref}" \
@@ -597,6 +611,10 @@ resolve_anchored_run() {
                 job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
                     --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"pending\")" 2>/dev/null)" \
                     || die "cannot read the jobs of run ${run_id} from the GitHub API"
+                # No such job on a run still going: the producer may just not be
+                # scheduled yet (waiting on its needs), so it is a build in
+                # progress, not a run that built nothing.
+                if [ -z "$job" ] && [ "$run_status" != completed ]; then job=unscheduled; fi
                 case "$job" in
                     "" | skipped)
                         # This run built no bundle for this platform: neither
@@ -627,6 +645,8 @@ resolve_anchored_run() {
                 if [ "$sha" = "$head" ] && [ -z "$head_built" ]; then
                     if [ "$job" = pending ]; then
                         head_built="run ${run_id} is ${run_status} and its proxd-artifact-${os} job has not finished"
+                    elif [ "$job" = unscheduled ]; then
+                        head_built="run ${run_id} is ${run_status}; proxd-artifact-${os} not scheduled yet or still building"
                     else
                         head_built="run ${run_id}: proxd-artifact-${os} ${job}"
                     fi

@@ -45,8 +45,8 @@ Within `0.x`:
   is not claimed until that run's three producers are green. GitHub cannot gate the
   merge on post-merge jobs, so the close is CHECKED, not recorded:
   `tools/release/verify-close.sh <version>` finds the bump's merge commit from git and
-  its CI dispatch run (a version closed before 2026-10-14: its push run), and exits 0
-  only when all three producers succeeded (a failed or cancelled producer: re-run it
+  its CI dispatch runs (a version closed before 2026-10-14: its push run), and exits 0
+  only when one of those runs has all three producers succeeded (a failed or cancelled producer: re-run it
   on that run, `gh run rerun <id> --failed`, which rebuilds the same commit; a
   fix-forward commit is not the bump, so if the bump can no longer be built, the
   operator decides how the version closes). Each `main` commit has its own CI
