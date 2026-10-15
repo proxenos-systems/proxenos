@@ -14,9 +14,10 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 
 use super::*;
-use crate::apdu::tests::G1_DIGEST;
 use crate::protocol::{hex, unhex};
-use crate::rig::{Clock, FakeDesktop, ReplayCard, ReplayCards, Sent, Step, recorded_one};
+use crate::rig::{
+    Clock, FakeDesktop, G1_DIGEST, ReplayCard, ReplayCards, Sent, Step, recorded_one,
+};
 
 /// 7.0's G1 request (`docs/prds/gortyn/results/transcripts/M7.0-g1-vector.txt`).
 const G1_REQUEST: &str = "70726f78656e6f732d617070726f76616c2d76310000000000000000087373682d7369676e000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f4ee6f8515170e090669387ae3f7fd9f109a47ba2be609bb7225ad7e5759d6ff3";
@@ -148,6 +149,11 @@ fn the_g1_vector_signs_end_to_end() {
     // GA run in a transaction: nothing may land between the VERIFY and the
     // signature it authorizes (#643's review).
     assert_eq!(desktop.asked.as_deref(), Some(SHEET));
+    // The banner (P7-12) carries the same line, posted just before the prompt.
+    assert_eq!(
+        desktop.calls,
+        [format!("banner {SHEET}"), format!("pin {SHEET}")]
+    );
     let sent = sent.borrow();
     assert_eq!(
         sent.instructions(),
@@ -410,6 +416,7 @@ fn each_readiness_failure_is_its_string_before_ready() {
             "{name}"
         );
         assert!(desktop.asked.is_none(), "{name}");
+        assert!(desktop.calls.is_empty(), "no banner before ready: {name}");
     }
 
     // Another client's applet switch between SELECT and GET METADATA: the

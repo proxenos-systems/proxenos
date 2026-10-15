@@ -413,11 +413,12 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
-        # `--exclude proxenos-factor`: the Linux YubiKey helper links
-        # pcsc-lite, which the self-hosted pool does not carry; it builds and
-        # tests on its own hosted job, `factor-helper` (operator ruling
-        # 2026-10-14). Every `--workspace` step of this lane excludes it.
-        run: cargo clippy --workspace --exclude proxenos-factor --all-targets -- -D warnings
+        # `--exclude proxenos-factor --exclude proxenos-piv-card`: the Linux
+        # YubiKey helper and its PIV card crate (7.2b's split) link pcsc-lite,
+        # which the self-hosted pool does not carry; they build and test on
+        # their own hosted job, `factor-helper` (operator ruling 2026-10-14).
+        # Every `--workspace` step of this lane excludes both.
+        run: cargo clippy --workspace --exclude proxenos-factor --exclude proxenos-piv-card --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
         # `spikes/iroh-mesh` is its own workspace, so no `--workspace` step
         # compiles it — yet `mesh-root` and the three verifier examples are what
@@ -481,15 +482,15 @@ jobs:
             echo "::error::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it and writable Bind creates are refused; raise the runner's LimitNOFILE"
             exit 1
           fi
-          cargo nextest run --workspace --exclude proxenos-factor --profile ci
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
         # normative compile_fail structural guards (secret.rs, pass.rs).
-        run: cargo test --doc --workspace --exclude proxenos-factor
+        run: cargo test --doc --workspace --exclude proxenos-factor --exclude proxenos-piv-card
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace --exclude proxenos-factor
+        run: cargo doc --no-deps --workspace --exclude proxenos-factor --exclude proxenos-piv-card
       - name: no-mesh opt-out check
         # 2026-08-07 (the ADR 0015 addendum): mesh is ON by default, so the
         # `--workspace` steps above ARE the mesh lane — workspace feature
@@ -728,7 +729,14 @@ jobs:
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
-          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let key = yubikeyReadiness\(file, context\)')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
+      - name: approval helper's Swift tests (classifyToken's rows)
+        # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
+        # YubiKey mode's signing call ended, row by row — each mapping bare and
+        # wrapped in an OSStatus, the 12 s floor, −3 without 6982, an empty
+        # OSStatus, the depth cap. Built from Kind.swift + ClassifyToken.swift
+        # alone, so no token or dialog is involved; exits 1 on any FAIL row.
+        run: scripts/test-approval-helper-macos.sh "${RUNNER_TEMP}/approval-tests"
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:
@@ -1174,7 +1182,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
-            libz3-dev pkg-config
+            libz3-dev libpcsclite-dev pkg-config
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1360,7 +1368,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
-            libz3-dev pkg-config
+            libz3-dev libpcsclite-dev pkg-config
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1718,7 +1726,7 @@ jobs:
       - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev pkg-config zstd
+          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config zstd
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
@@ -1740,7 +1748,7 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image + Firecracker guest)
+      - name: Build proxd + proxenos-test-client + proxenos-ssh + proxenos-factor (release, real base image + Firecracker guest)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
         # via Docker (preinstalled here), so the published proxd can create
         # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
@@ -1751,7 +1759,19 @@ jobs:
         # register_backend is guarded on it being executable, so a bundle
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+        #
+        # proxenos-factor, the YubiKey approval helper (gortyn/phase-7, P7-15),
+        # links pcsc-lite (libpcsclite-dev above); package-proxd-bundle.sh
+        # refuses a Linux bundle without it.
+        #
+        # proxd in a cargo invocation of its own, as the AppImage builds it:
+        # cargo unifies dependency features across the packages one build
+        # names, so a proxd built beside its companions could differ from the
+        # AppImage's. One rule on every Linux path that ships proxd (#651's
+        # review): its features never depend on which path built it.
+        run: |
+          cargo build --release -p proxenos-daemon
+          cargo build --release -p proxenos-test-client -p proxenos-ssh -p proxenos-factor
       - name: Fetch the pinned Firecracker VMM
         # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
         # built 2026-10-01): fetch.sh downloads the upstream release, refuses
@@ -1777,7 +1797,7 @@ jobs:
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
-            --binary proxenos-ssh \
+            --binary proxenos-ssh --binary proxenos-factor \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
@@ -2468,7 +2488,8 @@ jobs:
           rustc +1.91.0 -vV
       - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev + libpcsclite-dev
         # The linux lane's hosted set, for the same build scripts, plus
-        # pcsc-lite for proxenos-factor (which the linux lane excludes).
+        # pcsc-lite for proxenos-factor and proxenos-piv-card (which the
+        # linux lane excludes).
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
       - name: Provide empty prebuilt base image
         # proxenos-sandbox's build.rs would build the real base image (podman
@@ -2485,9 +2506,11 @@ jobs:
 
   factor-helper:
     # proxenos-factor, the Linux YubiKey PIV approval helper (gortyn/phase-7,
-    # P7-6), on its own: it links pcsc-lite (pcsc-sys's pkg-config probe),
-    # which the self-hosted pool does not carry, so the linux lane builds the
-    # workspace without it and this hosted job builds, lints and tests it
+    # P7-6), and proxenos-piv-card, its PIV commands and PC/SC transport
+    # (split out in 7.2b, shared with the Mac helper's FFI), on their own:
+    # both link pcsc-lite (pcsc-sys's pkg-config probe), which the self-hosted
+    # pool does not carry, so the linux lane builds the workspace without them
+    # and this hosted job builds, lints and tests them
     # (operator ruling 2026-10-14: hosted, only the small binary, a few
     # minutes). Nothing here touches a card or pcscd: the tests replay the
     # exchanges 7.0 recorded. No rust-cache: one small crate, cold in minutes.
@@ -2511,14 +2534,14 @@ jobs:
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
         with:
           tool: cargo-nextest
-      - name: clippy (proxenos-factor)
-        run: cargo clippy --locked -p proxenos-factor --all-targets -- -D warnings
-      - name: test (proxenos-factor)
-        run: cargo nextest run --locked -p proxenos-factor --profile ci
-      - name: doc (proxenos-factor)
+      - name: clippy (proxenos-factor, proxenos-piv-card)
+        run: cargo clippy --locked -p proxenos-factor -p proxenos-piv-card --all-targets -- -D warnings
+      - name: test (proxenos-factor, proxenos-piv-card)
+        run: cargo nextest run --locked -p proxenos-factor -p proxenos-piv-card --profile ci
+      - name: doc (proxenos-factor, proxenos-piv-card)
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --no-deps -p proxenos-factor
+        run: cargo doc --locked --no-deps -p proxenos-factor -p proxenos-piv-card
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
@@ -2575,6 +2598,7 @@ jobs:
     # the PR's text shaped, is silent until a review relies on it. And
     # scripts/check-action-pins.py: a pin check that wrongly passes lets a
     # movable `@v5` back into every lane, so its fixtures run before the tree.
+    # And the Mac signing-files pin's mutation twin (gortyn/phase-7, P7-15).
     # It needs PyYAML on the system python3; the runner image's yamllint
     # carries its own copy in a pipx venv, so the step below checks first.
     needs: preflight
@@ -2596,6 +2620,13 @@ jobs:
         run: python3 .codex/hooks/test_patch_parser.py
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
+      - name: Mac signing-files pin, its mutation twin (macos/tools/test-assert-signing-files.sh)
+        # gortyn/phase-7 P7-15 (ruled 2026-10-13): the pin itself
+        # (macos/tools/assert-signing-files.sh) is hand-run against the
+        # integration branch, never on the PR lane, so a pin that wrongly
+        # passes is silent; this twin proves it fires, on one-byte edits to
+        # each pinned path in a scratch repository, never the checkout.
+        run: macos/tools/test-assert-signing-files.sh
       - name: ci-gate table (scripts/ci-gate-table.py)
         run: python3 scripts/ci-gate-table.py
       - name: change-filter table (scripts/ci-change-filter-table.py)

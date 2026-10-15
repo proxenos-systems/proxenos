@@ -212,17 +212,18 @@ if [ "$tier" = app ]; then
   echo "GATE: PASSED (app)"; exit 0
 fi
 
-# gortyn/7.2a: proxenos-factor, the Linux YubiKey helper, links pcsc-lite on
-# Linux (pcsc-sys's pkg-config probe, or the PCSC_LIB_DIR/PCSC_LIB_NAME hatch
-# — README, "Building from source"). A box that carries neither — the
-# self-hosted CI pool, whose nightly refresh runs this gate — sets
-# PROXENOS_GATE_NO_PCSC=1: the workspace steps exclude that one crate, and a
-# named SKIP says so (CI's hosted `factor-helper` job builds and tests it).
+# gortyn/7.2a: proxenos-factor, the Linux YubiKey helper, and (7.2b)
+# proxenos-piv-card, its PIV card crate, link pcsc-lite on Linux (pcsc-sys's
+# pkg-config probe, or the PCSC_LIB_DIR/PCSC_LIB_NAME hatch — README,
+# "Building from source"). A box that carries neither — the self-hosted CI
+# pool, whose nightly refresh runs this gate — sets PROXENOS_GATE_NO_PCSC=1:
+# the workspace steps exclude those two crates, and a named SKIP says so
+# (CI's hosted `factor-helper` job builds and tests them).
 # Never automatic: a box that should carry pcsc-lite fails loudly instead.
 workspace=(--workspace)
 if [ "${PROXENOS_GATE_NO_PCSC:-}" = 1 ]; then
-  workspace=(--workspace --exclude proxenos-factor)
-  echo "SKIP  proxenos-factor: PROXENOS_GATE_NO_PCSC=1 (no pcsc-lite here; CI's factor-helper job covers it)"
+  workspace=(--workspace --exclude proxenos-factor --exclude proxenos-piv-card)
+  echo "SKIP  proxenos-factor, proxenos-piv-card: PROXENOS_GATE_NO_PCSC=1 (no pcsc-lite here; CI's factor-helper job covers them)"
 fi
 
 # Every checked-in Cargo.lock resolves `--locked`. FIRST, before any cargo

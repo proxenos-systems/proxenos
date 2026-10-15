@@ -1606,6 +1606,103 @@ splice below was run, failed and restored):*
   no label escape, so the pin stays hand-run (ruled 2026-10-13: "may get
   added to CI later but not yet").
 
+*Close texts (2026-10-14, gortyn/7.2b — the Linux banner, the Mac mode and its raw reads,
+packaging and the Mac signing-files pin; built on mac-dev and odin-dev with the operator
+present, two sub-PRs into `gortyn/phase-7`: #644 (merged `e4307f9d`, head `595ea776`, CI
+run 38655736271 green on every lane) and #651 (head `0d9ed172`, CI run 38681756273 green
+on every lane, its `/review` CLEAR after two rounds; Branch bundles run 38688864198 green
+on all seven jobs); the Mac arms 2026-10-14 (#644's E0–E6 and E2′–E6′,
+`results/transcripts/M7.2b-mac-arms.txt`; #651's F1–F4 and G12,
+`results/transcripts/M7.2b-sub-pr-2-arms.txt`) and the Linux banner at odin's desktop
+2026-10-14 23:43 PDT; the record `results/M7.2b.jsonl`; every splice below was run,
+failed and restored):*
+
+- **P7-12 — The banner** At every ask, after `ready` and before the PIN prompt,
+  `/usr/bin/notify-send` (never `PATH`) posts "Proxenos", the sheet line and the touch
+  cue "Enter the PIN, then touch the YubiKey when it blinks." on the session bus step 7
+  resolved (`Display::get("DBUS_SESSION_BUS_ADDRESS")`). Its environment is the
+  display's names only, its body `&`/`<`/`>`-escaped (no sheet proxd writes holds one),
+  its wait at most 1 s, then killed; `enroll` posts none. Seen at odin's KDE desktop
+  2026-10-14 23:43 PDT on the Linux branch bundle's own `proxenos-factor` (sha256
+  `550b6bf3…32ce`), launched in the user manager's context as proxd spawns it: the banner
+  photographed (`results/transcripts/M7.2b-l1-banner.jpg`), the ask `ok`, verified under
+  39070350's key. Deviation (ruled 2026-10-14, the operator: "A is fine"): no WARN. The
+  helper has no channel for one (proxd nulls its stderr, `runner.rs:304`;
+  `proxenos-approval/1` has no warning line), so a skipped or failed banner is silent, as
+  on the Mac, and never a refusal; the wording here is corrected at 7.4. Discriminates:
+  the `<` escape removed, `--` dropped or the environment not cleared →
+  `the_sheet_and_the_cue_post_on_the_resolved_bus_with_only_its_names` red; the bus
+  unchecked → `no_bus_address_is_skipped_unrun` red; a 6 s wait →
+  `a_failure_is_let_go_and_a_hang_is_killed_at_the_wait` red; the call removed from
+  `answer` → `the_g1_vector_signs_end_to_end` red.
+- **P7-14 — The Mac mode** One binary, both kinds: the Swift format-2 reader; `sign` and
+  `enroll --kind yubikey_piv` through CryptoTokenKit, one `SecKeyCreateSignature` per ask
+  (one PIN dialog, never a second); low-S through the linked `proxenos-factor-ffi` (its
+  own workspace, lock, security-PRs-ON dependabot entry and macos-lane gate step; a
+  high-S arm); `enroll` takes `--serial`, `--attestation` and `--attestation-issuer`,
+  decodes the LEAF through the shim (Swift parses no X.509) and refuses before writing;
+  the `osascript` banner with the touch cue and, at a touch expiry, "No touch on the
+  YubiKey: this request was not approved." (#644). The token's raw reads, through
+  `proxenos-piv-card` (#651, D1 ruled B-Rust: 7.2a's APDUs, serial pinning and readiness
+  rules, shared, so the Mac reaches Linux's verdicts with Linux's code): readiness before
+  `ready` (`smartcard_unavailable`, `token_absent`, `token_busy`, `key_invalidated`,
+  `pin_blocked`); after a CryptoTokenKit −5, the retry read names it (0 → `pin_blocked`,
+  any left → `pin_wrong`, the token held or gone → `token_busy` / `token_absent`, any other
+  failure `pin_blocked`); `enroll`'s GET METADATA / GET SERIAL cross-check (Q1-b's "run
+  it" default) and the PIN's retries before the PIN; an f9 issuer refused unless ONE DER
+  certificate (the operator's addition, 2026-10-14); `classifyToken`'s rows in a test
+  executable on the macos lane (D5, option 3). Every raw read is transaction-free,
+  before or after CryptoTokenKit's call, never during it (G4). Observed: #644's E0–E6
+  and E2′–E6′ (the PIN dialog naming the request, three screenshots; E1's file a daemon
+  test vector); #651's F1 (`ok`, verified: the raw readiness passed, so macOS names the
+  reader "Yubico YubiKey …"), F2 (`token_absent` at 54 ms, unplugged), F3 (`enroll` `ok`
+  on 39070350, the fingerprint 7.2a's Linux enroll recorded) and F4 (the test key only:
+  three wrong PINs → `pin_blocked` by the raw read, then a PUK unblock); 31781758 was
+  sent no wrong PIN. Deviations: (1) G12 FAILS (2026-10-14: after CryptoTokenKit's
+  −3/6982 the PIV applet is deselected, `6d00`, and after a SELECT the touched GA answers
+  `6982`), so A+ stands: the "no touch" banner, then proxd's deadline
+  (`approval_timeout`); `touch_timeout` is shelved as `future/0260`, per its Warrant;
+  (2) a wrong PIN is not `pin_wrong` at once: Apple's dialog re-asks in place, so one ask
+  can spend every try (G9 d2; D2 accepted, (i)), and the item's arm is the −5's read
+  above; (3) the PIN dialog names its own request (`localizedReason`, #644's 47fc6692),
+  not the plan-time "Apple's text", corrected at 7.4; (4) the touch floor is 12 s from
+  the call's start (ruled 2026-10-14). Discriminates: E1's vector spliced (the serial,
+  the printed fingerprint, the policy) →
+  `the_mac_helpers_enrolled_file_reads_as_one_yubikey_factor` red; the shim's
+  `pin_blocked` → CARD → `each_readiness_failure_is_its_code` red, no fresh SELECT →
+  `pin_retries_is_a_fresh_select_then_the_counter` red, `serial_mismatch` or `imported`
+  remapped → `the_cross_check_holds_the_token_to_its_attestation` red, a PEM accepted →
+  `the_issuer_check_admits_one_der_certificate_only` red; the moved cross-check's key,
+  either serial, origin, policy or status unchecked → `every_disagreement_refuses` or
+  `slot_metadata_refuses_each_rule` red; the classifier's depth cap at 7, its floor
+  strict, 6982 unchecked, −5 as #644's mapping, no descent or −25308 unmapped, and the
+  −5 read's held token back to `pin_blocked` or its off-by-one → each its Swift rows red.
+- **P7-15 — Packaging** A Linux bundle must carry `proxenos-factor`
+  (`package-proxd-bundle.sh` refuses one without, by name); ci.yml's
+  `proxd-artifact-linux`, branch-bundles.yml and release.yml install `libpcsclite-dev`
+  and build it, with proxd in a cargo invocation of its own on every Linux path that
+  ships it (#651's review: its features never depend on its companions; measured, the
+  helper's own build 13.16 s). Proved by Branch bundles 38688864198: its Linux bundle
+  carries the helper (sha256 `550b6bf3…32ce`), the binary P7-12's arm ran. selfhost
+  installs it in `builds/<sha>/` beside proxd, prunes it with its build and names it in
+  `status`; a source build without pcsc-lite WARNs and installs without it, never a
+  stale copy. The DMG's file list is unchanged (the helper is still one Mach-O);
+  `check-approval-helper-macos.sh` passes (the macos lane; the evidence helper built
+  locally). The macOS signing-files pin `macos/tools/assert-signing-files.sh <base-ref>`,
+  hand-run: every pinned path in the tree, byte-unchanged against the merge base, and
+  nothing untracked inside one; its mutation twin `macos/tools/test-assert-signing-files.sh`
+  is the only part on the PR lane (`agent-hooks`). Deviations: (1) the pin holds a FIFTH
+  path, `crates/proxenos-piv-card/` (ruled 2026-10-14, the operator: "pin the fifth
+  path"); (2) the release AppImage carries `proxenos-factor` too, copied beside the
+  stable proxd by the app's `deploy_bundled_copies` (the operator: "probably include it
+  with release whichever is more straightforward"); (3) the pin's FAIL line for this
+  phase's intended change is in 0b20f37f's body and #651's description, since no earlier
+  commit had the pin to run. Discriminates: the twin turns red on each enforcer splice
+  (check 2 always passing, check 3 removed, check 1 never recording, the fifth path
+  dropped, the changed files unnamed); `test-selfhost-layout.sh` turns red with the
+  install removed, the prune entry removed, the WARN removed or the stamp gated on
+  Darwin; a Linux bundle packaged without the helper is refused.
+
 **7.3 — live (dark until the review)**
 - **P7-16 Selection.** Native-first default order; `prefer_factor` moves
   one kind to the front; file-name order within a kind; an unknown

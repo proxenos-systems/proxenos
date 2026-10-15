@@ -113,13 +113,13 @@ proxenos-approval enroll --kind yubikey_piv <state_dir>/approval/factors \
 ```
 
 `ykman` writes PEM unless told `-F der`, on both lines. `enroll` refuses a
-PEM leaf as `attestation_malformed`, but stores the f9 issuer as given, so a
-PEM issuer would be written into the file unchecked.
+PEM leaf as `attestation_malformed`, and an issuer that is not ONE DER X.509
+certificate as `attestation_issuer_malformed`.
 
 `enroll` decodes the attestation LEAF through the linked Rust shim
 (`macos/proxenos-factor-ffi`, the decode the daemon re-runs on every read;
-Swift parses no X.509). It stores the f9 issuer as given. Before writing, it
-refuses:
+Swift parses no X.509). It stores the f9 issuer as given once the shim finds it
+one DER certificate; no field of it is read. Before writing, it refuses:
 
 - a slot policy other than PIN ALWAYS + touch ALWAYS
   (`attestation_policy_not_pin_touch_always`);
@@ -128,6 +128,17 @@ refuses:
 - a serial other than `--serial` (`serial_mismatch`);
 - a leaf that does not decode (`attestation_malformed`, or
   `attestation_unreadable` when it cannot be read);
+- the token itself, read raw beside CryptoTokenKit with the Linux helper's
+  cross-check (`crates/proxenos-piv-card`, linked through the shim): no token
+  with `--serial` (`token_absent`, also when the YubiKey attached has another
+  serial: it is skipped once its serial is read; `token_busy` when a YubiKey
+  is held by another program, `smartcard_unavailable` when the PC/SC service
+  is out of reach), a slot 9c with no
+  metadata (`slot_no_metadata`), a key that is not P-256 (`slot_not_p256`),
+  imported (`slot_key_imported`) or not PIN ALWAYS + touch ALWAYS
+  (`slot_policy_not_pin_touch_always`), or an attested key that is not slot
+  9c's (`attested_key_not_slot_9c`);
+- a PIN with no retries left (`pin_blocked`, before any PIN is typed);
 - no token key equal to the attested key (`token_absent`).
 
 Then one PIN + touch signature over a fresh challenge must verify against the
@@ -138,8 +149,16 @@ over an existing one unless `--replace`. The attestation chain is not verified
 ### Sign
 
 Readiness, before `ready`: the session's lock state (the same check as Touch
-ID), the file, then a token key equal to the enrolled one (`token_absent` when
-none: the token is unplugged, or the slot was regenerated). Then the request
+ID), the file, then the token read raw with the Linux helper's own readiness
+reads (`crates/proxenos-piv-card`: PC/SC through `PCSC.framework`, shared, no
+transaction, no entitlement), then a token key equal to the enrolled one among
+CryptoTokenKit's (`token_absent` when none). The raw read answers
+`smartcard_unavailable`, `token_absent` (no reader holds the serial),
+`token_busy` (another program holds it), `key_invalidated` (slot 9c no longer
+holds the enrolled key) or `pin_blocked` (no retries left), all before
+`ready`, nothing spent. Raw reads run before or after CryptoTokenKit's call,
+never during it: a connect then blocks for the PIN dialog, and its first
+command forces a second dialog (gortyn/7.0, G4). Then the request
 and sheet, the banner, ONE `SecKeyCreateSignature` (the PIN dialog, then the
 touch), and the DER signature as low-S r‖s through the shim. The key is found
 through an `LAContext` whose `localizedReason` is the sheet, so the PIN dialog
@@ -149,7 +168,7 @@ each ask's dialog names its own request. `enroll`'s dialog carries no sheet.
 | Outcome | When (gortyn/7.0 G9, measured) |
 |---|---|
 | `declined` | Cancel at the PIN dialog (LocalAuthentication −2) |
-| `failed pin_blocked` | the PIN blocked inside the call (CryptoTokenKit −5) |
+| `failed pin_blocked` / `failed pin_wrong` | CryptoTokenKit −5, "PIN verification failed, PIN blocked": the PIN's retries, read raw after the call returned, say which (none left: `pin_blocked`, which G9 d2 measured: Apple's dialog re-asks until the tries are spent; any left: `pin_wrong`; a token the read finds held or gone: `token_busy` / `token_absent`; any other unreadable count keeps CryptoTokenKit's own words, `pin_blocked`) |
 | a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 12 s after the call began — below every measured touch window, 14.35–14.49 s on two keys, so a real expiry on those keys is never misread; an unmeasured key with a window under 12 s would answer `helper_unavailable`; any other −3 is `helper_unavailable`) |
 | `failed session_locked` | the screen is locked (before), or −25308 (after) |
 | `failed helper_unavailable` | anything no row names |
@@ -159,7 +178,9 @@ second call would be a second dialog. The helper makes one call and never
 retries. A wrong PIN is not an error: Apple's dialog shakes and asks again in
 place, up to the token's remaining tries. One ask can therefore spend every
 remaining try, and three wrong entries in one dialog block the PIN (recover
-with the PUK outside Proxenos). So `pin_wrong` is never emitted on a Mac.
+with the PUK outside Proxenos); the next ask then refuses `pin_blocked` before
+`ready`. `pin_wrong` comes only from a −5 that left retries, a case no
+measurement has shown.
 
 **The banner.** A Notification Center banner titled "Proxenos" carries the
 sheet line, with "Enter the PIN, then touch the YubiKey when it blinks." under

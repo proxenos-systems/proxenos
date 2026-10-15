@@ -1,9 +1,10 @@
 # The gortyn/phase-7 C-ABI shim the Mac helper (`macos/proxenos-approval`)
-# links for decision 18's ONE attestation decode, plus the DER → low-S r‖s
-# conversion every YubiKey signature takes before proxd sees it. Marshaling
-# ONLY: the decode and its refusal predicate live in the gate-covered
-# `proxenos-piv-attestation`, the low-S rule in RustCrypto's `p256`; this
-# layer converts C buffers to those calls and back.
+# links for decision 18's ONE attestation decode, the DER → low-S r‖s
+# conversion every YubiKey signature takes before proxd sees it, and the
+# token's raw reads (7.2b). Marshaling ONLY: the decode and its refusal
+# predicate live in the gate-covered `proxenos-piv-attestation`, the low-S
+# rule in RustCrypto's `p256`, the reads and their verdicts in
+# `proxenos-piv-card`; this layer converts C buffers to those calls and back.
 #
 # Its own workspace root (an empty `[workspace]` table — the
 # `ios/mesh-cert-ffi` pattern) so its pointer/len `unsafe` stays OUT of the
@@ -30,6 +31,14 @@ crate-type = ["staticlib", "lib"]
 
 [dependencies]
 proxenos-piv-attestation = { path = "../../crates/proxenos-piv-attestation" }
+# The token's raw reads (7.2b, D1 B-Rust): the Linux helper's APDUs, serial
+# pinning and readiness verdicts, over `pcsc` → PCSC.framework (no
+# entitlement). Its `pcsc-sys` has the FFI's `unsafe`, not this layer.
+proxenos-piv-card = { path = "../../crates/proxenos-piv-card" }
+# The f9 issuer's shape check (7.2b, the operator's sub-PR 2 item 7): ONE DER
+# X.509 certificate, decoded by the attestation crate's own parser — the
+# main workspace's `x509-cert = "0.3"`, already in this lock through it.
+x509-cert = { version = "0.3", default-features = false }
 # The low-S normalization (gortyn/phase-7 decision 1: "the helper normalizes
 # regardless"): `Signature::from_der` + `normalize_s`, the Linux helper's
 # normalizer. The main workspace's `p256 = "0.13"`; it brings `der` 0.7 beside

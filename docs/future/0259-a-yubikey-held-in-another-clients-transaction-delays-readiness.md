@@ -6,7 +6,7 @@
 > delayed or timing out (`approval_timeout`, no factor failure) while another
 > program uses a YubiKey — most plausibly OpenSC or p11-kit holding a touch
 > wait on a second key.
-> **Related:** `crates/proxenos-factor/src/card.rs` (its module doc,
+> **Related:** `crates/proxenos-piv-card/src/card.rs` (its module doc,
 > `open_pinned`); `future/0258` (which readers are queried); the gortyn/
 > phase-7 PRD §7.0 G2 (an abandoned ask holds the card ~11.5 s) and G3 (an
 > exclusive holder fails the connect); PR #643's `/review`.

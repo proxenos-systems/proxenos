@@ -6,7 +6,7 @@
 > non-Yubico PIV device as an approval factor, or a user whose second
 > YubiKey's OpenPGP session (gpg-agent, scdaemon in shared mode) is
 > disturbed by an approval ask.
-> **Related:** `crates/proxenos-factor/src/card.rs` (`open_pinned`,
+> **Related:** `crates/proxenos-piv-card/src/card.rs` (`open_pinned`,
 > `is_yubico_reader`); the gortyn/phase-7 PRD §7.0 (serial pinning; the 7.0
 > ruling Q-B — a non-matching key is sent SELECT PIV + GET SERIAL only);
 > PR #643's `/review` finding F3.

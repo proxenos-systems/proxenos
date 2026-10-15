@@ -290,7 +290,8 @@ matching client, plus the updater from the bundle:
 
 ```
 bin/builds/<sha>/proxd             the daemon
-bin/builds/<sha>/proxenos-approval the Touch ID approval helper (macOS; gortyn/phase-6)
+bin/builds/<sha>/proxenos-approval the approval helper, Touch ID and YubiKey (macOS; gortyn/phase-6, 7)
+bin/builds/<sha>/proxenos-factor   the YubiKey approval helper (Linux; gortyn/phase-7)
 bin/builds/<sha>/firecracker       the pinned VMM (Linux bundles since 2026-10-01)
 bin/proxd-<sha> -> builds/<sha>/proxd
 bin/proxd-<sha>.origin             provenance sidecar (origin, attested, run/branch/sha)
@@ -308,8 +309,13 @@ file name stays exactly `proxenos-approval`, the name the Touch ID sheet shows
 `bin/proxd-<sha>` files; both shapes coexist, roll back and prune alike. On
 macOS the seat signs the helper with the same `PROXD_SIGN_ID` as proxd,
 `--identifier proxenos-approval`, no entitlements, and
-`check-approval-helper-macos.sh` refuses anything else. `status` shows whether
-the running build has a helper and whether a factor is enrolled.
+`check-approval-helper-macos.sh` refuses anything else. On Linux the helper is
+`proxenos-factor`, in the same place for the same reason: a Linux bundle must
+carry it (`package-proxd-bundle.sh` refuses one without), and a source build
+makes it in its own cargo step, so a host without pcsc-lite's development
+files still installs a daemon, with a warning that this build has no YubiKey
+approval. `status` shows whether the running build has a helper and whether a
+factor is enrolled.
 
 ```
 

@@ -5849,9 +5849,9 @@ name = "proxenos-factor"
 version = "0.29.0"
 dependencies = [
  "p256",
- "pcsc",
  "proptest",
  "proxenos-piv-attestation",
+ "proxenos-piv-card",
  "rustix 1.1.4",
  "serde",
  "serde_json",
@@ -6041,6 +6041,17 @@ dependencies = [
  "proptest",
  "serde_json",
  "x509-cert",
+]
+
+[[package]]
+name = "proxenos-piv-card"
+version = "0.29.0"
+dependencies = [
+ "pcsc",
+ "proptest",
+ "proxenos-piv-attestation",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]

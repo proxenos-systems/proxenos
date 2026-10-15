@@ -517,6 +517,98 @@ fn cmd_g2(a: &Args) {
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
 }
 
+/// G12 (gortyn/7.2b): right after CryptoTokenKit's −3/6982 on the Mac
+/// (`piv-spike-ctk sign`, the PIN entered and the touch withheld), is the card
+/// still PIN-verified for a raw GENERAL AUTHENTICATE? NOTHING here VERIFYs: a
+/// GA that blinks and signs on the touch means yes; an immediate 6982 means
+/// no. `--arm select`: the product's path, `open_pinned` (SELECT PIV + GET
+/// SERIAL), then GA. `--arm noselect`: each Yubico reader asked GET SERIAL with
+/// NO SELECT (CryptoTokenKit's applet state as it left it); on the pinned
+/// serial, GA. A serial that does not answer there ends the arm with no GA.
+/// The GA's digest is the request for `--nonce-hex` (the CTK call's own), and
+/// the signature is verified against the 9c key GET METADATA reads.
+fn cmd_g12(a: &Args) {
+    let serial = serials(a, false)[0];
+    signing_only(serial);
+    let arm = a.req("arm").to_owned();
+    let nonce: [u8; 32] = a
+        .get("nonce-hex")
+        .and_then(unhex)
+        .and_then(|v| v.try_into().ok())
+        .unwrap_or_else(|| die("--nonce-hex <64 hex>: the CTK call's request"));
+    let mut log = Log::open(a.get("log"), true);
+    let t0 = Instant::now();
+    let ctx = piv::establish(&mut log).unwrap_or_else(|e| die(&format!("{e:?}")));
+    let mut tok = match arm.as_str() {
+        "select" => {
+            piv::open_pinned(&ctx, serial, &mut log).unwrap_or_else(|e| die(&format!("{e:?}")))
+        }
+        "noselect" => {
+            let readers = ctx.list_readers_owned().unwrap_or_default();
+            let mut found = None;
+            for reader in readers
+                .iter()
+                .filter(|r| r.to_bytes().starts_with(b"Yubico YubiKey"))
+            {
+                let Ok(card) = ctx.connect(reader, pcsc::ShareMode::Shared, pcsc::Protocols::ANY)
+                else {
+                    continue;
+                };
+                // GET SERIAL with no SELECT: it answers only if CryptoTokenKit
+                // left the PIV applet selected.
+                match piv::get_serial(&card, &mut log) {
+                    Ok(Some(s)) if s == serial => {
+                        found = Some(piv::Token {
+                            card,
+                            reader: reader.to_string_lossy().into_owned(),
+                            serial: s,
+                        });
+                        break;
+                    }
+                    other => {
+                        log.event("g12.noselect.skip", json!({"reader": reader.to_string_lossy(), "get_serial": format!("{other:?}")}));
+                        let _ = card.disconnect(Disposition::LeaveCard);
+                    }
+                }
+            }
+            found.unwrap_or_else(|| {
+                let out = json!({"gate": "G12", "arm": arm, "result": "no reader answered GET SERIAL without SELECT: no GA sent", "at_ms": t0.elapsed().as_millis()});
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                std::process::exit(0)
+            })
+        }
+        _ => die("--arm select|noselect"),
+    };
+    let opened_ms = t0.elapsed().as_millis();
+    let req = request(&nonce);
+    let digest: [u8; 32] = Sha256::digest(req.as_bytes()).into();
+    eprintln!(">>> G12 {arm}: if the key BLINKS, touch it");
+    let (_, r) = sign_or_die(&mut tok, None, &digest, &mut log);
+    let der = piv::ga_signature(&r.data);
+    let parsed = der.as_deref().and_then(rs_from_der);
+    let pubkey = piv::get_metadata(&tok.card, piv::SLOT_9C, &mut log)
+        .ok()
+        .filter(piv::Resp::ok)
+        .and_then(|m| piv::parse_key_metadata(&m.data).public_key);
+    let pin_after = piv::get_metadata(&tok.card, piv::SLOT_PIN, &mut log)
+        .ok()
+        .and_then(|r| piv::parse_pin_retries(&r.data));
+    tok.disconnect(&mut log, Disposition::LeaveCard);
+    let out = json!({
+        "gate": "G12", "arm": arm, "serial": serial, "opened_ms": opened_ms,
+        "ga_sw": format!("{:04x}", r.sw), "ga_ms": r.us / 1000, "ga_err": r.err,
+        "signed": r.ok(),
+        "factor_public_key_verify": match (&pubkey, parsed) {
+            (Some(k), Some(p)) => verify(k, &req, &p.1),
+            _ => json!(null),
+        },
+        "pin_retries_after": pin_after,
+        "verdict": if r.ok() { "PIN-verified state survived: a raw GA signed with no VERIFY" } else { "no signature: see ga_sw" },
+    });
+    log.event("g12", out.clone());
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+}
+
 /// The Linux helper's shape, speaking `proxenos-approval/1` (runner.rs:7-17):
 /// readiness BEFORE the request, nothing spent on a fault there.
 fn cmd_helper(a: &Args) {
@@ -1003,7 +1095,7 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = argv.first().cloned() else {
         die(
-            "usage: piv-spike <info|g1|g2|helper|parent|enroll-read|decode|request|verify> --serial <n> …",
+            "usage: piv-spike <info|g1|g2|g12|helper|parent|enroll-read|decode|request|verify> --serial <n> …",
         )
     };
     let a = Args::parse(&argv[1..]);
@@ -1011,6 +1103,7 @@ fn main() {
         "info" => cmd_info(&a),
         "g1" => cmd_g1(&a),
         "g2" => cmd_g2(&a),
+        "g12" => cmd_g12(&a),
         "helper" => cmd_helper(&a),
         "parent" => cmd_parent(&a),
         "enroll-read" => cmd_enroll_read(&a),

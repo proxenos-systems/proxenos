@@ -130,6 +130,16 @@ built). So `deploy_unit` copies the VMM to `<state_dir>/bin/firecracker` the
 same way it copies `proxd`, and removes a stale one when the bundle carries
 none. An external `proxd` gets nothing copied beside it.
 
+**So does the YubiKey approval helper (gortyn/phase-7, P7-15).** The AppImage
+carries `proxenos-factor` beside its `proxd`
+(`$APPDIR/usr/bin/proxenos-factor`), added while repacking like the VMM and
+not linuxdeploy'd: it links the HOST's `libpcsclite.so.1`, the one that speaks
+the host's `pcscd`. proxd resolves a factor kind's helper beside its own
+executable and never from `PATH` (gortyn/phase-7's decision 3), so
+`deploy_unit` copies it to
+`<state_dir>/bin/proxenos-factor` with the VMM, by the same rule
+(`BUNDLED_SIBLINGS`), and removes a stale one when the bundle carries none.
+
 ## The updater + the Linux daemon-refresh (decision 4)
 
 AppImage being the only vehicle collapses the updater story: `tauri-plugin-updater`
@@ -252,7 +262,8 @@ right vehicle for *this* app even on a Flatpak-first distro.
 ## Build + CI
 
 - **`scripts/build-app-appimage-linux.sh`** (the macOS-DMG-script mirror): build
-  `proxd` release, stage the triple-suffixed `externalBin` sidecar
+  `proxd` and `proxenos-factor` release (the helper links pcsc-lite, so the
+  build host needs `libpcsclite-dev`), stage the triple-suffixed `externalBin` sidecar
   (`binaries/proxd-x86_64-unknown-linux-gnu`, gitignored), `bun tauri build
   --features desktop --bundles appimage deb`. `externalBin` + the Linux
   `targets` are injected via `--config` (never the committed `tauri.conf.json`),

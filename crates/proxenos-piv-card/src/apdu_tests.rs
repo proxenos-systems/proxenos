@@ -7,14 +7,9 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::protocol::unhex;
-use crate::rig::{recorded, recorded_one};
+use crate::rig::{G1_DIGEST, recorded, recorded_one, unhex};
 
 const PUBLIC_KEY_39070350: &str = "0433ce403c1e60c661e234ac8925785cd65b3a7a2df9abbbc2fa586314c5f6107af33c58b180a1685ed856a92466b8395d07113dee8cfd4ad49483522412214be2";
-
-/// The SHA-256 of 7.0's G1 request (`M7.0-g1-vector.txt`).
-pub(crate) const G1_DIGEST: &str =
-    "d82c409b99d0bc6ae4410ec33e7a384a7092cdd0cba687e1bfacbe2afe8013b1";
 
 fn data(name: &str) -> Vec<u8> {
     let raw = recorded_one(name).resp.unwrap();

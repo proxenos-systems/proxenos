@@ -371,7 +371,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
-            libz3-dev pkg-config zstd
+            libz3-dev libpcsclite-dev pkg-config zstd
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
@@ -442,12 +442,20 @@ jobs:
         # attestation and SHA256SUMS.
         #
         # proxenos-test-client is built HERE because build-app-appimage-linux.sh
-        # builds only the daemon — the AppImage has no use for the client. A
+        # builds only the daemon and the YubiKey helper — the AppImage has no
+        # use for the client. A
         # bundle without it is not merely thinner: selfhost's register_backend
         # is guarded on that binary being executable, so a fresh
         # `update --from <tag>` would come up healthy with NO backend
         # registered. The dev lane already carries it; the release lane must
         # not be the one that ships the green-by-skip case.
+        #
+        # proxenos-factor, the YubiKey approval helper (gortyn/phase-7, P7-15),
+        # is NOT rebuilt here: the AppImage build made it (step 1, beside
+        # proxd), and this cargo call, with its own feature set, could rebuild
+        # it over that binary. So the bundle carries the very helper the
+        # AppImage ships. package-proxd-bundle.sh refuses a Linux bundle
+        # without it.
         run: |
           cargo build --release -p proxenos-test-client
           out="${RUNNER_TEMP}/proxd-bundle"
@@ -455,7 +463,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os linux --arch x86_64 \
-            --binary proxd --binary proxenos-test-client \
+            --binary proxd --binary proxenos-test-client --binary proxenos-factor \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"

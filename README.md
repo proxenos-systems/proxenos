@@ -218,8 +218,9 @@ published build yet (no tagged release, Homebrew Cask, or AppImage download; tho
 at the public-release gate). Until then, build it from source — the
 [DMG](scripts/build-app-dmg-macos.sh) on macOS, the
 [AppImage](scripts/build-app-appimage-linux.sh) on Linux (in a toolbox/distrobox on an
-immutable host) — then complete the short onboarding (optionally enroll a
-hosted-provider key and/or point it at a local engine — LM Studio or vLLM on Linux,
+immutable host, with the build dependencies below, `libpcsclite-dev` among them) — then
+complete the short onboarding (optionally enroll a hosted-provider key and/or point it
+at a local engine — LM Studio or vLLM on Linux,
 oMLX/LM Studio on macOS) and launch a harness. See
 [`docs/architecture/app.md`](docs/architecture/app.md),
 [`docs/architecture/linux-packaging.md`](docs/architecture/linux-packaging.md), and
@@ -265,15 +266,18 @@ LM Studio is the proven local engine there.
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
 - **`pcsc-lite`** development files — for `proxenos-factor`, the Linux YubiKey PIV
-  approval helper, whose `pcsc-sys` finds `libpcsclite` through `pkg-config` (Linux
-  only). A host carrying only the runtime `libpcsclite.so.1` (an atomic image without
+  approval helper, and `proxenos-piv-card`, its PIV card crate, whose `pcsc-sys` finds
+  `libpcsclite` through `pkg-config` (Linux only; on macOS it links the system's
+  `PCSC.framework`, nothing to install). A host carrying only the runtime `libpcsclite.so.1` (an atomic image without
   its `-devel` package) can build against it directly instead:
   `PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'` in the
   build's environment — a build-time setting of `pcsc-sys`, nothing Proxenos reads.
-- **`swiftc`** — macOS only, for `proxenos-approval`, the Touch ID approval
-  helper that ships beside `proxd` (`scripts/build-approval-helper-macos.sh`; the
-  Command Line Tools suffice: `xcode-select --install`). A plain `cargo build`
-  does not need it; the bundle, DMG and selfhost builds do.
+- **`swiftc`** — macOS only, for `proxenos-approval`, the approval helper that
+  ships beside `proxd` for both Mac factor kinds, Touch ID and YubiKey
+  (`scripts/build-approval-helper-macos.sh`, which also builds the YubiKey mode's
+  Rust shim `macos/proxenos-factor-ffi`; the Command Line Tools suffice:
+  `xcode-select --install`). A plain `cargo build` does not need it; the bundle,
+  DMG and selfhost builds do.
 - **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
   the local cross-check of the Windows CI lane's clippy (`rustup target add
   x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install mingw-w64` /
@@ -302,7 +306,9 @@ A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
 desktop (an OpenSSH askpass — `ssh-askpass`, `ksshaskpass` — or GnuPG's
 `pinentry-gnome3` / `pinentry-qt`). Without them the helper `proxenos-factor` refuses
 before anything is spent (`smartcard_unavailable`, `pin_required`); the rest of the
-daemon is unaffected.
+daemon is unaffected. Each ask also posts a desktop banner carrying the request
+through `/usr/bin/notify-send` (libnotify: `libnotify-bin` on Debian/Ubuntu, `libnotify`
+on Fedora); without it the ask proceeds with no banner.
 
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 
@@ -609,6 +615,7 @@ proxenos/
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
 │   ├── proxenos-piv-attestation/   # YubiKey PIV attestation decode + refusal predicate (gortyn)
+│   ├── proxenos-piv-card/          # YubiKey PIV APDUs + the PC/SC transport, Linux + Mac helpers (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
 │   ├── proxenos-ssh-agent-broker/  # ssh-agent protocol core: framing, allow-list, TBS, session-bind (gortyn)
 │   │

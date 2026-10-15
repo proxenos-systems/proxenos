@@ -37,7 +37,9 @@
 //! ADR 0023 decision 7 as built 2026-10-01), and the daemon looks for a
 //! `firecracker` beside its own executable after env and config.toml. So the
 //! copy step copies the VMM beside the stable `proxd` too, and removes a stale
-//! one when the bundle carries none.
+//! one when the bundle carries none. The YubiKey approval helper
+//! (`proxenos-factor`, gortyn/phase-7) rides the same way: the daemon resolves
+//! it beside its own executable and never from `PATH` (`BUNDLED_SIBLINGS`).
 //!
 //! Like launchd.rs, the unit runs a BARE `proxd`; its launch settings (above
 //! all `--http-listen`, on for the loopback inference endpoint) come from
@@ -188,32 +190,41 @@ fn deploy_executable_copy_to(src: &Path, dest: &Path) -> Result<PathBuf, AppErro
     Ok(dest.to_path_buf())
 }
 
-/// Copy a BUNDLED `proxd` to the stable path, and the Firecracker VMM the
-/// bundle carries beside it (`<dir of proxd>/firecracker`) to the stable
-/// path's sibling — where the daemon looks for it. A bundle with no VMM
-/// removes a sibling an earlier bundle left, so the daemon falls back to
-/// config.toml / `PATH` instead of running another build's VMM.
+/// The executables a bundle carries beside `proxd` that the daemon looks for
+/// beside its OWN executable: the Firecracker VMM (after env and
+/// config.toml), and the YubiKey approval helper (gortyn/phase-7, P7-15;
+/// never from `PATH`, decision 3).
+const BUNDLED_SIBLINGS: [&str; 2] = ["firecracker", "proxenos-factor"];
+
+/// Copy a BUNDLED `proxd` to the stable path, and each of
+/// [`BUNDLED_SIBLINGS`] the bundle carries beside it (`<dir of proxd>/<name>`)
+/// to the stable path's sibling — where the daemon looks for it. A bundle
+/// without one removes the sibling an earlier bundle left, so the daemon never
+/// runs another build's VMM or helper (a missing VMM falls back to
+/// config.toml / `PATH`; a missing helper means no YubiKey approval).
 fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppError> {
     deploy_executable_copy_to(proxd_source, stable)?;
-    let stable_vmm = stable.with_file_name("firecracker");
-    match proxd_source
-        .parent()
-        .map(|d| d.join("firecracker"))
-        .filter(|p| p.is_file())
-    {
-        Some(vmm) => {
-            deploy_executable_copy_to(&vmm, &stable_vmm)?;
-        }
-        None => match std::fs::remove_file(&stable_vmm) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(AppError::local(
-                    "io",
-                    format!("remove stale {}: {e}", stable_vmm.display()),
-                ));
+    for name in BUNDLED_SIBLINGS {
+        let stable_sibling = stable.with_file_name(name);
+        match proxd_source
+            .parent()
+            .map(|d| d.join(name))
+            .filter(|p| p.is_file())
+        {
+            Some(sibling) => {
+                deploy_executable_copy_to(&sibling, &stable_sibling)?;
             }
-        },
+            None => match std::fs::remove_file(&stable_sibling) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(AppError::local(
+                        "io",
+                        format!("remove stale {}: {e}", stable_sibling.display()),
+                    ));
+                }
+            },
+        }
     }
     Ok(())
 }
@@ -613,37 +624,48 @@ mod tests {
         assert!(!dest.with_extension("tmp").exists());
     }
 
-    /// The bundled VMM rides with the bundled proxd to the stable dir (where
-    /// the daemon looks beside its executable), executable; a later bundle
-    /// without one removes the stale copy rather than leaving another
-    /// build's VMM in place.
+    /// The bundled VMM and YubiKey helper ride with the bundled proxd to the
+    /// stable dir (where the daemon looks beside its executable), executable;
+    /// a later bundle without one removes the stale copy rather than leaving
+    /// another build's in place, and leaves the other sibling alone.
     #[test]
-    fn deploy_bundled_copies_carries_the_vmm_and_drops_a_stale_one() {
+    fn deploy_bundled_copies_carries_the_vmm_and_the_helper_and_drops_a_stale_one() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let appdir_bin = dir.path().join("AppDir/usr/bin");
-        std::fs::create_dir_all(&appdir_bin).unwrap();
-        let proxd = appdir_bin.join("proxd");
-        std::fs::write(&proxd, b"proxd").unwrap();
-        std::fs::write(appdir_bin.join("firecracker"), b"vmm").unwrap();
-        let stable = dir.path().join("state/bin/proxd");
+        for name in ["firecracker", "proxenos-factor"] {
+            let dir = tempfile::tempdir().unwrap();
+            let appdir_bin = dir.path().join("AppDir/usr/bin");
+            std::fs::create_dir_all(&appdir_bin).unwrap();
+            let proxd = appdir_bin.join("proxd");
+            std::fs::write(&proxd, b"proxd").unwrap();
+            for sibling in BUNDLED_SIBLINGS {
+                std::fs::write(appdir_bin.join(sibling), sibling).unwrap();
+            }
+            let stable = dir.path().join("state/bin/proxd");
 
-        deploy_bundled_copies(&proxd, &stable).unwrap();
-        let vmm = dir.path().join("state/bin/firecracker");
-        assert_eq!(std::fs::read(&vmm).unwrap(), b"vmm");
-        let mode = std::fs::metadata(&vmm).unwrap().permissions().mode();
-        assert_eq!(mode & 0o111, 0o111, "the copied VMM must be executable");
+            deploy_bundled_copies(&proxd, &stable).unwrap();
+            let copy = dir.path().join("state/bin").join(name);
+            assert_eq!(std::fs::read(&copy).unwrap(), name.as_bytes());
+            let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "the copied {name} must be executable");
 
-        // A bundle with no VMM: proxd still deploys, the stale VMM goes.
-        std::fs::remove_file(appdir_bin.join("firecracker")).unwrap();
-        deploy_bundled_copies(&proxd, &stable).unwrap();
-        assert!(stable.exists());
-        assert!(
-            !vmm.exists(),
-            "a stale VMM from an earlier bundle must not linger"
-        );
-        // And again, with nothing to remove: not an error.
-        deploy_bundled_copies(&proxd, &stable).unwrap();
+            // A bundle without it: proxd still deploys, the stale copy goes,
+            // and the other sibling stays.
+            std::fs::remove_file(appdir_bin.join(name)).unwrap();
+            deploy_bundled_copies(&proxd, &stable).unwrap();
+            assert!(stable.exists());
+            assert!(
+                !copy.exists(),
+                "a stale {name} from an earlier bundle must not linger"
+            );
+            for other in BUNDLED_SIBLINGS.iter().filter(|s| **s != name) {
+                assert!(
+                    dir.path().join("state/bin").join(other).exists(),
+                    "{other} kept"
+                );
+            }
+            // And again, with nothing to remove: not an error.
+            deploy_bundled_copies(&proxd, &stable).unwrap();
+        }
     }
 
     #[test]

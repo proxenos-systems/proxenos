@@ -548,9 +548,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0259](./0259-a-yubikey-held-in-another-clients-transaction-delays-readiness.md)** A YubiKey held in another client's PC/SC transaction delays the helper's readiness until it ends — Open · limitation. Not a release gate. Reopens if a seat sees approval asks delayed or timing out (`approval_timeout`, no factor failure) while another program uses a YubiKey — most plausibly OpenSC or p11-kit holding a touch wait on a second key.
 
-<!-- future/0260: unfiled -->
+**[0260](./0260-a-mac-yubikey-ask-whose-touch-never-comes-holds-the-sheet-to-the-deadline.md)** A Mac YubiKey ask whose touch never comes holds the sheet until proxd's deadline, named `approval_timeout` — Open · deferred-feature. Not a release gate. Reopens on either trigger the gortyn/7.2b Warrant names: the dead wait measured at M7.2b's E5 judged too long in use, or seats raising `[approval].timeout_secs` well past its default of 30 s.
 
-<!-- future/0261: unfiled -->
+**[0261](./0261-consecutive-approval-asks-invite-a-reflex-approval.md)** Consecutive approval asks invite a reflex approval, and a repeat of the same action reads the same — Open · design-input. Not a release gate today. Whether anything is built in gortyn/phase-7 is decided at 7.4's kickoff (the operator's ruling, 2026-10-14); any build needs the operator's words first, since it changes the approval door's behaviour on every factor.
 
 <!-- future/0262: unfiled -->
 
