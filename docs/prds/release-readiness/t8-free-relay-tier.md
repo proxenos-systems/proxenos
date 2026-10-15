@@ -183,8 +183,8 @@ Three goals, each answered once in §Warrant:
   alternative, #19's relay-only `not_after` cap, loses: the operator ruled
   the seat-side ceiling (decision 20; `future/0130`'s release half). Its
   form is a remaining-life bound (§D8, ruled 2026-10-15): Root mints every
-  cert with `not_before = 0`, so a validity window can't be checked from
-  the cert.
+  cert with `not_before = 0`, so its issuance lifetime can't be recovered
+  from the cert's fields.
 - **The iroh-relay hook (D1), tenant tags:** not a fix · who needs it: free
   meshes' privacy (cross-mesh liveness probes and pushes) and the
   operator's abuse attribution (a block rests on a mesh's own endpoints) ·
@@ -866,25 +866,45 @@ after T8.7.
 
 Root mints every member cert with `not_before = 0`
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:472`; R4 keeps it),
-and the cert carries no signing time. So decision 20's "validity window"
-and rule 2's "at most 90 days after signing" can't be checked from the
-cert. A window check would refuse every live cert (a window of decades): a
-silent git outage under enforcement `on`.
+and the cert carries no signing time. Before #653, decision 20's "validity
+window" and rule 2's "at most 90 days after signing" could not be checked
+from the cert. Those lines now state a remaining-life check. A window check
+would refuse every live cert (a window of decades): a silent git outage
+under enforcement `on`.
 
 - **Option A — a remaining-life bound (recommended).** `verify_cert`
   refuses `not_after > now + N1 + S`, with S a clock-skew allowance (N23).
-  - A removed device still loses access within N1 + S of its removal, so
-    the removed-device paragraph's "at most 90 days" holds, up to S.
+  - At a successful check, expiry is at most N1 + S ahead of THAT
+    verifier's clock. This is not a deadline measured from removal: the
+    cert has no signing time, and the free relay knows no removal time.
   - Without S, a seat whose clock runs behind the phone's refuses a fresh
     90-day cert, because the default lifetime equals the ceiling.
 - **Option B — Root stamps `not_before` = signing time,** and the window is
-  checked. It matches the ADR text, but every live cert must be re-minted
-  before any seat runs the check: a ceremony ordering constraint on the
-  fleet.
+  checked. It would implement the former window wording, but every live
+  cert must be re-minted before any seat runs the check: a ceremony
+  ordering constraint on the fleet.
 
 **Ruled 2026-10-15:** option A. The operator approved the remaining-life
 wording for decision 20 and rule 2 before #653 merged. S (N23) is still the
 operator's, and is needed before B2's boundary tests.
+
+**Qualification approved 2026-10-15:** option A stays; a bound measured
+from removal additionally depends on every retained cert having been
+minted with a conforming lifetime, a stated bound on clock differences,
+and the expiry sweep/disconnect delay (N11). The ceiling alone cannot
+establish those assumptions. For example, an already-signed cert expiring
+180 days after removal first passes this check about 90 days later; a
+removed device can wait and reconnect with it while the root remains
+registered. With expiry `R + N1 + 2S`, a verifier whose clock is `R + S`
+accepts at removal time R, and an accurate relay accepts from `R + S`
+onward: access can outlast `R + N1 + S`. The normal 30/90-day fleet fixtures
+do not cover either case. This is a residual of the remaining-life form,
+not a proposal to change option A or decide D7.
+
+The operator's corresponding normative wording remains pending: ADR 0028
+decision 12 and rules 2/12, and ADR 0012's removed-device paragraph still
+say "at most 90 days". T8.9 must reconcile those disclosures before a free
+box serves. This PRD does not silently amend them.
 
 ## The cost bound
 
@@ -1161,6 +1181,11 @@ file. B-numbers are build sessions (§Session plan).
   splice head pinned in the record `T8.3.jsonl` (clause 3); every live
   fleet cert (`not_before = 0`, 30-day and R4's 90-day lifetimes) passes;
   `future/0130` Resolved for its release half.
+  Include both clock-skew directions, a fresh 90-day cert at the permitted
+  skew boundary, expiry itself, overflow-safe ceiling arithmetic, and an
+  overlong signed cert that is refused now but accepted when time advances
+  into its final N1 + S. Those tests pin D8's actual remaining-life
+  guarantee and its residual, not an unprovable deadline from removal.
 
 ### T8.4 — the wire formats (B3; after step 0's naming)
 
@@ -1300,6 +1325,10 @@ file. B-numbers are build sessions (§Session plan).
   0012 note) if D1 or D7 builds what they call "an open design item";
   decision 12 itself if D7 or the counters are ruled in; rule 8 if D1
   vendors the counters. (Decision 20 and rule 2 were reworded on #653.)
+- Independently of D1/D7, the removed-device "at most 90 days" disclosures
+  need the operator's pending qualification from D8: a check-time bound
+  is not an unconditional bound from removal. The copy must account for
+  issuance assumptions, clock differences and sweep/disconnect delay.
 - ADR 0028 rule 12's "when the device's certificate was last signed":
   the cert carries no signing time (D8), so that disclosure line is
   re-worded in the operator's words.
