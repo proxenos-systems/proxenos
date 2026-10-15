@@ -44,6 +44,8 @@ use std::time::{Duration, Instant};
 use p256::ecdsa::signature::hazmat::PrehashVerifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 use proxenos_piv_attestation::{Attestation, AttestationError, Refusal};
+use proxenos_piv_card::cross_check::{self, Disagreement, SlotRefusal};
+use proxenos_piv_card::readiness;
 use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -273,23 +275,16 @@ fn command(card: &mut impl Card, apdu: &[u8]) -> Result<Option<Vec<u8>>, Refused
     Ok(response.ok().then_some(response.data))
 }
 
+/// Step 2, through `proxenos-piv-card`'s rules (shared with the Mac
+/// helper's FFI, 7.2b).
 fn slot_metadata(card: &mut impl Card) -> Result<KeyMetadata, Refused> {
-    let data = command(card, &apdu::get_metadata(apdu::SLOT_9C))?.ok_or(Refused::NoMetadata)?;
-    let metadata = apdu::parse_key_metadata(&data).ok_or(Refused::NotP256)?;
-    if metadata.origin != apdu::ORIGIN_GENERATED {
-        return Err(Refused::Imported);
-    }
-    let always = (
-        proxenos_piv_attestation::PIN_POLICY_ALWAYS,
-        proxenos_piv_attestation::TOUCH_POLICY_ALWAYS,
-    );
-    if (metadata.pin_policy, metadata.touch_policy) != always {
-        return Err(Refused::PolicyNotAlways {
-            pin: metadata.pin_policy,
-            touch: metadata.touch_policy,
-        });
-    }
-    Ok(metadata)
+    cross_check::slot_metadata(card).map_err(|refusal| match refusal {
+        SlotRefusal::Card(e) => card_refused(e),
+        SlotRefusal::NoMetadata => Refused::NoMetadata,
+        SlotRefusal::NotP256 => Refused::NotP256,
+        SlotRefusal::Imported => Refused::Imported,
+        SlotRefusal::PolicyNotAlways { pin, touch } => Refused::PolicyNotAlways { pin, touch },
+    })
 }
 
 /// Decision 18's decode, then its two-arm predicate — the same the daemon
@@ -313,32 +308,26 @@ fn attested(leaf: &[u8]) -> Result<Attestation, Refused> {
     Ok(attestation)
 }
 
-/// Decision 18's caller 2: the attestation against the token itself.
+/// Decision 18's caller 2: the attestation against the token itself, through
+/// `proxenos-piv-card` (shared with the Mac helper's FFI, 7.2b).
 fn cross_check(
     attestation: &Attestation,
     metadata: &KeyMetadata,
     card: &mut impl Card,
     serial: u32,
 ) -> Result<(), Refused> {
-    if attestation.public_key_sec1 != metadata.public_key {
-        return Err(Refused::BadToken(
-            "the attested public key is not slot 9c's",
-        ));
-    }
-    let token_serial = command(card, &apdu::get_serial())?
-        .as_deref()
-        .and_then(apdu::parse_serial)
-        .ok_or(Refused::Card("GET SERIAL"))?;
-    if token_serial != serial || attestation.serial != serial {
-        return Err(Refused::BadToken("the attested serial is not the token's"));
-    }
-    Ok(())
+    cross_check::token_is_attested(card, attestation, metadata, serial).map_err(|d| match d {
+        Disagreement::Card(e) => card_refused(e),
+        Disagreement::NoSerial => Refused::Card("GET SERIAL"),
+        Disagreement::Key => Refused::BadToken("the attested public key is not slot 9c's"),
+        Disagreement::Serial => Refused::BadToken("the attested serial is not the token's"),
+    })
 }
 
-/// Sign's readiness step 6 (its one read, `sign::pin_retries`), before the
+/// Sign's readiness step 6 (its one read, `readiness::pin_retries`), before the
 /// prompt: a blocked PIN refuses with nothing typed (#647's review, F5).
 fn pin_retries_left(card: &mut impl Card) -> Result<(), Refused> {
-    match crate::sign::pin_retries(card).map_err(card_refused)? {
+    match readiness::pin_retries(card).map_err(card_refused)? {
         None => Err(Refused::Card("the PIN's retry counter")),
         Some(0) => Err(Refused::PinBlocked),
         Some(_) => Ok(()),

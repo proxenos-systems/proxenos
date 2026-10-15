@@ -44,8 +44,10 @@ use p256::ecdsa::Signature;
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
+use proxenos_piv_card::readiness::{self, NotReady};
+
 use crate::apdu;
-use crate::card::{self, Card, CardError, Cards, OpenFailure, Transmit};
+use crate::card::{self, Card, CardError, Cards, Transmit};
 use crate::factor_file;
 use crate::protocol::{self, Answer, Failure};
 
@@ -107,122 +109,23 @@ fn ready<C: Cards>(
 ) -> Result<C::Card, Failure> {
     let enrolled = factor_file::read(factor_file).ok_or(Failure::HelperUnavailable)?;
     let mut cards = establish().map_err(|_| Failure::SmartcardUnavailable)?;
-    let mut card = card::open_pinned(&mut cards, enrolled.serial).map_err(|e| match e {
-        OpenFailure::Unavailable => Failure::SmartcardUnavailable,
-        OpenFailure::Absent => Failure::TokenAbsent,
-        OpenFailure::Busy => Failure::TokenBusy,
-    })?;
-
-    // Steps 5 and 6 re-select PIV first (the card is shared: another client
-    // may have selected another applet since the serial was read), as plain
-    // commands with one bounded retry (card.rs's module doc: a transaction
-    // would wait behind another client's exactly as these commands do).
-    key_and_pin(&mut card, &enrolled.public_key)?;
-
+    // Steps 2–6, on the card: `proxenos-piv-card`'s, shared with the Mac
+    // helper's FFI (7.2b), so a token reads the same verdict on either.
+    let card = readiness::open_ready(&mut cards, enrolled.serial, &enrolled.public_key)
+        .map_err(not_ready)?;
     desktop.prompt_in_reach()?;
     Ok(card)
 }
 
-/// Steps 5 and 6: GET METADATA's 9c key is the enrolled one, and the PIN has
-/// retries left.
-fn key_and_pin(tx: &mut dyn Transmit, enrolled: &[u8; apdu::SEC1_P256_LEN]) -> Result<(), Failure> {
-    // No transaction (card.rs's module doc), so another client's applet
-    // switch can land between these commands, and whatever applet it left
-    // selected answers in PIV's place — an empty slot's `6a88` included. So
-    // every verdict an ANSWER gives (`key_invalidated`, `pin_blocked`, or an
-    // answer PIV would not give) is confirmed by one more pass from a fresh
-    // SELECT; a card fault is not retried (#643's review pre-check and its
-    // delta review).
-    match key_and_pin_once(tx, enrolled) {
-        Err(Attempt::Answered(_)) => key_and_pin_once(tx, enrolled).map_err(Attempt::failure),
-        done => done.map_err(Attempt::failure),
-    }
-}
-
-/// How one pass of steps 5–6 failed.
-enum Attempt {
-    /// The token's answers gave this verdict: worth one more pass.
-    Answered(Failure),
-    /// A card fault.
-    Faulted(Failure),
-}
-
-impl Attempt {
-    fn failure(self) -> Failure {
-        match self {
-            Self::Answered(failure) | Self::Faulted(failure) => failure,
-        }
-    }
-
-    /// An exchange that failed. A response this module will not read (no
-    /// status word, an over-long chain) is an answer PIV would not give,
-    /// like an unexpected status word: retried, whichever command drew it.
-    fn from_card(e: CardError) -> Self {
-        match e {
-            CardError::Malformed => Self::Answered(Failure::HelperUnavailable),
-            e => Self::Faulted(card_failure_before_ready(e)),
-        }
-    }
-}
-
-fn key_and_pin_once(
-    tx: &mut dyn Transmit,
-    enrolled: &[u8; apdu::SEC1_P256_LEN],
-) -> Result<(), Attempt> {
-    let unexpected = Attempt::Answered(Failure::HelperUnavailable);
-    select(tx).map_err(Attempt::from_card)?;
-    let key = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_9C)).map_err(Attempt::from_card)?;
-    match key.sw {
-        apdu::SW_OK => {}
-        // An empty slot: the enrolled key is gone.
-        apdu::SW_NOT_FOUND => return Err(Attempt::Answered(Failure::KeyInvalidated)),
-        // Anything else (an instruction the token does not know, another
-        // applet's answer) says nothing about the key.
-        _ => return Err(unexpected),
-    }
-    let Some(key) = apdu::parse_key_metadata(&key.data) else {
-        // A key of another algorithm now holds 9c (GET METADATA answered,
-        // with no P-256 point): the enrolled key is gone (#644's delta
-        // review). Anything unreadable says nothing about the key.
-        return Err(match apdu::metadata_algorithm(&key.data) {
-            Some(algorithm) if algorithm != apdu::ALG_ECCP256 => {
-                Attempt::Answered(Failure::KeyInvalidated)
-            }
-            _ => unexpected,
-        });
-    };
-    if key.public_key != *enrolled {
-        return Err(Attempt::Answered(Failure::KeyInvalidated));
-    }
-
-    match pin_retries(tx).map_err(Attempt::from_card)? {
-        None => Err(Attempt::Answered(Failure::HelperUnavailable)),
-        Some(0) => Err(Attempt::Answered(Failure::PinBlocked)),
-        Some(_) => Ok(()),
-    }
-}
-
-/// Step 6's read, shared with `enroll`'s check before its prompt (#647's
-/// delta review, D9): the PIN's retries left, from GET METADATA on the PIN
-/// slot, or `None` for an answer that is not a PIN counter. Each caller maps
-/// it to its own error.
-pub(crate) fn pin_retries(tx: &mut dyn Transmit) -> Result<Option<u8>, CardError> {
-    let pin = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN))?;
-    Ok(pin
-        .ok()
-        .then(|| apdu::parse_pin_retries(&pin.data))
-        .flatten()
-        .map(|(_, remaining)| remaining))
-}
-
-/// SELECT PIV at the head of a phase. A token whose PIV applet no longer
-/// selects is a malformed answer (`helper_unavailable`).
-fn select(tx: &mut dyn Transmit) -> Result<(), CardError> {
-    let selected = card::exchange(tx, &apdu::select())?;
-    if selected.ok() {
-        Ok(())
-    } else {
-        Err(CardError::Malformed)
+/// A readiness verdict as this helper's `factor_failure`.
+fn not_ready(verdict: NotReady) -> Failure {
+    match verdict {
+        NotReady::Unavailable => Failure::SmartcardUnavailable,
+        NotReady::Absent => Failure::TokenAbsent,
+        NotReady::Busy => Failure::TokenBusy,
+        NotReady::KeyInvalidated => Failure::KeyInvalidated,
+        NotReady::PinBlocked => Failure::PinBlocked,
+        NotReady::Unexpected => Failure::HelperUnavailable,
     }
 }
 
@@ -294,7 +197,7 @@ pub(crate) fn sign(
     // Re-select PIV: the card was shared while the PIN was asked for, and
     // the VERIFY must reach the PIV applet, not whatever another client left
     // selected.
-    if let Err(e) = select(tx) {
+    if let Err(e) = readiness::select(tx) {
         return failed(card_failure(e));
     }
     let verified = card::exchange(tx, &verify);
@@ -342,20 +245,6 @@ pub(crate) fn low_s(der: &[u8]) -> Option<[u8; 64]> {
     let signature = Signature::from_der(der).ok()?;
     let signature = signature.normalize_s().unwrap_or(signature);
     Some(signature.to_bytes().into())
-}
-
-/// A card fault between opening the card and `ready`: as after it, except a
-/// card that LEFT the reader is simply absent — `token_absent`, the step-2
-/// string, nothing spent — and a card RESET under us is another client acting
-/// on it — `token_busy`, as the same reset reads during identification
-/// (`card::open_pinned`; #643's delta review). Not retried: pcsc-lite keeps
-/// answering a reset handle `SCARD_W_RESET_CARD` until it reconnects.
-fn card_failure_before_ready(e: CardError) -> Failure {
-    match e {
-        CardError::Removed => Failure::TokenAbsent,
-        CardError::Reset => Failure::TokenBusy,
-        e => card_failure(e),
-    }
 }
 
 /// A card fault after `ready`. A busy card is `token_busy`, an unreachable
