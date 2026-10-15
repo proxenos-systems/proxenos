@@ -271,7 +271,11 @@ last days or weeks.
    "box full".
 
 **What the limits give.**
-- Per-mesh throughput is at most rate × connections, by construction.
+- Rate × concurrent connections is a steady-connection estimate. Every
+  reconnect receives fresh burst credit, so it is not an unconditional
+  per-mesh throughput bound. The qualification approved 2026-10-15 and the
+  required churn measurements are in the [T8 PRD](../prds/release-readiness/t8-free-relay-tier.md)
+  §The cost bound; the box's byte cap remains the spend control.
 - Mesh farming is bounded three ways: the device keying (operator decision
   10), the per-mesh cap, and the per-box cap.
 - What remains is crowding on a testing-grade box, which the operator accepts.
@@ -1040,7 +1044,8 @@ S2's proposed fix.
   - It is also a liveness probe. An admitted client can send B a QUIC
     Initial, and B's handshake completes before rejection. A former member
     knows B's endpoint ids.
-  - Bound: the sender's rate times its connection cap.
+  - Steady-connection estimate: the sender's rate times its connection cap;
+    reconnects add fresh credit (§3). The box cap bounds total spend.
   - It already exists on hosted paid relays; a free box makes it cheaper to
     attempt.
   - Optional upstream ask: a per-packet or per-destination policy hook.

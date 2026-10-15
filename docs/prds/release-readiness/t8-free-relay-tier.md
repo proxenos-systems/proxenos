@@ -42,11 +42,12 @@ the public release's gate.
 Three goals, each answered once in §Warrant:
 - **G1. Free admission.** A seat with a FREE voucher and its own DeviceCert
   is admitted to a free box by a stateless check (decision 12).
-- **G2. The bulk guard.** A free mesh's relayed throughput is bounded by
-  construction: a per-connection receive rate times a per-root connection
-  cap. The rate sits between two bounds: the measured floor of ssh, signing
-  and inference traffic, and the operator's egress budget (§The cost
-  bound).
+- **G2. The bulk guard.** A per-connection receive rate and a per-root
+  connection cap constrain sustained traffic on established connections.
+  Fresh connections receive fresh burst credit, so their product is not
+  an unconditional per-mesh throughput bound. The rate balances the
+  measured floor of ssh, signing and inference traffic with the operator's
+  egress budget; the box's `tc` cap bounds total spend (§The cost bound).
 - **G3. The release evidence.** The test period yields what decision 17's
   release ruling and the numbers need, without a durable per-mesh record.
 
@@ -158,8 +159,9 @@ Three goals, each answered once in §Warrant:
   the operator's spend · the commitment: two values on free boxes (a rate
   and a per-root cap), no wire field, no ADR text beyond rule 7 · the
   cheapest alternative, the per-box byte cap alone, loses: one mesh could
-  spend a whole box. A block alone loses too: it is reactive, and rule 7
-  makes the rate the bulk control.
+  spend a whole box with steady traffic. A block alone loses too: it is
+  reactive, and rule 7 makes the rate the bulk control. Reconnect churn
+  remains a measured residual of the chosen controls (§The cost bound).
 - **G3, the release evidence:** not a fix · who needs it: decision 17's
   release ruling, and the Q4 numbers · the commitment: evidence records
   only, counts-only, never per mesh · the cheapest alternative, ruling the
@@ -330,9 +332,10 @@ entry and its expiry, never automatic.
   box, the journal check by fixture values per finding #4, the metrics
   export) and clause 3 (the splices that prove each check discriminates).
   Record `T8.6.jsonl`.
-- **T8.7, the bulk guard and the box cap:** clause 2 (a rebuilt client
-  sending flat out, held to the rate) and clause 4 (the `tc` or provider
-  byte cap leaves no code). Record `T8.7.jsonl`.
+- **T8.7, the bulk guard and the box cap:** clause 1 (a rebuilt client on
+  a live rig), clause 2 (stable-connection and churn measurements informing
+  the budget) and clause 4 (the applied `tc` byte cap leaves no code).
+  Record `T8.7.jsonl`.
 - **T8.10, the first free relay and the close:** clause 1 (the operator's
   own meshes on a serving box; the simulation load on the rig) and clause 4
   (the box contract applied). Record `T8.10.jsonl`.
@@ -502,8 +505,9 @@ an attended session).
 
 **Option 3 — drop it and accept the residuals.** Keep rule 12's disclosure
 and `future/0190` §12 a; blocks rest on connection counts (rule 7).
-- Pros: no cost; the residuals are bounded by `client_rx` times the
-  per-root cap, and they already exist on paid relays.
+- Pros: no cost; `client_rx` and the per-root cap constrain steady traffic
+  (§The cost bound qualifies bursts and churn), and these residuals already
+  exist on paid relays.
 - Cons: free relays answer cross-mesh probes; a block can rest on traffic an
   outsider generated with a removed device; "which mesh is heavy" stays
   unanswerable.
@@ -556,7 +560,8 @@ decided here. Each stage that adds a gate amends normative ADR text (decision
 17, and decisions 10 and 11) in the operator's words.
 
 **Stage 1 — friends and early testers (now): no gate, as ratified.**
-- The bounds: the per-box budgets; the per-root cap times `client_rx`; the
+- The bounds: the per-box budgets; the per-root cap and `client_rx` for
+  steady traffic, with the burst/churn residual in §The cost bound; the
   deny-list and the sweep; and the abuse catalog's box-level triggers, all
   three N25 tiers.
 
@@ -613,12 +618,13 @@ direction.**
     copies, video). It is measured from real traffic (T8.2), never guessed.
   - Premium relays (the $9.99/yr plan) have much higher limits, higher
     availability and more locations.
-- **Sustainability:** §The cost bound's worst case per mesh (from ~$0.52
-  to ~$10 a month across its rows) is the input for choosing N2 so that a
-  $2.99 lifetime purchase stays sustainable under fair use. A mesh at full
-  use spends the net price within months at even the lowest row, so the
-  bound rests on typical use being far lower, plus fair use and the
-  deny-list (H12).
+- **Sustainability:** §The cost bound's steady-connection estimates (from
+  ~$0.52 to ~$10 a month across its rows), together with T8.2/T8.7's burst
+  and reconnect measurements, inform N2 and the $2.99 lifetime purchase.
+  The table is not a worst-case per-mesh cost under churn. Even its lowest
+  row spends the net price within months at full use, so sustainability
+  rests on typical use being far lower, plus fair use and the deny-list
+  (H12); the box cap is the unconditional spend control.
 - **Why a purchase rather than a device ID (privacy shape):** it has the
   same shape the paid plan already has. Apple or Google see a purchase,
   and entitlementd holds a receipt-to-root link, kept apart from usage
@@ -912,25 +918,42 @@ The rate (N2) is set between two bounds (operator ruling, 2026-10-15):
 - **the floor:** T8.2's measured peaks for ssh interactive, signing and
   inference token streams, which the rate must carry;
 - **the ceiling:** the operator's egress budget, at their figure of about
-  $1 per TB of egress (N19). The budget is per box, so it bounds N2 only
-  through a per-mesh share (N24): `N2_max = N24 ÷ (N4 × the month)`.
+  $1 per TB of egress (N19). A per-mesh share (N24) gives a steady-connection
+  planning ceiling, `N2_max = N24 ÷ (N4 × the month)`. That division does
+  not account for new-connection credit; it cannot reserve N24 for a mesh
+  under arbitrary reconnect churn.
 
-**Worst case per mesh.** A relay forwards only what a sender pushed, and
-every sender's connection is held to `client_rx` (H7). Each relayed byte
-leaves the box once, so a mesh's egress is at most `N2 × N4` bytes per
-second. Over a 30-day month (2,592,000 s):
+**Steady-connection estimate per mesh.** A relay forwards only what a
+sender pushed, and every sender's connection has a `client_rx` bucket
+(H7). For a fixed set of at most N4 connections over T seconds, relayed
+bytes are bounded by `N2 × N4 × T` plus initial burst credit and limiter
+read overshoot. The base term over a 30-day month (2,592,000 s), before
+that credit and protocol/transport overhead:
 
-| `client_rx` (N2) | per-root cap (N4) | worst case | TB / month | at ~$1/TB |
+| `client_rx` (N2) | per-root cap (N4) | steady rate | base TB / month | at ~$1/TB |
 |---|---|---|---|---|
 | 50 kB/s (0.4 Mbit/s) | 4 | 200 kB/s | 0.52 | ~$0.52 |
 | 125 kB/s (1 Mbit/s) | 4 | 500 kB/s | 1.30 | ~$1.30 |
 | 125 kB/s (1 Mbit/s) | 8 | 1 MB/s | 2.59 | ~$2.59 |
 | 500 kB/s (4 Mbit/s) | 8 | 4 MB/s | 10.37 | ~$10.37 |
 
-Every row is a hypothesis (H9) until T8.2 measures the floor and the
-operator confirms N2 and N4. For scale, a paid mesh pays $9.99 a year, about
-$0.83 a month. The worst case is a mesh holding every connection flat out
-for a month; the deny-list exists for that case.
+**Qualification approved 2026-10-15:** each new connection starts with a
+full bucket (iroh-relay 1.2.0 `server/streams.rs:413-431,486-496`), and a
+read returns its bytes before the limiter waits (`:603-616`). A root can
+send a burst, disconnect, wait for `on_disconnect`, and reconnect without
+exceeding N4. The cumulative credit therefore grows with connections
+admitted during the interval, not just concurrent connections. The IP
+meter does not establish a per-root arrival bound across multiple IPs.
+The chosen controls and N25 thresholds stay; no retained per-root bucket
+or new arrival limit is added here. T8.2 and T8.7 measure this residual,
+including burst credit and read overshoot, before the estimate informs
+the lifetime purchase or the release ruling.
+
+Every row is a hypothesis (H9) until T8.2 measures the floor and churn,
+and the operator confirms N2 and N4. For scale, a paid mesh pays $9.99 a
+year, about $0.83 a month. Holding every connection flat out for a month
+already reaches the base estimate; churn can exceed it, and the deny-list
+is reactive.
 
 **The per-box total is OS shaping.** `client_rx` is per connection, so it
 can't bound a box. A provider's bandwidth plan bills overage rather than
@@ -1100,7 +1123,7 @@ is saturated.
 | N21 | revocation entries held per root (if D7) | hypothesis H11; the operator confirms |
 | N22 | a free-relay cert ceiling below 90 days (D7's complement) | the operator's, only with an ADR change and a shorter default |
 | N23 | the ceiling's clock-skew allowance S (D8 option A) | the operator's |
-| N24 | the per-mesh share of a box's egress budget (bounds N2 from above) | QUESTION FOR OPERATOR |
+| N24 | the per-mesh share used to plan N2 for steady connections; not a guaranteed share under churn | QUESTION FOR OPERATOR |
 | N25 | the gate-trigger thresholds, three tiers (§The abuse catalog) | ruled 2026-10-15 as hypotheses; re-baselined after the first weeks of T8.10 |
 | N26 | Prometheus retention for the free boxes' metrics | the operator's |
 | N27 | public dashboards' rounding and delay | the operator's, with the ZDR pass |
@@ -1160,9 +1183,16 @@ file. B-numbers are build sessions (§Session plan).
 - fsn1's real monthly egress (the provider graph).
 - A rig box's RAM per connection and its throughput (the byzantion H3c
   method).
+- On that rig, measure a fixed set of rate-limited connections and rapid
+  reconnects at the same concurrent count. Record the configured N2/N3,
+  measurement interval, admission count, relayed payload and total egress;
+  account for fresh burst credit, read overshoot and protocol/transport
+  overhead. This measures the limiter before free mode exists; T8.7
+  repeats the churn cases with actual per-root admission enabled.
 - **Derive** N2, N3, N6 and N7 with the arithmetic shown (N4 and N24 are
   the operator's); set N3 explicitly (unset, iroh-relay bursts at rate ÷
-  10); flag any stated fact the readings correct (and sweep it).
+  10); distinguish steady-connection estimates from observed churn cost;
+  flag any stated fact the readings correct (and sweep it).
 - **T8-2** Accept: the record `T8.2.jsonl` committed on a CI-green head
   (clauses 1 and 2); the derivations in the PR body; the operator confirms
   the numbers.
@@ -1287,10 +1317,17 @@ file. B-numbers are build sessions (§Session plan).
   journal or `MaxRetentionSec`, snapshot exclusion, and the deny-list
   prune timer (N14b). The contract states what a box must hold;
   provisioning stays outside the repo.
-- **T8-7** Accept: the record `T8.7.jsonl` (clauses 2 and 4): a rebuilt
-  client sending flat out to a rig box is held to N2; the per-root cap
-  bounds a synthetic mesh; the deny-list reload disconnects a listed root;
-  the byte cap record.
+- **T8-7** Accept: the record `T8.7.jsonl` (clauses 1, 2 and 4): a rebuilt
+  client sends flat out on a stable connection, with rate, burst credit and
+  read overshoot accounted for over a stated interval; a synthetic mesh
+  never exceeds N4 live connections. Repeat with same-endpoint reconnects,
+  changing endpoints under one root, and active/inactive overlap, waiting
+  for `on_disconnect` before reusing a slot. Measure the resulting egress
+  against the steady estimate and the box cap; retain aggregate counts
+  only, without root or endpoint identifiers. Use rig-client measurements
+  and box totals, never an export of D1's per-mesh counters. The deny-list
+  reload disconnects a listed root; the byte cap record pins N20's
+  enforcement.
 
 ### T8.8 — the seat, the app and Root (B7 seat + app, B8 Root)
 
@@ -1370,9 +1407,9 @@ file. B-numbers are build sessions (§Session plan).
   2026-10-15); D1's options use the hook.
 - **Per-mesh byte counters AS the bulk guard** (block on a volume
   threshold): an automatic, threshold-triggered block is a durable
-  usage-derived record (rule 11), and counters need the D1 hook. The rate
-  times the cap bounds bulk by construction; the counters only inform the
-  operator's manual blocks.
+  usage-derived record (rule 11), and counters need the D1 hook. The chosen
+  rate and connection cap constrain steady traffic, with churn measured as
+  a residual; the counters only inform the operator's manual blocks.
 - **One integration branch for T8:** §Calls 1.
 
 ## Risks
@@ -1412,10 +1449,11 @@ file. B-numbers are build sessions (§Session plan).
 - **H4** a registration nonce lives a few minutes.
 - **H5** the FREE key needs no backup.
 - **H6** per-source and nftables limits like the paid route's suffice.
-- **H7** `client_rx` alone (no per-connection tx limit) bounds a mesh's
-  relayed throughput: a relay forwards only what a sender pushed, and every
-  sender is rate-limited. T8.7's flat-out run checks it, including iroh's
-  own frames (pings, disco) that ride the same connection.
+- **H7** `client_rx` with N4 supplies the steady-connection estimate, not
+  an unconditional per-mesh rate bound. T8.2/T8.7 measure fresh-bucket
+  credit, read overshoot and churn as well as stable flat-out traffic,
+  including iroh's own frames (pings, disco) on the same connection and
+  the difference between relayed payload and total egress.
 - **H8** the byte counters are about as small as the tenant tag; **H8b** a
   rolling window of about a day answers "which mesh is heavy".
 - **H9** the cost-bound table's rates and caps.
