@@ -71,6 +71,15 @@ func decodeLeaf(_ der: Data) -> Result<LeafAttestation, LeafRefusal> {
             decoded: out))
 }
 
+/// Whether the f9 issuer is ONE DER X.509 certificate, decoded by the shim
+/// (`x509-cert`; Swift parses no X.509). Only its shape: it is stored as given,
+/// and nothing verifies it until `docs/future/0242`.
+func issuerIsOneCertificate(_ der: Data) -> Bool {
+    der.withUnsafeBytes { buf in
+        proxenos_factor_certificate_check(buf.bindMemory(to: UInt8.self).baseAddress, buf.count)
+    } == PXF_OK
+}
+
 /// A DER ECDSA P-256 signature (what `SecKeyCreateSignature` returns) as the
 /// 64-byte r‖s proxd verifies, s in the low half — the Linux helper's
 /// normalization (decision 1). `nil` when it is not one DER signature.

@@ -3,7 +3,8 @@
 
 //! The gortyn/phase-7 C ABI the Mac helper links (decision 18, Q17): the ONE
 //! attestation decode and its refusal predicate from `proxenos-piv-attestation`,
-//! the DER → low-S r‖s conversion from `p256`, and the token's raw reads
+//! the DER → low-S r‖s conversion from `p256`, the f9 issuer's shape check
+//! from `x509-cert`, and the token's raw reads
 //! from `proxenos-piv-card` (7.2b: D1, the operator's B-Rust ruling) — sign's
 //! readiness, the PIN's retries, and `enroll`'s cross-check.
 //!
@@ -39,6 +40,8 @@ use proxenos_piv_card::card::pcsc_cards::PcscCards;
 use proxenos_piv_card::card::{self, CardError, Cards, OpenFailure};
 use proxenos_piv_card::cross_check::{self, Disagreement, SlotRefusal};
 use proxenos_piv_card::readiness::{self, NotReady};
+use x509_cert::Certificate;
+use x509_cert::der::Decode as _;
 
 /// Success.
 pub const PXF_OK: i32 = 0;
@@ -246,6 +249,34 @@ pub unsafe extern "C" fn proxenos_factor_signature_low_s(
     // overlap a caller buffer (it is this frame's own).
     unsafe { std::ptr::copy_nonoverlapping(low.as_ptr(), out, low.len()) };
     PXF_OK
+}
+
+/// Whether `der` is ONE DER X.509 certificate (`x509_cert::Certificate`,
+/// strict DER, nothing after it): what `enroll` requires of the f9 issuer
+/// before storing it as given (7.2b). ykman writes PEM unless told `-F der`,
+/// and the issuer is otherwise never parsed until chain verification lands
+/// (`docs/future/0242`), so a PEM file was stored unchecked. Only the shape:
+/// no field is read and nothing is verified.
+///
+/// Returns [`PXF_OK`], [`PXF_ERR_INVALID_ARGUMENT`], [`PXF_ERR_TOO_LARGE`] or
+/// [`PXF_ERR_MALFORMED`].
+///
+/// # Safety
+///
+/// `der` must satisfy the header's buffer contract for `der_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn proxenos_factor_certificate_check(der: *const u8, der_len: usize) -> i32 {
+    if der_len > MAX_ATTESTATION_DER_BYTES {
+        return PXF_ERR_TOO_LARGE;
+    }
+    // SAFETY: the caller's buffer contract, forwarded.
+    let Some(der) = (unsafe { arg_slice(der, der_len) }) else {
+        return PXF_ERR_INVALID_ARGUMENT;
+    };
+    match Certificate::from_der(der) {
+        Ok(_) => PXF_OK,
+        Err(_) => PXF_ERR_MALFORMED,
+    }
 }
 
 /// Sign's readiness on the card (`proxenos_piv_card::readiness::open_ready`):
@@ -877,6 +908,43 @@ mod tests {
         // SAFETY: NULL, which the function refuses before any read.
         assert_eq!(
             unsafe { proxenos_factor_card_ready(SERIAL, std::ptr::null()) },
+            PXF_ERR_INVALID_ARGUMENT
+        );
+    }
+
+    #[test]
+    fn the_issuer_check_admits_one_der_certificate_only() {
+        let check = |der: &[u8]| {
+            // SAFETY: a live slice.
+            unsafe { proxenos_factor_certificate_check(der.as_ptr(), der.len()) }
+        };
+        let issuers = field("issuer_der_hex");
+        assert_eq!(issuers.len(), 2, "both G5 issuers");
+        for issuer in &issuers {
+            assert_eq!(check(&unhex(issuer)), PXF_OK);
+        }
+        let issuer = unhex(&issuers[0]);
+        // ykman's default, PEM: the base64 armor of the same certificate.
+        let pem = b"-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----\n";
+        let mut trailing = issuer.clone();
+        trailing.push(0);
+        let two = [issuer.clone(), issuer.clone()].concat();
+        for (name, der) in [
+            ("PEM", pem.to_vec()),
+            ("a trailing byte", trailing),
+            ("two certificates", two),
+            ("a truncated one", issuer[..issuer.len() - 1].to_vec()),
+            ("empty", vec![]),
+        ] {
+            assert_eq!(check(&der), PXF_ERR_MALFORMED, "{name}");
+        }
+        assert_eq!(
+            check(&vec![0x30; MAX_ATTESTATION_DER_BYTES + 1]),
+            PXF_ERR_TOO_LARGE
+        );
+        // SAFETY: NULL with a length, which the function refuses unread.
+        assert_eq!(
+            unsafe { proxenos_factor_certificate_check(std::ptr::null(), 1) },
             PXF_ERR_INVALID_ARGUMENT
         );
     }

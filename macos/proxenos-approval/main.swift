@@ -675,8 +675,9 @@ func usage() -> Never {
 }
 
 /// Enroll slot 9c of the YubiKey with serial `serial`: decode the LEAF through
-/// the shim (decision 18; the f9 issuer is stored as given, never decoded) and
-/// refuse BEFORE writing — a slot policy other than PIN ALWAYS + touch ALWAYS,
+/// the shim (decision 18; the f9 issuer is stored as given, its fields never
+/// read, once the shim finds it ONE DER certificate) and refuse BEFORE
+/// writing — a slot policy other than PIN ALWAYS + touch ALWAYS,
 /// firmware older than 5.3, a slot other than 9c, a serial other than
 /// `--serial`; then the token itself, read raw (the Linux helper's
 /// cross-check: slot 9c's metadata and GET SERIAL agree with the leaf) and
@@ -701,6 +702,9 @@ func enrollYubikey(
     case .failure(let refusal): finish("failed \(refusal.rawValue)")
     }
     guard attested.serial == serial else { finish("failed serial_mismatch") }
+    // ykman writes PEM unless told `-F der`: a PEM issuer would otherwise be
+    // stored unchecked, since proxd reads the field only as hex (7.2b).
+    guard issuerIsOneCertificate(issuer) else { finish("failed attestation_issuer_malformed") }
 
     // The GET METADATA / GET SERIAL cross-check (decision 3, run by default on
     // G4's pass; D1 ruled B-Rust): the shared crate's, over PCSC.framework,

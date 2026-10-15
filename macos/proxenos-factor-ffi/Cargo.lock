@@ -280,6 +280,7 @@ dependencies = [
  "p256",
  "proxenos-piv-attestation",
  "proxenos-piv-card",
+ "x509-cert",
 ]
 
 [[package]]

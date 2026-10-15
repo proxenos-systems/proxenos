@@ -113,13 +113,13 @@ proxenos-approval enroll --kind yubikey_piv <state_dir>/approval/factors \
 ```
 
 `ykman` writes PEM unless told `-F der`, on both lines. `enroll` refuses a
-PEM leaf as `attestation_malformed`, but stores the f9 issuer as given, so a
-PEM issuer would be written into the file unchecked.
+PEM leaf as `attestation_malformed`, and an issuer that is not ONE DER X.509
+certificate as `attestation_issuer_malformed`.
 
 `enroll` decodes the attestation LEAF through the linked Rust shim
 (`macos/proxenos-factor-ffi`, the decode the daemon re-runs on every read;
-Swift parses no X.509). It stores the f9 issuer as given. Before writing, it
-refuses:
+Swift parses no X.509). It stores the f9 issuer as given once the shim finds it
+one DER certificate; no field of it is read. Before writing, it refuses:
 
 - a slot policy other than PIN ALWAYS + touch ALWAYS
   (`attestation_policy_not_pin_touch_always`);

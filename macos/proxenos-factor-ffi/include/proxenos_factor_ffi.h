@@ -4,8 +4,8 @@
  * proxenos_factor_ffi.h — the gortyn/phase-7 C ABI the Mac helper
  * (macos/proxenos-approval) links: decision 18's ONE attestation decode and
  * its refusal predicate (crates/proxenos-piv-attestation), the DER → low-S
- * r||s conversion (p256), and the token's raw reads (crates/proxenos-piv-card,
- * 7.2b). Marshaling only; the Swift side calls it from ONE file,
+ * r||s conversion (p256), the f9 issuer's shape check (x509-cert), and the
+ * token's raw reads (crates/proxenos-piv-card, 7.2b). Marshaling only; the Swift side calls it from ONE file,
  * macos/proxenos-approval/FactorFFI.swift.
  *
  * Hand-authored; keep in lockstep with src/lib.rs (the Rust doc comments
@@ -110,6 +110,12 @@ int32_t proxenos_factor_attestation_check(const PxfAttestation *attestation);
  * PXF_ERR_INVALID_ARGUMENT or PXF_ERR_BAD_SIGNATURE. */
 int32_t proxenos_factor_signature_low_s(const uint8_t *der, size_t der_len,
                                         uint8_t out[64]);
+
+/* Whether `der` is ONE DER X.509 certificate (strict DER, nothing after it):
+ * enroll's check of the f9 issuer before storing it as given. Only the shape;
+ * nothing is verified. Returns PXF_OK, PXF_ERR_INVALID_ARGUMENT,
+ * PXF_ERR_TOO_LARGE or PXF_ERR_MALFORMED. */
+int32_t proxenos_factor_certificate_check(const uint8_t *der, size_t der_len);
 
 /* Sign's readiness on the card (proxenos_piv_card::readiness::open_ready):
  * the token with `serial` answers, its slot 9c holds `enrolled_key` (the
