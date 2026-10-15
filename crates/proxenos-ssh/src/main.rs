@@ -117,9 +117,10 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
 
 /// `enable` never connects: it is filesystem work on `~/.ssh` — plus, under
 /// `--identity-agent`, a read of the daemon's discovery file and an `lstat`
-/// each of the host agent door's socket and of its directory. The daemon globals it was invoked with
-/// are written into the hooks, so the hooks discover the daemon `enable` was
-/// pointed at (a selfhost seat).
+/// each of the host agent door's socket and of its directory (on Windows, a
+/// listing of the pipe namespace for the door's pipe: never an open). The
+/// daemon globals it was invoked with are written into the hooks, so the hooks
+/// discover the daemon `enable` was pointed at (a selfhost seat).
 fn run_enable(args: &cli::Args, force: bool, identity_agent: bool) -> i32 {
     let flags = enable::DaemonFlags {
         state_dir: args.state_dir.clone(),
@@ -188,19 +189,18 @@ fn resolve_socket_path(args: &cli::Args) -> anyhow::Result<std::path::PathBuf> {
     }
 }
 
-/// The door `enable --identity-agent` writes, or why it refuses. The Windows
-/// refusal is a pure fn table-tested on every lane; the rest needs a socket
-/// path, which only Unix has.
+/// The door `enable --identity-agent` writes, or why it refuses: on Unix the
+/// IPC socket's sibling, held to the daemon's own standard; on Windows
+/// (gortyn/8.3) the `-agent` twin of the daemon's pipe — `--pipe`, else the
+/// default — checked by name, written in the measured form.
 fn identity_agent_door(args: &cli::Args) -> anyhow::Result<std::path::PathBuf> {
-    enable::refuse_identity_agent_on_windows(cfg!(target_os = "windows"))?;
     #[cfg(unix)]
     {
         enable::identity_agent_door(&resolve_socket_path(args)?)
     }
     #[cfg(windows)]
     {
-        let _ = args;
-        unreachable!("refused above")
+        enable::identity_agent_door_pipe(std::path::Path::new(&resolve_pipe_name(args)))
     }
 }
 
@@ -218,15 +218,22 @@ fn connector(
     Ok((endpoint, connect))
 }
 
+/// The daemon's pipe: `--pipe`, else `default_pipe_name()` — the one
+/// resolution `connector` and `enable --identity-agent`'s door both read.
+#[cfg(windows)]
+fn resolve_pipe_name(args: &cli::Args) -> String {
+    args.pipe.clone().unwrap_or_else(|| {
+        proxenos_ipc::default_pipe_name()
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 #[cfg(windows)]
 fn connector(
     args: &cli::Args,
 ) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
-    let pipe_name = args.pipe.clone().unwrap_or_else(|| {
-        proxenos_ipc::default_pipe_name()
-            .to_string_lossy()
-            .into_owned()
-    });
+    let pipe_name = resolve_pipe_name(args);
     let endpoint = pipe_name.clone();
     let connect = async move || {
         Connection::connect_pipe(&pipe_name)

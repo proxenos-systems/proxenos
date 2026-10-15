@@ -12,11 +12,14 @@
 //!  3. `Connection::from_owned_hvsocket` over a loopback TCP socketpair — a real
 //!     `AF_HYPERV` socket needs the `proxenos-hcs` `HvSocketListener` (M12.2);
 //!     the socketpair proves the constructor + `PeerInfo.vm_id` wiring + the
-//!     async-stream adoption without it.
+//!     async-stream adoption without it,
+//!  4. the host agent door's pipe — the daemon pipe's `-agent` twin — and the
+//!     same DACL read back off it (gortyn/8.3), and
+//!  5. the raw accept that door uses: the same attribution, unframed bytes.
 //!
 //! Windows-only and **opt-in** (`PROXENOS_RUN_WINDOWS_IPC_TESTS=1`). The
 //! `windows` CI job arms the opt-in for its nextest step on both the hosted and
-//! the self-hosted arm, so all three real-OS seam assertions execute on every PR. The
+//! the self-hosted arm, so all five real-OS seam assertions execute on every PR. The
 //! pure logic (the `Guid` newtype, the `PeerInfo` shape) remains covered by
 //! cross-platform unit tests that always run.
 
@@ -192,6 +195,109 @@ async fn host_pipe_dacl_names_only_the_daemon_user_and_system() {
         sddl.contains(&format!(";{own_trustee})")),
         "the daemon's own SID {own} (SDDL trustee {own_trustee}) must be granted: {sddl}"
     );
+}
+
+/// gortyn/8.3 (P8-18): the host agent door's pipe — the daemon pipe's `-agent`
+/// twin, bound through `Listener::bind_pipe` exactly as the daemon binds it —
+/// carries the host pipe's protected DACL, read back off the LIVE pipe object.
+/// The door forwards under the owner's capabilities, so this DACL is the whole
+/// of who may reach it from another account (0082's probe re-runs it live).
+#[tokio::test]
+async fn agent_door_pipe_dacl_names_only_the_daemon_user_and_system() {
+    if !opt_in() {
+        eprintln!("skipping agent_door_pipe_dacl: set PROXENOS_RUN_WINDOWS_IPC_TESTS=1");
+        return;
+    }
+    let daemon_pipe = unique_pipe_name();
+    let door = proxenos_ipc::agent_door_pipe_name(std::path::Path::new(&daemon_pipe))
+        .expect("a pipe path has a door twin");
+    assert_eq!(door.to_str(), Some(format!("{daemon_pipe}-agent").as_str()));
+    let listener = Listener::bind_pipe(door.as_os_str()).expect("bind the door twin");
+
+    // As above: the readback consumes the one idle instance, so nothing else
+    // connects first.
+    let sddl = read_dacl_sddl(door.to_str().expect("utf-8")).expect("read the door's DACL");
+    drop(listener);
+
+    let own = proxenos_hcs::current_user_sid().expect("current user SID");
+    eprintln!("agent door pipe DACL: {sddl}");
+    assert!(
+        !sddl.contains(";WD)"),
+        "Everyone (WD) must NOT be granted: {sddl}"
+    );
+    assert!(
+        !sddl.contains(";AN)"),
+        "Anonymous (AN) must NOT be granted: {sddl}"
+    );
+    assert!(
+        sddl.starts_with("D:P"),
+        "the DACL must be protected: {sddl}"
+    );
+    assert!(sddl.contains(";SY)"), "LocalSystem must be granted: {sddl}");
+    let own_trustee = sddl_trustee(&own);
+    assert!(
+        sddl.contains(&format!(";{own_trustee})")),
+        "the daemon's own SID {own} (SDDL trustee {own_trustee}) must be granted: {sddl}"
+    );
+}
+
+/// gortyn/8.3 (P8-18): the RAW accept the host agent door uses. The client is
+/// attributed exactly as `accept` attributes it — this process's PID and real
+/// SID, read inside `proxenos-ipc` — and the bytes pass through unframed in
+/// both directions: an ssh-agent request goes in as five bytes and comes out
+/// as the same five, which `accept`'s length-delimited codec would not allow.
+#[tokio::test]
+async fn raw_pipe_accept_attributes_the_client_and_passes_bytes_through() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    if !opt_in() {
+        eprintln!("skipping raw_pipe_accept: set PROXENOS_RUN_WINDOWS_IPC_TESTS=1");
+        return;
+    }
+    const REQUEST_IDENTITIES: [u8; 5] = [0, 0, 0, 1, 11];
+    const AGENT_FAILURE: [u8; 5] = [0, 0, 0, 1, 5];
+    let name = unique_pipe_name();
+    let listener = Listener::bind_pipe(name.clone()).expect("bind_pipe");
+
+    let server = tokio::spawn(async move {
+        let proxenos_ipc::RawPipeClient::Attributed(peer, mut stream) =
+            listener.accept_raw_pipe().await.expect("accept_raw_pipe")
+        else {
+            panic!("an identification-level client is attributed, never anonymous");
+        };
+        assert_eq!(
+            peer.pid,
+            Some(std::process::id() as i32),
+            "the client's pid"
+        );
+        assert_eq!(
+            peer.sid.as_deref(),
+            Some(
+                proxenos_hcs::current_user_sid()
+                    .expect("current user SID")
+                    .as_str()
+            ),
+            "the client's real SID"
+        );
+        let mut request = [0u8; 5];
+        stream.read_exact(&mut request).await.expect("read");
+        assert_eq!(request, REQUEST_IDENTITIES, "raw bytes, no framing");
+        stream.write_all(&AGENT_FAILURE).await.expect("write");
+        stream.flush().await.expect("flush");
+        // Keep the server end alive until the client has read the reply.
+        let mut eof = [0u8; 1];
+        let _ = stream.read(&mut eof).await;
+    });
+
+    let mut client = tokio::net::windows::named_pipe::ClientOptions::new()
+        .open(&name)
+        .expect("open the pipe");
+    client.write_all(&REQUEST_IDENTITIES).await.expect("write");
+    let mut reply = [0u8; 5];
+    client.read_exact(&mut reply).await.expect("read");
+    assert_eq!(reply, AGENT_FAILURE);
+    drop(client);
+    server.await.expect("server task");
 }
 
 /// The SDDL trustee token Windows itself emits for `sid`.

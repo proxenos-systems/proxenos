@@ -2818,9 +2818,9 @@ Capabilities above; this section covers the app + the distribution build.)
   unknown-key file fails startup — so a top-level key written AFTER a table
   header lands inside that table and refuses.
   `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
-  forwards to and GRANTS NOTHING: unset ⇒ no door socket exists and a leftover
-  is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
-  without `[mesh]`, when it names THIS seat, and when the daemon's runtime
+  forwards to and GRANTS NOTHING: unset ⇒ no door exists (on Unix a leftover
+  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, without
+  `[mesh]`, when it names THIS seat, and, on Unix, when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
@@ -2832,7 +2832,23 @@ Capabilities above; this section covers the app + the distribution build.)
   not its ancestor chain: the contract assumes ancestors remain protected
   against replacement by other users, with sticky-bit protection where an
   ancestor permits group/other writes (`docs/future/0127`).
-  `proxenos-ssh enable --identity-agent` holds the door to the same standard
+  On Windows (gortyn/8.3) the door is the daemon pipe's `-agent` twin
+  (`proxenos_ipc::agent_door_pipe_name`, the ONE derivation), bound through
+  `Listener::bind_pipe` as the pipe's first instance, so its DACL is the host
+  pipe's (owner + `LocalSystem`). The derivation refuses a name Win32's open
+  would rewrite (a `/`, or a trailing dot or space), so startup, the bind and
+  `enable` name the same pipe. Startup refuses early, before the store opens,
+  when the twin's name is already listed, and the bind refuses a name still
+  held. Each accepted client meets `pipe_client_refusal` in order: proxd's own
+  process is refused whatever its identity (its anonymous upstream dial is the
+  configuration error the refusal names), then a client with no readable SID or
+  of another account — strict SID equality, `LocalSystem` refused, the Unix uid
+  rule. Session is not a boundary: pipe names are machine-global. An upstream
+  that names the door pipe, compared as `CreateFileW` opens it (through Win32's
+  path rewrite, ignoring case), refuses startup. A name another account takes
+  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
+  standard
   before it points ssh at it, judged from outside by `lstat` and never by a
   connect: the socket must exist and be a socket (a dangling `IdentityAgent`
   would hide the operator's own agent keys from every `.mesh` host), owned by
@@ -2846,7 +2862,13 @@ Capabilities above; this section covers the app + the distribution build.)
   (`is_private_dir_of`, `is_door_socket_of`), tabled arm by arm in
   `door_standard_predicates_table` (gortyn/4.6 review, F-73). A socket file a
   crashed daemon left behind passes,
-  since detecting it would mean connecting. The flag refuses on Windows. The
+  since detecting it would mean connecting. On Windows the flag checks the twin
+  by listing the pipe namespace, never by an open, and so establishes only that
+  a pipe of that name exists (PRD Q-2): the daemon's first-instance bind and
+  early refusal are the compensators. It takes the twin from the same
+  derivation, which refuses a name Win32's open would rewrite, and writes
+  `IdentityAgent "//./pipe/<name>"`, the one spelling OpenSSH for Windows 9.5p2
+  reads verbatim (measured, gortyn/8.3 M0). The
   config file is NOT on the app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
   construction. App UI preferences stay

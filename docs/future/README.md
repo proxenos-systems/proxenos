@@ -552,9 +552,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0261: unfiled -->
 
-<!-- future/0262: unfiled -->
+**[0262](./0262-a-windows-pipe-listener-can-lose-its-name-to-another-account.md)** A Windows pipe listener can lose its name to another account — Open · defect · minor. Not blocking. When `proxenos_ipc`'s named-pipe listener cannot stand up a pipe instance (resource exhaustion), it drops the instance in hand. With no other connection open, that frees the pipe's name until the listener's refill, and the refill creates without `FILE_FLAG_FIRST_PIPE_INSTANCE`. A process of another account that creates the name in that gap keeps it for the rest of proxd's run, and the owner's clients reach it. This holds for the host IPC pipe and, since gortyn/8.3, for the host agent door.
 
-<!-- future/0263: unfiled -->
+**[0263](./0263-a-windows-pipe-client-without-security-qos-is-refused-until-it-writes.md)** A Windows pipe client without security QoS is refused until it writes — Open · defect · minor. Not blocking. `proxenos_ipc`'s named-pipe listener reads a client's identity at accept, before any byte is read. A client that opened the pipe without `SECURITY_SQOS_PRESENT`, and has not written yet, cannot be impersonated (Win32 1368), so it is unattributed: the host agent door refuses it and the host IPC pipe drops it. It fails closed, and never attributes a client to the wrong account. Proxenos's own clients open with QoS and are unaffected; a client that opens without it is refused whenever its first write lands after the read.
 
 <!-- future/0264: unfiled -->
 

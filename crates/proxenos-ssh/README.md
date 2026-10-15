@@ -8,7 +8,7 @@ per hook:
 |---|---|---|
 | `dial <host>` | `ProxyCommand … dial -- '%h'` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
 | `known-hosts <host>` | `KnownHostsCommand … known-hosts -- '%h'` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID. `%h` rather than `%H` is a FUNCTIONAL choice: `%h` is always the resolved `<uuid>.mesh`, while `%H` is the lookup key — a `HostKeyAlias` or `[host]:port` — the client cannot map to a uuid, so `StrictHostKeyChecking yes` failed. The `*` pattern is safe because OpenSSH feeds the command's stdout only into the in-memory key list for the host currently being verified — nothing is written to any `known_hosts` file. |
-| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*'*"`` and the same pattern as `Match final host`, each naming this executable in both hooks with `%h` after `--` (Windows: `"%h"` and ``!*\"*`` in place of `'%h'` and `!*'*`, below) plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one — below a `Host`/`Match` block or ANY top-level directive, since ssh keeps the first value it obtains — to the top, every other byte preserved (a glob or multi-pattern Include stays put and gets the exact line on top instead). The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory. |
+| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*'*"`` and the same pattern as `Match final host`, each naming this executable in both hooks with `%h` after `--` (Windows: `"%h"` and ``!*\"*`` in place of `'%h'` and `!*'*`, below) plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one — below a `Host`/`Match` block or ANY top-level directive, since ssh keeps the first value it obtains — to the top, every other byte preserved (a glob or multi-pattern Include stays put and gets the exact line on top instead). The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory (on Windows, a listing of the pipe namespace for the door's pipe). |
 
 **Requirements:** OpenSSH ≥ 8.5 on the client (`KnownHostsCommand` landed in
 8.5, `Match final` in 8.0). An older ssh treats an unknown keyword as a
@@ -195,7 +195,14 @@ What `enable` itself does and does not do:
 - The value takes the same refusals as the flag paths — absolute, no leading
   `~`, none of `% $ " \` or a newline — because `IdentityAgent` expands
   `%h`-style tokens, `${VAR}` and `~` (measured).
-- **Windows refuses**: the door is Unix-only.
+- **On Windows** (gortyn/8.3) the door is the `-agent` twin of proxd's pipe
+  (`--pipe`, else `\\.\pipe\proxenos`). It is checked by LISTING the pipe
+  namespace, never by opening the pipe, and written as `IdentityAgent
+  "//./pipe/<name>-agent"`. Measured on Windows OpenSSH 9.5p2: its config
+  parser folds `\\` to `\` even inside quotes, so the pipe's own spelling
+  never reaches the pipe, while forward slashes do. The check proves only
+  that a pipe of that name exists: without a handle there is no owner to read
+  (the gortyn/phase-8 PRD's Q-2).
 
 ## Exit codes and stderr
 

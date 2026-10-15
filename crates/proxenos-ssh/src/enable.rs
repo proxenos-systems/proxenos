@@ -224,7 +224,7 @@ fn embedded_hook(include: &str) -> Option<(String, String, IncludeForm)> {
 /// stale form an earlier proxenos-ssh wrote — so a forced regenerate over a
 /// stale include gets the precise warnings, not the neutral "did not write"
 /// notice, and is told it was updated. `None` for anything else. `on_windows`
-/// is passed IN (the `refuse_identity_agent_on_windows` idiom).
+/// is passed IN, so a table renders both platforms' forms on every lane.
 fn unedited_generated_form(existing: &str, on_windows: bool) -> Option<IncludeForm> {
     let (exe, flags, _) = embedded_hook(existing)?;
     let door = embedded_identity_agent(existing);
@@ -262,7 +262,7 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
 ///
 /// The line names the exact command, with the daemon flags the hook line
 /// carries and `--identity-agent` when the file has a live `IdentityAgent`
-/// line (never on Windows, which refuses the flag). It adds `--force` unless
+/// line (every platform since gortyn/8.3). It adds `--force` unless
 /// a plain `enable` will update the file: the file must be, byte for byte,
 /// what an earlier build wrote for those parts ([`unedited_generated_form`])
 /// with the executable `current_exe` names. Under ssh that is the include's
@@ -284,14 +284,9 @@ pub fn stale_include_warning(
     let (exe, flags, form) = embedded_hook(&existing)?;
     form.stale_reason()?;
     let door = embedded_identity_agent(&existing).is_some();
-    let identity_agent = if door && !on_windows {
-        " --identity-agent"
-    } else {
-        ""
-    };
+    let identity_agent = if door { " --identity-agent" } else { "" };
     let plain_update = unedited_generated_form(&existing, on_windows) == Some(form)
-        && current_exe.and_then(Path::to_str) == Some(exe.as_str())
-        && !(door && on_windows);
+        && current_exe.and_then(Path::to_str) == Some(exe.as_str());
     let force = if plain_update { "" } else { " --force" };
     Some(format!(
         "proxenos-ssh: warning: {} (if your ssh config includes it) was written by an earlier \
@@ -305,23 +300,6 @@ pub fn stale_include_warning(
 /// cannot know the SEAT: it lives only in the daemon's launch defaults, which
 /// R1 rules `enable` never reads, so the seat is a placeholder here.
 const ARM_COMMAND: &str = "proxenos-test-client cap arm-agent-forward";
-
-/// `--identity-agent` refuses on Windows: the host agent door is Unix-only,
-/// and there is no IPC socket path to derive one from (the daemon listens on a
-/// named pipe). Pure, with `cfg!(windows)` passed IN at the call site, so the
-/// table runs both arms on every lane (`agent_socket_refused_by_platform`'s
-/// idiom). The text deliberately does NOT name the daemon's config key: that
-/// would imply a fix, and the daemon already refuses that key at startup here.
-pub fn refuse_identity_agent_on_windows(on_windows: bool) -> Result<()> {
-    if on_windows {
-        bail!(
-            "--identity-agent is not supported on Windows: the host agent door is Unix-only, \
-             so this seat never opens one and there would be nothing for OpenSSH to talk to. \
-             Re-run `enable` without the flag."
-        );
-    }
-    Ok(())
-}
 
 /// The host agent door `--identity-agent` will point OpenSSH at: the SIBLING
 /// of the daemon's IPC socket (`proxenos_ipc::agent_door_socket_path`, the one
@@ -445,6 +423,93 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
     owner == uid && mode == 0o600
 }
 
+/// The `IdentityAgent` value `enable` writes for the Windows host agent door
+/// (gortyn/8.3, P8-20): the pipe as `//./pipe/<name>`.
+///
+/// MEASURED on mjolnir 2026-10-14 with OpenSSH_for_Windows_9.5p2 (the M8.3
+/// transcript, M0): OpenSSH's config parser folds `\\` to `\` even inside
+/// double quotes, so `IdentityAgent "\\.\pipe\<name>"` — the pipe's own
+/// spelling — reaches `\.\pipe\<name>`, a path on the current drive, and the
+/// agent connection fails (Win32 error 3); bare and single-quoted, the same.
+/// Forward slashes have no escape meaning to that parser, and Win32 turns `/`
+/// into `\` for every path not prefixed `\\?\`: `"//./pipe/<name>"` parsed
+/// verbatim and listed the agent's key. (`"\\\\.\\pipe\\<name>"` worked too,
+/// and reads badly in `ssh -G` and in the notice.)
+///
+/// `None` for a path that is not a local pipe, and for a name Win32's open
+/// would rewrite (`proxenos_ipc::pipe_name_opens_as_written`): the existence
+/// check reads the name as given, verbatim under `\\?\`, while OpenSSH opens
+/// `//./pipe/<name>` through the rewrite, so for such a name the line could
+/// reach a different pipe than the one checked. `enable` passes the twin
+/// from `proxenos_ipc::agent_door_pipe_name`, which already refuses such a
+/// name (D4); the check is repeated here so that no input, from any caller,
+/// can break that agreement (gortyn/8.3 review, N3).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
+    let name = proxenos_ipc::local_pipe_name(door)?;
+    proxenos_ipc::pipe_name_opens_as_written(name).then(|| format!("//./pipe/{name}"))
+}
+
+/// The Windows host agent door `--identity-agent` will point OpenSSH at
+/// (gortyn/8.3, P8-20): the `-agent` twin of the daemon's pipe, which must
+/// EXIST — returned in the form `enable` writes ([`identity_agent_pipe_form`]).
+///
+/// `daemon_pipe` is the pipe `enable` already resolves (`--pipe`, else the
+/// default), and the twin is `proxenos_ipc::agent_door_pipe_name`'s — the ONE
+/// derivation the daemon binds by.
+///
+/// The check NEVER connects: opening a pipe takes one of its instances, and at
+/// the door that would raise a request on the owner's behalf — the reason the
+/// Unix check is an `lstat`. It lists the pipe namespace instead
+/// (`proxenos_ipc::pipe_exists`), and so establishes "a pipe of that name
+/// exists", NOT "proxd's door": with no handle there is no owner to read (the
+/// gortyn/phase-8 PRD's Q-2, accepted). The compensators are the daemon's
+/// first-instance bind and startup refusal, so another process can hold the
+/// name while proxd is down. It can also take it while proxd runs: proxd's
+/// pipe listener drops the instance in hand when it cannot stand the next one
+/// up (a resource failure), which frees the name if no other connection is
+/// open, and a name taken in that gap stays taken (`docs/future/0262`). A
+/// holder sees this user's `.mesh` sign requests and holds none of the keys
+/// behind them. Like the Unix check, it cannot see whether the door is ARMED.
+#[cfg(windows)]
+pub fn identity_agent_door_pipe(daemon_pipe: &Path) -> Result<PathBuf> {
+    identity_agent_door_pipe_with(daemon_pipe, proxenos_ipc::pipe_exists)
+}
+
+/// `identity_agent_door_pipe` (Windows) with the existence check as a
+/// PARAMETER, so a table runs every answer on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn identity_agent_door_pipe_with(
+    daemon_pipe: &Path,
+    exists: impl FnOnce(&Path) -> std::io::Result<bool>,
+) -> Result<PathBuf> {
+    let door = proxenos_ipc::agent_door_pipe_name(daemon_pipe).with_context(|| {
+        format!(
+            "the daemon's pipe {} is not a local pipe name Windows opens as written (a `/`, \
+             or a trailing dot or space, is rewritten), so there is no host agent door beside \
+             it to point ssh at",
+            daemon_pipe.display()
+        )
+    })?;
+    match exists(&door) {
+        Ok(true) => {}
+        Ok(false) => bail!(
+            "the host agent door's pipe {} does not exist. proxd opens it only while \
+             `ssh_agent_forward_seat` is set, so an `IdentityAgent` line written now would \
+             point at nothing and HIDE your own agent's keys from every `.mesh` host. Set the \
+             key, restart proxd, and re-run.",
+            door.display()
+        ),
+        Err(error) => bail!(
+            "could not list the pipe namespace to check for the host agent door's pipe {}: \
+             {error}. Refusing rather than writing a line that may point at nothing.",
+            door.display()
+        ),
+    }
+    let form = identity_agent_pipe_form(&door).context("the door's twin is a local pipe")?;
+    Ok(PathBuf::from(form))
+}
+
 /// Recognize the directive in OpenSSH's keyword syntax, including an
 /// operator's case, quoting or whitespace edit. Best effort by design: what
 /// decides whether `enable` gives the PRECISE warnings is
@@ -471,8 +536,8 @@ fn identity_agent_value(line: &str) -> Option<&str> {
 /// compares bytes: a value read wrongly, or missed, fails that comparison and
 /// the neutral notice fires instead. `dial`'s [`stale_include_warning`] also
 /// reads it, to decide whether the suggested command carries
-/// `--identity-agent` (Unix) or `--force` (Windows) — a misread changes only
-/// the suggestion, and `enable` then judges the file by the byte comparison.
+/// `--identity-agent` — a misread changes only the suggestion, and `enable`
+/// then judges the file by the byte comparison.
 fn embedded_identity_agent(include: &str) -> Option<String> {
     include.lines().map(str::trim).find_map(|line| {
         let value = identity_agent_value(line)?;
@@ -492,24 +557,14 @@ fn embedded_identity_agent(include: &str) -> Option<String> {
 /// and live→comment is what the documented bare `enable --force` upgrade step
 /// would otherwise do in silence. A moved door is the third: the hooks re-read
 /// the daemon's socket path on every dial, but this value is frozen at
-/// `enable` time. `on_windows` is passed IN (the
-/// `refuse_identity_agent_on_windows` idiom) so a table runs both arms on
-/// every lane: Windows refuses `--identity-agent`, so the notice never
-/// advises it there (gortyn/4.6 review F-42).
-fn identity_agent_flip(
-    before: Option<&str>,
-    after: Option<&str>,
-    on_windows: bool,
-) -> Option<String> {
+/// `enable` time. The same on every platform since gortyn/8.3 (P8-21): until
+/// then Windows refused `--identity-agent`, and a Windows arm here never
+/// advised it (gortyn/4.6 review F-42).
+fn identity_agent_flip(before: Option<&str>, after: Option<&str>) -> Option<String> {
     match (before, after) {
         (None, Some(door)) => Some(format!(
             "now points OpenSSH at the Proxenos host agent door for hosts named `*.mesh` \
              (IdentityAgent {door:?}): your own ssh-agent no longer serves those hosts"
-        )),
-        (Some(was), None) if on_windows => Some(format!(
-            "regenerated WITHOUT an IdentityAgent line: the line ({was:?}) is gone and \
-             your own ssh-agent serves `*.mesh` hosts again (the host agent door is \
-             Unix-only, so Windows has no `--identity-agent`)"
         )),
         (Some(was), None) => Some(format!(
             "regenerated WITHOUT --identity-agent: the IdentityAgent line ({was:?}) is gone \
@@ -535,14 +590,10 @@ fn identity_agent_flip(
 /// (gortyn/4.6 review F-41) the daemon flags an older build's hook line
 /// carried — the documented upgrade step is a bare `enable --force`, and main's
 /// include never reproduces under this template, so without this a dropped
-/// `--state-dir` would go unnamed. `on_windows` drops the `--identity-agent`
-/// advice, which Windows refuses (F-42).
-fn replaced_notice(
-    existing: &str,
-    wrote_flags: &str,
-    wrote_door: Option<&str>,
-    on_windows: bool,
-) -> String {
+/// `--state-dir` would go unnamed. The `--identity-agent` advice is every
+/// platform's since gortyn/8.3 (F-42 dropped it on Windows, which then refused
+/// the flag).
+fn replaced_notice(existing: &str, wrote_flags: &str, wrote_door: Option<&str>) -> String {
     let wrote_line = match wrote_door {
         Some(door) => format!("IdentityAgent {door:?}"),
         None => "no IdentityAgent line".to_owned(),
@@ -566,12 +617,8 @@ fn replaced_notice(
             lines.join("`, `")
         ),
     };
-    let rerun = if on_windows {
-        "Re-run with the flags this seat needs if they were not intended"
-    } else {
-        "Re-run with the flags this seat needs, and with --identity-agent, if either was \
-         not intended"
-    };
+    let rerun = "Re-run with the flags this seat needs, and with --identity-agent, if either \
+                 was not intended";
     format!(
         "replaced content this tool did not write, or could not read back exactly. What \
          this call wrote: daemon flags {wrote_flags:?}, and {wrote_line}. The previous \
@@ -587,7 +634,8 @@ pub fn identity_agent_notice(door: &Path) -> String {
          own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short \
          alias still uses an `IdentityAgent` you set earlier — typically under `Host *` — unless \
          its own Host block carries this line above it. Re-run `enable --force \
-         --identity-agent` if proxd's socket path ever changes. To turn it off, regenerate \
+         --identity-agent` if proxd's socket path or pipe name ever changes. To turn it off, \
+         regenerate \
          WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: \
          once the door is gone this line points at nothing, and ssh does not fall back to \
          your own agent.\n\
@@ -1158,20 +1206,13 @@ pub fn enable(
                          this seat needs if that was not intended"
                     ));
                 }
-                if let Some(flip) = identity_agent_flip(
-                    embedded_identity_agent(existing).as_deref(),
-                    wrote_door,
-                    cfg!(windows),
-                ) {
+                if let Some(flip) =
+                    identity_agent_flip(embedded_identity_agent(existing).as_deref(), wrote_door)
+                {
                     changes.push(flip);
                 }
             } else {
-                changes.push(replaced_notice(
-                    existing,
-                    wrote_flags,
-                    wrote_door,
-                    cfg!(windows),
-                ));
+                changes.push(replaced_notice(existing, wrote_flags, wrote_door));
             }
             (Outcome::Wrote, true)
         }
@@ -1521,9 +1562,10 @@ mod tests {
         assert_eq!(skeletons[1], skeletons[2], "Windows vs Legacy");
     }
 
-    /// The same golden text under `--identity-agent`. Unix-only, like the flag:
-    /// a door path is a Unix socket path, which is not even ABSOLUTE on Windows,
-    /// so the render refuses it there — correctly.
+    /// The same golden text under `--identity-agent`. Unix-only because its door
+    /// is a Unix socket path, which is not even ABSOLUTE on Windows, so the
+    /// render refuses it there — correctly. The Windows door's measured form is
+    /// `the_include_carries_the_windows_door_in_the_measured_form`'s.
     #[cfg(unix)]
     #[test]
     fn the_golden_include_under_identity_agent_gains_one_live_line_per_block() {
@@ -1561,18 +1603,132 @@ mod tests {
         assert_eq!(up_to_comment(&flagged), up_to_comment(&text));
     }
 
-    /// `--identity-agent` refuses on Windows, and without a door — every lane
-    /// runs BOTH Windows arms, one as the refusal and one as admission.
+    /// gortyn/8.3 (P8-20): the Windows door is the daemon pipe's `-agent` twin,
+    /// asked about by NAME (the listing the existence check is), and written in
+    /// the measured form. Absent and an unlistable namespace both refuse —
+    /// before anything is written — and a daemon name that is not a pipe never
+    /// reaches the listing. The existence answer is injected, so every row runs
+    /// on every lane.
     #[test]
-    fn identity_agent_refuses_on_windows_and_without_a_door() {
-        let refused = refuse_identity_agent_on_windows(true)
-            .expect_err("Windows must refuse")
+    fn the_windows_door_is_the_pipes_twin_checked_by_name_and_written_measured() {
+        let daemon = Path::new(r"\\.\pipe\proxenos");
+        let mut asked = None;
+        let door = identity_agent_door_pipe_with(daemon, |door| {
+            asked = Some(door.to_path_buf());
+            Ok(true)
+        })
+        .expect("a listed twin is the door");
+        assert_eq!(
+            asked.as_deref(),
+            Some(Path::new(r"\\.\pipe\proxenos-agent"))
+        );
+        assert_eq!(
+            door,
+            Path::new("//./pipe/proxenos-agent"),
+            "the measured form"
+        );
+
+        let absent = identity_agent_door_pipe_with(daemon, |_| Ok(false))
+            .expect_err("an absent door refuses")
             .to_string();
-        assert!(refused.contains("not supported on Windows"), "{refused}");
-        // Naming the daemon's key would imply a fix that does not exist: the
-        // daemon refuses that key at startup on Windows.
-        assert!(!refused.contains("ssh_agent_forward_seat"), "{refused}");
-        refuse_identity_agent_on_windows(false).expect("every other platform proceeds");
+        assert!(absent.contains("does not exist"), "{absent}");
+        assert!(absent.contains(r"\\.\pipe\proxenos-agent"), "{absent}");
+        let unlisted =
+            identity_agent_door_pipe_with(daemon, |_| Err(std::io::Error::other("no listing")))
+                .expect_err("an unlistable namespace refuses")
+                .to_string();
+        assert!(unlisted.contains("could not list"), "{unlisted}");
+        let mut listed = false;
+        identity_agent_door_pipe_with(Path::new("/run/user/501/proxenos.sock"), |_| {
+            listed = true;
+            Ok(true)
+        })
+        .expect_err("a daemon name that is not a pipe has no twin");
+        assert!(!listed, "no twin, no listing");
+
+        // A name Win32's open rewrites has no twin (review F2, moved to the
+        // derivation at D4), so it refuses before anything is listed.
+        for daemon in [
+            r"\\?\pipe\a/../proxenos",
+            r"\\.\pipe\x/proxenos",
+            r"\\.\pipe\proxenos.",
+        ] {
+            let mut listed = false;
+            let refused = identity_agent_door_pipe_with(Path::new(daemon), |_| {
+                listed = true;
+                Ok(true)
+            })
+            .expect_err("a rewritten name refuses")
+            .to_string();
+            assert!(refused.contains("opens as written"), "{daemon}: {refused}");
+            assert!(!listed, "{daemon}: refused before any listing");
+        }
+
+        // The form, for both local prefixes and any case — and nothing else:
+        // never a name the open's rewrite would change, under either prefix,
+        // whoever the caller (review N3; these rows were F2's, dropped at D4).
+        for (door, form) in [
+            (r"\\.\pipe\proxenos-agent", Some("//./pipe/proxenos-agent")),
+            (r"\\?\PIPE\Proxenos-Agent", Some("//./pipe/Proxenos-Agent")),
+            (r"\\?\pipe\a/../proxenos-agent", None),
+            (r"\\.\pipe\x/proxenos-agent", None),
+            (r"\\?\pipe\proxenos-agent.", None),
+            (r"\\.\pipe\proxenos-agent ", None),
+            (r"\\?\pipe\..", None),
+            (r"\\.\pipe\proxenos.agent", Some("//./pipe/proxenos.agent")),
+            ("//./pipe/proxenos-agent", None),
+            ("/run/user/501/proxenos-501-agent.sock", None),
+        ] {
+            assert_eq!(
+                identity_agent_pipe_form(Path::new(door)).as_deref(),
+                form,
+                "{door}"
+            );
+        }
+    }
+
+    /// gortyn/8.3 (P8-20): the quoting forms gain the pipe door. The measured
+    /// form rides the template's own `IdentityAgent "{door}"` line in BOTH
+    /// blocks, reads back as itself, and the include reproduces from its own
+    /// contents — so a plain re-run is a no-op and `--force` names a flip
+    /// precisely. Rendered from parts, so it runs on every lane.
+    #[test]
+    fn the_include_carries_the_windows_door_in_the_measured_form() {
+        let door = "//./pipe/proxenos-agent";
+        for form in [IncludeForm::Windows, IncludeForm::Unix] {
+            let text = render_include_parts("C:/px/proxenos-ssh.exe", "", Some(door), form);
+            assert_eq!(
+                text.matches(&format!("    IdentityAgent \"{door}\"\n"))
+                    .count(),
+                2,
+                "{form:?}: one live line per block\n{text}"
+            );
+            assert_eq!(embedded_identity_agent(&text).as_deref(), Some(door));
+            assert_eq!(
+                unedited_generated_form(&text, form == IncludeForm::Windows),
+                Some(form),
+                "{form:?}: the include reproduces from its own contents"
+            );
+        }
+    }
+
+    /// On Windows the written value passes `enable`'s own validation: a
+    /// device path is absolute there (`//./` is the `\\.\` prefix, slashes and
+    /// all), and it carries nothing `quoted_arg` refuses.
+    #[cfg(windows)]
+    #[test]
+    fn the_measured_pipe_form_passes_enables_validation_on_windows() {
+        let parts = IncludeParts::validate(
+            Path::new(r"C:\px\proxenos-ssh.exe"),
+            &DaemonFlags::default(),
+            Some(Path::new("//./pipe/proxenos-agent")),
+        )
+        .expect("the measured form is a valid door value");
+        assert!(
+            parts
+                .render(IncludeForm::Windows)
+                .contains("    IdentityAgent \"//./pipe/proxenos-agent\"\n")
+        );
     }
 
     /// The door check: the IPC socket's SIBLING must exist AS A SOCKET, by
@@ -1898,22 +2054,21 @@ mod tests {
         );
 
         let door = door.to_str().unwrap();
-        let on = identity_agent_flip(None, Some(door), false).expect("-> live");
+        let on = identity_agent_flip(None, Some(door)).expect("-> live");
         assert!(on.contains("no longer serves") && on.contains(door), "{on}");
-        let off = identity_agent_flip(Some(door), None, false).expect("live -> comment");
+        let off = identity_agent_flip(Some(door), None).expect("live -> comment");
         assert!(
             off.contains("WITHOUT --identity-agent") && off.contains(door),
             "{off}"
         );
-        let moved =
-            identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"), false).expect("moved");
+        let moved = identity_agent_flip(Some(door), Some("/tmp/x-agent.sock")).expect("moved");
         assert!(
             moved.contains("DIFFERENT") && moved.contains("/tmp/x-agent.sock"),
             "{moved}"
         );
         // No cry-wolf.
-        assert_eq!(identity_agent_flip(None, None, false), None);
-        assert_eq!(identity_agent_flip(Some(door), Some(door), false), None);
+        assert_eq!(identity_agent_flip(None, None), None);
+        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
 
         // And the writer: switching variants is a content change to a managed
         // file, so it needs `--force` — in BOTH directions.
@@ -1947,37 +2102,31 @@ mod tests {
     }
 
     /// The flip's arms, with no path rendered — so they run on the Windows lane
-    /// too, where a live line could only ever be one somebody carried over.
+    /// too, with a socket door and with the Windows door's measured form.
     #[test]
     fn the_identity_agent_flip_names_each_direction_and_never_cries_wolf() {
-        let door = "/run/user/1000/proxenos-1000-agent.sock";
-        for on_windows in [false, true] {
+        for door in [
+            "/run/user/1000/proxenos-1000-agent.sock",
+            "//./pipe/proxenos-agent",
+        ] {
+            assert!(identity_agent_flip(None, Some(door)).is_some_and(|f| f.contains(door)));
             assert!(
-                identity_agent_flip(None, Some(door), on_windows).is_some_and(|f| f.contains(door))
-            );
-            assert!(
-                identity_agent_flip(Some(door), None, on_windows)
+                identity_agent_flip(Some(door), None)
                     .is_some_and(|f| f.contains("WITHOUT") && f.contains(door))
             );
             assert!(
-                identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"), on_windows)
+                identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"))
                     .is_some_and(|f| f.contains("DIFFERENT"))
             );
-            assert_eq!(identity_agent_flip(None, None, on_windows), None);
-            assert_eq!(
-                identity_agent_flip(Some(door), Some(door), on_windows),
-                None
-            );
+            assert_eq!(identity_agent_flip(None, None), None);
+            assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+            // gortyn/8.3 (P8-21): the live -> none flip advises re-running with
+            // `--identity-agent` everywhere — Windows has the flag now (it
+            // never advised it while Windows refused the flag, F-42).
+            let off = identity_agent_flip(Some(door), None).unwrap();
+            assert!(off.contains("Re-run with --identity-agent"), "{off}");
         }
-        // gortyn/4.6 review F-42: Windows refuses `--identity-agent`, so the
-        // live -> none flip never advises re-running with it there.
-        let off = |on_windows| identity_agent_flip(Some(door), None, on_windows).unwrap();
-        assert!(
-            off(false).contains("Re-run with --identity-agent"),
-            "{}",
-            off(false)
-        );
-        assert!(!off(true).contains("Re-run"), "{}", off(true));
+        let door = "/run/user/1000/proxenos-1000-agent.sock";
         // Only a LIVE line counts.
         let hook = "    ProxyCommand \"/x\" dial \"%h\"\n";
         assert_eq!(
@@ -1990,22 +2139,21 @@ mod tests {
         );
     }
 
-    /// gortyn/4.6 review F-41 + F-42: the neutral notice names the daemon flags
-    /// a non-reproducing include's hook line carried (main's include never
+    /// gortyn/4.6 review F-41: the neutral notice names the daemon flags a
+    /// non-reproducing include's hook line carried (main's include never
     /// reproduces under this template, so a dropped `--state-dir` must be named
-    /// here), and never advises `--identity-agent` on Windows. Pure, so both
-    /// platform arms run on every lane.
+    /// here), and advises `--identity-agent` on every platform since
+    /// gortyn/8.3 (F-42 kept it off Windows while Windows refused the flag).
     #[test]
-    fn the_replaced_notice_names_the_old_flags_and_fits_the_platform() {
+    fn the_replaced_notice_names_the_old_flags_and_advises_the_door_flag() {
         let old =
             "    ProxyCommand \"/opt/px/proxenos-ssh\" --state-dir \"/srv/proxd\" dial \"%h\"\n";
-        // (existing, wrote_flags, on_windows, must contain, must not contain)
-        type Row<'a> = (&'a str, &'a str, bool, &'a [&'a str], &'a [&'a str]);
-        let rows: [Row; 5] = [
+        // (existing, wrote_flags, must contain, must not contain)
+        type Row<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+        let rows: [Row; 3] = [
             (
                 old,
                 "",
-                false,
                 &[
                     "DIFFERENT daemon flags: \"--state-dir \\\"/srv/proxd\\\"\"",
                     "--identity-agent",
@@ -2014,15 +2162,7 @@ mod tests {
             ),
             (
                 old,
-                "",
-                true,
-                &["DIFFERENT daemon flags"],
-                &["--identity-agent"],
-            ),
-            (
-                old,
                 "--state-dir \"/srv/proxd\"",
-                false,
                 &["the same daemon flags"],
                 &["DIFFERENT"],
             ),
@@ -2030,20 +2170,12 @@ mod tests {
             (
                 "Match host *.mesh\n    ProxyCommand custom %h\n",
                 "",
-                false,
-                &["replaced content"],
+                &["replaced content", "and with --identity-agent"],
                 &["daemon flags: ", "same daemon flags"],
             ),
-            (
-                "Match host *.mesh\n    ProxyCommand custom %h\n",
-                "",
-                true,
-                &["Re-run with the flags this seat needs if they were not intended"],
-                &["--identity-agent"],
-            ),
         ];
-        for (existing, wrote_flags, on_windows, want, never) in rows {
-            let notice = replaced_notice(existing, wrote_flags, None, on_windows);
+        for (existing, wrote_flags, want, never) in rows {
+            let notice = replaced_notice(existing, wrote_flags, None);
             for needle in want {
                 assert!(notice.contains(needle), "want {needle:?}: {notice}");
             }
@@ -3214,14 +3346,14 @@ mod tests {
             // …and in this tool's OWN spelling those bytes are exactly what it
             // vouches for, so a door differing by one of them is announced.
             assert!(
-                identity_agent_flip(Some(&old), Some(door), false)
+                identity_agent_flip(Some(&old), Some(door))
                     .is_some_and(|flip| flip.contains("DIFFERENT host agent door")),
                 "{old:?} -> {door:?} is a moved door and must be announced"
             );
         }
         // And the door that did NOT move still never cries wolf, including
         // when the operator left a trailing comment ssh itself discards.
-        assert_eq!(identity_agent_flip(Some(door), Some(door), false), None);
+        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
         assert_eq!(
             identity_agent_value(&format!("IdentityAgent {door} # mine")),
             Some(door)

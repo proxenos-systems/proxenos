@@ -281,15 +281,110 @@ fn force_reports_live_identity_agent_lines_in_openssh_syntax() {
                 stderr.contains("/old/agent.sock"),
                 "the removed live line must be named: {line:?}, unreadable={unreadable_hook}: {stderr}"
             );
-            // gortyn/4.6 review F-42: the re-run advice names `--identity-agent`
-            // only where the flag exists — Windows refuses it.
-            assert_eq!(
+            // The re-run advice names `--identity-agent` on every platform
+            // since gortyn/8.3 (F-42 kept it off Windows while the flag was
+            // refused there).
+            assert!(
                 stderr.contains("--identity-agent"),
-                !cfg!(windows),
                 "{line:?}, unreadable={unreadable_hook}: {stderr}"
             );
         }
     }
+}
+
+/// gortyn/8.3 (P8-20): `enable --identity-agent` on Windows, end to end
+/// through the binary. The door is the daemon pipe's `-agent` twin: absent, it
+/// refuses before `~/.ssh` is touched; present, it writes the MEASURED form in
+/// both blocks and says what it did — and the pipe server at the door's name
+/// counts ZERO connects, because the existence check lists the namespace and
+/// never opens the pipe (a connect would be a request on the owner's behalf).
+#[cfg(windows)]
+#[test]
+fn identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measured_form() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let home = tempfile::tempdir().unwrap();
+    let stem = format!("proxenos-cli-door-{}", std::process::id());
+    let daemon = format!(r"\\.\pipe\{stem}");
+    let door = format!("{daemon}-agent");
+    let include = home.path().join(".ssh").join("config.d").join("proxenos");
+
+    // proxd running WITHOUT the forward seat: no twin.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--pipe", &daemon, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+    assert!(stderr.contains(&door), "{stderr}");
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+
+    // A server at the door's name that COUNTS connects, on its own runtime.
+    let count = Arc::new(AtomicUsize::new(0));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let counted = count.clone();
+    let server_door = door.clone();
+    let server = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let server = tokio::net::windows::named_pipe::ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&server_door)
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            // Long enough for a cold `enable` (Defender scans a fresh binary).
+            if tokio::time::timeout(std::time::Duration::from_secs(60), server.connect())
+                .await
+                .is_ok_and(|connected| connected.is_ok())
+            {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    });
+    ready_rx.recv().unwrap();
+
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--pipe", &daemon, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let measured = format!("    IdentityAgent \"//./pipe/{stem}-agent\"\n");
+    let text = std::fs::read_to_string(&include).unwrap();
+    assert_eq!(text.matches(&measured).count(), 2, "{text}");
+    assert!(
+        stderr.contains(&format!("//./pipe/{stem}-agent")),
+        "the notice names the pipe ssh now points at: {stderr}"
+    );
+    assert!(
+        stderr.contains("proxenos-test-client cap arm-agent-forward <SEAT_UUID>"),
+        "{stderr}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "enable CONNECTED to the door's pipe"
+    );
+    // Release the server (its connect wait ends on the timeout or this open)
+    // and prove the counter counts: one real open is one count.
+    let _client = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&door)
+        .expect("the counting server accepts a real open");
+    server.join().unwrap();
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "the instrument counts a real open"
+    );
 }
 
 /// `enable --identity-agent` end to end, through the binary: every refusal
@@ -833,8 +928,8 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
 /// `dial` says, in ONE stderr line, when the include `enable` writes carries a
 /// hook line in a form this build no longer writes — and names the exact
 /// command: the include's own daemon flags, `--identity-agent` for a live
-/// door line (Unix), and `--force` only where a plain `enable` will not
-/// apply (another executable, a hand edit, a door line on Windows). It then dials as if nothing were
+/// door line, and `--force` only where a plain `enable` will not apply
+/// (another executable, a hand edit). It then dials as if nothing were
 /// said (here it reaches daemon discovery, which fails: there is no daemon).
 /// A current or an absent include says nothing, and `known-hosts` never
 /// says it (ssh would print it twice).
@@ -867,12 +962,8 @@ fn dial_warns_once_about_a_stale_include_and_proceeds() {
     assert_ne!(hand_edited, stale, "the fixture must actually edit");
     let with_door = pre_fix_include(this_exe, flags, Some("/old/agent.sock"));
     let command = "re-run: proxenos-ssh --state-dir \"/srv/proxd-state\" enable";
-    // Windows has no `--identity-agent`, so a door line there means `--force`.
-    let door_tail = if cfg!(windows) {
-        " --force"
-    } else {
-        " --identity-agent"
-    };
+    // A door line means `--identity-agent` on every platform (gortyn/8.3).
+    let door_tail = " --identity-agent";
     // (case, the include on disk, if any, the command the line ends with)
     let cases: [(&str, Option<&str>, Option<String>); 6] = [
         ("stale, this exe", Some(&stale), Some(command.to_owned())),

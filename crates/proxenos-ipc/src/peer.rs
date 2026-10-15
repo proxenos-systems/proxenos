@@ -201,13 +201,17 @@ pub(crate) fn current_uid() -> u32 {
 /// `sid` is what carries identity on this transport, and the pipe's DACL —
 /// scoped by [`crate::Listener::bind_pipe`] — is what carries access.
 ///
-/// A SID that cannot be read is an ERROR, not a `None`: the caller drops the
-/// connection. Falling back to "unknown" would re-create the exact defect this
-/// closes — every peer collapsing onto one owner record.
+/// A SID that cannot be read is an ERROR, never a `PeerInfo` without one:
+/// [`crate::Listener::accept`] drops the connection. Falling back to "unknown"
+/// would re-create the exact defect this closes — every peer collapsing onto
+/// one owner record. The error carries the PID when that read succeeded:
+/// [`crate::Listener::accept_raw_pipe`] returns such a client as
+/// [`crate::RawPipeClient::Unattributed`], which can only be refused
+/// (gortyn/8.3 review, F6 and D3).
 #[cfg(windows)]
 pub(crate) fn read_named_pipe_client(
     server: &tokio::net::windows::named_pipe::NamedPipeServer,
-) -> Result<PeerInfo, IpcError> {
+) -> Result<PeerInfo, (Option<i32>, IpcError)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
 
@@ -219,9 +223,10 @@ pub(crate) fn read_named_pipe_client(
     // and transfers no ownership. A zero (FALSE) return signals failure.
     let ok = unsafe { GetNamedPipeClientProcessId(handle, &mut client_pid) };
     if ok == 0 {
-        return Err(IpcError::PeerCred(io::Error::last_os_error()));
+        return Err((None, IpcError::PeerCred(io::Error::last_os_error())));
     }
-    let sid = read_named_pipe_client_sid(handle).map_err(IpcError::PeerCred)?;
+    let sid = read_named_pipe_client_sid(handle)
+        .map_err(|error| (Some(client_pid as i32), IpcError::PeerCred(error)))?;
     Ok(PeerInfo {
         uid: 0,
         pid: Some(client_pid as i32),

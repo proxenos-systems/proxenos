@@ -155,16 +155,23 @@ only cross-cutting rules.
 
 **The HOST agent door (gortyn/4.4; full text: invariants.md's `agent.*` and
 launch-defaults config bullets).**
-- `ssh_agent_forward_seat` DECLARES a socket and grants nothing: authority is
-  the OWNER's live User-bound pair (tag 28 + `AgentForward{[seat]}`), checked
-  per REQUEST with no calling session, the only session-less check; nothing
-  mints; rows name the owner, an EMPTY `sandbox_id`, and send no slot.
-- The door is the IPC socket's SIBLING in the runtime directory (ONE
-  derivation); a runtime dir at/under the state dir, or not private, refuses
-  STARTUP early, so its reach never exceeds the IPC listener's; ancestors are
-  assumed protected (`docs/future/0127`).
-- `enable --identity-agent` holds the socket to the same standard (`lstat`,
-  never a connect); a bind exposing runtime still reaches the door after N12
+- `ssh_agent_forward_seat` DECLARES a door (a socket; on Windows a pipe) and
+  grants nothing: authority is the OWNER's live User-bound pair (tag 28 +
+  `AgentForward{[seat]}`), checked per REQUEST with no calling session, the
+  only session-less check; nothing mints; rows name the owner, an EMPTY
+  `sandbox_id`, and send no slot.
+- The door is the IPC listener's SIBLING (ONE derivation each). On Unix a
+  socket in the runtime directory: a runtime dir at/under the state dir, or not
+  private, refuses STARTUP early, so its reach never exceeds the IPC
+  listener's; ancestors are assumed protected (`docs/future/0127`). On Windows
+  the daemon pipe's `-agent` twin, bound through the host pipe's own call
+  (owner + `LocalSystem` DACL), admitting by `pipe_client_refusal`: proxd's own
+  process refused whatever its identity, then strict SID equality
+  (`LocalSystem` refused); session is not a boundary.
+- `enable --identity-agent` holds the socket to the same standard on Unix
+  (`lstat`, never a connect); on Windows only a pipe-namespace listing (never
+  an open, no owner check: PRD Q-2), refusing a name Win32 rewrites, written as
+  `//./pipe/<name>`. A bind exposing runtime still reaches the door after N12
   warns (`docs/future/0125`); a self-targeted seat refuses before the bind;
   close reason `door_closed`; the relay gate is the dialing seat's.
 
