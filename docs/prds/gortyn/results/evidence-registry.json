@@ -24,6 +24,7 @@
     "M8.0": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-13, gortyn/8.0 — ", "end": "**8.1 — the named-pipe upstream client (inert)**" },
     "M8.1": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-13, gortyn/8.1 — ", "end": "**8.2 — serve `proxenos/agent/1` on Windows**" },
     "M8.2": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-14, gortyn/8.2 — ", "end": "**8.3 — the host pipe door and `enable --identity-agent`**" },
-    "M8.3": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-15, gortyn/8.3 — ", "end": "**8.4 — the :22 carve-out (the Windows TARGET)**" }
+    "M8.3": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-15, gortyn/8.3 — ", "end": "**8.4 — the :22 carve-out (the Windows TARGET)**" },
+    "M8.4": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-15, gortyn/8.4 — ", "end": "**8.5 — the review gate, L3 and the close**" }
   }
 }
