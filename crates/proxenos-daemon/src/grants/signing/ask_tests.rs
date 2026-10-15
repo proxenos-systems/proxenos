@@ -8,7 +8,8 @@
 //!
 //! The puppet: records its pid on start; prints the version; waits for
 //! `go.<pid>` while `hold-ready` exists; prints `ready` (or the line in
-//! `ready-line`); reads the request and the sheet; appends the sheet to
+//! `ready-line`, or in `ready-line.<the factor file's name>` for that file's
+//! try alone); reads the request and the sheet; appends the sheet to
 //! `sheets` and publishes the request as `req.<pid>`; then prints whatever
 //! the test writes to `answer.<pid>` (or, in `answer-early` mode, writes
 //! `ready` and its answer at once and waits). Every wait is a file the test controls,
@@ -828,6 +829,7 @@ echo proxenos-approval/1
 while [ -f "$D/hold-ready" ] && [ ! -f "$D/go.$$" ]; do sleep 0.02; done
 if [ -f "$D/answer-early" ]; then printf 'ready\n%s\n' "$(cat "$D/answer-early")"; exec sleep 30; fi
 if [ -f "$D/ready-line" ]; then line=$(cat "$D/ready-line"); else line=ready; fi
+f="$D/ready-line.$(basename "$2")"; [ -f "$f" ] && line=$(cat "$f")
 echo "$line"
 [ "$line" = ready ] || exit 0
 IFS= read -r req || exit 0

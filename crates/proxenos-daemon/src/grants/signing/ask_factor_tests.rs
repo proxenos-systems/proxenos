@@ -601,6 +601,61 @@ async fn a_preferred_kind_with_no_helper_here_never_leads() {
     assert_eq!(yk.started().len(), 1, "one try");
 }
 
+/// gortyn/7.0's G6 shape (two keys of ONE kind at one seat): file-name order
+/// within the kind — `yubikey_piv-31781758-9c.json` sorts before
+/// `…-39070350-9c.json` — and the first key absent before `ready` hands the
+/// ask to the second, nothing spent; the row names the key that answered.
+#[tokio::test]
+async fn two_tokens_of_one_kind_go_in_file_name_order_and_the_second_answers() {
+    use crate::approval::enrollment::tests::{splice_hex, token_571, v2_name, v2_value};
+    let (rig, yk) = two_kinds(Some(FactorKind::YubikeyPiv), Selection::Live);
+    // The second token: gortyn/7.0's recorded 5.7.1 key, spliced to its own
+    // key, so the fingerprint says which token answered.
+    let mut scalar = [0u8; 32];
+    scalar[0] = 0x21;
+    scalar[31] = 0x0d;
+    let first_key = SigningKey::from_slice(&scalar).unwrap();
+    let mut token = token_571();
+    let key_hex = encode_lower_hex(first_key.verifying_key().to_encoded_point(false).as_bytes());
+    token.leaf_hex = splice_hex(&token.leaf_hex, &token.key_hex, &key_hex);
+    token.key_hex = key_hex;
+    let first = v2_name(token.serial, "9c");
+    let path = rig.file("factors").join(&first);
+    std::fs::write(&path, v2_value(&token).to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(first, "yubikey_piv-31781758-9c.json");
+    rig.install(&[allowance("allow").uses(3)]);
+    std::fs::write(
+        yk.file(&format!("ready-line.{first}")),
+        "failed token_absent",
+    )
+    .unwrap();
+    let (a, line) = (sandbox(1), Rig::line());
+    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+    let pid = yk.nth_started(&rig, 2).await;
+    yk.approve(&rig, &pid).await;
+    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
+    let Row::Allowed(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.factor_kind, "yubikey_piv");
+    let second = crate::approval::enrollment::read_enrolled(
+        &rig.file("factors"),
+        rustix::process::geteuid().as_raw(),
+    )
+    .factors
+    .into_iter()
+    .find(|e| e.path.ends_with("yubikey_piv-39070350-9c.json"))
+    .unwrap();
+    assert_eq!(
+        row.factor_key_fp,
+        second.factor.public_key.fingerprint(),
+        "the 39070350 file's key, not the absent first token's"
+    );
+    assert_eq!(rig.ledger.uses("allow"), 1);
+    assert!(rig.started().is_empty(), "Touch ID never needed");
+}
+
 /// Decision 10: the production path is DARK until the security review clears
 /// — `Approvals::new` takes [`SELECTION`], and it is `Dark`. gortyn/7.5 flips
 /// the constant, and this pin with it.
