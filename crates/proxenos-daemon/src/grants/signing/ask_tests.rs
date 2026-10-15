@@ -807,7 +807,10 @@ fn the_backoff_doubles_from_the_timeout_and_caps_at_sixteen_times_it() {
 /// effective timeout from `[approval]`, and the factors under the state dir.
 #[test]
 fn the_production_approvals_run_on_real_seconds() {
-    let settings = crate::approval::Settings { timeout_secs: 60 };
+    let settings = crate::approval::Settings {
+        timeout_secs: 60,
+        prefer_factor: None,
+    };
     let approvals = Approvals::new(
         &settings,
         crate::approval::Helpers::default(),
