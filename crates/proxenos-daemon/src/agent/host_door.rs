@@ -1126,6 +1126,9 @@ pub(crate) enum PipeRefusal {
     /// This proxd's own anonymous dial: its upstream agent pipe reaches its
     /// own door.
     SelfDial,
+    /// Any other connection from this proxd's own process: refused, without
+    /// the upstream advice.
+    OwnProcess,
     /// A client whose token could not be read: an anonymous-level open, or a
     /// failed impersonation.
     Unattributed,
@@ -1133,15 +1136,15 @@ pub(crate) enum PipeRefusal {
     OtherAccount,
 }
 
-/// The Windows door's admission (gortyn/8.3 review, F6 and D7): `None`
-/// admits. A client WITHOUT a readable SID is refused: as a self-dial when
-/// its pid is proxd's own (the upstream dial opens at `SECURITY_ANONYMOUS`,
-/// so this is the configuration error it looks like), else as unattributed. A
-/// client WITH a SID meets [`pipe_peer_verdict`], strict SID equality,
-/// whatever its pid: an open from proxd's own pid that carries the owner's
-/// SID follows the owner path, as any of the owner's processes does. The Unix
-/// door refuses its own pid outright, because its upstream dial always carries
-/// a readable uid. Pure, so its table runs on every lane.
+/// The Windows door's admission: `None` admits. proxd's OWN process is
+/// refused whatever its identity, as the Unix door refuses its own pid
+/// (operator ruling, 2026-10-14, restoring what review D7 had narrowed).
+/// Without a SID it is the upstream dial, which opens at
+/// `SECURITY_ANONYMOUS`; that is the configuration error the self-dial
+/// refusal names (F6). With a SID it is some other self-connection, refused
+/// without that advice (D7's point). Then a client with no readable SID is
+/// refused as unattributed, and one with a SID meets [`pipe_peer_verdict`],
+/// strict SID equality. Pure, so its table runs on every lane.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn pipe_client_refusal(
     peer_pid: Option<i32>,
@@ -1149,8 +1152,13 @@ pub(crate) fn pipe_client_refusal(
     daemon_pid: i32,
     daemon_sid: &str,
 ) -> Option<PipeRefusal> {
+    if peer_pid == Some(daemon_pid) {
+        return Some(match peer_sid {
+            None => PipeRefusal::SelfDial,
+            Some(_) => PipeRefusal::OwnProcess,
+        });
+    }
     match peer_sid {
-        None if peer_pid == Some(daemon_pid) => Some(PipeRefusal::SelfDial),
         None => Some(PipeRefusal::Unattributed),
         Some(_) if pipe_peer_verdict(peer_sid, daemon_sid) => None,
         Some(_) => Some(PipeRefusal::OtherAccount),
@@ -1219,11 +1227,11 @@ impl DoorPipeIdentity {
 /// cannot be read is dropped there (counted by the listener, reported here as
 /// `dropped_clients`); one whose token cannot be read arrives as
 /// `RawPipeClient::Unattributed`, carrying the read's error. Each meets
-/// [`pipe_client_refusal`]. With no SID, it is a self-dial when its pid is
-/// proxd's own (an upstream that reaches the door is refused at startup by
-/// name, `refuse_upstream_if_door`; this is the backstop, and proxd's own
-/// dial opens anonymously), else unattributed. With a SID, strict SID
-/// equality. Everything admitted goes to `handle.push`, the per-door cap
+/// [`pipe_client_refusal`]. proxd's own process is refused first, whatever
+/// its identity. Its anonymous upstream dial is the self-dial: an upstream
+/// that reaches the door is refused at startup by name
+/// (`refuse_upstream_if_door`), and this is the backstop. Then a client with
+/// no SID is unattributed, and one with a SID meets strict SID equality. Everything admitted goes to `handle.push`, the per-door cap
 /// (P4-45). Every refusal is counted. The first of each distinct (kind, SID)
 /// WARNs and repeats log at debug ([`RefusalWarnings`], gortyn/8.3 review F7
 /// and D2), so a process that opens the door in a loop (the DACL admits
@@ -1333,6 +1341,13 @@ pub(crate) async fn run_door_pipe_accept_loop(
                         "refusing a host agent door connection from this proxd itself: its \
                          upstream agent pipe reaches its own door. Point ssh_agent_socket at \
                          the operator's own agent, or unset it (repeats at debug)"
+                    ),
+                    PipeRefusal::OwnProcess => tracing::warn!(
+                        target: "agent",
+                        peer_pid = ?peer_pid,
+                        refused_peers,
+                        "refusing a host agent door connection from this proxd's own process \
+                         (repeats at debug)"
                     ),
                     PipeRefusal::Unattributed => tracing::warn!(
                         target: "agent",

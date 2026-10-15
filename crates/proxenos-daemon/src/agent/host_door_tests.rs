@@ -546,11 +546,11 @@ fn the_pipe_peer_verdict_table() {
     }
 }
 
-/// gortyn/8.3 review, F6 and D7: the Windows door's admission. A client with
-/// no readable SID is a self-dial when its pid is proxd's own (the anonymous
-/// upstream dial), else unattributed. A client with a SID meets strict SID
-/// equality whatever its pid, so proxd's pid with the owner's SID follows the
-/// owner path (row 2), not the self-dial advice.
+/// The Windows door's admission (gortyn/8.3 review F6 and D7, and the
+/// operator's ruling of 2026-10-14). proxd's own process is refused whatever
+/// its identity, as on Unix: without a SID as the anonymous upstream dial
+/// (the configuration advice), with one as `OwnProcess` (no advice, rows 2
+/// and 3). Then no SID is unattributed and a SID meets strict equality.
 #[test]
 fn the_pipe_client_refusal_order_table() {
     use super::host_door::{PipeRefusal, pipe_client_refusal};
@@ -559,11 +559,11 @@ fn the_pipe_client_refusal_order_table() {
     // (peer pid, peer sid, refusal)
     for (pid, sid, want) in [
         (Some(DAEMON_PID), None, Some(PipeRefusal::SelfDial)),
-        (Some(DAEMON_PID), Some(OWNER), None),
+        (Some(DAEMON_PID), Some(OWNER), Some(PipeRefusal::OwnProcess)),
         (
             Some(DAEMON_PID),
             Some("S-1-5-18"),
-            Some(PipeRefusal::OtherAccount),
+            Some(PipeRefusal::OwnProcess),
         ),
         (Some(7), Some(OWNER), None),
         (None, Some(OWNER), None),
@@ -2078,19 +2078,23 @@ mod pipe {
         assert_eq!(refused, 1, "the refusal is counted");
     }
 
-    /// Review D7: an open from proxd's OWN pid that carries the owner's SID
-    /// (identification level, not the upstream dial's anonymous one) follows
-    /// the owner path like any of the owner's processes. Only the anonymous
-    /// self-dial is the configuration error.
+    /// proxd's OWN process never reaches its door's queue, even carrying the
+    /// owner's SID (the operator's ruling of 2026-10-14, the Unix door's rule):
+    /// an identification-level open from the daemon's pid is refused as
+    /// `OwnProcess`, without the upstream advice.
     #[tokio::test]
-    async fn an_owner_sid_open_from_the_daemons_pid_follows_the_owner_path() {
-        let (admitted, _, refused) = one_client_under(DoorPipeIdentity {
+    async fn the_daemons_own_process_never_reaches_its_doors_queue() {
+        let (admitted, disconnected, refused) = one_client_under(DoorPipeIdentity {
             sid: own_sid(),
             pid: i32::try_from(std::process::id()).unwrap(),
         })
         .await;
-        assert!(admitted, "the owner's SID is admitted whatever its pid");
-        assert_eq!(refused, 0);
+        assert!(
+            !admitted,
+            "the daemon's own process reached the driver queue"
+        );
+        assert!(disconnected, "the daemon's own connection is disconnected");
+        assert_eq!(refused, 1);
     }
 
     /// Review F6: proxd's OWN upstream dial — anonymous, as
