@@ -349,6 +349,14 @@ entry and its expiry, never automatic.
   - the rig run shows a cross-root forward dropped on a live box;
   - the Fable security review's verdict on the vendored diff;
   - the ZDR pass on the counters' read surface.
+  This is also the acceptance contract for EVERY re-vendor and for replacing
+  the patch with an upstream equivalent. The upgrade reruns the forwarding
+  and counter tests, their discriminating splices and the live cross-root
+  rig check on its own CI-accepted head, with a fresh security verdict and
+  ZDR assessment of the read/export surfaces. Its own registered evidence
+  record carries those proofs (clauses 1 and 3), the upstream version and
+  the patch/artifact identity. `T8.6.jsonl` remains the historical first
+  build's record; it cannot certify a changed forwarding implementation.
 - **The plumbing** (`tools/evidence/README.md` is the contract). The
   results registry's `require_registered`, `^[A-Z]\d+[a-z]?\.jsonl$`,
   doesn't admit dotted names. So the first collector (M1, or B1 if it
@@ -1332,9 +1340,10 @@ file. B-numbers are build sessions (§Session plan).
   through iroh-relay's `set_client_rate_limit` for current and future
   connections.
 - **The vendored iroh-relay drifts from upstream (D1 option 2).** Noticed
-  at each iroh bump: the re-vendor is a rebase plus a security review.
-  Bounded: the patch is small and kept as a `.patch` file; the copy is
-  dropped once upstream lands an equivalent.
+  at each iroh bump: the re-vendor repeats §Evidence's patch acceptance
+  contract, with its own head and record, as well as the security review.
+  Bounded: the patch is small and kept as a `.patch` file; dropping it for
+  an upstream equivalent requires the same proofs before that build serves.
 - **Step 0's naming slips (D2's names).** T8.4 waits, and T8.5–T8.7 wait
   with it. Bounded: T8.1–T8.3 and T8.2 don't depend on it, and D2's value
   is ruled.
