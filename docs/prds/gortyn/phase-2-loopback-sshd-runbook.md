@@ -266,38 +266,37 @@ finding on the seat; do not grant it as part of the flip.
 
 ## §4b Windows seats (mjolnir) — gortyn/8.4
 
-**UNEXECUTED.** Nothing in this section has run on a box yet except the
-script's `self-test` (below). Its first run is gortyn/8.4 P8-27, attended at
-mjolnir's console; that transcript (`results/transcripts/M8.4-*`) is the
-section's evidence and must include one deliberate firing of EACH dead-man
-trigger on a throwaway generation (PRD P8-25). Script:
+**Not the house posture (operator ruling 2026-10-15).** mjolnir keeps sshd on
+LAN `:22`, key-only, beside the mesh path (PRD decision 9 as re-amended); no
+house Windows seat is flipped. This section is the procedure for an operator
+who wants a Windows seat strictly mesh-only, and what that costs: with sshd on
+loopback only, a seat whose proxd is down is reachable only at its console,
+and no off-box probe can show `:22` closed (below). What has run on a box
+(gortyn/8.4, `results/transcripts/M8.4-*`): the self-test, the bridge proof,
+and one throwaway generation that its T+N trigger reverted on time. The
+startup trigger has not fired on a box. Script:
 [`tools/gortyn-m24/loopback-sshd-windows.ps1`](../../../tools/gortyn-m24/loopback-sshd-windows.ps1).
 
 **House fleet only.** Like the rest of this runbook (§9), this is an operator
 action on the house fleet. Customers do not need it, and nothing in `proxd`
 performs, requires or checks it.
 
-**The flip card's first step: stealth mode off (an operator line on mjolnir,
-done once).** Windows Firewall silently drops a SYN to any port with no
-listener, allowed or not. Measured 2026-10-15 from thor: ports 23, 2222,
-5358, 2869, 10246, 10247 and 9955 all timed out at 3 s and none refused;
-5358, 2869, 10246 and 10247 have enabled allow rules. A drop reads `error`
-in the gate (§6: "A DROP firewall reads `error`, not `closed`"), so by PRD
-decision 9 as amended 2026-10-15, stealth mode is turned OFF permanently for
-the Private profile. In an elevated console:
+**Windows never refuses on the LAN address (measured 2026-10-15 from thor, 3 s
+timeouts throughout).** A SYN to mjolnir's LAN address went unanswered on a
+port with no rule, on a port with a port-only allow rule and no listener, and
+on `:22` while a generation held sshd on loopback (the built-in rule
+`OpenSSH-Server-In-TCP` is scoped to `sshd.exe`). Stealth mode off — the
+Private profile's `DisableStealthMode = 1` in the policy store, then
+`gpupdate`, and in the firewall's local store (`StandardProfile`), then a
+profile reload — changed none of it, and both values were removed again. So
+the scanner's external leg reads `error` for a flipped Windows seat and
+`--expect-loopback` fails closed (§6: a DROP reads `error`, not `closed`). On
+such a seat the evidence is the on-node leg (`Get-NetTCPConnection` lists only
+`127.0.0.1:22` and `[::1]:22`); the gate as built does not accept that alone.
 
-```powershell
-$k = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile'
-$null = New-Item -Path $k -Force
-Set-ItemProperty -Path $k -Name DisableStealthMode -Type DWord -Value 1
-```
-
-The registry location is assumed (the "Disable stealth mode" policy); the
-probe is the proof. From thor, `nc -z -G 3 mjolnir.idealsolenoid.com 23`
-must answer with a refusal, not a timeout, before anything below runs.
-
-**Which box.** mjolnir, alone (rule 1: one box at a time). It comes after
-the four Unix seats, and its only rollback path is its own console. **saga is
+**Which box.** No house seat today (above). A Windows seat flips alone (rule
+1: one box at a time), and its only rollback path is its own console. mjolnir
+is listed `expect=open` beside saga (2026-10-15). **saga is
 NOT flipped:** its sshd is how the CI runner is reached, and saga is a
 test-mesh seat that holds no keys. It stays in the gate's seat list, marked
 `expect=open` (the operator, 2026-10-15, kickoff Q1). The exception is
@@ -329,8 +328,13 @@ before-state, from that same §G5 (2026-10-13):
   cannot pass, and the flip MUST NOT run.
 - The host keys are at `C:\ProgramData\ssh\ssh_host_*_key.pub`, which is
   `ssh_host_keys_dir`'s Windows default since gortyn/8.4. The dialer pins
-  them from there on first connect. VERIFY: the `.pub` files exist and are
-  readable by the seat's account.
+  them from there on first connect. Measured 2026-10-15: the inbox install
+  grants read on them to SYSTEM and Administrators only, so an unelevated
+  seat reads none (`Access is denied`), every acceptance carries no host
+  keys, and the dialer refuses. Grant the seat's account read once:
+  `icacls C:\ProgramData\ssh\ssh_host_*_key.pub /grant "<COMPUTER>\<user>:(R)"`
+  (`future/0271`). This applies to any Windows seat with `serve_ssh`,
+  flipped or not.
 - The dialer's public key is where sshd will look for it. For an account in
   `administrators`, the `Match Group administrators` block sends sshd to
   `__PROGRAMDATA__/ssh/administrators_authorized_keys`, not
@@ -449,12 +453,9 @@ external leg `closed`. Two blockers to settle before the window:
   2026-09-30, and thor's `fleet.env` notes them back on LAN `:22`, where they
   would fail `--expect-loopback`. The operator removed them from the list on
   2026-10-15, and the transcript says so.
-- **The external leg needs stealth mode off** (the flip card's first step,
-  above). VERIFY before relying on the gate: once the bind is loopback-only,
-  a SYN to mjolnir's LAN address on `:22` draws a refusal. Check with `nc -z
-  -G 3 mjolnir.idealsolenoid.com 22` from thor, which must be refused, not
-  time out. If it times out, the gate reads `error` and fails closed. That is
-  the posture to fix, never the tool.
+- **The external leg cannot read `closed` on Windows** (measured above). A
+  flipped Windows seat fails `--expect-loopback` as built; that is the
+  posture's cost, recorded, and the gate is not loosened for it.
 
 **Rollback (§7's shape).** From the console:
 
@@ -473,8 +474,6 @@ external leg `closed`. Two blockers to settle before the window:
   `C:\ProgramData\ssh\sshd_config` and run `Restart-Service sshd`. Later,
   run `revert` from a checkout to clear the task and the generation.
   Escalation when a dead-man does not fire: the console.
-- Stealth mode stays off after a rollback: it is a standing posture (decision
-  9 as amended), not part of the flip.
 
 **Session 0 (PRD §Risks).**
 
@@ -484,7 +483,7 @@ external leg `closed`. Two blockers to settle before the window:
   level. So `win-pwsh` over the mesh can administer mjolnir, but a proxd
   started from such a session is not a supported seat.
 
-**The flip card's last step: cleanup (one operator line on the seat, after
+**A flip's last step: cleanup (one operator line on the seat, after
 the gate has passed twice).** Remove the copies made for this flip and for
 earlier live checks: the self-test's copy of the script, and any copied seat
 state, which holds the seat's mesh keys. The flip card names the exact paths

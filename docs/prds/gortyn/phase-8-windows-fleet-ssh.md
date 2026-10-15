@@ -121,7 +121,8 @@ answered in full.
   (`ssh_host_keys_dir`, the known_hosts sources) and a runbook section; the
   scanner's Windows class is tool output, not wire. Cheapest alternative:
   leave the carve-out — loses because the gate cannot pass and the Windows
-  seats stay the last LAN listeners.
+  seats stay the last LAN listeners. *(Withdrawn for the house fleet
+  2026-10-15: decision 9 as re-amended.)*
 - **Mjolnir's grant records (Q6, RULED 2026-10-12).** Not a fix; **at the
   house re-root (W3 ≈ 2026-11-02) no one outside the dev seats needs
   them**: phase-8 is at 8.0/8.1 then, no build can honor a record for
@@ -298,6 +299,20 @@ kickoff's question number is in brackets.
    off for the Private profile — off permanently. VERIFY at the attended
    flip, before relying on it: a SYN to mjolnir's LAN address on :22 draws
    a refusal once the bind is loopback-only.
+   **Re-amended 2026-10-15 (operator ruling, after P8-27's practice run):
+   mjolnir is NOT flipped.** Its sshd keeps LAN `:22`, key-only, beside the
+   mesh path, and the gate lists it `expect=open`, as it lists saga; the
+   Linux seats keep the loopback posture. Measured from thor the same day (3 s
+   timeouts throughout): mjolnir's firewall never refused a SYN on its LAN
+   address — not with stealth mode off in the policy store, not with it off
+   in the local store as well, not on a port with a port-only allow rule and
+   no listener, and not on `:22` while a throwaway generation held sshd on
+   loopback (the built-in rule is scoped to `sshd.exe`). The off-box leg
+   therefore cannot read `closed` on a Windows seat, so the stealth-off step
+   is withdrawn and both values were removed. The reason for keeping both
+   paths: on Windows a seat whose proxd is down is reachable only at its
+   console. No address-scoped firewall rule. Strictly mesh-only remains
+   available to an operator who accepts that (runbook §4b).
 10. **The carve-out is proven through the mesh FIRST; `win-pwsh` is a
     config line, not mechanism [Q2].** Before the sshd edit, `ssh <mjolnir
     uuid>.mesh` from mac-dev works (needs decision 9's `serve_ssh` and the
@@ -306,6 +321,11 @@ kickoff's question number is in brackets.
     `ProxyCommand proxenos-ssh dial <uuid>.mesh` so `tools/fleet/win-pwsh`
     keeps working. Nothing in proxd changes for it. A LAN firewall exception
     for thor is rejected: it is the listener the gate exists to remove.
+    *(2026-10-15, decision 9 as re-amended: with no flip, thor's `mjolnir`
+    alias stays plain LAN `:22`, so `win-pwsh` keeps working while mjolnir's
+    proxd is down; the mesh path is a separate alias, `mjolnir-mesh`
+    (`HostName <uuid>.mesh`, the `*.mesh` include's `ProxyCommand`), the
+    `<name>-mesh` naming the retired frigg/fulla aliases used.)*
 11. **Mjolnir's records are STANDING, never an allowance; none are
     REQUIRED at W3 [Q6, RULED 2026-10-12 as a Warrant] — they ride W3's
     signing 2 if 8.0 has the key by the manifest freeze, else the dedicated
@@ -1152,6 +1172,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
   deliberate firing of each trigger on a throwaway generation.
   *(Decision 9 as amended 2026-10-15: the rule stays enabled, so the flip
   does not touch it and the dead-man neither records nor restores it.)*
+  *(2026-10-15: the dead-man's T+N trigger fired on a throwaway generation on
+  mjolnir and reverted it on time (`M8.4`). The startup trigger was not
+  fired: the flip it was to precede was ruled out (decision 9 as
+  re-amended).)*
 - **P8-26 the scanner's Windows leg.** An on-node command over `win-pwsh`
   returning the port's LISTEN rows; classified by the Linux rules; any
   inconclusive leg fails closed; `n/a-windows` retired. Pin: the scanner's
@@ -1160,6 +1184,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
   the dead-man armed; the edit; `--expect-loopback` from thor passes with
   mjolnir classified; `win-pwsh` still reaches mjolnir through the mesh;
   the dead-man disarmed. Pin: `M8.4` + the scanner's exit 0 twice.
+  *(Descoped 2026-10-15 by operator ruling: no flip on Windows, decision 9
+  as re-amended. What ran: the bridge proof (P8-24), thor's alias with the
+  mesh `ProxyCommand` (decision 10), the self-test on the seat and one
+  throwaway generation; the gate scan runs with mjolnir `expect=open`.)*
 
 **8.5 — the review gate, L3 and the close**
 
@@ -1181,7 +1209,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
   peer through mjolnir's host pipe door; (4) `ssh <mjolnir uuid>.mesh` from
   mac-dev to the loopback sshd, the scanner gate green; (5) every lane
   green on the accepted head, kinds 60, no new tag. Each criterion names its
-  clause; the record pins the head.
+  clause; the record pins the head. *(2026-10-15, decision 9 as re-amended:
+  clause (4) is `ssh <mjolnir uuid>.mesh` from mac-dev to mjolnir's sshd
+  through the bridge, and the scanner gate green with mjolnir
+  `expect=open`.)*
 - **P8-30 the close.** The next minor; the README entry → CLOSED; the
   versioning table row; CLAUDE.md Status + the `mesh.md` headline (the
   phase's subtree headline moves into `.claude/rules/`, `measure.py
