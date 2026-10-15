@@ -206,7 +206,8 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 ///
 /// Each helper is named by the kind it serves, and each factor says whether
 /// a helper serves its kind: a factor without one is read and never asks
-/// (gortyn/7.1).
+/// (gortyn/7.1 staged `yubikey_piv` with no helper; 7.2b's macOS
+/// `proxenos-approval` serves it).
 ///
 /// Off macOS the line does not read the factors directory and says "no
 /// factor on this platform". Linux maps its YubiKey helper since

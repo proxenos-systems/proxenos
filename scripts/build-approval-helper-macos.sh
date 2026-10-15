@@ -46,13 +46,34 @@ mkdir -p "$(dirname "$OUT")"
 # helper mid-ask, and rename leaves its inode alone.
 TMP="$(dirname "$OUT")/.proxenos-approval.build.$$"
 trap 'rm -f "$TMP"' EXIT
+# The YubiKey mode's attestation decode and low-S rule are Rust, linked in as
+# a staticlib (gortyn/phase-7, decision 18): the shim's own workspace, built
+# --locked BEFORE swiftc so a stale lock fails here instead of being rewritten
+# (scripts/check-lockfiles.sh). Every channel that runs this script — the PR
+# lane, the branch bundles, the DMG, selfhost — builds it the same way, and
+# nothing new ships: the library is inside the one Mach-O.
+FFI="${REPO_ROOT}/macos/proxenos-factor-ffi"
+"${FFI}/build-macos.sh"
+# The triple build-macos.sh built for, asked IN the shim's directory as it
+# asks: the caller's directory (selfhost runs this from the operator's) could
+# resolve another rustup toolchain, or none.
+FFI_HOST="$(cd "$FFI" && rustc -vV | sed -n 's/^host: //p')"
+[[ -n "$FFI_HOST" ]] \
+    || { echo "build-approval-helper-macos.sh: rustc -vV in ${FFI} named no host triple" >&2; exit 1; }
+FFI_LIB="${FFI}/target/${FFI_HOST}/release"
 # Swift 6 language mode and the macOS 15 SDK (`LAContext.domainState`,
 # behind `#available` for a 14 host): a Swift 6 toolchain, Xcode or the
 # Command Line Tools 16+. GitHub's hosted macos-14 image defaults to an older
 # one (`invalid value '6' in '-swift-version 6'`), so every hosted job that
-# runs this script runs macos-15.
+# runs this script runs macos-15. FactorFFI.swift is the ONE file that calls
+# the shim (its module map is under include/); main.swift declares no C
+# binding.
 swiftc -O -swift-version 6 -target "$TARGET" \
-    "${REPO_ROOT}/macos/proxenos-approval/main.swift" -o "$TMP"
+    -I "${FFI}/include" \
+    "${REPO_ROOT}/macos/proxenos-approval/main.swift" \
+    "${REPO_ROOT}/macos/proxenos-approval/FactorFFI.swift" \
+    -L "${FFI_LIB}" -lproxenos_factor_ffi \
+    -o "$TMP"
 codesign --force --sign - --identifier proxenos-approval --options runtime "$TMP"
 mv -f "$TMP" "$OUT"
 trap - EXIT

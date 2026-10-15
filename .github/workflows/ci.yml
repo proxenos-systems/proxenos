@@ -632,6 +632,12 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: runner.environment == 'github-hosted'
         with:
+          # The factor FFI is its own workspace with its own target/ (its
+          # step below and the helper build), as the ios lane caches
+          # ios/mesh-cert-ffi.
+          workspaces: |
+            . -> target
+            macos/proxenos-factor-ffi -> target
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
@@ -673,6 +679,18 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: factor FFI rustfmt, clippy, tests (--locked)
+        # gortyn/phase-7 decision 18: macos/proxenos-factor-ffi is its own
+        # workspace (its `unsafe` stays outside the main workspace's
+        # allow-list), so scripts/gate.sh and the steps above never see it.
+        # This is its gate; the helper step below then links its release
+        # staticlib through scripts/build-approval-helper-macos.sh. Copied
+        # from the ios lane's mesh-cert-ffi step.
+        working-directory: macos/proxenos-factor-ffi
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: approval helper (swiftc build, shipped-helper check, protocol smoke)
         # gortyn/phase-6 P6-6: the PR lane builds `proxenos-approval` with swiftc
         # (the bundle jobs below run on main only). The build script signs it
@@ -693,7 +711,24 @@ jobs:
           [ "$(wc -l <"$d/out")" -eq 2 ]
           [ ! -s "$d/err" ] || { echo "the helper wrote to stderr:"; cat "$d/err"; exit 1; }
           rc=0; "$d/proxenos-approval" >"$d/usage" 2>"$d/err" || rc=$?
-          [ "$rc" -eq 64 ] && [ "$(sed -n 2p "$d/usage")" = "failed usage" ] && [ ! -s "$d/err" ]
+          # One test per line: under `bash -e` a failure early in an `&&` list
+          # never ends the step, and only the step's last line set its status.
+          [ "$rc" -eq 64 ]
+          [ "$(sed -n 2p "$d/usage")" = "failed usage" ]
+          [ ! -s "$d/err" ]
+          # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
+          # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
+          # with no second rendering: exactly two assignments, each `= sheet`;
+          # and the YubiKey key is found through that same context (the
+          # binding that carries it to the PIN dialog), each pin a whole line
+          # so a commented-out line never counts. No runner can read the
+          # dialog's text; M7.2b's E2 records it.
+          src=macos/proxenos-approval
+          [ "$(cat "$src"/*.swift | grep -Ec '\.localizedReason[[:space:]]*=')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let key = yubikeyReadiness\(file, context\)')" -eq 1 ]
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:
@@ -2233,8 +2268,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: SPDX headers present on every authored source
         # Every authored .rs under crates/, app/src-tauri (the control-plane
-        # app's Rust core, v1.0/8.3), AND ios/ (the mesh-cert-ffi shim
-        # workspace, byzantion/1.5) must carry the AGPL-3.0-only SPDX header,
+        # app's Rust core, v1.0/8.3), ios/ (the mesh-cert-ffi shim
+        # workspace, byzantion/1.5) AND macos/ (the proxenos-factor-ffi shim
+        # workspace, gortyn/phase-7) must carry the AGPL-3.0-only SPDX header,
         # and every authored .swift under ios/ (the Proxenos Root app), macos/
         # (the proxenos-approval helper, gortyn/phase-6), crates/ (test-vector
         # generators) and spikes/ its Swift-comment flavor
@@ -2242,7 +2278,7 @@ jobs:
         # A file copied out of the repo then carries its license with it, so
         # cross-contamination into the proprietary service repo is visible.
         run: |
-          missing=$(find crates app/src-tauri ios spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          missing=$(find crates app/src-tauri ios macos spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
           if [ -n "$missing" ]; then
             echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
           fi
@@ -2257,7 +2293,7 @@ jobs:
         # the same file set (would have caught the one drifted header). The
         # year-range alternation admits future "2026-20NN" headers.
         run: |
-          holder_missing=$(find crates app/src-tauri ios spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          holder_missing=$(find crates app/src-tauri ios macos spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
           if [ -n "$holder_missing" ]; then
             echo "::error::Rust sources missing the Proxenos Systems PBC holder line:"; echo "$holder_missing"; exit 1
           fi

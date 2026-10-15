@@ -495,6 +495,38 @@ fn a_valid_format_2_file_is_one_yubikey_factor() {
     }
 }
 
+/// gortyn/7.2b (P7-14, M7.2b E1): the file the Mac helper's `enroll --kind
+/// yubikey_piv` WROTE for the keyring key, byte for byte — the Swift writer
+/// and this reader agree on format 2, and on the factor's fingerprint.
+const M72B_E1: &str = include_str!("../../tests/vectors/enrollment-m72b-e1.json");
+
+#[test]
+fn the_mac_helpers_enrolled_file_reads_as_one_yubikey_factor() {
+    let doc: serde_json::Value = serde_json::from_str(M72B_E1).unwrap();
+    let (name, text) = (
+        doc["file_name"].as_str().unwrap(),
+        doc["file_text"].as_str().unwrap(),
+    );
+    let t = token_571();
+    assert_eq!(name, v2_name(t.serial, "9c"));
+    let rig = Rig::new();
+    rig.write(name, text, 0o600);
+    let read = read_enrolled(&rig.dir, uid());
+    assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+    let [e] = &read.factors[..] else {
+        panic!("one factor")
+    };
+    assert_eq!(e.factor.kind, FactorKind::YubikeyPiv);
+    assert_eq!(e.factor.policy.as_str(), "pin_touch");
+    let key = FactorPublicKey::from_sec1(&decode_lower_hex(&t.key_hex).unwrap()).unwrap();
+    assert_eq!(e.factor.public_key.fingerprint(), key.fingerprint());
+    assert_eq!(
+        e.factor.public_key.fingerprint(),
+        doc["enroll_fingerprint"].as_str().unwrap(),
+        "the helper's `ok` line and proxd name the factor alike"
+    );
+}
+
 /// The Touch ID file sorts before every token file (`m` < `y`), and tokens by
 /// serial: the order a later selection reads them in.
 #[test]

@@ -33,10 +33,10 @@
 //! proxd's RESOLVED executable, resolved once at startup ([`resolve_helpers`])
 //! — never from a flag, an environment variable or `PATH`, so no production
 //! path can reach a test helper, and a later swap of selfhost's `current` link
-//! cannot pair this proxd with another build's helper. Today macOS's Touch
-//! ID kind has one, and on Linux the YubiKey kind (`proxenos-factor`,
-//! gortyn/7.2a). The `sign <factor file>` line is the same for every kind:
-//! the file names its own kind.
+//! cannot pair this proxd with another build's helper. Today macOS has one,
+//! `proxenos-approval`, serving both Mac kinds (gortyn/7.2b), and Linux the
+//! YubiKey kind's (`proxenos-factor`, gortyn/7.2a). The `sign <factor file>`
+//! line is the same for every kind: the file names its own kind.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -105,17 +105,18 @@ impl Platform {
 /// does (decision 3). gortyn/7.1 STAGED the map: `yubikey_piv` gets a helper
 /// on a platform only once one there can SERVE an ask — Linux's
 /// `proxenos-factor` since gortyn/7.2a, with its PIN prompt and live-session
-/// check; macOS's `proxenos-approval` when 7.2b teaches the Swift helper
-/// format 2. Mapped earlier, a seat with a format-2 file would spawn a helper
-/// that cannot serve it — a row and a backoff step per ask — where an
-/// unserved kind asks nothing (P7-5; #643's review, the operator's ruling
-/// 2026-10-14).
+/// check; macOS's `proxenos-approval` (both kinds, one binary) since 7.2b
+/// taught the Swift helper format 2. Mapped earlier, a seat with a format-2
+/// file would spawn a helper that cannot serve it — a row and a backoff step
+/// per ask — where an unserved kind asks nothing (P7-5; #643's review, the
+/// operator's ruling 2026-10-14).
 pub(crate) fn helper_file_name_on(kind: FactorKind, platform: Platform) -> Option<&'static str> {
     match (kind, platform) {
         (FactorKind::MacosSecureEnclave, Platform::Macos) => Some(HELPER_FILE_NAME),
         (FactorKind::MacosSecureEnclave, Platform::Linux | Platform::Windows) => None,
+        (FactorKind::YubikeyPiv, Platform::Macos) => Some(HELPER_FILE_NAME),
         (FactorKind::YubikeyPiv, Platform::Linux) => Some(LINUX_FACTOR_HELPER_FILE_NAME),
-        (FactorKind::YubikeyPiv, Platform::Macos | Platform::Windows) => None,
+        (FactorKind::YubikeyPiv, Platform::Windows) => None,
     }
 }
 

@@ -87,3 +87,85 @@ and the blob's load. `<kind>` comes from proxd's closed `factor_failure` set:
 `declined` is LAError −2 (Cancel or Escape). `signature_invalid` is proxd's
 verdict alone; a helper that sends it is treated as malformed. Nothing is ever
 written to stderr.
+
+## The YubiKey mode (gortyn/phase-7)
+
+The same binary serves `yubikey_piv`: slot 9c of a YubiKey (ECCP256, PIN
+ALWAYS, touch ALWAYS), through CryptoTokenKit. macOS draws its own PIN
+dialog inside the signing call, so there is one helper and one sheet family
+on a Mac (decision 3). `sign` takes the kind from the file's `format`; only
+`enroll` takes `--kind`.
+
+### Enroll
+
+The key is generated outside Proxenos, once per token (`ykman piv keys
+generate -a ECCP256 --pin-policy ALWAYS --touch-policy ALWAYS 9c`, then a
+self-signed holder certificate so CryptoTokenKit shows the key). Then, at each
+seat:
+
+```sh
+ykman --device <serial> piv keys attest -F der 9c leaf.der
+ykman --device <serial> piv certificates export -F der f9 f9.der
+proxenos-approval enroll --kind yubikey_piv <state_dir>/approval/factors \
+    --serial <serial> --attestation leaf.der --attestation-issuer f9.der [--replace]
+# proxenos-approval/1
+# ok <state_dir>/approval/factors/yubikey_piv-<serial>-9c.json sha256:<factor fingerprint>
+```
+
+`ykman` writes PEM unless told `-F der`, on both lines. `enroll` refuses a
+PEM leaf as `attestation_malformed`, but stores the f9 issuer as given, so a
+PEM issuer would be written into the file unchecked.
+
+`enroll` decodes the attestation LEAF through the linked Rust shim
+(`macos/proxenos-factor-ffi`, the decode the daemon re-runs on every read;
+Swift parses no X.509). It stores the f9 issuer as given. Before writing, it
+refuses:
+
+- a slot policy other than PIN ALWAYS + touch ALWAYS
+  (`attestation_policy_not_pin_touch_always`);
+- firmware older than 5.3 (`firmware_too_old`);
+- a slot other than 9c (`wrong_slot`);
+- a serial other than `--serial` (`serial_mismatch`);
+- a leaf that does not decode (`attestation_malformed`, or
+  `attestation_unreadable` when it cannot be read);
+- no token key equal to the attested key (`token_absent`).
+
+Then one PIN + touch signature over a fresh challenge must verify against the
+attested key (`signature_invalid` otherwise). The file is written 0600, never
+over an existing one unless `--replace`. The attestation chain is not verified
+(`docs/future/0242`).
+
+### Sign
+
+Readiness, before `ready`: the session's lock state (the same check as Touch
+ID), the file, then a token key equal to the enrolled one (`token_absent` when
+none: the token is unplugged, or the slot was regenerated). Then the request
+and sheet, the banner, ONE `SecKeyCreateSignature` (the PIN dialog, then the
+touch), and the DER signature as low-S r‖s through the shim. The key is found
+through an `LAContext` whose `localizedReason` is the sheet, so the PIN dialog
+reads "proxenos-approval is trying to <sheet>.", as the Touch ID sheet does:
+each ask's dialog names its own request. `enroll`'s dialog carries no sheet.
+
+| Outcome | When (gortyn/7.0 G9, measured) |
+|---|---|
+| `declined` | Cancel at the PIN dialog (LocalAuthentication −2) |
+| `failed pin_blocked` | the PIN blocked inside the call (CryptoTokenKit −5) |
+| a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 12 s after the call began — below every measured touch window, 14.35–14.49 s on two keys, so a real expiry on those keys is never misread; an unmeasured key with a window under 12 s would answer `helper_unavailable`; any other −3 is `helper_unavailable`) |
+| `failed session_locked` | the screen is locked (before), or −25308 (after) |
+| `failed helper_unavailable` | anything no row names |
+
+**One dialog per ask.** CryptoTokenKit asks the PIN per signature, so a
+second call would be a second dialog. The helper makes one call and never
+retries. A wrong PIN is not an error: Apple's dialog shakes and asks again in
+place, up to the token's remaining tries. One ask can therefore spend every
+remaining try, and three wrong entries in one dialog block the PIN (recover
+with the PUK outside Proxenos). So `pin_wrong` is never emitted on a Mac.
+
+**The banner.** A Notification Center banner titled "Proxenos" carries the
+sheet line, with "Enter the PIN, then touch the YubiKey when it blinks." under
+it, posted before the signing call. When the touch window ends with no touch,
+a second banner says "No touch on the YubiKey: this request was not
+approved." A bare binary cannot use
+`UNUserNotificationCenter`, so `osascript` posts it, under Script Editor's
+icon, with the line passed as an argument, never as script text. A banner
+that fails to post is silent and never refuses the ask.

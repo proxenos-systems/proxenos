@@ -82,8 +82,9 @@ pub(crate) struct Approvals {
     /// sandboxes (H1).
     sheet: Arc<Semaphore>,
     /// Each factor kind's helper beside proxd's resolved executable, resolved
-    /// ONCE at startup (`runner::resolve_helpers`): macOS's Touch ID kind,
-    /// Linux's YubiKey kind (gortyn/7.2a), none on Windows. None at all is no
+    /// ONCE at startup (`runner::resolve_helpers`): both macOS kinds (one
+    /// binary, `proxenos-approval`; gortyn/7.2b), Linux's YubiKey kind
+    /// (`proxenos-factor`; gortyn/7.2a), none on Windows. None at all is no
     /// factor: the enrollment is never read. A factor whose kind has no
     /// helper here is read and dropped (gortyn/7.1).
     helpers: Helpers,

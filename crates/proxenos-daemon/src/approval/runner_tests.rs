@@ -540,8 +540,9 @@ fn the_helper_is_beside_the_resolved_executable() {
 
 /// gortyn/7.1 (P7-3): the STAGED map, on every platform from any lane.
 /// Touch ID's helper on macOS only; `yubikey_piv` on a platform only once its
-/// helper there reads format 2 — Linux's `proxenos-factor` since 7.2a; 7.2b
-/// flips macOS, each changing this table on purpose.
+/// helper there can serve an ask — Linux's `proxenos-factor` since 7.2a, and
+/// macOS's `proxenos-approval` (the Swift helper's format-2 mode) since 7.2b,
+/// each changing this table on purpose.
 #[test]
 fn the_helper_map_is_staged_by_kind() {
     for platform in Platform::ALL {
@@ -552,7 +553,11 @@ fn the_helper_map_is_staged_by_kind() {
         );
         assert_eq!(
             helper_file_name_on(FactorKind::YubikeyPiv, platform),
-            (platform == Platform::Linux).then_some("proxenos-factor"),
+            match platform {
+                Platform::Macos => Some("proxenos-approval"),
+                Platform::Linux => Some("proxenos-factor"),
+                Platform::Windows => None,
+            },
             "{platform:?}"
         );
     }
@@ -566,8 +571,11 @@ fn the_helper_map_is_staged_by_kind() {
     let helpers = helpers_beside(Path::new("/h/builds/0123abc/proxd"));
     assert_eq!(
         helpers.for_kind(FactorKind::YubikeyPiv),
-        (Platform::CURRENT == Platform::Linux)
-            .then_some(Path::new("/h/builds/0123abc/proxenos-factor"))
+        match Platform::CURRENT {
+            Platform::Macos => Some(Path::new("/h/builds/0123abc/proxenos-approval")),
+            Platform::Linux => Some(Path::new("/h/builds/0123abc/proxenos-factor")),
+            Platform::Windows => None,
+        }
     );
     assert_eq!(
         helpers.for_kind(FactorKind::MacosSecureEnclave),
@@ -577,14 +585,18 @@ fn the_helper_map_is_staged_by_kind() {
 }
 
 /// Each platform's helpers resolve beside this test binary's resolved path:
-/// on macOS the Touch ID kind's, on Linux the YubiKey kind's (gortyn/7.2a).
-/// A mapped helper absent beside the executable is `helper_unavailable` at
-/// an ask, never a PATH lookup and never a silent "no factor".
+/// on macOS both kinds' — ONE binary, `proxenos-approval` (decision 3;
+/// 7.2b) — and on Linux the YubiKey kind's (gortyn/7.2a). A mapped helper
+/// absent beside the executable is `helper_unavailable` at an ask, never a
+/// PATH lookup and never a silent "no factor".
 #[test]
 fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
     let resolved = resolve_helpers();
     let expected: &[(FactorKind, &str)] = match Platform::CURRENT {
-        Platform::Macos => &[(FactorKind::MacosSecureEnclave, HELPER_FILE_NAME)],
+        Platform::Macos => &[
+            (FactorKind::MacosSecureEnclave, HELPER_FILE_NAME),
+            (FactorKind::YubikeyPiv, HELPER_FILE_NAME),
+        ],
         Platform::Linux => &[(FactorKind::YubikeyPiv, LINUX_FACTOR_HELPER_FILE_NAME)],
         Platform::Windows => &[],
     };
