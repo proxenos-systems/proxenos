@@ -46,9 +46,12 @@ Within `0.x`:
   merge on post-merge jobs, so the close is CHECKED, not recorded:
   `tools/release/verify-close.sh <version>` finds the bump's merge commit from git and
   its CI dispatch run (a version closed before 2026-10-14: its push run), and exits 0
-  only when all three producers succeeded (a failed or cancelled producer: fix
-  forward, or re-run it on that run). Each `main` commit has its own CI concurrency
-  group per event, so a later merge can never cancel a bump's producers — it did
+  only when all three producers succeeded (a failed or cancelled producer: re-run it
+  on that run, `gh run rerun <id> --failed`, which rebuilds the same commit; a
+  fix-forward commit is not the bump, so if the bump can no longer be built, the
+  operator decides how the version closes). Each `main` commit has its own CI
+  concurrency group per event, and a dispatch never cancels another, so neither a
+  later merge nor a second dispatch can cancel a bump's producers — a merge did
   before (2026-09-25: merging #396 cancelled 0.27.1's merge run, closed by re-running
   its producers). The point is that every version the ledger names has installable,
   attested bundles behind it.

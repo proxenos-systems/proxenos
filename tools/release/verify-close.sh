@@ -30,7 +30,8 @@
 # A dispatch builds the branch's tip, so once a later merge lands the bump can
 # no longer get one. A version closed before the change was judged on its
 # `push` run, which carried the producers then; with no dispatch run, that push
-# run is judged when it has producer jobs.
+# run is judged when a producer job of it ran (a push run since the change
+# lists them as skipped).
 #
 # Exit: 0 closed (all three producers succeeded), 1 not closed (a producer did
 # not succeed, or the run has not finished or does not exist), 2 usage or a
@@ -97,16 +98,20 @@ else
   if [[ -n "$run" ]]; then
     IFS=$'\t' read -r run_id run_url run_status run_conclusion <<<"$run"
     jobs="$(run_jobs "$run_id")" || { echo "cannot read the jobs of run ${run_id}" >&2; exit 2; }
-    awk -F'\t' '$1 ~ /^proxd-artifact-/ { found = 1 } END { exit !found }' <<<"$jobs" || run=""
+    awk -F'\t' '$1 ~ /^proxd-artifact-/ && $3 != "skipped" { found = 1 } END { exit !found }' <<<"$jobs" || run=""
   fi
 fi
 if [[ -z "$run" ]]; then
   echo "NOT CLOSED: no CI workflow_dispatch run on main for ${bump}"
-  tip="$(git rev-parse origin/main)"
+  # GitHub's tip NOW, not the fetch at the top: the queue may have merged since.
+  tip="$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha 2>/dev/null)" \
+    || { echo "cannot read main's tip from GitHub" >&2; exit 2; }
+  [[ -n "$tip" ]] || { echo "cannot read main's tip from GitHub (empty answer)" >&2; exit 2; }
   if [[ "$tip" == "$bump" ]]; then
-    echo "build the bundles: gh workflow run ci.yml --ref main (main's tip is the bump), then re-run this check when its producers finish"
+    echo "main's tip is the bump right now, so a dispatch can still build it: gh workflow run ci.yml --ref main"
+    echo "a dispatch builds whatever is main's tip when it starts. Re-run this check once its producers finish: it judges only a run of ${bump:0:12}, so if a merge lands first it still says NOT CLOSED, and then ask the operator how to close ${version}"
   else
-    echo "main's tip is now $(git log -1 --format='%h %s' "$tip"): a dispatch builds the tip, not ${bump:0:12}, so it cannot close ${version}; ask the operator how to close it"
+    echo "main's tip is now ${tip:0:12}, past the bump: a dispatch builds the tip, not ${bump:0:12}, so it cannot close ${version}; ask the operator how to close it"
   fi
   exit 1
 fi
@@ -129,5 +134,11 @@ if [[ "$closed" -eq 1 ]]; then
   echo "CLOSED: ${version}'s three bundle producers succeeded"
   exit 0
 fi
-echo "NOT CLOSED: fix forward, or re-run the failed or cancelled producers (gh run rerun ${run_id} --failed)"
+if [[ "$run_status" != completed ]]; then
+  echo "NOT CLOSED: run ${run_id} is ${run_status}; re-run this check when it finishes"
+  exit 1
+fi
+# Not "fix forward": a fix lands as a new commit, and only the bump's own
+# bundles close the version.
+echo "NOT CLOSED: re-run the failed or cancelled producer jobs on run ${run_id}: gh run rerun ${run_id} --failed rebuilds the same commit, ${bump:0:12}. If the bump can no longer be built, ask the operator how to close ${version}"
 exit 1

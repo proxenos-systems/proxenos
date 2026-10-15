@@ -634,8 +634,10 @@ links here rather than carrying the detail inline.
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
   promise. **CI enforces it since release-readiness T9b (2026-10-12):** the
   required `msrv` job (ci-gate) runs `cargo +1.91.0 check --workspace
-  --locked` at the root and in `ee/`, in the merge queue only since
-  2026-10-14 (operator ruling; ci-gate accepts it skipped elsewhere). It
+  --locked` at the root and in `ee/`. Since 2026-10-14 (operator ruling) it
+  skips pull requests: it runs on queue entries and on a push to main that
+  `preflight` could not prove tested (a direct merge, the queue-off
+  rollback), and ci-gate accepts it skipped only on a pull request. It
   proves compilation only, on Linux: not the tests, the `desktop` feature,
   macOS or Windows. Because of `--locked`, only a PR that edits a lockfile
   can break it, and that PR's queue entry goes red. The two ways out are to

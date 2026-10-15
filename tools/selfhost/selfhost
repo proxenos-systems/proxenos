@@ -545,9 +545,14 @@ ANCHORED_HEAD_REASON=""
 # reads LATEST_RUN_*.
 LATEST_RUN_ID=""
 LATEST_RUN_SHA=""
-# Branch-history commits without a CI run must not crowd out green builds.
-# Budget those build commits separately, while keeping all commit probes
-# bounded by the 100-entry listing (including the prepended HEAD).
+# The walk budget counts BUILDS: commits where a run's `proxd-artifact-<os>`
+# job ran (green, red, cancelled, pending, or green with its bundle gone). A
+# commit with no run, or whose runs built no bundle for this platform (the
+# job absent, or skipped: every ci.yml push run since 2026-10-14, when main's
+# producers became dispatch-only), is not a build and costs no budget, so a
+# stretch of merges since the last dispatch cannot crowd that dispatch out.
+# Every commit still costs one of the 100 probes the listing bounds
+# (including the prepended HEAD), which caps the API calls.
 LATEST_WALK_MAX=40
 LATEST_PROBE_MAX=100
 # resolve_anchored_run <os> <ref> <head sha> <workflow path>
@@ -555,8 +560,9 @@ LATEST_PROBE_MAX=100
 #                      <artifact retention days> <hint for an empty result> <label>
 resolve_anchored_run() {
     local os="$1" ref="$2" head="$3" wf_path="$4" events="$5" days="$6" hint="$7" label="$8"
-    local arch name list order sha event ran line run_id run_status job art
-    local probes=0 builds=0 passed=0 head_reason="" expired_id="" expired_sha=""
+    local arch name list order sha event ran built line run_id run_status job art
+    local probes=0 builds=0 passed=0 expired_id="" expired_sha=""
+    local head_built="" head_unbuilt=""
     local event_label="${events// / or }"
     ANCHORED_RUN_ID="" ANCHORED_RUN_SHA="" ANCHORED_PASSED=0 ANCHORED_HEAD_REASON=""
     read -r _ arch <<<"$(host_os_arch)"
@@ -568,7 +574,11 @@ resolve_anchored_run() {
     while read -r sha; do
         probes=$((probes + 1))
         [ "$probes" -le "$LATEST_PROBE_MAX" ] || break
-        ran=0
+        # One verdict per COMMIT across its events and runs: `ran` (any run),
+        # `built` (a run whose producer ran). HEAD's reason is the first run
+        # that built, else the first that did not, so a later event's run
+        # never overwrites an earlier, more telling one.
+        ran=0 built=0
         # A later event is asked only when the earlier ones have no live
         # bundle for this commit, so a dispatch build wins over a push build.
         for event in $events; do
@@ -583,9 +593,20 @@ resolve_anchored_run() {
             # A failed run must not hide a green build of this SAME commit and
             # make us install an older commit instead. Keep API order within a SHA.
             while IFS=$'\t' read -r run_id run_status _; do
+                # Empty: no such job. "pending": the job exists, unfinished.
                 job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
-                    --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
+                    --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"pending\")" 2>/dev/null)" \
                     || die "cannot read the jobs of run ${run_id} from the GitHub API"
+                case "$job" in
+                    "" | skipped)
+                        # This run built no bundle for this platform: neither
+                        # a green build nor a failed one.
+                        if [ "$sha" = "$head" ] && [ -z "$head_unbuilt" ]; then
+                            head_unbuilt="${event} run ${run_id} built no ${name} (proxd-artifact-${os} ${job:-absent})"
+                        fi
+                        continue ;;
+                esac
+                built=1
                 if [ "$job" = success ]; then
                     # Bundles can be beyond page one; a failed later page must
                     # remain an API error rather than a skip to an older commit.
@@ -598,38 +619,35 @@ resolve_anchored_run() {
                         break
                     fi
                     if [ -z "$expired_id" ]; then expired_id="$run_id"; expired_sha="$sha"; fi
-                    passed=$((passed + 1))
-                    if [ "$sha" = "$head" ]; then
-                        head_reason="run ${run_id}: ${name} has expired or was never uploaded"
+                    if [ "$sha" = "$head" ] && [ -z "$head_built" ]; then
+                        head_built="run ${run_id}: ${name} has expired or was never uploaded"
                     fi
                     continue
                 fi
-                passed=$((passed + 1))
-                if [ "$sha" = "$head" ]; then
-                    if [ -z "$job" ]; then
-                        head_reason="run ${run_id} is ${run_status} and has no finished proxd-artifact-${os} job (still building, or this platform's producer never ran)"
+                if [ "$sha" = "$head" ] && [ -z "$head_built" ]; then
+                    if [ "$job" = pending ]; then
+                        head_built="run ${run_id} is ${run_status} and its proxd-artifact-${os} job has not finished"
                     else
-                        head_reason="run ${run_id}: proxd-artifact-${os} ${job}"
+                        head_built="run ${run_id}: proxd-artifact-${os} ${job}"
                     fi
                 fi
             done <<<"$line"
             if [ -n "$ANCHORED_RUN_ID" ]; then break; fi
         done
-        if [ "$ran" -eq 0 ]; then
-            if [ "$sha" = "$head" ]; then head_reason="no ${event_label} run registered yet"; fi
-            continue
-        fi
-        builds=$((builds + 1))
         if [ -n "$ANCHORED_RUN_ID" ]; then break; fi
+        if [ "$sha" = "$head" ] && [ "$ran" -eq 0 ]; then head_unbuilt="no ${event_label} run registered yet"; fi
+        [ "$built" -eq 1 ] || continue
+        builds=$((builds + 1))
+        passed=$((passed + 1))
         if [ "$builds" -ge "$LATEST_WALK_MAX" ]; then break; fi
     done <<<"$order"
     if [ -z "$ANCHORED_RUN_ID" ] && [ -n "$expired_id" ]; then
         die "the newest ${label} build with a successful proxd-artifact-${os} job, ${expired_sha:0:7} (run ${expired_id}), has no live bundle: its ${name} artifact has expired, and nothing newer is bundled (artifacts expire after ${days} days; ${hint})"
     fi
     [ -n "$ANCHORED_RUN_ID" ] \
-        || die "no successful proxd-artifact-${os} job within ${LATEST_WALK_MAX} ${label} commits with a ${event_label} run and ${LATEST_PROBE_MAX} total commit probes (artifacts expire after ${days} days; ${hint})"
+        || die "no successful proxd-artifact-${os} job within ${LATEST_WALK_MAX} ${label} builds and ${LATEST_PROBE_MAX} total commit probes (a build is a commit whose ${event_label} run ran the producer; artifacts expire after ${days} days; ${hint})"
     ANCHORED_PASSED="$passed"
-    ANCHORED_HEAD_REASON="$head_reason"
+    ANCHORED_HEAD_REASON="${head_built:-$head_unbuilt}"
 }
 
 resolve_latest_run() {
@@ -642,7 +660,7 @@ resolve_latest_run() {
         "main builds bundles on demand: run 'gh workflow run ci.yml --ref main' and retry once its proxd-artifact-${os} job succeeds" main
     LATEST_RUN_ID="$ANCHORED_RUN_ID"
     LATEST_RUN_SHA="$ANCHORED_RUN_SHA"
-    if [ "$ANCHORED_PASSED" -gt 0 ]; then back="; passed over ${ANCHORED_PASSED} non-green main build(s)"; fi
+    if [ "$ANCHORED_PASSED" -gt 0 ]; then back="; passed over ${ANCHORED_PASSED} newer main build(s) with no live bundle"; fi
     if [ "$LATEST_RUN_SHA" = "$head" ]; then
         info "resolved main HEAD ${head:0:7} -> run ${LATEST_RUN_ID}"
     else
@@ -670,7 +688,7 @@ resolve_branch_run() {
     [ -n "$head" ] || die "cannot read branch '$branch' from the GitHub API (empty answer)"
     resolve_anchored_run "$os" "$branch" "$head" ".github/workflows/$BB_WORKFLOW_FILE" workflow_dispatch 7 \
         "$hint" "branch '$branch'"
-    if [ "$ANCHORED_PASSED" -gt 0 ]; then skipped=", ${ANCHORED_PASSED} run(s) without a live bundle passed over"; fi
+    if [ "$ANCHORED_PASSED" -gt 0 ]; then skipped=", ${ANCHORED_PASSED} build(s) without a live bundle passed over"; fi
     if [ "$ANCHORED_RUN_SHA" != "$head" ]; then
         warn "branch '$branch' HEAD ${head:0:7} has no bundle for this platform (${ANCHORED_HEAD_REASON:-it was never dispatched, or the dispatch is not registered yet}); using the newest bundled commit ${ANCHORED_RUN_SHA:0:7} (run ${ANCHORED_RUN_ID})${skipped}"
     fi

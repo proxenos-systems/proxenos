@@ -208,7 +208,9 @@ run other-platform head1 4001 completed failure
 job other-platform 4001 linux success
 job other-platform 4001 macos-extra success
 run other-platform prev1 4002 completed success; job other-platform 4002 macos success
-resolve other-platform macos 0 4002/prev1 'passed over 1'
+# HEAD's run has no macos producer at all: it built no macos bundle, so it is
+# neither green nor a failed build.
+resolve other-platform macos 0 4002/prev1 'proxd-artifact-macos absent' '' 'passed over'
 # ... and the same commit serves linux.
 resolve other-platform linux 0 4001/head1 'resolved main HEAD'
 
@@ -255,13 +257,13 @@ scenario job-skipped
 put job-skipped head head1; put job-skipped list $'head1\nprev1'
 run job-skipped head1 9101 completed failure; job job-skipped 9101 macos skipped
 run job-skipped prev1 9102 completed success; job job-skipped 9102 macos success
-resolve job-skipped macos 0 9102/prev1 'proxd-artifact-macos skipped'
+resolve job-skipped macos 0 9102/prev1 'proxd-artifact-macos skipped' '' 'passed over'
 
 scenario job-missing
 put job-missing head head1; put job-missing list $'head1\nprev1'
 run job-missing head1 9201 completed success; job job-missing 9201 linux success
 run job-missing prev1 9202 completed success; job job-missing 9202 macos success
-resolve job-missing macos 0 9202/prev1 'has no finished proxd-artifact-macos job'
+resolve job-missing macos 0 9202/prev1 'proxd-artifact-macos absent' '' 'passed over'
 
 scenario job-green-building
 put job-green-building head head1; put job-green-building list head1
@@ -418,6 +420,62 @@ put dispatch-none head head1; put dispatch-none list $'head1\nprev1'
 mainrun dispatch-none head1 8601 completed success push
 mainrun dispatch-none prev1 8602 completed success push
 resolve dispatch-none macos 1 - "run 'gh workflow run ci.yml --ref main'"
+
+# One verdict per commit across its events (review #650 F2). HEAD's dispatch
+# FAILED and its push run's producer was skipped: the reason stays the
+# dispatch's, and the commit is passed over once, not once per event.
+scenario per-commit-reason
+put per-commit-reason head head1; put per-commit-reason list $'head1\nprev1'
+mainrun per-commit-reason head1 8701 completed failure workflow_dispatch; job per-commit-reason 8701 macos failure
+mainrun per-commit-reason head1 8702 completed success push; job per-commit-reason 8702 macos skipped
+mainrun per-commit-reason prev1 8703 completed success workflow_dispatch; job per-commit-reason 8703 macos success
+resolve per-commit-reason macos 0 8703/prev1 'run 8701: proxd-artifact-macos failure' '' 'built no'
+if grep -Fq 'passed over 1 newer' <<<"$OUT"; then verdict per-commit-reason-counted-once ok
+else verdict per-commit-reason-counted-once 'expected the commit passed over exactly once'; fi
+
+# A commit built both ways, both red (a pre-2026-10-14 commit that was also
+# dispatched): still ONE build passed over, and HEAD's reason is the
+# dispatch's, which the push run's later verdict must not overwrite.
+scenario per-commit-two-red
+put per-commit-two-red head head1; put per-commit-two-red list $'head1\nprev1'
+mainrun per-commit-two-red head1 8711 completed failure workflow_dispatch; job per-commit-two-red 8711 macos failure
+mainrun per-commit-two-red head1 8712 completed failure push; job per-commit-two-red 8712 macos cancelled
+mainrun per-commit-two-red prev1 8713 completed success push; job per-commit-two-red 8713 macos success
+resolve per-commit-two-red macos 0 8713/prev1 'passed over 1 newer' '' 'passed over 2'
+if grep -Fq 'run 8711: proxd-artifact-macos failure' <<<"$OUT"; then verdict per-commit-two-red-first-reason ok
+else verdict per-commit-two-red-first-reason "HEAD's reason is not the dispatch run's"; fi
+
+# Producer-less push runs (the producer job skipped, or absent) are not
+# failed builds: nothing is "passed over" on the way to the dispatch.
+scenario producerless-not-red
+put producerless-not-red head head1; put producerless-not-red list $'head1\nprev1\nold1'
+mainrun producerless-not-red head1 8721 completed success push; job producerless-not-red 8721 macos skipped
+mainrun producerless-not-red prev1 8722 completed success push
+mainrun producerless-not-red old1 8723 completed success workflow_dispatch; job producerless-not-red 8723 macos success
+resolve producerless-not-red macos 0 8723/old1 'push run 8721 built no' '' 'passed over'
+
+# The walk budget counts builds, not commits (review #650 F3): 45 merges
+# whose push runs built nothing sit above the last dispatch, past the
+# 40-build budget, and the dispatch is still found.
+scenario budget-skips-producerless
+put budget-skips-producerless head head1
+{ echo head1; for i in $(seq 1 44); do echo "merge$i"; done; echo dispatched1; } >"$tmp/budget-skips-producerless/list"
+mainrun budget-skips-producerless head1 8800 completed success push; job budget-skips-producerless 8800 macos skipped
+for i in $(seq 1 44); do
+  mainrun budget-skips-producerless "merge$i" "$((8800 + i))" completed success push
+  job budget-skips-producerless "$((8800 + i))" macos skipped
+done
+mainrun budget-skips-producerless dispatched1 8900 completed success workflow_dispatch; job budget-skips-producerless 8900 macos success
+resolve budget-skips-producerless macos 0 8900/dispatched1 'push run 8800 built no' '' 'passed over'
+# ...while builds that RAN still spend it: 2 red dispatches exhaust a budget of 2.
+scenario budget-counts-builds
+put budget-counts-builds head head1; put budget-counts-builds list $'head1\nmerge1\nred1\nred2\ngreen1'
+mainrun budget-counts-builds head1 8951 completed success push; job budget-counts-builds 8951 macos skipped
+mainrun budget-counts-builds merge1 8952 completed success push
+mainrun budget-counts-builds red1 8953 completed failure workflow_dispatch; job budget-counts-builds 8953 macos failure
+mainrun budget-counts-builds red2 8954 completed failure workflow_dispatch; job budget-counts-builds 8954 macos failure
+mainrun budget-counts-builds green1 8955 completed success workflow_dispatch; job budget-counts-builds 8955 macos success
+resolve budget-counts-builds macos 1 - 'within 2 main builds' 'LATEST_WALK_MAX=2'
 
 # --- prepare_artifact and refuse_downgrade ------------------------------------
 
@@ -615,7 +673,7 @@ bbresolve bb-other-platform linux 0 7602/prev1 "HEAD head1 has no bundle"
 bbscenario bb-artifact-expired head1 head1 prev1
 bbrun bb-artifact-expired head1 7701 completed success; job bb-artifact-expired 7701 macos success; bbartifact bb-artifact-expired 7701 expired macos
 bbrun bb-artifact-expired prev1 7702 completed success; job bb-artifact-expired 7702 macos success
-bbresolve bb-artifact-expired macos 0 7702/prev1 "expired or was never uploaded" "1 run(s) without a live bundle passed over"
+bbresolve bb-artifact-expired macos 0 7702/prev1 "expired or was never uploaded" "1 build(s) without a live bundle passed over"
 # ...and a run whose artifact list has no such bundle at all is the same.
 bbscenario bb-artifact-absent head1 head1 prev1
 bbrun bb-artifact-absent head1 7711 completed success; job bb-artifact-absent 7711 macos success; bbartifact bb-artifact-absent 7711 absent macos
