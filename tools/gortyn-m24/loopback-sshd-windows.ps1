@@ -158,11 +158,32 @@ function Sys-SecureRoot([string]$path) {
 }
 function Sys-TestConfig([string]$path) {
   Trip 'sshd -t'
-  $out = & $script:SshdExe -t -f $path 2>&1
-  if ($LASTEXITCODE -ne 0) { throw "sshd -t refused ${path}: $out" }
+  # Measured on mjolnir (Windows PowerShell 5.1, OpenSSH 9.5p2, 2026-10-15):
+  # `& sshd -t ... 2>&1` throws NativeCommandError on the first stderr line
+  # under 'Stop', and under 'Continue' the `2>&1 |` pipe never returned once
+  # sshd wrote to stderr. So sshd runs as its own process, its streams go to
+  # files, and the wait is bounded: a hang refuses, never stalls `arm`. A
+  # warning still refuses (an unexpected keyword is not a flip to arm).
+  $err = "$path.sshd-t.err"; $out = "$path.sshd-t.out"
+  $p = Start-Process -FilePath $script:SshdExe -ArgumentList '-t', '-f', "`"$path`"" `
+    -RedirectStandardError $err -RedirectStandardOutput $out -NoNewWindow -PassThru
+  $null = $p.Handle   # cache the handle, or ExitCode reads empty after exit
+  if (-not $p.WaitForExit(60000)) {
+    Stop-Process -Id $p.Id -Force
+    throw "sshd -t did not finish on ${path} within 60 s: refusing"
+  }
+  $lines = @(@(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue) | Where-Object { $_ })
+  if ($p.ExitCode -ne 0) { throw "sshd -t refused ${path} (exit $($p.ExitCode)): $($lines -join ' | ')" }
+  if ($lines.Count -gt 0) { throw "sshd -t accepted ${path} but printed: $($lines -join ' | '): refusing" }
 }
 function Sys-RestartSshd { Trip 'sshd restart'; Restart-Service -Name sshd }
-function Sys-RuleEnabled { [string](Get-NetFirewallRule -Name $script:RuleName).Enabled -eq 'True' }
+# True | False | 'absent': a deleted or renamed rule is reported, never a
+# throw (status is the first verb the runbook runs; revert must finish).
+function Sys-RuleEnabled {
+  $r = Get-NetFirewallRule -Name $script:RuleName -ErrorAction SilentlyContinue
+  if ($null -eq $r) { return 'absent' }
+  [string]$r.Enabled -eq 'True'
+}
 function Sys-SetRule([bool]$enabled) {
   Trip 'firewall rule'
   if ($enabled) { Enable-NetFirewallRule -Name $script:RuleName } else { Disable-NetFirewallRule -Name $script:RuleName }
@@ -208,7 +229,7 @@ function Sys-TaskState([string]$g) {
 }
 function Sys-OtherDeadmanTasks {
   @(Get-ScheduledTask -TaskPath $script:TaskPath -ErrorAction SilentlyContinue |
-    Where-Object { $_.TaskName -like "$($script:TaskPrefix)*" } | ForEach-Object { $_.TaskName })
+    Where-Object { $_.TaskName -like "$($script:TaskPrefix)*" } | ForEach-Object { $_.TaskName.Substring($script:TaskPrefix.Length) })
 }
 function Sys-UnregisterTask([string]$g) {
   Trip 'task removal'
@@ -405,7 +426,7 @@ function Invoke-Verify {
 function Restore-Generation([string]$g) {
   $d = Gen-Dir $g
   # A deadman that failed between claiming `current` and writing before.txt
-  # (a missing firewall rule, an unreadable sshd_config) never reached READY,
+  # (an unreadable sshd_config, a failed copy) never reached READY,
   # so arm never ran: release the generation instead of wedging every later
   # deadman behind a revert that cannot read its record.
   if (-not (Test-Path -LiteralPath (Join-Path $d 'before.txt'))) {
@@ -423,7 +444,10 @@ function Restore-Generation([string]$g) {
     $changed = $true
   }
   if ($changed -or (Test-Path -LiteralPath (Armed-Path $g))) { Sys-RestartSshd }
-  if ($before['rule_enabled'] -eq 'True' -and -not (Sys-RuleEnabled)) { Sys-SetRule $true }
+  $ruleNow = Sys-RuleEnabled
+  if ($before['rule_enabled'] -eq 'True' -and $ruleNow -eq 'absent') {
+    Write-Log $g "WARNING: $($script:RuleName) was enabled at deadman and is now absent; not recreated"
+  } elseif ($before['rule_enabled'] -eq 'True' -and $ruleNow -ne $true) { Sys-SetRule $true }
   if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
   Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners ([int]$before['port']))) rule_enabled=$(Sys-RuleEnabled)"
   # Last: the callback may be the task's own running instance.
@@ -473,7 +497,16 @@ function Invoke-Callback {
 function Invoke-Revert {
   Need-Admin
   $g = Read-Small (Current-Path)
-  if (-not $g) { Write-Output 'revert: no flip generation recorded; nothing to do'; return }
+  if (-not $g) {
+    # No generation, but a task may outlive it (Restore-Generation releases
+    # `current` before it unregisters, and that call can fail): a callback
+    # with no current generation is a no-op anyway, so it is safe to remove,
+    # and `deadman` refuses while any remains.
+    $orphans = @(Sys-OtherDeadmanTasks)
+    foreach ($o in $orphans) { Sys-UnregisterTask $o; Write-Output "revert: removed the orphaned dead-man task for $o" }
+    if ($orphans.Count -eq 0) { Write-Output 'revert: no flip generation recorded; nothing to do' }
+    return
+  }
   if (-not (New-Exclusive (Arming-Path $g) "reverting $PID")) {
     $rec = Read-Small (Arming-Path $g)
     if ($rec -like 'arm *' -and -not (Test-Path -LiteralPath (Armed-Path $g)) -and (Test-ArmOwnerAlive $rec)) {
@@ -561,7 +594,7 @@ function Invoke-SelfTest {
   function script:Sys-TestConfig([string]$p) { if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' } }
   function script:Sys-RestartSshd { $script:box.restarts++ }
   function script:Sys-RuleEnabled { $script:box.rule }
-  function script:Sys-SetRule([bool]$e) { $script:box.rule = $e }
+  function script:Sys-SetRule([bool]$e) { if ($script:box.rule -eq 'absent') { throw 'no such rule' }; $script:box.rule = $e }
   function script:Sys-Listeners([int]$p) {
     if ([IO.File]::ReadAllText((Config-Path)) -match '(?m)^ListenAddress 127\.0\.0\.1') { @('127.0.0.1', '::1') } else { @('0.0.0.0', '::') }
   }
@@ -681,6 +714,26 @@ function Invoke-SelfTest {
     Chk 'revert releases a half-made generation' (Test-Path (Current-Path)) $false
     Invoke-Deadman | Out-Null
     Chk 'deadman runs again after the release' ((Read-Small (Current-Path)) -ne 'G-half') $true
+
+    # (i) an orphaned task (its generation released, the unregister failed)
+    # does not wedge deadman: revert with no generation removes it.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    Remove-Item -LiteralPath (Current-Path) -Force
+    Throws 'deadman refuses while an orphaned task remains' { Invoke-Deadman } 'already registered'
+    Invoke-Revert | Out-Null
+    Chk 'revert with no generation removes the orphaned task' $script:box.tasks.Count 0
+    Invoke-Deadman | Out-Null
+    Chk 'deadman runs again after the sweep' (Test-Path (Current-Path)) $true
+
+    # (j) a box without the sshd rule: recorded 'absent', nothing throws, and
+    # revert neither recreates it nor fails.
+    Reset-Box
+    $script:box.rule = 'absent'
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    Chk 'deadman records an absent rule' (Read-Before $g)['rule_enabled'] 'absent'
+    Invoke-Revert | Out-Null
+    Chk 'revert with an absent rule restores and releases' ("$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $($script:box.rule)") 'True False absent'
 
     # (h) the rollback path must still be what deadman published: arm
     # refuses a durable callback that changed or vanished, and a task whose

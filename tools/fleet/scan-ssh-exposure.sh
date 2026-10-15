@@ -318,8 +318,16 @@ scan_seat() {
   fi
   : >"$stage/on-node.raw"
   if [[ -n "$on_node_cmd" ]]; then
-    if bash -c "$on_node_cmd" -- "$name" "$os" >"$stage/on-node.raw" 2>>"$stage/errors"; then
-      :
+    if bash -c "$on_node_cmd" -- "$name" "$os" >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
+      # Windows rows keep their shape check on the canned seam too, so a
+      # self-test can never classify a row the real leg would refuse.
+      if [[ "$os" != "windows" ]]; then
+        cp "$stage/on-node.unfiltered" "$stage/on-node.raw"
+      elif on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
+        :
+      else
+        on_node_status=$?
+      fi
     else
       on_node_status=$?
     fi
@@ -892,13 +900,29 @@ EOSW
     chk 'expect=open: an inconclusive external leg still fails the gate' ok ok
   fi
   # The exemption is per seat: a second, unmarked seat in the same run is
-  # still gated.
+  # still gated. The marked seat rides the REAL Windows leg (the fake ssh)
+  # and the unmarked one is this box in place, a closed port (`none`, which
+  # fails the gate unless the exemption leaked to it).
   if FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' \
-      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$wild_canned" --expect-loopback >/dev/null 2>&1; then
+      --seat "$self_name $self_os 127.0.0.1 local" --expect-loopback >/dev/null 2>&1; then
     chk 'expect=open: the exemption does not leak to another seat' passed failed
   else
     chk 'expect=open: the exemption does not leak to another seat' ok ok
   fi
+  leak_json="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --seat "$self_name $self_os 127.0.0.1 local" --json)"
+  case "$leak_json" in
+    *'"name":"seat-win"'*'"on_node_class":"wildcard","expect":"open"'*'"on_node_class":"none"}'*)
+      chk 'expect=open: the leak run classified both seats by their own legs' ok ok ;;
+    *) chk 'expect=open: the leak run classified both seats by their own legs' "$leak_json" '…seat-win wildcard expect=open … local none…' ;;
+  esac
+  # The canned seam keeps the Windows shape check: a Linux-shaped row for a
+  # windows seat is `error`, never a guessed class.
+  canned_win_json="$("$0" --port "$closed_port" --seat 'seat-cw windows 127.0.0.1' --on-node-cmd "$wild_canned" --json)"
+  case "$canned_win_json" in
+    *'"on_node_class":"error"'*) chk 'canned seam: a non-Windows row for a windows seat is error' ok ok ;;
+    *) chk 'canned seam: a non-Windows row for a windows seat is error' "$canned_win_json" '…"on_node_class":"error"…' ;;
+  esac
 
   # A via target the REAL ssh cannot reach makes the on-node leg `error`
   # (never `loopback` by default), so the gate fails closed.

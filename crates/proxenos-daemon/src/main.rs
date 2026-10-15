@@ -2328,7 +2328,14 @@ fn operator_known_hosts_sources_for(
     let mut sources = Vec::new();
     if windows {
         if let Some(mut profile) = home.filter(|h| !h.is_empty()) {
-            profile.push("\\.ssh\\known_hosts");
+            // One separator: a profile value that already ends in one keeps
+            // it (a non-UTF-8 value is appended as-is).
+            let has_sep = profile.to_str().is_some_and(|p| p.ends_with(['\\', '/']));
+            profile.push(if has_sep {
+                ".ssh\\known_hosts"
+            } else {
+                "\\.ssh\\known_hosts"
+            });
             sources.push(std::path::PathBuf::from(profile));
         }
         sources.push(std::path::PathBuf::from(
@@ -2356,7 +2363,7 @@ mod windows_defaults_tests {
     /// gortyn/8.4 P8-23: both arms of both defaults, on every lane.
     #[test]
     fn the_known_hosts_sources_per_platform_table() {
-        let rows: [(bool, Option<&str>, &[&str]); 6] = [
+        let rows: [(bool, Option<&str>, &[&str]); 7] = [
             (
                 false,
                 Some("/home/op"),
@@ -2374,6 +2381,14 @@ mod windows_defaults_tests {
             (true, None, &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
             (false, Some(""), &["/etc/ssh/ssh_known_hosts"]),
             (true, Some(""), &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
+            (
+                true,
+                Some("C:\\Users\\op\\"),
+                &[
+                    "C:\\Users\\op\\.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
         ];
         for (windows, home, want) in rows {
             let got = super::operator_known_hosts_sources_for(windows, home.map(Into::into));

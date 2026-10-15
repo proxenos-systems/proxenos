@@ -345,8 +345,8 @@ before-state, from that same §G5 (2026-10-13):
   one.
 - `loopback-sshd-windows.ps1 self-test` passes ON THE SEAT. It ran
   2026-10-15 from mac-dev over `win-pwsh` under Windows PowerShell 5.1.26100,
-  the host the SYSTEM task uses: 42 checks, OK, on the bytes the PR's local
-  review round 2 left (sha256 `08ef1543…3c2a`). Any later change to the script
+  the host the SYSTEM task uses: 47 checks, OK, on the bytes after #655's
+  first review (sha256 `08237e6b…9746`). Any later change to the script
   re-runs it on the seat before the flip, and the transcript names the sha256
   it ran. The self-test drives
   the transaction against fakes, never the box, and a tripwire makes any real
@@ -481,15 +481,13 @@ external leg `closed`. Two blockers to settle before the window:
   level. So `win-pwsh` over the mesh can administer mjolnir, but a proxd
   started from such a session is not a supported seat.
 
-**The flip card's last step: cleanup (one operator line on mjolnir, after
-the gate has passed twice).**
-
-```powershell
-Remove-Item -Recurse -Force "$env:TEMP\lsw-selftest-*", 'C:\Users\dustin\m84\selftest', 'C:\Users\dustin\m83\state-20261015T054924Z'
-```
-
-These are the self-test copies (kept through the flip) and the 8.3 live
-check's state copy, which holds mjolnir's mesh keys.
+**The flip card's last step: cleanup (one operator line on the seat, after
+the gate has passed twice).** Remove the copies made for this flip and for
+earlier live checks: the self-test's copy of the script, and any copied seat
+state, which holds the seat's mesh keys. The flip card names the exact paths
+and the transcript records them. The self-test removes its own temp root in
+its `finally`, so a `lsw-selftest-*` folder under `%TEMP%` remains only from
+a run that died before that clause existed.
 
 ## §5 The dead-man
 
