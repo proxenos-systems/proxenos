@@ -729,7 +729,7 @@ jobs:
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
-          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let key = yubikeyReadiness\(file, context\)')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:

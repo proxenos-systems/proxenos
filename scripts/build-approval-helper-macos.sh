@@ -51,7 +51,10 @@ trap 'rm -f "$TMP"' EXIT
 # --locked BEFORE swiftc so a stale lock fails here instead of being rewritten
 # (scripts/check-lockfiles.sh). Every channel that runs this script — the PR
 # lane, the branch bundles, the DMG, selfhost — builds it the same way, and
-# nothing new ships: the library is inside the one Mach-O.
+# nothing new ships: the library is inside the one Mach-O. Its raw card reads
+# (7.2b) link the system's PCSC.framework, which a staticlib cannot name for
+# itself (pcsc-sys's link directive reaches cargo builds only), so the link
+# line names it; it needs no entitlement (7.0, G4).
 FFI="${REPO_ROOT}/macos/proxenos-factor-ffi"
 "${FFI}/build-macos.sh"
 # The triple build-macos.sh built for, asked IN the shim's directory as it
@@ -72,7 +75,7 @@ swiftc -O -swift-version 6 -target "$TARGET" \
     -I "${FFI}/include" \
     "${REPO_ROOT}/macos/proxenos-approval/main.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/FactorFFI.swift" \
-    -L "${FFI_LIB}" -lproxenos_factor_ffi \
+    -L "${FFI_LIB}" -lproxenos_factor_ffi -framework PCSC \
     -o "$TMP"
 codesign --force --sign - --identifier proxenos-approval --options runtime "$TMP"
 mv -f "$TMP" "$OUT"

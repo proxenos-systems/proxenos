@@ -100,7 +100,7 @@ func finish(_ line: String) -> Never {
 
 // MARK: - The failure kinds
 
-enum Kind: String {
+enum Kind: String, Error {
     case sessionLocked = "session_locked"
     case biometryUnavailable = "biometry_unavailable"
     case biometryNotEnrolled = "biometry_not_enrolled"
@@ -110,6 +110,10 @@ enum Kind: String {
     case helperUnavailable = "helper_unavailable"
     case tokenAbsent = "token_absent"
     case pinBlocked = "pin_blocked"
+    // The raw reads' (7.2b): the Linux helper's strings for the same states.
+    case tokenBusy = "token_busy"
+    case smartcardUnavailable = "smartcard_unavailable"
+    case pinWrong = "pin_wrong"
 }
 
 /// LocalAuthentication's answer to "can biometry be evaluated", and the same
@@ -424,9 +428,9 @@ func readEnrollmentV2(_ data: Data) -> EnrollmentV2? {
 /// The CryptoTokenKit key whose public key is `publicKey`, among the token keys
 /// the system exposes. Matched by key, not by `kSecAttrTokenID`: CTK names a
 /// PIV token by its CHUID's GUID, not the serial (7.0 G4), and format 2 carries
-/// no token id. Without a raw read beside CTK an unplugged token and a
-/// regenerated 9c both read here as `token_absent` — before `ready`, nothing
-/// spent.
+/// no token id. The raw read before it (`cardNotReady`) has already told an
+/// unplugged token from a regenerated 9c; a key CTK does not show after that
+/// read still answers `token_absent`, before `ready`, nothing spent.
 ///
 /// A key found through `context` carries it into `SecKeyCreateSignature`, and
 /// Apple's PIN dialog then shows the context's `localizedReason`, even one set
@@ -472,6 +476,10 @@ enum TokenOutcome {
     case declined
     case failed(Kind)
     case touchExpired
+    /// CryptoTokenKit −5, "PIN verification failed, PIN blocked": which of
+    /// `pin_wrong` and `pin_blocked` it was is the caller's raw read
+    /// (`pinFailure`), made after the call returned.
+    case pinFailed
 }
 
 func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
@@ -491,8 +499,9 @@ func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
             switch e.code {
             // −5 "PIN verification failed, PIN blocked": the dialog re-asked in
             // place until the last try was spent (G9 d2, PIN 0/3 after). A −5
-            // without the block is unmeasured; it would read as blocked here.
-            case -5: return .failed(.pinBlocked)
+            // without the block is unmeasured, so the caller reads the
+            // retries (#644's review, F2).
+            case -5: return .pinFailed
             // −3 "SmartCard returned error 6982": the touch window ended inside
             // the call (G9 b, measured in English: 21.06 s into the call,
             // ~14.5 s after the PIN) — and only past `touchWindowFloor`,
@@ -552,23 +561,40 @@ func postBanner(_ text: String, subtitle: String = "") {
 }
 
 /// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
-/// nothing): the session, the file, then the enrolled key among the token's,
-/// found through `context` so the sheet can reach the PIN dialog.
-func yubikeyReadiness(_ file: Data, _ context: LAContext) -> SecKey {
+/// nothing): the session, the file, the token read raw (the Linux helper's
+/// steps 2–6: the serial present, not held, its 9c key the enrolled one, PIN
+/// retries left — D1, 7.2b), then the enrolled key among CryptoTokenKit's,
+/// found through `context` so the sheet can reach the PIN dialog. The raw read
+/// is over before the CryptoTokenKit lookup starts.
+func yubikeyReadiness(_ file: Data, _ context: LAContext) -> (SecKey, UInt32) {
     requireUnlockedSession()
     guard let enrollment = readEnrollmentV2(file),
         let publicKey = unhex(enrollment.public_key_sec1_hex), publicKey.count == 65
     else { finish("failed \(Kind.helperUnavailable.rawValue)") }
+    let serial = enrollment.yubikey_piv.serial
+    if let kind = cardNotReady(serial: serial, key: publicKey) { finish("failed \(kind.rawValue)") }
     switch tokenKey(publicKey, boundTo: context) {
-    case .found(let key): return key
+    case .found(let key): return (key, serial)
     case .absent: finish("failed \(Kind.tokenAbsent.rawValue)")
     case .failed: finish("failed \(Kind.helperUnavailable.rawValue)")
     }
 }
 
+/// After CryptoTokenKit's −5, with the call returned (never during it: G4),
+/// the token's retries read raw: none left is `pin_blocked`, any left
+/// `pin_wrong` (#644's review, F2). A count that cannot be read keeps
+/// CryptoTokenKit's own words, `pin_blocked`; the next ask's readiness reads
+/// it again before `ready`.
+func pinFailure(serial: UInt32) -> Kind {
+    switch cardPinRetries(serial: serial) {
+    case .success(0), .failure: return .pinBlocked
+    case .success: return .pinWrong
+    }
+}
+
 func signYubikey(_ file: Data) -> Never {
     let context = LAContext()
-    let key = yubikeyReadiness(file, context)
+    let (key, serial) = yubikeyReadiness(file, context)
     out("ready")
 
     guard let requestLine = readLine(strippingNewline: true),
@@ -599,6 +625,7 @@ func signYubikey(_ file: Data) -> Never {
         switch classifyToken(error, after: ContinuousClock.now - started) {
         case .declined: finish("declined")
         case .failed(let kind): finish("failed \(kind.rawValue)")
+        case .pinFailed: finish("failed \(pinFailure(serial: serial).rawValue)")
         case .touchExpired:
             postBanner(noTouchNotice)
             waitForTheDeadline()
@@ -651,8 +678,10 @@ func usage() -> Never {
 /// the shim (decision 18; the f9 issuer is stored as given, never decoded) and
 /// refuse BEFORE writing — a slot policy other than PIN ALWAYS + touch ALWAYS,
 /// firmware older than 5.3, a slot other than 9c, a serial other than
-/// `--serial`; then the token's own key must be the attested one, and one PIN +
-/// touch signature proves it before the file is written.
+/// `--serial`; then the token itself, read raw (the Linux helper's
+/// cross-check: slot 9c's metadata and GET SERIAL agree with the leaf) and
+/// its PIN with retries left; then CryptoTokenKit's key must be the attested
+/// one, and one PIN + touch signature proves it before the file is written.
 func enrollYubikey(
     _ dir: String, replace: Bool, serial: UInt32, leafPath: String, issuerPath: String
 ) -> Never {
@@ -674,8 +703,15 @@ func enrollYubikey(
     guard attested.serial == serial else { finish("failed serial_mismatch") }
 
     // The GET METADATA / GET SERIAL cross-check (decision 3, run by default on
-    // G4's pass) waits for the operator's D1 ruling: how the helper reads the
-    // card beside CryptoTokenKit.
+    // G4's pass; D1 ruled B-Rust): the shared crate's, over PCSC.framework,
+    // before CryptoTokenKit's call. Then sign's step 6, so a blocked PIN
+    // refuses with nothing typed (the Linux enroll's #647 F5).
+    if let refusal = crossCheck(serial: serial, attested: attested) { finish("failed \(refusal)") }
+    switch cardPinRetries(serial: serial) {
+    case .success(0): finish("failed \(Kind.pinBlocked.rawValue)")
+    case .success: break
+    case .failure(let kind): finish("failed \(kind.rawValue)")
+    }
 
     let key: SecKey
     // No context: the operator ran `enroll` and its dialog stays Apple's.
@@ -704,6 +740,7 @@ func enrollYubikey(
         switch classifyToken(error, after: ContinuousClock.now - started) {
         case .declined: finish("failed declined")
         case .failed(let kind): finish("failed \(kind.rawValue)")
+        case .pinFailed: finish("failed \(pinFailure(serial: serial).rawValue)")
         case .touchExpired: finish("failed touch_timeout")
         }
     }
