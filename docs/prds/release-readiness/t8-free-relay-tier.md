@@ -225,7 +225,7 @@ Every stream the test period adds or changes. Numbers marked N are in
 | Per-connection byte counters (only if D1 builds them) | bytes sent and received per live connection | inside the relay → our `AccessControl` | RAM, beside the connection | until `on_disconnect` |
 | Rolling per-mesh counters (only if D1 builds them) | root fingerprint → bytes over the rolling window (N18); no IPs, no endpoint ids, no time series | free box; read on-box only (finding #10's form) | RAM | the window rolls over; a restart ends it; never written to disk or the journal |
 | Relayed datagrams | end-to-end-encrypted QUIC payloads, source and destination endpoint ids | seat → free box → seat | RAM queues | transit only |
-| iroh-relay's `sent_to` map | source endpoint id → the set of destination endpoint ids it sent to (`server/clients.rs:36,215`) | inside the relay | RAM | until the SOURCE's last connection closes; not pruned when a destination leaves |
+| iroh-relay's `sent_to` map | source endpoint id → destinations it sent to (`server/clients.rs:36,215`); D1 binds each relation to the admitted tenant/connection so a later endpoint owner gets no cross-root departure notification | inside the relay | RAM | at most until the SOURCE's last connection closes; D1 may discard stale relations earlier |
 | The deny-list | root fingerprint and expiry per entry | operator, on-box CLI → file → relay (read-only) | a file on the box: not version-controlled, excluded from snapshots | the relay ignores an entry past its expiry (N14); the file keeps it until the CLI prunes, which the box contract runs on a timer at most every N14b, so file retention ≤ N14 + N14b |
 | Free-box journal | info: summary counts only; identifying lines at `debug`, which a serving box never emits | free box → journald | volatile journal, or a stated `MaxRetentionSec` (N16) | volatile: until reboot; else N16 |
 | Relay-wide metrics | process totals (bytes, connections, `bytes_rx_ratelimited_total`, `conns_rx_ratelimited_total`) plus our aggregates (§Observability); labels: box and tier only | free box → the operator's Prometheus, over a private interface | RAM on the box; the operator's Prometheus | box: process lifetime; Prometheus: N26 |
@@ -376,13 +376,36 @@ has two halves (operator ruling, 2026-10-15):
   connections admitted under the same mesh root. iroh-relay 1.2.0 forwards
   to any connected destination (`client.rs:524` → `Clients::send_packet`,
   `clients.rs:200`), and `AccessControl` sees only connect and disconnect,
-  so this can't be built on top. The shape: a tag returned from
-  `on_connect` and compared in `send_packet` (drop on mismatch), or a
-  synchronous `may_forward(src, dst) -> bool`.
+  so this can't be built on top. The shape: an immutable tag returned from
+  `on_connect`, carried with that connection's guard and compared with the
+  actual destination connection in `send_packet` (drop on mismatch).
+  A synchronous policy hook is equivalent only if it receives those
+  CONNECTION identities/tags, not just endpoint ids.
+  - The source tag comes from the sending actor, including when it is an
+    inactive duplicate. One endpoint can hold certs under two roots;
+    `clients.rs:81-93` parks the old connection without stopping its sends.
+    Looking up the source's currently active connection would let an
+    inactive connection borrow another root's tag.
+  - The destination tag check and enqueue use the same selected connection,
+    with no lookup between them that could select a replacement. Missing
+    tags refuse in free mode; the existing paid/BYO paths retain their
+    forwarding behavior.
+  - The boundary also covers `PeerGone`: `clients.rs:149-152` sends it to
+    the destination's CURRENT active connection, although `sent_to` can
+    predate that connection. Bind the relation to its original tenant and
+    connection and drop stale/cross-root notifications; otherwise a
+    destination that reconnects under another root learns when the old
+    mesh's source disconnects, despite the datagram compare.
 - **Per-connection relayed-byte counters,** sent and received, readable
   while the connection is live: a stats handle with the connection guard,
-  or `stats(ConnectionId)`. Today the actor counts
-  every frame (`client.rs:464`, `:509`) only into process-wide metrics.
+  or `stats(ConnectionId)`. Attribute them to those same admitted
+  connections, including inactive senders and replacement destinations.
+  Today the actor's byte metrics count datagram payload bytes
+  (`client.rs:464`, `:509`), not every frame: pings/pongs have separate
+  counters, and the byte increments do not prove successful delivery.
+  T8.6 defines received, forwarded and dropped bytes explicitly and tests
+  failed/cross-root sends, so a block never charges a destination for bytes
+  that were refused before enqueue.
 
 The coordinator sized the tenant-tag half at a few dozen lines plus tests
 (2026-10-15). The counters are of similar size (hypothesis H8).
@@ -1190,6 +1213,12 @@ file. B-numbers are build sessions (§Session plan).
   rig box (the expiry sweep, caps, journal by fixture values, metrics
   export) on a CI-green head. The deny-list arm moves to `T8.7.jsonl` (it
   needs B6's reload).
+  The forwarding/counter table includes two connections with one endpoint
+  id but different roots, sends from the inactive connection, destination
+  replacement between policy evaluation and enqueue, and a `PeerGone`
+  after a destination changes roots. Same-root traffic still passes;
+  cross-root traffic/notifications drop and cannot charge the other root.
+  Each guard has a discriminating splice recorded with the patch's proofs.
   Build/startup tests cover both artifacts: a release refuses every
   configured issuer and cannot lift logging; a rig refuses production
   public keys (including a rotated overlap set) and any unlisted test key;
