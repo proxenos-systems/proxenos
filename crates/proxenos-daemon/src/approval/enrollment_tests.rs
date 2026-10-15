@@ -436,7 +436,7 @@ pub(crate) fn v2_value(t: &Token) -> serde_json::Value {
 /// `hex` with its ONE byte-aligned occurrence of `from` replaced by `to`, the
 /// same length: a leaf edited as a forger would. Nothing verifies the leaf's
 /// signature (`docs/future/0242`), so the decode reads it as genuine.
-pub(super) fn splice_hex(hex: &str, from: &str, to: &str) -> String {
+pub(crate) fn splice_hex(hex: &str, from: &str, to: &str) -> String {
     assert_eq!(from.len(), to.len(), "a splice keeps the length");
     let hits: Vec<usize> = hex
         .match_indices(from)

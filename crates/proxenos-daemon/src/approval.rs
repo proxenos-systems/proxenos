@@ -21,9 +21,9 @@ use proxenos_grants::approval::FactorKind;
 use crate::config::ApprovalFileConfig;
 
 // Unix-only: uid and mode checks. Read per ask by the door's lifecycle,
-// wherever a helper resolves (macOS; Linux since gortyn/7.2a).
+// wherever a helper resolves (macOS; Linux since gortyn/7.2a), and by the
+// startup line on every `unix` seat (gortyn/7.3).
 #[cfg(unix)]
-#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(crate) mod enrollment;
 // The helper runner the ask's lifecycle drives. Unix-only like its one
 // caller, the sandbox agent door (`agent` is `cfg(unix)`; Windows has no
@@ -77,9 +77,8 @@ impl Helpers {
         self.by_kind.is_empty()
     }
 
-    /// Every resolved helper, in `FACTOR_KINDS` order. Read by the macOS
+    /// Every resolved helper, in `FACTOR_KINDS` order. Read by the `unix`
     /// startup line only.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (FactorKind, &Path)> {
         self.by_kind.iter().map(|(k, path)| (*k, path.as_path()))
     }
@@ -88,8 +87,14 @@ impl Helpers {
     /// helper-by-kind tables.
     #[cfg(test)]
     pub(crate) fn only(kind: FactorKind, path: PathBuf) -> Self {
+        Self::of([(kind, path)])
+    }
+
+    /// These kinds' helpers: the two-kind ask rigs (gortyn/7.3, P7-19).
+    #[cfg(test)]
+    pub(crate) fn of(by_kind: impl IntoIterator<Item = (FactorKind, PathBuf)>) -> Self {
         Self {
-            by_kind: vec![(kind, path)],
+            by_kind: by_kind.into_iter().collect(),
         }
     }
 }
@@ -100,34 +105,62 @@ pub(crate) struct Settings {
     /// How long an ask waits for an answer, from enqueue. The effective value
     /// is on every approval row (`approval_timeout_secs`).
     pub timeout_secs: u32,
+    /// The kind an ask tries first (`[approval] prefer_factor`, decision 16);
+    /// `None` is the native-first order.
+    pub prefer_factor: Option<FactorKind>,
 }
 
 impl Settings {
-    /// Resolve the table, refusing STARTUP on any value outside the set.
+    /// Resolve the table, refusing STARTUP on any value outside its set.
     ///
     /// Validated on every platform and never refused for platform: a Linux
-    /// seat has no factor, and a config shared with the Mac must still start
-    /// there (review F12). The refusal names the key and the set, whatever the
-    /// bad value's type.
+    /// seat has no Touch ID, and a config shared with the Mac must still start
+    /// there (review F12) — so `prefer_factor` is judged against the FULL
+    /// `FactorKind` vocabulary, never against the helpers this seat resolved.
+    /// The refusal names the key and the set, whatever the bad value's type.
     pub fn resolve(file: Option<&ApprovalFileConfig>) -> anyhow::Result<Self> {
-        let Some(value) = file.and_then(|a| a.timeout_secs.as_ref()) else {
-            return Ok(Self {
-                timeout_secs: DEFAULT_TIMEOUT_SECS,
-            });
+        let timeout_secs = match file.and_then(|a| a.timeout_secs.as_ref()) {
+            None => DEFAULT_TIMEOUT_SECS,
+            Some(value) => {
+                let secs = match value {
+                    toml::Value::Integer(n) => TIMEOUT_SECS_SET
+                        .iter()
+                        .copied()
+                        .find(|s| i64::from(*s) == *n),
+                    _ => None,
+                };
+                let Some(secs) = secs else {
+                    anyhow::bail!(
+                        "[approval] timeout_secs must be one of 15, 30, 60 or 90 (seconds; \
+                         default 30), got {}",
+                        shown(value)
+                    );
+                };
+                secs
+            }
         };
-        if let toml::Value::Integer(n) = value
-            && let Some(secs) = TIMEOUT_SECS_SET
-                .iter()
-                .copied()
-                .find(|s| i64::from(*s) == *n)
-        {
-            return Ok(Self { timeout_secs: secs });
-        }
-        anyhow::bail!(
-            "[approval] timeout_secs must be one of 15, 30, 60 or 90 (seconds; default 30), \
-             got {}",
-            shown(value)
-        );
+        let prefer_factor = match file.and_then(|a| a.prefer_factor.as_deref()) {
+            None => None,
+            Some(name) => match FactorKind::from_str_exact(name) {
+                Some(kind) => Some(kind),
+                None => {
+                    let set: Vec<&str> = proxenos_grants::approval::FACTOR_KINDS
+                        .iter()
+                        .map(|k| k.as_str())
+                        .collect();
+                    anyhow::bail!(
+                        "[approval] prefer_factor must be one of {} (default: native first), \
+                         got {}",
+                        set.join(", "),
+                        shown(&toml::Value::String(name.to_owned()))
+                    );
+                }
+            },
+        };
+        Ok(Self {
+            timeout_secs,
+            prefer_factor,
+        })
     }
 }
 
@@ -209,22 +242,46 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// (gortyn/7.1 staged `yubikey_piv` with no helper; 7.2b's macOS
 /// `proxenos-approval` serves it).
 ///
-/// Off macOS the line does not read the factors directory and says "no
-/// factor on this platform". Linux maps its YubiKey helper since
-/// gortyn/7.2a (`runner.rs::helper_file_name_on`), and gortyn/7.3's P7-18
-/// (the phase-7 PRD) widens this block to `unix`; until then, on the
-/// integration branch only, a Linux seat's line says "no factor" while its
-/// door can ask.
+/// On every `unix` seat the line reads the factors directory (gortyn/7.3,
+/// P7-18: Linux maps its YubiKey helper since gortyn/7.2a); Windows has no
+/// agent door, reads nothing and says "no factor on this platform". Every
+/// platform names `prefer_factor` (decision 16). Where the line describes
+/// asks — posture `on`, at least one helper — it adds the selection: while
+/// dark (`ask::SELECTION`, decision 10) that the key is read but not yet
+/// routed and an ask uses the first served file by name; once live, the
+/// order. At `audit` and `on`, a `prefer_factor` whose kind has NO helper in
+/// `helpers` is said never to lead here (review F12) — the one clause about
+/// the preference then: the map is resolved once and fixed for the run, so
+/// that is a fact of the seat, unlike a helper file's presence or an
+/// enrollment, which (D2, above) the line states beside the text and never
+/// branches on.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,
     helpers: &Helpers,
     posture: proxenos_kernel::EnforcePosture,
 ) {
-    #[cfg(target_os = "macos")]
+    let prefer_factor = settings.prefer_factor.map(FactorKind::as_str);
+    #[cfg(unix)]
     {
         let uid = rustix::process::geteuid().as_raw();
         let read = enrollment::read_enrolled(&enrollment::factors_dir(state_dir), uid);
+        // The selection is stated only where the line describes asks: posture
+        // `on` with a helper (at `off` nothing asks; `audit`'s would-be ask
+        // runs no helper and selects nothing; no helper is no factor).
+        let asks = posture == proxenos_kernel::EnforcePosture::On && !helpers.is_empty();
+        // A shared config may prefer a kind this seat cannot serve (review
+        // F12): accepted, and said so wherever the line describes approval at
+        // all (not `off`) — the map is fixed for the run, so it is a fact of
+        // the seat. It is the one clause about the preference when it holds.
+        let unserved = settings
+            .prefer_factor
+            .filter(|kind| {
+                posture != proxenos_kernel::EnforcePosture::Off && helpers.for_kind(*kind).is_none()
+            })
+            .map_or("", |_| {
+                "; prefer_factor names a kind with no helper on this seat, so it never leads here"
+            });
         for (path, why) in &read.rejected {
             tracing::warn!(
                 target: "approval",
@@ -271,22 +328,43 @@ pub(crate) fn log_startup(
                  present"
             }
         };
+        let order = match (crate::grants::signing::ask::SELECTION, prefer_factor) {
+            _ if !asks => "",
+            (crate::grants::signing::ask::Selection::Dark, Some(_)) if unserved.is_empty() => {
+                "; prefer_factor is read but not yet routed (the selection lands dark until \
+                 the security review): an ask uses the first enrolled factor by file name \
+                 whose kind has a helper"
+            }
+            (crate::grants::signing::ask::Selection::Dark, _) => {
+                "; an ask uses the first enrolled factor by file name whose kind has a helper"
+            }
+            (crate::grants::signing::ask::Selection::Live, Some(_)) if unserved.is_empty() => {
+                "; an ask tries the enrolled factors in order (prefer_factor, then native \
+                 first), the next only after a failure before ready"
+            }
+            (crate::grants::signing::ask::Selection::Live, _) => {
+                "; an ask tries the enrolled factors native first, the next only after a \
+                 failure before ready"
+            }
+        };
         tracing::info!(
             target: "approval",
             posture = posture.as_str(),
             timeout_secs = settings.timeout_secs,
+            prefer_factor,
             helpers = ?helpers,
             factors = ?factors,
-            "{what}"
+            "{what}{order}{unserved}"
         );
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         let _ = (state_dir, helpers);
         tracing::info!(
             target: "approval",
             posture = posture.as_str(),
             timeout_secs = settings.timeout_secs,
+            prefer_factor,
             "runtime approval: no factor on this platform"
         );
     }
@@ -347,8 +425,78 @@ mod tests {
         assert!(err.len() < 200, "{err}");
     }
 
-    /// P6-5: FILE-only. No flag or env var names the table or its key, so a
-    /// launch surface can never override what the file says.
+    /// gortyn/7.3 (P7-16, decision 16): absent → native first; every kind of
+    /// the FULL vocabulary parses on every platform (review F12: a config
+    /// shared across seats must not brick the seat where that kind has no
+    /// helper); anything else refuses, naming the key and the set, beside
+    /// `timeout_secs`'s refusal.
+    #[test]
+    fn prefer_factor_accepts_exactly_the_vocabulary() {
+        assert_eq!(table("").unwrap().prefer_factor, None);
+        assert_eq!(table("[approval]\n").unwrap().prefer_factor, None);
+        for kind in proxenos_grants::approval::FACTOR_KINDS {
+            let got = table(&format!(
+                "[approval]\nprefer_factor = \"{}\"\n",
+                kind.as_str()
+            ))
+            .unwrap();
+            assert_eq!(got.prefer_factor, Some(*kind));
+            assert_eq!(got.timeout_secs, DEFAULT_TIMEOUT_SECS);
+        }
+        let both =
+            table("[approval]\ntimeout_secs = 60\nprefer_factor = \"yubikey_piv\"\n").unwrap();
+        assert_eq!(
+            both,
+            Settings {
+                timeout_secs: 60,
+                prefer_factor: Some(FactorKind::YubikeyPiv),
+            }
+        );
+        for bad in [
+            "",
+            "YubiKey_PIV",
+            "yubikey_piv ",
+            " yubikey_piv",
+            "yubikey",
+            "yubikey_fido2",
+            "phone_secure_enclave",
+            "touch_id",
+        ] {
+            let err = table(&format!("[approval]\nprefer_factor = {bad:?}\n"))
+                .expect_err(bad)
+                .to_string();
+            assert!(
+                err.contains("[approval] prefer_factor")
+                    && err.contains("macos_secure_enclave, yubikey_piv"),
+                "{bad:?}: {err}"
+            );
+        }
+        // Not a string: serde's type error, which names the key.
+        for bad in ["1", "true", "[\"yubikey_piv\"]"] {
+            let err = table(&format!("[approval]\nprefer_factor = {bad}\n"))
+                .expect_err(bad)
+                .to_string();
+            assert!(err.contains("prefer_factor"), "{bad}: {err}");
+        }
+        // A bad prefer_factor refuses even beside a good timeout, and a bad
+        // timeout beside a good prefer_factor.
+        assert!(table("[approval]\ntimeout_secs = 30\nprefer_factor = \"x\"\n").is_err());
+        assert!(table("[approval]\ntimeout_secs = 31\nprefer_factor = \"yubikey_piv\"\n").is_err());
+    }
+
+    #[test]
+    fn a_refused_prefer_factor_is_echoed_bounded() {
+        let long = "y".repeat(500);
+        let err = table(&format!("[approval]\nprefer_factor = \"{long}\"\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.len() < 200, "{err}");
+    }
+
+    /// P6-5, P7-16: FILE-only. No flag or env var names the table or its keys,
+    /// so a launch surface can never override what the file says — nor
+    /// reorder the factors. Names are compared with `-` read as `_`, so a
+    /// `--prefer-factor` flag is caught as surely as a `PREFER_FACTOR` env var.
     #[test]
     fn no_flag_or_env_var_sets_the_approval_keys() {
         for arg in crate::cli::Args::command().get_arguments() {
@@ -359,10 +507,101 @@ mod tests {
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
             for name in [&id, &long, &env] {
+                let name = name.replace('-', "_");
                 assert!(
-                    !name.contains("approval") && !name.contains("timeout_secs"),
+                    !name.contains("approval")
+                        && !name.contains("timeout_secs")
+                        && !name.contains("prefer_factor"),
                     "{id} / {long} / {env}"
                 );
+            }
+        }
+    }
+
+    /// P7-18: on a `unix` seat the startup line names `prefer_factor`; where
+    /// it describes asks (posture `on`, a helper) it states the selection —
+    /// while dark, that the key is read but not yet routed; at `audit` and
+    /// `on` a preferred kind with no helper in the map is said never to lead
+    /// here (review F12), and then that is the one clause about the
+    /// preference; at `off` neither. Each row gets its own state directory;
+    /// captured through a thread-local subscriber (never global).
+    #[cfg(unix)]
+    #[test]
+    fn the_startup_line_names_prefer_factor_and_whether_it_can_lead_here() {
+        use proxenos_kernel::EnforcePosture::{Audit, Off, On};
+        let settings = Settings {
+            timeout_secs: 30,
+            prefer_factor: Some(FactorKind::MacosSecureEnclave),
+        };
+        let dark =
+            crate::grants::signing::ask::SELECTION == crate::grants::signing::ask::Selection::Dark;
+        const NO_HELPER: &str = "no helper on this seat, so it never leads here";
+        const ROUTED: &str = "prefer_factor is read but not yet routed";
+        #[derive(Clone, Copy)]
+        enum Map {
+            /// Linux's shape: the preferred Touch ID kind has no helper.
+            YubikeyOnly,
+            /// macOS's shape: both kinds served.
+            Both,
+            /// No helper at all.
+            Empty,
+        }
+        // (the helper map, posture, "never leads here" expected)
+        let rows = [
+            (Map::YubikeyOnly, On, true),
+            (Map::YubikeyOnly, Audit, true),
+            (Map::YubikeyOnly, Off, false),
+            (Map::Both, On, false),
+            (Map::Both, Audit, false),
+            (Map::Empty, On, true),
+            (Map::Empty, Off, false),
+        ];
+        for (map, posture, never_leads) in rows {
+            let state = tempfile::tempdir().unwrap();
+            let helper = state.path().join("helper");
+            let helpers = match map {
+                Map::YubikeyOnly => Helpers::only(FactorKind::YubikeyPiv, helper),
+                Map::Both => Helpers::of([
+                    (FactorKind::MacosSecureEnclave, helper.clone()),
+                    (FactorKind::YubikeyPiv, helper),
+                ]),
+                Map::Empty => Helpers::default(),
+            };
+            let log = tempfile::NamedTempFile::new().unwrap();
+            {
+                let _guard = tracing::subscriber::set_default(
+                    tracing_subscriber::fmt()
+                        .without_time()
+                        .with_ansi(false)
+                        .with_writer(log.reopen().unwrap())
+                        .finish(),
+                );
+                log_startup(&settings, state.path(), &helpers, posture);
+            }
+            let text = std::fs::read_to_string(log.path()).unwrap();
+            let line = text
+                .lines()
+                .find(|l| l.contains("runtime approval: posture"))
+                .unwrap_or_else(|| panic!("no startup line in {text:?}"));
+            let label = format!("{posture:?}, {} helper(s): {line}", helpers.iter().count());
+            assert!(line.contains("macos_secure_enclave"), "{label}");
+            assert!(line.contains("timeout_secs=30"), "{label}");
+            assert_eq!(line.contains(NO_HELPER), never_leads, "{label}");
+            let asks = posture == On && !helpers.is_empty();
+            assert_eq!(line.contains("an ask"), asks, "{label}");
+            assert_eq!(
+                line.contains(ROUTED),
+                dark && asks && !never_leads,
+                "{label}"
+            );
+            // One clause about the preference, whatever SELECTION is: the
+            // message names `prefer_factor` at most once (the field
+            // `prefer_factor=` aside), and exactly once beside the notice.
+            let clauses =
+                line.matches("prefer_factor").count() - line.matches("prefer_factor=").count();
+            assert!(clauses <= 1, "one clause about the preference: {label}");
+            if never_leads {
+                assert_eq!(clauses, 1, "{label}");
             }
         }
     }
