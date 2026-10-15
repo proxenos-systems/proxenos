@@ -543,7 +543,8 @@ purchase, with no invite codes.**
   sandbox.
 - entitlementd therefore redeems sandbox purchases for this plan during
   the beta, through the narrow sandbox exception below. The exception lives
-  ONLY in entitlementd's redemption rule (`routes.rs:446-453`). Relays never
+  ONLY in entitlementd: its per-plan bind policy and its redemption rule
+  (`subscribe.rs:355`, `routes.rs:446-453`). Relays never
   see a store receipt: they verify vouchers only (ADR 0012). The rule
   exists because sandbox rows minted on a production deployment are free,
   so the exception covers BASIC only.
@@ -668,13 +669,39 @@ direction.**
      id, plus the new root's proof. It is COUNTED, with a cooldown (N28,
      about 30 days: a hypothesis) and a lifetime cap (N29). A block stays
      on the transaction. Support-assisted recovery is the exception path.
-- **The sandbox exception (stage 2b).** A narrow per-plan exception to the
-  redemption rule at `routes.rs:446-453`:
+- **The sandbox exception (stage 2b, only if T8.12 is ruled in).** One
+  per-plan policy at entitlementd's bind and mint doors:
   - sandbox rows redeem for the BASIC plan only;
   - they only ever mint BASIC vouchers;
-  - the exception switches off at release (Q-a).
+  - the exact signed product and environment are stored with the purchase
+    and preserved across every rebind; a caller cannot change either by
+    choosing a route, a tier or a new root;
+  - the exception switches off at a server-enforced beta cutoff, fixed
+    before the first sandbox BASIC mint and no later than release (Q-a).
+    Without an explicit future cutoff the exception is off. Each sandbox
+    BASIC voucher's expiry is clamped to that cutoff; every later fetch
+    re-checks it, including for rows created before a deployment change.
 
-  The paid tier keeps the full guard.
+  The first-bind door currently enforces deployment environment equality
+  (`subscribe.rs:355`, `appstore/model.rs`'s `AppStorePolicy::admits`), so
+  changing redemption alone cannot admit a new sandbox BASIC purchase on a
+  production service. T8.12 applies the same narrow plan/environment policy
+  there, retaining the signed-transaction, root-proof and first-bind
+  liveness checks, with the rail client using the verified environment.
+  PREMIUM keeps its existing environment guard at BOTH doors. Unknown
+  products/environments and local Xcode receipts gain no exception.
+
+  **Release acceptance:** with the same database and both tiers present,
+  test immediately before, at and after the cutoff; replay and rebind a
+  sandbox purchase after a restart; assert no sandbox BASIC mint at/after
+  cutoff and no sandbox-derived PREMIUM mint under production policy.
+  Assert every previously issued sandbox BASIC voucher is expired by the
+  cutoff. Release waits for that cutoff and the existing expiry sweep; an
+  earlier release must first stop sandbox minting and wait out the vouchers
+  already issued. A client release flag alone cannot end server eligibility.
+
+  The product/environment and cutoff tests are T8.12 acceptance gates, not
+  authorization to build that tentative milestone.
 - If ruled in, the one-time purchase, with its binding rule, is built
   before the public beta opens, as its own milestone (T8.12) with its own
   Warrant.
