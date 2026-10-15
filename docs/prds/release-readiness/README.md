@@ -951,11 +951,17 @@ false-passes the privileged sandbox tests):
 Ratify the ADR 0028 amendment (#485; an operator session) → its PRD session
 (future/0190 §13's questions: the FREE tier value is a stop-and-ask; the
 proof-of-possession proposals; the logging widening) → 0188 and 0189 first
-(they block the RAM-only claim) → the build: stateless free relay boxes,
-DeviceCheck / Play Integrity registration, per-box budgets. **RT2-03 lands in
+(they block the RAM-only claim) → the build: stateless free relay boxes and
+per-box budgets, with no device gate in the test period (ADR 0028 decision
+17; the gate is staged in the T8 PRD's D3). **RT2-03 lands in
 its FIRST build session:** the voucher route mints PAID for any active row,
 so it becomes a `(rail, plan)` table before the free rail or any second
 product exists. Not a beta gate; a RELEASE gate (ruled).
+
+**The T8 PRD:** [`t8-free-relay-tier.md`](t8-free-relay-tier.md) (PLANNED
+2026-10-15, after the ADR 0028 amendment was ratified in #653). It holds the
+test-period build (T8.1–T8.10), the named decisions (D1–D8, with the gate
+staged in D3), the abuse catalog, observability, and the session plan.
 
 ## T9 — release-engineering
 

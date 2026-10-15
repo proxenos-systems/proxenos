@@ -271,7 +271,11 @@ last days or weeks.
    "box full".
 
 **What the limits give.**
-- Per-mesh throughput is at most rate × connections, by construction.
+- Rate × concurrent connections is a steady-connection estimate. Every
+  reconnect receives fresh burst credit, so it is not an unconditional
+  per-mesh throughput bound. The qualification approved 2026-10-15 and the
+  required churn measurements are in the [T8 PRD](../prds/release-readiness/t8-free-relay-tier.md)
+  §The cost bound; the box's byte cap remains the spend control.
 - Mesh farming is bounded three ways: the device keying (operator decision
   10), the per-mesh cap, and the per-box cap.
 - What remains is crowding on a testing-grade box, which the operator accepts.
@@ -284,6 +288,14 @@ phone→fleet inference case well. Bulk transfer (scp, large syncs) is where the
 cap bites, and that is the natural upgrade to paid. No number is set here.
 
 ## 4. Registration, renewal and delete
+
+*Device registration below (DeviceCheck, App Attest, Play Integrity) is,
+for now, the recorded fallback among decision 17's open options. The
+operator's TENTATIVE direction (2026-10-15) is invite codes for the private
+beta and a one-time purchase for the public beta and the release. Nothing is
+decided: the T8 PRD's D3
+([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md))
+carries the options for the ruling.*
 
 **Registration.**
 1. Root asks entitlementd for a nonce.
@@ -1017,8 +1029,11 @@ S2's proposed fix.
     pruning is done by the on-box authoring CLI.
 - **#19, a relay-side cap on `not_after`** (`future/0130`).
   - Fix: the free relay refuses a cert with `not_after > now + 31d`, which
-    makes today's 30-day validity a structural bound rather than Root's
-    habit; or resolve 0130 first.
+    bounds remaining life at the check; or resolve 0130 first. This does
+    not establish a bound from signing or removal: an overlong signed cert
+    can become admissible later. The ratified remaining-life form and its
+    approved qualification are in the [T8 PRD](../prds/release-readiness/t8-free-relay-tier.md)
+    §D8; this older 31-day proposal does not govern that build.
 
 **The residual risks**
 - **a. No cross-mesh isolation at the relay.**
@@ -1032,7 +1047,8 @@ S2's proposed fix.
   - It is also a liveness probe. An admitted client can send B a QUIC
     Initial, and B's handshake completes before rejection. A former member
     knows B's endpoint ids.
-  - Bound: the sender's rate times its connection cap.
+  - Steady-connection estimate: the sender's rate times its connection cap;
+    reconnects add fresh credit (§3). The box cap bounds total spend.
   - It already exists on hosted paid relays; a free box makes it cheaper to
     attempt.
   - Optional upstream ask: a per-packet or per-destination policy hook.
