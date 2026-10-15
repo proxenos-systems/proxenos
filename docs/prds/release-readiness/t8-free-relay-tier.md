@@ -240,7 +240,7 @@ Every stream the test period adds or changes. Numbers marked N are in
 | entitlementd paid routes after `0189` | no per-root identifier at info or above | entitlementd → container log | the log driver | named days (N17) |
 | T8.2 measurement | per-stream-class byte rates over time from the operator's own seats; no payload, no endpoint ids | operator seats → the measuring session | the evidence record `T8.2.jsonl` (permanent, in the repo) | permanent; it holds rates and stream classes only |
 | Registration-rate counter (T8.5) | an aggregate count of new free registrations per period; no roots, no IPs | entitlementd, read on-box | RAM | the period rolls over; a restart ends it |
-| The purchase binding (only if T8.12 is built) | `(rail, original transaction id) → root`; a block flag with its expiry (Q-d ruled (i): no reason; retention ≤ N14); the restore-rebind count and the last restore's date (for the cooldown) | Root → entitlementd; refund notifications from the store | entitlementd's store, beside the subscription rows, kept apart from usage | for the purchase's life; a refund revokes the binding; beta (sandbox) bindings end at release; a block flag ends at its expiry (N14) |
+| The purchase binding (only if T8.12 is built) | `(rail, original transaction id) → current stable root`; verified product/plan and environment; current entitlement/refund state and latest verified store-event order; a block flag with its expiry (Q-d ruled (i): no reason); the lifetime restore-rebind count and last restore's date (for the cooldown) | Root → entitlementd; verified lifecycle notifications from the store | entitlementd's store, beside the subscription rows, kept apart from usage; fixed bookkeeping per purchase, no accumulated root-move history | binding/bookkeeping: the purchase's life; refund revokes entitlement, not an unexpired purchase block; beta (sandbox) eligibility and bindings end at the release cutoff; the block flag ends at its own expiry (≤ N14) |
 | Release evidence (T8.10, D3) | counts only: registrations, blocks, box totals, rate-limit hits; never per mesh | on-box reads and the entitlementd row count | the evidence record | permanent; counts only |
 
 ### Custody table
@@ -715,6 +715,24 @@ direction.**
      id, plus the new root's proof. It is COUNTED, with a cooldown (N28,
      about 30 days: a hypothesis) and a lifetime cap (N29). A block stays
      on the transaction. Support-assisted recovery is the exception path.
+- **Bookkeeping belongs to the purchase.** "Uncounted" means no increment,
+  not a reset: stable-identity rotation and signed succession preserve both
+  the restore count and the last restore's date. The subscription store's
+  per-period reset (`store.rs:655`) is not the lifetime rule for this plan.
+  A succession must prove continuity from the currently bound identity;
+  the new root's own signature alone cannot turn a restore into succession.
+  Every move atomically preserves the block flag and its original expiry,
+  even when the succession proof is signed after the block. A refund stops
+  eligibility without erasing a block that has not expired.
+
+  T8.12's acceptance matrix covers those three moves while blocked, a
+  restore followed by succession then another restore (the first restore
+  still counts and its cooldown still applies), and a refunded transaction
+  replayed at a new root. Restoring or reactivating the SAME original
+  transaction keeps its bookkeeping. A genuinely NEW purchased transaction
+  is the already-stated economic escape (paying again), not a rebind.
+  Family Sharing stays off; the store checks above must confirm that it
+  cannot supply additional usable purchase identities for this product.
 - **The sandbox exception (stage 2b, only if T8.12 is ruled in).** One
   per-plan policy at entitlementd's bind and mint doors:
   - sandbox rows redeem for the BASIC plan only;
@@ -729,7 +747,7 @@ direction.**
     re-checks it, including for rows created before a deployment change.
 
   The first-bind door currently enforces deployment environment equality
-  (`subscribe.rs:355`, `appstore/model.rs`'s `AppStorePolicy::admits`), so
+  (`subscribe.rs:355`, `appstore/mod.rs:89`'s `AppStorePolicy::admits`), so
   changing redemption alone cannot admit a new sandbox BASIC purchase on a
   production service. T8.12 applies the same narrow plan/environment policy
   there, retaining the signed-transaction, root-proof and first-bind
