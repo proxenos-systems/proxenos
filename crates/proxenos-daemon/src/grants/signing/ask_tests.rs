@@ -346,7 +346,7 @@ impl Rig {
         let mut scalar = [0u8; 32];
         scalar[0] = 0x21;
         scalar[31] = 0x07;
-        let key = SigningKey::from_slice(&scalar).unwrap();
+        let touch_id_key = SigningKey::from_slice(&scalar).unwrap();
         let factors = dir.path().join("factors");
         std::fs::create_dir(&factors).unwrap();
         std::fs::set_permissions(&factors, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -358,7 +358,7 @@ impl Rig {
                 "factor_kind": "macos_secure_enclave",
                 "policy": "biometry_current_set",
                 "public_key_sec1_hex": encode_lower_hex(
-                    key.verifying_key().to_encoded_point(false).as_bytes()
+                    touch_id_key.verifying_key().to_encoded_point(false).as_bytes()
                 ),
                 "blob_hex": "ab".repeat(569),
                 "domain_state_hash_hex": "59".repeat(32),
@@ -416,8 +416,13 @@ impl Rig {
                 rustix::process::geteuid().as_raw(),
                 second,
             )
-            .with_factors(helpers, None),
+            .with_factors(helpers, RIG_PREFER),
         );
+        // The tables' "human" signs with the key of the factor that answers.
+        let key = match ANSWERING {
+            FactorKind::MacosSecureEnclave => touch_id_key,
+            FactorKind::YubikeyPiv => token_key(),
+        };
         Self {
             plane,
             audit: Arc::new(RecordingAudit::default()),
@@ -781,6 +786,13 @@ impl Rig {
         false
     }
 }
+
+/// The factor that answers `ready` in this build: the preferred kind, else
+/// Touch ID (native first).
+const ANSWERING: FactorKind = match RIG_PREFER {
+    Some(kind) => kind,
+    None => FactorKind::MacosSecureEnclave,
+};
 
 /// The YubiKey factor's key (P7-19), distinct from Touch ID's, so a row's
 /// fingerprint and the verify say which factor answered.
@@ -1396,10 +1408,7 @@ async fn a_ledger_error_at_the_spend_names_the_grant_and_advances_the_streak() {
     };
     assert_eq!(row.grant_id, "allow");
     assert_eq!(row.counted, None, "no claim about a spend");
-    assert_eq!(
-        row.factor_kind, "macos_secure_enclave",
-        "readiness was reached"
-    );
+    assert_eq!(row.factor_kind, ANSWERING.as_str(), "readiness was reached");
     assert_eq!(row.approved, None);
     assert!(rig.sheets().is_empty(), "no sheet");
     assert_eq!(line.streak().0, 1);
@@ -2155,7 +2164,7 @@ async fn a_withdrawal_mid_sheet_dismisses_it_and_keeps_the_spend() {
             };
             assert_eq!(row.counted, Some(finite), "{label}");
             assert_eq!(row.grant_id, "allow", "{label}");
-            assert_eq!(row.factor_kind, "macos_secure_enclave", "{label}");
+            assert_eq!(row.factor_kind, ANSWERING.as_str(), "{label}");
             assert_eq!(rig.ledger.uses("allow"), u32::from(finite), "{label}");
         }
     }
@@ -2693,7 +2702,7 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
             assert_eq!(row.approved, Some(true), "{label}");
             assert_eq!(row.counted, Some(finite), "{label}");
             assert_eq!(row.grant_id, "allow", "{label}");
-            assert_eq!(row.factor_kind, "macos_secure_enclave", "{label}");
+            assert_eq!(row.factor_kind, ANSWERING.as_str(), "{label}");
             assert_eq!(line.streak(), (0, None), "{label}: an approval resets");
         }
     }

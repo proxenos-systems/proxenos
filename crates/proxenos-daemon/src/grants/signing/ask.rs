@@ -1214,16 +1214,20 @@ where
     }
 }
 
-// The ask's tables against the rig's fake helpers. Compiled twice: here with
-// ONE enrolled factor (Touch ID's), and in `two_factor` with a YubiKey factor
-// enrolled beside it (gortyn/7.3, P7-19). Tables that fix their own enrolled
-// set sit under `one_factor_only!` and run once.
+// The ask's tables against the rig's fake helpers. Compiled three times: here
+// with ONE enrolled factor (Touch ID's); in `two_factor` with a YubiKey factor
+// enrolled beside it, Touch ID answering; in `token_first` with the same two
+// and `prefer_factor = "yubikey_piv"`, the YubiKey answering (gortyn/7.3,
+// P7-19). Tables that fix their own enrolled set sit under
+// `one_factor_only!` and run once.
 #[cfg(test)]
 macro_rules! one_factor_only {
     ($($item:item)*) => { $($item)* };
 }
 #[cfg(test)]
 const RIG_FACTORS: usize = 1;
+#[cfg(test)]
+const RIG_PREFER: Option<FactorKind> = None;
 #[cfg(test)]
 #[path = "ask_tests.rs"]
 mod tests;
@@ -1232,7 +1236,10 @@ mod tests;
 #[path = "ask_selection_proptest.rs"]
 mod selection_proptest;
 
-// P7-19: the same tables with two enrolled factors.
+// P7-19: the same tables with two enrolled factors, each kind answering.
+#[cfg(test)]
+#[path = "ask_token_first_tests.rs"]
+mod token_first;
 #[cfg(test)]
 #[path = "ask_two_factor_tests.rs"]
 mod two_factor;
