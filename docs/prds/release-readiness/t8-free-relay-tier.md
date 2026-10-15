@@ -1035,9 +1035,21 @@ file. B-numbers are build sessions (§Session plan).
 - **`future/0189`:** no per-root identifier at info or above on any
   entitlementd route; retention configured in `compose.yaml` (N17).
 - **RT2-03:** redemption becomes a pure `(rail, plan) → (tier, signer)`
-  table; a row whose pair isn't in it mints nothing. Tests: a non-relay
-  plan mints nothing; a `comp` row still mints PAID; plus the clamp (§Calls
-  2) if kept.
+  table; a row whose pair isn't in it mints nothing. Apply that mapping,
+  the route's requested tier, the row's activity and its environment
+  policy BEFORE selecting a row. `root_status` currently takes the first
+  redeemable row in id order (`store.rs:446-453,919-924`); mapping only that
+  returned row would let an older non-relay row hide a valid PREMIUM row.
+  The tier, signer, environment and expiry clamp all come from the SAME
+  qualifying row, never from separate root-level existence checks.
+  `/v1/voucher` selects PREMIUM only and still answers a BASIC-only root
+  as unknown, including when BASIC purchase rows later share the store.
+  Tests: a non-relay plan mints nothing; a `comp` row still mints PAID;
+  mixed non-relay/BASIC/PREMIUM rows in both insertion orders select only
+  the requested tier; a sandbox BASIC row cannot supply eligibility to an
+  inactive or environment-refused PREMIUM row; plus the clamp (§Calls 2)
+  if kept. BASIC cases join when that plan is added; the non-relay and
+  PREMIUM cases land in T8.1.
 - **The owed sweep:** the eight-term classified sweep (§Calls 3), every hit
   classified.
 - **T8-1** Accept: 0188 and 0189 Resolved with close lines; the RT2-03
