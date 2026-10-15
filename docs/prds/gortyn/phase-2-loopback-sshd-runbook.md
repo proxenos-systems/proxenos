@@ -411,10 +411,14 @@ An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
 --expect-loopback` exits 0 with mjolnir's on-node class `loopback` and its
 external leg `closed`. Two blockers to settle before the window:
 
-- **The seat list is the operator's `fleet.env` on thor.** frigg and fulla
-  have been on the iPad test mesh since 2026-09-30, and thor cannot scan them,
-  so they read `error` and fail the gate. The list must name only seats thor
-  can reach.
+- **The seat list is the operator's `fleet.env` on thor.** For this run,
+  §6's "the whole fleet" means the seats in that list, and the gate's
+  transcript names every seat left out of it and why. Leaving a seat out
+  turns the scanner's fail-closed `error` into silence, so the omission is
+  recorded rather than implied. frigg and fulla left the production mesh on
+  2026-09-30, and thor's `fleet.env` notes them back on LAN `:22`, where they
+  would fail `--expect-loopback`. The operator removed them from the list on
+  2026-10-15, and the transcript says so.
 - **Windows Firewall drops; it does not refuse.** Measured 2026-10-15 from
   thor: ports 23 and 2222 on mjolnir, which have no allow rule and no
   listener, timed out at 3 s and never refused. Once the flip disables the

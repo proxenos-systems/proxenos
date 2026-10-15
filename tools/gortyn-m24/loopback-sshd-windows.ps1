@@ -336,6 +336,16 @@ function Invoke-Verify {
 # The shared restore: idempotent, safe on a never-armed generation.
 function Restore-Generation([string]$g) {
   $d = Gen-Dir $g
+  # A deadman that failed between claiming `current` and writing before.txt
+  # (a missing firewall rule, an unreadable sshd_config) never reached READY,
+  # so arm never ran: release the generation instead of wedging every later
+  # deadman behind a revert that cannot read its record.
+  if (-not (Test-Path -LiteralPath (Join-Path $d 'before.txt'))) {
+    if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
+    Write-Log $g "RELEASED ${g}: no before-record (deadman never completed); nothing to restore"
+    Sys-UnregisterTask $g
+    return
+  }
   $before = Read-Before $g
   $cfg = Config-Path
   $saved = [IO.File]::ReadAllBytes((Join-Path $d 'sshd_config.before'))
@@ -586,6 +596,17 @@ function Invoke-SelfTest {
     Throws 'arm refuses a config edited since deadman' { Invoke-Arm } 'changed since deadman'
     Invoke-Revert | Out-Null
     Chk 'revert after a refused arm restores the recorded bytes' ([IO.File]::ReadAllText((Config-Path))) $orig
+
+    # (g) a deadman that died after claiming the generation but before its
+    # before-record (the rule read threw): revert releases it, deadman runs again.
+    Reset-Box
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:Root 'decisions')
+    $null = New-Exclusive (Current-Path) 'G-half'
+    $null = New-Item -ItemType Directory -Path (Gen-Dir 'G-half')
+    Invoke-Revert | Out-Null
+    Chk 'revert releases a half-made generation' (Test-Path (Current-Path)) $false
+    Invoke-Deadman | Out-Null
+    Chk 'deadman runs again after the release' ((Read-Small (Current-Path)) -ne 'G-half') $true
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }

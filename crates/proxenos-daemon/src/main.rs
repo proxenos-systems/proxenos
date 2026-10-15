@@ -2284,7 +2284,7 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
 #[cfg(feature = "mesh")]
 fn default_ssh_host_keys_dir(windows: bool) -> std::path::PathBuf {
     std::path::PathBuf::from(if windows {
-        r"C:\ProgramData\ssh"
+        "C:\\ProgramData\\ssh"
     } else {
         "/etc/ssh"
     })
@@ -2328,11 +2328,11 @@ fn operator_known_hosts_sources_for(
     let mut sources = Vec::new();
     if windows {
         if let Some(mut profile) = home {
-            profile.push(r"\.ssh\known_hosts");
+            profile.push("\\.ssh\\known_hosts");
             sources.push(std::path::PathBuf::from(profile));
         }
         sources.push(std::path::PathBuf::from(
-            r"C:\ProgramData\ssh\ssh_known_hosts",
+            "C:\\ProgramData\\ssh\\ssh_known_hosts",
         ));
     } else {
         if let Some(home) = home {
@@ -2363,13 +2363,13 @@ mod windows_defaults_tests {
             (false, None, &["/etc/ssh/ssh_known_hosts"]),
             (
                 true,
-                Some(r"C:\Users\op"),
+                Some("C:\\Users\\op"),
                 &[
-                    r"C:\Users\op\.ssh\known_hosts",
-                    r"C:\ProgramData\ssh\ssh_known_hosts",
+                    "C:\\Users\\op\\.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
                 ],
             ),
-            (true, None, &[r"C:\ProgramData\ssh\ssh_known_hosts"]),
+            (true, None, &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
         ];
         for (windows, home, want) in rows {
             let got = super::operator_known_hosts_sources_for(windows, home.map(Into::into));
@@ -2381,7 +2381,7 @@ mod windows_defaults_tests {
     #[cfg(feature = "mesh")]
     #[test]
     fn the_ssh_host_keys_dir_default_per_platform_table() {
-        for (windows, want) in [(false, "/etc/ssh"), (true, r"C:\ProgramData\ssh")] {
+        for (windows, want) in [(false, "/etc/ssh"), (true, "C:\\ProgramData\\ssh")] {
             assert_eq!(
                 super::default_ssh_host_keys_dir(windows),
                 PathBuf::from(want),
@@ -2425,7 +2425,7 @@ mod windows_defaults_tests {
     fn the_live_known_hosts_sources_are_this_platforms_arm() {
         let got = super::operator_known_hosts_sources();
         let tail = if cfg!(windows) {
-            r"C:\ProgramData\ssh\ssh_known_hosts"
+            "C:\\ProgramData\\ssh\\ssh_known_hosts"
         } else {
             "/etc/ssh/ssh_known_hosts"
         };
