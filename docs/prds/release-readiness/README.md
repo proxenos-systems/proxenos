@@ -957,6 +957,11 @@ its FIRST build session:** the voucher route mints PAID for any active row,
 so it becomes a `(rail, plan)` table before the free rail or any second
 product exists. Not a beta gate; a RELEASE gate (ruled).
 
+**The T8 PRD:** [`t8-free-relay-tier.md`](t8-free-relay-tier.md) (PLANNED
+2026-10-15, after the ADR 0028 amendment was ratified in #653). It holds the
+test-period build (T8.1–T8.10), the named decisions (D1–D8, with the gate
+staged in D3), the abuse catalog, observability, and the session plan.
+
 ## T9 — release-engineering
 
 Batches; each one builder session unless marked:

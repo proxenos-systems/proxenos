@@ -285,6 +285,12 @@ cap bites, and that is the natural upgrade to paid. No number is set here.
 
 ## 4. Registration, renewal and delete
 
+*Device registration below (DeviceCheck, App Attest, Play Integrity) is the
+recorded fallback, not the plan: see the T8 PRD's D3
+([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md)),
+where the operator's direction (2026-10-15) is invite codes for the private
+beta and a one-time purchase for the public beta and the release.*
+
 **Registration.**
 1. Root asks entitlementd for a nonce.
 2. Root sends the root public key, the platform proof, and (proposed) a root
