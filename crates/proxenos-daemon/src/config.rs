@@ -348,15 +348,33 @@ pub struct MeshCoordinatorEntry {
 /// (returns all-`None`); a present-but-malformed file is a startup error
 /// — the operator wrote something, so we honour it or fail loudly,
 /// never silently drop it.
+///
+/// On Windows the file is read through `proxenos_ipc::read_trusted_file`,
+/// which judges the custody rule on the handle the bytes come from
+/// (gortyn/phase-8 Astra review A8-01). This read runs before `Store::open`
+/// judges the directory and its files, and the settings it returns move
+/// authority (`mesh.root_pub_path`, `snapshot_path`, `[grants]`), so a check
+/// made only there would judge a file already consumed — one another account
+/// could have changed and then removed in between. Elsewhere it is
+/// `std::fs::read`, as before.
 pub fn load(state_dir: &Path) -> anyhow::Result<FileConfig> {
     let path = state_dir.join("config.toml");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
+    parse_read(&path, proxenos_ipc::read_trusted_file(&path))
+}
+
+/// [`load`]'s judgment of the read, platform-neutral so its table runs on
+/// every lane: only a file the read did not find is absent; a custody
+/// refusal, like every other failure, refuses startup, naming the file.
+fn parse_read(path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<FileConfig> {
+    let bytes = match read {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(FileConfig::default()),
         Err(e) => {
             return Err(e).with_context(|| format!("read daemon config at {}", path.display()));
         }
     };
+    let text = String::from_utf8(bytes)
+        .with_context(|| format!("read daemon config at {}: not UTF-8", path.display()))?;
     toml::from_str(&text).with_context(|| format!("parse daemon config at {}", path.display()))
 }
 
@@ -1211,6 +1229,37 @@ mod tests {
         Args::from_arg_matches(m).unwrap()
     }
 
+    /// A state directory for a `load` test, holding nothing yet.
+    struct StateDir {
+        _tmp: tempfile::TempDir,
+        path: PathBuf,
+    }
+
+    impl StateDir {
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    /// The temporary directory itself off Windows. On Windows a directory
+    /// created in custody inside it (Astra review A8-01): `load` refuses a
+    /// `config.toml` that grants anyone but this account and SYSTEM, and a
+    /// temporary directory's entries are the profile's (the CI lane's grant
+    /// `BUILTIN\Administrators`, review record §Corrections).
+    fn state_dir() -> StateDir {
+        let tmp = tempfile::tempdir().unwrap();
+        #[cfg(not(windows))]
+        let path = tmp.path().to_path_buf();
+        #[cfg(windows)]
+        let path = {
+            let path = tmp.path().join("state");
+            let account = proxenos_ipc::current_process_user_sid().unwrap();
+            proxenos_ipc::create_owner_only_dir(&path, &account).unwrap();
+            path
+        };
+        StateDir { _tmp: tmp, path }
+    }
+
     fn full_file() -> FileConfig {
         FileConfig {
             http_listen: Some("127.0.0.1:9000".into()),
@@ -1339,7 +1388,7 @@ mod tests {
 
     #[test]
     fn load_absent_file_is_default() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         let cfg = load(dir.path()).unwrap();
         assert!(cfg.http_listen.is_none());
         assert!(cfg.backend.is_none());
@@ -1347,7 +1396,7 @@ mod tests {
 
     #[test]
     fn load_parses_toml() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "http_listen = \"127.0.0.1:8645\"\n\
@@ -1363,16 +1412,164 @@ mod tests {
 
     #[test]
     fn load_rejects_malformed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(dir.path().join("config.toml"), "http_listen = \n").unwrap();
         assert!(load(dir.path()).is_err());
     }
 
     #[test]
     fn load_rejects_unknown_key() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(dir.path().join("config.toml"), "bogus_key = true\n").unwrap();
         assert!(load(dir.path()).is_err());
+    }
+
+    /// Astra review A8-01: `load`'s judgment of the read, on every lane. Only
+    /// a file the read did not find is absent (the defaults); a custody
+    /// refusal refuses startup naming the file and the rule, and so does
+    /// every other failure, as before.
+    #[test]
+    fn load_takes_only_a_file_not_found_as_absent_table() {
+        use std::io::{Error, ErrorKind};
+        let path = Path::new("/state/config.toml");
+        let refusal = || {
+            Error::from(proxenos_ipc::CustodyRefusal {
+                path: path.to_path_buf(),
+                found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                account: "S-1-5-21-1-2-3-1000".to_string(),
+            })
+        };
+        // (case, the read, Ok(log_level) or the Err text's fragments)
+        type Row = (
+            &'static str,
+            std::io::Result<Vec<u8>>,
+            Result<Option<&'static str>, &'static [&'static str]>,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                "a file in custody",
+                Ok(b"log_level = \"debug\"\n".to_vec()),
+                Ok(Some("debug")),
+            ),
+            ("absent", Err(Error::from(ErrorKind::NotFound)), Ok(None)),
+            (
+                "refused custody",
+                Err(refusal()),
+                Err(&[
+                    "read daemon config at /state/config.toml",
+                    "/state/config.toml is not in this daemon's custody",
+                    "its DACL grants Everyone (S-1-1-0)",
+                    "grant exactly that account and SYSTEM",
+                ]),
+            ),
+            (
+                "denied by the OS",
+                Err(Error::from(ErrorKind::PermissionDenied)),
+                Err(&["read daemon config at /state/config.toml"]),
+            ),
+            (
+                "another failure",
+                Err(Error::other("the disk went away")),
+                Err(&[
+                    "read daemon config at /state/config.toml",
+                    "the disk went away",
+                ]),
+            ),
+            (
+                "not UTF-8",
+                Ok(vec![0xff, 0xfe]),
+                Err(&["read daemon config at /state/config.toml: not UTF-8"]),
+            ),
+            (
+                "malformed",
+                Ok(b"http_listen = \n".to_vec()),
+                Err(&["parse daemon config at /state/config.toml"]),
+            ),
+        ];
+        for (case, read, expected) in rows {
+            match (parse_read(path, read), expected) {
+                (Ok(cfg), Ok(log_level)) => {
+                    assert_eq!(cfg.log_level.as_deref(), log_level, "{case}")
+                }
+                (Err(e), Err(fragments)) => {
+                    let text = format!("{e:#}");
+                    for fragment in fragments {
+                        assert!(text.contains(fragment), "{case}: {fragment}: {text}");
+                    }
+                }
+                (got, _) => panic!("{case}: {:?}", got.map(|c| c.log_level)),
+            }
+        }
+    }
+
+    /// Astra review A8-01, the call site, on every lane: `load` reads the file
+    /// through the custody-checked reader (`std::fs::read` off Windows, the
+    /// handle check on it) and hands the result to the judgment above; it
+    /// opens nothing itself.
+    #[test]
+    fn load_reads_through_the_custody_checked_reader() {
+        let code: String = include_str!("config.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let anchor = concat!(
+            "pub fn load",
+            "(state_dir: &Path) -> anyhow::Result<FileConfig> {"
+        );
+        let body = code
+            .split_once(anchor)
+            .unwrap_or_else(|| panic!("config.rs no longer contains `{anchor}`"))
+            .1
+            .split_once("\n}\n")
+            .expect("`load` is unclosed")
+            .0;
+        assert!(
+            body.contains(concat!(
+                "parse_read(&path, proxenos_ipc::",
+                "read_trusted_file(&path))"
+            )),
+            "{body}"
+        );
+        for opened in ["fs::read", "File::open", "read_to_string"] {
+            assert!(
+                !body.contains(opened),
+                "`load` opens nothing itself: {body}"
+            );
+        }
+    }
+
+    /// Astra review A8-01, the Windows glue: a `config.toml` granting another
+    /// principal refuses startup BEFORE it is parsed — the file holds no TOML,
+    /// so a parse would have named it a parse failure — naming the file and
+    /// the entry. In custody, the same bytes reach the parser.
+    #[cfg(windows)]
+    #[test]
+    fn a_config_granting_another_principal_is_refused_before_it_is_parsed() {
+        let dir = state_dir();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "this is [not toml\n").unwrap();
+        let parsed = format!("{:#}", load(dir.path()).unwrap_err());
+        assert!(
+            parsed.contains("parse daemon config"),
+            "INSTRUMENT: in custody, the file reaches the parser: {parsed}"
+        );
+        let status = std::process::Command::new("icacls")
+            .arg(&file)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let refused = format!("{:#}", load(dir.path()).unwrap_err());
+        assert!(
+            refused.contains("is not in this daemon's custody")
+                && refused.contains("(S-1-1-0)")
+                && refused.contains(&file.display().to_string()),
+            "{refused}"
+        );
+        assert!(!refused.contains("parse daemon config"), "{refused}");
     }
 
     // byzantion/1.3: the `[mesh]` table. These run in the DEFAULT gate — the
@@ -1381,7 +1578,7 @@ mod tests {
 
     #[test]
     fn mesh_absent_means_mesh_off() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "http_listen = \"127.0.0.1:1\"\n",
@@ -1396,7 +1593,7 @@ mod tests {
         // commitment, so they are pinned from the TOML side rather than only
         // from the struct: a rename here is a config break for every seat that
         // already wrote the old spelling.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "[grants]\n\
@@ -1420,7 +1617,7 @@ mod tests {
         // means nothing on its own, and an empty table resolves exactly as
         // enforce = "off". Deleting the table is a rollback; deleting the
         // grant-set file is not.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(dir.path().join("config.toml"), "[grants]\n").unwrap();
         let g = load(dir.path()).unwrap().grants.expect("table present");
         assert!(g.enforce.is_none(), "absent = off, applied at resolution");
@@ -1430,7 +1627,7 @@ mod tests {
 
     #[test]
     fn mesh_table_presence_is_enablement_even_when_empty() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(dir.path().join("config.toml"), "[mesh]\n").unwrap();
         let cfg = load(dir.path()).unwrap();
         let mesh = cfg.mesh.expect("an empty [mesh] table still means mesh ON");
@@ -1478,7 +1675,7 @@ mod tests {
     /// `entitlement::Settings::resolve`; this is the serde shape only.
     #[test]
     fn mesh_entitlement_subtable_parses_and_refuses_unknown_keys() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "[mesh]\n\
@@ -1501,7 +1698,7 @@ mod tests {
         );
         assert_eq!(ent.refresh_secs, Some(3600));
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "[mesh]\n[mesh.entitlement]\nbogus = 1\n",
@@ -1512,7 +1709,7 @@ mod tests {
 
     #[test]
     fn mesh_full_table_parses() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "[mesh]\n\
@@ -1592,7 +1789,7 @@ mod tests {
 
     #[test]
     fn mesh_rejects_unknown_keys_in_table_and_peer_entries() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(dir.path().join("config.toml"), "[mesh]\nbogus = 1\n").unwrap();
         assert!(load(dir.path()).is_err(), "unknown [mesh] key must refuse");
 
@@ -1743,7 +1940,7 @@ mod tests {
 
     #[test]
     fn mesh_rejects_a_zero_ssh_target_port_at_config_load() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "[mesh]\nserve_ssh = true\nssh_target_port = 0\n",
@@ -1764,7 +1961,7 @@ mod tests {
 
     #[test]
     fn mesh_peer_entry_requires_endpoint_id() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         std::fs::write(
             dir.path().join("config.toml"),
             "[[mesh.peers]]\nrelay_url = \"https://r\"\n",
@@ -1888,7 +2085,7 @@ mod tests {
     #[test]
     fn a_forward_seat_written_under_a_table_header_refuses_startup() {
         const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
 
         std::fs::write(
             dir.path().join("config.toml"),

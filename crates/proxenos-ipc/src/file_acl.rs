@@ -632,6 +632,58 @@ pub fn read_object_security(path: &Path) -> io::Result<SecurityRead> {
     if rc != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(rc as i32));
     }
+    // SAFETY: the call succeeded, so `sd` is the descriptor it allocated and
+    // `owner` and `dacl` point into it (`dacl` null for a NULL DACL).
+    unsafe { security_read(sd, owner, dacl) }
+}
+
+/// The owner and DACL of the object `file` opened, read off that handle
+/// rather than by name (gortyn/phase-8 Astra review A8-01), in
+/// [`read_object_security`]'s terms. `file` must carry `READ_CONTROL`, which
+/// a std read open does (`GENERIC_READ` includes it).
+fn read_handle_security(file: &File) -> io::Result<SecurityRead> {
+    let handle = file.as_raw_handle() as HANDLE;
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `handle` is the live handle `file` owns, borrowed for the call;
+    // the out-params are writable locals; nothing is allocated on failure
+    // (WIN32_ERROR-return idiom); on success `owner` and `dacl` point INTO
+    // `sd`, which `security_read` takes ownership of.
+    let rc = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    // SAFETY: as `read_object_security`'s: the call succeeded, so `sd` is the
+    // descriptor it allocated and `owner` and `dacl` point into it.
+    unsafe { security_read(sd, owner, dacl) }
+}
+
+/// The half [`read_object_security`] and [`read_handle_security`] share: the
+/// descriptor's protection flag, the owner and each DACL entry.
+///
+/// # Safety
+///
+/// `sd` is a `LocalAlloc`'d self-relative descriptor this call takes
+/// ownership of (freed when the returned read drops, or before an error
+/// returns), and `owner` and `dacl` point into it; `dacl` may be null (a NULL
+/// DACL).
+unsafe fn security_read(
+    sd: PSECURITY_DESCRIPTOR,
+    owner: PSID,
+    dacl: *mut ACL,
+) -> io::Result<SecurityRead> {
     let guard = LocalFreeGuard(sd);
     let mut control: SECURITY_DESCRIPTOR_CONTROL = 0;
     let mut revision: u32 = 0;
@@ -724,6 +776,48 @@ pub fn read_object_security(path: &Path) -> io::Result<SecurityRead> {
         sids,
         _sd: guard,
     })
+}
+
+/// Read `path` whole through ONE handle, trusting it only when the custody
+/// rule admits the file that handle opened (gortyn/phase-8 Astra review
+/// A8-01): the owner and DACL are read off the handle and judged by
+/// [`crate::state_custody`]'s [`crate::StateObject::File`] rule, then the bytes
+/// are read from the same handle. A by-name check beside a by-name read is two
+/// opens: a file another account could change, or remove once read, between
+/// them is judged on one object and consumed from another.
+///
+/// An absent file is the open's own `NotFound`, passed through unchanged (the
+/// caller's absent arm). A file the rule refuses, or whose owner and DACL
+/// cannot be read, is a [`crate::CustodyRefusal`] (kind `PermissionDenied`).
+/// Any other failure is the open's or the read's own error, and once the file
+/// is open never `NotFound`: only a file the open did not find is absent.
+pub fn read_trusted_file(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let present = |e: io::Error| {
+        if e.kind() == io::ErrorKind::NotFound {
+            io::Error::other(e)
+        } else {
+            e
+        }
+    };
+    let mut file = File::open(path)?;
+    let account = crate::current_process_user_sid().map_err(present)?;
+    let refused = |found: String| crate::CustodyRefusal {
+        path: path.to_path_buf(),
+        found,
+        account: account.clone(),
+    };
+    let read = read_handle_security(&file).map_err(|e| {
+        refused(format!(
+            "its owner and DACL could not be read off the handle that opened it ({e})"
+        ))
+    })?;
+    crate::state_custody(read.security(), &account, crate::StateObject::File)
+        .map_err(|violation| refused(read.describe(&violation)))?;
+    drop(read);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(present)?;
+    Ok(bytes)
 }
 
 /// Create the directory `path` (its parent must exist) owned by `owner_sid`
@@ -1063,5 +1157,41 @@ mod tests {
     fn missing_file_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         assert!(acl_grants_beyond_owner(&dir.path().join("absent")).is_err());
+    }
+
+    /// Astra review A8-01, the reader: in a directory in custody, a file that
+    /// inherits the two entries reads back whole; the same file granting
+    /// Everyone is a custody refusal (never `NotFound`) naming it by SID, its
+    /// bytes unread; an absent file is the open's own `NotFound`, no refusal.
+    #[test]
+    fn read_trusted_file_reads_an_inherited_file_and_refuses_one_granting_another() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        let file = dir.join("config.toml");
+        std::fs::write(&file, b"log_level = \"debug\"\n").unwrap();
+        assert_eq!(
+            read_trusted_file(&file).unwrap(),
+            b"log_level = \"debug\"\n"
+        );
+
+        apply_sddl(
+            &file,
+            &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FR;;;WD)"),
+        );
+        let refused = read_trusted_file(&file).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, file);
+        assert!(
+            refusal.found.starts_with("its DACL grants ") && refusal.found.ends_with(" (S-1-1-0)"),
+            "{}",
+            refusal.found
+        );
+
+        let absent = read_trusted_file(&dir.join("absent.toml")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound);
+        assert!(crate::custody_refusal(&absent).is_none());
     }
 }

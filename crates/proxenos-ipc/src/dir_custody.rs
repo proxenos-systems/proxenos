@@ -17,9 +17,14 @@
 //!
 //! The decision is here, platform-neutral, over entries already read, so its
 //! tables run on every lane; the read and the writes are `file_acl`'s
-//! (Windows), and `proxenos-store`'s `Store::open` is the one caller.
+//! (Windows). `proxenos-store`'s `Store::open` judges the directory and the
+//! files it opens; [`read_trusted_file`] judges a file the daemon reads before
+//! or beside the store (`config.toml`, gortyn/phase-8 Astra review A8-01) on
+//! the handle it reads through.
 
 use std::fmt;
+use std::io;
+use std::path::PathBuf;
 
 use crate::LOCAL_SYSTEM_SID;
 
@@ -258,6 +263,64 @@ pub fn state_dir_adoptable(security: &ObjectSecurity, daemon_sid: &str, empty: b
                 DaclEntry::Other(_) => false,
             })
         })
+}
+
+/// A file the daemon trusts, refused when it was read (gortyn/phase-8 Astra
+/// review A8-01): the file a custody-checked read opened fails the
+/// [`StateObject::File`] rule, or its owner and DACL could not be read off the
+/// handle that opened it. It travels inside the read's [`io::Error`], of kind
+/// `PermissionDenied`, so a caller's absent arm (`ErrorKind::NotFound`) never
+/// takes a refused file for a missing one; [`custody_refusal`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustodyRefusal {
+    /// The object refused.
+    pub path: PathBuf,
+    /// What was found, as [`CustodyViolation::describe`] states it, or why
+    /// the owner and DACL could not be read.
+    pub found: String,
+    /// The daemon's account SID.
+    pub account: String,
+}
+
+impl fmt::Display for CustodyRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} is not in this daemon's custody: {}. A file proxd trusts when it reads it must \
+             be owned by this daemon's account ({}), SYSTEM (S-1-5-18) or \
+             BUILTIN\\Administrators (S-1-5-32-544), and grant exactly that account and SYSTEM, \
+             nothing else (BUILTIN\\Administrators included); in a directory in custody, \
+             icacls <file> /reset leaves it exactly the directory's two entries. Refusing to \
+             trust a file another account could have written.",
+            self.path.display(),
+            self.found,
+            self.account
+        )
+    }
+}
+
+impl std::error::Error for CustodyRefusal {}
+
+impl From<CustodyRefusal> for io::Error {
+    fn from(refusal: CustodyRefusal) -> Self {
+        io::Error::new(io::ErrorKind::PermissionDenied, refusal)
+    }
+}
+
+/// The [`CustodyRefusal`] inside `error` when a custody-checked read refused;
+/// `None` for every plain read failure.
+pub fn custody_refusal(error: &io::Error) -> Option<&CustodyRefusal> {
+    error.get_ref()?.downcast_ref::<CustodyRefusal>()
+}
+
+/// Read `path` whole, exactly as [`std::fs::read`]: the twin of the Windows
+/// custody-checked read (`file_acl`), which judges the file rule on the handle
+/// it reads through. Off Windows the state directory's custody is its `0700`
+/// mode, which `Store::open` sets; nothing more is checked here, so the Unix
+/// path is the read it always was.
+#[cfg(not(windows))]
+pub fn read_trusted_file(path: &std::path::Path) -> io::Result<Vec<u8>> {
+    std::fs::read(path)
 }
 
 #[cfg(test)]
@@ -799,5 +862,45 @@ mod tests {
             owner_only_dir_sddl(OWN),
             format!("O:{OWN}D:P(A;OICI;FA;;;{OWN})(A;OICI;FA;;;SY)")
         );
+    }
+
+    /// Astra review A8-01: a refused read is never an absent file. The
+    /// refusal travels as `PermissionDenied`, so every caller's
+    /// `ErrorKind::NotFound` arm (the absent path) passes it by, and
+    /// [`custody_refusal`] finds it again; a plain failure, absent or not, is
+    /// no refusal. The message names the object, what was found and the rule.
+    #[test]
+    fn a_custody_refusal_is_never_absent_and_names_the_file_and_the_rule_table() {
+        let refusal = CustodyRefusal {
+            path: PathBuf::from(r"C:\state\config.toml"),
+            found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+            account: OWN.to_string(),
+        };
+        let refused = io::Error::from(refusal.clone());
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert_ne!(refused.kind(), io::ErrorKind::NotFound);
+        assert_eq!(custody_refusal(&refused), Some(&refusal));
+        // (case, a plain failure)
+        let plain: [(&str, io::Error); 3] = [
+            ("absent", io::Error::from(io::ErrorKind::NotFound)),
+            (
+                "denied by the OS",
+                io::Error::from(io::ErrorKind::PermissionDenied),
+            ),
+            ("a payload of another type", io::Error::other("refused")),
+        ];
+        for (case, error) in plain {
+            assert_eq!(custody_refusal(&error), None, "{case}");
+        }
+        let text = refused.to_string();
+        for named in [
+            r"C:\state\config.toml is not in this daemon's custody",
+            "its DACL grants Everyone (S-1-1-0)",
+            OWN,
+            "SYSTEM (S-1-5-18)",
+            "grant exactly that account and SYSTEM",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
     }
 }

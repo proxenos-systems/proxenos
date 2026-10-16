@@ -8,5 +8,6 @@ section: Changed
   directory granting anyone but its account and SYSTEM, or whose DACL is not
   protected with both entries inherited by files and subfolders at every
   depth, and refuses a `state.db`, its `-wal`, `-shm` or `-journal` file or
-  `config.toml` granting anyone else; a directory it creates is set that
-  way, and an existing one is migrated by hand.
+  `config.toml` granting anyone else (`config.toml` judged on the handle it
+  is read through, before startup uses it); a directory it creates is set
+  that way, and an existing one is migrated by hand.
