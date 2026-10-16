@@ -580,16 +580,21 @@ impl super::liveness::RailStatusSource for AppStoreServerApi {
         self.subscription_status(original_transaction_id, now_unix)
             .await
             .map(|entries| entries.into_iter().map(|e| e.transaction).collect())
-            .map_err(|e| match e {
-                // reqwest renders the request URL, and this one ends in the
-                // purchase's original transaction id: a per-root identifier
-                // in the operator log the bind path writes at ERROR
-                // (`future/0189`).
-                ClientError::Transport(e) => {
-                    super::liveness::RailUnavailable::new(ClientError::Transport(e.without_url()))
-                }
-                other => super::liveness::RailUnavailable::new(other),
-            })
+            .map_err(rail_unavailable)
+    }
+}
+
+/// The bind path's view of a failed status call, safe for its ERROR line.
+///
+/// reqwest renders the request URL into a transport error, and this URL ends
+/// in the purchase's original transaction id: a per-root identifier the bind
+/// path would write at ERROR (`future/0189`). The URL is stripped here.
+fn rail_unavailable(e: ClientError) -> super::liveness::RailUnavailable {
+    match e {
+        ClientError::Transport(e) => {
+            super::liveness::RailUnavailable::new(ClientError::Transport(e.without_url()))
+        }
+        other => super::liveness::RailUnavailable::new(other),
     }
 }
 
@@ -655,6 +660,34 @@ pub fn classify_key_probe(error: Option<&ClientError>) -> KeyProbeVerdict {
 mod tests {
     use super::*;
     use p256::ecdsa::signature::Verifier as _;
+
+    /// `future/0189`: a transport failure on the status call carries no
+    /// transaction id into the bind path's ERROR line. A real reqwest error
+    /// against a closed loopback port, on the status URL's shape.
+    #[tokio::test]
+    async fn a_rail_transport_error_names_no_transaction() {
+        let txn = "2000000000000999";
+        let url = format!("http://127.0.0.1:1/inApps/v1/subscriptions/{txn}");
+        let err = reqwest::Client::new()
+            .get(&url)
+            .send()
+            .await
+            .expect_err("nothing listens on port 1");
+        // The instrument: unmapped, the error names the transaction.
+        assert!(
+            ClientError::Transport(err.without_url().with_url(url.parse().unwrap()))
+                .to_string()
+                .contains(txn)
+        );
+        let err = reqwest::Client::new()
+            .get(&url)
+            .send()
+            .await
+            .expect_err("nothing listens on port 1");
+        let detail = rail_unavailable(ClientError::Transport(err)).detail;
+        assert!(!detail.contains(txn), "{detail}");
+        assert!(detail.contains("transport"), "{detail}");
+    }
     use p256::pkcs8::EncodePrivateKey as _;
 
     /// A throwaway `.p8`, generated in-process — no key material is committed.

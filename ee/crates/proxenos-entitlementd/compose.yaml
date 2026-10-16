@@ -93,7 +93,10 @@ services:
       # are separate worlds with separate notification URLs: a sandbox
       # transaction is refused by a production deployment and vice versa.
       PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID: "systems.proxenos.ProxenosRoot"
-      PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.relay.monthly,systems.proxenos.relay.yearly"
+      # The yearly plan only: the monthly id was never registered, and RT2-03's
+      # table (store::redemption_tier) maps it to nothing, so admitting it
+      # would let a purchase bind and then never redeem.
+      PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.relay.yearly"
       PROXENOS_ENTITLEMENT_APPSTORE_ENV: "production"
 
       # The App Store Connect API key, REQUIRED whenever the rail above is

@@ -556,7 +556,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0263: unfiled -->
 
-<!-- future/0264: unfiled -->
+**[0264](./0264-apple-billing-grace-is-not-modelled.md)** Apple's billing grace and billing retry are not modelled — Open · deferred-feature. not blocking. Billing Grace Period stays OFF in App Store Connect (operator ruling 2026-10-15, on PR #666's review); this item is what turning it on would need first.
 
 <!-- future/0265: unfiled -->
 

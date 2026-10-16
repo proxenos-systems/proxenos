@@ -3117,6 +3117,18 @@ async fn no_route_logs_a_per_root_identifier() {
     assert_eq!(status, StatusCode::OK);
     let first_pub = first.verifying_key().to_sec1_bytes().to_vec();
     post_voucher(&h.router, &encode_hex(&first_pub)).await;
+    // A root whose only row's plan buys nothing: the counts-only warning.
+    let tip = fresh_root();
+    app_store_row(
+        &h,
+        &encode_hex(&root_pub_hash(&tip)),
+        "txn-tip-log",
+        "systems.proxenos.tipjar.small",
+        "active",
+        Some(now_unix() + 86_400),
+    )
+    .await;
+    post_voucher(&h.router, &encode_hex(&tip)).await;
     let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
     let (status, _) = post_notification(
         &h.router,
@@ -3138,12 +3150,13 @@ async fn no_route_logs_a_per_root_identifier() {
         "rebound to a different mesh root",
         "voucher minted",
         "app store notification folded",
+        "buys no voucher tier",
     ] {
         assert!(journal.contains(line), "missing {line:?} in {journal}");
     }
 
     let mut forbidden = vec![txn.to_string()];
-    for key in [&first_pub, &holder_pub] {
+    for key in [&first_pub, &holder_pub, &tip] {
         let hash = root_pub_hash(key);
         forbidden.push(encode_hex(&hash)[..10].to_string());
         forbidden.push(format!("{:?}", &hash[..]));

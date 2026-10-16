@@ -35,6 +35,84 @@ use tokio_util::sync::CancellationToken;
 mod local_twin;
 mod path_open_spin;
 
+/// Everything the production log subscriber writes, for the journal tests
+/// (`future/0188`).
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .expect("capture lock")
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    /// Install the shipped subscriber at its DEFAULT filter, writing here.
+    /// The thread-local `set_default` guard (F-51: never a global install in
+    /// tests), so the test's runtime must be current-thread.
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        let sink = self.clone();
+        tracing::subscriber::set_default(proxenos_agora::logging::subscriber(None, move || {
+            sink.clone()
+        }))
+    }
+}
+
+/// The seats' own stack, which runs in the test's process and logs its own
+/// endpoint ids and relay URLs: not the relay's journal.
+const SEAT_SIDE_TARGETS: &[&str] = &[
+    "iroh::",
+    "iroh_relay::client",
+    "proxenos_mesh::",
+    "proxenos_ipc",
+];
+
+/// The captured lines the relay's journal would hold: every one except the
+/// in-process seats' stack, so agora's lines under every target
+/// (`proxenos_agora::*`, `agora`) and iroh-relay's server are all judged.
+fn relay_journal(captured: &Captured) -> Vec<String> {
+    let journal = String::from_utf8(captured.0.lock().expect("capture lock").clone())
+        .expect("the formatter writes UTF-8");
+    journal
+        .lines()
+        .filter(|line| {
+            // `<time> <LEVEL> <target>: …` (logging::SpanlessFormat).
+            let target = line.split_whitespace().nth(2).unwrap_or("");
+            !SEAT_SIDE_TARGETS
+                .iter()
+                .any(|seat| target.starts_with(seat))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// No line names the loopback client address or any of `ids`, as a hex
+/// prefix (iroh's short form included) or as a `[u8]` debug array: the
+/// fixture VALUES, never field names.
+fn assert_names_none(lines: &[String], ids: &[&[u8]]) {
+    let mut forbidden = vec!["127.0.0.1".to_string()];
+    for value in ids {
+        forbidden.push(proxenos_types::hex(value)[..10].to_string());
+        forbidden.push(format!("{value:?}"));
+    }
+    for line in lines {
+        for value in &forbidden {
+            assert!(
+                !line.contains(value.as_str()),
+                "the relay journal names a client ({value}): {line}"
+            );
+        }
+    }
+}
+
 const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -310,8 +388,12 @@ async fn reconciliation_refeeds_a_stale_coordinator() {
     agora.stop().await;
 }
 
+/// Also `future/0188`'s coordinator half: the open, notify, revoke and close
+/// lines this test drives name no member at the default filter.
 #[tokio::test]
 async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
+    let captured = Captured::default();
+    let _guard = captured.install();
     let dir = tempfile::tempdir().unwrap();
     let root = MeshRoot::generate();
     let (id_a, id_b) = (
@@ -379,6 +461,15 @@ async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
             );
         }
     }
+
+    let journal = relay_journal(&captured);
+    assert!(
+        ["coord_conn_opened", "notify_pushed", "coord_conn_revoked"]
+            .iter()
+            .all(|event| journal.iter().any(|line| line.contains(event))),
+        "the capture must see the coordinator's lifecycle lines; got {journal:?}"
+    );
+    assert_names_none(&journal, &[&id_a, &id_b]);
 
     agora.stop().await;
 }

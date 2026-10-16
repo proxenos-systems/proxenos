@@ -1535,14 +1535,22 @@ item below is indexed by `results/T8.1.jsonl`, registered in
 
 - **T8-1 — the preconditions and RT2-03 shipped (B1; future/0188 and
   future/0189 Resolved)** Five parts.
-  - **0188:** agora's journal formatter prints no span fields, and
-    `iroh_relay` is held at `error` after `RUST_LOG` is parsed. Every access
-    line is at `debug` (`crates/proxenos-agora/src/logging.rs`, `events.rs`).
+  - **0188, at the default filter:**
+    - agora's journal formatter prints no span fields;
+    - `iroh_relay` is capped at `error` by a filter on the journal layer,
+      which no `RUST_LOG` can widen;
+    - every access line, and every coordinator line's device id, is at
+      `debug` (`crates/proxenos-agora/src/logging.rs`, `events.rs`, and
+      `proxenos-mesh`'s `coord_server.rs`).
+
+    A `debug` filter still journals device ids. The operator's build-time
+    gate (2026-10-16) is T8.6's.
   - **Rule 1's paid-box change:** a non-PAID tier is refused as
     `invalid voucher (unknown_issuer)`, byte for byte, with no tier in any
     line (`access.rs`).
   - **0189:** no `info`+ line on any entitlementd route carries a root hash,
-    row id or transaction id. The rail error drops reqwest's URL.
+    row id or transaction id. The rail error drops reqwest's URL. An active
+    row whose plan buys nothing gets a counts-only warning.
     `compose.yaml` logs to journald, with the 14-day bound (N17, ruled
     2026-10-15) held by the host's `MaxRetentionSec` (`future/0283`).
   - **RT2-03:** redemption is the compiled-in `(rail, plan) → tier` table
@@ -1553,22 +1561,28 @@ item below is indexed by `results/T8.1.jsonl`, registered in
     clamp bounds a lapse at period end. It does not bound a refund that
     lands mid-period: a voucher already issued still admits new
     connections to its 7-day ceiling and live ones a day more, ~8 days
-    worst case (the residual byzantion/phase-10 decision 7 accepted;
-    reported to the operator 2026-10-16).
-  - **The owed sweep:** classified in PR #666; one runbook price was
-    corrected, and ADR 0028's title is listed for the operator.
+    worst case. This is the residual byzantion/phase-10 decision 7
+    accepted, and the operator ruled it stays (2026-10-16). Apple's Billing
+    Grace Period stays off; modelling it is `future/0264`.
+  - **The owed sweep:** classified in PR #666. The runbook's price, its
+    rider and `compose.yaml`'s monthly id were corrected. ADR 0028's title
+    is deferred, by the operator's ruling, to the ADR 0028 wording batch.
   - **Deviation (operator-approved, 2026-10-15):** the table returns the
     tier only; the signer column joins with the second signer (B4).
   - **Pinning tests, proved to discriminate:**
     - `local_twin::the_journal_names_no_client` (the access line spliced
       back to `info`);
     - `logging::tests::{no_line_carries_an_enclosing_spans_fields,
-      iroh_relay_is_error_only_even_under_a_debug_rust_log}` (the default
-      formatter; the directive dropped);
+      iroh_relay_is_error_only_whatever_rust_log_says}` (the default
+      formatter; the layer filter dropped);
+    - `publish_pushes_notify_and_tears_down_the_revoked_member` (a peer
+      spliced back onto a coordinator `info` line);
     - `access::tests::a_tier_mismatch_is_refused_as_an_unknown_issuer`
       (its arm removed);
     - `entitlementd::no_route_logs_a_per_root_identifier` (the root spliced
       back into the mint and bind lines);
+    - `appstore::client::tests::a_rail_transport_error_names_no_transaction`
+      (`without_url` removed);
     - the RT2-03 five (`a_plan_outside_the_table_mints_nothing`,
       `a_comp_row_still_mints_paid`,
       `mixed_rows_select_only_the_paid_row_in_either_order`,

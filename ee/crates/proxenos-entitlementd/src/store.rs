@@ -280,8 +280,6 @@ pub enum BindOutcome {
     Rebound {
         /// The new active row.
         id: i64,
-        /// The row deactivated in the same transaction.
-        previous_id: i64,
         /// The new cumulative count for this period.
         rebind_count: i64,
         /// The period the new row holds — `max(prior, presented)`, so a rebind
@@ -291,13 +289,11 @@ pub enum BindOutcome {
 }
 
 /// The result of [`SqliteSubscriptionRepo::apply_notification`]: what the fold
-/// decided, and which row (if any) it concerned.
+/// decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedFold {
     /// The decision — see [`crate::appstore::fold::RowMutation`].
     pub mutation: RowMutation,
-    /// The row the event concerned; `None` when no row holds the transaction.
-    pub row_id: Option<i64>,
 }
 
 /// Why a bind was refused. Distinct from [`StoreError`] because the rate arm
@@ -786,7 +782,6 @@ impl SqliteSubscriptionRepo {
 
                     BindOutcome::Rebound {
                         id,
-                        previous_id: prior_id,
                         rebind_count,
                         current_period_end: period,
                     }
@@ -903,7 +898,7 @@ impl SqliteSubscriptionRepo {
         }
 
         tx.commit().await?;
-        Ok(AppliedFold { mutation, row_id })
+        Ok(AppliedFold { mutation })
     }
 
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
@@ -931,9 +926,24 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         // The tier filter comes FIRST, before activity, scope or selection
         // (RT2-03). Filtering after selection would let an older row of
         // another plan be the one selected and hide a valid row of this tier.
-        let rows: Vec<Subscription> = self
-            .rows_for_root(root_pub_hash)
-            .await?
+        let all = self.rows_for_root(root_pub_hash).await?;
+        // An active row that buys no tier at all (a plan outside the table)
+        // mints nothing and would otherwise answer 404 without a trace; this
+        // is the operator's one signal. Counts only: no per-root identifier
+        // (future/0189). A row of ANOTHER tier is not this, and stays quiet.
+        let unredeemable = all
+            .iter()
+            .filter(|row| {
+                row.active_at(now_unix) && redemption_tier(row.rail, row.plan.as_deref()).is_none()
+            })
+            .count();
+        if unredeemable > 0 {
+            tracing::warn!(
+                rows = unredeemable,
+                "an active row's plan buys no voucher tier (RT2-03's table)"
+            );
+        }
+        let rows: Vec<Subscription> = all
             .into_iter()
             .filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))
             .collect();

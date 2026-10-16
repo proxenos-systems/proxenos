@@ -45,9 +45,7 @@ use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
 use crate::appstore::liveness::LivenessCheck;
 use crate::signer::VoucherSigner;
-use crate::store::{
-    RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _, redemption_tier,
-};
+use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
 use crate::subscribe::NonceStore;
 
 /// Operational voucher validity: 7 days — ADR 0028 decision 7's
@@ -505,15 +503,12 @@ async fn voucher(
         RootStatus::Active(row) => {
             // The mint never sees which rail paid — a comp voucher is
             // byte-indistinguishable from an app_store one by construction
-            // (the signer surface takes no rail input). The tier and the
-            // expiry both come from the ONE row `root_status` selected.
-            let Some(row_tier) = redemption_tier(row.rail, row.plan.as_deref()) else {
-                tracing::error!("the selected row redeems for no tier");
-                return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
-            };
+            // (the signer surface takes no rail input). The row was selected
+            // FOR `tier` (it passed the table), so the tier and the expiry
+            // both come from that one row.
             let minted = state.signer.mint(
                 &root_pub_sec1,
-                row_tier,
+                tier,
                 now,
                 voucher_expiry(now, row.current_period_end),
             );

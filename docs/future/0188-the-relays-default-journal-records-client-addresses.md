@@ -15,9 +15,12 @@
 > **Related:** `docs/prds/byzantion/phase-2-fleet-coordination.md` (the agora
 > data inventory, item 3), ADR 0012 §2, the ADR 0028 amendment (ratified 2026-10-15),
 > `future/0189` (the same class of gap at the entitlement service).
-> **Resolved:** release-readiness/T8.1 (2026-10-16) — option 1 shipped: no span
-> fields on any line, `iroh_relay` held at `error`, every access line at
-> `debug`. Option 2's journal bound is ops (N16, `future/0283`). See the close.
+> **Resolved:** release-readiness/T8.1 (2026-10-16) — at the DEFAULT filter
+> only: no span fields on any line, `iroh_relay` held at `error` by the
+> journal layer, every access and coordinator line naming a device at
+> `debug`. A `debug` filter still journals device ids; the build-time gate
+> (release builds carry none) is T8.6's. Option 2's bound is ops (N16,
+> `future/0283`). See the close.
 
 ## What is true today
 
@@ -67,12 +70,23 @@ has not been checked.
   - The subscriber's formatter writes the time, level, target and the
     event's own fields. It writes no span context, so iroh's `conn{peer=…}`
     reaches no line. ANSI colour is off.
-  - `iroh_relay=error` is added after `RUST_LOG` is parsed, so an operator's
-    `RUST_LOG=debug` still leaves iroh's peer-carrying WARN lines out.
-    Widening it takes a rebuild.
+  - `iroh_relay` is capped at `error` by a filter on the journal layer, not
+    an `EnvFilter` directive, so no `RUST_LOG` (a more specific target, a
+    span-scoped directive) can widen it. Widening it takes a rebuild.
+    (First built as a directive; PR #666's review showed a more specific
+    one outranked it.)
   - Every access line (`events.rs`) is at `debug`, the slot-less ones
     included: a slot-less `entitlement_deny` on a hosted relay names a
-    stranger's endpoint id.
+    stranger's endpoint id. So is the device id on every coordinator
+    lifecycle line (`proxenos-mesh` `coord_server.rs`, shared with proxd's
+    embedded coordinator): the event stays at `info`, and its peer moves to
+    a `debug` twin. The agora store's `snapshot_rejected` warning dropped
+    its peer, and the single-mesh sweep lines log counts.
+- **What it does not do:** a `debug` filter still journals device ids. The
+  operator's direction (2026-10-16) is a build-time gate: release builds
+  carry no device ids at any level, an identifying build is used for their
+  own seats, the dev relay or an incident, and it is not runtime-toggleable.
+  That is release-readiness T8.6's (the rig/release build split).
 - **Deviations:** none from option 1. Option 2's bound (N16) and its place
   in the box contract are ops; `future/0283` carries them with the move of
   the hosting infrastructure. Option 3 is the T8 PRD's data-inventory row
@@ -85,5 +99,9 @@ has not been checked.
     access line spliced back to `info`.
   - `logging::tests::no_line_carries_an_enclosing_spans_fields` fails with
     the default formatter spliced in.
-  - `logging::tests::iroh_relay_is_error_only_even_under_a_debug_rust_log`
-    fails with the directive spliced out.
+  - `logging::tests::iroh_relay_is_error_only_whatever_rust_log_says`
+    (`debug`, `iroh_relay::server=trace`, `[conn]=trace`) fails with the
+    layer filter spliced out.
+  - `publish_pushes_notify_and_tears_down_the_revoked_member` (the coord
+    binary) captures the coordinator's open, notify and revoke lines and
+    fails with the peer spliced back onto `notify_pushed`'s `info` line.

@@ -427,8 +427,9 @@ pub async fn subscribe(
                     current_period_end, ..
                 } => ("rebound", current_period_end),
             };
-            // The rebind case is the one worth noticing in operations; the
-            // root hash is the loggable identifier, never the key itself.
+            // The rebind case is the one worth noticing in operations. No line
+            // here names the root, its key, a row or the transaction: no
+            // per-root identifier at info or above (future/0189).
             match outcome {
                 BindOutcome::Rebound { rebind_count, .. } => tracing::warn!(
                     rebind_count,

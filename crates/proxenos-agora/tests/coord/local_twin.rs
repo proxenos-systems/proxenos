@@ -1437,24 +1437,6 @@ async fn a_matching_cached_voucher_rides_the_first_bind_with_the_issuer_offline(
     coordinator.stop().await;
 }
 
-/// Everything the production subscriber writes, for [`the_journal_names_no_client`].
-#[derive(Clone, Default)]
-struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Captured {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .expect("capture lock")
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// `future/0188`: with the shipped subscriber at its DEFAULT filter, the
 /// relay's journal names no client — no client address, no endpoint id, no
 /// slot root — across an admission and a slot-less refusal.
@@ -1462,21 +1444,16 @@ impl std::io::Write for Captured {
 /// It greps for the fixture VALUES, in every form a formatter could render
 /// them (hex, a hex prefix such as iroh's short form, and the `[u8]` debug
 /// array), never for field names: a renamed field must not turn the check
-/// green. Only the relay side's lines are judged (targets `proxenos_agora`
-/// and `iroh_relay::server`); the seats in this process log their own ids,
-/// which are not the relay's journal.
+/// green. Every line is judged except the in-process seats' own stack
+/// (`crate::SEAT_SIDE_TARGETS`), which is not the relay's journal.
 ///
 /// The subscriber is the thread-local `set_default` guard (the repo rule, F-51:
 /// never a global install in tests), so the runtime is current-thread: the
 /// relay's tasks and this test's run on the one thread the guard covers.
 #[tokio::test(flavor = "current_thread")]
 async fn the_journal_names_no_client() {
-    let captured = Captured::default();
-    let sink = captured.clone();
-    let _guard =
-        tracing::subscriber::set_default(proxenos_agora::logging::subscriber(None, move || {
-            sink.clone()
-        }));
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
 
     let dir = tempfile::tempdir().unwrap();
     let paid = seat_id(dir.path(), "paid");
@@ -1498,33 +1475,14 @@ async fn the_journal_names_no_client() {
     // Both decisions happened, so every line they could write was written.
     assert!(twin.recorded("allow", None) && twin.recorded("entitlement_deny", None));
 
-    let journal = String::from_utf8(captured.0.lock().expect("capture lock").clone())
-        .expect("the formatter writes UTF-8");
-    let relay_lines: Vec<&str> = journal
-        .lines()
-        .filter(|line| line.contains("proxenos_agora") || line.contains("iroh_relay::server"))
-        .collect();
+    let relay_lines = crate::relay_journal(&captured);
     // The instrument fires: `relay::spawn` warns about plain HTTP at startup.
     assert!(
         relay_lines
             .iter()
             .any(|line| line.contains("plain-HTTP relay")),
-        "the capture must see the relay's own lines; got {journal:?}"
+        "the capture must see the relay's own lines; got {relay_lines:?}"
     );
-
     let root_hash = proxenos_mesh_cert::root_pub_hash(&twin.root.root_public_sec1());
-    let mut forbidden = vec!["127.0.0.1".to_string()];
-    for value in [&paid[..], &unpaid[..], &root_hash[..]] {
-        let hex = proxenos_types::hex(value);
-        forbidden.push(hex[..10].to_string());
-        forbidden.push(format!("{value:?}"));
-    }
-    for line in &relay_lines {
-        for value in &forbidden {
-            assert!(
-                !line.contains(value.as_str()),
-                "the relay journal names a client ({value}): {line}"
-            );
-        }
-    }
+    crate::assert_names_none(&relay_lines, &[&paid, &unpaid, &root_hash]);
 }

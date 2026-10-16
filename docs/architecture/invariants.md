@@ -4580,9 +4580,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   emit byte-identically and the six hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
   `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
-  also traced regardless of the sink, so the emission LEVEL follows the
-  attribution: slot-attributed lines emit at `debug` (below the binary's `info`
-  default) and slot-less lines at `info`. Unsetting `events_jsonl` is therefore
+  also traced regardless of the sink, at `debug` (below the binary's `info`
+  default); the journal formatter prints no span fields and holds `iroh_relay`
+  at `error` (`future/0188`). Unsetting `events_jsonl` is therefore
   half the ZDR mitigation and the filter is the other half — a hosted deployment
   running at `debug` on a persistent journal retains the paying roster with the
   sink off. `membership_is_empty`

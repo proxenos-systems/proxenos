@@ -312,8 +312,12 @@ Two riders worth knowing:
   and Root needs IAP plus keychain sharing.
 - **The sandbox product ids are NAMESPACED, not identical to production.**
   *(AS-BUILT, 2026-07-27 — this rider previously asked for identical ids.)* The
-  rehearsal registers `dustin.douglas.relay.monthly` / `.yearly`; production
-  keeps `systems.proxenos.relay.monthly` / `.yearly`.
+  rehearsal registered `dustin.douglas.relay.monthly` / `.yearly`. Production
+  is `systems.proxenos.relay.yearly` only (§3), and the beta ring
+  `systems.proxenos.beta.relay.yearly`. *(Since release-readiness T8.1,
+  2026-10-16, a product id must also be in the compiled-in redemption table,
+  "Which purchases redeem": the rehearsal ids are not, so a rehearsal purchase
+  binds but never redeems.)*
 
   The original reasoning stands as far as it goes — product ids are unique per
   *account*, so a personal-team claim should not block the PBC team — but the
@@ -369,6 +373,10 @@ per account and never reusable, so **never register a monthly id**: it buys
 nothing here (see "Which purchases redeem").
 
 Add the **14-day introductory offer** to the group.
+
+**Billing Grace Period: OFF.** Turning it on requires grace modelling first
+(`future/0264`). With it off, Apple treats a failed renewal as not entitled
+during billing retry, which is what the voucher's period-end clamp assumes.
 
 ### 4. Paid Applications agreement + tax and banking — ACTIVE
 
