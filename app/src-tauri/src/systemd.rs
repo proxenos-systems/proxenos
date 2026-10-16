@@ -160,34 +160,26 @@ fn exec_path_for(source: &Path, is_bundled: bool, stable: &Path) -> PathBuf {
     }
 }
 
-/// The pure copy (testable without the real state dir): create `dest`'s parent,
-/// copy via a temp file, mark it executable, then atomically rename into place.
-/// The rename (not a copy onto `dest`) is what lets a refresh replace a `proxd`
-/// (or the VMM beside it) that is currently running — the live process keeps
+/// Copy `src` to the temp name `tmp` beside its destination and mark it
+/// executable: the STAGE half of an install. [`deploy_bundled_copies`] renames
+/// it over the destination once every file is staged. The rename (not a copy
+/// onto the destination) is what lets a refresh replace a `proxd` (or the VMM
+/// or helper beside it) that is currently running — the live process keeps
 /// the old inode, the name points at the new one (a direct copy onto a busy
 /// binary would `ETXTBSY`).
-fn deploy_executable_copy_to(src: &Path, dest: &Path) -> Result<PathBuf, AppError> {
-    let dir = dest
-        .parent()
-        .ok_or_else(|| AppError::local("io", "stable binary path has no parent"))?;
-    std::fs::create_dir_all(dir)
-        .map_err(|e| AppError::local("io", format!("create proxd bin dir: {e}")))?;
-    let tmp = dest.with_extension("tmp");
-    std::fs::copy(src, &tmp).map_err(|e| {
+fn stage_executable_copy(src: &Path, tmp: &Path) -> Result<(), AppError> {
+    std::fs::copy(src, tmp).map_err(|e| {
         AppError::local(
             "io",
             format!("copy {} to {}: {e}", src.display(), tmp.display()),
         )
     })?;
-    let mut perms = std::fs::metadata(&tmp)
+    let mut perms = std::fs::metadata(tmp)
         .map_err(|e| AppError::local("io", format!("stat staged {}: {e}", tmp.display())))?
         .permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-    std::fs::set_permissions(&tmp, perms)
-        .map_err(|e| AppError::local("io", format!("chmod staged {}: {e}", tmp.display())))?;
-    std::fs::rename(&tmp, dest)
-        .map_err(|e| AppError::local("io", format!("install {}: {e}", dest.display())))?;
-    Ok(dest.to_path_buf())
+    std::fs::set_permissions(tmp, perms)
+        .map_err(|e| AppError::local("io", format!("chmod staged {}: {e}", tmp.display())))
 }
 
 /// The executables a bundle carries beside `proxd` that the daemon looks for
@@ -202,8 +194,22 @@ const BUNDLED_SIBLINGS: [&str; 2] = ["firecracker", "proxenos-factor"];
 /// without one removes the sibling an earlier bundle left, so the daemon never
 /// runs another build's VMM or helper (a missing VMM falls back to
 /// config.toml / `PATH`; a missing helper means no YubiKey approval).
+///
+/// Every file is STAGED beside its destination before any name moves, and
+/// `proxd` is renamed LAST: a failure while staging leaves the old set
+/// untouched, and a failure removing or renaming a sibling leaves the old
+/// `proxd` in place — never a new `proxd` beside an old build's helper, which
+/// the next start would run and the refresh offer (it compares `proxd`
+/// versions only) would never flag. The staged temps are removed on failure.
 fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppError> {
-    deploy_executable_copy_to(proxd_source, stable)?;
+    let dir = stable
+        .parent()
+        .ok_or_else(|| AppError::local("io", "stable binary path has no parent"))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AppError::local("io", format!("create proxd bin dir: {e}")))?;
+    // (source, destination) in install order, proxd LAST.
+    let mut installs: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut stale: Vec<PathBuf> = Vec::new();
     for name in BUNDLED_SIBLINGS {
         let stable_sibling = stable.with_file_name(name);
         match proxd_source
@@ -211,10 +217,21 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
             .map(|d| d.join(name))
             .filter(|p| p.is_file())
         {
-            Some(sibling) => {
-                deploy_executable_copy_to(&sibling, &stable_sibling)?;
-            }
-            None => match std::fs::remove_file(&stable_sibling) {
+            Some(sibling) => installs.push((sibling, stable_sibling)),
+            None => stale.push(stable_sibling),
+        }
+    }
+    installs.push((proxd_source.to_path_buf(), stable.to_path_buf()));
+
+    let mut staged: Vec<PathBuf> = Vec::new();
+    let outcome = (|| -> Result<(), AppError> {
+        for (src, dest) in &installs {
+            let tmp = dest.with_extension("tmp");
+            staged.push(tmp.clone());
+            stage_executable_copy(src, &tmp)?;
+        }
+        for stable_sibling in &stale {
+            match std::fs::remove_file(stable_sibling) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
@@ -223,10 +240,21 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
                         format!("remove stale {}: {e}", stable_sibling.display()),
                     ));
                 }
-            },
+            }
+        }
+        for (_, dest) in &installs {
+            std::fs::rename(dest.with_extension("tmp"), dest)
+                .map_err(|e| AppError::local("io", format!("install {}: {e}", dest.display())))?;
+        }
+        Ok(())
+    })();
+    if outcome.is_err() {
+        // Best effort: a temp already renamed into place is simply gone.
+        for tmp in &staged {
+            let _ = std::fs::remove_file(tmp);
         }
     }
-    Ok(())
+    outcome
 }
 
 /// The version a `proxd` binary reports (`proxd --version` → `proxd X.Y.Z`),
@@ -611,14 +639,13 @@ mod tests {
         std::fs::write(&src, b"#!/bin/sh\necho hi\n").unwrap();
         // Non-executable source + a not-yet-existing nested dest dir.
         let dest = dir.path().join("bin/proxd");
-        let got = deploy_executable_copy_to(&src, &dest).unwrap();
-        assert_eq!(got, dest);
+        deploy_bundled_copies(&src, &dest).unwrap();
         assert!(dest.exists());
         let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111, "the copied proxd must be executable");
         // A re-copy (the refresh path) overwrites an existing dest in place.
         std::fs::write(&src, b"#!/bin/sh\necho hi2\n").unwrap();
-        deploy_executable_copy_to(&src, &dest).unwrap();
+        deploy_bundled_copies(&src, &dest).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\necho hi2\n");
         // No leftover temp file beside the dest.
         assert!(!dest.with_extension("tmp").exists());
@@ -665,6 +692,77 @@ mod tests {
             }
             // And again, with nothing to remove: not an error.
             deploy_bundled_copies(&proxd, &stable).unwrap();
+        }
+    }
+
+    /// S8 (gortyn/7 secreview): an update is all-or-nothing for `proxd`. A
+    /// failure staging a sibling, installing one, or removing a stale one
+    /// leaves the OLD `proxd` in place (proxd is renamed last), with no staged
+    /// temp left behind — never a new `proxd` beside an old build's helper.
+    /// Each fault is a directory where a file goes, so it fails even as root.
+    #[test]
+    fn a_failed_sibling_leaves_the_old_proxd_in_place() {
+        let rows: [(&str, &str, bool); 3] = [
+            // (row, the directory planted in state/bin, bundle carries the helper)
+            ("staging the helper fails", "proxenos-factor.tmp", true),
+            ("installing the helper fails", "proxenos-factor", true),
+            ("removing a stale helper fails", "proxenos-factor", false),
+        ];
+        for (row, planted, carries_helper) in rows {
+            let dir = tempfile::tempdir().unwrap();
+            let appdir_bin = dir.path().join("AppDir/usr/bin");
+            std::fs::create_dir_all(&appdir_bin).unwrap();
+            let proxd = appdir_bin.join("proxd");
+            let state_bin = dir.path().join("state/bin");
+            let stable = state_bin.join("proxd");
+
+            // Build A, installed whole.
+            std::fs::write(&proxd, b"proxd-a").unwrap();
+            for sibling in BUNDLED_SIBLINGS {
+                std::fs::write(appdir_bin.join(sibling), format!("{sibling}-a")).unwrap();
+            }
+            deploy_bundled_copies(&proxd, &stable).unwrap();
+
+            // Build B, with the fault planted.
+            std::fs::write(&proxd, b"proxd-b").unwrap();
+            std::fs::write(appdir_bin.join("firecracker"), b"firecracker-b").unwrap();
+            if carries_helper {
+                std::fs::write(appdir_bin.join("proxenos-factor"), b"proxenos-factor-b").unwrap();
+            } else {
+                std::fs::remove_file(appdir_bin.join("proxenos-factor")).unwrap();
+            }
+            let fault = state_bin.join(planted);
+            let _ = std::fs::remove_file(&fault);
+            std::fs::create_dir_all(fault.join("occupied")).unwrap();
+
+            assert!(
+                deploy_bundled_copies(&proxd, &stable).is_err(),
+                "{row}: the update must fail"
+            );
+            assert_eq!(
+                std::fs::read(&stable).unwrap(),
+                b"proxd-a",
+                "{row}: build A's proxd must stay in place"
+            );
+            assert!(
+                !stable.with_extension("tmp").exists(),
+                "{row}: no staged proxd left behind"
+            );
+            if planted.ends_with(".tmp") {
+                // Nothing moved: build A's whole set is intact, and the one
+                // staged sibling is gone again.
+                for sibling in BUNDLED_SIBLINGS {
+                    assert_eq!(
+                        std::fs::read(state_bin.join(sibling)).unwrap(),
+                        format!("{sibling}-a").as_bytes(),
+                        "{row}: build A's {sibling} untouched"
+                    );
+                }
+                assert!(
+                    !state_bin.join("firecracker.tmp").exists(),
+                    "{row}: no staged firecracker left behind"
+                );
+            }
         }
     }
 
