@@ -108,6 +108,16 @@ if [[ -n "$FLEET_BASE_IMAGE" ]]; then
   fi
 fi
 
+# Forward every PROXENOS_REQUIRE_* switch set here (REQUIRE_LANDLOCK,
+# REQUIRE_SECCOMP_PROBE, ...). Each turns a self-skipping privileged test into a
+# hard failure; dropped on the way to the box, the gate passes with the tests it
+# was told to require deferred, a fail-open instrument (T7d, 2026-10-15).
+require_env=""
+while IFS='=' read -r name _; do
+  [[ "$name" =~ ^PROXENOS_REQUIRE_[A-Z0-9_]+$ ]] || continue
+  require_env+="export ${name}=$(printf '%q' "${!name}");"
+done < <(env)
+
 # Promotion and the gate are one locked child. Excluding target from the
 # stage->stable rsync both preserves the stable incremental cache and protects
 # it from --delete. The staging tree is removed on every child exit.
@@ -121,7 +131,7 @@ rsync -a --delete --checksum \
   --exclude app/src-tauri/gen/ \"\$stage/\" \"\$stable/\"
 cd \"\$stable\"
 find . -path ./target -prune -o -type f -print0 | xargs -0 touch
-${base_img} scripts/gate.sh${remote_args}"
+${base_img}${require_env} scripts/gate.sh${remote_args}"
 promote_q="$(printf '%q' "$promote")"
 
 # Serialize against other heavy work on the box. A full gate saturates it by

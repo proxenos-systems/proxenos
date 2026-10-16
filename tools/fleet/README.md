@@ -84,6 +84,13 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   queued/refused cases hermetically with fake SSH and a real local rsync.
   `remote-sh` uses its own disposable scratch tree unless `--no-sync` is given,
   so an interactive sync cannot rewrite the stable gate sources either.
+- **`PROXENOS_REQUIRE_*` switches travel with the gate.** ssh carries no local
+  environment, so remote-gate exports every `PROXENOS_REQUIRE_*` variable set
+  where you run it (e.g. `PROXENOS_REQUIRE_LANDLOCK=1
+  PROXENOS_REQUIRE_SECCOMP_PROBE=1 tools/fleet/remote-gate`) into the remote
+  gate, quoted. Before 2026-10-15 they were silently dropped, so a gated test
+  could defer on the box while the gate read green. `test-remote-gate.sh`
+  pins the forwarding; its fake ssh strips them as real ssh would.
 - **No target-dir aliasing, no override.** The tree lands in `FLEET_LINUX_DIR` (its
   own dir, distinct from any native checkout), so its **in-tree `target/`** is already
   isolated. remote-gate sets **no `CARGO_TARGET_DIR` override** — one would redirect
