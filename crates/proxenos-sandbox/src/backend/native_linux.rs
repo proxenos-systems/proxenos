@@ -712,28 +712,33 @@ impl NativeLinuxBackend {
                         .and_then(|r| r.memory().as_ref())
                         .is_some_and(|m| m.swap().is_some());
                     let err = match err {
-                        // Row R6a (operator ruling 2026-10-15, option B): under
-                        // the AppArmor userns restriction a libcontainer failure
-                        // is most likely that restriction, and `internal` would
-                        // reach the client as a bare "internal error". Refuse
-                        // `unavailable` with the hedged cause and both fixes;
-                        // the libcontainer detail goes to the log only.
-                        SandboxError::Backend(detail)
-                            if !facts.root && facts.apparmor_restricts_userns =>
-                        {
-                            tracing::warn!(
-                                sandbox_id = %sandbox_id,
-                                error = %detail,
-                                "container create failed under the AppArmor userns restriction"
-                            );
-                            SandboxError::TierUnavailable(host_posture::apparmor_likely_cause(true))
-                        }
                         SandboxError::Backend(detail) => {
                             let note = super::presumed_swap_note(
                                 swap_written,
                                 super::host_has_cgroup_swap_accounting(),
                             );
-                            SandboxError::Backend(format!("{detail}{note}"))
+                            // Row R6a (operator ruling 2026-10-15, option B): under
+                            // the AppArmor userns restriction a libcontainer failure
+                            // is most likely that restriction, and `internal` would
+                            // reach the client as a bare "internal error". Refuse
+                            // `unavailable` with the hedged cause and both fixes,
+                            // logging the full libcontainer error. The swap note is
+                            // EVIDENCE (the host proved no swap accounting after a
+                            // presumed write), so where it fires it outranks the
+                            // AppArmor presumption and the failure keeps its
+                            // `Backend` shape.
+                            if host_posture::relabel_as_apparmor(&facts, !note.is_empty()) {
+                                tracing::warn!(
+                                    sandbox_id = %sandbox_id,
+                                    error = %detail,
+                                    "container create failed under the AppArmor userns restriction"
+                                );
+                                SandboxError::TierUnavailable(host_posture::apparmor_likely_cause(
+                                    true,
+                                ))
+                            } else {
+                                SandboxError::Backend(format!("{detail}{note}"))
+                            }
                         }
                         other => other,
                     };

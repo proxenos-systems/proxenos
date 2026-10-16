@@ -93,8 +93,9 @@ enum Command {
     /// startup (ADR 0008). Exits 1 when proxd in that mode would refuse
     /// container sandbox creates here. Not applicable off Linux.
     Sandbox {
-        /// Classify for this mode instead of the current user's (e.g.
-        /// `--mode root` to check the root unit from a user shell).
+        /// Classify for this mode instead of the one the current user's real
+        /// uid selects. `--mode root` is for diagnosis only: root mode is
+        /// unsupported in this release and no root unit ships.
         #[arg(long, value_enum)]
         mode: Option<sandbox::ModeArg>,
     },
@@ -553,10 +554,11 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 
 /// Can this host arm a Landlock ruleset?
 ///
-/// A DUPLICATE of `proxenos_sandbox::backend::kernel_features::
-/// probe_landlock_support` — keep the two in lockstep. This binary is
-/// deliberately backend-crate-free (the Windows-arm precedent), the same
-/// reason `FIRECRACKER_PINNED_VERSION_LINE` is duplicated above.
+/// The SAME build `proxenos_sandbox::backend::kernel_features::
+/// probe_landlock_support` runs: `host_posture::probe::landlock_v1_armed`,
+/// compiled into this binary via `sandbox.rs`'s `#[path]` include (this binary
+/// stays backend-crate-free, the Windows-arm precedent), so the two answers
+/// cannot drift.
 ///
 /// ABI **v1** (kernel 5.13) is the floor, not v2: the 9p share server's
 /// confinement rests entirely on the v1 access bits. `HardRequirement` is
@@ -572,13 +574,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 /// exists to surface (repo-correctness M1/R1).
 #[cfg(target_os = "linux")]
 fn landlock_can_be_armed() -> bool {
-    use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
-
-    Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_all(ABI::V1))
-        .and_then(|r| r.create())
-        .is_ok()
+    sandbox::host_posture::probe::landlock_v1_armed()
 }
 
 /// The operator-facing advisory for a host that cannot arm Landlock.

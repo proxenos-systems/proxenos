@@ -13,14 +13,15 @@ use anyhow::Result;
 
 #[path = "../../proxenos-sandbox/src/backend/host_posture.rs"]
 #[allow(dead_code)] // the daemon-side `Posture::log` is unused here
-mod host_posture;
+pub(crate) mod host_posture;
 
 use host_posture::Posture;
 
 /// Which mode to classify for.
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub(crate) enum ModeArg {
-    /// A daemon started as root (a system unit).
+    /// A daemon started as root: UNSUPPORTED in this release, kept for
+    /// diagnosis.
     Root,
     /// A daemon started as a non-root user (the shipped user unit).
     Rootless,
@@ -54,18 +55,33 @@ fn render(posture: &Posture, mode_source: &str) -> (String, bool) {
     (out, refused)
 }
 
+/// The real uid from a `/proc/<pid>/status` body: the first field of its
+/// `Uid:` line (real, effective, saved, filesystem).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn real_uid_from_status(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|uid| uid.parse().ok())
+}
+
 /// The subcommand body.
 pub(crate) fn sandbox(mode: Option<ModeArg>) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::MetadataExt;
         let (root, source) = match mode {
             Some(ModeArg::Root) => (true, "as asked with --mode"),
             Some(ModeArg::Rootless) => (false, "as asked with --mode"),
-            // procfs's /proc/self is owned by this process's euid.
-            None => match std::fs::metadata("/proc/self").map(|m| m.uid()) {
-                Ok(uid) => (uid == 0, "this shell's user"),
-                Err(e) => anyhow::bail!("cannot read /proc/self: {e}"),
+            // The REAL uid, the one proxd selects its mode from
+            // (`getuid()` in proxenos-daemon's main.rs).
+            None => match std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .as_deref()
+                .and_then(real_uid_from_status)
+            {
+                Some(uid) => (uid == 0, "this shell's real uid"),
+                None => anyhow::bail!("cannot read the real uid from /proc/self/status"),
             },
         };
         let (report, refused) = render(
@@ -111,6 +127,16 @@ mod tests {
     }
 
     #[test]
+    fn the_mode_comes_from_the_real_uid_not_the_effective_one() {
+        let setuid_like =
+            "Name:\tproxenos-doctor\nUid:\t1000\t0\t0\t0\nGid:\t1000\t1000\t1000\t1000\n";
+        assert_eq!(real_uid_from_status(setuid_like), Some(1000));
+        assert_eq!(real_uid_from_status("Uid:\t0\t0\t0\t0\n"), Some(0));
+        assert_eq!(real_uid_from_status("Name:\tx\n"), None);
+        assert_eq!(real_uid_from_status("Uid:\tnope\n"), None);
+    }
+
+    #[test]
     fn sandbox_subcommand_parses() {
         use crate::{Args, Command};
         use clap::Parser;
@@ -129,10 +155,10 @@ mod tests {
 
     #[test]
     fn report_per_outcome() {
-        let (ok, refused) = render(&classify(&capable(false)), "this shell's user");
+        let (ok, refused) = render(&classify(&capable(false)), "this shell's real uid");
         assert!(!refused);
         assert!(
-            ok.contains("  mode: rootless (this shell's user)\n"),
+            ok.contains("  mode: rootless (this shell's real uid)\n"),
             "{ok}"
         );
         assert!(ok.contains("NOT against metadata writes"), "{ok}");

@@ -26,12 +26,14 @@ With it loaded, a rootless create on Ubuntu 24.04+ runs like any other host.
   `proxenos-doctor sandbox` prints the same WARN with both fixes (a profile
   granting `userns`, or the sysctl set to 0). See `backend/host_posture.rs`,
   `Residual::UsernsPresumedRestricted`.
-- A create on such a host is NOT refused: the sysctl cannot show whether a
-  profile already lifts it. If it fails, it fails inside libcontainer as
-  `internal`, and the app shows "internal error". How that late failure is
-  labelled for the client (a hedged `unavailable` "likely cause", or a
-  decisive probe) is a separate operator question. For packaged installs, this
-  profile makes it mostly moot. An unpackaged or dev run still meets it.
+- A create on such a host is NOT refused up front: the sysctl cannot show
+  whether a profile already lifts it. If the create then fails inside
+  libcontainer, the client gets `unavailable` with a hedged "likely cause:
+  AppArmor's unprivileged-userns restriction…" and both fixes
+  (`host_posture::apparmor_likely_cause`, option B, operator 2026-10-15). The
+  full libcontainer error goes to proxd's log, and where the swap-accounting
+  note fires, it outranks the label. The decisive probe that would replace the
+  label is `docs/future/0279`.
 
 ## When this ships, narrow the hint in the same change
 

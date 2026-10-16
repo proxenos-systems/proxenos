@@ -322,6 +322,15 @@ pub fn apparmor_likely_cause(detail_logged: bool) -> String {
     )
 }
 
+/// Whether a rootless create's libcontainer failure is relabelled with
+/// [`apparmor_likely_cause`] (row R6a, option B). The swap-accounting note is
+/// EVIDENCE (the host proved no swap accounting after a presumed write), so
+/// where it fired it outranks the AppArmor presumption and the failure keeps
+/// its `Backend` shape.
+pub fn relabel_as_apparmor(f: &HostFacts, swap_note_fired: bool) -> bool {
+    !swap_note_fired && !f.root && f.apparmor_restricts_userns
+}
+
 /// The scenario table (ADR 0008 decision 3), as a pure function.
 pub fn classify(f: &HostFacts) -> Posture {
     let mut residuals = Vec::new();
@@ -513,20 +522,35 @@ pub mod probe {
     /// `restrict_self()` needs `PR_SET_NO_NEW_PRIVS`, which a probe must
     /// never set on the calling thread.
     pub fn landlock_level() -> LandlockLevel {
-        use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
-        let armed = |abi| {
-            Ruleset::default()
-                .set_compatibility(CompatLevel::HardRequirement)
-                .handle_access(AccessFs::from_all(abi))
-                .and_then(|r| r.create())
-                .is_ok()
-        };
-        if !armed(ABI::V1) {
+        if !landlock_v1_armed() {
             LandlockLevel::Unavailable
-        } else if armed(ABI::V3) {
+        } else if landlock_armed(landlock::ABI::V3) {
             LandlockLevel::Full
         } else {
             LandlockLevel::NoTruncate
+        }
+    }
+
+    /// Landlock can arm a ruleset with the full ABI-v1 access set: the ONE
+    /// "is Landlock here" probe (the container posture, the Firecracker
+    /// tier's `kernel_features::probe_landlock_support`, and the doctor all
+    /// call it).
+    pub fn landlock_v1_armed() -> bool {
+        landlock_armed(landlock::ABI::V1)
+    }
+
+    fn landlock_armed(abi: landlock::ABI) -> bool {
+        use landlock::{Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
+        match Ruleset::default()
+            .set_compatibility(CompatLevel::HardRequirement)
+            .handle_access(AccessFs::from_all(abi))
+            .and_then(|r| r.create())
+        {
+            Ok(_ruleset_fd) => true,
+            Err(e) => {
+                tracing::debug!(error = %e, ?abi, "landlock ruleset at this ABI cannot be armed");
+                false
+            }
         }
     }
 
@@ -839,12 +863,16 @@ mod tests {
                 residuals,
                 refusals,
             };
-            assert_eq!(classify(&facts), want, "{name}");
-            assert_eq!(
-                want.refusal_message().is_some(),
-                !want.refusals.is_empty(),
-                "{name}: a refusal message exists iff a refusal does"
-            );
+            let got = classify(&facts);
+            assert_eq!(got, want, "{name}");
+            let msg = got.refusal_message();
+            assert_eq!(msg.is_some(), !got.refusals.is_empty(), "{name}");
+            for r in &got.refusals {
+                assert!(
+                    msg.as_deref().is_some_and(|m| m.contains(r.describe())),
+                    "{name}: the create message names {r:?}"
+                );
+            }
         }
     }
 
@@ -884,6 +912,30 @@ mod tests {
         Refusal::UsernsMaxZero,
         Refusal::NoSystemd,
     ];
+
+    /// R6a's relabel rule: rootless, the AppArmor sysctl set, and no swap
+    /// evidence. Splicing the swap clause out fails the second row.
+    #[test]
+    fn the_apparmor_relabel_yields_to_swap_evidence_and_root() {
+        let r6a = HostFacts {
+            apparmor_restricts_userns: true,
+            ..capable_rootless()
+        };
+        let rows: [(&str, HostFacts, bool, bool); 4] = [
+            ("R6a, no swap note", r6a, false, true),
+            ("R6a, the swap note fired", r6a, true, false),
+            ("R2, no restriction", capable_rootless(), false, false),
+            (
+                "root under the sysctl",
+                HostFacts { root: true, ..r6a },
+                false,
+                false,
+            ),
+        ];
+        for (name, facts, swap, want) in rows {
+            assert_eq!(relabel_as_apparmor(&facts, swap), want, "{name}");
+        }
+    }
 
     #[test]
     fn the_apparmor_likely_cause_is_hedged_and_names_both_fixes() {
