@@ -231,7 +231,7 @@ lane only.
 | W37 | `09815f24` | every: `config::tests::main_warns_on_a_held_door_pipe_when_the_key_is_unset` (scrape), `agent::host_door_tests::the_unset_door_pipe_warning_table` | `20261016-052516Z-40380-000000`, `20261016-052545Z-44315-000000` |
 | W38 | `09815f24`; `aeb9fee2`; call-site pins `ee38dbb2` | every: `enable::tests::the_hooks_carry_the_pipe_fold_proof`, `…::pipe_from_flag_maps_the_hook_form_and_refuses_the_rest`, `…::both_doors_read_the_pipe_flag_through_pipe_from_flag` (scrape), `connection::tests::connect_pipe_dials_only_a_local_pipe_opened_as_written_table`, `…::connect_pipe_checks_the_name_before_the_dial` (scrape). Windows: `tests/cli.rs` `both_doors_read_the_hook_pipe_form_and_refuse_a_non_pipe`, `identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measured_form`; `pipe_security::tests::connect_pipe_refuses_a_name_that_is_not_a_local_pipe` | hook form `20261016-051009Z-28823-000000`; the mapped name `20261016-051239Z-49390-000000` and `20261016-051307Z-53794-000000`, plus one run per discriminating mixed-slash row (`20261016-052336Z-8997-000000`, `20261016-052404Z-22923-000000`, `20261016-052422Z-29261-000000`, `20261016-052436Z-32263-000000`); `connect_pipe`'s predicate `20261016-052451Z-35462-000000`; the call sites `20261016-055522Z-59812-000000`, `20261016-055549Z-70949-000000`, `20261016-055615Z-78797-000000`. The five prefix-refused rows: deviation (§Rulings) |
 | W32 | `09815f24` | every: `enable::tests::the_windows_notice_names_a_holdable_pipe_and_an_unchecked_owner`. Windows: `cli.rs`'s "owner was not checked" assertion | `20261016-052630Z-60125-000000` |
-| W8, W57 | `0cf0f97f` | the `.ps1` self-test's new cases | none run: no PowerShell off Windows, so no splice (stated deviation); the self-test passed on mjolnir 2026-10-16, 100 checks OK (§Verdict) |
+| W8, W57 | `0cf0f97f` | the `.ps1` self-test's new cases | none run: no PowerShell off Windows, so no splice (stated deviation); the self-test passed on mjolnir 2026-10-16, 100 checks OK, on the script before #667's review round; the round's script is owed its run (§Verdict) |
 | W39, W40, W42 | `0cf0f97f` (+ runbook §4b) | the `.ps1` self-test | as W8 |
 | W41 | `.ps1` and Linux twin `0cf0f97f`; macOS twin `5823756e`; self-test gaps `83acf239` | the three scripts' self-tests: Linux 125 → 136 checks, macOS 150 → 166, the `.ps1`'s | Linux, through panoptest's `m24-selftests` (VIOLATED = RED): `20261016-050626Z-85627-000000` (call site), `20261016-051225Z-47104-000000` (per-attempt `set -e`), `20261016-051346Z-64488-000000` (verify's message), `20261016-051724Z-18281-000000` (the `active` arm). `20261016-051522Z-83447-000000` (unknown state) and `20261016-051835Z-33148-000000` (boot unit) stayed green: two unpinned halves, which `83acf239` pins. macOS: direct runs, no run ids (§Residuals). `.ps1`: as W8 |
 | W43, W58, W59, W60, W61, W63 | `2fe3274f`; W59's `future/0272` text `1f10a114` | the `.ps1` self-test, 87 → 100 checks | as W8 |
@@ -265,7 +265,9 @@ rule bent):
   visit.
 - **The `.ps1` fixes** (W8, W39, W40, W41's `.ps1` half, W42, W43, W57–W61,
   W63): no splice off Windows. The self-test passed on mjolnir on 2026-10-16
-  (operator-run): 100 checks, OK.
+  (operator-run): 100 checks, OK, on the script as it stood before #667's
+  review round. The round changed the script (§The #667 review round), so its
+  run is owed again: 117 checks expected.
 - **The `//./pipe/` condition:** five prefix-refused rows can never
   discriminate (§Rulings).
 - **F12, F13 and the S26c/W35 follow-up** were spliced by their author, not by
@@ -310,6 +312,36 @@ rule bent):
   The fixture does not reset that line between the two, so the second case's
   red under splice S9 was not independent. A fixture defect, not one in the
   fix.
+
+### The #667 review round
+
+The fix PR's one review round (`/review`, Opus 5.5 at effort `xhigh`, on
+`7af5b454`, 2026-10-16) posted 14 findings, none major. Three Opus 5.5 fixers
+took 13 of them; a separate verifier (SV8) spliced each every-lane pin at
+`81287097`, and each predicted RED was observed.
+
+| # | finding | fix | gate | proof |
+|---|---|---|---|---|
+| 1 | `revert` copied from the state root without the root check | `ed38bf56`: `revert` runs the root check before it reads anything under the root; runbook §4b gains the hand restore for a refused root | tighten | the `.ps1` self-test's new cases (unrun off Windows; §Verdict item 2) |
+| 2 | a transient fault before the callback's restore loop spent the one-shot trigger with no rollback | `ed38bf56`: the root READ, the `current` read and both claims retry within the restore's own bound; a root that reads wrong still refuses at once | neutral to tighten | as #1 |
+| 3 | `win-pwsh` ignored an exported `FLEET_WIN_HOST` when there is no fleet.env | `a137227d`: the pre-W35 order is back (`--host`, fleet.env, the export, `mjolnir`); fleet.env stays read in a child shell | neutral | `20261016-074316Z-99464-000000` (`m24-selftests`, VIOLATED = RED) |
+| 4 | custody did not require a protected DACL or (OI)(CI) on the directory's two entries | `b19183de` | tighten | `20261016-073402Z-73215-000000`, `20261016-073803Z-88911-000000`, `20261016-073825Z-89760-000000`; the Windows read-back pins run on the Windows lane only |
+| 5 | SQLite's sidecars and `config.toml` kept their own DACLs, unchecked | `b19183de`: `state.db-wal`, `-shm`, `-journal` and `config.toml` take `state.db`'s file rule | tighten | Windows lane only (stated deviation) |
+| 6 | the previous Windows identity-agent include read as hand-edited | `d9ee3081`: recognised as a stale generated form; `dial` warns on it unedited | neutral | `20261016-074136Z-96064-000000` (the stated splice did not compile, `20261016-074118Z-95587-000000`; redone with the test row dropped too), `20261016-074209Z-97117-000000` |
+| 7 | W4 hard-codes LocalSystem in the identity store (an alternative design) | not changed: W4's shape is the operator's ruling | — | held for the operator |
+| 8 | the test-seams guard omitted the desktop app | `772a5079`: the guard also covers `proxenos-app` (desktop) and `proxenos-agora` | tighten | the guard step run verbatim with `test-seams` spliced onto the app's edge: exit 1 (exit 0 before) |
+| 9 | an unreadable own SID made a branch dead | `1274ca26`: an empty own SID admits nothing, LocalSystem included; the own SID is read once, cached only on success | neutral | `20261016-073955Z-92805-000000`, `20261016-074017Z-93719-000000`, `20261016-074044Z-94596-000000`. Whether to admit LocalSystem on an unreadable own SID (a loosening) is the operator's question |
+| 10 | two first opens racing: the loser reported custody, not "already locked" | `b19183de`: `AlreadyLocked` only when the store's lock is held; otherwise the custody refusal stands | neutral | Windows lane only (stated deviation) |
+| 11 | bare phase and milestone references | `81287097` | neutral | — |
+| 12 | the dialable-pipe predicate composed at six sites | `c33dfb65`: one exported `local_pipe_name_opened_as_written` | neutral | the re-anchored scrape `20261016-074243Z-98129-000000` |
+| 13 | `pid_to_compare` duplicated `client_pid_i32` | `c33dfb65` | neutral | `20261016-074222Z-97570-000000` |
+| 14 | account names rendered on every open | `b19183de`: rendered on refusal only, the text byte-identical | neutral | `20261016-073858Z-90967-000000` |
+
+The round adds one `unsafe` block, the read of the directory's protection bit in
+`file_acl.rs`, inside decision 14's amendment's state-dir custody read. The
+seat migrations (W44's hand step) were restaged to produce exactly the
+protected, inheriting DACL #4 requires, with a verify step that stops on any
+other principal; they run before any phase-8 build reaches either seat.
 
 ## Administrators
 
@@ -539,14 +571,15 @@ cross-model agreement per finding.
 **PENDING.** No critical finding; the one major (W1) and the gate minor
 (W44) are fixed on `gortyn/8-security-fixes` and proven red on the Windows
 lane (runs A and B), but are not closed. The verdict becomes "no critical or
-major open" only when all three of these hold; item 2 is done, 1 and 3 are not:
+major open" only when all three of these hold; none does yet:
 
 1. **The fix PR** (`gortyn/8-security-fixes` → `gortyn/phase-8`) merges with
    every CI lane green on its head.
-2. **The `.ps1` self-test on mjolnir** passes: 100 checks, OK. **Done
-   2026-10-16** (operator-run): the script at `2fe3274f`, sha256
-   `ba2ce1a175b928aa186987a5015a7720e20bd0cc7b522bbaaf938d5fe07fde6c` on both
-   ends, byte-identical at the fix head.
+2. **The `.ps1` self-test on mjolnir** passes at the fix PR's final head:
+   117 checks, OK, on the script with sha256
+   `55956251de701f7880367b4af077a779cff44f0b7ae3e9031635e41cb6307bf4`. The
+   operator's 2026-10-16 run (100 checks, OK, sha256 `ba2ce1a1…`) covered the
+   script before #667's review round changed it.
 3. **The attended-visit pins** pass on mjolnir in an elevated console:
    `connect_pipe_refuses_an_administrators_owned_server` (with no
    `DEFERRED[not-elevated]` line),
