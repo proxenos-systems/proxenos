@@ -299,7 +299,10 @@ pub(crate) fn log_startup(
         && let Some(warning) =
             core_limit_warning(rustix::process::getrlimit(rustix::process::Resource::Core).maximum)
     {
-        tracing::warn!(target: "approval", "{warning}");
+        // The target already renders as `approval: `, so the line reads as
+        // the approved text once, not as "approval: approval: …".
+        let text = warning.strip_prefix("approval: ").unwrap_or(warning);
+        tracing::warn!(target: "approval", "{text}");
     }
     let prefer_factor = settings.prefer_factor.map(FactorKind::as_str);
     #[cfg(unix)]
@@ -714,7 +717,11 @@ mod tests {
                 .collect();
             assert!(lines.len() <= 1, "logged once at most: {text}");
             if let Some(line) = lines.first() {
-                assert!(line.trim_start().starts_with("WARN "), "at WARN: {line}");
+                assert_eq!(
+                    line.trim(),
+                    format!("WARN {HARD_CORE_LIMIT_0}"),
+                    "at WARN, the approved text once"
+                );
             }
             !lines.is_empty()
         };
