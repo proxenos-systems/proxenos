@@ -910,13 +910,15 @@ pub async fn proxd_refresh(
 /// until the app restarted, and with it Restart, the way out of a hung
 /// daemon, and the toggle. 2 s is the app's deadline for its other
 /// local-service probe (the local-engine `GET` in onboarding.rs); a ping over
-/// the local socket does less work than that request.
+/// the local socket does less work than that request. The hung-daemon test
+/// pins it from above.
 const REFRESH_STATUS_DEADLINE: Duration = Duration::from_secs(2);
 
 /// The slot wait's share of [`REFRESH_STATUS_DEADLINE`]. Another command
 /// still waiting on the daemon holds the slot; past this the refresh refuses
 /// without touching the session, and the retry reads afresh. Half, so the
-/// ping keeps at least the other half from its send.
+/// ping keeps at least the other half from its send (a test pins that
+/// relation).
 const REFRESH_SLOT_WAIT: Duration = Duration::from_secs(1);
 
 /// Acquire before reading the connected version. Ping through the existing
@@ -936,7 +938,9 @@ async fn start_refresh<'a>(
                 "unavailable",
                 // Each says what is true afterwards: a busy slot leaves the
                 // session, so a retry reads afresh; a cut-off ping drops it,
-                // so a retry would only find no daemon connected.
+                // so a retry would only find no daemon connected. The app is
+                // then disconnected, and Connect is the step it offers there
+                // (the Fleet pane's Restart shows only while connected).
                 match expired {
                     StatusWaitExpired::SlotBusy => {
                         "refresh skipped: another operation is still using the daemon \
@@ -944,8 +948,7 @@ async fn start_refresh<'a>(
                     }
                     StatusWaitExpired::NoAnswer => {
                         "refresh skipped: the running daemon did not answer in time, and its \
-                         session was closed; use Connect to open a new one, or Restart if the \
-                         daemon is hung"
+                         session was closed; use Connect to open a new one"
                     }
                 },
             )
@@ -2114,8 +2117,11 @@ mod tests {
     /// Restart, the way out of a hung daemon. The read refuses at the
     /// deadline and the lock is free again. The session, its ping sent and
     /// the reply unread, is dropped rather than left to hand that reply to
-    /// the next command. The outer timeout turns an unbounded read into a
-    /// failure here, not a hang.
+    /// the next command. The outer timeout is a literal, so it pins the 2 s
+    /// total from above (a raised total, or none, fails here rather than
+    /// hanging): the total plus 0.75 s for a loaded runner. The test runs
+    /// 2.02-2.03 s on odin, and 0.75 s matches the stall budget the other
+    /// refresh rows already depend on; linux-app-check does not retry.
     #[tokio::test]
     async fn a_hung_daemon_cannot_hold_the_operation_lock() {
         let dir = tempfile::tempdir().unwrap();
@@ -2136,16 +2142,18 @@ mod tests {
         let ops = Mutex::new(());
 
         let refused =
-            tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, start_refresh(&ops, &state))
+            tokio::time::timeout(Duration::from_millis(2750), start_refresh(&ops, &state))
                 .await
-                .expect("the refresh must give up on the hung daemon by itself")
+                .expect("the refresh must give up on the hung daemon within its 2 s total")
                 .expect_err("a daemon that never answers must refuse the refresh");
         assert_eq!(refused.code, "unavailable");
         // The session is gone, so "try again" would only meet "none
-        // connected": the refusal names the way back instead.
+        // connected", and no Restart button shows while disconnected: the
+        // refusal names Connect, the step the app offers there.
         assert!(
             refused.message.contains("session was closed; use Connect")
-                && !refused.message.contains("try again"),
+                && !refused.message.contains("try again")
+                && !refused.message.contains("Restart"),
             "{}",
             refused.message
         );
@@ -2191,6 +2199,24 @@ mod tests {
         );
         drop(one_at_a_time(&ops).expect("Restart and the toggle can take the lock again"));
         drop(busy);
+    }
+
+    /// The slot wait's share must leave the ping at least 1 s inside the
+    /// total: a ping goes out only before the slot bound and is cut at the
+    /// total, so this is the least time a healthy daemon ever gets to answer.
+    /// A slot bound raised to the total (one deadline again) would hand the
+    /// ping whatever was left. The timed rows derive their schedules from
+    /// these constants, so they move with a raised bound and stay green;
+    /// this row pins the relation itself, without wall time. A smaller slot
+    /// bound only refuses sooner, and passes.
+    #[test]
+    fn the_slot_wait_leaves_the_ping_at_least_a_second() {
+        let ping_floor = REFRESH_STATUS_DEADLINE.saturating_sub(REFRESH_SLOT_WAIT);
+        assert!(
+            ping_floor >= Duration::from_secs(1),
+            "a {REFRESH_SLOT_WAIT:?} slot wait leaves a ping sent at its end {ping_floor:?} \
+             of the {REFRESH_STATUS_DEADLINE:?} total"
+        );
     }
 
     /// Contention for the session slot must not cost a healthy session its
