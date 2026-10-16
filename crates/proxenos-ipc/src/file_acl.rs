@@ -1024,6 +1024,23 @@ mod tests {
         );
     }
 
+    /// Astra review A8-05, the read's half: the OS hands the no-propagate
+    /// flag through, so entries that stop at the direct children
+    /// (`(OI)(CI)(NP)`) fail custody, naming the account first.
+    #[test]
+    fn a_state_dir_whose_two_entries_do_not_propagate_fails_custody() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        apply_sddl(&dir, &format!("D:P(A;OICINP;FA;;;{sid})(A;OICINP;FA;;;SY)"));
+        let read = read_object_security(&dir).unwrap();
+        assert_eq!(
+            crate::state_custody(read.security(), &sid, crate::StateObject::Directory),
+            Err(crate::CustodyViolation::NotInherited(sid.clone()))
+        );
+    }
+
     /// W44, adoption: an existing empty directory (inheriting whatever its
     /// parent grants) is re-owned and protected, and then passes custody.
     #[test]

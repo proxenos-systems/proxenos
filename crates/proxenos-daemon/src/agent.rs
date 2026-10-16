@@ -865,8 +865,11 @@ impl AgentBroker {
     ) -> Result<Frame, UpstreamError> {
         if stream.is_none() {
             let path = self.upstream.as_ref().ok_or(UpstreamError::Unavailable)?;
+            // Counts nothing: the local door's bound is its driven limit, and
+            // this dial has no Windows caller (Unix's `connect` is async, so a
+            // dropped request cancels it).
             *stream = Some(
-                upstream::dial(path)
+                upstream::dial(path, ())
                     .await
                     .map_err(|_| UpstreamError::Unavailable)?,
             );
@@ -908,7 +911,7 @@ pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()
     #[cfg(unix)]
     let dialed = {
         use upstream::UPSTREAM_PROBE_DEADLINE;
-        tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, upstream::dial(path))
+        tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, upstream::dial(path, ()))
             .await
             .map_err(|_| {
                 std::io::Error::new(
@@ -918,7 +921,7 @@ pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()
             })?
     };
     #[cfg(windows)]
-    let dialed = upstream::dial(path).await;
+    let dialed = upstream::dial(path, ()).await;
     dialed.map(drop)
 }
 

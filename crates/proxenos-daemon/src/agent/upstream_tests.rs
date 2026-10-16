@@ -64,6 +64,7 @@ async fn a_pipe_that_stays_busy_fails_at_the_deadline() {
             &admitted(),
             UPSTREAM_PROBE_DEADLINE,
             BUSY_RETRY_PAUSE,
+            (),
         ),
     )
     .await
@@ -109,6 +110,7 @@ async fn a_pipe_that_frees_inside_the_deadline_connects() {
         &admitted(),
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
+        (),
     )
     .await
     .expect("freed inside the deadline");
@@ -139,6 +141,7 @@ async fn only_a_busy_pipe_is_retried() {
             &admitted(),
             UPSTREAM_PROBE_DEADLINE,
             BUSY_RETRY_PAUSE,
+            (),
         )
         .await;
         assert_eq!(result.expect_err("not retried").kind(), error, "{error:?}");
@@ -200,6 +203,7 @@ async fn an_open_or_owner_read_that_never_returns_is_bounded() {
             &admitted(),
             DEADLINE,
             PAUSE,
+            (),
         )
         .await;
         let waited = started.elapsed();
@@ -238,6 +242,118 @@ async fn an_open_or_owner_read_that_never_returns_is_bounded() {
     }
 }
 
+/// Astra review A8-04: the caller's claim rides the attempt. After the timer
+/// answers `TimedOut`, the `hold` handed to `open_checked` — here the one
+/// permit of a one-permit semaphore, in production the mesh tenant's upstream
+/// slot — stays TAKEN while the stalled open (or owner read) still runs, and
+/// is freed only once that call returns. A splice that leaves the hold out of
+/// the blocking job frees the permit with the abandoned dial and turns the
+/// first assertion red; one that never releases it turns the second red.
+/// The never-returns fake of the test above, on the same short real clock.
+#[tokio::test]
+async fn a_timed_out_open_keeps_its_hold_until_the_os_call_returns() {
+    const DEADLINE: Duration = Duration::from_millis(60);
+    const PAUSE: Duration = Duration::from_millis(10);
+    for stall_owner_read in [false, true] {
+        let case = if stall_owner_read {
+            "the owner read stalls"
+        } else {
+            "the open stalls"
+        };
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Arc::new(std::sync::Mutex::new(gate));
+        let (open_gate, read_gate) = (gate.clone(), gate);
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let slot = Arc::new(slots.clone().try_acquire_owned().unwrap());
+        let result = open_checked(
+            move || {
+                if !stall_owner_read {
+                    let _ = open_gate.lock().unwrap().recv();
+                }
+                Ok(())
+            },
+            move |_| {
+                if stall_owner_read {
+                    let _ = read_gate.lock().unwrap().recv();
+                }
+                Ok(OWN.to_owned())
+            },
+            &admitted(),
+            DEADLINE,
+            PAUSE,
+            slot,
+        )
+        .await;
+        let error = result.expect_err("a stalled open answers TimedOut");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{case}: {error}");
+        assert_eq!(
+            slots.available_permits(),
+            0,
+            "{case}: the slot was freed while the abandoned OS call still ran"
+        );
+        release.send(()).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while slots.available_permits() == 0 {
+            assert!(
+                std::time::Instant::now() < until,
+                "{case}: the slot was never freed after the OS call returned"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+/// Astra review A8-04, the wiring nothing in the types forces: the mesh
+/// tenant's `round_trip` hands its dial a CLONE of the upstream slot (and
+/// keeps the slot for the connection after), and the Windows dial hands its
+/// `hold` on to `open_checked`, which carries it into every blocking attempt
+/// (the test above). Every lane: a scrape with comment lines dropped, CRLF
+/// normalized (a Windows checkout).
+#[test]
+fn the_upstream_slot_rides_the_dial_into_the_blocking_attempt() {
+    let code = |source: &str| -> String {
+        source
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    };
+    let body = |code: &str, head: &str| -> String {
+        code.split_once(head)
+            .unwrap_or_else(|| panic!("`{head}` not found"))
+            .1
+            .split_once("\n}\n")
+            .unwrap_or_else(|| panic!("`{head}` is unclosed"))
+            .0
+            .to_owned()
+    };
+    let mesh = code(include_str!("../mesh_agent.rs"));
+    let round_trip = body(&mesh, "async fn round_trip(");
+    let shared = round_trip
+        .find("let slot = Arc::new(match reserved {")
+        .expect("the mesh dial's slot is shared");
+    let dial = round_trip
+        .find("crate::agent::upstream::dial(&inner.upstream, slot.clone())")
+        .expect("the mesh dial is handed a clone of its slot");
+    let kept = round_trip
+        .find("*permit = Some(slot);")
+        .expect("the connection keeps its slot");
+    assert!(shared < dial && dial < kept, "{round_trip}");
+
+    let upstream = code(include_str!("upstream.rs"));
+    assert!(
+        body(&upstream, "pub(crate) async fn dial(")
+            .contains("dial_pipe(path, production_admitted(), hold).await"),
+        "the Windows dial hands its hold to the pipe dial"
+    );
+    assert!(
+        body(&upstream, "pub(crate) async fn dial_pipe(")
+            .contains("BUSY_RETRY_PAUSE,\n        hold,\n    )"),
+        "the pipe dial hands its hold to open_checked"
+    );
+}
+
 /// P8-7a, the check's half: a server the admitted set does not name is
 /// refused AFTER the open and BEFORE anything else — the client comes back
 /// dropped, never handed to a caller that could write to it — and the error
@@ -262,6 +378,7 @@ async fn a_server_the_set_does_not_name_is_dropped_unread() {
         &admitted(),
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
+        (),
     )
     .await;
     let Err(error) = result else {
@@ -300,6 +417,7 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
         &admitted(),
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
+        (),
     )
     .await;
     let Err(error) = unreadable else {
@@ -336,6 +454,7 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
             &admitted(),
             UPSTREAM_PROBE_DEADLINE,
             BUSY_RETRY_PAUSE,
+            (),
         )
         .await
         .unwrap_or_else(|error| panic!("{owner} is admitted: {error}"));
@@ -519,7 +638,7 @@ mod pipe {
         assert_eq!(raw.raw_os_error(), Some(proxenos_ipc::ERROR_PIPE_BUSY));
 
         let started = std::time::Instant::now();
-        let error = match dial_pipe(Path::new(&name), &[owner]).await {
+        let error = match dial_pipe(Path::new(&name), &[owner], ()).await {
             Ok(_) => panic!("a held instance must stay busy"),
             Err(error) => error,
         };
@@ -561,7 +680,7 @@ mod pipe {
                 .await
                 .unwrap();
         });
-        let mut upstream = dial_pipe(Path::new(&name), &[owner])
+        let mut upstream = dial_pipe(Path::new(&name), &[owner], ())
             .await
             .expect("an admitted server connects");
         upstream
@@ -599,6 +718,7 @@ mod pipe {
         let error = match dial_pipe(
             Path::new(&name),
             &[proxenos_ipc::LOCAL_SYSTEM_SID.to_owned()],
+            (),
         )
         .await
         {
@@ -646,7 +766,7 @@ mod pipe {
             "INSTRUMENT: the server must be ANOTHER account"
         );
         assert_ne!(expected, proxenos_ipc::LOCAL_SYSTEM_SID);
-        let error = match dial_pipe(Path::new(&name), production_admitted()).await {
+        let error = match dial_pipe(Path::new(&name), production_admitted(), ()).await {
             Ok(_) => panic!("a pipe another account serves was admitted"),
             Err(error) => error,
         };
@@ -797,6 +917,7 @@ mod pipe {
                 production_admitted(),
                 UPSTREAM_PROBE_DEADLINE,
                 BUSY_RETRY_PAUSE,
+                (),
             )
             .await;
             let mut measured = Measured {

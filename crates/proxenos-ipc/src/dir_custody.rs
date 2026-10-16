@@ -48,6 +48,11 @@ pub const OBJECT_INHERIT_ACE: u8 = 0x01;
 /// `CONTAINER_INHERIT_ACE` (winnt.h): subdirectories created beneath inherit
 /// the entry.
 pub const CONTAINER_INHERIT_ACE: u8 = 0x02;
+/// `NO_PROPAGATE_INHERIT_ACE` (winnt.h): the entry is inherited by the
+/// directory's direct children only, and their copies inherit no further, so
+/// a file created two levels down (`mesh\<file>`) falls back to the creating
+/// token's default DACL (Astra review A8-05).
+const NO_PROPAGATE_INHERIT_ACE: u8 = 0x04;
 /// One DACL entry as the custody rule reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaclEntry {
@@ -93,11 +98,12 @@ pub enum StateObject {
     /// of the directory holds `WRITE_DAC` on it whatever the DACL says (Unix's
     /// `chmod 0700` likewise fails on a directory another user owns). Its DACL
     /// must also be protected and grant the account and `LocalSystem` each by
-    /// an entry files and subdirectories inherit (`OI` + `CI`): everything
-    /// created in it later (SQLite's files, the lock file) takes the
-    /// directory's entries, so a non-inheriting or unprotected DACL would let
-    /// those be created under the token's default DACL or the parent's
-    /// entries (review #667 #4).
+    /// an entry files and subdirectories inherit (`OI` + `CI`) all the way
+    /// down (`NP` clear): everything created in it later (SQLite's files, the
+    /// lock file, the `mesh` directory and its files) takes the directory's
+    /// entries, so a non-inheriting, non-propagating or unprotected DACL would
+    /// let those be created under the token's default DACL or the parent's
+    /// entries (review #667 #4; Astra review A8-05).
     Directory,
     /// A file in the state directory that the daemon trusts on open:
     /// `state.db`, SQLite's `-wal` / `-shm` / `-journal` beside it (replayed
@@ -130,7 +136,10 @@ pub enum CustodyViolation {
     /// from the directory above.
     NotProtected,
     /// The directory grants no entry to this SID (the daemon's account or
-    /// `LocalSystem`) that both files and subdirectories inherit.
+    /// `LocalSystem`) that both files and subdirectories inherit. An entry
+    /// whose inheritance stops at the direct children (`NP`) is not one
+    /// (Astra review A8-05); the refusal's `((OI)(CI))` names the flags the
+    /// remedy grants, which carry no `NP`.
     NotInherited(String),
 }
 
@@ -167,7 +176,12 @@ impl fmt::Display for CustodyViolation {
 /// names one of those two, deny entries are ignored, any other entry type and
 /// a NULL DACL refuse — and, for the [`StateObject::Directory`], the DACL is
 /// protected and grants each of the two by an entry carrying both `OI` and
-/// `CI`. A file's EMPTY DACL (no entries) grants no one and passes; a
+/// `CI` with `NP` clear (Astra review A8-05: an `NP` entry stops at the
+/// direct children). `INHERIT_ONLY` is not read: it removes the entry's
+/// effect on the directory ITSELF, never on what is created beneath, so every
+/// child still inherits the two entries; what it can cost is the daemon's own
+/// access to the directory, which fails closed, never a grant to anyone
+/// else. A file's EMPTY DACL (no entries) grants no one and passes; a
 /// directory's cannot (it has no inheritable entries). The first offending
 /// entry is returned. Exact string comparison, as
 /// [`crate::pipe_server_admitted`]: both sides come from
@@ -204,10 +218,13 @@ pub fn state_custody(
             return Err(CustodyViolation::NotProtected);
         }
         const INHERITED_BY_BOTH: u8 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        // Both inheritance bits set and the no-propagate bit clear: the entry
+        // reaches every level beneath, not only the direct children.
+        const READ: u8 = INHERITED_BY_BOTH | NO_PROPAGATE_INHERIT_ACE;
         for required in [daemon_sid, LOCAL_SYSTEM_SID] {
             let inherited = entries.iter().any(|entry| {
                 matches!(entry, DaclEntry::Allow { sid, flags }
-                    if sid == required && flags & INHERITED_BY_BOTH == INHERITED_BY_BOTH)
+                    if sid == required && flags & READ == INHERITED_BY_BOTH)
             });
             if !inherited {
                 return Err(CustodyViolation::NotInherited(required.to_string()));
@@ -462,9 +479,10 @@ mod tests {
     /// Review #667 #4: the DIRECTORY passes only when its DACL is protected
     /// and grants the account and SYSTEM each by an entry files AND
     /// subdirectories inherit, so everything SQLite creates in it later takes
-    /// the same two entries. A FILE needs neither: a migrated directory's
-    /// children carry only INHERITED owner and SYSTEM entries, unprotected,
-    /// and pass (the coordinator's staged migration, 2026-10-16).
+    /// the same two entries — at every level, so not `NP` (Astra review
+    /// A8-05). A FILE needs neither: a migrated directory's children carry
+    /// only INHERITED owner and SYSTEM entries, unprotected, and pass (the
+    /// coordinator's staged migration, 2026-10-16).
     #[test]
     fn the_directory_must_be_protected_and_inherited_a_file_need_not_be_table() {
         use StateObject::{Directory, File};
@@ -492,6 +510,37 @@ mod tests {
                 vec![
                     allow_flagged(OWN, OICI | INHERIT_ONLY),
                     allow_flagged(sy, OICI | INHERIT_ONLY),
+                ],
+                Directory,
+                Ok(()),
+            ),
+            (
+                "A8-05: the account's entry stops at the direct children (OI)(CI)(NP)",
+                true,
+                vec![
+                    allow_flagged(OWN, OICI | NO_PROPAGATE_INHERIT_ACE),
+                    allow(sy),
+                ],
+                Directory,
+                Err(CustodyViolation::NotInherited(OWN.to_string())),
+            ),
+            (
+                "A8-05: SYSTEM's entry stops at the direct children (OI)(CI)(NP)",
+                true,
+                vec![
+                    allow(OWN),
+                    allow_flagged(sy, OICI | NO_PROPAGATE_INHERIT_ACE),
+                ],
+                Directory,
+                Err(CustodyViolation::NotInherited(sy.to_string())),
+            ),
+            (
+                "A8-05: a propagating entry beside a no-propagate one still reaches every level",
+                true,
+                vec![
+                    allow_flagged(OWN, OICI | NO_PROPAGATE_INHERIT_ACE),
+                    allow(OWN),
+                    allow(sy),
                 ],
                 Directory,
                 Ok(()),

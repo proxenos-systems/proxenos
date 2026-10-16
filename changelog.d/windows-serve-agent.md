@@ -6,7 +6,7 @@ section: Changed
   unless a signed grant names it. It refuses from a network logon (an SSH
   session), where the agent signs nothing. proxd now refuses a state
   directory granting anyone but its account and SYSTEM, or whose DACL is not
-  protected with both entries inherited by files and subfolders, and refuses
-  a `state.db`, its `-wal`, `-shm` or `-journal` file or `config.toml`
-  granting anyone else; a directory it creates is set that way, and an
-  existing one is migrated by hand.
+  protected with both entries inherited by files and subfolders at every
+  depth, and refuses a `state.db`, its `-wal`, `-shm` or `-journal` file or
+  `config.toml` granting anyone else; a directory it creates is set that
+  way, and an existing one is migrated by hand.

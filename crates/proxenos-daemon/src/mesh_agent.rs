@@ -702,8 +702,9 @@ struct KeyHoldingSession {
     upstream: Option<Upstream>,
     /// Held for as long as `upstream` is open, and dropped with the session.
     /// The slot is the CONNECTION's, not a request's: an idle stream keeps
-    /// its socket, so it must keep its slot.
-    upstream_permit: Option<UpstreamSlot>,
+    /// its socket, so it must keep its slot. Shared with the dial while it
+    /// opens (`round_trip`), so an open the dial abandons keeps it too.
+    upstream_permit: Option<Arc<UpstreamSlot>>,
     /// Counted over RECEIVED requests, from 0, for the cross-seat join.
     request_index: u64,
     tainted: bool,
@@ -734,7 +735,10 @@ impl KeyHoldingSession {
 }
 
 /// One upstream connection's claim: a permit of the daemon-wide bound, counted
-/// against its peer's share, both released when the stream's socket closes.
+/// against its peer's share, both released when the stream's socket closes —
+/// or, for an open the dial's timer abandoned, when that open RETURNS (Astra
+/// review A8-04): the slot is shared (`Arc`) with every attempt of the dial,
+/// so it is freed only when the last holder drops it.
 struct UpstreamSlot {
     _fleet: tokio::sync::OwnedSemaphorePermit,
     peer: Arc<std::sync::atomic::AtomicUsize>,
@@ -788,7 +792,7 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
 /// another.
 async fn round_trip(
     upstream: &mut Option<Upstream>,
-    permit: &mut Option<UpstreamSlot>,
+    permit: &mut Option<Arc<UpstreamSlot>>,
     reserved: Option<UpstreamSlot>,
     inner: &Inner,
     peer: MeshId,
@@ -799,14 +803,18 @@ async fn round_trip(
         // whole life. The operator's agent has a finite descriptor budget and
         // the local door does not queue behind this semaphore, so the fleet's
         // share of it is bounded here or nowhere.
-        let slot = match reserved {
+        let slot = Arc::new(match reserved {
             Some(slot) => slot,
             None => inner
                 .take_upstream_slot(peer)
                 .ok_or(UpstreamError::Unavailable)?,
-        };
+        });
+        // A clone rides the dial (on Windows, into every blocking attempt): a
+        // dial that fails, times out or is dropped with this request releases
+        // only its own reference, and an open still running keeps the slot
+        // taken until it returns (Astra review A8-04).
         *upstream = Some(
-            crate::agent::upstream::dial(&inner.upstream)
+            crate::agent::upstream::dial(&inner.upstream, slot.clone())
                 .await
                 .map_err(|_| UpstreamError::Unavailable)?,
         );

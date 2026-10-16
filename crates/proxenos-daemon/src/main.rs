@@ -8,7 +8,8 @@
 //! SIGTERM trigger a graceful shutdown: cancel the per-task
 //! cancellation token, drop the listener (which unlinks the socket
 //! and discovery file), drain in-flight handlers (with a 30 s
-//! timeout), then close the store pool to flush WAL.
+//! timeout), then close the store pool to flush WAL; the runtime then
+//! waits at most `RUNTIME_SHUTDOWN_BOUND` for its blocking jobs.
 
 // byzantion/3.2: the mesh-ingress halves — the kernel-wrapping A2aHandler
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
@@ -101,8 +102,63 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> anyhow::Result<()> {
+/// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
+/// so that its shutdown is bounded (Astra review A8-04). Every platform.
+fn main() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed building the Runtime");
+    run_then_shut_down(runtime, daemon_main())
+}
+
+/// How long the process waits at exit for the runtime's blocking jobs, once
+/// [`daemon_main`] has drained and closed the store (Astra review A8-04).
+/// It bounds only that post-drain wait: the drain (up to 30 s) and the store
+/// close come before it, so it does not bound the exit as a whole.
+///
+/// Dropping the runtime waits for them FOREVER (tokio's `Runtime`, §Shutdown:
+/// "The `Drop` implementation waits forever for this"), and an upstream open
+/// or owner read that `agent::upstream::open_checked`'s timer abandoned
+/// (gortyn/phase-8 review W52's residual) can stall for as long as the OS
+/// call does. One such job would hold proxd after "shutdown complete", so the
+/// fail-stop's non-zero exit (W14) and the seat wrapper's restart behind it
+/// would never come.
+///
+/// By the time this applies the drain has run, the store is closed, and the
+/// shutdown drops every task still pending, so nothing reads what a blocking
+/// job still running returns. Every blocking job `proxenos-daemon`'s own code
+/// starts is a read (the agent pipe's open and owner, the pin store, the
+/// enrollment, the sheet's `known_hosts`, the grant-set poll). The library
+/// crates proxd links do run blocking WRITES on the same pool — the
+/// keyring's put and delete, the container door's refusal-notice write,
+/// Firecracker's cgroup create, remove and sweep on Linux — but each is
+/// awaited by its caller, so one is still running here only if the drain's
+/// 30 s timeout aborted that caller, and it then gets at most this bound.
+/// The worst a cut one leaves is an orphaned keychain item (no worse than
+/// before: its aborted caller writes no metadata row either), a stray staged
+/// notice file, or an empty cgroup that the next start sweeps.
+///
+/// The bound is the dial's own, [`agent::upstream::UPSTREAM_DIAL_BOUND`]
+/// (2.025 s), the deadline W52 set on the blocking job known to stall: an
+/// open started at the last instant before the drain still gets its whole
+/// budget before it is left behind. It is under launchd's default 5 s exit
+/// grace (measured, `docs/prds/gortyn/results/M6.5-real-fleet.md`; pinned by
+/// `the_bound_is_under_launchds_default_exit_grace`).
+const RUNTIME_SHUTDOWN_BOUND: Duration = agent::upstream::UPSTREAM_DIAL_BOUND;
+
+/// Run `body` to completion on `runtime`, then shut the runtime down waiting
+/// at most [`RUNTIME_SHUTDOWN_BOUND`] for its blocking jobs; a job still
+/// running then is left to the process's exit. `body`'s output is returned
+/// unchanged, so `main`'s exit status is [`daemon_main`]'s: `Ok` exits 0, the
+/// fail-stop's `bail!` non-zero.
+fn run_then_shut_down<T>(runtime: tokio::runtime::Runtime, body: impl Future<Output = T>) -> T {
+    let output = runtime.block_on(body);
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BOUND);
+    output
+}
+
+async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
     // over the file, a clap default does not (v1.0/8.6, `config`).
@@ -2640,7 +2696,7 @@ mod main_rs_code_tests {
             "a comment line survived"
         );
         for kept in [
-            "async fn main() -> anyhow::Result<()> {",
+            "async fn daemon_main() -> anyhow::Result<()> {",
             "        \"ready\"",
             "fn main_rs_code_strips_comments_and_keeps_code() {",
         ] {
@@ -2832,6 +2888,104 @@ mod main_rs_code_tests {
     }
 }
 
+/// Astra review A8-04: the process's exit is not held by a blocking job.
+#[cfg(test)]
+mod runtime_shutdown_tests {
+    use super::{RUNTIME_SHUTDOWN_BOUND, run_then_shut_down};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// launchd's default grace between SIGTERM and SIGKILL, measured: the
+    /// live dogfood service reports `exit timeout = 5`, and a TERM-ignoring
+    /// probe unloaded 5.044 s after a bootout
+    /// (`docs/prds/gortyn/results/M6.5-real-fleet.md`, "The default grace is
+    /// 5 s").
+    const LAUNCHD_DEFAULT_EXIT_GRACE: Duration = Duration::from_secs(5);
+
+    /// The post-drain wait alone stays under launchd's default grace: the
+    /// stuck-job test below accepts any wait up to three bounds, so it cannot
+    /// see a bound past it. Every lane.
+    #[test]
+    fn the_bound_is_under_launchds_default_exit_grace() {
+        assert!(
+            RUNTIME_SHUTDOWN_BOUND < LAUNCHD_DEFAULT_EXIT_GRACE,
+            "{RUNTIME_SHUTDOWN_BOUND:?} is not under launchd's {LAUNCHD_DEFAULT_EXIT_GRACE:?}"
+        );
+    }
+
+    /// A blocking job that never returns — an upstream open the dial's timer
+    /// abandoned — does not hold `main` past [`RUNTIME_SHUTDOWN_BOUND`]: the
+    /// shutdown gives it the whole bound, then returns the body's output
+    /// unchanged (`main`'s exit status). The run is on a plain thread watched
+    /// with a deadline, so a splice back to dropping the runtime (which waits
+    /// forever) turns this red at the deadline rather than hanging the run;
+    /// the job is released either way. Every lane.
+    #[test]
+    fn a_stuck_blocking_job_does_not_hold_the_exit_past_the_bound() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let (report, finished) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let started = Instant::now();
+            let output = run_then_shut_down(runtime, async move {
+                let (running, job_started) = tokio::sync::oneshot::channel();
+                // Detached, as an abandoned open's job is: nothing awaits it.
+                drop(tokio::task::spawn_blocking(move || {
+                    let _ = running.send(());
+                    let _ = stuck.recv();
+                }));
+                // RUNNING, not merely queued: a queued job is dropped at
+                // shutdown without being waited for.
+                job_started.await.expect("the blocking job starts");
+                "the body's output"
+            });
+            let _ = report.send((output, started.elapsed()));
+        });
+        let outcome = finished.recv_timeout(RUNTIME_SHUTDOWN_BOUND * 3);
+        let _ = release.send(());
+        runner.join().unwrap();
+        let (output, waited) =
+            outcome.expect("the runtime's shutdown waited on the stuck job past its bound");
+        assert_eq!(output, "the body's output");
+        assert!(
+            waited >= RUNTIME_SHUTDOWN_BOUND,
+            "the job is given the whole bound before it is left behind: {waited:?}"
+        );
+    }
+
+    /// The wiring: `main` builds the runtime by hand and ends in the bounded
+    /// run, its result `main`'s — no `#[tokio::main]`, whose runtime drop
+    /// waits forever, and no other `block_on` to bypass the bound. Every lane:
+    /// a scrape of `main.rs`'s code.
+    #[test]
+    fn main_runs_the_daemon_through_the_bounded_shutdown() {
+        let code = super::main_rs_code();
+        // Split literals: this test lives in main.rs, so a whole anchor
+        // spelled here would be found in its own source.
+        assert!(
+            !code.contains(concat!("#[tokio", "::main")),
+            "main is built by the attribute again"
+        );
+        let start = concat!("\nfn main()", " -> anyhow::Result<()> {\n");
+        assert_eq!(code.matches(start).count(), 1, "one synchronous main");
+        let body = code.split_once(start).unwrap().1;
+        let body = body.split_once("\n}\n").expect("main is unclosed").0;
+        assert_eq!(
+            body.lines().map(str::trim).next_back(),
+            Some(concat!("run_then_shut_down(", "runtime, daemon_main())")),
+            "main ends in the bounded run and returns its result: {body}"
+        );
+        assert_eq!(
+            code.matches(concat!(".block_on", "(")).count(),
+            1,
+            "the bounded run's block_on is the only one"
+        );
+    }
+}
+
 /// gortyn/4.6 review F-20: the macOS descriptor raise.
 #[cfg(test)]
 mod nofile_tests {
@@ -2903,7 +3057,7 @@ mod nofile_tests {
     #[test]
     fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         let raise = body
             .find("\n    raise_nofile_soft_limit_macos();")
             .expect("main must raise the macOS RLIMIT_NOFILE");
@@ -2950,7 +3104,7 @@ mod host_pipe_tests {
     #[test]
     fn main_checks_the_host_pipe_name_before_the_store_opens() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         let call = body
             .find("classify_host_pipe(pipe, proxenos_ipc::pipe_exists(pipe))?;")
             .expect("main checks the host pipe name");
