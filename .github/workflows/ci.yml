@@ -738,6 +738,11 @@ jobs:
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
+          # The security review's S6: both modes' first readiness check is
+          # requireUnlockedSession, which asks sessionAdmits (on the console,
+          # not locked; tests/SessionTests.swift holds its rows).
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*requireUnlockedSession\(\)')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*guard sessionAdmits\(CGSessionCopyCurrentDictionary\(\) as\? \[String: Any\]\) else \{')" -eq 1 ]
       - name: approval helper's Swift tests (classifyToken's rows, the pure files')
         # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
         # YubiKey mode's signing call ended, row by row — each mapping bare and

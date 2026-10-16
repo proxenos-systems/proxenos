@@ -107,7 +107,7 @@ for (name, retries, want) in retryRows {
     }
 }
 // The other files' rows: (name, nil or why it failed).
-let otherRows = parentWatchRows()
+let otherRows = parentWatchRows() + sessionRows()
 for (name, failure) in otherRows {
     if let failure {
         failures += 1

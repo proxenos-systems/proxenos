@@ -70,13 +70,14 @@ proxd  → <sheet text, one UTF-8 line>
 helper → ok <r‖s, 128 lowercase hex> | declined | failed <kind>
 ```
 
-Readiness makes four checks, in order: the session's lock state,
-`canEvaluatePolicy`, the enrolled finger set (the stored domain-state hash),
-and the blob's load. `<kind>` comes from proxd's closed `factor_failure` set:
+Readiness makes four checks, in order: the session (on the console and not
+locked), `canEvaluatePolicy`, the enrolled finger set (the stored
+domain-state hash), and the blob's load. `<kind>` comes from proxd's closed
+`factor_failure` set:
 
 | Kind | When |
 |---|---|
-| `session_locked` | the screen is locked (before `ready`), or −25308 (after) |
+| `session_locked` | the screen is locked, or the session is not on the console (another user is switched in), or there is no GUI session (before `ready`); or −25308 (after) |
 | `biometry_unavailable` | LAError −4 (lid closed), −5, −6, −12, −13 |
 | `biometry_not_enrolled` | LAError −7 |
 | `biometry_locked_out` | LAError −8 |
@@ -161,29 +162,29 @@ over an existing one unless `--replace`. The attestation chain is not verified
 
 ### Sign
 
-Readiness, before `ready`: the session's lock state (the same check as Touch
-ID), the file, then the token read raw with the Linux helper's own readiness
-reads (`crates/proxenos-piv-card`: PC/SC through `PCSC.framework`, shared, no
-transaction, no entitlement), then a token key equal to the enrolled one among
-CryptoTokenKit's (`token_absent` when none). The raw read answers
-`smartcard_unavailable`, `token_absent` (no reader holds the serial),
-`token_busy` (another program holds it), `key_invalidated` (slot 9c no longer
-holds the enrolled key) or `pin_blocked` (no retries left), all before
-`ready`, nothing spent. Raw reads run before or after CryptoTokenKit's call,
-never during it: a connect then blocks for the PIN dialog, and its first
-command forces a second dialog (gortyn/7.0, G4). Then the request
-and sheet, the banner, ONE `SecKeyCreateSignature` (the PIN dialog, then the
-touch), and the DER signature as low-S r‖s through the shim. The key is found
-through an `LAContext` whose `localizedReason` is the sheet, so the PIN dialog
-reads "proxenos-approval is trying to <sheet>.", as the Touch ID sheet does:
-each ask's dialog names its own request. `enroll`'s dialog carries no sheet.
+Readiness, before `ready`: the session, on the console and not locked (the
+same check as Touch ID), the file, then the token read raw with the Linux
+helper's own readiness reads (`crates/proxenos-piv-card`: PC/SC through
+`PCSC.framework`, shared, no transaction, no entitlement), then a token key
+equal to the enrolled one among CryptoTokenKit's (`token_absent` when none).
+The raw read answers `smartcard_unavailable`, `token_absent` (no reader holds
+the serial), `token_busy` (another program holds it), `key_invalidated` (slot
+9c no longer holds the enrolled key) or `pin_blocked` (no retries left), all
+before `ready`, nothing spent. Raw reads run before or after CryptoTokenKit's
+call, never during it: a connect then blocks for the PIN dialog, and its first
+command forces a second dialog (gortyn/7.0, G4). Then the request and sheet,
+the banner, ONE `SecKeyCreateSignature` (the PIN dialog, then the touch), and
+the DER signature as low-S r‖s through the shim. The key is found through an
+`LAContext` whose `localizedReason` is the sheet, so the PIN dialog reads
+"proxenos-approval is trying to <sheet>.", as the Touch ID sheet does: each
+ask's dialog names its own request. `enroll`'s dialog carries no sheet.
 
 | Outcome | When (gortyn/7.0 G9, measured) |
 |---|---|
 | `declined` | Cancel at the PIN dialog (LocalAuthentication −2) |
 | `failed pin_blocked` / `failed pin_wrong` | CryptoTokenKit −5, "PIN verification failed, PIN blocked": the PIN's retries, read raw after the call returned, say which (none left: `pin_blocked`, which G9 d2 measured: Apple's dialog re-asks until the tries are spent; any left: `pin_wrong`; a token the read finds held or gone: `token_busy` / `token_absent`; any other unreadable count keeps CryptoTokenKit's own words, `pin_blocked`) |
 | a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 12 s after the call began — below every measured touch window, 14.35–14.49 s on two keys, so a real expiry on those keys is never misread; an unmeasured key with a window under 12 s would answer `helper_unavailable`; any other −3 is `helper_unavailable`) |
-| `failed session_locked` | the screen is locked (before), or −25308 (after) |
+| `failed session_locked` | the screen is locked or the session is not on the console (before), or −25308 (after) |
 | `failed helper_unavailable` | anything no row names |
 
 **One dialog per ask.** CryptoTokenKit asks the PIN per signature, so a

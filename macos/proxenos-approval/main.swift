@@ -202,17 +202,19 @@ func readEnrollment(_ data: Data?) -> Enrollment? {
 
 /// A locked session passes every other check and then fails the sign at once,
 /// with no sheet or dialog — so it is read first, from the session itself. No
-/// session dictionary at all (no GUI session) cannot show one either. Both
-/// kinds' first readiness check (the CryptoTokenKit dialog cannot draw on a
-/// locked or absent session either).
+/// session dictionary at all (no GUI session) cannot show one either, nor can
+/// a session switched away from the console (`sessionAdmits`, Session.swift).
+/// Both kinds' first readiness check (the CryptoTokenKit dialog cannot reach
+/// the person through a locked, absent or switched-away session either).
 func requireUnlockedSession() {
-    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-        (session["CGSSessionScreenIsLocked"] as? Bool) != true
-    else { finish("failed \(Kind.sessionLocked.rawValue)") }
+    guard sessionAdmits(CGSessionCopyCurrentDictionary() as? [String: Any]) else {
+        finish("failed \(Kind.sessionLocked.rawValue)")
+    }
 }
 
 /// The four readiness checks, in order (decision 5, as measured at 6.0 G3):
-/// the session's lock state, `canEvaluatePolicy`, the enrolled finger set, and
+/// the session's lock state (and, since the security review's S6, that it is
+/// on the console), `canEvaluatePolicy`, the enrolled finger set, and
 /// the blob's load. Everything here runs BEFORE any sheet.
 func readiness(_ file: Data?, _ context: LAContext) -> SecureEnclave.P256.Signing.PrivateKey {
     // 1. The session (`requireUnlockedSession`).
