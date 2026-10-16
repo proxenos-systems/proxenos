@@ -19,7 +19,11 @@
 //! frozen at service start — `runner.rs`'s spawn — and before any login
 //! carries no display at all, G10):
 //! 1. the user manager's environment (`systemctl --user show-environment`:
-//!    what the desktop imported at login), if its display socket connects;
+//!    what the desktop imported at login), if its display socket connects —
+//!    for a wayland session, only a bare `wayland-N` that is the ONE live
+//!    `wayland-*` socket under the runtime dir, step 2's own rule (gortyn/7
+//!    secreview S3); the manager's `XDG_RUNTIME_DIR` is never read, the
+//!    prompt gets `/run/user/<uid>`;
 //! 2. else, for an x11 session, its own `Display`; for a wayland session,
 //!    the ONE `wayland-*` socket under the runtime dir that connects — two
 //!    live is `pin_required` (ambiguity refuses, never guesses).
@@ -92,11 +96,12 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 /// The names the user manager imports that a prompt needs, in the order they
 /// are passed on. `XAUTHORITY` rides along when the manager has it: an X11
 /// prompt under some display managers needs it (the arbiter's note; odin's
-/// Wayland session does not show it).
-const STEP_ONE_NAMES: [&str; 5] = [
+/// Wayland session does not show it). Not `XDG_RUNTIME_DIR`: the prompt's
+/// libwayland resolves `WAYLAND_DISPLAY` under it, so it is always the dir
+/// the socket was checked in (S3).
+const STEP_ONE_NAMES: [&str; 4] = [
     "DISPLAY",
     "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
     "XAUTHORITY",
 ];
@@ -205,11 +210,20 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
             .filter(|v| !v.is_empty())
             .filter(|_| session.wayland || name != "WAYLAND_DISPLAY")
     };
-    let runtime_dir = imported("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| probe.runtime_dir.clone());
-    let socket = if let Some(wayland) = imported("WAYLAND_DISPLAY") {
-        runtime_dir.join(wayland)
+    if let Some(wayland) = imported("WAYLAND_DISPLAY") {
+        // A wayland session's `WAYLAND_DISPLAY` has no logind tie (its
+        // `Display` is empty, G10), so the manager's name is taken only when
+        // step 2 would find the same socket: a bare `wayland-N` — never a
+        // path, never under another runtime dir — that is the ONE live one.
+        // A second live compositor (a headless one a VNC server draws, which
+        // imported its name into the manager) is ambiguity, never a guess
+        // (gortyn/7 secreview S3).
+        let bare = wayland
+            .strip_prefix("wayland-")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if !bare || one_live_wayland(probe)? != wayland {
+            return None;
+        }
     } else {
         let socket = x11_socket(probe, imported("DISPLAY")?)?;
         // An x11 session's prompt draws on THAT session's display: a live
@@ -218,19 +232,29 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
         if !session.wayland && x11_socket(probe, &session.display) != Some(socket.clone()) {
             return None;
         }
-        socket
-    };
-    if !connects(&socket) {
-        return None;
+        if !connects(&socket) {
+            return None;
+        }
     }
     let mut vars: Vec<(&'static str, String)> = STEP_ONE_NAMES
         .iter()
         .filter_map(|name| Some((*name, imported(name)?.to_owned())))
         .collect();
-    if imported("XDG_RUNTIME_DIR").is_none() {
-        vars.push(("XDG_RUNTIME_DIR", path_string(&probe.runtime_dir)?));
-    }
+    vars.push(("XDG_RUNTIME_DIR", path_string(&probe.runtime_dir)?));
     Some(Display { step: 1, vars })
+}
+
+/// The ONE `wayland-*` socket under the runtime dir that connects, by name;
+/// none, or two live, is `None`.
+fn one_live_wayland(probe: &Probe) -> Option<String> {
+    let mut live = std::fs::read_dir(&probe.runtime_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("wayland-") && !name.ends_with(".lock"))
+        .filter(|name| connects(&probe.runtime_dir.join(name)));
+    let one = live.next()?;
+    live.next().is_none().then_some(one)
 }
 
 /// Step 2: the session's own display.
@@ -238,17 +262,7 @@ fn step_two(probe: &Probe, session: &Session) -> Option<Display> {
     let runtime_dir = path_string(&probe.runtime_dir)?;
     let bus = format!("unix:path={runtime_dir}/bus");
     let found = if session.wayland {
-        let mut live = std::fs::read_dir(&probe.runtime_dir)
-            .ok()?
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.starts_with("wayland-") && !name.ends_with(".lock"))
-            .filter(|name| connects(&probe.runtime_dir.join(name)));
-        let one = live.next()?;
-        if live.next().is_some() {
-            return None;
-        }
-        ("WAYLAND_DISPLAY", one)
+        ("WAYLAND_DISPLAY", one_live_wayland(probe)?)
     } else {
         if !connects(&x11_socket(probe, &session.display)?) {
             return None;

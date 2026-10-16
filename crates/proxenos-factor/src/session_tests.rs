@@ -287,17 +287,69 @@ fn step_two_finds_the_one_live_wayland_socket() {
 }
 
 #[test]
-fn two_live_wayland_sockets_at_step_two_is_pin_required() {
+fn two_live_wayland_sockets_at_either_step_is_pin_required() {
     let mut rig = Rig::new(&[desktop()]);
     rig.live(&rig.run_dir("wayland-0"));
     rig.live(&rig.run_dir("wayland-1"));
     assert_eq!(rig.check(), Err(Failure::PinRequired));
-    // Step 1 naming one of them live still wins: no ambiguity there.
-    rig.env(&wayland_env(&rig, "wayland-1"));
+    // Step 1 naming one of them is the same ambiguity (gortyn/7 secreview
+    // S3): a headless compositor that imported its name into the manager
+    // beside the seat's own must not get the prompt.
+    for named in ["wayland-0", "wayland-1"] {
+        rig.env(&wayland_env(&rig, named));
+        assert_eq!(rig.check(), Err(Failure::PinRequired), "{named}");
+    }
+}
+
+/// S3: step 1's `WAYLAND_DISPLAY` is a bare `wayland-N` under the probe's
+/// runtime dir — the manager's absolute path and its `XDG_RUNTIME_DIR`
+/// redirect nothing.
+#[test]
+fn step_one_takes_only_a_bare_wayland_name_under_the_runtime_dir() {
+    // A live compositor outside the runtime dir, named by absolute path or
+    // reached through the manager's own XDG_RUNTIME_DIR: no step takes it.
+    let mut rig = Rig::new(&[desktop()]);
+    let elsewhere = rig.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    rig.live(&elsewhere.join("wayland-0"));
+    for env in [
+        format!(
+            "WAYLAND_DISPLAY={}\n",
+            elsewhere.join("wayland-0").display()
+        ),
+        format!(
+            "WAYLAND_DISPLAY=wayland-0\nXDG_RUNTIME_DIR={}\n",
+            elsewhere.display()
+        ),
+    ] {
+        rig.env(&env);
+        assert_eq!(rig.check(), Err(Failure::PinRequired), "{env}");
+    }
+
+    // The seat's own live `wayland-0` beside it: step 1 takes it, and the
+    // prompt's XDG_RUNTIME_DIR is the dir it was checked in, not the
+    // manager's.
+    rig.live(&rig.run_dir("wayland-0"));
+    let display = rig.check().unwrap();
+    assert_eq!(display.step, 1);
+    assert_eq!(display.get("WAYLAND_DISPLAY"), Some("wayland-0"));
     assert_eq!(
-        rig.check().unwrap().get("WAYLAND_DISPLAY"),
-        Some("wayland-1")
+        display.get("XDG_RUNTIME_DIR"),
+        Some(rig.probe.runtime_dir.to_str().unwrap())
     );
+
+    // A path, even to that same socket, or a name not `wayland-N`: step 1
+    // passes it over and step 2 resolves the one live socket by its name.
+    for named in [
+        rig.run_dir("wayland-0").display().to_string(),
+        "./wayland-0".to_owned(),
+        "wayland-".to_owned(),
+    ] {
+        rig.env(&format!("WAYLAND_DISPLAY={named}\n"));
+        let display = rig.check().unwrap();
+        assert_eq!(display.step, 2, "{named}");
+        assert_eq!(display.get("WAYLAND_DISPLAY"), Some("wayland-0"), "{named}");
+    }
 }
 
 #[test]
