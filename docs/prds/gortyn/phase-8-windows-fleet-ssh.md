@@ -850,6 +850,9 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   old Windows bail back turns it red. By the operator's F3 ruling the
   `main.rs` platform scrape (`main_tells_the_serve_agent_refusal_the_real_platform`)
   was removed: no arm reads the value, so it proved nothing.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the splice re-ran
+  through panoptest's `discriminate` suite at `1430897c`; its run id is in
+  [`results/M8.x-pins.md` §P8-12](results/M8.x-pins.md#p8-12).)*
 - **P8-13 — `mesh_agent` compiles on Windows: MET, with a stated narrowing.**
   `mod mesh_agent` is `cfg(feature = "mesh")`; the no-mesh lane is unchanged
   (its clippy is clean). Its `round_trip` already dialled 8.1's `Upstream`. The
@@ -865,6 +868,10 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   machine-wide service. `mod agent`'s Windows dead-code allowance stays until
   8.3 (about 30 dead items measured with it removed). Pin: the `windows` lane,
   2509 passed (job 115680262127), the mesh_agent suite and G6 included.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the scrape's splices,
+  the record's and those its commits name, with the three green controls,
+  re-ran through panoptest's `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-13](results/M8.x-pins.md#p8-13).)*
 - **P8-14 — the serve site: MET, with a stated deviation.** The serve site is
   `cfg(feature = "mesh")` and `#[cfg(not(unix))] let _ = serve_agent;` is gone;
   the handler is injected on Windows exactly as on Unix. Deviation: the PRD's
@@ -876,7 +883,10 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   is refused `no_matching_grant` with a `grant.denied` on the seat's chain and
   zero upstream connections. With `agent_handler = None` spliced in, the dial
   fails ("peer doesn't support any known protocol"). The production serve site
-  is proved by P8-15.
+  is proved by P8-15. *(2026-10-16, gortyn/phase-8 code security review W46:
+  the rig splice re-ran through panoptest's `discriminate` suite at
+  `1430897c`; its run id is in
+  [`results/M8.x-pins.md` §P8-14](results/M8.x-pins.md#p8-14).)*
 - **P8-15 — the live check: MET, with stated deviations.** On mjolnir, the
   8.2 proxd (the Branch-bundles build of `9352bea5`) ran with `serve_agent =
   true` and `ssh_agent_socket = '\\.\pipe\openssh-ssh-agent'` and offered the
@@ -995,6 +1005,9 @@ findings); the record `results/M8.3.jsonl`, the transcript
   Live (C5): with the 8.3 copy up, `\\.\pipe\` listed `openssh-ssh-agent`,
   `proxenos` and `proxenos-agent`; at D, with the copy gone, the 0.29.0 seat
   held `proxenos` and no door.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the three splices
+  re-ran through panoptest's `discriminate-package` suite at `1430897c`; run
+  ids in [`results/M8.x-pins.md` §P8-17](results/M8.x-pins.md#p8-17).)*
 
 - **P8-18 — the bind and the attribution: MET, with stated deviations and an
   observed narrowing.** The
@@ -1057,6 +1070,13 @@ findings); the record `results/M8.3.jsonl`, the transcript
   tracking), so it is refused whenever its first write lands after that
   read. It fails closed, both live `ssh-add` opens were attributed, and the
   IPC pipe has read identities the same way since R39.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the order table's
+  three splices, the warnings table's three (the record's) and the early
+  check's text splice (`e2743a7c`'s F4) re-ran through panoptest's
+  `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-18](results/M8.x-pins.md#p8-18). The `mod pipe`
+  rig rows and the DACL read-back are the `windows` lane's and carry no
+  splice.)*
 
 - **P8-19 — the forward-seat refusal's Windows arm goes: MET, with a stated
   deviation.** Deviation (review W56): the plan's "table flip, both arms
@@ -1086,6 +1106,9 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `ssh_agent_forward_seat` set and opened the door, ready in 1 s, with the
   WARN `the host agent door is OPEN …` naming the seat and
   `pipe=\\.\pipe\proxenos-agent`.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the three splices
+  re-ran through panoptest's `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-19](results/M8.x-pins.md#p8-19).)*
 
 - **P8-20 — `enable --identity-agent` on Windows: MET, with a stated
   deviation.** Measured first (M0, on mjolnir, OpenSSH_for_Windows_9.5p2,
@@ -1129,6 +1152,11 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `IdentityAgent "//./pipe/proxenos-agent"` in both blocks; `ssh -G` resolved
   `identityagent //./pipe/proxenos-agent`, and the account's own
   `~\.ssh\config` was absent before and after.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the two splices of
+  the every-lane table re-ran through panoptest's `discriminate` suite at
+  `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-20](results/M8.x-pins.md#p8-20). W49's
+  deviation above stands.)*
 
 - **P8-21 — the flip text and the stale-include warning: MET.**
   `identity_agent_flip`, `replaced_notice` and `stale_include_warning` lose
@@ -1141,6 +1169,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
     spliced back as it fired on Windows (no `--identity-agent` for a door):
     red.
   - `the_replaced_notice_names_the_old_flags_and_advises_the_door_flag`.
+
+  *(2026-10-16, gortyn/phase-8 code security review W46: the two splices
+  re-ran through panoptest's `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-21](results/M8.x-pins.md#p8-21).)*
 
 - **P8-22 — the live check (the LOCAL half): MET, with stated deviations.**
   On mjolnir, the Branch-bundles build of `f1f0713e` ran with
@@ -1180,7 +1212,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
 - The shared pipe listener (the host IPC pipe too), by operator ruling:
   - A failed client connect stands the next instance up before dropping the
     failed one (`2aa8c2d7`; a source-order pin, with the old and the swapped
-    order each spliced: red).
+    order each spliced: red). *(2026-10-16, gortyn/phase-8 code security
+    review W46: both splices re-ran through panoptest's
+    `discriminate-package` suite at `1430897c`; run ids in
+    [`results/M8.x-pins.md` §8.3](results/M8.x-pins.md#83--the-shared-pipe-listener-no-numbered-item).)*
   - A cancelled accept returns its instance to the slot (`edcf476b`;
     `a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next`,
     windows, with a control that sees a released name).
@@ -1267,6 +1302,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   in this release; its consumers are the successor's. The PRD's
   `C:\ProgramData` literal stands (the first `/review`'s F3, not changed: the
   normative text).
+  *(2026-10-16, gortyn/phase-8 code security review W46: the four macOS
+  splices re-ran through panoptest's `discriminate` suite at `1430897c`; run
+  ids in [`results/M8.x-pins.md` §P8-23](results/M8.x-pins.md#p8-23).
+  Deviation: the wrapper splice is not discriminated. Its only red leg,
+  `windows_defaults_tests::the_live_known_hosts_sources_are_this_platforms_arm`,
+  asserts the Windows pair only on the `windows` lane, so no lane observed
+  that pin red and no run id is recorded for it.)*
 
 - **P8-24 — the Windows target: MET, with a stated deviation.** mjolnir's
   seat runs the Branch-bundles build of `a290d7e6`, installed as the seat
@@ -1315,6 +1357,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   as re-amended); the host-key read grant joined the preconditions (P8-23).
   Sweep: the runbook's edited lines are the classified hits: §4b's, and §6's
   two (`expect=open` in use by the 8.4 runs; no posture fix found on mjolnir).
+  *(2026-10-16, gortyn/phase-8 code security review W46: deviation. The
+  dead-man's splices above were run by hand on mjolnir under Windows
+  PowerShell 5.1 and carry no panoptest run id. Their pin,
+  `loopback-sshd-windows.ps1 self-test`, runs in no CI lane and no panoptest
+  suite and needs a Windows seat, so these splices are not discriminated off
+  Windows; the record above is their only evidence, and the later changes
+  stay `future/0272`'s.)*
 
 - **P8-26 — the scanner's Windows leg: MET.** The on-node leg runs `win-pwsh
   --batch` with `hostname` and every `Get-NetTCPConnection -State Listen` row
@@ -1327,6 +1376,14 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   leg, the cmdlet's `-LocalPort`), the control green. Live (`M8.4` §8): the
   gate from thor exited 0 twice, mjolnir and saga classified `wildcard` with
   external `open` and `expect=open`, thor and odin `closed`/`loopback`.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the seven splices,
+  re-derived where review W50 rewrote the leg, re-ran at `1430897c` through
+  panoptest's `m24-selftests` suite, the scanner's self-test, which is not a
+  nextest test and so outside the `discriminate` suite's reach; there a
+  VIOLATED verdict naming the scanner's FAIL checks is the red. Each went
+  red; the `n/a-windows` splice is caught by 22 checks but not by the one
+  named for its retirement. Run ids in
+  [`results/M8.x-pins.md` §P8-26](results/M8.x-pins.md#p8-26).)*
 
 - **P8-27 — the flip, attended: DESCOPED by operator ruling (decision 9 as
   re-amended).** What ran: the bridge proof (P8-24); thor's alias with the
