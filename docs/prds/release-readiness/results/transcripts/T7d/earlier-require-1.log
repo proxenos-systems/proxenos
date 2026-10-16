@@ -1,0 +1,8 @@
+PROXENOS_REQUIRE_LANDLOCK=1
+PROXENOS_REQUIRE_SECCOMP_PROBE=1
+nextest_exit=0
+     Summary [ 146.113s] 952 tests run: 952 passed, 1 skipped
+DEFERRED lines: 13
+      6 DEFERRED[firecracker-tier]
+      1 DEFERRED[live-sandbox]
+      6 DEFERRED[opt-in]

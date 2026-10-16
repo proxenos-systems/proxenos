@@ -470,7 +470,9 @@ jobs:
         # seccomp and landlock denials, and they run in full here today.
         # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
         # give-up in proxd's integration suites (`require_live_sandbox`: the
-        # kernel prerequisites, a failed create, a refused recipe launch).
+        # kernel prerequisites, a failed create, a refused recipe launch), and
+        # to a host-posture refusal in proxenos-sandbox's native_linux suite
+        # (`should_skip`).
         # Their bare "skipping" exits let a hosted run whose creates all
         # failed pass everything but the two probe tests. On the guests the
         # embed step above adds PROXENOS_REQUIRE_FIRECRACKER_TIER for the

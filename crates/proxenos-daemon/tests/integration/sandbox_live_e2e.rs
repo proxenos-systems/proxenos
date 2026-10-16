@@ -53,8 +53,9 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 // =============================================================================
-// Gating (Linux-only): `common::kernel_skip_reason` (cgroup v2 + userns); the
-// base-image / cgroups / systemd availability is probed by the first live
+// Gating (Linux-only): `common::kernel_skip_reason` (the host_posture::classify
+// refusals the backend's create would return); the base-image availability is
+// probed by the first live
 // `SandboxCreate` instead (see `common::create_live`).
 // =============================================================================
 

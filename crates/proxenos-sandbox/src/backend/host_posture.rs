@@ -1,0 +1,1051 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The native-Linux container tier's host posture: which mode the daemon
+//! runs in, what that mode guarantees about the sandbox rootfs, and which
+//! host facts stop it from running a confined sandbox at all (ADR 0008
+//! decision 3: degraded hosts are reported, never silently downgraded).
+//!
+//! [`classify`] is pure and platform-neutral, so every CI lane pins the
+//! scenario table; only the probes that fill [`HostFacts`] are
+//! `cfg(target_os = "linux")`.
+//!
+//! **One source, two binaries.** `proxenos-doctor` compiles THIS file via
+//! `#[path]` (it is backend-crate-free by design), so the doctor's report
+//! and the daemon's startup line cannot drift. Keep the file free of
+//! `crate::`/`super::` paths and of dependencies beyond `std`, `landlock`
+//! (Linux) and `tracing`.
+
+use std::path::Path;
+
+/// How far this host's Landlock reaches, as the LSM itself answers (never a
+/// kernel-version parse).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LandlockLevel {
+    /// No ruleset can be armed: compiled out, absent from `lsm=`, or blocked
+    /// by an outer seccomp filter.
+    Unavailable,
+    /// ABI 1 or 2 (kernel 5.13–6.1): armed, but `AccessFs::Truncate` (ABI 3)
+    /// is not handled, so `truncate()` is not denied.
+    NoTruncate,
+    /// ABI 3 or later: the entrypoint's read-only partition covers
+    /// `truncate()` too (metadata writes stay outside Landlock's reach).
+    Full,
+}
+
+/// The host facts the posture is derived from. Every field is something a
+/// create on this host depends on; none is inferred from another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostFacts {
+    /// The daemon's uid is 0: the cgroupfs driver and a read-only rootfs
+    /// mount (`oci_spec::build_root`). Same predicate the backend's driver
+    /// selection uses (`host_uid != 0` ⇒ systemd).
+    pub root: bool,
+    /// What Landlock can arm here.
+    pub landlock: LandlockLevel,
+    /// `/sys/fs/cgroup` is the unified v2 hierarchy. This build's
+    /// libcgroups carries the `v2` and `systemd` features only (workspace
+    /// `Cargo.toml`), so a v1 or hybrid host fails in BOTH modes.
+    pub cgroup_v2: bool,
+    /// `kernel.unprivileged_userns_clone=0` (Debian/Ubuntu legacy): an
+    /// unprivileged `CLONE_NEWUSER` is refused outright.
+    pub userns_clone_disabled: bool,
+    /// `kernel.apparmor_restrict_unprivileged_userns=1` (Ubuntu 24.04+).
+    /// NOT decisive: an AppArmor profile for proxd that grants `userns`
+    /// lifts it, and no sysctl shows that.
+    pub apparmor_restricts_userns: bool,
+    /// The user session bus resolves the way libcgroups 0.6.0 resolves it
+    /// ([`session_bus_reachable`]).
+    pub session_bus: bool,
+    /// `busctl` is on PATH: libcgroups' session connection runs
+    /// `busctl --user status` to learn the bus owner's uid.
+    pub busctl: bool,
+    /// `user.max_user_namespaces=0` (the Fedora/RHEL knob; any distro): no
+    /// process may create a user namespace, root included, and every
+    /// container this backend builds has one (`oci_spec::build_linux`).
+    pub max_user_namespaces_zero: bool,
+    /// systemd is the init: `/run/systemd/system` is a directory, the test
+    /// libcgroups' `systemd::booted()` makes. Without it libcgroups' systemd
+    /// manager PANICS on a rootless create.
+    pub systemd_booted: bool,
+    /// uid 0 inside a user namespace that does not map the whole uid range
+    /// (a toolbox or rootless-podman shell). proxd picks root mode from uid
+    /// 0, but libcgroups and libcontainer treat it as rootless.
+    pub root_in_user_namespace: bool,
+}
+
+/// Which mode the daemon runs the container tier in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// uid 0.
+    Root,
+    /// Any other uid (ADR 0008: the default posture).
+    Rootless,
+}
+
+impl Mode {
+    /// The log/doctor spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Root => "root",
+            Mode::Rootless => "rootless",
+        }
+    }
+}
+
+/// What a sandbox's rootfs is held read-only by, in this mode on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guarantee {
+    /// Root: the read-only mount, with Landlock beneath it.
+    MountAndLandlock,
+    /// Root on a host that cannot arm Landlock: the mount alone.
+    MountOnly,
+    /// Rootless, Landlock ABI ≥ 3: Landlock alone. Not mount parity:
+    /// Landlock cannot restrict metadata writes (chmod, chown, utime,
+    /// xattrs), which a read-only mount denies.
+    Landlock,
+    /// Rootless, Landlock ABI 1–2: Landlock alone, `truncate()` not denied.
+    LandlockExceptTruncate,
+    /// Container sandboxes are refused on this host.
+    None,
+}
+
+impl Guarantee {
+    /// The log/doctor wording.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Guarantee::MountAndLandlock => {
+                "sandbox rootfs read-only by mount, with Landlock as defence in depth"
+            }
+            Guarantee::MountOnly => "sandbox rootfs read-only by mount (no Landlock layer)",
+            Guarantee::Landlock => {
+                "sandbox rootfs held by Landlock against data writes, creates, unlinks, \
+                 renames and truncate(); NOT against metadata writes (chmod, chown, utime, \
+                 xattrs), which Landlock cannot restrict"
+            }
+            Guarantee::LandlockExceptTruncate => {
+                "sandbox rootfs held by Landlock against data writes, creates, unlinks and \
+                 renames; NOT against truncate() or metadata writes (chmod, chown, utime, \
+                 xattrs)"
+            }
+            Guarantee::None => "none: container sandboxes are refused on this host",
+        }
+    }
+}
+
+/// A caveat the mode carries on this host; sandboxes still run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Residual {
+    /// Rootless on Landlock ABI 1–2.
+    TruncateNotDenied,
+    /// Root on a host that cannot arm Landlock.
+    NoLandlockLayer,
+    /// Rootless under the AppArmor sysctl: presumed restricted.
+    UsernsPresumedRestricted,
+    /// Root mode, but uid 0 inside a non-initial user namespace.
+    RootInUserNamespace,
+    /// Root mode itself: not a host fact but the project's own ruling. Root is
+    /// UNSUPPORTED for this release (operator, 2026-10-15): a root proxd
+    /// serves root clients only, and a root create failed on odin
+    /// (future/0248). A root posture never reads as a clean bill of health;
+    /// the way back is future/0248 + future/0276.
+    RootModeUnsupported,
+}
+
+impl Residual {
+    /// What the caveat means and how to remove it.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Residual::TruncateNotDenied => {
+                "Landlock on this kernel (ABI below 3, kernel before 6.2) cannot deny \
+                 truncate(), so a sandbox can truncate a file on its read-only rootfs. \
+                 Fix: kernel 6.2 or later."
+            }
+            Residual::NoLandlockLayer => {
+                "Landlock cannot be armed on this host. The read-only rootfs mount still \
+                 holds; the Landlock layer beneath it is absent. Fix: a kernel with \
+                 Landlock enabled (`landlock` in the lsm= boot list)."
+            }
+            Residual::UsernsPresumedRestricted => {
+                "kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user \
+                 namespaces unless an AppArmor profile for proxd grants `userns`; if none \
+                 does, sandbox creates fail. Fix: an AppArmor profile for proxd allowing \
+                 `userns`, or sysctl kernel.apparmor_restrict_unprivileged_userns=0."
+            }
+            Residual::RootInUserNamespace => {
+                "proxd runs as uid 0 inside a user namespace (a toolbox or rootless \
+                 podman shell): it picks root mode, but its cgroup and container \
+                 libraries treat the process as rootless, so creates are likely to \
+                 fail. Fix: run proxd as a normal user, outside the container."
+            }
+            Residual::RootModeUnsupported => {
+                "root mode is unsupported in this release: a root proxd serves only root \
+                 clients, so the app, the CLI and every harness would run as root, and a \
+                 root container create has failed at youki's exec stage on a measured host \
+                 (future/0248). Fix: run proxd rootless (the shipped systemd --user unit)."
+            }
+        }
+    }
+}
+
+/// A host fact that stops this mode from running a confined container
+/// sandbox; a create refuses `unavailable` naming it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Either mode: not the unified cgroup v2 hierarchy.
+    NoCgroupV2,
+    /// Rootless: `kernel.unprivileged_userns_clone=0`.
+    UsernsDisabled,
+    /// Rootless: Landlock is the rootfs's only read-only layer, and it
+    /// cannot be armed (the entrypoint would exit 64 before any exec).
+    NoLandlock,
+    /// Rootless: no user session bus for the systemd cgroup driver.
+    NoSessionBus,
+    /// Rootless: no `busctl` for the systemd cgroup driver.
+    NoBusctl,
+    /// Either mode: `user.max_user_namespaces=0`.
+    UsernsMaxZero,
+    /// Rootless: systemd is not the init (libcgroups would panic).
+    NoSystemd,
+}
+
+impl Refusal {
+    /// What is missing and how to fix it.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Refusal::NoCgroupV2 => {
+                "/sys/fs/cgroup is not the unified cgroup v2 hierarchy, and this build's \
+                 cgroup driver supports v2 only. Fix: boot with \
+                 systemd.unified_cgroup_hierarchy=1."
+            }
+            Refusal::UsernsDisabled => {
+                "kernel.unprivileged_userns_clone=0 disables unprivileged user namespaces. \
+                 Fix: sysctl kernel.unprivileged_userns_clone=1."
+            }
+            Refusal::NoLandlock => {
+                "Landlock cannot be armed on this host, and a rootless daemon's read-only \
+                 sandbox rootfs rests on Landlock alone. Fix: a kernel with Landlock \
+                 enabled (`landlock` in the lsm= boot list)."
+            }
+            Refusal::NoSessionBus => {
+                "no user session bus is reachable (DBUS_SESSION_BUS_ADDRESS, or \
+                 $XDG_RUNTIME_DIR/bus), and a rootless daemon creates sandbox cgroups \
+                 through systemd --user. Fix: run proxd as a systemd --user unit with \
+                 lingering enabled (loginctl enable-linger)."
+            }
+            Refusal::NoBusctl => {
+                "`busctl` is not on proxd's PATH, and the rootless cgroup driver runs \
+                 `busctl --user status` to find the bus owner. Fix: install systemd's \
+                 busctl, or add its directory to the unit's PATH."
+            }
+            Refusal::UsernsMaxZero => {
+                "user.max_user_namespaces=0 forbids every user namespace, and each \
+                 container sandbox runs in one. Fix: sysctl user.max_user_namespaces to a \
+                 positive value (the kernel default is in the thousands)."
+            }
+            Refusal::NoSystemd => {
+                "systemd is not this host's init (/run/systemd/system is absent), and a \
+                 rootless daemon creates sandbox cgroups through systemd --user. Fix: run \
+                 proxd on a systemd host, as a systemd --user unit."
+            }
+        }
+    }
+}
+
+/// The classified posture: mode, guarantee, caveats, and refusals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posture {
+    /// The mode.
+    pub mode: Mode,
+    /// What holds the sandbox rootfs read-only.
+    pub guarantee: Guarantee,
+    /// Caveats on a host that still runs sandboxes.
+    pub residuals: Vec<Residual>,
+    /// Every reason a create refuses; empty means creates proceed.
+    pub refusals: Vec<Refusal>,
+}
+
+impl Posture {
+    /// The refusal text a create returns, or `None` when creates proceed.
+    pub fn refusal_message(&self) -> Option<String> {
+        if self.refusals.is_empty() {
+            return None;
+        }
+        let reasons: Vec<&str> = self.refusals.iter().map(|r| r.describe()).collect();
+        Some(format!(
+            "this {} daemon cannot run a confined container sandbox: {}",
+            self.mode.as_str(),
+            reasons.join(" ")
+        ))
+    }
+
+    /// Log the posture once: INFO when the mode carries no caveat, WARN
+    /// otherwise (the swap-probe shape: one line per start).
+    pub fn log(&self) {
+        let residuals: Vec<&str> = self.residuals.iter().map(|r| r.describe()).collect();
+        let refusals: Vec<&str> = self.refusals.iter().map(|r| r.describe()).collect();
+        if residuals.is_empty() && refusals.is_empty() {
+            tracing::info!(
+                mode = self.mode.as_str(),
+                guarantee = self.guarantee.describe(),
+                "native-Linux sandbox posture"
+            );
+        } else {
+            tracing::warn!(
+                mode = self.mode.as_str(),
+                guarantee = self.guarantee.describe(),
+                residuals = residuals.join(" | "),
+                refusals = refusals.join(" | "),
+                "native-Linux sandbox posture is degraded on this host"
+            );
+        }
+    }
+}
+
+/// The `unavailable` text for a rootless create that failed inside
+/// libcontainer on a host under the AppArmor userns restriction (row R6a;
+/// operator ruling of 2026-10-15, option B). Hedged on purpose: the sysctl
+/// makes AppArmor the likely cause, not a proven one, and the failure's own
+/// detail goes to proxd's log. The decisive probe is future/0279; the
+/// packaged fix is future/0278.
+pub fn apparmor_likely_cause(detail_logged: bool) -> String {
+    format!(
+        "the container create failed inside libcontainer; likely cause: AppArmor's \
+         unprivileged-userns restriction is active on this host \
+         (kernel.apparmor_restrict_unprivileged_userns=1). Fix: an AppArmor profile for \
+         proxd allowing `userns`, or sysctl kernel.apparmor_restrict_unprivileged_userns=0.{}",
+        if detail_logged {
+            " The failure's detail is in proxd's log."
+        } else {
+            ""
+        }
+    )
+}
+
+/// Whether a rootless create's libcontainer failure is relabelled with
+/// [`apparmor_likely_cause`] (row R6a, option B): rootless, under the AppArmor
+/// userns restriction. The caller appends the swap-accounting note when that
+/// presumption fired too, so the client sees every likely cause.
+pub fn relabel_as_apparmor(f: &HostFacts) -> bool {
+    !f.root && f.apparmor_restricts_userns
+}
+
+/// The scenario table (ADR 0008 decision 3), as a pure function.
+pub fn classify(f: &HostFacts) -> Posture {
+    let mut residuals = Vec::new();
+    let mut refusals = Vec::new();
+    if !f.cgroup_v2 {
+        refusals.push(Refusal::NoCgroupV2);
+    }
+    if f.max_user_namespaces_zero {
+        refusals.push(Refusal::UsernsMaxZero);
+    }
+    let mode = if f.root { Mode::Root } else { Mode::Rootless };
+    let guarantee = match mode {
+        Mode::Root => {
+            residuals.push(Residual::RootModeUnsupported);
+            if f.root_in_user_namespace {
+                residuals.push(Residual::RootInUserNamespace);
+            }
+            if f.landlock == LandlockLevel::Unavailable {
+                residuals.push(Residual::NoLandlockLayer);
+                Guarantee::MountOnly
+            } else {
+                Guarantee::MountAndLandlock
+            }
+        }
+        Mode::Rootless => {
+            if !f.systemd_booted {
+                refusals.push(Refusal::NoSystemd);
+            }
+            if f.userns_clone_disabled {
+                refusals.push(Refusal::UsernsDisabled);
+            } else if f.apparmor_restricts_userns {
+                residuals.push(Residual::UsernsPresumedRestricted);
+            }
+            if !f.session_bus {
+                refusals.push(Refusal::NoSessionBus);
+            }
+            if !f.busctl {
+                refusals.push(Refusal::NoBusctl);
+            }
+            match f.landlock {
+                LandlockLevel::Unavailable => {
+                    refusals.push(Refusal::NoLandlock);
+                    Guarantee::None
+                }
+                LandlockLevel::NoTruncate => {
+                    residuals.push(Residual::TruncateNotDenied);
+                    Guarantee::LandlockExceptTruncate
+                }
+                // The metadata gap every rootless host shares (future/0277)
+                // is named in the guarantee text, not WARNed: a WARN that
+                // fires on every healthy host would drown the real ones
+                // (operator, 2026-10-15).
+                LandlockLevel::Full => Guarantee::Landlock,
+            }
+        }
+    };
+    let guarantee = if refusals.is_empty() {
+        guarantee
+    } else {
+        Guarantee::None
+    };
+    Posture {
+        mode,
+        guarantee,
+        residuals,
+        refusals,
+    }
+}
+
+/// Whether libcgroups 0.6.0 would find a session bus, mirroring its
+/// `get_session_bus_address` exactly (`systemd/dbus_native/dbus.rs`): a SET
+/// `DBUS_SESSION_BUS_ADDRESS` decides alone (any `;`-separated
+/// `unix:path=` entry that exists, or any `unix:abstract=` entry; there is
+/// no fallback when none qualifies); otherwise `$XDG_RUNTIME_DIR/bus` must
+/// exist. Pure over its inputs so the table pins it.
+pub fn session_bus_reachable(
+    dbus_session_bus_address: Option<&str>,
+    xdg_runtime_dir: Option<&str>,
+    exists: impl Fn(&Path) -> bool,
+) -> bool {
+    if let Some(list) = dbus_session_bus_address {
+        return list.split(';').any(|addr| {
+            if let Some(path) = addr.strip_prefix("unix:path=") {
+                exists(Path::new(path))
+            } else {
+                addr.starts_with("unix:abstract=")
+            }
+        });
+    }
+    match xdg_runtime_dir {
+        Some(dir) => exists(Path::new(&format!("{dir}/bus"))),
+        None => false,
+    }
+}
+
+/// Whether an executable `name` resolves on `path_var` (colon-separated).
+/// An unset PATH searches `/usr/bin:/bin`, the libc `_CS_PATH` default a
+/// `Command` spawn falls back to (approximate: a systemd unit always sets
+/// PATH). Pure over its inputs.
+pub fn on_path(name: &str, path_var: Option<&str>, is_executable: impl Fn(&Path) -> bool) -> bool {
+    path_var
+        .unwrap_or("/usr/bin:/bin")
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .any(|dir| is_executable(&Path::new(dir).join(name)))
+}
+
+/// Whether a `/proc/<pid>/uid_map` body is the initial namespace's identity
+/// map of the whole range (`0 0 4294967295`, whitespace-insensitive).
+pub fn uid_map_is_initial(body: &str) -> bool {
+    let lines: Vec<Vec<&str>> = body
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .filter(|v: &Vec<&str>| !v.is_empty())
+        .collect();
+    lines == [vec!["0", "0", "4294967295"]]
+}
+
+/// Parse a `0`/`1` sysctl body: `Some(true)` for `1`, `Some(false)` for
+/// `0`, `None` for anything else (absent knob, unreadable, garbage).
+pub fn sysctl_flag(body: Option<&str>) -> Option<bool> {
+    match body.map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
+}
+
+/// The Linux probes that fill [`HostFacts`].
+#[cfg(target_os = "linux")]
+pub mod probe {
+    use super::{HostFacts, LandlockLevel, on_path, session_bus_reachable, sysctl_flag};
+    use std::path::Path;
+
+    /// Probe every fact. `root` is the caller's (the backend's `host_uid`).
+    pub fn host_facts(root: bool) -> HostFacts {
+        let (userns_clone_disabled, apparmor_restricts_userns) = userns_sysctls();
+        HostFacts {
+            root,
+            landlock: landlock_level(),
+            cgroup_v2: cgroup_v2(),
+            userns_clone_disabled,
+            apparmor_restricts_userns,
+            session_bus: session_bus(),
+            busctl: busctl(),
+            max_user_namespaces_zero: max_user_namespaces_zero(),
+            systemd_booted: systemd_booted(),
+            root_in_user_namespace: root && in_non_initial_user_namespace(),
+        }
+    }
+
+    /// `/sys/fs/cgroup` is the v2 unified mount: only v2 has
+    /// `cgroup.controllers` at the root (v1/hybrid hold per-controller dirs).
+    pub fn cgroup_v2() -> bool {
+        Path::new("/sys/fs/cgroup/cgroup.controllers").exists()
+    }
+
+    /// `(unprivileged_userns_clone == 0, apparmor_restrict_unprivileged_userns == 1)`.
+    /// An absent knob (Fedora has neither) restricts nothing.
+    pub fn userns_sysctls() -> (bool, bool) {
+        let read = |p: &str| std::fs::read_to_string(p).ok();
+        let clone = sysctl_flag(read("/proc/sys/kernel/unprivileged_userns_clone").as_deref());
+        let apparmor =
+            sysctl_flag(read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").as_deref());
+        (clone == Some(false), apparmor == Some(true))
+    }
+
+    /// `user.max_user_namespaces` reads exactly 0. Unreadable or absent
+    /// forbids nothing.
+    pub fn max_user_namespaces_zero() -> bool {
+        std::fs::read_to_string("/proc/sys/user/max_user_namespaces").is_ok_and(|s| s.trim() == "0")
+    }
+
+    /// libcgroups' `systemd::booted()`, byte for byte: `/run/systemd/system`
+    /// is a directory (`symlink_metadata`, no follow).
+    pub fn systemd_booted() -> bool {
+        std::fs::symlink_metadata("/run/systemd/system").is_ok_and(|m| m.is_dir())
+    }
+
+    /// This process is in a non-initial user namespace: its uid_map is not
+    /// the initial `0 0 4294967295`. libcgroups' `is_true_root` and
+    /// libcontainer's rootless test read the same file.
+    pub fn in_non_initial_user_namespace() -> bool {
+        std::fs::read_to_string("/proc/self/uid_map").is_ok_and(|s| !super::uid_map_is_initial(&s))
+    }
+
+    /// The LSM's own answer, in two `HardRequirement` ruleset builds: ABI v1
+    /// (armed at all) then ABI v3 (`Truncate` handled). Stops at `create()`:
+    /// `restrict_self()` needs `PR_SET_NO_NEW_PRIVS`, which a probe must
+    /// never set on the calling thread.
+    pub fn landlock_level() -> LandlockLevel {
+        if !landlock_v1_armed() {
+            LandlockLevel::Unavailable
+        } else if landlock_armed(landlock::ABI::V3) {
+            LandlockLevel::Full
+        } else {
+            LandlockLevel::NoTruncate
+        }
+    }
+
+    /// Landlock can arm a ruleset with the full ABI-v1 access set: the ONE
+    /// "is Landlock here" probe (the container posture, the Firecracker
+    /// tier's `kernel_features::probe_landlock_support`, and the doctor all
+    /// call it).
+    pub fn landlock_v1_armed() -> bool {
+        landlock_armed(landlock::ABI::V1)
+    }
+
+    fn landlock_armed(abi: landlock::ABI) -> bool {
+        use landlock::{Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
+        match Ruleset::default()
+            .set_compatibility(CompatLevel::HardRequirement)
+            .handle_access(AccessFs::from_all(abi))
+            .and_then(|r| r.create())
+        {
+            Ok(_ruleset_fd) => true,
+            Err(e) => {
+                tracing::debug!(error = %e, ?abi, "landlock ruleset at this ABI cannot be armed");
+                false
+            }
+        }
+    }
+
+    /// [`session_bus_reachable`] over this process's environment.
+    pub fn session_bus() -> bool {
+        session_bus_reachable(
+            std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().as_deref(),
+            std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
+            |p| p.exists(),
+        )
+    }
+
+    /// `busctl` resolves on this process's PATH.
+    pub fn busctl() -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        on_path("busctl", std::env::var("PATH").ok().as_deref(), |p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R2: rootless on a fully capable host.
+    fn capable_rootless() -> HostFacts {
+        HostFacts {
+            root: false,
+            landlock: LandlockLevel::Full,
+            cgroup_v2: true,
+            userns_clone_disabled: false,
+            apparmor_restricts_userns: false,
+            session_bus: true,
+            busctl: true,
+            max_user_namespaces_zero: false,
+            systemd_booted: true,
+            root_in_user_namespace: false,
+        }
+    }
+
+    /// The scenario table, one row per (mode × host condition). Each row
+    /// names the facts it flips from R2 and the full expected posture.
+    #[test]
+    fn scenario_table() {
+        use Guarantee as G;
+        use Refusal as F;
+        use Residual as R;
+        let r2 = capable_rootless();
+        let root = HostFacts { root: true, ..r2 };
+        let unsup = R::RootModeUnsupported;
+        type Row = (
+            &'static str,
+            HostFacts,
+            Mode,
+            Guarantee,
+            Vec<Residual>,
+            Vec<Refusal>,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                "R1 root",
+                root,
+                Mode::Root,
+                G::MountAndLandlock,
+                vec![unsup],
+                vec![],
+            ),
+            (
+                "R1 root, no Landlock",
+                HostFacts {
+                    landlock: LandlockLevel::Unavailable,
+                    ..root
+                },
+                Mode::Root,
+                G::MountOnly,
+                vec![unsup, R::NoLandlockLayer],
+                vec![],
+            ),
+            (
+                // Root needs neither the session bus, busctl, systemd, nor an
+                // unprivileged userns: those facts are ignored.
+                "R1 root, no bus/busctl/systemd, userns sysctls set",
+                HostFacts {
+                    session_bus: false,
+                    busctl: false,
+                    systemd_booted: false,
+                    userns_clone_disabled: true,
+                    apparmor_restricts_userns: true,
+                    ..root
+                },
+                Mode::Root,
+                G::MountAndLandlock,
+                vec![unsup],
+                vec![],
+            ),
+            (
+                "R1 root, uid 0 inside a user namespace",
+                HostFacts {
+                    root_in_user_namespace: true,
+                    ..root
+                },
+                Mode::Root,
+                G::MountAndLandlock,
+                vec![unsup, R::RootInUserNamespace],
+                vec![],
+            ),
+            (
+                "R1 root, cgroup v1",
+                HostFacts {
+                    cgroup_v2: false,
+                    ..root
+                },
+                Mode::Root,
+                G::None,
+                vec![unsup],
+                vec![F::NoCgroupV2],
+            ),
+            (
+                "R1 root, max_user_namespaces=0",
+                HostFacts {
+                    max_user_namespaces_zero: true,
+                    ..root
+                },
+                Mode::Root,
+                G::None,
+                vec![unsup],
+                vec![F::UsernsMaxZero],
+            ),
+            (
+                "R2 rootless capable",
+                r2,
+                Mode::Rootless,
+                G::Landlock,
+                vec![],
+                vec![],
+            ),
+            (
+                // A rootless uid is never "root in a userns"; the fact is
+                // only probed for uid 0.
+                "R2 rootless, root_in_user_namespace ignored",
+                HostFacts {
+                    root_in_user_namespace: true,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::Landlock,
+                vec![],
+                vec![],
+            ),
+            (
+                "R3 rootless, Landlock ABI 1-2",
+                HostFacts {
+                    landlock: LandlockLevel::NoTruncate,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::LandlockExceptTruncate,
+                vec![R::TruncateNotDenied],
+                vec![],
+            ),
+            (
+                "R4 rootless, no Landlock",
+                HostFacts {
+                    landlock: LandlockLevel::Unavailable,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::NoLandlock],
+            ),
+            (
+                "R5 rootless, no session bus",
+                HostFacts {
+                    session_bus: false,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::NoSessionBus],
+            ),
+            (
+                "R5 rootless, no busctl",
+                HostFacts {
+                    busctl: false,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::NoBusctl],
+            ),
+            (
+                "R5 rootless, systemd not booted",
+                HostFacts {
+                    systemd_booted: false,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::NoSystemd],
+            ),
+            (
+                "R6 rootless, unprivileged_userns_clone=0",
+                HostFacts {
+                    userns_clone_disabled: true,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::UsernsDisabled],
+            ),
+            (
+                "R6 rootless, max_user_namespaces=0",
+                HostFacts {
+                    max_user_namespaces_zero: true,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::UsernsMaxZero],
+            ),
+            (
+                // The decisive sysctl wins; the AppArmor presumption adds
+                // nothing on top of a refusal.
+                "R6 rootless, both userns sysctls",
+                HostFacts {
+                    userns_clone_disabled: true,
+                    apparmor_restricts_userns: true,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::UsernsDisabled],
+            ),
+            (
+                "R6a rootless, AppArmor userns restriction",
+                HostFacts {
+                    apparmor_restricts_userns: true,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::Landlock,
+                vec![R::UsernsPresumedRestricted],
+                vec![],
+            ),
+            (
+                "R7 rootless, cgroup v1",
+                HostFacts {
+                    cgroup_v2: false,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![F::NoCgroupV2],
+            ),
+            (
+                // Residuals still report beside a refusal: the operator
+                // learns the truncate gap before fixing the bus.
+                "rootless, Landlock ABI 1-2 and no bus",
+                HostFacts {
+                    landlock: LandlockLevel::NoTruncate,
+                    session_bus: false,
+                    ..r2
+                },
+                Mode::Rootless,
+                G::None,
+                vec![R::TruncateNotDenied],
+                vec![F::NoSessionBus],
+            ),
+            (
+                "rootless, nothing works",
+                HostFacts {
+                    root: false,
+                    landlock: LandlockLevel::Unavailable,
+                    cgroup_v2: false,
+                    userns_clone_disabled: true,
+                    apparmor_restricts_userns: false,
+                    session_bus: false,
+                    busctl: false,
+                    max_user_namespaces_zero: true,
+                    systemd_booted: false,
+                    root_in_user_namespace: false,
+                },
+                Mode::Rootless,
+                G::None,
+                vec![],
+                vec![
+                    F::NoCgroupV2,
+                    F::UsernsMaxZero,
+                    F::NoSystemd,
+                    F::UsernsDisabled,
+                    F::NoSessionBus,
+                    F::NoBusctl,
+                    F::NoLandlock,
+                ],
+            ),
+        ];
+        for (name, facts, mode, guarantee, residuals, refusals) in rows {
+            let want = Posture {
+                mode,
+                guarantee,
+                residuals,
+                refusals,
+            };
+            let got = classify(&facts);
+            assert_eq!(got, want, "{name}");
+            let msg = got.refusal_message();
+            assert_eq!(msg.is_some(), !got.refusals.is_empty(), "{name}");
+            for r in &got.refusals {
+                assert!(
+                    msg.as_deref().is_some_and(|m| m.contains(r.describe())),
+                    "{name}: the create message names {r:?}"
+                );
+            }
+        }
+    }
+
+    /// Root is unsupported in this release (operator, 2026-10-15): no remedy
+    /// may point an operator at it. The root-mode residual itself names root
+    /// only to say it is unsupported.
+    #[test]
+    fn no_remedy_points_at_the_unsupported_root_mode() {
+        let texts: Vec<&str> = ALL_RESIDUALS
+            .iter()
+            .filter(|r| **r != Residual::RootModeUnsupported)
+            .map(|r| r.describe())
+            .chain(ALL_REFUSALS.iter().map(|r| r.describe()))
+            .collect();
+        for t in texts
+            .into_iter()
+            .chain([apparmor_likely_cause(true).leak() as &str])
+        {
+            assert!(!t.contains("proxd as root"), "{t}");
+            assert!(!t.contains("root unit"), "{t}");
+        }
+    }
+
+    const ALL_RESIDUALS: [Residual; 5] = [
+        Residual::TruncateNotDenied,
+        Residual::NoLandlockLayer,
+        Residual::UsernsPresumedRestricted,
+        Residual::RootInUserNamespace,
+        Residual::RootModeUnsupported,
+    ];
+    const ALL_REFUSALS: [Refusal; 7] = [
+        Refusal::NoCgroupV2,
+        Refusal::UsernsDisabled,
+        Refusal::NoLandlock,
+        Refusal::NoSessionBus,
+        Refusal::NoBusctl,
+        Refusal::UsernsMaxZero,
+        Refusal::NoSystemd,
+    ];
+
+    /// R6a's relabel rule: rootless and the AppArmor sysctl set.
+    #[test]
+    fn the_apparmor_relabel_is_rootless_under_the_restriction_only() {
+        let r6a = HostFacts {
+            apparmor_restricts_userns: true,
+            ..capable_rootless()
+        };
+        let rows: [(&str, HostFacts, bool); 3] = [
+            ("R6a", r6a, true),
+            ("R2, no restriction", capable_rootless(), false),
+            (
+                "root under the sysctl",
+                HostFacts { root: true, ..r6a },
+                false,
+            ),
+        ];
+        for (name, facts, want) in rows {
+            assert_eq!(relabel_as_apparmor(&facts), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_apparmor_likely_cause_is_hedged_and_names_both_fixes() {
+        let m = apparmor_likely_cause(true);
+        assert!(m.contains("likely cause"), "{m}");
+        assert!(
+            m.contains("kernel.apparmor_restrict_unprivileged_userns=1"),
+            "{m}"
+        );
+        assert!(m.contains("allowing `userns`"), "{m}");
+        assert!(
+            m.ends_with("The failure's detail is in proxd's log."),
+            "{m}"
+        );
+        assert!(!apparmor_likely_cause(false).contains("proxd's log"));
+    }
+
+    #[test]
+    fn uid_map_is_initial_only_for_the_full_identity_map() {
+        assert!(uid_map_is_initial("         0          0 4294967295\n"));
+        assert!(!uid_map_is_initial("         0       1000          1\n"));
+        assert!(!uid_map_is_initial("0 0 4294967295\n1 1 1\n"));
+        assert!(!uid_map_is_initial(""));
+    }
+
+    #[test]
+    fn refusal_message_names_mode_and_every_remedy() {
+        let p = classify(&HostFacts {
+            session_bus: false,
+            landlock: LandlockLevel::Unavailable,
+            ..capable_rootless()
+        });
+        let msg = p.refusal_message().expect("refused");
+        assert!(msg.starts_with("this rootless daemon cannot run a confined container sandbox: "));
+        assert!(msg.contains("loginctl enable-linger"), "{msg}");
+        assert!(msg.contains("lsm= boot list"), "{msg}");
+        assert_eq!(classify(&capable_rootless()).refusal_message(), None);
+    }
+
+    #[test]
+    fn every_remedy_names_a_fix() {
+        for r in ALL_RESIDUALS {
+            assert!(r.describe().contains("Fix: "), "{r:?}");
+        }
+        for r in ALL_REFUSALS {
+            assert!(r.describe().contains("Fix: "), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn session_bus_mirrors_libcgroups() {
+        let exists = |p: &Path| p == Path::new("/run/user/1000/bus");
+        let rows: &[(&str, Option<&str>, Option<&str>, bool)] = &[
+            (
+                "path exists",
+                Some("unix:path=/run/user/1000/bus"),
+                None,
+                true,
+            ),
+            ("path missing", Some("unix:path=/nope"), None, false),
+            ("abstract", Some("unix:abstract=/tmp/dbus-x"), None, true),
+            (
+                "second entry",
+                Some("unix:path=/nope;unix:path=/run/user/1000/bus"),
+                None,
+                true,
+            ),
+            // libcgroups does not split off `,guid=`: the joined string is
+            // stat'ed as a path and does not exist.
+            (
+                "guid suffix",
+                Some("unix:path=/run/user/1000/bus,guid=ab"),
+                None,
+                false,
+            ),
+            (
+                "unix:runtime= unsupported",
+                Some("unix:runtime=yes"),
+                None,
+                false,
+            ),
+            // A SET address decides alone: no XDG fallback.
+            (
+                "set but invalid, xdg ok",
+                Some("unix:path=/nope"),
+                Some("/run/user/1000"),
+                false,
+            ),
+            ("xdg bus exists", None, Some("/run/user/1000"), true),
+            ("xdg bus missing", None, Some("/run/user/2000"), false),
+            ("neither", None, None, false),
+        ];
+        for (name, dbus, xdg, want) in rows {
+            assert_eq!(session_bus_reachable(*dbus, *xdg, exists), *want, "{name}");
+        }
+    }
+
+    #[test]
+    fn on_path_searches_each_entry() {
+        let exe = |p: &Path| p == Path::new("/usr/bin/busctl");
+        assert!(on_path("busctl", Some("/usr/local/bin:/usr/bin"), exe));
+        assert!(!on_path("busctl", Some("/usr/local/bin:/opt/bin"), exe));
+        assert!(!on_path("busctl", Some(""), exe));
+        assert!(
+            on_path("busctl", None, exe),
+            "unset PATH searches /usr/bin:/bin"
+        );
+    }
+
+    #[test]
+    fn sysctl_flag_parses_only_zero_and_one() {
+        assert_eq!(sysctl_flag(Some("1\n")), Some(true));
+        assert_eq!(sysctl_flag(Some("0\n")), Some(false));
+        assert_eq!(sysctl_flag(Some("2")), None);
+        assert_eq!(sysctl_flag(None), None);
+    }
+}
