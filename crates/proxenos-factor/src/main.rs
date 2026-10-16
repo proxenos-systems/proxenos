@@ -165,7 +165,7 @@ fn harden() -> std::io::Result<CoreLimit> {
     Ok(limit)
 }
 
-/// The core-file limit [`harden`] set, soft and hard.
+/// The core-file limit `harden()` set, soft and hard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CoreLimit {
     /// {1,1}: the kernel aborts any core before a handler sees it.
@@ -174,7 +174,7 @@ enum CoreLimit {
     Zero,
 }
 
-/// What enroll prints, on stderr before it starts, when [`harden`] set
+/// What enroll prints, on stderr before it starts, when `harden()` set
 /// [`CoreLimit::Zero`]: the operator-approved text (2026-10-16), the line
 /// proxd logs when its own hard limit is 0 (the helper inherits proxd's
 /// limits) and the prompt can run there: posture `on`, this helper mapped, a
