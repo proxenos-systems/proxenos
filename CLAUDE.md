@@ -32,12 +32,12 @@ Maintainer notes (stripped from agent context; visible on Read):
 `docs/prds/gortyn/`); phase-6 = Touch ID runtime approval on a local Mac
 (ADR 0034's screenless tier, Accepted 2026-10-07; verdict PASS, `M6.5.jsonl`).
 Release readiness (PR #519) is next.
-Fleet at epoch 29 / grant seq 11 / 5 members (the 2026-09-30 trim moved frigg
+Fleet at epoch 30 / grant seq 12 / 5 members (the 2026-09-30 trim moved frigg
 and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
 stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
 still answer on :22); enforcement `on` at mac-dev — STANDING — off elsewhere,
-so the certs-only re-mint before the certs lapse 2026-11-05 (owed by
-2026-10-29; the standing grants and K_U 2026-12-20) is load-bearing: under
+so the certs-only re-mint before the certs lapse 2026-11-14 (owed by
+2026-11-07; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
 Registered audit kinds total **60**; workspace version **0.29.0** (the
