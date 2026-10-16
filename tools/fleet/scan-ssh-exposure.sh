@@ -944,19 +944,32 @@ EOSENV
   chk 'win-pwsh: --host leaves fleet.env unread' \
     "$(tail -1 "$stage/win-calls" | sed 's/ .*//') read=$(grep -c . "$stage/win-env-read") hijack=$(grep -c . "$stage/win-hijack")" \
     'target=seat-win-cli read=0 hijack=0'
+  # The fake ssh on PATH and --batch, like the cases above: were the refusal
+  # to regress, win-pwsh would fall through to its default host, and on the
+  # real PATH that is a live, interactive `ssh mjolnir` (gortyn/phase-8 code
+  # security review, SV7 on W35). Here it reaches the fake, which records the
+  # call, so the case fails locally and touches no box.
   rc=0
-  "$here/win-pwsh" --fleet-env "$stage/no-such.env" -c hostname >/dev/null 2>&1 || rc=$?
-  chk 'win-pwsh: a missing --fleet-env file is refused' "$rc" 2
+  win_calls_before="$(grep -c . "$stage/win-calls")"
+  FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$here/win-pwsh" --batch --fleet-env "$stage/no-such.env" -c hostname >/dev/null 2>&1 || rc=$?
+  chk 'win-pwsh: a missing --fleet-env file is refused, before any ssh' \
+    "rc=$rc calls=$(grep -c . "$stage/win-calls")" "rc=2 calls=$win_calls_before"
   if FAKE_WIN_ROWS="$win_lo" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
     chk '--expect-loopback passes a loopback windows seat' ok ok
   else
     chk '--expect-loopback passes a loopback windows seat' failed ok
   fi
-  if FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
-    chk '--expect-loopback fails a wildcard windows seat (n/a-windows is retired)' passed failed
-  else
-    chk '--expect-loopback fails a wildcard windows seat (n/a-windows is retired)' ok ok
-  fi
+  # The gate fails a wildcard seat whatever its class reads, so the exit code
+  # alone cannot see a returned 2.3 carve-out (`n/a-windows` fails it too):
+  # the retirement is pinned by the class the gate NAMES (gortyn/phase-8 code
+  # security review W46, its S26c splice).
+  wild_rc=0
+  wild_out="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback 2>&1)" || wild_rc=$?
+  chk '--expect-loopback fails a wildcard windows seat' "$wild_rc" 1
+  chk '--expect-loopback names the windows seat by its real class, never n/a-windows (the carve-out is retired)' \
+    "$(printf '%s\n' "$wild_out" | grep -c "^GATE: seat seat-win classifies 'wildcard', expected loopback$") $(printf '%s\n' "$wild_out" | grep -c 'n/a-windows')" \
+    '1 0'
   if FAKE_WIN_ROWS="$win_lo" FAKE_WIN_RC=1 win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
     chk '--expect-loopback fails an inconclusive windows leg' passed failed
   else

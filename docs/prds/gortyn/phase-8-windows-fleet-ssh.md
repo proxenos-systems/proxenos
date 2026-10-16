@@ -1381,8 +1381,11 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   panoptest's `m24-selftests` suite, the scanner's self-test, which is not a
   nextest test and so outside the `discriminate` suite's reach; there a
   VIOLATED verdict naming the scanner's FAIL checks is the red. Each went
-  red; the `n/a-windows` splice is caught by 22 checks but not by the one
-  named for its retirement. Run ids in
+  red. The check named for `n/a-windows`'s retirement did not catch its
+  return. It is now split, and the new check, which requires the gate to
+  name the seat's real class, goes red under that splice; the self-test is
+  107 checks. The missing-`--fleet-env` case now runs on the fake `ssh` with
+  `--batch` (SV7 on W35). Run ids in
   [`results/M8.x-pins.md` §P8-26](results/M8.x-pins.md#p8-26).)*
 
 - **P8-27 — the flip, attended: DESCOPED by operator ruling (decision 9 as
