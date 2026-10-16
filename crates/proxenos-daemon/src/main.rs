@@ -2779,34 +2779,40 @@ mod main_rs_code_tests {
                 None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
             }
         }
-        // One root, whatever a binding or a helper is called: the ONLY
-        // `root_pub` main's production code names is the supervisor's getter.
-        // A second read of the root by any route through main has to name it
-        // (`cfg.root_pub_path`, a `MeshConfig { root_pub_path, .. }` pattern,
-        // a helper reading `cfg.root_pub_path`) or spell its file name, and
-        // turns this red. Comments are already stripped; no log field names
-        // the root.
+        // One root, whatever a binding is called: the ONLY `root_pub` main's
+        // production code names is the supervisor's getter. A second read of
+        // the root written IN main.rs has to name it (`cfg.root_pub_path`, a
+        // `MeshConfig { root_pub_path, .. }` pattern, a main.rs helper reading
+        // `cfg.root_pub_path`) or spell its file name, and turns this red.
+        // Residual: the guard reads main.rs only. A helper defined in ANOTHER
+        // daemon module that reads the root (say `mesh::load_anchor(&cfg)`)
+        // is invisible to it; today the only other production code naming
+        // the root's path is `config.rs` (the field) and `mesh.rs`
+        // (`config_from_file`, which builds it), and neither reads it.
+        // Comments are already stripped; no log field names the root.
         let production = code
             .split_once(concat!("#[cfg(test)]\n", "fn main_rs_code()"))
             .expect("main's production half")
             .0;
-        let squashed = production.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Every whitespace dropped, so a rustfmt wrap or chain split
+        // (`supervisor\n    .root_pub_sec1()`) reads the same as one line.
+        let bare: String = production.split_whitespace().collect();
         let getter = concat!("supervisor.root_pub", "_sec1()");
         assert_eq!(
-            squashed.matches("root_pub").count(),
+            bare.matches("root_pub").count(),
             1,
             "main names the root beyond `{getter}`: the poller must take the supervisor's"
         );
         assert_eq!(
-            squashed.matches(getter).count(),
+            bare.matches(getter).count(),
             1,
             "the one mention is the getter"
         );
         assert!(
-            !squashed.contains(concat!("root-pub", ".sec1")),
+            !bare.contains(concat!("root-pub", ".sec1")),
             "main spells the root's file name"
         );
-        let task = squashed
+        let task = bare
             .split_once(concat!("tasks.spawn(grants::", "grant_set_file_task("))
             .expect("the poller is spawned")
             .1
@@ -2814,7 +2820,7 @@ mod main_rs_code_tests {
             .expect("the spawn is unclosed")
             .0;
         assert!(
-            task.contains("audit.clone(), supervisor.root_pub_sec1(), grant_settings.set_path"),
+            task.contains("audit.clone(),supervisor.root_pub_sec1(),grant_settings.set_path"),
             "the poller verifies against the supervisor's root: {task}"
         );
     }
