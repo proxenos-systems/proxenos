@@ -328,8 +328,9 @@ const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
 /// `tier_texts_are_the_daemons` fails if the two drift.
 #[cfg(target_os = "linux")]
 const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinned VMM beside \
-     proxd; otherwise fetch it with assets/firecracker-vmm/fetch.sh and point \
-     PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` at it";
+     proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` \
+     override that points elsewhere; a source checkout fetches the pinned VMM with \
+     assets/firecracker-vmm/fetch.sh and points that override at it";
 
 /// Why the tier is absent on a host without `/dev/kvm`: a LOCKSTEP COPY of
 /// `proxenos_sandbox::backend::firecracker::KVM_MISSING_REASON`.
@@ -512,6 +513,12 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 
     if failures.is_empty() {
         println!("OK: the Linux micro-VM (Firecracker) sandbox tier is available on this host.");
+        // The third prerequisite, the guest image, is embedded in proxd and
+        // this binary cannot see it (`future/0185`); say so rather than imply it.
+        println!(
+            "  (the guest image is embedded in proxd, which this probe cannot read; proxd's \
+             startup log names it if it is missing)"
+        );
         if let Some(advisory) = landlock_share_advisory(armed) {
             println!("{advisory}");
         }

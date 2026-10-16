@@ -99,8 +99,9 @@ pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
 /// lives in `proxenos-doctor`'s Linux `virtualization` arm (that binary is
 /// backend-crate-free); its test reads this file and fails if they drift.
 pub const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinned VMM beside \
-     proxd; otherwise fetch it with assets/firecracker-vmm/fetch.sh and point \
-     PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` at it";
+     proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` \
+     override that points elsewhere; a source checkout fetches the pinned VMM with \
+     assets/firecracker-vmm/fetch.sh and points that override at it";
 
 /// Why the tier is absent on a host without `/dev/kvm`. A LOCKSTEP COPY
 /// lives in `proxenos-doctor` beside [`FIRECRACKER_BINARY_REMEDY`]'s.
