@@ -894,7 +894,7 @@ pub async fn proxd_refresh(
         refresh_at(
             &one,
             resolve_proxd(),
-            Some(running_version.as_str()),
+            &running_version,
             &proxd_version,
             &mut |proxd: &Path| deploy_unit_guarded(proxd, true, true, &one).map(drop),
         )?;
@@ -956,12 +956,14 @@ async fn start_refresh<'a>(
             )
         })?
         .daemon_version;
-    // No session, or a dead one the ping just dropped: every path through
-    // `refresh_at` refuses then, so refuse here, before the command's thread
-    // hop and the bundled `proxd --version`, rather than hold the operation
-    // lock (and refuse Restart and the toggle) through work whose outcome is
-    // already known. Like the NoAnswer text, it names the step, not a button
-    // the Settings pane does not have.
+    // No session, or a dead one the ping just dropped: there is no version
+    // for the upgrade-only rule to compare, so refuse here, before the
+    // command's thread hop and the bundled `proxd --version`, rather than
+    // hold the operation lock (and refuse Restart and the toggle) through
+    // work whose outcome is already known. This is the one "none connected"
+    // refusal: [`refresh_at`] takes the version, not an `Option`. Like the
+    // NoAnswer text, it names the step, not a button the Settings pane does
+    // not have.
     let running = running.ok_or_else(|| {
         AppError::local(
             "unavailable",
@@ -976,11 +978,13 @@ async fn start_refresh<'a>(
 /// read (`proxd --version` of the resolved, i.e. bundled, binary — the one
 /// the offer runs) and the deploy passed in for a test. The command re-checks
 /// the offer's rule itself (#665 round 1): the offer is only what the pane
-/// shows, and nothing stopped a call when it was not shown.
+/// shows, and nothing stopped a call when it was not shown. The connected
+/// version is required: with no daemon connected, [`start_refresh`] refuses
+/// before this runs.
 fn refresh_at(
     _one: &MutexGuard<'_, ()>,
     resolved: Option<(PathBuf, bool)>,
-    running_version: Option<&str>,
+    running_version: &str,
     version_of: &dyn Fn(&Path) -> Option<String>,
     deploy: &mut dyn FnMut(&Path) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
@@ -993,14 +997,14 @@ fn refresh_at(
         ));
     }
     let resolved_version = version_of(&proxd);
-    if !refresh_offered(false, running_version, resolved_version.as_deref()) {
+    if !refresh_offered(false, Some(running_version), resolved_version.as_deref()) {
         return Err(AppError::local(
             "unavailable",
             format!(
                 "refresh skipped: this app's bundled daemon ({}) is not newer than the \
                  connected daemon ({})",
                 resolved_version.as_deref().unwrap_or("version unknown"),
-                running_version.unwrap_or("none connected"),
+                running_version,
             ),
         ));
     }
@@ -2028,7 +2032,7 @@ mod tests {
                     first_bundle,
                     // The deployment seam supplies the old handshake version;
                     // the real session read is covered by the closed-peer row.
-                    Some("0.29.0"),
+                    "0.29.0",
                     &|_| {
                         in_lookup.send(()).unwrap();
                         released.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -2054,7 +2058,7 @@ mod tests {
                 refresh_at(
                     &one,
                     bundled.clone(),
-                    Some(running.as_str()),
+                    &running,
                     &|_| {
                         lookups.set(lookups.get() + 1);
                         Some("0.29.1".to_string())
@@ -2084,7 +2088,7 @@ mod tests {
         let retry = refresh_at(
             &one,
             bundled,
-            Some("0.29.1"),
+            "0.29.1",
             &|_| Some("0.29.1".to_string()),
             &mut |_| panic!("equal-version retry must not deploy"),
         );
@@ -2423,8 +2427,10 @@ mod tests {
 
     /// #665 round 1: the refresh command re-checks the offer's rule itself —
     /// it deploys only a bundled `proxd` strictly newer than the CONNECTED
-    /// daemon, and refuses an equal, older, unknown or external one, and a
-    /// call with no daemon connected, without deploying anything.
+    /// daemon, and refuses an equal, older, unknown or external one without
+    /// deploying anything. A call with no daemon connected never reaches it:
+    /// `start_refresh` refuses first
+    /// (`a_refresh_with_no_session_refuses_before_any_work`).
     #[test]
     fn refresh_deploys_only_a_bundle_newer_than_the_connected_daemon() {
         let bundled = Some((PathBuf::from("/AppDir/usr/bin/proxd"), true));
@@ -2432,54 +2438,23 @@ mod tests {
         type Row<'a> = (
             &'a str,
             Option<(PathBuf, bool)>,
-            Option<&'a str>,
+            &'a str,
             Option<&'a str>,
             bool,
         );
-        let rows: [Row; 7] = [
-            (
-                "newer",
-                bundled.clone(),
-                Some("0.29.0"),
-                Some("0.29.1"),
-                true,
-            ),
-            (
-                "equal",
-                bundled.clone(),
-                Some("0.29.0"),
-                Some("0.29.0"),
-                false,
-            ),
-            (
-                "older",
-                bundled.clone(),
-                Some("0.29.0"),
-                Some("0.28.9"),
-                false,
-            ),
-            (
-                "unknown bundle",
-                bundled.clone(),
-                Some("0.29.0"),
-                None,
-                false,
-            ),
-            (
-                "not connected",
-                bundled.clone(),
-                None,
-                Some("0.29.1"),
-                false,
-            ),
+        let rows: [Row; 6] = [
+            ("newer", bundled.clone(), "0.29.0", Some("0.29.1"), true),
+            ("equal", bundled.clone(), "0.29.0", Some("0.29.0"), false),
+            ("older", bundled.clone(), "0.29.0", Some("0.28.9"), false),
+            ("unknown bundle", bundled.clone(), "0.29.0", None, false),
             (
                 "external",
                 Some((PathBuf::from("/usr/bin/proxd"), false)),
-                Some("0.29.0"),
+                "0.29.0",
                 Some("0.29.1"),
                 false,
             ),
-            ("none resolved", None, Some("0.29.0"), Some("0.29.1"), false),
+            ("none resolved", None, "0.29.0", Some("0.29.1"), false),
         ];
         for (row, resolved, running, version, want) in rows {
             let ops = Mutex::new(());
@@ -2542,6 +2517,14 @@ mod tests {
         assert!(
             !version_is_newer("bogus", "0.10.6") && !version_is_newer("0.10.7", ""),
             "an unparseable version on either side must NOT offer"
+        );
+        // `proxd_refresh_status` passes the frontend's optional version: with
+        // no daemon connected there is nothing to be newer than, so no offer.
+        // The command never reaches this case (`start_refresh` refuses first),
+        // so this is the arm's only pin.
+        assert!(
+            !refresh_offered(false, None, Some("0.10.7")),
+            "no daemon connected must NOT offer"
         );
     }
 }
