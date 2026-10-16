@@ -2358,16 +2358,21 @@ jobs:
         # (proxenos-ipc, proxenos-sandbox) is enabled only from dev-deps. In
         # proxenos-ipc it lets an env var move the host pipe and the agent
         # door's name (`host_pipe_name`); a shipped build must never carry
-        # it. The package set is the shipped `cargo build --release` set
-        # (the windows bundle's, the widest), so features unify as they do
-        # there; `--target all` covers the Windows-only edges;
-        # `-e features,normal` is the shipped graph, not dev-deps.
+        # it. The package set is every shipped workspace binary that links
+        # proxenos-ipc: the windows bundle's `cargo build --release` set (the
+        # widest), the desktop app under its shipped `desktop` feature (the
+        # one that pulls proxenos-ipc in), and agora, the relay (its default
+        # `mesh` feature does) — the #667 review round added the last two.
+        # One invocation unifies features across all of them, a superset of
+        # each shipped build's, so it can only over-report. `--target all`
+        # covers the Windows-only edges; `-e features,normal` is the shipped
+        # graph, not dev-deps.
         run: |
           set -euo pipefail
           # Capture, then grep: `if cargo tree | grep` reads grep's status, so
           # a FAILED cargo tree (empty output) would pass the guard silently —
           # the assignment aborts the step under `set -e` instead.
-          deps="$(cargo tree -p proxenos-daemon -p proxenos-ssh -p proxenos-test-client -p proxenos-hcs-helper -e features,normal --target all)"
+          deps="$(cargo tree -p proxenos-daemon -p proxenos-ssh -p proxenos-test-client -p proxenos-hcs-helper -p proxenos-app -p proxenos-agora --features proxenos-app/desktop -e features,normal --target all)"
           if grep -F 'feature "test-seams"' <<<"$deps"; then
             echo "::error::a shipped binary's graph enables a test-seams feature (W28)"; exit 1
           fi
