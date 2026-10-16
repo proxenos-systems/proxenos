@@ -1518,6 +1518,25 @@ splice below was run, failed and restored):*
   `the_enrolled_key_off_enrolls_rules_is_key_invalidated` and its twin
   `ready_iff_generated_and_always_always` — each red under its splice (the review record's
   §Fixes as landed).
+  *Amended 2026-10-16 (the GPT-6 Astra pass, A1; the review record's §Addendum):* the core
+  limit is one byte, soft and hard, not zero, and the helper writes a zero core-dump filter
+  before it turns non-dumpable (`d18f8232`). A prompt program the helper execs is dumpable
+  again after exec and inherits both: the kernel aborts a piped core at a one-byte limit
+  before any crash handler runs, and (by the kernel's source) writes no file core below a
+  page. The filter goes first because a non-dumpable process can no longer write its own
+  (`EACCES`). The abort, the inheritance and the `EACCES` were measured on odin,
+  2026-10-16 09:49:28Z. A failure of any step, the filter write included, is
+  `failed helper_unavailable` before `ready` (operator ruling 2026-10-16). An inherited hard
+  core limit of 0 makes the one-byte limit unsettable (`EPERM`), so such a seat refuses until
+  the hard limit is raised to at least 1; enroll's refusal says so (`25bd29c0`), and the
+  operator's choice between that refusal and a clamp is open. This covers the prompts the
+  helper execs. It does not cover a prompter the helper does not start: pinentry-gnome3 hands
+  the PIN to the D-Bus-activated gcr-prompter (`future/0305`). Discriminates:
+  `harden_sets_a_one_byte_core_limit_and_clears_the_dump_filter`,
+  `harden_refuses_when_the_coredump_filter_write_fails` (the order by every `harden()` test,
+  non-root Linux), `harden_under_a_hard_core_limit_of_0_refuses_and_names_the_fix`, and CI's
+  factor-helper step that runs the real helper under a hard core limit of 0 — each red under
+  its splice on odin.
 - **P7-8 — `enroll`** `proxenos-factor enroll <dir> --serial <n> [--replace]`, every
   refusal before the PIN: the directory as proxd reads it, the serial-pinned token, GET
   METADATA 9c (P-256, generated, PIN + touch ALWAYS), ATTEST through decision 18's ONE
@@ -1972,7 +1991,7 @@ field, second key, migration or repair path).
 | Approval request | Unchanged from phase-6: domain label, op kind, nonce, the sign-request digest, grant id, sandbox id | proxd → the helper (stdin) → the token (as a SHA-256 digest) | RAM only | The life of the ask |
 | Sheet text | Unchanged: sandbox label, recipe, destination, user or namespace, short key fingerprint, allowance id | proxd → the helper → the PIN prompt (Linux desktop), the banner | Not stored by Proxenos. The banner: Linux desktops keep notification HISTORY per the desktop (GNOME: until dismissed or logout; KDE: its history applet); macOS Notification Center: until dismissed or the system's limit | On screen for the ask's life; the history is the desktop's, outside Proxenos, cleared by the user or the desktop's own policy |
 | The PIN prompt's text | The sheet line (Linux desktop) or Apple's own text (macOS); never the PIN | the helper → the prompt program / ctkd | Not stored | The prompt's life |
-| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY through pcsc-lite → pcscd's socket → pcscd (root) → its reader driver (libccid) → the card (Linux; the code security review's S14); the human → ctkd → whichever CryptoTokenKit token presents the enrolled public key (macOS: the helper selects the key by public-key equality across every token, P7-14 deviation (5), S19) | NEVER proxd, NEVER disk (the Linux helper runs with a zero core limit and non-dumpable, S1), never a Proxenos socket (pcscd's socket carries the VERIFY); pcscd's APDU tracing (`pcscd --apdu`, libccid's log level; off by default, root to enable) would journal it (the runbook's "never enable APDU tracing" is 7.4's); macOS: ctkd's cache per G9 | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
+| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY through pcsc-lite → pcscd's socket → pcscd (root) → its reader driver (libccid) → the card (Linux; the code security review's S14); the human → ctkd → whichever CryptoTokenKit token presents the enrolled public key (macOS: the helper selects the key by public-key equality across every token, P7-14 deviation (5), S19) | NEVER proxd; NEVER disk from the helper or a prompt program it starts (the Linux helper is non-dumpable, with a one-byte core limit and a zero core-dump filter that the prompt it execs inherits; S1, amended 2026-10-16 by A1), except a prompter the helper does not start (pinentry-gnome3's D-Bus-activated gcr-prompter: a crash handler that ignores the core limit, such as Apport, keeps its core; `future/0305`); never a Proxenos socket (pcscd's socket carries the VERIFY); pcscd's APDU tracing (`pcscd --apdu`, libccid's log level; off by default, root to enable) would journal it (the runbook's "never enable APDU tracing" is 7.4's); macOS: ctkd's cache per G9 | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
 | Factor signature | P-256 r‖s over the request | the token → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file (format 2) | format, kind, policy, SEC1 public key, created_at; serial, slot, firmware, attestation DER, issuer DER (public key, slot, serial, firmware and policy re-derived from the DER on every read, decision 18) | `enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`, 0600 | Until removal or `--replace` |
 | Approval rows | Unchanged fields; new STRING values: `factor_kind = yubikey_piv`, `factor_policy = pin_touch`, the six `factor_failure` values; the key fingerprint. The serial NEVER reaches a row (Q11) | proxd → the seat's audit chain | `audit_entries` | Permanent |
@@ -1996,7 +2015,7 @@ factor key.
 | Factor key: use | The token, per ask, after VERIFY and a touch | One signature over the pre-hashed request | A human with the PIN at the token |
 | Factor key: backup / recovery | None on the key. Recovery = a second enrolled key (G6) or re-enrollment with a new key | — | The operator, locally |
 | Factor key: invalidation | `--replace`, the file removed, the token lost, the slot regenerated (the metadata's public key then differs → `key_invalidated`; since S2 also a key the token reports imported or off PIN ALWAYS + touch ALWAYS) | — | — |
-| The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; in transit on Linux, pcscd (root) and its reader driver (S14; root already reaches the helper); on macOS, ctkd and whichever token presents the enrolled public key (S19: a second token presenting it could receive the PIN, never produce a signature that verifies); never proxd, never disk |
+| The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; in transit on Linux, pcscd (root) and its reader driver (S14; root already reaches the helper); on macOS, ctkd and whichever token presents the enrolled public key (S19: a second token presenting it could receive the PIN, never produce a signature that verifies); never proxd; never disk, except a crash of a prompter the helper does not start (pinentry-gnome3's gcr-prompter) on a host whose crash handler ignores the core limit (`future/0305`) |
 | PUK and the management key | The operator, outside Proxenos (factory defaults on both keys as of 2026-10-12; the runbook's pre-enroll step changes the PIN and the PUK, and says why the management key may stay default: whoever holds it can only regenerate the slot, which `key_invalidated` already covers) | — | The operator only; a blocked PIN is recovered with the PUK outside Proxenos (the runbook says how, never the helper) |
 | Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; the LEAF's extensions are decoded and checked by the daemon on every read (decision 18); the issuer is stored as given; the chain is NOT verified daemon-side (deferred, `future/0242`) |
 | Factor public key | The enrollment file; the rows carry its fingerprint | Public | Anyone |
@@ -2132,7 +2151,8 @@ at the session's close.
   values are new VALUES of the existing fields; the factor recorded is the
   one that answered `ready`. The token's serial is not recorded (Q11).
 - **Custody consequence.** The PIN is held by the OS smart-card stack, the
-  prompt program, never by proxd and never on disk.
+  prompt program, never by proxd, and never on disk except a crash of a
+  prompter the helper does not start (`future/0305`).
 - The body's "Status stays Draft" sentence (`0034:30`) is corrected to the
   as-built status.
 

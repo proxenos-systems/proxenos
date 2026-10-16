@@ -259,7 +259,7 @@ mod tests {
     /// own process, so the state set here is this test's alone.
     #[cfg(unix)]
     #[test]
-    fn harden_sets_the_core_limit_to_zero_soft_and_hard() {
+    fn harden_sets_a_one_byte_core_limit_and_clears_the_dump_filter() {
         use rustix::process::{Resource, getrlimit};
 
         harden().expect("harden");
