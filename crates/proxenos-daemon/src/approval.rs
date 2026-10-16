@@ -219,15 +219,20 @@ pub(crate) fn core_limit_warned() -> bool {
 /// then fails for the wrong reason or skips. nextest runs each test in its
 /// own process and sets `NEXTEST` there (measured with 0.9.137, beside
 /// `NEXTEST_EXECUTION_MODE=process-per-test`; `cargo test` sets neither).
-/// Called first, before the test touches either.
+/// Called first, before the test touches either: outside nextest the test
+/// declines to run, saying why, as proxenos-ipc's `accept_resilience` does
+/// (`.config/nextest.toml` lists both).
 #[cfg(all(test, unix))]
-pub(crate) fn needs_one_process_per_test() {
-    assert!(
-        std::env::var_os("NEXTEST").is_some(),
-        "needs nextest's one process per test (run it with `cargo nextest run`): it lowers \
-         this process's hard core-file limit or relies on the once-per-process warning latch, \
-         which leak between tests that share a process"
-    );
+pub(crate) fn declines_outside_nextest() -> bool {
+    let declines = std::env::var_os("NEXTEST").is_none();
+    if declines {
+        eprintln!(
+            "skipping: needs nextest's one process per test (run it with `cargo nextest run`): \
+             it lowers this process's hard core-file limit or relies on the once-per-process \
+             warning latch, which leak between tests that share a process"
+        );
+    }
+    declines
 }
 
 /// The `[approval]` table resolved.
@@ -797,7 +802,7 @@ mod tests {
     /// or only Touch ID; with the YubiKey enrolled but only another kind's
     /// helper or none; and while the hard limit is nonzero. Never off Linux.
     /// The test lowers its own process's limit (nextest runs each test alone,
-    /// and outside nextest the test fails first, `needs_one_process_per_test`)
+    /// and outside nextest the test declines to run, `declines_outside_nextest`)
     /// after the row that needs it nonzero; a runner already at 0 skips that
     /// row and says so. Row (1) runs last: its warning spends the process's
     /// one (`warn_core_limit_once`), so a silent row after it would be silent
@@ -805,7 +810,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_startup_warns_on_linux_at_a_hard_core_limit_of_0_only_where_the_pin_prompt_can_run() {
-        needs_one_process_per_test();
+        if declines_outside_nextest() {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt as _;
 
         use enrollment::tests::{token_580, v2_name, v2_value, valid_json};

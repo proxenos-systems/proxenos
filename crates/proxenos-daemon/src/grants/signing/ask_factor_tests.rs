@@ -1011,7 +1011,7 @@ fn hard_0_lines(log: &tempfile::NamedTempFile) -> usize {
 }
 
 /// This process's hard core limit to 0: each caller runs alone in its process
-/// (`needs_one_process_per_test`, first in each test).
+/// (`declines_outside_nextest`, first in each test).
 fn hard_core_limit_0() {
     use rustix::process::{Resource, Rlimit, setrlimit};
     setrlimit(
@@ -1033,7 +1033,9 @@ const ONCE_ON_LINUX: usize = if cfg!(target_os = "linux") { 1 } else { 0 };
 /// sites share one latch, so the process warns once.
 #[tokio::test]
 async fn after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0() {
-    crate::approval::needs_one_process_per_test();
+    if crate::approval::declines_outside_nextest() {
+        return;
+    }
     hard_core_limit_0();
     let state = tempfile::tempdir().unwrap();
     let (rig, yk, factors, helpers) = yubikey_rig(state.path(), EnforcePosture::On);
@@ -1054,7 +1056,9 @@ async fn after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0() {
 /// second ask does not.
 #[tokio::test]
 async fn after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once() {
-    crate::approval::needs_one_process_per_test();
+    if crate::approval::declines_outside_nextest() {
+        return;
+    }
     hard_core_limit_0();
     let state = tempfile::tempdir().unwrap();
     let (rig, yk, factors, helpers) = yubikey_rig(state.path(), EnforcePosture::On);
@@ -1076,7 +1080,9 @@ async fn after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once() {
 #[tokio::test]
 async fn an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due() {
     use rustix::process::{Resource, getrlimit};
-    crate::approval::needs_one_process_per_test();
+    if crate::approval::declines_outside_nextest() {
+        return;
+    }
     if getrlimit(Resource::Core).maximum == Some(0) {
         println!("SKIP: this runner's hard core limit is already 0");
         return;
@@ -1110,7 +1116,9 @@ async fn an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_du
 /// moved above `decide`'s advisory arm fails at the would-be ask.
 #[tokio::test]
 async fn an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent() {
-    crate::approval::needs_one_process_per_test();
+    if crate::approval::declines_outside_nextest() {
+        return;
+    }
     hard_core_limit_0();
     let (log, _guard) = capture_warnings();
 
