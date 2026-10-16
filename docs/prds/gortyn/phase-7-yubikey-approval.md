@@ -1780,14 +1780,19 @@ failed and restored):*
   before the first push). *Amended again 2026-10-15 (#665's review round, operator
   ruling):* `enable()` (launch at login) copies files ONLY on a first install — with a
   `proxd` already at the stable path, running or stopped, it replaces no installed binary,
-  never touches a running unit's files or unit file, and its status says the bundled
-  daemon was not installed (`11c3e7d0`, `0f6893dc`); the refresh, the only replacer, stops
+  never touches a running unit's files or unit file, and its status says it is using the
+  installed daemon (`11c3e7d0`, `57ee38a8`); the refresh, the only replacer, stops
   every running unit (active, activating, reloading or deactivating; an unreadable state
   counts as running) before anything moves, a unit-file change included (`f100ff0e`), and
-  re-checks its own strictly-newer gate against the connected daemon (`0f6893dc`); a
-  rollback that cannot put the old set back leaves the unit stopped AND disabled, writes an
-  `install-incomplete` marker, and the toggle and Restart refuse while the marker or any
-  `<name>.prev` remains (`f100ff0e`, `0f6893dc`). selfhost removes a stale `proxenos-factor`, `proxenos-approval`
+  re-checks its own strictly-newer gate against the connected daemon (`0f6893dc`); each
+  replaced file moves aside to a unique name, so an earlier leftover is never renamed over
+  (`b7e17ee0`); a rollback that cannot put the old set back never starts the unit and its
+  error names what was not restored (`f100ff0e`). A disable-and-marker layer added in
+  `0f6893dc` was deleted by the operator's ruling of the same day (`b7e17ee0`): an install
+  the rollback cannot undo (a rename-back failing after a failed rename, or a single fault
+  that kills the install between renames) leaves the unit stopped but enabled, a recorded
+  residual with a manual recovery; refresh, the toggle and Restart are serialized by one
+  in-process lock (`6c55965f`). selfhost removes a stale `proxenos-factor`, `proxenos-approval`
   or `firecracker` in each no-helper or no-VMM arm of a reused build dir (`4fd4d698`), so
   "never a stale copy" now holds for a same-stamp reinstall. Discriminates (odin):
   `a_failed_sibling_leaves_the_old_proxd_in_place`,

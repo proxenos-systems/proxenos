@@ -360,7 +360,7 @@ separate Opus 5.5 verifier on odin.
 | hardening refusal before the parent check (factor main.rs:121) | `326cc2dd`: the parent check first | the source guard: three splices red; the CI smoke also catches removal |
 | closure shadowing (session.rs:222) | `326cc2dd`: renamed `display_is_ours` | — |
 | trust-note contradiction (future/0242:19) | `b9a279cf`: "Today:" (operator-ruled) | — |
-| pre-check: an incomplete rollback leaves the unit enabled | `0f6893dc`: disabled + an `install-incomplete` marker; toggle and Restart refuse | two pins: nine splices red |
+| pre-check: an incomplete rollback leaves the unit enabled | `0f6893dc` added a disable + an `install-incomplete` marker + an enable()/Restart refusal; that layer was DELETED in the delta round (`b7e17ee0`, operator ruling) — see below | (its pins removed with it) |
 | pre-check: refresh's version gate only in the offer | `0f6893dc`: the command re-checks it | `refresh_deploys_only_a_bundle_newer_than_the_connected_daemon`: red (incl. `>=`) |
 | pre-check: `enable()` declines silently | `0f6893dc`: the status carries a notice | the notice row: red |
 | pre-check: `linux-packaging.md` overstated the restart | `0f6893dc` / `7020d6bf` | doc |
@@ -368,6 +368,57 @@ separate Opus 5.5 verifier on odin.
 Left by the ruling: a stopped, broken installed set has no in-app recovery
 (§Residuals); and a same-version AppImage does not replace an existing
 install (§What this changes for 7.4 and 7.5).
+
+**The narrowed delta round** (one `/review`, Opus 5.5, medium, on
+`23f38c50..205f4183`, allowed by the major-class `enable()` finding): 9
+minors, all in the install machinery, and two macOS CI failures. The
+coordinator named it a fix chain on the rollback state machine round 1 had
+added; the coordinator and the orchestrator proposed cutting it back, and the
+operator ruled (2026-10-15, in session) to DELETE the install-incomplete
+marker, the disable on an incomplete restore and the enable()/Restart refusal
+built on them — keeping stage-all with proxd last, stop-before-replace, the
+whole-set rollback, never starting on an incomplete restore, `enable()`
+first-install only and the refresh's own strictly-newer check. Measured
+against `gortyn/phase-7`, every path is strictly tighter; the gap it leaves
+(an install the rollback cannot undo — a rename-back failing after a failed
+rename, or a SINGLE fault that kills the install between renames, the app
+killed or a power loss — leaves the unit stopped but enabled, so a later
+login, the toggle or Restart can start the mixed set) is the
+stopped-broken-install residual below. With it the operator
+approved an independent adversarial check of the install paths in place of
+a further review round (its result below) and the structural fix as a
+future item, `future/0300` (a per-build directory with one atomic switch).
+
+| Thread / finding | Fix | Pin (verified) |
+|---|---|---|
+| disable never re-enabled (systemd.rs:711); refresh never checks the marker (:649); the first-install path skips it (:624); it refuses for an external proxd (:614) | closed by deletion, `b7e17ee0` (operator ruling) | — (the layer and its pins removed) |
+| a refresh renames over an earlier `.prev` (:292) | `b7e17ee0`: unique move-aside names (`.prev`, then `.prev-N`); rollback and cleanup use exactly the names created | `an_earlier_leftover_prev_is_never_renamed_over` |
+| a failed rollback then starts the unit (the round-1 pin restored; the arm is now `!set_whole` alone, its message "the daemon was left stopped" — the same outcome as `f100ff0e`'s, not its literal text) | `b7e17ee0` | `a_failed_rollback_leaves_the_stopped_unit_stopped` (active and inactive rows) |
+| the kept-install notice untrue when the set is identical or newer (:632) | `57ee38a8`: "Using the installed daemon at <path>; Refresh updates it when the app offers a newer one." | `enable_never_replaces_an_installed_binary` (the text) |
+| the notice shifted the layout (SettingsPane.svelte:330, no-CLS) | `57ee38a8`: an always-present reserved line | svelte-check + the build (no automated layout test) |
+| the record named a removed pin (record :357) | the pin exists again (`b7e17ee0`) | — |
+| one flag switches two algorithms (:605) | not changed: with the marker code gone, `enable()` is a self-contained early return; a split would be churn with no review round left | — |
+| macOS CI: the banner's "posted" test killed at its 1 s wait on the runner | `0962d7a2`: that test runs on Linux only (the banner is Linux-only); the other banner tests still run everywhere | — |
+| macOS CI (flaky): the row table hit its 3 s deadline on a loaded runner | `0962d7a2`: the rig second widened to 800 ms (a 12 s deadline); the cause inferred from the timeout reason, not reproduced | — |
+
+**The independent adversarial check** (operator-approved in place of a
+further review round): one fresh Opus 5.5 reviewer — not a fixer, not a
+prior verifier — read `systemd.rs`'s install, enable, refresh, rollback and
+restart paths at `0962d7a2` with four attacker goals. No binary is replaced
+against the ruling (`enable()` copies only on a first install; the refresh
+re-checks strictly-newer inside the command), no recovery file is
+destroyed (unique aside names; cleanup and rollback touch only the names
+they created), and no path leaves a temp or swallows an error. Four minors,
+all "a mixed set gets started": (1) refresh, `enable()` and Restart were not
+serialized, so the toggle or Restart during a refresh could start the old
+proxd while new siblings moved in — FIXED with one lock across the three
+(`6c55965f`); (2) a refresh stops only the unit, so a daemon run by hand from
+the stable path keeps running beside the new siblings; (3) a single fault
+that kills the install mid-rename (the app killed, a power loss) leaves the
+same stopped-but-enabled mixed set as the double fault; (4) the app's own
+toggle and Restart, not only a later login, can start that set. (2)–(4) are
+recorded with the stopped-broken-install residual and documented in
+`linux-packaging.md`; `future/0300` removes them by construction.
 
 ## Residuals
 
@@ -380,8 +431,18 @@ install (§What this changes for 7.4 and 7.5).
   daemon. Recorded as a residual (operator ruling 2026-10-15); the manual
   recovery — remove the installed `<state_dir>/bin/proxd` so the next toggle
   is a first install — is in `docs/architecture/linux-packaging.md`; the
-  user-runbook line is owed by 7.4. An incomplete rollback has its own
-  refusal message and marker.
+  user-runbook line is owed by 7.4. The same recovery covers the mixed set
+  the delta round's cut leaves: an install the rollback cannot undo — a
+  rename-back failing after a failed rename (the refresh's error then names
+  the files not restored), or a SINGLE fault that kills the install between
+  renames (the app killed, a power loss; no error is shown) — leaves the unit
+  stopped but enabled, so a later login, the toggle or Restart can start it;
+  a daemon run by hand from the stable path keeps running beside a refresh's
+  new siblings (a refresh stops only the unit); and the install lock is
+  in-process — the app enforces no single instance, so a SECOND app instance
+  can run a refresh beside the first's. `future/0300` removes all of these by
+  construction (found by the independent adversarial check, except the
+  second-instance case, the coordinator's).
 - **S19's optional tightening.** The Mac helper accepts any CTK token
   presenting the enrolled public key. A second token can receive the PIN in
   VERIFY but cannot produce a signature that verifies against the enrolled

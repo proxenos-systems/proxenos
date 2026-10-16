@@ -628,7 +628,107 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0299: unfiled -->
 
-<!-- future/0300: unfiled -->
+**[0300](./0300-a-per-build-install-directory-with-one-atomic-switch-for-the-linux-apps-daemon-set.md)** A per-build install directory with one atomic switch for the Linux app's daemon set — Open · hardening. Not a release gate. The Linux app installs proxd and its helpers file by file into `<state_dir>/bin`, so a refresh needs per-file move-aside, a whole-set rollback and a never-start-on-incomplete rule to avoid running a mixed set (an old proxd beside a new helper, or the reverse). What remains open — the recorded residual of the gortyn/phase-7 code security review (#665): a double fault (a rename fails mid-install AND a rename-back fails) or a single fault that kills the install mid-rename (the app killed, a power loss) leaves a stopped but enabled unit that a later login, the toggle or Restart can start on a mixed set; and a refresh stops only the unit, so a daemon run by hand from the stable path keeps running beside the new siblings; and the lock serializing refresh, the toggle and Restart is in-process, with no single-instance guard, so a second app instance can refresh concurrently.
+
+<!-- future/0301: unfiled -->
+
+<!-- future/0302: unfiled -->
+
+<!-- future/0303: unfiled -->
+
+<!-- future/0304: unfiled -->
+
+<!-- future/0305: unfiled -->
+
+<!-- future/0306: unfiled -->
+
+<!-- future/0307: unfiled -->
+
+<!-- future/0308: unfiled -->
+
+<!-- future/0309: unfiled -->
+
+<!-- future/0310: unfiled -->
+
+<!-- future/0311: unfiled -->
+
+<!-- future/0312: unfiled -->
+
+<!-- future/0313: unfiled -->
+
+<!-- future/0314: unfiled -->
+
+<!-- future/0315: unfiled -->
+
+<!-- future/0316: unfiled -->
+
+<!-- future/0317: unfiled -->
+
+<!-- future/0318: unfiled -->
+
+<!-- future/0319: unfiled -->
+
+<!-- future/0320: unfiled -->
+
+<!-- future/0321: unfiled -->
+
+<!-- future/0322: unfiled -->
+
+<!-- future/0323: unfiled -->
+
+<!-- future/0324: unfiled -->
+
+<!-- future/0325: unfiled -->
+
+<!-- future/0326: unfiled -->
+
+<!-- future/0327: unfiled -->
+
+<!-- future/0328: unfiled -->
+
+<!-- future/0329: unfiled -->
+
+<!-- future/0330: unfiled -->
+
+<!-- future/0331: unfiled -->
+
+<!-- future/0332: unfiled -->
+
+<!-- future/0333: unfiled -->
+
+<!-- future/0334: unfiled -->
+
+<!-- future/0335: unfiled -->
+
+<!-- future/0336: unfiled -->
+
+<!-- future/0337: unfiled -->
+
+<!-- future/0338: unfiled -->
+
+<!-- future/0339: unfiled -->
+
+<!-- future/0340: unfiled -->
+
+<!-- future/0341: unfiled -->
+
+<!-- future/0342: unfiled -->
+
+<!-- future/0343: unfiled -->
+
+<!-- future/0344: unfiled -->
+
+<!-- future/0345: unfiled -->
+
+<!-- future/0346: unfiled -->
+
+<!-- future/0347: unfiled -->
+
+<!-- future/0348: unfiled -->
+
+<!-- future/0349: unfiled -->
+
+<!-- future/0350: unfiled -->
 
 <!-- tracker:index:end -->
 

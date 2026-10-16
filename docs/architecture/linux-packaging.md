@@ -189,12 +189,21 @@ lived in the bundle and updated atomically). The honest Linux realization:
   unfinished install's `.prev` (the older build's copy) is never renamed over;
   a failed install puts the old set back from exactly those names and, if the
   refresh stopped a running unit, starts the unit on it again (a unit that was
-  not running stays stopped). If the old set could not be put back (a double
-  fault: a rename failed mid-install AND putting a file back failed), the unit
-  is never started and the error names each file that was not restored. The unit
-  stays ENABLED, so a later login can start that possibly mixed set — the gap
-  the operator's recorded stopped-broken-install residual covers (operator
-  ruling 2026-10-15: no marker and no disable). The recovery is by hand: make
+  not running stays stopped). If the old set could not be put back (a rename
+  failed mid-install AND putting a file back failed), the unit is never
+  started and the error names each file that was not restored. The unit
+  stays ENABLED, so a later login, the toggle or Restart can start that
+  possibly mixed set — the gap the operator's recorded stopped-broken-install
+  residual covers (operator ruling 2026-10-15: no marker and no disable). The
+  same state follows a SINGLE fault that kills the install between the first
+  sibling's rename and proxd's (the app killed, a power loss). And a refresh
+  stops only the UNIT: a daemon run by hand from `<state_dir>/bin/proxd`
+  outside it keeps running beside the new siblings. And the one lock that
+  serializes refresh, the toggle and Restart is in-process: the app enforces
+  no single instance, so a second app instance can run a refresh beside the
+  first's. `future/0300` (one build per directory, one atomic switch) removes
+  all four by construction. The
+  recovery is by hand: make
   `<state_dir>/bin` hold one build's `proxd`, `firecracker` and
   `proxenos-factor` (each `NAME.prev*` is an older copy of `NAME`), or remove
   `<state_dir>/bin/proxd` so the next toggle is a first install. A restart
