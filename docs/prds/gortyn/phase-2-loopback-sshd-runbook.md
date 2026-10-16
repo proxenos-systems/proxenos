@@ -532,8 +532,15 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   fault came after the restore had landed (the bytes back, sshd
   restarted, `current` released; in practice the dead-man task's removal
   failing), nothing is left to restore: the rerun prints `revert: removed
-  the dead-man task for <G> (not the current generation)` and stops. A
-  callback retries either within its rollback attempts. `deadman` usually
+  the dead-man task for <G> (not the current generation)` and stops. The
+  callback sorts the same three classes. A held lock it retries within
+  its rollback attempts; the running restore usually finishes first, and
+  the retry then finds nothing left to restore. A hand-restore refusal it
+  meets once, with no retry, and it logs `rollback REFUSED (...)` with
+  the refusal's own "by hand" advice and no "run revert". Any other
+  cause it retries, then ends `run revert at the console`. A retry after
+  the restore had already landed logs `RESTORE of <G> had already landed`,
+  not "installed nothing". `deadman` usually
   refuses earlier, on the recorded generation; it meets the lock only
   between a restore's release of `current` and that restore's end, and
   refuses then too. A restore whose generation is no longer `current`
