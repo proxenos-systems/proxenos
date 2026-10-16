@@ -1151,7 +1151,7 @@ See also `docs/architecture/sandboxing.md`,
     `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
     keeps its own check for direct planning callers) and HCS `create`;
   - `guest_kernel_cmdline`, so the measured line refuses as create would.
-  The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
+  The refusal is `bad_request`, through `InvalidSpec` ("invalid sandbox spec"). It
   names the `{:?}`-escaped path and the rule, and an offending character by code
   point. A path over the byte bound is named by its first 64 characters and its
   length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
@@ -1202,21 +1202,21 @@ See also `docs/architecture/sandboxing.md`,
   (Unicode) and the guest kernel's own `next_arg` (byte-wise Latin-1 `isspace` —
   0x09–0x0D, 0x20 and 0xA0 — with `"` as a quote). `validate_cmdline_env_literal`,
   run by `guest_env_literals` for every VM shape before the VM exists, refuses as
-  `bad_request` (`InvalidLimits`, naming the entry, never echoing the value): a
+  `bad_request` (`InvalidSpec`, naming the entry, never echoing the value): a
   `NAME` outside `[A-Za-z_][A-Za-z0-9_]*`; a value holding whitespace
   (`char::is_whitespace`) or a control character; a `"`, which joins every token
   after it so the VM does not boot; or a character whose UTF-8 holds a byte the
   kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
-  is user text, and other non-ASCII (`José`) reads whole to both readers. On
-  Firecracker alone, whose command-line loader (linux-loader's `Cmdline`) takes
-  only printable ASCII, `guest_env_literals` also refuses a non-ASCII literal,
-  typed, before the VMM is asked (`future/0187`). The container tier carries
+  is user text, and other non-ASCII (`José`) reads whole to both readers, on
+  every VM tier: the shipped Firecracker VMM (v1.16.2) carries it whole too
+  (measured 2026-10-15; `future/0187`). The container tier carries
   literals in the OCI env vector and is unaffected. Pinned by
   `a_value_that_could_forge_a_cmdline_token_is_refused`,
   `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
-  `firecracker_refuses_a_literal_its_loader_cannot_carry` and
-  `an_admitted_literal_is_one_token_to_both_readers`.
+  `every_vm_shape_carries_a_non_ascii_literal`,
+  `an_admitted_literal_is_one_token_to_both_readers` and the Firecracker live
+  arm `live_fc_carries_a_non_ascii_env_literal`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -1957,7 +1957,7 @@ See also `docs/architecture/sandboxing.md`,
   tier's tmpfs mounts are. AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
-  the existing `FeatureUnsupported` error. The check compares POSIX path
+  `InvalidSpec`. The check compares POSIX path
   components after folding `.`/`..` and the shipped `/var/run` → `/run` alias
   as each component is visited, so `/var/run/..` denotes `/`. `/run/proxenos-data`
   is outside this reservation. This is a declared-path policy; it does not

@@ -248,8 +248,8 @@ pub struct SandboxSpec {
     pub kind_requested: SandboxKindRequest,
     /// Hard caps to enforce over the sandbox's lifetime.
     pub limits: ResourceLimits,
-    /// Native-only. Empty for WASM requests; supplying mounts on a
-    /// WASM request returns `SandboxError::InvalidLimits`.
+    /// Native-only. Empty for WASM requests (the registry refuses every
+    /// WASM create `FeatureUnsupported` today, mounts or not).
     pub mounts: Vec<Mount>,
     /// Native-only. Empty for WASM requests; WASI env goes through
     /// `wasi_features.env_vars` instead.

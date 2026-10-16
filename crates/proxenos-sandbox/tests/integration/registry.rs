@@ -399,7 +399,7 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
                     .await
                     .unwrap_err();
                 assert!(
-                    matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                    matches!(&err, SandboxError::InvalidSpec(m) if m.contains(rule)),
                     "registry door, {label}: expected the typed refusal naming {rule}, got {err:?}"
                 );
                 if kind == SandboxKindRequest::Native {
@@ -416,7 +416,7 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
                         .await
                         .unwrap_err();
                     assert!(
-                        matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                        matches!(&err, SandboxError::InvalidSpec(m) if m.contains(rule)),
                         "container backend door, {label}: expected the typed refusal naming \
                          {rule}, got {err:?}"
                     );

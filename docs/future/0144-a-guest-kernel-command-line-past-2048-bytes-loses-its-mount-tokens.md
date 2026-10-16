@@ -57,7 +57,8 @@ mounts vanish.
   `MAX_KERNEL_CMDLINE_BYTES = 4096`. Its doc comment explains why there are
   two, and a const assertion keeps the kernel's the tighter.
 - `check_kernel_cmdline_budget` refuses above the kernel's ceiling with
-  `InvalidLimits` (→ `bad_request`), naming the byte count, the ceiling, and
+  `InvalidLimits` (→ `bad_request`; `InvalidSpec` since release-readiness T7c,
+  2026-10-15, the same wire code), naming the byte count, the ceiling, and
   `extra_env` as the thing to trim.
 - To measure a line on any host, the three backends' inline assembly moved
   into one cfg-free module, `backend/cmdline.rs`. Each `create` calls it, and

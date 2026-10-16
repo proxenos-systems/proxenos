@@ -863,6 +863,10 @@ pub(crate) fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, Stri
             error_codes::BAD_REQUEST,
             format!("invalid resource limits: {m}"),
         ),
+        SandboxError::InvalidSpec(m) => (
+            error_codes::BAD_REQUEST,
+            format!("invalid sandbox spec: {m}"),
+        ),
         SandboxError::KindMismatch { .. } => (
             error_codes::BAD_REQUEST,
             "operation does not apply to this sandbox kind".to_string(),
@@ -919,6 +923,11 @@ mod tests {
                 "invalid resource limits: pids_max is zero",
             ),
             (
+                E::InvalidSpec("env entry \"X\" cannot ride a kernel command line".into()),
+                error_codes::BAD_REQUEST,
+                "invalid sandbox spec: env entry \"X\" cannot ride a kernel command line",
+            ),
+            (
                 E::KindMismatch {
                     operation: "exec_in",
                     expected: SandboxKind::NativeLinux,
@@ -933,6 +942,10 @@ mod tests {
             assert_eq!(&code, want_code, "{err:?}");
             assert_eq!(&msg, want_msg, "{err:?}");
         }
+        // The log label (Display) and the wire label agree for InvalidSpec, so
+        // one grep finds a spec refusal in either (#660 review).
+        let spec = E::InvalidSpec("x".into());
+        assert_eq!(spec.to_string(), sandbox_error_wire_code(&spec).1);
     }
 
     #[test]

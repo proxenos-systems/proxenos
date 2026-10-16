@@ -21,12 +21,16 @@
 # The pins. FC_VERSION must stay inside FIRECRACKER_PINNED_VERSION_LINE (the
 # daemon's startup probe and proxenos-doctor both refuse any other release
 # line); tests in proxenos-daemon and proxenos-doctor read FC_VERSION from
-# this file and fail when it leaves the line. FC_TGZ_SHA256 is upstream's own
-# published checksum (the release's `.sha256.txt` asset, which GitHub's
-# server-side asset digest matches); FC_BIN_SHA256 is the binary's line in the
-# tarball's own SHA256SUMS. To bump within the line: change the three values,
-# re-verify both checksums the same way, and re-copy the three texts from the
-# new tarball.
+# this file and fail when it leaves the line, and a proxenos-sandbox test
+# (non_ascii_carry_is_measured_on_the_pinned_vmm) fails on ANY change to it.
+# FC_TGZ_SHA256 is upstream's own published checksum (the release's
+# `.sha256.txt` asset, which GitHub's server-side asset digest matches);
+# FC_BIN_SHA256 is the binary's line in the tarball's own SHA256SUMS. To bump
+# within the line: change the three values, re-verify both checksums the same
+# way, re-copy the three texts from the new tarball, run the Firecracker live
+# arm live_fc_carries_a_non_ascii_env_literal against the new VMM
+# (PROXENOS_LIVE_FIRECRACKER_TESTS=1), and set NON_ASCII_MEASURED_VMM in
+# crates/proxenos-sandbox/src/backend/cmdline.rs to the new FC_VERSION.
 
 set -euo pipefail
 
