@@ -88,7 +88,12 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   environment, so remote-gate exports every `PROXENOS_REQUIRE_*` variable set
   where you run it (e.g. `PROXENOS_REQUIRE_LANDLOCK=1
   PROXENOS_REQUIRE_SECCOMP_PROBE=1 tools/fleet/remote-gate`) into the remote
-  gate, quoted. Before 2026-10-15 they were silently dropped, so a gated test
+  gate, quoted. That includes an assignment in the sourced `fleet.env`,
+  exported or not, so a switch left there applies to EVERY later gate. Most
+  consumers test presence (`var_os(..).is_some()`), so an empty value or `0`
+  can still mean "required" (`PROXENOS_REQUIRE_LIFECYCLE_PARITY` treats empty
+  as off; `PROXENOS_REQUIRE_SPDX_SBOM` wants exactly `1`). Delete the line to
+  turn a switch off. Before 2026-10-15 they were silently dropped, so a gated test
   could defer on the box while the gate read green. `test-remote-gate.sh`
   pins the forwarding; its fake ssh strips them as real ssh would.
 - **No target-dir aliasing, no override.** The tree lands in `FLEET_LINUX_DIR` (its

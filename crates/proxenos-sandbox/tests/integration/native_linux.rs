@@ -70,13 +70,26 @@ async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
 /// the first refusal `create` itself would return here: the skip and the
 /// refusal read ONE predicate (`host_posture::classify`), so a host the
 /// backend refuses is skipped with its fix, and a host it admits is tested.
+///
+/// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` (ci.yml's
+/// `linux` job) a refused host FAILS the calling test instead of skipping it,
+/// as the daemon suites' `common::kernel_skip_reason` does, so a misprovisioned
+/// runner (no session bus, no `busctl`, ...) can never pass by skipping.
+#[track_caller]
 fn should_skip() -> Option<&'static str> {
     use proxenos_sandbox::backend::host_posture::{classify, probe};
     let root = rustix::process::getuid().is_root();
-    classify(&probe::host_facts(root))
+    let reason = classify(&probe::host_facts(root))
         .refusals
         .first()
-        .map(|r| r.describe())
+        .map(|r| r.describe());
+    if let Some(why) = reason {
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but this host refuses container sandboxes: {why}"
+        );
+    }
+    reason
 }
 
 /// Locate a prebuilt rootfs tarball. Honors

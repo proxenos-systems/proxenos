@@ -323,12 +323,11 @@ pub fn apparmor_likely_cause(detail_logged: bool) -> String {
 }
 
 /// Whether a rootless create's libcontainer failure is relabelled with
-/// [`apparmor_likely_cause`] (row R6a, option B). The swap-accounting note is
-/// EVIDENCE (the host proved no swap accounting after a presumed write), so
-/// where it fired it outranks the AppArmor presumption and the failure keeps
-/// its `Backend` shape.
-pub fn relabel_as_apparmor(f: &HostFacts, swap_note_fired: bool) -> bool {
-    !swap_note_fired && !f.root && f.apparmor_restricts_userns
+/// [`apparmor_likely_cause`] (row R6a, option B): rootless, under the AppArmor
+/// userns restriction. The caller appends the swap-accounting note when that
+/// presumption fired too, so the client sees every likely cause.
+pub fn relabel_as_apparmor(f: &HostFacts) -> bool {
+    !f.root && f.apparmor_restricts_userns
 }
 
 /// The scenario table (ADR 0008 decision 3), as a pure function.
@@ -913,27 +912,24 @@ mod tests {
         Refusal::NoSystemd,
     ];
 
-    /// R6a's relabel rule: rootless, the AppArmor sysctl set, and no swap
-    /// evidence. Splicing the swap clause out fails the second row.
+    /// R6a's relabel rule: rootless and the AppArmor sysctl set.
     #[test]
-    fn the_apparmor_relabel_yields_to_swap_evidence_and_root() {
+    fn the_apparmor_relabel_is_rootless_under_the_restriction_only() {
         let r6a = HostFacts {
             apparmor_restricts_userns: true,
             ..capable_rootless()
         };
-        let rows: [(&str, HostFacts, bool, bool); 4] = [
-            ("R6a, no swap note", r6a, false, true),
-            ("R6a, the swap note fired", r6a, true, false),
-            ("R2, no restriction", capable_rootless(), false, false),
+        let rows: [(&str, HostFacts, bool); 3] = [
+            ("R6a", r6a, true),
+            ("R2, no restriction", capable_rootless(), false),
             (
                 "root under the sysctl",
                 HostFacts { root: true, ..r6a },
                 false,
-                false,
             ),
         ];
-        for (name, facts, swap, want) in rows {
-            assert_eq!(relabel_as_apparmor(&facts, swap), want, "{name}");
+        for (name, facts, want) in rows {
+            assert_eq!(relabel_as_apparmor(&facts), want, "{name}");
         }
     }
 

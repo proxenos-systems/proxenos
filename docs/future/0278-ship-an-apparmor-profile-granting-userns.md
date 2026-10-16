@@ -32,7 +32,7 @@ With it loaded, a rootless create on Ubuntu 24.04+ runs like any other host.
   AppArmor's unprivileged-userns restriction…" and both fixes
   (`host_posture::apparmor_likely_cause`, option B, operator 2026-10-15). The
   full libcontainer error goes to proxd's log, and where the swap-accounting
-  note fires, it outranks the label. The decisive probe that would replace the
+  presumption fired too, its note is appended, so both likely causes are named. The decisive probe that would replace the
   label is `docs/future/0279`.
 
 ## When this ships, narrow the hint in the same change
