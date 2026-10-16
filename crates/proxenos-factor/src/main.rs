@@ -87,17 +87,27 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 /// core handler (systemd-coredump keeps it on disk), where the PIN's custody
 /// says it never goes. The askpass or pinentry program the helper runs holds
 /// the PIN too, and exec makes a same-uid program dumpable again (GPT-6
-/// Astra's A1), so what covers it must survive fork and exec. Run FIRST in
-/// every mode, before a prompt, the smart-card service or a file is touched;
-/// any step's `Err` refuses, nothing spent.
+/// Astra's A1), so what covers it must survive fork and exec. That closes A1
+/// for the prompts the helper execs. A prompter it does not start inherits
+/// neither setting: pinentry-gnome3 hands the PIN to gcr-prompter, which
+/// D-Bus activates (`future/0305`). Run FIRST in every mode, before a prompt,
+/// the smart-card service or a file is touched; any step's `Err` refuses,
+/// nothing spent.
 ///
 /// Three steps, in this order:
 /// 1. The core limit {1,1}, not {0,0}. When `core_pattern` pipes to a
 ///    handler the kernel does not stop at the limit: it streams the whole
 ///    core and passes the limit on as `%c`, which systemd-coredump honours
-///    and a handler like Apport ignores. At exactly 1 the kernel aborts the
+///    and Apport, per its source, ignores. At exactly 1 the kernel aborts the
 ///    dump before any handler runs, and a file core below one page is never
 ///    written. The hard limit too: nothing in this process can raise it.
+///    Setting it is a raise when the inherited hard limit is 0 (a
+///    limits.conf `hard core 0`, a unit's `LimitCORE=0`, a launcher's
+///    `ulimit -Hc 0`), and no unprivileged process raises its hard limit:
+///    the call fails with EPERM and the helper refuses, the error naming the
+///    fix for enroll's refusal line. sign's stderr reaches no one (proxd
+///    discards it, and P6-1 keeps it empty), so there the refusal is
+///    `failed helper_unavailable` alone.
 /// 2. Linux: `coredump_filter` 0, so a core still made (a handler mode
 ///    without that abort) holds no anonymous memory — no heap, no stack.
 /// 3. Linux: non-dumpable, so this process makes no core at all and the same
@@ -119,7 +129,18 @@ fn harden() -> std::io::Result<()> {
             current: Some(1),
             maximum: Some(1),
         },
-    )?;
+    )
+    .map_err(|e| {
+        if e == rustix::io::Errno::PERM {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the inherited hard core-file limit is 0: raise it to at least 1 where it is set \
+                 (limits.conf `hard core`, the unit's LimitCORE, or a launcher's `ulimit -Hc`)",
+            )
+        } else {
+            e.into()
+        }
+    })?;
     #[cfg(target_os = "linux")]
     {
         use std::io::Write as _;
@@ -140,14 +161,15 @@ fn main() -> ExitCode {
     const USAGE: &str =
         "usage: proxenos-factor sign <factor_file> | enroll <dir> --serial <n> [--replace]";
     let hardened = harden();
-    match parse_args(std::env::args_os().skip(1).collect()) {
-        Some(Command::Enroll { .. }) if hardened.is_err() => {
+    match (parse_args(std::env::args_os().skip(1).collect()), hardened) {
+        // One line on stderr, for the person who ran it (S1's amendment).
+        (Some(Command::Enroll { .. }), Err(refused)) => {
             eprintln!(
-                "proxenos-factor enroll: cannot keep the PIN out of a core dump; nothing written"
+                "proxenos-factor enroll: cannot keep the PIN out of a core dump: {refused}; nothing written"
             );
             ExitCode::FAILURE
         }
-        Some(Command::Sign(factor_file)) => {
+        (Some(Command::Sign(factor_file)), hardened) => {
             // proxd gone: exit 1, nothing on stdout — hardened or not (#665's
             // round 1).
             if !parent_watch::die_with_proxd() {
@@ -173,11 +195,14 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Some(Command::Enroll {
-            dir,
-            serial,
-            replace,
-        }) => {
+        (
+            Some(Command::Enroll {
+                dir,
+                serial,
+                replace,
+            }),
+            Ok(()),
+        ) => {
             let request = enroll::Request {
                 dir: Path::new(&dir),
                 serial,
@@ -204,7 +229,7 @@ fn main() -> ExitCode {
         // As the Mac helper answers it (`failed usage`, exit 64 —
         // EX_USAGE): one line on stdout for a caller speaking the protocol,
         // the usage on stderr for a person (#644's delta review).
-        None => {
+        (None, _) => {
             println!("failed usage");
             eprintln!("{USAGE}");
             ExitCode::from(64)
@@ -263,6 +288,38 @@ mod tests {
         harden().expect("the first harden");
         let refused = harden().expect_err("the filter write after non-dumpable must refuse");
         assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    /// The A1 follow-up: under an inherited hard core limit of 0 the {1,1}
+    /// raise fails, so `harden` refuses, and its error names the fix that
+    /// enroll's refusal line prints. Lowering a limit always succeeds, so the
+    /// test sets 0 itself; root may raise it again, so under euid 0 there is
+    /// no failure to drive and the test says so. nextest runs each test in its
+    /// own process. CI's factor-helper job drives the same refusal through
+    /// the real binary under `prlimit --core=0:0`.
+    #[cfg(unix)]
+    #[test]
+    fn harden_under_a_hard_core_limit_of_0_refuses_and_names_the_fix() {
+        use rustix::process::{Resource, Rlimit, setrlimit};
+
+        if rustix::process::geteuid().is_root() {
+            println!("SKIP: euid 0 may raise its hard core limit; no failure to drive");
+            return;
+        }
+        setrlimit(
+            Resource::Core,
+            Rlimit {
+                current: Some(0),
+                maximum: Some(0),
+            },
+        )
+        .expect("lowering the core limit to 0");
+        let refused = harden().expect_err("a hard core limit of 0 must refuse");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(
+            refused.to_string().contains("raise it to at least 1"),
+            "the refusal names its fix: {refused}"
+        );
     }
 
     /// S1, Linux: after `harden`, the process is not dumpable — the kernel
