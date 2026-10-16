@@ -846,10 +846,14 @@ mod tests {
     /// and `config.toml` (the launch defaults) — refuses the same way when it
     /// grants another principal, even under a directory in custody. A row per
     /// file, each in a fresh directory; the refusal comes before SQLite reads
-    /// any of them, so their bytes are irrelevant.
+    /// any of them, so their bytes are irrelevant. The directory is created in
+    /// custody by the production creator, not by a first open: a closed store
+    /// can still hold `state.db-shm` mapped for a moment, and writing a mapped
+    /// file fails (`ERROR_USER_MAPPED_FILE`, the Windows lane, 2026-10-16).
     #[cfg(windows)]
     #[tokio::test]
     async fn a_trusted_file_beside_the_store_granting_another_principal_is_refused_table() {
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
         for name in [
             "state.db-wal",
             "state.db-shm",
@@ -858,7 +862,7 @@ mod tests {
         ] {
             let tmp = tempfile::TempDir::new().unwrap();
             let dir = tmp.path().join("state");
-            Store::open(&dir).await.unwrap().close().await;
+            proxenos_ipc::create_owner_only_dir(&dir, &account).unwrap();
             let file = dir.join(name);
             std::fs::write(&file, b"").unwrap();
             // Inherited from the directory in custody, it passes.
