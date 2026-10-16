@@ -753,7 +753,11 @@ none is a loosening:
    - `read_failed`: any other failed read. A Windows sharing or lock
      violation counts only when the file is still held at the next poll:
      one held poll is a copy still writing, and one interval (5 s by
-     default) is already five times the boot read's ~1 s retry.
+     default) is already five times the ~1 s the boot read retries a
+     sharing violation. The boot read does not retry a lock violation (os
+     error 33): a lock at boot refuses startup at once, fail closed, and on
+     the fleet seats `run-seat.ps1`'s loop starts proxd again 10 s later
+     (W14's reading).
 
    The operator widened the row twice in the fixing session, each time on
    a side review's note:

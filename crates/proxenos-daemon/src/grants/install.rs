@@ -344,27 +344,38 @@ pub(crate) async fn install_grant_set(
 
 /// One `grant.set_rejected` row. Kernel-initiated (all-`None` actors): no
 /// session delivers a grant set.
+///
+/// Returns whether the row landed. A lost row is logged as `append_or_log`
+/// logs it and never fails the caller; the install gate's callers ignore the
+/// answer, and [`GrantSetPoller::on_read`] re-arms its budget on it, so a
+/// row it lost is appended at the next poll rather than counted as reported.
 async fn audit_rejection(
     audit: &dyn AuditLog,
     reason: &str,
     source: GrantSetSource,
     current_seq: u64,
     candidate_seq: u64,
-) {
-    audit
-        .append_or_log(build_event(
-            audit_proto::GrantSetRejectedPayload {
-                reason: reason.to_owned(),
-                source: source.as_str().to_owned(),
-                current_seq,
-                candidate_seq,
-            },
-            None,
-            None,
-            None,
-            None,
-        ))
-        .await;
+) -> bool {
+    let event = build_event(
+        audit_proto::GrantSetRejectedPayload {
+            reason: reason.to_owned(),
+            source: source.as_str().to_owned(),
+            current_seq,
+            candidate_seq,
+        },
+        None,
+        None,
+        None,
+        None,
+    );
+    let kind = event.kind.clone();
+    match audit.append(event).await {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+            false
+        }
+    }
 }
 
 /// The file source's per-tick state: the last bytes read, so a steady state —
@@ -461,16 +472,20 @@ impl GrantSetPoller {
     /// keeps failing and recovering rows once per recurrence (`future/0313`):
     /// the operator ruled noise over silence, because each tighter re-arm
     /// tried here let a new, unread version go unreported (the record's
-    /// rulings round).
+    /// rulings round). Only a row that lands spends the budget: one whose
+    /// append fails leaves its refusal or failure unreported, so the next
+    /// poll WARNs and appends it again (#676's narrowed review).
     ///
     /// A Windows sharing or lock violation at one poll is a copy still
     /// writing the file: it is not reported, and the next poll reads the file
     /// again. A file still held at that next poll is reported as a failed
     /// read keyed like any other, on the file's current version (operator
     /// ruling 2026-10-16), so a version written under the hold rows too. One
-    /// poll interval, 5 s by default, is already five times the boot read's
-    /// ~1 s retry, so a lock that outlasts it is not a copy finishing, and
-    /// left silent it would hold a revocation back with no limit.
+    /// poll interval, 5 s by default, is already five times the ~1 s the boot
+    /// read retries a sharing violation (it does not retry a lock violation:
+    /// a lock at boot refuses startup at once, fail closed), so a hold that
+    /// outlasts it is not a copy finishing, and left silent it would hold a
+    /// revocation back with no limit.
     pub(crate) async fn on_read(
         &mut self,
         set_path: &Path,
@@ -529,8 +544,7 @@ impl GrantSetPoller {
                      until {remedy}",
                     failure.0
                 );
-                self.read_failure = Some(failure);
-                audit_rejection(
+                let landed = audit_rejection(
                     self.audit.as_ref(),
                     REJECT_REASON_READ_FAILED,
                     GrantSetSource::File,
@@ -538,6 +552,7 @@ impl GrantSetPoller {
                     0,
                 )
                 .await;
+                self.read_failure = landed.then_some(failure);
             }
             Some(_) => {}
             None if rearms => self.read_failure = None,
@@ -553,14 +568,19 @@ impl GrantSetPoller {
                  any, stays, so a newer one, a revocation included, takes no effect \
                  until this file is fixed"
             );
-            audit_rejection(
+            // The latch keyed this refusal when it judged the read; a row
+            // that did not land must not leave it keyed.
+            if !audit_rejection(
                 self.audit.as_ref(),
                 REJECT_REASON_CUSTODY,
                 GrantSetSource::File,
                 0,
                 0,
             )
-            .await;
+            .await
+            {
+                self.refusals = proxenos_ipc::RefusalLatch::default();
+            }
         }
         self.on_tick(bytes).await
     }
@@ -812,9 +832,11 @@ mod tests {
     /// An audit log that keeps what it was handed. The assertions here are
     /// about the ROW, not about a returned struct — an install that computes
     /// the right facts and appends the wrong ones is exactly the defect these
-    /// kinds exist to prevent, and only the appended event can catch it.
+    /// kinds exist to prevent, and only the appended event can catch it. The
+    /// second field is how many appends to fail first, keeping nothing, as a
+    /// broken chain does: 0, the default, fails none.
     #[derive(Default)]
-    struct RecordingAudit(Mutex<Vec<AuditEvent>>);
+    struct RecordingAudit(Mutex<Vec<AuditEvent>>, std::sync::atomic::AtomicUsize);
 
     impl RecordingAudit {
         fn kinds(&self) -> Vec<String> {
@@ -852,6 +874,11 @@ mod tests {
     #[async_trait::async_trait]
     impl AuditLog for RecordingAudit {
         async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let lost = self.1.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+            if lost.is_ok() {
+                return Err(AuditError::ChainBroken(0));
+            }
             let entry = AuditEntry {
                 id: uuid::Uuid::now_v7(),
                 sequence: self.0.lock().unwrap().len() as u64,
@@ -864,8 +891,9 @@ mod tests {
                 payload: event.payload.clone(),
             };
             self.0.lock().unwrap().push(event);
-            // Succeeds, so the tests exercise the path a healthy seat takes;
-            // `append_or_log`'s failure arm is the audit crate's own contract.
+            // Succeeds unless a test asked for a lost row, so the tests
+            // exercise the path a healthy seat takes; `append_or_log`'s
+            // failure arm is the audit crate's own contract.
             Ok(entry)
         }
         // The installer only ever appends. Panicking rather than returning an
@@ -2051,6 +2079,90 @@ mod tests {
                 .count(),
             1,
             "the WARN says the read did not complete, not that the file is unreadable: {logs}"
+        );
+    }
+
+    /// #676's narrowed review: a `custody_refused` or `read_failed` row whose
+    /// append fails is not counted as reported, so the next poll of the same
+    /// file appends it, and from then on the budget holds as before. The
+    /// loss is logged as `append_or_log` logs it.
+    #[tokio::test]
+    async fn a_lost_unread_file_row_is_appended_at_the_next_poll_table() {
+        use std::io::{Error, ErrorKind};
+        use std::sync::atomic::Ordering::SeqCst;
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global (F-51).
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let path = Path::new("mesh/grant-set.bin");
+        let stamp = Some((
+            std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(10),
+            100,
+        ));
+        type Read = fn() -> std::io::Result<Vec<u8>>;
+        // (the row's reason, the read that is there but not read)
+        let reads: Vec<(&str, Read)> = vec![
+            ("custody_refused", || {
+                Err(Error::from(proxenos_ipc::CustodyRefusal {
+                    path: Path::new("mesh/grant-set.bin").to_path_buf(),
+                    found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                    account: "S-1-5-21-1-2-3-1000".to_string(),
+                }))
+            }),
+            ("read_failed", || {
+                Err(Error::from(ErrorKind::PermissionDenied))
+            }),
+        ];
+        for (reason, read) in reads {
+            let rig = Rig::new();
+            rig.enroll();
+            let mut poller = rig.poller_at(|| NOW);
+            let rows = || {
+                rig.audit
+                    .0
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e.kind == "grant.set_rejected")
+                    .map(|e| {
+                        audit_proto::GrantSetRejectedPayload::decode(e.payload.as_slice())
+                            .unwrap()
+                            .reason
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                poller.on_read(path, Ok(rig.set_bytes(1, None)), None).await,
+                Some(GrantSetOutcome::Installed { seq: 1 }),
+                "INSTRUMENT: {reason}: the base install"
+            );
+            rig.audit.1.store(1, SeqCst);
+            assert_eq!(poller.on_read(path, read(), stamp).await, None);
+            assert_eq!(
+                (rows().len(), rig.audit.1.load(SeqCst)),
+                (0, 0),
+                "INSTRUMENT: {reason}: the one failing append was spent on the row"
+            );
+            assert_eq!(poller.on_read(path, read(), stamp).await, None);
+            assert_eq!(
+                rows(),
+                vec![reason.to_owned()],
+                "{reason}: the lost row is appended at the next poll"
+            );
+            assert_eq!(poller.on_read(path, read(), stamp).await, None);
+            assert_eq!(rows().len(), 1, "{reason}: once landed, quiet as before");
+            assert_eq!(rig.installed_seq(), Some(1), "{reason}: the set stays");
+        }
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            logs.matches("audit append FAILED; record lost").count(),
+            2,
+            "one loss logged per reason: {logs}"
         );
     }
 

@@ -123,7 +123,9 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
   `mv` it into place; the seat's poll picks it up. After copying, check
   that proxd's account can read the file: a snapshot or grant set that is
   there but unreadable is not installed at the poll (a grant set appends
-  `grant.set_rejected{read_failed}`) and refuses the next start. `fleet status`
+  `grant.set_rejected{read_failed}`, or on Windows
+  `grant.set_rejected{custody_refused}` when the file or `mesh` grants
+  another account) and refuses the next start. `fleet status`
   (`test-client --state-dir <state> fleet status`) is the trusted source for a
   seat's installed epoch. A seat's installed grant seq is in its
   `grant_set_installed` log line.
