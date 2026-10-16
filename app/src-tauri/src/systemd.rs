@@ -615,23 +615,20 @@ fn deploy_unit_at(
         }
         systemctl(&["enable", "--now", UNIT_NAME])
             .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")))?;
+        // Neutral on purpose (#665 delta): the kept daemon may be newer than,
+        // equal to, or older than the bundle, and only the refresh offer —
+        // once the app is connected to it — compares versions.
         let kept = if !is_bundled {
             None
         } else if installed {
-            Some(format!(
-                "Kept the daemon already installed at {}",
-                exec_path.display()
-            ))
+            Some(format!("the installed daemon at {}", exec_path.display()))
         } else if running {
-            Some("Left the running daemon as it is".to_string())
+            Some("the running daemon as it is".to_string())
         } else {
             None
         };
         return Ok(kept.map(|kept| {
-            format!(
-                "{kept}; this app's bundled daemon was not installed. Use Refresh daemon \
-                 when the app offers it."
-            )
+            format!("Using {kept}; Refresh updates it when the app offers a newer one.")
         }));
     }
     let stopped = running;
@@ -1460,8 +1457,9 @@ mod tests {
     /// stopped — so an older AppImage's toggle can never downgrade the daemon
     /// — and a running unit's unit file is not rewritten either (it would
     /// take effect at the next auto-restart). Only a stopped unit's unit file
-    /// is written. Keeping an installed daemon says so: the notice names it
-    /// and says the bundle was not installed; a first install has none.
+    /// is written. Keeping an installed daemon says so: the notice names it,
+    /// neutrally — it claims nothing about which build is newer (#665
+    /// delta) — and a first install has none.
     #[test]
     fn enable_never_replaces_an_installed_binary() {
         let unit_enable = format!("enable --now {UNIT_NAME}");
@@ -1484,8 +1482,8 @@ mod tests {
             assert_eq!(
                 out.expect(row),
                 Some(format!(
-                    "Kept the daemon already installed at {}; this app's bundled daemon was \
-                     not installed. Use Refresh daemon when the app offers it.",
+                    "Using the installed daemon at {}; Refresh updates it when the app \
+                     offers a newer one.",
                     rig.stable.display()
                 )),
                 "{row}: the notice"
@@ -1554,10 +1552,12 @@ mod tests {
         let rig = Rig::new();
         rig.bundle("b");
         let (out, _) = rig.deploy(false, "active");
-        assert!(
-            out.expect("running, nothing installed")
-                .is_some_and(|n| n.starts_with("Left the running daemon as it is;")
-                    && n.contains("bundled daemon was not installed")),
+        assert_eq!(
+            out.expect("running, nothing installed").as_deref(),
+            Some(
+                "Using the running daemon as it is; Refresh updates it when the app offers a \
+                 newer one."
+            ),
             "running, nothing installed: the notice"
         );
         assert!(!rig.stable.exists(), "running, nothing installed: no copy");

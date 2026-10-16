@@ -123,9 +123,12 @@ reports the path the unit actually runs (the stable copy for a bundled proxd).
 ruling 2026-10-15): with a `proxd` already at the stable path, `enable()`
 enables the installed set as it is — running or stopped — so an older
 AppImage can never downgrade it; and it never rewrites the files or unit file
-of a running unit. When it keeps an installed (or running) daemon it says so:
-the status it returns carries a notice that this app's bundled daemon was not
-installed and to use Refresh when the app offers it. Replacing an installed
+of a running unit. When it keeps an installed (or running) daemon it says so,
+neutrally — the kept daemon may be newer, equal or older, and only the offer
+compares: the status it returns carries the notice "Using the installed
+daemon at `<path>`; Refresh updates it when the app offers a newer one."
+(Settings renders it in a reserved two-line slot under the toggle, no-CLS.)
+Replacing an installed
 `proxd` is the refresh's alone (below). The strictly-newer rule is enforced
 twice — by the offer (`proxd_refresh_status`) and again inside the
 `proxd_refresh` command itself — and both compare the bundled
