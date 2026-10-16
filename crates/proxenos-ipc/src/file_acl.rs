@@ -930,13 +930,16 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
                 format!("its owner and DACL could not be read ({e}), so the file in it is not"),
             )
         })?;
-        // SPLICE runA (throwaway, never merged): the FILE rule on the opened
-        // handle disabled; the directory is still judged, as
-        // `trusted_file_custody`'s first half does.
-        crate::state_custody(dir_read.security(), &account, crate::StateObject::File)
-            .map_err(|violation| refused(dir, dir_read.describe(&violation)))?;
+        crate::trusted_file_custody(dir_read.security(), read.security(), &account).map_err(
+            |(object, violation)| match object {
+                crate::TrustedObject::Directory => refused(dir, dir_read.describe(&violation)),
+                crate::TrustedObject::File => refused(path, read.describe(&violation)),
+            },
+        )?;
+    } else {
+        crate::state_custody(read.security(), &account, crate::StateObject::File)
+            .map_err(|violation| refused(path, read.describe(&violation)))?;
     }
-    // SPLICE runA: `config.toml`'s file-only read judges nothing on its handle.
     drop(read);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(not_absent)?;
