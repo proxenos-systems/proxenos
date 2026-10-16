@@ -1529,12 +1529,12 @@ splice below was run, failed and restored):*
   write included, is `failed helper_unavailable` before `ready` (operator ruling 2026-10-16),
   except the one below. An inherited hard core limit of 0 makes the one-byte limit unsettable
   (`EPERM`); there the helper sets 0, soft and hard, and goes on (operator ruling 2026-10-16,
-  `09336ec4`). A crash handler that honours the limit then stores nothing, and one that
-  ignores it (Apport, per its source) may keep the prompt's register notes, never its memory;
-  proxd warns at startup or at its first ask, and enroll warns for its own limit (`09336ec4`,
-  `760398a3`, `05206074`, `cf779754`, `cd95d0cd`). This covers the prompts the helper execs. It
-  does not cover a prompter the helper does not start: pinentry-gnome3 has the
-  D-Bus-activated gcr-prompter collect the PIN, and gcr-prompter holds it too
+  `09336ec4`, `bdf84f1b`). A crash handler that honours the limit then stores nothing, and
+  one that ignores it (Apport, per its source) may keep the prompt's register notes, never
+  its memory; proxd warns at startup or at its first ask, and enroll warns for its own limit
+  (`09336ec4`, `760398a3`, `05206074`, `cf779754`, `cd95d0cd`). This covers the prompts the
+  helper execs. It does not cover a prompter the helper does not start: pinentry-gnome3 has
+  the D-Bus-activated gcr-prompter collect the PIN, and gcr-prompter holds it too
   (`future/0305`). Discriminates:
   `harden_sets_a_one_byte_core_limit_and_clears_the_dump_filter`,
   `harden_refuses_when_the_coredump_filter_write_fails` (the order by every `harden()` test,
@@ -1544,7 +1544,11 @@ splice below was run, failed and restored):*
   `the_startup_warns_on_linux_at_a_hard_core_limit_of_0_only_where_the_pin_prompt_can_run`,
   `after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0`,
   `after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once`,
-  `an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due`, and CI's
+  `an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due`,
+  `the_core_limit_falls_back_to_0_only_where_the_hard_limit_reads_0` and
+  `the_hard_core_limit_is_read_from_its_own_column` (the fallback only where the hard limit
+  reads 0, `bdf84f1b`), `the_enroll_hard_core_limit_0_line_is_the_approved_text`,
+  `an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent`, and CI's
   factor-helper step (the real helper proceeds under a hard core limit of 0 and refuses under
   a seccomp filter) — each red under its splice on odin.
 - **P7-8 — `enroll`** `proxenos-factor enroll <dir> --serial <n> [--replace]`, every
