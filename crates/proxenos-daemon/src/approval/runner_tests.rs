@@ -592,6 +592,10 @@ fn the_helper_map_is_staged_by_kind() {
 #[test]
 fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
     let resolved = resolve_helpers();
+    // Beside THIS executable's resolved path (V8/A5-3): an absolute path with
+    // the right file name in some other directory (the working directory,
+    // say) is no helper of this build.
+    let exe = std::env::current_exe().unwrap().canonicalize().unwrap();
     let expected: &[(FactorKind, &str)] = match Platform::CURRENT {
         Platform::Macos => &[
             (FactorKind::MacosSecureEnclave, HELPER_FILE_NAME),
@@ -606,6 +610,7 @@ fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
             (Some(path), Some(name)) => {
                 assert!(path.is_absolute(), "{kind:?}");
                 assert_eq!(path.file_name().unwrap(), name, "{kind:?}");
+                assert_eq!(path.parent(), exe.parent(), "{kind:?}");
             }
             (None, None) => {}
             (path, name) => panic!("{kind:?}: resolved {path:?}, expected {name:?}"),

@@ -13,7 +13,9 @@
 //!    PIV applet (GET SERIAL after SELECT), so a token whose applet does not
 //!    select cannot be told to be the enrolled one and reads `token_absent`;
 //!    a malformed answer from the chosen token is `helper_unavailable`;
-//! 5. GET METADATA's 9c public key equals the enrolled one — `key_invalidated`;
+//! 5. GET METADATA's 9c public key equals the enrolled one, generated on the
+//!    token with PIN ALWAYS + touch ALWAYS (enroll's rules, re-read at every
+//!    sign) — `key_invalidated`;
 //! 6. PIN retries > 0 — `pin_blocked`;
 //! 7. a live graphical session the prompt can draw on (P7-13) —
 //!    `session_locked` / `pin_required`;

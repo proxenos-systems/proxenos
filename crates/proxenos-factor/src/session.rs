@@ -19,7 +19,11 @@
 //! frozen at service start — `runner.rs`'s spawn — and before any login
 //! carries no display at all, G10):
 //! 1. the user manager's environment (`systemctl --user show-environment`:
-//!    what the desktop imported at login), if its display socket connects;
+//!    what the desktop imported at login), if its display socket connects —
+//!    for a wayland session, only a bare `wayland-N` that is the ONE live
+//!    `wayland-*` socket under the runtime dir, step 2's own rule (gortyn/7
+//!    secreview S3); the manager's `XDG_RUNTIME_DIR` is never read, the
+//!    prompt gets `/run/user/<uid>`;
 //! 2. else, for an x11 session, its own `Display`; for a wayland session,
 //!    the ONE `wayland-*` socket under the runtime dir that connects — two
 //!    live is `pin_required` (ambiguity refuses, never guesses).
@@ -92,11 +96,12 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 /// The names the user manager imports that a prompt needs, in the order they
 /// are passed on. `XAUTHORITY` rides along when the manager has it: an X11
 /// prompt under some display managers needs it (the arbiter's note; odin's
-/// Wayland session does not show it).
-const STEP_ONE_NAMES: [&str; 5] = [
+/// Wayland session does not show it). Not `XDG_RUNTIME_DIR`: the prompt's
+/// libwayland resolves `WAYLAND_DISPLAY` under it, so it is always the dir
+/// the socket was checked in (S3).
+const STEP_ONE_NAMES: [&str; 4] = [
     "DISPLAY",
     "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
     "XAUTHORITY",
 ];
@@ -198,6 +203,15 @@ fn the_one_session(probe: &Probe) -> Option<Session> {
 /// stale compositor's — #647's review, F6): its socket is not checked and
 /// the name is not passed on. And its `DISPLAY` must name the session's own
 /// display (D7), else step 2 resolves it.
+///
+/// Under a wayland session nothing ties the manager's `DISPLAY` to the
+/// session either, and an X display number is any local uid's to bind — in
+/// `/tmp/.X11-unix` (1777) and in the abstract namespace libxcb tries first.
+/// A stale `DISPLAY` whose number another uid took would draw an X11-only
+/// prompt on that uid's server (gortyn/7 secreview S4). So there it is
+/// passed only with THIS uid's X server behind it: dropped, with
+/// `XAUTHORITY`, when the wayland display won; the step passed over when
+/// the X display is the one that would win.
 fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
     let env = run(&probe.systemctl, &["--user", "show-environment"], probe)?;
     let imported = |name: &str| {
@@ -205,11 +219,22 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
             .filter(|v| !v.is_empty())
             .filter(|_| session.wayland || name != "WAYLAND_DISPLAY")
     };
-    let runtime_dir = imported("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| probe.runtime_dir.clone());
-    let socket = if let Some(wayland) = imported("WAYLAND_DISPLAY") {
-        runtime_dir.join(wayland)
+    let display_is_ours = || imported("DISPLAY").is_some_and(|d| x_server_is_ours(probe, d));
+    let keep_display = if let Some(wayland) = imported("WAYLAND_DISPLAY") {
+        // A wayland session's `WAYLAND_DISPLAY` has no logind tie (its
+        // `Display` is empty, G10), so the manager's name is taken only when
+        // step 2 would find the same socket: a bare `wayland-N` — never a
+        // path, never under another runtime dir — that is the ONE live one.
+        // A second live compositor (a headless one a VNC server draws, which
+        // imported its name into the manager) is ambiguity, never a guess
+        // (gortyn/7 secreview S3).
+        let bare = wayland
+            .strip_prefix("wayland-")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if !bare || one_live_wayland(probe)? != wayland {
+            return None;
+        }
+        display_is_ours()
     } else {
         let socket = x11_socket(probe, imported("DISPLAY")?)?;
         // An x11 session's prompt draws on THAT session's display: a live
@@ -218,19 +243,36 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
         if !session.wayland && x11_socket(probe, &session.display) != Some(socket.clone()) {
             return None;
         }
-        socket
+        let live = if session.wayland {
+            display_is_ours()
+        } else {
+            connects(&socket)
+        };
+        if !live {
+            return None;
+        }
+        true
     };
-    if !connects(&socket) {
-        return None;
-    }
     let mut vars: Vec<(&'static str, String)> = STEP_ONE_NAMES
         .iter()
+        .filter(|name| keep_display || !matches!(**name, "DISPLAY" | "XAUTHORITY"))
         .filter_map(|name| Some((*name, imported(name)?.to_owned())))
         .collect();
-    if imported("XDG_RUNTIME_DIR").is_none() {
-        vars.push(("XDG_RUNTIME_DIR", path_string(&probe.runtime_dir)?));
-    }
+    vars.push(("XDG_RUNTIME_DIR", path_string(&probe.runtime_dir)?));
     Some(Display { step: 1, vars })
+}
+
+/// The ONE `wayland-*` socket under the runtime dir that connects, by name;
+/// none, or two live, is `None`.
+fn one_live_wayland(probe: &Probe) -> Option<String> {
+    let mut live = std::fs::read_dir(&probe.runtime_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("wayland-") && !name.ends_with(".lock"))
+        .filter(|name| connects(&probe.runtime_dir.join(name)));
+    let one = live.next()?;
+    live.next().is_none().then_some(one)
 }
 
 /// Step 2: the session's own display.
@@ -238,17 +280,7 @@ fn step_two(probe: &Probe, session: &Session) -> Option<Display> {
     let runtime_dir = path_string(&probe.runtime_dir)?;
     let bus = format!("unix:path={runtime_dir}/bus");
     let found = if session.wayland {
-        let mut live = std::fs::read_dir(&probe.runtime_dir)
-            .ok()?
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.starts_with("wayland-") && !name.ends_with(".lock"))
-            .filter(|name| connects(&probe.runtime_dir.join(name)));
-        let one = live.next()?;
-        if live.next().is_some() {
-            return None;
-        }
-        ("WAYLAND_DISPLAY", one)
+        ("WAYLAND_DISPLAY", one_live_wayland(probe)?)
     } else {
         if !connects(&x11_socket(probe, &session.display)?) {
             return None;
@@ -270,6 +302,42 @@ fn x11_socket(probe: &Probe, display: &str) -> Option<PathBuf> {
     let number = display.strip_prefix(':')?.split('.').next()?;
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
         .then(|| probe.x11_socket_dir.join(format!("X{number}")))
+}
+
+/// Whether `display` names an X server this uid runs, asked where libxcb
+/// connects (`_xcb_open_unix`): the abstract `@<x11 dir>/X<n>` first, the
+/// path only when the abstract name is absent or refuses — the listener's
+/// `SO_PEERCRED` uid must be this uid's. A TCP or host form (no `:N`) never
+/// is: no peer to ask (S4).
+fn x_server_is_ours(probe: &Probe, display: &str) -> bool {
+    let Some(socket) = x11_socket(probe, display) else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::ErrorKind;
+        use std::os::linux::net::SocketAddrExt as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::net::SocketAddr;
+
+        let stream = SocketAddr::from_abstract_name(socket.as_os_str().as_bytes())
+            .and_then(|abstract_name| UnixStream::connect_addr(&abstract_name))
+            .or_else(|e| match e.kind() {
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused => UnixStream::connect(&socket),
+                _ => Err(e),
+            });
+        stream
+            .ok()
+            .and_then(|s| rustix::net::sockopt::socket_peercred(&s).ok())
+            .is_some_and(|peer| peer.uid.as_raw() == probe.uid)
+    }
+    // No `SO_PEERCRED` to ask: never this uid's (the helper runs on Linux
+    // only; this arm is what the off-Linux tests see).
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (socket, probe.uid);
+        false
+    }
 }
 
 /// "The socket connects" (decision 6): a live listener accepts into its

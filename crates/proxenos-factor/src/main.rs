@@ -80,6 +80,35 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
     }
 }
 
+/// Keep the PIN out of any core file (gortyn/7 secreview S1): from the
+/// prompt's answer until its VERIFY is sent the PIN is in this process's
+/// heap, and that send can wait on another PC/SC client's transaction — a
+/// crash signal there would hand the image, PIN included, to the system's
+/// core handler (systemd-coredump keeps it on disk), where the PIN's custody
+/// says it never goes. Run FIRST in every mode, before a prompt, the
+/// smart-card service or a file is touched; `Err` refuses, nothing spent.
+///
+/// On Linux the process is also made non-dumpable: the kernel ignores the
+/// core limit when `core_pattern` pipes to a handler, and only the dumpable
+/// flag stops it producing a core at all. It also takes the same uid's
+/// ptrace and `/proc/<pid>/mem` reach away.
+#[cfg(unix)]
+fn harden() -> rustix::io::Result<()> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+
+    // The hard limit too: nothing in this process can raise it back.
+    setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )?;
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     use std::path::Path;
@@ -87,9 +116,28 @@ fn main() -> ExitCode {
 
     const USAGE: &str =
         "usage: proxenos-factor sign <factor_file> | enroll <dir> --serial <n> [--replace]";
+    let hardened = harden();
     match parse_args(std::env::args_os().skip(1).collect()) {
+        Some(Command::Enroll { .. }) if hardened.is_err() => {
+            eprintln!(
+                "proxenos-factor enroll: cannot keep the PIN out of a core dump; nothing written"
+            );
+            ExitCode::FAILURE
+        }
         Some(Command::Sign(factor_file)) => {
+            // proxd gone: exit 1, nothing on stdout — hardened or not (#665's
+            // round 1).
             if !parent_watch::die_with_proxd() {
+                return ExitCode::FAILURE;
+            }
+            if hardened.is_err() {
+                // Before `ready`: proxd reads `helper_unavailable`, nothing
+                // spent (operator ruling 2026-10-15: refuse, never sign
+                // unhardened).
+                let mut out = std::io::stdout().lock();
+                protocol::say(&mut out, protocol::VERSION_LINE);
+                let failed = protocol::Answer::Failed(protocol::Failure::HelperUnavailable);
+                protocol::say(&mut out, &failed.line());
                 return ExitCode::FAILURE;
             }
             sign::run(
@@ -152,6 +200,86 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+
+    /// S1: after `harden`, no core file of any size — the hard limit too, so
+    /// nothing later in the process can raise it back. nextest runs each test
+    /// in its own process, so the limit set here is this test's alone.
+    #[cfg(unix)]
+    #[test]
+    fn harden_sets_the_core_limit_to_zero_soft_and_hard() {
+        use rustix::process::{Resource, getrlimit};
+
+        harden().expect("harden");
+        let limit = getrlimit(Resource::Core);
+        assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
+    }
+
+    /// S1, Linux: after `harden`, the process is not dumpable — the kernel
+    /// makes no core even for a piped `core_pattern`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn harden_makes_the_process_not_dumpable() {
+        use rustix::process::{DumpableBehavior, dumpable_behavior};
+
+        harden().expect("harden");
+        assert_eq!(
+            dumpable_behavior().expect("PR_GET_DUMPABLE"),
+            DumpableBehavior::NotDumpable
+        );
+    }
+
+    /// S1's ORDER: `harden` runs before anything else the Linux entry point
+    /// does — before the command line is read, before the parent watch, the
+    /// factor file, the smart-card service or a prompt. No runner can observe
+    /// a process's dumpable flag or core limit before it exits, and this
+    /// `main` runs on Linux only, so the order is pinned on the source, which
+    /// every lane reads.
+    #[test]
+    fn harden_is_the_first_thing_the_linux_entry_point_does() {
+        // A Windows checkout may carry `\r\n`; the splits are on `\n`.
+        let source = include_str!("main.rs").replace("\r\n", "\n");
+        let body = source
+            .split_once("#[cfg(target_os = \"linux\")]\nfn main() -> ExitCode {")
+            .expect("the Linux entry point")
+            .1;
+        let body = body.split_once("\n}\n").expect("its end").0;
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("the Linux main calls {needle}"))
+        };
+        let harden = at("let hardened = harden();");
+        for later in [
+            "parse_args(",
+            "parent_watch::die_with_proxd()",
+            "sign::run(",
+            "enroll::run(",
+        ] {
+            assert!(harden < at(later), "harden() must precede {later}");
+        }
+        // Before it, only `use` lines and the usage text's constant.
+        let before: Vec<&str> = body[..harden]
+            .lines()
+            .map(str::trim)
+            .filter(|l| {
+                !(l.is_empty()
+                    || l.starts_with("use ")
+                    || l.starts_with("const USAGE")
+                    || l.starts_with("\"usage: "))
+            })
+            .collect();
+        assert!(before.is_empty(), "before harden(): {before:?}");
+
+        // A failed harden is reported only to a live proxd: proxd gone means
+        // exit 1 with nothing on stdout, as on the hardened path (#665's
+        // round 1). The parent check precedes the sign path's stdout writes.
+        let parent_check = at("parent_watch::die_with_proxd()");
+        for later in ["protocol::say(", "HelperUnavailable"] {
+            assert!(
+                parent_check < at(later),
+                "the parent check must precede {later}"
+            );
+        }
+    }
 
     fn args(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()

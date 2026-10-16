@@ -2,7 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! A sign's readiness on the card, BEFORE `ready` (nothing is spent before
-//! it): the enrolled serial present, not held, its 9c key the enrolled one,
+//! it): the enrolled serial present, not held, its 9c key the enrolled one
+//! (generated on the token, PIN ALWAYS + touch ALWAYS — enroll's rules),
 //! its PIN with retries left — `proxenos-factor`'s sign steps 2–6 (its
 //! module doc numbers them). The Linux helper and the Mac helper's FFI (7.2b)
 //! both run THIS function, so a token reads the same verdict on either; each
@@ -13,6 +14,8 @@
 //! another client's exactly as these commands do. So another client's applet
 //! switch can land between two commands, and a verdict an ANSWER gives is
 //! confirmed by one more pass from a fresh SELECT.
+
+use proxenos_piv_attestation::{PIN_POLICY_ALWAYS, TOUCH_POLICY_ALWAYS};
 
 use crate::apdu;
 use crate::card::{self, CardError, Cards, OpenFailure, Transmit};
@@ -28,7 +31,9 @@ pub enum NotReady {
     Absent,
     /// `token_busy`: held by another client, or reset under us.
     Busy,
-    /// `key_invalidated`: slot 9c no longer holds the enrolled key.
+    /// `key_invalidated`: slot 9c no longer holds the enrolled key, or holds
+    /// it without enroll's rules (generated on the token, PIN ALWAYS + touch
+    /// ALWAYS).
     KeyInvalidated,
     /// `pin_blocked`.
     PinBlocked,
@@ -56,8 +61,8 @@ pub fn open_ready<C: Cards>(
     Ok(card)
 }
 
-/// Steps 5 and 6: GET METADATA's 9c key is the enrolled one, and the PIN has
-/// retries left.
+/// Steps 5 and 6: GET METADATA's 9c key is the enrolled one, generated on
+/// the token with PIN ALWAYS + touch ALWAYS, and the PIN has retries left.
 fn key_and_pin(
     tx: &mut dyn Transmit,
     enrolled: &[u8; apdu::SEC1_P256_LEN],
@@ -125,7 +130,15 @@ fn key_and_pin_once(
             _ => unexpected,
         });
     };
-    if key.public_key != *enrolled {
+    // Enroll's key rules, re-read on every sign (gortyn/7 secreview S2): the
+    // daemon verifies no attestation signature (decision 18), so a factor
+    // file its uid wrote by hand can name an IMPORTED 9c key, or one whose
+    // touch policy is NEVER, behind a leaf that claims ALWAYS/ALWAYS. This
+    // reads the token's own answer, not the file's leaf.
+    if key.public_key != *enrolled
+        || key.origin != apdu::ORIGIN_GENERATED
+        || (key.pin_policy, key.touch_policy) != (PIN_POLICY_ALWAYS, TOUCH_POLICY_ALWAYS)
+    {
         return Err(Attempt::Answered(NotReady::KeyInvalidated));
     }
 
@@ -175,3 +188,7 @@ pub fn fault(e: CardError) -> NotReady {
         CardError::Malformed | CardError::Other => NotReady::Unexpected,
     }
 }
+
+#[cfg(test)]
+#[path = "readiness_tests.rs"]
+mod tests;

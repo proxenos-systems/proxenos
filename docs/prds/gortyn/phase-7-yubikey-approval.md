@@ -371,7 +371,14 @@ brackets; the new questions this session raised are in §Rulings.
      cached, ignoring its inherited values, and whichever source wins must
      still pass "the socket connects": (1) `systemctl --user
      show-environment` — the names the desktop imported into the user
-     manager at login; (2) if absent or dead, the X11 session's `Display`
+     manager at login (amended 2026-10-15, the code security review's S3,
+     classified G10's with the tightening taken by the operator's ruling:
+     for a Wayland session step (1) accepts the manager's
+     `WAYLAND_DISPLAY` only as a bare `wayland-N` under the probe's
+     runtime dir `/run/user/<uid>`, and only when it is the ONE live
+     `wayland-*` socket there; the manager's `XDG_RUNTIME_DIR` is never
+     used, for any session type; anything else falls to step (2) or
+     `pin_required`); (2) if absent or dead, the X11 session's `Display`
      property, or for Wayland the `wayland-*` sockets under
      `/run/user/<uid>` — exactly one of which may connect; two live
      sockets at this step → `pin_required`. Askpass and the banner
@@ -631,9 +638,11 @@ brackets; the new questions this session raised are in §Rulings.
       `enroll`-only: a read cannot see them.
       (2) The Linux helper at `enroll`, cross-checking the decoded values
       against GET METADATA / GET SERIAL (`BadToken` on a disagreement);
-      at readiness the existing check 5 (GET METADATA's public key equals
-      the enrolled one, `key_invalidated`) already covers the key, and a
-      regenerated slot is a new key, so no readiness step is added. (3)
+      at readiness, check 5 re-reads the token's key, origin and policy
+      pair at every sign (amended 2026-10-15, the code security review's
+      S2), so a regenerated slot, or a file naming a key outside enroll's
+      rules (generated on the token, PIN ALWAYS, touch ALWAYS), is
+      `key_invalidated`. (3)
       The Mac helper, through `proxenos-factor-ffi` (Q17, ruled 2026-10-12:
       BUILT this phase) — a `staticlib` in its own workspace under
       `macos/proxenos-factor-ffi/` (the `ios/mesh-cert-ffi` pattern: an
@@ -700,9 +709,11 @@ brackets; the new questions this session raised are in §Rulings.
       proving signature cannot tell the two apart (a first use touches
       either way). Forging it needs the daemon's uid, which ADR 0034 says
       needs no touch at all — no new authority — but a row's
-      `factor_policy` could then misstate the seat's own posture. Nothing
-      closes it today: the Linux helper's APDU cross-check closes it there
-      once 7.2a lands (P7-8); on a G4 pass the Mac `enroll` runs the same
+      `factor_policy` could then misstate the seat's own posture. Today:
+      the Linux helper's APDU cross-check (P7-8) closes
+      it on Linux for files `enroll` wrote, and every sign reads the
+      token's policy and origin (amended 2026-10-15, the code security
+      review's S2); on a G4 pass the Mac `enroll` runs the same
       cross-check by default (7.2b's kickoff-level choice, a stated
       deviation if dropped); the chain verification (`future/0242`) closes
       it everywhere.
@@ -786,8 +797,9 @@ METADATA / GET SERIAL (`BadToken` on a disagreement). Readiness order
 before `ready`: pcscd reachable (`smartcard_unavailable`) → the enrolled
 serial present (`token_absent`) → not exclusively held by another process
 (`token_busy`: scdaemon, yubikey-agent) → the PIV applet selects
-(`helper_unavailable`) → GET METADATA's public key equals the enrolled one
-(`key_invalidated`) → PIN retries > 0 (`pin_blocked`) → a live graphical
+(`helper_unavailable`) → GET METADATA's public key equals the enrolled one,
+and the token reports it generated on the token with PIN ALWAYS and touch
+ALWAYS (`key_invalidated`; amended 2026-10-15, S2) → PIN retries > 0 (`pin_blocked`) → a live graphical
 session the prompt can draw on (an active seat-bound `x11|wayland` logind
 session for the uid, `Remote=no`, and the display socket connects:
 `LockedHint=yes` → `session_locked`; no such session or no socket →
@@ -1493,6 +1505,19 @@ splice below was run, failed and restored):*
   `each_readiness_failure_is_its_string_before_ready` red; the reconnect arm removed →
   `a_reset_during_the_prompt_is_reconnected_once` red; the group kill as SIGCONT →
   `a_killed_proxd_takes_the_helper_and_its_prompt_with_it` red on odin.
+  *Amended 2026-10-15 (the code security review, S1 and S2):* the helper hardens itself
+  first in every mode, before its arguments are acted on — `RLIMIT_CORE` 0, soft and hard
+  (`17412477`), then non-dumpable (`8c7e89f8`, shipped after odin's live sign of
+  2026-10-16 03:35Z showed pcscd and polkit admitting a non-dumpable helper on the wheel
+  path) — and a hardening failure is `failed helper_unavailable` before `ready`, nothing
+  spent (operator ruling 2026-10-15); readiness step 5 also refuses `key_invalidated`
+  unless the token reports the key generated on it with PIN ALWAYS + touch ALWAYS
+  (`e9fc9831`; the Mac helper's raw read runs the same code). Discriminates:
+  `harden_sets_the_core_limit_to_zero_soft_and_hard`, `harden_makes_the_process_not_dumpable`
+  (odin) and `harden_is_the_first_thing_the_linux_entry_point_does` (`bd278362`);
+  `the_enrolled_key_off_enrolls_rules_is_key_invalidated` and its twin
+  `ready_iff_generated_and_always_always` — each red under its splice (the review record's
+  §Fixes as landed).
 - **P7-8 — `enroll`** `proxenos-factor enroll <dir> --serial <n> [--replace]`, every
   refusal before the PIN: the directory as proxd reads it, the serial-pinned token, GET
   METADATA 9c (P-256, generated, PIN + touch ALWAYS), ATTEST through decision 18's ONE
@@ -1507,6 +1532,9 @@ splice below was run, failed and restored):*
   `a_directory_proxd_would_not_read_is_refused_first` red; the touch prompt moved before
   the VERIFY → `the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key` red;
   an early temporary → `nothing_is_on_disk_while_the_pin_is_asked` red.
+  *Amended 2026-10-15 (the code security review's S1):* `enroll` hardens first too
+  (P7-7's amendment); on a hardening failure it prints one line on stderr, writes nothing
+  and exits non-zero.
 - **P7-9 — The APDU module** SELECT, VERIFY (padded 6–8, any other length unsent),
   GENERAL AUTHENTICATE, GET DATA, GET METADATA, ATTEST, GET SERIAL, GET RESPONSE: pure
   functions over bytes, every builder equal to the command 7.0 recorded and every parser
@@ -1554,6 +1582,18 @@ splice below was run, failed and restored):*
   `an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket` red;
   counted, unfiltered blocks →
   `the_logged_in_desktop_is_ready_at_step_one_with_or_without_an_ssh_session` red.
+  *Amended 2026-10-15 (the code security review, S3 and S4):* step 1 takes the manager's
+  `WAYLAND_DISPLAY` only as a bare `wayland-N` equal to the ONE live `wayland-*` socket
+  under the probe's runtime dir, and never the manager's `XDG_RUNTIME_DIR` (`2094be86`;
+  decision 6 amended); under a Wayland session the manager's `DISPLAY` and `XAUTHORITY`
+  pass only when the X server behind the display is this uid's — its peer uid read in
+  libxcb's connect order, the abstract name, then the path; a TCP or any other non-`:N`
+  form never passes — else both are dropped (`72b7f335`). Discriminates:
+  `two_live_wayland_sockets_at_either_step_is_pin_required` (inverted, was
+  `…_at_step_two_…`), `step_one_takes_only_a_bare_wayland_name_under_the_runtime_dir`,
+  `under_wayland_display_passes_only_to_this_uids_x_server` (odin), and the x11 step-1 row
+  of `an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket`
+  (`bd278362`).
 
 **7.2b — banner, Mac mode, packaging**
 - **P7-12 The banner.** `notify-send` with the sheet line, on the D-Bus
@@ -1679,6 +1719,32 @@ failed and restored):*
   `slot_metadata_refuses_each_rule` red; the classifier's depth cap at 7, its floor
   strict, 6982 unchecked, −5 as #644's mapping, no descent or −25308 unmapped, and the
   −5 read's held token back to `pin_blocked` or its off-by-one → each its Swift rows red.
+  *Amended 2026-10-15 (the code security review):* deviation (5), S19: the helper selects
+  its CryptoTokenKit key by SEC1 public-key equality over every token, not by a
+  `kSecAttrTokenID` lookup — CryptoTokenKit names a PIV token by its CHUID GUID, not the
+  serial (G4), so a token-id lookup could not pin the serial; a second token presenting
+  the enrolled public key could receive the PIN, never produce a signature that verifies
+  (§The normative surface's wording is 7.4's, an operator question; the optional
+  one-match tightening not taken, a recorded residual). The helper watches proxd as the
+  Linux helper does (`ParentWatch.swift`, `0b5db971`, S5): a parent gone at startup exits
+  1 with nothing written, a parent gone later kills the helper's group; live on mac-dev
+  2026-10-16 04:25Z, a Touch ID sheet up and the stand-in proxd SIGKILLed, the helper was
+  gone 62 ms later and the sheet vanished (an earlier attempt that night, the lid closed,
+  raised no sheet and does not count). Both modes refuse
+  `session_locked` before `ready` unless the session is on the console
+  (`kCGSessionOnConsoleKey`; `9930d8bc`, S6 — measured 2026-10-16 03:58Z on mac-dev: a
+  fast-user-switched-away session passed the lock check). `sign` reads the factor file as
+  the Linux helper does (a regular file of this euid, `mode & 0o077 == 0`) and both
+  `enroll` modes check the factors directory first, with proxd's refusal strings
+  (`ac24c86d`, S20). The raw readiness read refuses a key off enroll's rules (S2, the
+  shared code, P7-7's amendment). S7, measured 2026-10-16 03:48Z on mac-dev: the
+  CryptoTokenKit PIN dialog (coreautha, a system process) stays open after a deadline
+  kill of the helper's group, so S5's watch does not close it either — named G-item S7
+  for 7.5 (Cancel closed the orphaned dialog, the operator at the seat, 2026-10-16
+  ~03:50Z; the next ask's readiness after it is unmeasured, left to the G-item and 7.5's
+  legs). Discriminates: `tests/ParentWatchTests.swift`, `tests/SessionTests.swift` and
+  `tests/FactorFileTests.swift` rows, each red under its splice (the review record's
+  §Fixes as landed), plus the macos smoke's whole-line call-site pins.
 - **P7-15 — Packaging** A Linux bundle must carry `proxenos-factor`
   (`package-proxd-bundle.sh` refuses one without, by name); ci.yml's
   `proxd-artifact-linux`, branch-bundles.yml and release.yml install `libpcsclite-dev`
@@ -1704,6 +1770,37 @@ failed and restored):*
   dropped, the changed files unnamed); `test-selfhost-layout.sh` turns red with the
   install removed, the prune entry removed, the WARN removed or the stamp gated on
   Darwin; a Linux bundle packaged without the helper is refused.
+  *Amended 2026-10-15 (the code security review, S8 and S9):* the app's Linux refresh
+  stages every bundled file first and renames proxd LAST (`c9e384cd`), and stops an
+  active unit whose bundled files will change before any file moves, starting it after
+  (`f4700be7`, operator ruling 2026-10-15); a failed install puts the whole old set back —
+  each replaced file moved aside to `<dest>.prev` first, every one renamed back, newest
+  first, on any failure, files new to the set removed, a directory at a destination
+  refused — and starts the stopped unit on it (`a354ecc3`, found by the local pre-check
+  before the first push). *Amended again 2026-10-15 (#665's review round, operator
+  ruling):* `enable()` (launch at login) copies files ONLY on a first install — with a
+  `proxd` already at the stable path, running or stopped, it replaces no installed binary,
+  never touches a running unit's files or unit file, and its status says it is using the
+  installed daemon (`11c3e7d0`, `57ee38a8`); the refresh, the only replacer, stops
+  every running unit (active, activating, reloading or deactivating; an unreadable state
+  counts as running) before anything moves, a unit-file change included (`f100ff0e`), and
+  re-checks its own strictly-newer gate against the connected daemon (`0f6893dc`); each
+  replaced file moves aside to a unique name, so an earlier leftover is never renamed over
+  (`b7e17ee0`); a rollback that cannot put the old set back never starts the unit and its
+  error names what was not restored (`f100ff0e`). A disable-and-marker layer added in
+  `0f6893dc` was deleted by the operator's ruling of the same day (`b7e17ee0`): an install
+  the rollback cannot undo (a rename-back failing after a failed rename, or a single fault
+  that kills the install between renames) leaves the unit stopped but enabled, a recorded
+  residual with a manual recovery; refresh, the toggle and Restart are serialized by one
+  in-process lock (`6c55965f`). selfhost removes a stale `proxenos-factor`, `proxenos-approval`
+  or `firecracker` in each no-helper or no-VMM arm of a reused build dir (`4fd4d698`), so
+  "never a stale copy" now holds for a same-stamp reinstall. Discriminates (odin):
+  `a_failed_sibling_leaves_the_old_proxd_in_place`,
+  `a_running_unit_is_stopped_before_its_files_move_and_started_after`,
+  `a_failed_install_starts_the_stopped_unit_on_the_old_set` (with a `proxd.prev` row),
+  `a_failed_install_puts_the_whole_old_set_back`; the layout rows
+  `same-stamp-drops-stale` and `same-stamp-drops-stale-approval`; the bundle's helper
+  refusal gains its negative pin, `scripts/test-package-bundle-helpers.sh` (`bd278362`).
 
 **7.3 — live (dark until the review)**
 - **P7-16 Selection.** Native-first default order; `prefer_factor` moves
@@ -1782,6 +1879,16 @@ red, `20261015-092433Z-63898-000000`):*
   verdict is therefore `instrument_error`), each proved caught by a fast splice above —
   and 2 missed: the Live order arm's `unserved.is_empty()` guard → true / false,
   unreachable while SELECTION is the `Dark` constant (P7-18's line).
+  *Amended 2026-10-15 (the code security review, S11, S12 and S23; `bd278362`):* a helper
+  that dies before `ready` is `Readiness::Failed(HelperUnavailable)` and falls back like
+  any other failure (`a_helper_dying_before_ready_falls_back_like_any_failure`); the one
+  deadline is pinned with the first candidate failing late
+  (`the_one_deadline_holds_through_a_later_readiness`,
+  `the_one_deadline_holds_through_a_later_sheet`); three candidates
+  (`two_failures_before_ready_hand_the_ask_to_the_third_factor`); and the answer verifies
+  only under the readied factor's key
+  (`a_signature_by_another_enrolled_factors_key_is_signature_invalid`). The skipped-factor
+  WARN now says the next factor is asked only while the deadline allows (F1-2).
 - **P7-18 — `log_startup` on `unix`** The enrollment-reading block is `cfg(unix)` (the
   stub `not(unix)`), naming each helper by kind; every platform names `prefer_factor`.
   Where the line describes asks (posture `on`, a helper) it states the selection — while
@@ -1795,6 +1902,12 @@ red, `20261015-092433Z-63898-000000`):*
   `Live` SELECTION (its control green) the Live arm's guard removed → red
   (`20261015-092541Z-66363-000000`), the mutation gate's two survivors. `scripts/gate.sh win`
   before every push.
+  *Amended 2026-10-15 (the code security review's S10, `90340a8c`):* the startup line is
+  no longer the only one naming a refused factor file: the per-ask enrollment read WARNs
+  each refusal (its path and reason, none of the file's bytes) once per change — when it
+  first appears, again only if its reason changes or it clears and returns; the first ask
+  after startup repeats once what the startup line named. Pinned by
+  `a_refusal_after_startup_warns_once_and_again_only_when_it_changes`.
 - **P7-19 — Fake helpers for two kinds** `ask_tests.rs` is compiled three times: one
   factor; two factors (a YubiKey's format-2 file — 7.0's recorded 5.8.0 leaf with its point
   spliced to a rig key, `future/0242` — beside Touch ID's) under the production `Dark`
@@ -1859,12 +1972,13 @@ field, second key, migration or repair path).
 | Approval request | Unchanged from phase-6: domain label, op kind, nonce, the sign-request digest, grant id, sandbox id | proxd → the helper (stdin) → the token (as a SHA-256 digest) | RAM only | The life of the ask |
 | Sheet text | Unchanged: sandbox label, recipe, destination, user or namespace, short key fingerprint, allowance id | proxd → the helper → the PIN prompt (Linux desktop), the banner | Not stored by Proxenos. The banner: Linux desktops keep notification HISTORY per the desktop (GNOME: until dismissed or logout; KDE: its history applet); macOS Notification Center: until dismissed or the system's limit | On screen for the ask's life; the history is the desktop's, outside Proxenos, cleared by the user or the desktop's own policy |
 | The PIN prompt's text | The sheet line (Linux desktop) or Apple's own text (macOS); never the PIN | the helper → the prompt program / ctkd | Not stored | The prompt's life |
-| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY on the card (Linux); the human → ctkd → the token (macOS) | NEVER proxd, NEVER disk, NEVER the socket; macOS: ctkd's cache per G9 | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
+| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY through pcsc-lite → pcscd's socket → pcscd (root) → its reader driver (libccid) → the card (Linux; the code security review's S14); the human → ctkd → whichever CryptoTokenKit token presents the enrolled public key (macOS: the helper selects the key by public-key equality across every token, P7-14 deviation (5), S19) | NEVER proxd, NEVER disk (the Linux helper runs with a zero core limit and non-dumpable, S1), never a Proxenos socket (pcscd's socket carries the VERIFY); pcscd's APDU tracing (`pcscd --apdu`, libccid's log level; off by default, root to enable) would journal it (the runbook's "never enable APDU tracing" is 7.4's); macOS: ctkd's cache per G9 | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
 | Factor signature | P-256 r‖s over the request | the token → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file (format 2) | format, kind, policy, SEC1 public key, created_at; serial, slot, firmware, attestation DER, issuer DER (public key, slot, serial, firmware and policy re-derived from the DER on every read, decision 18) | `enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`, 0600 | Until removal or `--replace` |
 | Approval rows | Unchanged fields; new STRING values: `factor_kind = yubikey_piv`, `factor_policy = pin_touch`, the six `factor_failure` values; the key fingerprint. The serial NEVER reaches a row (Q11) | proxd → the seat's audit chain | `audit_entries` | Permanent |
 | pcscd's own logs (H) | pcscd / polkit journal lines naming the reader and the requesting uid, per the distribution's config | pcscd → the system journal | The journal | The journal's retention, outside Proxenos; the runbook names it |
 | Helper stderr | Nothing (the protocol goes to stdout; stderr discarded) | — | — | None |
+| Process arguments (the code security review's S17) | The sheet line (askpass's prompt argument, `notify-send`'s body); the factor file's path, whose name holds the token's serial (`<helper> sign <factor_file>`). No PIN, no key | proxd → the helper's argv; the helper → askpass's and `notify-send`'s argv; readable by every local uid for the process's life (Linux `/proc/<pid>/cmdline` unless `hidepid`; macOS `ps`, the helper's argv). The serial never reaches a row (Q11) but rides argv | Not stored by Proxenos | The process's life: the prompt's, the banner's (at most 1 s), the helper's ask |
 | Ceremony artifacts (7.5's allowances) | The allowance manifests; the phone's diff screenshots | the operator → `results/transcripts/M7-*` | Git | Permanent |
 
 No approval artifact crosses a machine boundary. The fleet-scoped case
@@ -1877,12 +1991,12 @@ factor key.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| Factor key: generation | The token, by `ykman piv keys generate … 9c` (ON the token; the attestation proves it) | Non-extractable P-256; PIN ALWAYS + touch ALWAYS | No one; the token signs, the key never leaves |
+| Factor key: generation | The token, by `ykman piv keys generate … 9c` (ON the token: `enroll` reads it from GET METADATA's origin byte, and on Linux the token answers ATTEST, which an imported key refuses, G5; the stored leaf's signature is never verified, decision 18's trust note, so after `enroll` it proves nothing to the daemon; every sign re-reads the origin, S2 — corrected 2026-10-15, the code security review's S23, F3-1) | Non-extractable P-256; PIN ALWAYS + touch ALWAYS | No one; the token signs, the key never leaves |
 | Factor key: at rest | Slot 9c | Hardware-held | The token's holder, with the PIN and a touch |
 | Factor key: use | The token, per ask, after VERIFY and a touch | One signature over the pre-hashed request | A human with the PIN at the token |
 | Factor key: backup / recovery | None on the key. Recovery = a second enrolled key (G6) or re-enrollment with a new key | — | The operator, locally |
-| Factor key: invalidation | `--replace`, the file removed, the token lost, the slot regenerated (the metadata's public key then differs → `key_invalidated`) | — | — |
-| The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; never proxd, never disk |
+| Factor key: invalidation | `--replace`, the file removed, the token lost, the slot regenerated (the metadata's public key then differs → `key_invalidated`; since S2 also a key the token reports imported or off PIN ALWAYS + touch ALWAYS) | — | — |
+| The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; in transit on Linux, pcscd (root) and its reader driver (S14; root already reaches the helper); on macOS, ctkd and whichever token presents the enrolled public key (S19: a second token presenting it could receive the PIN, never produce a signature that verifies); never proxd, never disk |
 | PUK and the management key | The operator, outside Proxenos (factory defaults on both keys as of 2026-10-12; the runbook's pre-enroll step changes the PIN and the PUK, and says why the management key may stay default: whoever holds it can only regenerate the slot, which `key_invalidated` already covers) | — | The operator only; a blocked PIN is recovered with the PUK outside Proxenos (the runbook says how, never the helper) |
 | Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; the LEAF's extensions are decoded and checked by the daemon on every read (decision 18); the issuer is stored as given; the chain is NOT verified daemon-side (deferred, `future/0242`) |
 | Factor public key | The enrollment file; the rows carry its fingerprint | Public | Anyone |
@@ -2217,7 +2331,11 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **The Linux build dependency.** `libpcsclite-dev` on every Linux CI
   image and on odin's SHARED base image (a box-contract change, stated in
   the docs with its in-repo assertion). Noticed by the first 7.2a push;
-  bounded by the `cfg` that keeps the crate out of macOS and Windows builds.
+  bounded by the target `cfg`s, which keep the build dependency Linux-only:
+  `proxenos-factor` is a workspace member built on every target (its entry
+  point refuses off Linux), `pcsc` links `PCSC.framework` on macOS and is
+  named nowhere on Windows (corrected 2026-10-15, the code security
+  review's S23, F8-5).
 - **Card contention.** `gpg-agent` is installed on mac-dev; scdaemon or
   yubikey-agent holding the card is `token_busy` before `ready`. The
   runbook names the exclusive-holder cases.
@@ -2252,7 +2370,9 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **An attestation-read policy on macOS** (decision 18's trust note).
   Until the chain is verified, a Mac row's `factor_policy` rests on the
   attestation DER the operator passed in; bounded by the daemon-uid
-  requirement (no new authority); Linux cross-checks the token; on a G4
+  requirement (no new authority); Linux cross-checks the token for files
+  `enroll` wrote, and every sign reads the token's policy and origin
+  (amended 2026-10-15, the code security review's S2); on a G4
   pass the Mac enroll does the same by default (7.2b's kickoff-level
   choice, a stated deviation if dropped).
 - **Rollback.** Every append is inert without a helper beside proxd; a
@@ -2500,6 +2620,12 @@ switch stays Dark until every disposition that precedes the flip lands
 (that sub-PR merged, the items owed by 7.4 landed, S6 and S7 measured and
 dispositioned). Where a fix changes a stated fact (decision 6's step (1),
 S3; decision 18's trust note, S2), the fix sub-PR amends the text, dated.
+*Amended 2026-10-15:* the fixes as landed are ten behaviour fixes in thirteen
+commits (S1 in two, S8 in three), one test commit and one doc commit; S6 and S7
+were measured on mac-dev (2026-10-16 03:58Z and 03:48Z) — S6 confirmed
+and fixed, S7
+confirmed and named a G-item for 7.5 — and the record's §Fixes as landed
+lists each fix, its pins and its splices.
 
 ## References
 

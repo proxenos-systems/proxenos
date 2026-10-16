@@ -6,10 +6,14 @@
 //! A key GENERATED on a YubiKey's PIV applet can be attested: the token signs a
 //! certificate for the slot's public key (the attestation LEAF) with its own
 //! attestation key, whose certificate sits in slot `f9`. An imported key has
-//! no attestation (7.0 G5: ATTEST answers `6a80`), so a leaf for the slot is
-//! the on-token proof `enroll` relies on. The leaf carries Yubico's
-//! extensions: the token's serial, its firmware, and the slot's PIN and touch
-//! policy.
+//! no attestation (7.0 G5: ATTEST answers `6a80`). The on-token proof
+//! `enroll` relies on is the token's own answer at enroll — GET METADATA's
+//! origin byte, and on Linux the card answering ATTEST — not the stored leaf:
+//! its signature is never verified, so after `enroll` the leaf proves nothing
+//! to the daemon, and every sign re-reads the origin from the token (the
+//! gortyn/phase-7 code security review's S2 and S23, F3-1). The leaf carries
+//! Yubico's extensions: the token's serial, its firmware, and the slot's PIN
+//! and touch policy.
 //!
 //! This crate is the ONE reader of that format, with three callers: the
 //! daemon's enrollment read on EVERY read (the JSON fields beside the DER are
@@ -265,6 +269,12 @@ fn lower_hex_byte(s: &str) -> Option<u8> {
     Some(16 * digit(*hi)? + digit(*lo)?)
 }
 
+/// The SPKI's uncompressed P-256 point, checked SYNTACTICALLY only: the
+/// algorithm, the curve OID, 65 bytes, the `04` prefix. Not that the point is
+/// on the curve — every consumer re-validates that when it builds a key (the
+/// daemon's `FactorPublicKey::from_sec1`, Linux enroll's
+/// `VerifyingKey::from_sec1_bytes`, Mac enroll's CryptoKit `x963` init; the
+/// gortyn/phase-7 code security review's S23, F3-3).
 fn p256_point(spki: &SubjectPublicKeyInfoOwned) -> Result<[u8; 65], AttestationError> {
     if spki.algorithm.oid != ID_EC_PUBLIC_KEY {
         return Err(AttestationError::Malformed(

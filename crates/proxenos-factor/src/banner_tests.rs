@@ -36,6 +36,12 @@ fn recorder(dir: &Path, rc: u8) -> std::path::PathBuf {
     )
 }
 
+// Linux only, where the banner runs (`desktop.rs` posts it on Linux alone):
+// `Posted` needs the fake to exit inside `POST_WAIT`, the product's 1 s
+// bound, and the self-hosted macOS runner spends longer than that starting a
+// freshly written script (CI run 38862113736: killed at 1.016 s, every try).
+// The other two tests hold on any runner: a slow fake fails the same way.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_sheet_and_the_cue_post_on_the_resolved_bus_with_only_its_names() {
     let dir = tempfile::tempdir().unwrap();

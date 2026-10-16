@@ -202,6 +202,7 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
         registered: plist_path()?.exists(),
         running: is_loaded(),
         proxd_path: proxd.map(|p| p.display().to_string()),
+        notice: None,
     })
 }
 

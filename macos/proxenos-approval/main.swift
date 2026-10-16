@@ -62,7 +62,6 @@ let protocolVersion = "proxenos-approval/1"
 let factorFileName = "macos_secure_enclave.json"
 let maxRequestBytes = 1024
 let maxSheetBytes = 2048
-let maxEnrollmentBytes = 16 * 1024
 /// An attestation leaf or its f9 issuer, as `enroll` reads it: the shim's own
 /// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
 let maxAttestationBytes = 16 * 1024
@@ -202,17 +201,19 @@ func readEnrollment(_ data: Data?) -> Enrollment? {
 
 /// A locked session passes every other check and then fails the sign at once,
 /// with no sheet or dialog — so it is read first, from the session itself. No
-/// session dictionary at all (no GUI session) cannot show one either. Both
-/// kinds' first readiness check (the CryptoTokenKit dialog cannot draw on a
-/// locked or absent session either).
+/// session dictionary at all (no GUI session) cannot show one either, nor can
+/// a session switched away from the console (`sessionAdmits`, Session.swift).
+/// Both kinds' first readiness check (the CryptoTokenKit dialog cannot reach
+/// the person through a locked, absent or switched-away session either).
 func requireUnlockedSession() {
-    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-        (session["CGSSessionScreenIsLocked"] as? Bool) != true
-    else { finish("failed \(Kind.sessionLocked.rawValue)") }
+    guard sessionAdmits(CGSessionCopyCurrentDictionary() as? [String: Any]) else {
+        finish("failed \(Kind.sessionLocked.rawValue)")
+    }
 }
 
 /// The four readiness checks, in order (decision 5, as measured at 6.0 G3):
-/// the session's lock state, `canEvaluatePolicy`, the enrolled finger set, and
+/// the session's lock state (and, since the security review's S6, that it is
+/// on the console), `canEvaluatePolicy`, the enrolled finger set, and
 /// the blob's load. Everything here runs BEFORE any sheet.
 func readiness(_ file: Data?, _ context: LAContext) -> SecureEnclave.P256.Signing.PrivateKey {
     // 1. The session (`requireUnlockedSession`).
@@ -247,12 +248,13 @@ func readiness(_ file: Data?, _ context: LAContext) -> SecureEnclave.P256.Signin
 }
 
 /// The file's own `format` picks the mode (review F5: `--kind` exists only on
-/// `enroll`). The file is read ONCE, here, and both modes decode those bytes:
-/// anything that is not a readable format-2 file takes the format-1 path,
-/// which reports it exactly as before the YubiKey mode existed.
+/// `enroll`). The file is read ONCE, here, as proxd reads it (`readFactorFile`:
+/// a regular file, this euid's, no group or other bits), and both modes decode
+/// those bytes: anything that is not a readable format-2 file takes the
+/// format-1 path, which reports it exactly as before the YubiKey mode existed.
 func sign(_ path: String) -> Never {
     struct FormatProbe: Decodable { var format: Int }
-    let file = readBounded(path, maxEnrollmentBytes)
+    let file = readFactorFile(path, maxEnrollmentBytes)
     if let file, (try? JSONDecoder().decode(FormatProbe.self, from: file))?.format == 2 {
         signYubikey(file)
     }
@@ -310,6 +312,7 @@ func writeEnrollment(_ data: Data, to path: String, replace: Bool, in dir: Strin
 }
 
 func enroll(_ dir: String, replace: Bool) -> Never {
+    if let refusal = factorsDirRefusal(dir) { finish("failed \(refusal)") }
     let path = dir + "/" + factorFileName
     var existing = stat()
     if lstat(path, &existing) == 0 && !replace { finish("failed exists") }
@@ -355,8 +358,9 @@ func enroll(_ dir: String, replace: Bool) -> Never {
 // MARK: - yubikey_piv (format 2)
 
 /// Read at most `max` bytes of a file without following a link (`nil` when it
-/// cannot be opened or is longer). Every factor file and DER input goes
-/// through here.
+/// cannot be opened or is longer): `enroll`'s DER inputs. `sign`'s factor file
+/// goes through `readFactorFile` (FactorFile.swift), which also checks who
+/// owns it and its mode.
 func readBounded(_ path: String, _ max: Int) -> Data? {
     let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { return nil }
@@ -444,6 +448,8 @@ func tokenKey(_ publicKey: Data, boundTo context: LAContext?) -> TokenKey {
 /// touch — so the helper answers nothing and proxd's deadline ends the ask
 /// (`approval_timeout`, spent, as on Linux and as Touch ID's unanswered
 /// sheet). The call has returned, so nothing holds the card while this waits.
+/// A proxd that dies instead ends it through the parent watch
+/// (ParentWatch.swift).
 func waitForTheDeadline() -> Never {
     while true { pause() }
 }
@@ -478,8 +484,8 @@ func postBanner(_ text: String, subtitle: String = "") {
 
 /// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
 /// nothing): the session, the file, the token read raw (the Linux helper's
-/// steps 2–6: the serial present, not held, its 9c key the enrolled one, PIN
-/// retries left — D1, 7.2b), then the enrolled key among CryptoTokenKit's,
+/// steps 2–6: the serial present, not held, its 9c key the enrolled one and
+/// on enroll's rules (S2), PIN retries left — D1, 7.2b), then the enrolled key among CryptoTokenKit's,
 /// found through `context` so the sheet can reach the PIN dialog. The raw read
 /// is over before the CryptoTokenKit lookup starts.
 func yubikeyReadiness(_ file: Data, _ context: LAContext) -> (SecKey, UInt32) {
@@ -597,6 +603,9 @@ func usage() -> Never {
 func enrollYubikey(
     _ dir: String, replace: Bool, serial: UInt32, leafPath: String, issuerPath: String
 ) -> Never {
+    // Before anything is read or asked: a PIN and a touch are never spent on
+    // a directory proxd would refuse (FactorFile.swift).
+    if let refusal = factorsDirRefusal(dir) { finish("failed \(refusal)") }
     let path = dir + "/yubikey_piv-\(serial)-9c.json"
     var existing = stat()
     if lstat(path, &existing) == 0 && !replace { finish("failed exists") }
@@ -688,6 +697,9 @@ func enrollYubikey(
 
 // MARK: - main
 
+// The helper dies with proxd (ParentWatch.swift), in every mode: a proxd that
+// is already gone is answered nothing, not even the version line.
+guard dieWithProxd() else { exit(1) }
 out(protocolVersion)
 let args = Array(CommandLine.arguments.dropFirst())
 switch (args.first, args.count) {

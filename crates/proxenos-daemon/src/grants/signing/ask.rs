@@ -100,6 +100,10 @@ pub(crate) struct Approvals {
     selection: Selection,
     /// The daemon's own uid: the only owner an enrollment is trusted from.
     uid: u32,
+    /// The entries the last per-ask read refused, each with its reason: a
+    /// refusal is logged when it first appears, not at every read
+    /// ([`Self::enrolled`]; gortyn/7 secreview S10).
+    refused: Mutex<Vec<(PathBuf, enrollment::Rejected)>>,
     /// The effective `[approval] timeout_secs` — every ask's bound, and the
     /// value its row carries.
     timeout_secs: u32,
@@ -118,6 +122,7 @@ impl Approvals {
             prefer_factor: settings.prefer_factor,
             selection: SELECTION,
             uid,
+            refused: Mutex::default(),
             timeout_secs: settings.timeout_secs,
             second: Duration::from_secs(1),
         }
@@ -142,6 +147,7 @@ impl Approvals {
             prefer_factor: None,
             selection: Selection::Live,
             uid,
+            refused: Mutex::default(),
             timeout_secs,
             second,
         }
@@ -206,7 +212,8 @@ impl Approvals {
     /// — a factor whose kind has no helper is dropped (gortyn/7.1, P7-3: a
     /// Linux seat with a stray format-1 file, or a Mac with a format-2 file
     /// before 7.2b's helper reads it, asks nothing); a read that could not
-    /// run is no factor — fail-closed, never a sheet.
+    /// run is no factor — fail-closed, never a sheet. An entry the read
+    /// refuses is logged once, when it (or its reason) first appears.
     async fn enrolled(&self, axis: AgentApproval) -> Vec<(Enrollment, &Path)> {
         match axis {
             AgentApproval::Deny => return Vec::new(),
@@ -216,11 +223,31 @@ impl Approvals {
             return Vec::new();
         }
         let (dir, uid) = (self.factors_dir.clone(), self.uid);
-        let factors =
-            tokio::task::spawn_blocking(move || enrollment::read_enrolled(&dir, uid).factors)
-                .await
-                .unwrap_or_default();
-        factors
+        let Ok(read) =
+            tokio::task::spawn_blocking(move || enrollment::read_enrolled(&dir, uid)).await
+        else {
+            return Vec::new();
+        };
+        // The startup line logs what is refused then (`approval::log_startup`),
+        // but enrolling after startup is the primary flow, and a file refused
+        // now otherwise surfaces only as `prompt_unavailable` (secreview S10).
+        // Change-gated, not per read: this runs per sign request and per
+        // identities request, before any backoff, so a WARN per read would be
+        // sandbox-driven spam. The first read after startup repeats a refusal
+        // the startup line already named, once.
+        {
+            let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+            for (path, why) in read.rejected.iter().filter(|r| !refused.contains(r)) {
+                tracing::warn!(
+                    target: "approval",
+                    path = %path.display(),
+                    reason = why.as_str(),
+                    "an approval enrollment entry is not usable; asks skip it until it is fixed"
+                );
+            }
+            *refused = read.rejected;
+        }
+        read.factors
             .into_iter()
             .filter_map(|e| {
                 let helper = self.helpers.for_kind(e.factor.kind)?;
@@ -1027,7 +1054,11 @@ impl Run<'_> {
                     // Two keys of one kind (G6) are told apart only by this.
                     factor_fingerprint = %enrollment.factor.public_key.fingerprint(),
                     factor_failure = failure.as_str(),
-                    "an approval factor failed before ready; asking with the next enrolled factor"
+                    // "If the deadline allows": past it, the next try returns
+                    // `DeadlinePassed` without spawning (the code security
+                    // review's S23, F1-2).
+                    "an approval factor failed before ready; asking with the next enrolled factor \
+                     if the deadline allows"
                 ),
                 Readiness::DeadlinePassed => {
                     return unspent(DenyReason::ApprovalTimeout, None, None);

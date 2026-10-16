@@ -621,16 +621,11 @@ async fn a_preferred_kind_leads_only_where_its_platform_serves_it() {
     }
 }
 
-/// gortyn/7.0's G6 shape (two keys of ONE kind at one seat): file-name order
-/// within the kind — `yubikey_piv-31781758-9c.json` sorts before
-/// `…-39070350-9c.json` — and the first key absent before `ready` hands the
-/// ask to the second, nothing spent; the row names the key that answered.
-#[tokio::test]
-async fn two_tokens_of_one_kind_go_in_file_name_order_and_the_second_answers() {
+/// G6's second token at one seat: gortyn/7.0's recorded 5.7.1 key, spliced
+/// to its own key (so the fingerprint says which token answered), in the file
+/// that sorts BEFORE the rig's 39070350 token. Its file name.
+fn enroll_first_token(rig: &Rig) -> String {
     use crate::approval::enrollment::tests::{splice_hex, token_571, v2_name, v2_value};
-    let (rig, yk) = two_kinds(Some(FactorKind::YubikeyPiv), Selection::Live);
-    // The second token: gortyn/7.0's recorded 5.7.1 key, spliced to its own
-    // key, so the fingerprint says which token answered.
     let mut scalar = [0u8; 32];
     scalar[0] = 0x21;
     scalar[31] = 0x0d;
@@ -644,6 +639,17 @@ async fn two_tokens_of_one_kind_go_in_file_name_order_and_the_second_answers() {
     std::fs::write(&path, v2_value(&token).to_string()).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(first, "yubikey_piv-31781758-9c.json");
+    first
+}
+
+/// gortyn/7.0's G6 shape (two keys of ONE kind at one seat): file-name order
+/// within the kind — `yubikey_piv-31781758-9c.json` sorts before
+/// `…-39070350-9c.json` — and the first key absent before `ready` hands the
+/// ask to the second, nothing spent; the row names the key that answered.
+#[tokio::test]
+async fn two_tokens_of_one_kind_go_in_file_name_order_and_the_second_answers() {
+    let (rig, yk) = two_kinds(Some(FactorKind::YubikeyPiv), Selection::Live);
+    let first = enroll_first_token(&rig);
     rig.install(&[allowance("allow").uses(3)]);
     std::fs::write(
         yk.file(&format!("ready-line.{first}")),
@@ -676,6 +682,179 @@ async fn two_tokens_of_one_kind_go_in_file_name_order_and_the_second_answers() {
     assert!(rig.started().is_empty(), "Touch ID never needed");
 }
 
+// ============================================================================
+// gortyn/7 secreview S11, S12, S23 (V8's test gaps) — the rules above, each
+// pinned where the review found it undiscriminated
+// ============================================================================
+
+/// S11: the answer is verified against the key of the factor that answered
+/// `ready`, never against whichever enrolled key fits. Each kind in turn
+/// answers `ready`, and the "human" signs exactly the request asked — with
+/// the OTHER enrolled factor's key (a helper signing on the wrong token): no
+/// approval, `signature_invalid`, the use spent at `ready`, and the row names
+/// the factor that answered `ready`.
+#[tokio::test]
+async fn a_signature_by_another_enrolled_factors_key_is_signature_invalid() {
+    for answering in [FactorKind::MacosSecureEnclave, FactorKind::YubikeyPiv] {
+        let (rig, yk) = two_kinds(Some(answering), Selection::Live);
+        rig.install(&[allowance("allow").uses(3)]);
+        let (a, line) = (sandbox(1), Rig::line());
+        let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+        // `rig.key` is Touch ID's in this (one-factor) build.
+        let started = match answering {
+            FactorKind::MacosSecureEnclave => {
+                let pid = rig.nth_started(1).await;
+                let request = rig.request(&pid).await;
+                let signature: Signature = token_key().sign(&request);
+                rig.answer(
+                    &pid,
+                    &format!("ok {}", encode_lower_hex(&signature.to_bytes())),
+                );
+                (1, 0)
+            }
+            FactorKind::YubikeyPiv => {
+                let pid = yk.nth_started(&rig, 1).await;
+                yk.approve_as(&rig, &pid, &rig.key).await;
+                (0, 1)
+            }
+        };
+        assert_eq!(
+            denied(&ask.await.unwrap()),
+            DenyReason::ApprovalFailed,
+            "{answering:?}"
+        );
+        let Row::Denied(row) = rig.row(a) else {
+            panic!("{answering:?}")
+        };
+        assert_eq!(
+            row.factor_failure.as_deref(),
+            Some("signature_invalid"),
+            "{answering:?}"
+        );
+        assert_eq!(row.factor_kind, answering.as_str());
+        assert_eq!(row.factor_key_fp, fingerprint(&rig, answering));
+        assert_eq!(row.counted, Some(true), "{answering:?}: spent at ready");
+        assert_eq!(rig.ledger.uses("allow"), 1, "{answering:?}");
+        assert_eq!(
+            (rig.started().len(), yk.started().len()),
+            started,
+            "{answering:?}: one try, no fallback after ready"
+        );
+    }
+}
+
+/// S12: ONE deadline across every try (P7-17), with the first factor failing
+/// LATE — at 0.6 of the timeout `T` — so a try that took a fresh deadline
+/// would end at 1.6 T at the earliest; the one deadline ends it at T. The
+/// bound is the midpoint, 1.3 T. `later_readies`: the second factor holds
+/// before `ready` (a fresh READINESS deadline would show), or answers `ready`
+/// and its sheet goes unanswered (a fresh ANSWER deadline would show, and the
+/// use is spent).
+async fn the_one_deadline_holds_when_the_first_factor_fails_late(later_readies: bool) {
+    let (rig, yk) = two_kinds(None, Selection::Live);
+    rig.install(&[allowance("allow").uses(3)]);
+    rig.ready_line("failed biometry_unavailable");
+    rig.hold_ready();
+    if !later_readies {
+        yk.hold_ready();
+    }
+    let timeout = rig.approvals.timeout();
+    let (a, line) = (sandbox(1), Rig::line());
+    let start = tokio::time::Instant::now();
+    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+    let pid = rig.nth_started(1).await;
+    tokio::time::sleep_until(start + timeout * 3 / 5).await;
+    rig.go(&pid);
+    assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalTimeout);
+    let Row::Denied(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(yk.started().len(), 1, "the later try ran");
+    let waited = Duration::from_millis(row.approval_wait_ms.unwrap());
+    assert!(
+        waited < timeout * 13 / 10,
+        "the ask waited {waited:?} on a {timeout:?} timeout: a try took a fresh deadline"
+    );
+    assert_eq!(row.counted, Some(later_readies), "spent only at ready");
+    assert_eq!(row.factor_failure, None);
+}
+
+#[tokio::test]
+async fn the_one_deadline_holds_through_a_later_readiness() {
+    the_one_deadline_holds_when_the_first_factor_fails_late(false).await;
+}
+
+#[tokio::test]
+async fn the_one_deadline_holds_through_a_later_sheet() {
+    the_one_deadline_holds_when_the_first_factor_fails_late(true).await;
+}
+
+/// V8/U1, the rule as built: a helper that dies before `ready` (killed after
+/// its version line: EOF, `helper_unavailable`) is a `Readiness::Failed` like
+/// any other, so the next factor is tried (P7-17: the next only after
+/// `Failed`) and its failure is the WARN.
+#[tokio::test]
+async fn a_helper_dying_before_ready_falls_back_like_any_failure() {
+    let (log, _guard) = capture_warnings();
+    let (rig, yk) = two_kinds(None, Selection::Live);
+    rig.install(&[allowance("allow").uses(3)]);
+    rig.crash_before_ready();
+    let (a, line) = (sandbox(1), Rig::line());
+    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+    let pid = yk.nth_started(&rig, 1).await;
+    yk.approve(&rig, &pid).await;
+    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
+    let Row::Allowed(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.factor_kind, "yubikey_piv");
+    assert_eq!(rig.started().len(), 1, "Touch ID tried once");
+    let warned = skipped(&log);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("macos_secure_enclave") && warned[0].contains("helper_unavailable"),
+        "{warned:?}"
+    );
+}
+
+/// V8/U4: the tries run to the end of the candidates, not a fixed count. G6's
+/// shape with BOTH tokens absent before `ready`: two consecutive failures
+/// (each a WARN) hand the ask to the third factor, Touch ID, which answers.
+#[tokio::test]
+async fn two_failures_before_ready_hand_the_ask_to_the_third_factor() {
+    let (log, _guard) = capture_warnings();
+    let (rig, yk) = two_kinds(Some(FactorKind::YubikeyPiv), Selection::Live);
+    let first = enroll_first_token(&rig);
+    let second = "yubikey_piv-39070350-9c.json";
+    assert!(rig.file("factors").join(second).is_file());
+    for name in [first.as_str(), second] {
+        std::fs::write(
+            yk.file(&format!("ready-line.{name}")),
+            "failed token_absent",
+        )
+        .unwrap();
+    }
+    rig.install(&[allowance("allow").uses(3)]);
+    let (a, line) = (sandbox(1), Rig::line());
+    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+    let pid = rig.nth_started(1).await;
+    rig.approve(&pid).await;
+    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
+    let Row::Allowed(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.factor_kind, "macos_secure_enclave");
+    assert_eq!(yk.started().len(), 2, "both tokens tried, in order");
+    assert_eq!(rig.started().len(), 1);
+    assert_eq!(rig.ledger.uses("allow"), 1, "one spend");
+    let warned = skipped(&log);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned.iter().all(|w| w.contains("token_absent")),
+        "{warned:?}"
+    );
+}
+
 /// Decision 10: the production path is DARK until the security review clears
 /// — `Approvals::new` takes [`SELECTION`], and it is `Dark`. gortyn/7.5 flips
 /// the constant, and this pin with it.
@@ -693,4 +872,61 @@ fn the_production_selection_is_dark_until_the_review() {
     );
     assert_eq!(approvals.selection, Selection::Dark);
     assert_eq!(approvals.prefer_factor, Some(FactorKind::YubikeyPiv));
+}
+
+// ============================================================================
+// gortyn/7 secreview S10 — an enrollment refused after startup is logged, once
+// ============================================================================
+
+/// The per-ask read logs a refusal when it first appears, and again only
+/// when the refusal changes (here, its reason): never at every read, since
+/// the read runs per sign and per identities request. The WARN names the
+/// entry and the reason's string, never the file's bytes.
+#[tokio::test]
+async fn a_refusal_after_startup_warns_once_and_again_only_when_it_changes() {
+    let (log, _guard) = capture_warnings();
+    let state = tempfile::tempdir().unwrap();
+    let factors = state.path().join("factors");
+    std::fs::create_dir(&factors).unwrap();
+    std::fs::set_permissions(&factors, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let approvals = Approvals::scaled(
+        30,
+        Some(state.path().join("helper")),
+        factors.clone(),
+        rustix::process::geteuid().as_raw(),
+        Duration::from_millis(1),
+    );
+    let warnings = || -> Vec<String> {
+        std::fs::read_to_string(log.path())
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains("approval enrollment entry is not usable"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    assert!(!approvals.can_ask(AgentApproval::Prompt).await);
+    assert!(warnings().is_empty(), "nothing refused, nothing logged");
+
+    // Enrolled after startup, and refused by the read.
+    let late = factors.join("late.json");
+    std::fs::write(&late, "{\"format\": 1, \"secret\": \"never logged\"").unwrap();
+    std::fs::set_permissions(&late, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for _ in 0..3 {
+        assert!(!approvals.can_ask(AgentApproval::Prompt).await);
+    }
+    let lines = warnings();
+    assert_eq!(lines.len(), 1, "one WARN across three reads: {lines:?}");
+    assert!(lines[0].contains("late.json"), "{lines:?}");
+    assert!(lines[0].contains("reason=\"malformed\""), "{lines:?}");
+    assert!(!lines[0].contains("never logged"), "no file bytes: {lines:?}");
+
+    // The same entry, refused for another reason: logged once more.
+    std::fs::set_permissions(&late, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for _ in 0..2 {
+        assert!(!approvals.can_ask(AgentApproval::Prompt).await);
+    }
+    let lines = warnings();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[1].contains("reason=\"wrong_mode\""), "{lines:?}");
 }

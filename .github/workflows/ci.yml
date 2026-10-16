@@ -717,6 +717,14 @@ jobs:
           [ "$rc" -eq 64 ]
           [ "$(sed -n 2p "$d/usage")" = "failed usage" ]
           [ ! -s "$d/err" ]
+          # The gortyn/phase-7 security review's S5: a parent that is not the
+          # pid proxd passed (here launchd's) is answered nothing, exit 1.
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=1 "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ] || { echo "the helper wrote with its parent gone:"; cat "$d/out"; exit 1; }
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
           # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
           # with no second rendering: exactly two assignments, each `= sheet`;
@@ -730,12 +738,29 @@ jobs:
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
-      - name: approval helper's Swift tests (classifyToken's rows)
+          # The security review's S6: both modes' first readiness check is
+          # requireUnlockedSession, which asks sessionAdmits (on the console,
+          # not locked; tests/SessionTests.swift holds its rows).
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*requireUnlockedSession\(\)')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*guard sessionAdmits\(CGSessionCopyCurrentDictionary\(\) as\? \[String: Any\]\) else \{')" -eq 1 ]
+          # S20: sign reads the factor file through readFactorFile (owner,
+          # mode, regular file; tests/FactorFileTests.swift), and both enrolls
+          # check the directory first. The real binary: a YubiKey enroll into
+          # a 0777 directory refuses before it reads its inputs.
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let file = readFactorFile\(path, maxEnrollmentBytes\)')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let refusal = factorsDirRefusal\(dir\) \{ finish\("failed \\\(refusal\)"\) \}')" -eq 2 ]
+          mkdir -p "$d/wide"
+          chmod 0777 "$d/wide"
+          "$d/proxenos-approval" enroll --kind yubikey_piv "$d/wide" --serial 1 --attestation "$d/absent.der" --attestation-issuer "$d/absent.der" >"$d/out" 2>"$d/err"
+          [ "$(sed -n 2p "$d/out")" = "failed factors_dir_writable_by_others" ]
+      - name: approval helper's Swift tests (classifyToken's rows, the pure files')
         # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
         # YubiKey mode's signing call ended, row by row — each mapping bare and
         # wrapped in an OSStatus, the 12 s floor, −3 without 6982, an empty
-        # OSStatus, the depth cap. Built from Kind.swift + ClassifyToken.swift
-        # alone, so no token or dialog is involved; exits 1 on any FAIL row.
+        # OSStatus, the depth cap; then the security review's rows (the parent
+        # watch, with real processes). Built from the pure files alone (not
+        # main.swift or FactorFFI.swift), so no token or dialog is involved;
+        # exits 1 on any FAIL row.
         run: scripts/test-approval-helper-macos.sh "${RUNNER_TEMP}/approval-tests"
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
@@ -2542,6 +2567,36 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --no-deps -p proxenos-factor -p proxenos-piv-card
+      - name: the real helper binary (usage, the parent watch before sign)
+        # gortyn/7 secreview S13: the tests above drive the helper's parts,
+        # never its Linux `main`, the wiring proxd runs; this drives the REAL
+        # binary, as the macos lane's smoke drives proxenos-approval. (a) No
+        # arguments: `failed usage` alone on stdout, the usage on stderr, exit
+        # 64 (EX_USAGE, the Mac helper's twin). (b) A parent pid that is not
+        # its parent (proxd gone before the helper looked): exit 1 and NOTHING
+        # on stdout, so the parent watch runs before `sign` writes a line or
+        # starts a prompt. (c) The control for (b): the same ask with its real
+        # parent's pid answers the version line, then `failed
+        # helper_unavailable` (no such factor file), exit 0. The missing file
+        # fails before any card or pcscd is reached. One test per line (bash
+        # -e; the macos smoke's note).
+        run: |
+          cargo build --locked -p proxenos-factor
+          bin=target/debug/proxenos-factor
+          d="${RUNNER_TEMP}/factor-smoke"
+          mkdir -p "$d"
+          rc=0; "$bin" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 64 ]
+          [ "$(cat "$d/out")" = "failed usage" ]
+          [ -s "$d/err" ]
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=1 "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ] || { echo "the helper wrote with its parent gone:"; cat "$d/out"; exit 1; }
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
@@ -2599,6 +2654,9 @@ jobs:
     # scripts/check-action-pins.py: a pin check that wrongly passes lets a
     # movable `@v5` back into every lane, so its fixtures run before the tree.
     # And the Mac signing-files pin's mutation twin (gortyn/phase-7, P7-15).
+    # And two hermetic bash tables whose refusals fire on no other lane
+    # (gortyn/7 secreview S23): the bundle helper refusal and the selfhost
+    # layout (where a Linux build's VMM and approval helper are staged).
     # It needs PyYAML on the system python3; the runner image's yamllint
     # carries its own copy in a pipx venv, so the step below checks first.
     needs: preflight
@@ -2627,6 +2685,18 @@ jobs:
         # passes is silent; this twin proves it fires, on one-byte edits to
         # each pinned path in a scratch repository, never the checkout.
         run: macos/tools/test-assert-signing-files.sh
+      - name: bundle helper refusal table (scripts/test-package-bundle-helpers.sh)
+        # gortyn/7 secreview S23 (F4max-4): every bundle producer passes its
+        # approval helper, so the packaging script's refusal of a Linux bundle
+        # without proxenos-factor (or a macOS one without proxenos-approval)
+        # fires only here. Hermetic: nothing is built or packaged.
+        run: scripts/test-package-bundle-helpers.sh
+      - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
+        # Where selfhost stages a Linux bundle's VMM and approval helper
+        # (beside the daemon it resolves) and what a same-stamp reinstall
+        # removes: hermetic (a sourced selfhost, a scratch home), under a
+        # second. Registered in panoptest.toml too.
+        run: tools/selfhost/test-selfhost-layout.sh
       - name: ci-gate table (scripts/ci-gate-table.py)
         run: python3 scripts/ci-gate-table.py
       - name: change-filter table (scripts/ci-change-filter-table.py)

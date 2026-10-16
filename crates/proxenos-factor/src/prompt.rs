@@ -164,6 +164,15 @@ impl Prompt {
 }
 
 /// One stdout line, the PIN, without its newline; `None` past the bound.
+///
+/// No copy of the PIN is left behind: the buffer is allocated once with the
+/// take's limit as its capacity (`MAX_PIN_BYTES + 1`), so `read_to_end`
+/// never reallocates it (no freed, unzeroized copy), and its stack probe —
+/// std's `read_to_end` probes on the stack only when the spare capacity is
+/// under 32 bytes at the start, or once the vector is full — finds the take
+/// exhausted and copies nothing. That rests on std's `read_to_end` internals,
+/// not a documented guarantee; `Assuan::read_line` reads byte-wise instead
+/// (the gortyn/phase-7 code security review's S23, F2-4).
 fn read_pin(out: impl std::io::Read) -> Option<Zeroizing<Vec<u8>>> {
     let mut buf = Zeroizing::new(Vec::with_capacity(MAX_PIN_BYTES + 1));
     out.take(MAX_PIN_BYTES as u64 + 1)

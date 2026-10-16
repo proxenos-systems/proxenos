@@ -327,6 +327,12 @@
           : "On — registered (not currently running)."}
       </span>
     {/if}
+    <!-- Reserved slot (no-CLS): the toggle's kept-daemon notice (Linux)
+         arrives with the toggle's response; the old `{#if}` block INSERTED a
+         line and pushed everything below it down (#665 delta). Always
+         present, two lines tall: the sentence names a state-dir path and
+         wraps. -->
+    <p class="sub warn notice-slot">{launchAgent?.notice ?? ""}</p>
     {#if launchError}
       <p class="error">{launchError}</p>
     {/if}
@@ -557,6 +563,12 @@
   .sub.warn {
     color: var(--warn);
     margin-top: 0;
+  }
+
+  /* Reserved slot (no-CLS): the launch-at-login notice. Two lines tall —
+     a reserved slot that grows on first content is not a reserved slot. */
+  .notice-slot {
+    min-height: 3em;
   }
 
   .link {

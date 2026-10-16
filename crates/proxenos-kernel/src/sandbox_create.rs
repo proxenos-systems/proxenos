@@ -256,11 +256,12 @@ fn covers_runtime_dir(host: &Path, runtime_dir: &Path, ipc_socket_name: Option<&
 /// `exe_dir` is the daemon's own binary directory, an APPROXIMATION of
 /// "where the client lives": the bundle places `proxenos-ssh` beside
 /// `proxd`, so a client installed anywhere else is not detected. The same
-/// directory holds the approval helper on macOS (`proxenos-approval`,
-/// gortyn/phase-6): the one host executable a sandbox can have proxd run on
-/// demand — one signing request on a human-in-loop key runs it as the
-/// operator, outside every sandbox — so the warning names it too (the
-/// security review's S1).
+/// directory holds the approval helpers — `proxenos-approval` on macOS
+/// (gortyn/phase-6) and `proxenos-factor` on Linux (gortyn/phase-7): the host
+/// executables a sandbox can have proxd run on demand — one signing request
+/// on a human-in-loop key runs one as the operator, outside every sandbox —
+/// so the warning names them too (the phase-6 security review's S1; Linux's
+/// helper named by the gortyn/phase-7 code security review's S15).
 /// `state_dir` is the daemon's state directory (gortyn/3.2 S9): any bind,
 /// read-only included, hands the sandbox every other sandbox's control directory
 /// under `sandbox-sockets/` — and so their `agent.sock`, which attributes

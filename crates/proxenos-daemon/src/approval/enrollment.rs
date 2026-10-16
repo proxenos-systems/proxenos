@@ -71,9 +71,11 @@ const MAX_BLOB_BYTES: usize = 4096;
 /// The biometric domain-state hash is a SHA-256 (32 bytes, measured).
 const DOMAIN_STATE_HASH_BYTES: usize = 32;
 
-/// At most this many directory entries are considered: a Touch ID factor and
-/// a few tokens. A directory stuffed with thousands of names costs a bounded
-/// read.
+/// At most this many `*.json` files are READ (opened and parsed): a Touch ID
+/// factor and a few tokens. The listing itself is not bounded — every entry is
+/// listed and every candidate name sorted before the cut — so a directory
+/// stuffed with thousands of names costs a full listing but at most this many
+/// file reads. Names past the cut, in name order, are neither read nor logged.
 const MAX_ENTRIES: usize = 16;
 
 /// `<state_dir>/approval/factors`.
@@ -157,8 +159,9 @@ pub(crate) struct Enrollment {
     pub path: PathBuf,
 }
 
-/// Why an entry (or the directory) was not usable. Logged at startup, never an
-/// error: absent or malformed is no factor.
+/// Why an entry (or the directory) was not usable. Logged at startup, and at
+/// the first ask that finds it newly refused; never an error: absent or
+/// malformed is no factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rejected {
     DirNotADirectory,
