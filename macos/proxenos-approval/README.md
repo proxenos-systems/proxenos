@@ -50,12 +50,22 @@ It also refuses when no finger is enrolled (`failed biometry_not_enrolled`),
 and when Touch ID is unavailable, for example with the lid closed
 (`failed biometry_unavailable`).
 
-proxd reads the directory and trusts a file only if it:
+proxd reads the directory only if it is a directory, not a link, owned by
+the daemon's uid, and writable by no one else. It trusts a file in it only if
+the file:
 
 - is a regular file, not a link;
 - is owned by the daemon's uid;
 - has no group or other permission bits;
 - parses strictly.
+
+The helper checks the same things. Both `enroll` modes check the directory
+first, before the Enclave or the token, and refuse in proxd's words:
+`failed factors_dir_not_a_directory`, `factors_dir_wrong_owner`,
+`factors_dir_writable_by_others` or `factors_dir_unreadable`. A missing
+directory is created 0700. `sign` reads the file only if it passes the file
+checks above, and otherwise answers `failed helper_unavailable` before
+`ready`.
 
 Its startup log names the factor's fingerprint. selfhost's `status` says
 whether one is enrolled.

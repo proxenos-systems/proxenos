@@ -743,6 +743,16 @@ jobs:
           # not locked; tests/SessionTests.swift holds its rows).
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*requireUnlockedSession\(\)')" -eq 2 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*guard sessionAdmits\(CGSessionCopyCurrentDictionary\(\) as\? \[String: Any\]\) else \{')" -eq 1 ]
+          # S20: sign reads the factor file through readFactorFile (owner,
+          # mode, regular file; tests/FactorFileTests.swift), and both enrolls
+          # check the directory first. The real binary: a YubiKey enroll into
+          # a 0777 directory refuses before it reads its inputs.
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let file = readFactorFile\(path, maxEnrollmentBytes\)')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let refusal = factorsDirRefusal\(dir\) \{ finish\("failed \\\(refusal\)"\) \}')" -eq 2 ]
+          mkdir -p "$d/wide"
+          chmod 0777 "$d/wide"
+          "$d/proxenos-approval" enroll --kind yubikey_piv "$d/wide" --serial 1 --attestation "$d/absent.der" --attestation-issuer "$d/absent.der" >"$d/out" 2>"$d/err"
+          [ "$(sed -n 2p "$d/out")" = "failed factors_dir_writable_by_others" ]
       - name: approval helper's Swift tests (classifyToken's rows, the pure files')
         # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
         # YubiKey mode's signing call ended, row by row — each mapping bare and

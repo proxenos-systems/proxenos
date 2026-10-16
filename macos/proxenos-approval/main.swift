@@ -62,7 +62,6 @@ let protocolVersion = "proxenos-approval/1"
 let factorFileName = "macos_secure_enclave.json"
 let maxRequestBytes = 1024
 let maxSheetBytes = 2048
-let maxEnrollmentBytes = 16 * 1024
 /// An attestation leaf or its f9 issuer, as `enroll` reads it: the shim's own
 /// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
 let maxAttestationBytes = 16 * 1024
@@ -249,12 +248,13 @@ func readiness(_ file: Data?, _ context: LAContext) -> SecureEnclave.P256.Signin
 }
 
 /// The file's own `format` picks the mode (review F5: `--kind` exists only on
-/// `enroll`). The file is read ONCE, here, and both modes decode those bytes:
-/// anything that is not a readable format-2 file takes the format-1 path,
-/// which reports it exactly as before the YubiKey mode existed.
+/// `enroll`). The file is read ONCE, here, as proxd reads it (`readFactorFile`:
+/// a regular file, this euid's, no group or other bits), and both modes decode
+/// those bytes: anything that is not a readable format-2 file takes the
+/// format-1 path, which reports it exactly as before the YubiKey mode existed.
 func sign(_ path: String) -> Never {
     struct FormatProbe: Decodable { var format: Int }
-    let file = readBounded(path, maxEnrollmentBytes)
+    let file = readFactorFile(path, maxEnrollmentBytes)
     if let file, (try? JSONDecoder().decode(FormatProbe.self, from: file))?.format == 2 {
         signYubikey(file)
     }
@@ -312,6 +312,7 @@ func writeEnrollment(_ data: Data, to path: String, replace: Bool, in dir: Strin
 }
 
 func enroll(_ dir: String, replace: Bool) -> Never {
+    if let refusal = factorsDirRefusal(dir) { finish("failed \(refusal)") }
     let path = dir + "/" + factorFileName
     var existing = stat()
     if lstat(path, &existing) == 0 && !replace { finish("failed exists") }
@@ -357,8 +358,9 @@ func enroll(_ dir: String, replace: Bool) -> Never {
 // MARK: - yubikey_piv (format 2)
 
 /// Read at most `max` bytes of a file without following a link (`nil` when it
-/// cannot be opened or is longer). Every factor file and DER input goes
-/// through here.
+/// cannot be opened or is longer): `enroll`'s DER inputs. `sign`'s factor file
+/// goes through `readFactorFile` (FactorFile.swift), which also checks who
+/// owns it and its mode.
 func readBounded(_ path: String, _ max: Int) -> Data? {
     let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { return nil }
@@ -601,6 +603,9 @@ func usage() -> Never {
 func enrollYubikey(
     _ dir: String, replace: Bool, serial: UInt32, leafPath: String, issuerPath: String
 ) -> Never {
+    // Before anything is read or asked: a PIN and a touch are never spent on
+    // a directory proxd would refuse (FactorFile.swift).
+    if let refusal = factorsDirRefusal(dir) { finish("failed \(refusal)") }
     let path = dir + "/yubikey_piv-\(serial)-9c.json"
     var existing = stat()
     if lstat(path, &existing) == 0 && !replace { finish("failed exists") }
