@@ -219,7 +219,7 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
             .filter(|v| !v.is_empty())
             .filter(|_| session.wayland || name != "WAYLAND_DISPLAY")
     };
-    let x_server_is_ours = || imported("DISPLAY").is_some_and(|d| x_server_is_ours(probe, d));
+    let display_is_ours = || imported("DISPLAY").is_some_and(|d| x_server_is_ours(probe, d));
     let keep_display = if let Some(wayland) = imported("WAYLAND_DISPLAY") {
         // A wayland session's `WAYLAND_DISPLAY` has no logind tie (its
         // `Display` is empty, G10), so the manager's name is taken only when
@@ -234,7 +234,7 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
         if !bare || one_live_wayland(probe)? != wayland {
             return None;
         }
-        x_server_is_ours()
+        display_is_ours()
     } else {
         let socket = x11_socket(probe, imported("DISPLAY")?)?;
         // An x11 session's prompt draws on THAT session's display: a live
@@ -244,7 +244,7 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
             return None;
         }
         let live = if session.wayland {
-            x_server_is_ours()
+            display_is_ours()
         } else {
             connects(&socket)
         };

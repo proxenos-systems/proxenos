@@ -118,15 +118,6 @@ fn main() -> ExitCode {
         "usage: proxenos-factor sign <factor_file> | enroll <dir> --serial <n> [--replace]";
     let hardened = harden();
     match parse_args(std::env::args_os().skip(1).collect()) {
-        Some(Command::Sign(_)) if hardened.is_err() => {
-            // Before `ready`: proxd reads `helper_unavailable`, nothing spent
-            // (operator ruling 2026-10-15: refuse, never sign unhardened).
-            let mut out = std::io::stdout().lock();
-            protocol::say(&mut out, protocol::VERSION_LINE);
-            let failed = protocol::Answer::Failed(protocol::Failure::HelperUnavailable);
-            protocol::say(&mut out, &failed.line());
-            ExitCode::FAILURE
-        }
         Some(Command::Enroll { .. }) if hardened.is_err() => {
             eprintln!(
                 "proxenos-factor enroll: cannot keep the PIN out of a core dump; nothing written"
@@ -134,7 +125,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         Some(Command::Sign(factor_file)) => {
+            // proxd gone: exit 1, nothing on stdout — hardened or not (#665's
+            // round 1).
             if !parent_watch::die_with_proxd() {
+                return ExitCode::FAILURE;
+            }
+            if hardened.is_err() {
+                // Before `ready`: proxd reads `helper_unavailable`, nothing
+                // spent (operator ruling 2026-10-15: refuse, never sign
+                // unhardened).
+                let mut out = std::io::stdout().lock();
+                protocol::say(&mut out, protocol::VERSION_LINE);
+                let failed = protocol::Answer::Failed(protocol::Failure::HelperUnavailable);
+                protocol::say(&mut out, &failed.line());
                 return ExitCode::FAILURE;
             }
             sign::run(
@@ -265,6 +268,17 @@ mod tests {
             })
             .collect();
         assert!(before.is_empty(), "before harden(): {before:?}");
+
+        // A failed harden is reported only to a live proxd: proxd gone means
+        // exit 1 with nothing on stdout, as on the hardened path (#665's
+        // round 1). The parent check precedes the sign path's stdout writes.
+        let parent_check = at("parent_watch::die_with_proxd()");
+        for later in ["protocol::say(", "HelperUnavailable"] {
+            assert!(
+                parent_check < at(later),
+                "the parent check must precede {later}"
+            );
+        }
     }
 
     fn args(words: &[&str]) -> Vec<OsString> {
