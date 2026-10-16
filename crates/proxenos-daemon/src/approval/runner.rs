@@ -63,10 +63,13 @@ pub(crate) const LINUX_FACTOR_HELPER_FILE_NAME: &str = "proxenos-factor";
 pub(crate) const PROTOCOL_VERSION_LINE: &str = "proxenos-approval/1";
 
 /// The environment variable that carries proxd's pid to the helper it
-/// spawns, so the helper can tell proxd is gone and end the PIN prompt with
-/// itself (the Linux helper's `parent_watch.rs`, which reads this same name;
-/// #647's delta review, D5/D6). Not part of the line protocol: a helper may
-/// ignore it, and the Touch ID helper does.
+/// spawns, so the helper can tell proxd is gone and end itself and its
+/// process group (the Linux helper's `parent_watch.rs`, #647's delta review,
+/// D5/D6; the Mac helper's `ParentWatch.swift`, the gortyn/phase-7 security
+/// review's S5 — both read this same name). The helper leads its own group
+/// (`process_group(0)` below), so on a Mac launchd's kill of the job's process
+/// group, when proxd dies abruptly, no longer reaches it. Not part of the line
+/// protocol: a hand run passes none and is never watched.
 pub(crate) const PARENT_PID_ENV: &str = "PROXENOS_APPROVAL_PARENT_PID";
 
 /// The longest line the helper may write, newline excluded. The longest legal

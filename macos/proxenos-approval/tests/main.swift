@@ -5,13 +5,18 @@
 // option 3, 2026-10-14, answering the delta /review's D5): every mapping
 // unwrapped and wrapped in an OSStatus, the 12 s floor, −3 without 6982, an
 // OSStatus with nothing inside, and the depth cap; then a −5's name from the
-// retries read after the call (pinFailure(retries:)). Built with Kind.swift and
-// ClassifyToken.swift alone (scripts/test-approval-helper-macos.sh), so no
-// token, dialog or main.swift is involved. One line per row; any FAIL exits 1.
+// retries read after the call (pinFailure(retries:)); then the other pure
+// files' rows (tests/*Tests.swift). Built with those files alone
+// (scripts/test-approval-helper-macos.sh), so no token, dialog or main.swift
+// is involved. One line per row; any FAIL exits 1.
 
 import Foundation
 import LocalAuthentication
 import Security
+
+// A re-run of this executable as a stand-in process (ParentWatchTests.swift)
+// plays its part and exits here.
+parentWatchRole()
 
 func ctk(_ code: Int, _ text: String) -> NSError {
     NSError(domain: "CryptoTokenKit", code: code, userInfo: [NSLocalizedDescriptionKey: text])
@@ -101,6 +106,16 @@ for (name, retries, want) in retryRows {
         print("FAIL  \(name): \(got), expected \(want)")
     }
 }
-let total = rows.count + retryRows.count
+// The other files' rows: (name, nil or why it failed).
+let otherRows = parentWatchRows()
+for (name, failure) in otherRows {
+    if let failure {
+        failures += 1
+        print("FAIL  \(name): \(failure)")
+    } else {
+        print("ok    \(name)")
+    }
+}
+let total = rows.count + retryRows.count + otherRows.count
 print("\(total - failures) of \(total) rows passed")
 exit(failures == 0 ? 0 : 1)

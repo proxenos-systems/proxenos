@@ -444,6 +444,8 @@ func tokenKey(_ publicKey: Data, boundTo context: LAContext?) -> TokenKey {
 /// touch — so the helper answers nothing and proxd's deadline ends the ask
 /// (`approval_timeout`, spent, as on Linux and as Touch ID's unanswered
 /// sheet). The call has returned, so nothing holds the card while this waits.
+/// A proxd that dies instead ends it through the parent watch
+/// (ParentWatch.swift).
 func waitForTheDeadline() -> Never {
     while true { pause() }
 }
@@ -688,6 +690,9 @@ func enrollYubikey(
 
 // MARK: - main
 
+// The helper dies with proxd (ParentWatch.swift), in every mode: a proxd that
+// is already gone is answered nothing, not even the version line.
+guard dieWithProxd() else { exit(1) }
 out(protocolVersion)
 let args = Array(CommandLine.arguments.dropFirst())
 switch (args.first, args.count) {

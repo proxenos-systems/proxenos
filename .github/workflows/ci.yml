@@ -717,6 +717,14 @@ jobs:
           [ "$rc" -eq 64 ]
           [ "$(sed -n 2p "$d/usage")" = "failed usage" ]
           [ ! -s "$d/err" ]
+          # The gortyn/phase-7 security review's S5: a parent that is not the
+          # pid proxd passed (here launchd's) is answered nothing, exit 1.
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=1 "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ] || { echo "the helper wrote with its parent gone:"; cat "$d/out"; exit 1; }
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
           # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
           # with no second rendering: exactly two assignments, each `= sheet`;
@@ -730,12 +738,14 @@ jobs:
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
-      - name: approval helper's Swift tests (classifyToken's rows)
+      - name: approval helper's Swift tests (classifyToken's rows, the pure files')
         # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
         # YubiKey mode's signing call ended, row by row — each mapping bare and
         # wrapped in an OSStatus, the 12 s floor, −3 without 6982, an empty
-        # OSStatus, the depth cap. Built from Kind.swift + ClassifyToken.swift
-        # alone, so no token or dialog is involved; exits 1 on any FAIL row.
+        # OSStatus, the depth cap; then the security review's rows (the parent
+        # watch, with real processes). Built from the pure files alone (not
+        # main.swift or FactorFFI.swift), so no token or dialog is involved;
+        # exits 1 on any FAIL row.
         run: scripts/test-approval-helper-macos.sh "${RUNNER_TEMP}/approval-tests"
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it

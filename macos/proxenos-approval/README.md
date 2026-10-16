@@ -88,6 +88,19 @@ and the blob's load. `<kind>` comes from proxd's closed `factor_failure` set:
 verdict alone; a helper that sends it is treated as malformed. Nothing is ever
 written to stderr.
 
+**The helper dies with proxd.** proxd passes its pid in
+`PROXENOS_APPROVAL_PARENT_PID` and spawns the helper leading its own process
+group, so launchd's kill of proxd's group does not reach it. If the helper's
+parent is not that pid at startup, it exits 1 and writes nothing. If the
+parent changes later (proxd died abruptly), the helper SIGKILLs its own group
+within about 100 ms, taking the banner's `osascript` with it. A SIGKILL of the
+helper dismissed the Touch ID sheet in 41 ms (gortyn/6.0, G4; that kill came
+from the parent, and the self-sent one is assumed to act the same). The
+YubiKey PIN dialog belongs to a system process (`coreautha`), and it was
+measured still open after the helper's group was killed (2026-10-16,
+mac-dev), so this watch does not close it. A hand run passes no pid and is
+never watched.
+
 ## The YubiKey mode (gortyn/phase-7)
 
 The same binary serves `yubikey_piv`: slot 9c of a YubiKey (ECCP256, PIN

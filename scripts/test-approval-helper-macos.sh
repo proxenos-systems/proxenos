@@ -3,9 +3,9 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The approval helper's Swift tests (gortyn/7.2b; the operator's D5 option 3,
-# 2026-10-14): macos/proxenos-approval/tests/main.swift, compiled with ONLY the
-# files it tests (Kind.swift, ClassifyToken.swift) into one executable, then
-# run. Nothing touches a token, a dialog or the shim. The macos lane runs it
+# 2026-10-14): macos/proxenos-approval/tests/*.swift, compiled with ONLY the
+# files they test (Kind.swift, ClassifyToken.swift, ParentWatch.swift) into one
+# executable, then run. Nothing touches a token, a dialog or the shim. The macos lane runs it
 # beside the helper build; so can you:
 #
 #   scripts/test-approval-helper-macos.sh [output-dir]
@@ -26,6 +26,7 @@ SRC="${REPO_ROOT}/macos/proxenos-approval"
 mkdir -p "$OUT_DIR"
 # The helper's own language mode and target (build-approval-helper-macos.sh).
 swiftc -swift-version 6 -target "$(uname -m)-apple-macos14.0" \
-    "${SRC}/Kind.swift" "${SRC}/ClassifyToken.swift" "${SRC}/tests/main.swift" \
+    "${SRC}/Kind.swift" "${SRC}/ClassifyToken.swift" "${SRC}/ParentWatch.swift" \
+    "${SRC}/tests/main.swift" "${SRC}/tests/ParentWatchTests.swift" \
     -o "${OUT_DIR}/proxenos-approval-tests"
 "${OUT_DIR}/proxenos-approval-tests"

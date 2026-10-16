@@ -29,8 +29,9 @@
 # Its mutation twin, macos/tools/test-assert-signing-files.sh, runs on the PR
 # lane and proves it fires.
 #
-# NOT pinned: main.swift, Kind.swift and ClassifyToken.swift, so a Touch ID or
-# banner edit never fires it. The pin holds ONE way: a FAIL means a pinned file
+# NOT pinned: every other Swift file (main.swift, Kind.swift, ClassifyToken.swift
+# and the other pure files beside them), so a Touch ID or banner edit never
+# fires it. The pin holds ONE way: a FAIL means a pinned file
 # changed, but an unpinned Swift file could call the shim itself, so the
 # review round also checks that FactorFFI.swift is the only Swift file that
 # names it.
