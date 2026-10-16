@@ -2779,32 +2779,33 @@ mod main_rs_code_tests {
                 None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
             }
         }
-        // One root: main reads no file whose path names the root (a read
-        // call taking a `root_pub…` argument), and the poller is handed the
-        // supervisor's bytes. Other reads in main are not this guard's.
+        // One root, whatever a binding or a helper is called: the ONLY
+        // `root_pub` main's production code names is the supervisor's getter.
+        // A second read of the root by any route through main has to name it
+        // (`cfg.root_pub_path`, a `MeshConfig { root_pub_path, .. }` pattern,
+        // a helper reading `cfg.root_pub_path`) or spell its file name, and
+        // turns this red. Comments are already stripped; no log field names
+        // the root.
         let production = code
             .split_once(concat!("#[cfg(test)]\n", "fn main_rs_code()"))
             .expect("main's production half")
             .0;
         let squashed = production.split_whitespace().collect::<Vec<_>>().join(" ");
-        for read in [
-            "read_trusted_file_and_dir(",
-            "read_trusted_file_and_dir_at_boot(",
-            "read_trusted_file(",
-            "fs::read(",
-            "fs::read_to_string(",
-        ] {
-            for (at, _) in squashed.match_indices(read) {
-                let argument = squashed[at + read.len()..]
-                    .split_once(')')
-                    .map_or("", |(argument, _)| argument);
-                assert!(
-                    !argument.contains("root_pub"),
-                    "main reads the root again (`{read}{argument})`): the poller must take \
-                     the supervisor's"
-                );
-            }
-        }
+        let getter = concat!("supervisor.root_pub", "_sec1()");
+        assert_eq!(
+            squashed.matches("root_pub").count(),
+            1,
+            "main names the root beyond `{getter}`: the poller must take the supervisor's"
+        );
+        assert_eq!(
+            squashed.matches(getter).count(),
+            1,
+            "the one mention is the getter"
+        );
+        assert!(
+            !squashed.contains(concat!("root-pub", ".sec1")),
+            "main spells the root's file name"
+        );
         let task = squashed
             .split_once(concat!("tasks.spawn(grants::", "grant_set_file_task("))
             .expect("the poller is spawned")
