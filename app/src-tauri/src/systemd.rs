@@ -231,12 +231,18 @@ fn bundle_changes_installed(proxd_source: &Path, stable: &Path) -> bool {
 /// runs another build's VMM or helper (a missing VMM falls back to
 /// config.toml / `PATH`; a missing helper means no YubiKey approval).
 ///
-/// Every file is STAGED beside its destination before any name moves, and
-/// `proxd` is renamed LAST: a failure while staging leaves the old set
-/// untouched, and a failure removing or renaming a sibling leaves the old
-/// `proxd` in place — never a new `proxd` beside an old build's helper, which
-/// the next start would run and the refresh offer (it compares `proxd`
-/// versions only) would never flag. The staged temps are removed on failure.
+/// The install is ALL-OR-NOTHING across the set: a failed one leaves exactly
+/// the old set — never a new `proxd` beside an old build's helper (which the
+/// next start would run and the refresh offer, comparing `proxd` versions
+/// only, would never flag), nor an old `proxd` beside a new build's helper or
+/// VMM (which the stopped unit, started again on failure, would run). Every
+/// file is STAGED beside its destination before any name moves; then each
+/// stale sibling, and each install with `proxd` LAST, first moves the file it
+/// replaces aside to `<dest>.prev` (a rename, so it is never half there). On
+/// any failure every `.prev` is renamed back and a file new to the set is
+/// removed, newest first, best effort; the `.prev` files go only once every
+/// name has moved. A directory at a destination fails the install (a stale
+/// one too). The staged temps are removed on failure.
 fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppError> {
     let dir = stable
         .parent()
@@ -246,34 +252,71 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
     let (installs, stale) = bundle_plan(proxd_source, stable);
 
     let mut staged: Vec<PathBuf> = Vec::new();
+    // Each destination moved so far: (path, its old file is at `.prev`, a new
+    // file was renamed in).
+    let mut moved: Vec<(PathBuf, bool, bool)> = Vec::new();
     let outcome = (|| -> Result<(), AppError> {
         for (src, dest) in &installs {
             let tmp = dest.with_extension("tmp");
             staged.push(tmp.clone());
             stage_executable_copy(src, &tmp)?;
         }
-        for stable_sibling in &stale {
-            match std::fs::remove_file(stable_sibling) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        let steps = stale
+            .iter()
+            .map(|dest| (dest, false))
+            .chain(installs.iter().map(|(_, dest)| (dest, true)));
+        for (dest, install) in steps {
+            let aside = match std::fs::symlink_metadata(dest) {
+                Ok(m) if m.is_dir() => {
+                    return Err(AppError::local(
+                        "io",
+                        format!("{} is a directory", dest.display()),
+                    ));
+                }
+                Ok(_) => {
+                    std::fs::rename(dest, dest.with_extension("prev")).map_err(|e| {
+                        AppError::local("io", format!("move aside {}: {e}", dest.display()))
+                    })?;
+                    true
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
                 Err(e) => {
                     return Err(AppError::local(
                         "io",
-                        format!("remove stale {}: {e}", stable_sibling.display()),
+                        format!("stat {}: {e}", dest.display()),
                     ));
                 }
+            };
+            moved.push((dest.clone(), aside, false));
+            if install {
+                std::fs::rename(dest.with_extension("tmp"), dest).map_err(|e| {
+                    AppError::local("io", format!("install {}: {e}", dest.display()))
+                })?;
+                if let Some(last) = moved.last_mut() {
+                    last.2 = true;
+                }
             }
-        }
-        for (_, dest) in &installs {
-            std::fs::rename(dest.with_extension("tmp"), dest)
-                .map_err(|e| AppError::local("io", format!("install {}: {e}", dest.display())))?;
         }
         Ok(())
     })();
     if outcome.is_err() {
-        // Best effort: a temp already renamed into place is simply gone.
+        for (dest, aside, moved_in) in moved.iter().rev() {
+            if *aside {
+                let _ = std::fs::rename(dest.with_extension("prev"), dest);
+            } else if *moved_in {
+                let _ = std::fs::remove_file(dest);
+            }
+        }
+        // A temp already renamed into place is simply gone.
         for tmp in &staged {
             let _ = std::fs::remove_file(tmp);
+        }
+    } else {
+        // Best effort: a `.prev` left behind is a name nothing runs.
+        for (dest, aside, _) in &moved {
+            if *aside {
+                let _ = std::fs::remove_file(dest.with_extension("prev"));
+            }
         }
     }
     outcome
@@ -412,9 +455,10 @@ fn deploy_unit(proxd_source: &Path, is_bundled: bool, restart: bool) -> Result<(
 /// stopped unit), and an `enable()` that changes nothing leaves it running.
 ///
 /// On failure: a failed stop installs nothing (the old daemon keeps running);
-/// a failed install leaves the old `proxd` in place ([`deploy_bundled_copies`])
-/// and the unit file unrewritten, so the stopped unit is STARTED again on the
-/// old set, best effort, and the install's error returned; a failed unit write
+/// a failed install leaves the whole old set in place, siblings included
+/// ([`deploy_bundled_copies`]), and the unit file unrewritten, so the stopped
+/// unit is STARTED again on the old set, best effort, and the install's error
+/// returned; a failed unit write
 /// or reload after a good install starts the stopped unit too (the new files
 /// are whole by then), and returns that error.
 fn deploy_unit_at(
@@ -850,6 +894,90 @@ mod tests {
         }
     }
 
+    /// S8, the rollback (gortyn/7 secreview): a failure AFTER siblings have
+    /// moved puts the whole old set back — each replaced sibling's old bytes,
+    /// a stale one removed for the update, and no sibling new to the set —
+    /// with no `.tmp` or `.prev` left (the planted fault aside). Each fault is
+    /// a non-empty directory, so it fails even as root: at `proxd.prev`,
+    /// moving build A's `proxd` aside fails once both siblings are in.
+    #[test]
+    fn a_failed_install_puts_the_whole_old_set_back() {
+        let both: &[&str] = &BUNDLED_SIBLINGS;
+        let rows: [(&str, &str, &[&str], &[&str]); 4] = [
+            // (row, the directory planted in state/bin, A's siblings, B's)
+            ("proxd's step fails", "proxd.prev", both, both),
+            ("the helper's step fails", "proxenos-factor", both, both),
+            (
+                "proxd's step fails, B adds the VMM",
+                "proxd.prev",
+                &["proxenos-factor"],
+                both,
+            ),
+            (
+                "proxd's step fails, B drops the helper",
+                "proxd.prev",
+                both,
+                &["firecracker"],
+            ),
+        ];
+        for (row, planted, a_set, b_set) in rows {
+            let dir = tempfile::tempdir().unwrap();
+            let appdir_bin = dir.path().join("AppDir/usr/bin");
+            std::fs::create_dir_all(&appdir_bin).unwrap();
+            let proxd = appdir_bin.join("proxd");
+            let state_bin = dir.path().join("state/bin");
+            let stable = state_bin.join("proxd");
+            let carry = |tag: &str, set: &[&str]| {
+                std::fs::write(&proxd, format!("proxd-{tag}")).unwrap();
+                for sibling in BUNDLED_SIBLINGS {
+                    let path = appdir_bin.join(sibling);
+                    if set.contains(&sibling) {
+                        std::fs::write(&path, format!("{sibling}-{tag}")).unwrap();
+                    } else {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            };
+
+            carry("a", a_set);
+            deploy_bundled_copies(&proxd, &stable).unwrap();
+            carry("b", b_set);
+            let fault = state_bin.join(planted);
+            let _ = std::fs::remove_file(&fault);
+            std::fs::create_dir_all(fault.join("occupied")).unwrap();
+
+            assert!(
+                deploy_bundled_copies(&proxd, &stable).is_err(),
+                "{row}: the update must fail"
+            );
+            assert_eq!(
+                std::fs::read(&stable).unwrap(),
+                b"proxd-a",
+                "{row}: build A's proxd"
+            );
+            for sibling in BUNDLED_SIBLINGS.into_iter().filter(|s| *s != planted) {
+                let path = state_bin.join(sibling);
+                if a_set.contains(&sibling) {
+                    assert_eq!(
+                        std::fs::read(&path).unwrap(),
+                        format!("{sibling}-a").as_bytes(),
+                        "{row}: build A's {sibling} back in place"
+                    );
+                } else {
+                    assert!(!path.exists(), "{row}: B's new {sibling} removed again");
+                }
+            }
+            for name in BUNDLED_SIBLINGS.into_iter().chain(["proxd"]) {
+                for ext in ["tmp", "prev"] {
+                    let left = state_bin.join(format!("{name}.{ext}"));
+                    if left != fault {
+                        assert!(!left.exists(), "{row}: {} left behind", left.display());
+                    }
+                }
+            }
+        }
+    }
+
     /// A bundle in a temp dir, a stable dir to install it into, a unit path,
     /// and a fake `systemctl` that records each call with the stable `proxd`
     /// and helper it would act on at that moment.
@@ -992,26 +1120,39 @@ mod tests {
 
     /// A failed install after the stop starts the unit again on build A's set
     /// — the unit file unrewritten, no reload, no restart — and returns the
-    /// install's error: an update never leaves the daemon down.
+    /// install's error: an update never leaves the daemon down. Build A's set
+    /// whole at the start, whether the install failed staging (nothing moved)
+    /// or at `proxd`'s step (both siblings already in, then put back).
     #[test]
     fn a_failed_install_starts_the_stopped_unit_on_the_old_set() {
-        let rig = Rig::new();
-        rig.bundle("a");
-        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
-        rig.bundle("b");
-        // A directory where the helper is staged: staging fails even as root.
-        std::fs::create_dir_all(rig.stable.with_file_name("proxenos-factor.tmp/occupied")).unwrap();
-        let (out, calls) = rig.deploy(true, true);
-        assert!(out.is_err(), "the install must fail");
-        assert_eq!(
-            calls,
-            vec![
-                call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
-                call(&format!("stop {UNIT_NAME}"), "a"),
-                call(&format!("start {UNIT_NAME}"), "a"),
-            ]
-        );
-        assert!(!rig.unit.exists(), "the unit file is not rewritten");
+        // A non-empty directory where the fault goes: it fails even as root.
+        for planted in ["proxenos-factor.tmp/occupied", "proxd.prev/occupied"] {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+            rig.bundle("b");
+            std::fs::create_dir_all(rig.stable.with_file_name(planted)).unwrap();
+            let (out, calls) = rig.deploy(true, true);
+            assert!(out.is_err(), "{planted}: the install must fail");
+            assert_eq!(
+                calls,
+                vec![
+                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                    call(&format!("stop {UNIT_NAME}"), "a"),
+                    call(&format!("start {UNIT_NAME}"), "a"),
+                ],
+                "{planted}"
+            );
+            assert_eq!(
+                std::fs::read(rig.stable.with_file_name("firecracker")).unwrap(),
+                b"firecracker-a",
+                "{planted}: build A's VMM"
+            );
+            assert!(
+                !rig.unit.exists(),
+                "{planted}: the unit file is not rewritten"
+            );
+        }
     }
 
     #[test]
