@@ -24,6 +24,19 @@
 #          docs-tracker job is the hard check; no `node` here is a loud SKIP.
 #          (win and avf still check the working tree — a known, older gap.)
 #
+#   addresses — on every push, the lines each pushed ref ADDS (against the
+#          remote tip, or the merge-base with origin/main for a new branch) run
+#          through `scripts/check-private-addresses.py --diff`: no new
+#          private-network literal outside an allow-listed file (CI's tree
+#          check is the hard one and pins those), and nothing on the LOCAL
+#          public-infrastructure denylist anywhere — the only place that list
+#          is read for code. Each pushed commit's MESSAGE gets `--message -`
+#          (the commit-msg hook's check, which `--no-verify` skips and CI never
+#          runs), except commits already on origin/main (history, brought in by
+#          a merge of main). Milliseconds. The allow-list read is the working
+#          tree's, not the pushed tip's (the same older gap as win and avf).
+#          No python3 or no script: skipped; an unscoped push: a loud SKIP.
+#
 #   launchd — on macOS, the live launchd bootout tripwire, at the first push
 #          after the OS build changes (and when a push touches the code it
 #          guards). The app's `enable()` and selfhost's `svc_up` bootstrap
@@ -59,15 +72,18 @@ AVF_PATHS='^(crates/proxenos-sandbox/|crates/proxenos-recipes/|crates/proxenos-a
 changed=''
 undetermined=0
 pushed=()
+ranges=()   # base..tip per pushed ref, for the address lane (base empty: unscoped)
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "${local_sha:-}" ] && continue
   [ "$local_sha" = "$ZERO" ] && continue   # branch deletion — nothing to test
   pushed+=("$local_sha")
   if [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
     changed+=$'\n'"$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null)"
+    ranges+=("$remote_sha..$local_sha")
   else
     # New branch on the remote: scope against the merge-base with origin/main.
     base="$(git merge-base "$local_sha" origin/main 2>/dev/null || true)"
+    ranges+=("$base..$local_sha")
     if [ -n "$base" ]; then
       changed+=$'\n'"$(git diff --name-only "$base" "$local_sha" 2>/dev/null)"
     else
@@ -80,6 +96,36 @@ done
 # and once the list outgrows the pipe buffer the writer takes SIGPIPE, which
 # `pipefail` turns into a non-match — a lane silently skipped.
 touches() { [ "$undetermined" -ne 0 ] || grep -qE "$1" <<<"$changed"; }
+
+# --- addresses: no new private or denylisted address literal ----------------
+lint="$(git rev-parse --show-toplevel)/scripts/check-private-addresses.py"
+if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
+  for pair in ${ranges[@]+"${ranges[@]}"}; do
+    base="${pair%%..*}" tip="${pair##*..}"
+    if [ -z "$base" ]; then
+      echo "pre-push: SKIPPED the address check at ${tip:0:12} — no base to diff against."
+      continue
+    fi
+    if ! git diff -U0 --no-color --no-ext-diff "$base" "$tip" | python3 -I "$lint" --diff; then
+      echo "pre-push: address check FAILED at ${tip:0:12} — push blocked. Use a hostname or a"
+      echo "          documentation-range address, or re-push with --no-verify if intentional."
+      exit 1
+    fi
+    # Messages of this push's OWN commits: one already on origin/main (a merge
+    # of main brings them in) predates the check and is history, never re-read.
+    not_main=()
+    git rev-parse -q --verify origin/main >/dev/null && not_main=(--not origin/main)
+    for c in $(git rev-list "$base..$tip" ${not_main[@]+"${not_main[@]}"}); do
+      if ! git log -1 --format=%B "$c" | python3 -I "$lint" --message - 2>/dev/null; then
+        echo "pre-push: commit ${c:0:12}'s MESSAGE carries a private or denylisted address"
+        echo "          (or the check itself failed) — push blocked. Reword it with a hostname or"
+        echo "          a documentation-range address; a stale origin/main re-reads merged-in main"
+        echo "          commits, so 'git fetch' first; or re-push with --no-verify."
+        exit 1
+      fi
+    done
+  done
+fi
 
 # --- win: the Windows lane's clippy + rustdoc, locally ----------------------
 if touches "$WIN_PATHS"; then

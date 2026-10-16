@@ -1,0 +1,634 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+"""Refuse a NEW private-network address literal anywhere in the tracked tree.
+
+The go-forward rule of the homelab-exposure item
+(docs/release-engineering-followups.md): no IP literals for private hosts,
+hosts by name only, enforced by a check rather than by prose. It is a
+RATCHET, not a scrub: files that carry a literal today are listed in
+`scripts/private-address-allowlist.tsv`, each pinned by its hit count AND a
+digest of its literal set, so a grandfathered file can neither gain a literal
+nor swap one for another. The re-number scrub shrinks that list.
+
+Refused ranges: 10/8, 172.16/12, 192.168/16, 100.64/10 (CGNAT), 169.254/16
+(link-local), fc00/7 (ULA), fe80/10 (IPv6 link-local), and the IPv4-mapped
+IPv6 form of each IPv4 range. Loopback and the documentation ranges
+(192.0.2/24, 198.51.100/24, 203.0.113/24, 2001:db8/32) pass: a fixture that
+only needs "an address that is not loopback" belongs there.
+
+Shapes read, in file text AND in tracked paths:
+- a dotted quad, bare or with `:port`, `/prefix`, in a URL, with zero-padded
+  octets (read as decimal), with regex-escaped dots (`\\.`), netstat's
+  five-part `a.b.c.d.port`, and the reversed `d.c.b.a.in-addr.arpa`;
+- a quad with dashes (`ip-a-b-c-d`);
+- four octets, decimal or `0x` hex with an optional `u8` suffix, inside
+  `[...]`, `{...}`, `Ipv4Addr::new(...)` or `IPv4(...)`;
+- eight segments inside `Ipv6Addr::new(...)`;
+- any IPv6 literal the `ipaddress` module parses (zones and brackets too).
+A quad inside a longer dotted number (a 6+ part version string) is not an
+address and does not match.
+
+NOT read (stated, not hidden): whole-address integer/hex/octal encodings
+(`0xC0A80101`, `3232235777`, octal-read octets); an address split across
+lines or by string concatenation; encoded content (base64, percent- or
+HTML-entity escapes, look-alike dots); partial forms (`a.b.c.x`, three-part
+subnets, a ULA prefix with no `::`); a quad or dashed form directly after
+`digit.` / `digit-` (read as part of a longer number); an IPv6 literal glued
+to a key ending in a hex letter (`id:` + address; `listen:` + address is
+read); IPv6 forms that embed
+IPv4 other than `::ffff:`; binary files (a UTF-16 file with a BOM is read).
+
+Escape: a line carrying `private-address: fixture` is excused, that line
+only, for a test whose code under test classifies a private address (or a
+doc naming a range base). `third_party/<project>/` is exempt by path
+(vendored upstream text; the vendoring drift check sees any edit); the
+project-authored files directly under `third_party/` are not.
+
+Output names `path:line` and the range, NEVER the literal (a path carrying
+one is redacted), and never a digest of a NEW literal set: after the public
+flip a CI log is world-readable.
+
+    python3 -I scripts/check-private-addresses.py               # the tree
+    python3 -I scripts/check-private-addresses.py --test        # fixtures
+    python3 -I scripts/check-private-addresses.py --pin         # print the
+        # allow-list as the tree is now (run LOCALLY when the scrub re-pins)
+    python3 -I scripts/check-private-addresses.py --message F   # commit-msg
+    git log --format=%B A..B | ... --message -                  # pre-push
+    git diff -U0 A B | python3 -I scripts/check-private-addresses.py --diff
+
+`--message` and `--diff` also consult a LOCAL, untracked denylist of public
+infrastructure addresses (one address or CIDR per line, `#` comments) at
+$PROXENOS_ADDRESS_DENYLIST, else ~/.config/proxenos/address-denylist. A
+tracked list would publish what it protects. The tree mode never reads it:
+grandfathered evidence already carries such addresses, and CI has no list.
+"""
+import codecs
+import hashlib
+import ipaddress
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+ALLOWLIST = "scripts/private-address-allowlist.tsv"
+MARKER = "private-address: fixture"
+
+
+def _v4net(a, b, prefix):
+    return ipaddress.IPv4Network(((a << 24) | (b << 16), prefix))
+
+
+RANGES = [
+    ("10/8", _v4net(10, 0, 8)),
+    ("172.16/12", _v4net(172, 16, 12)),
+    ("192.168/16", _v4net(192, 168, 16)),
+    ("100.64/10 CGNAT", _v4net(100, 64, 10)),
+    ("169.254/16 link-local", _v4net(169, 254, 16)),
+    ("fc00/7 ULA", ipaddress.IPv6Network((0xFC00 << 112, 7))),
+    ("fe80/10 link-local", ipaddress.IPv6Network((0xFE80 << 112, 10))),
+]
+
+# A dotted run of 4 or 5 numbers (the fifth is netstat's port), dots plain or
+# regex-escaped. Not preceded by a digit or `digit.`, and not followed by
+# another `.digit`, so a component of a longer dotted number never matches.
+_SEP = r"(?:\\?\.)"
+DOTTED = re.compile(
+    r"(?<![0-9])(?<![0-9]\.)(?<![0-9]\\\.)"
+    rf"(\d+){_SEP}(\d+){_SEP}(\d+){_SEP}(\d+)(?:{_SEP}\d+)?"
+    rf"(?![0-9])(?!{_SEP}\d)")
+DASHED = re.compile(r"(?<![0-9])(?<![0-9]-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![0-9])(?!-\d)")
+_OCTET = r"\s*(0[xX][0-9a-fA-F]{1,2}|\d{1,3})(?:_?u8)?\s*"
+TUPLE = re.compile(
+    rf"(?:\[|\{{|Ipv4Addr::new\(|IPv4\(){_OCTET},{_OCTET},{_OCTET},{_OCTET}[\])}}]")
+_SEGMENT = r"\s*(0[xX][0-9a-fA-F]{1,4}|\d{1,5})(?:_?u16)?\s*"
+SEGMENTS = re.compile(r"Ipv6Addr::new\(" + ",".join([_SEGMENT] * 8) + r"\)")
+# Hex groups with at least two colons; `ipaddress` decides what is an address.
+# A `:` may precede it only after a non-hex character (`listen:` + address), so
+# a start inside a longer address never matches.
+V6 = re.compile(r"(?<![0-9A-Za-z.])(?<![0-9A-Fa-f:]:)\[?"
+                r"([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![0-9A-Za-z:])")
+ARPA = re.compile(r"\.in-addr\.arpa", re.IGNORECASE)
+
+
+def _int(text):
+    return int(text, 16) if text[:2].lower() == "0x" else int(text, 10)
+
+
+def _v4(octets):
+    values = [_int(o) for o in octets]
+    if any(v > 255 for v in values):
+        return None
+    return ipaddress.IPv4Address(bytes(values))
+
+
+def addresses(line):
+    """Every address literal on the line, in any range."""
+    found = []
+    for pattern in (DOTTED, DASHED, TUPLE):
+        for m in pattern.finditer(line):
+            addr = _v4(m.groups()[:4])
+            if addr is not None:
+                found.append(addr)
+                if pattern is DOTTED and ARPA.match(line, m.end()):
+                    found.append(_v4(m.groups()[3::-1]))
+    for m in SEGMENTS.finditer(line):
+        segments = [_int(s) for s in m.groups()]
+        if all(s <= 0xFFFF for s in segments):
+            found.append(ipaddress.IPv6Address(
+                b"".join(s.to_bytes(2, "big") for s in segments)))
+    for m in V6.finditer(line):
+        try:
+            addr = ipaddress.IPv6Address(m.group(1))
+        except ValueError:
+            continue
+        found.append(addr)
+        if addr.ipv4_mapped is not None:
+            found.append(addr.ipv4_mapped)
+    return found
+
+
+def private_label(addr):
+    for label, net in RANGES:
+        if addr.version == net.version and addr in net:
+            return label
+    return None
+
+
+def _private(line):
+    return [(a, label) for a in addresses(line) for label in [private_label(a)] if label]
+
+
+def private_hits(line):
+    """The range labels of the line's private literals (excused by the marker)."""
+    if MARKER in line:
+        return []
+    return [label for _, label in _private(line)]
+
+
+def shown(path):
+    """The path as output may print it: redacted when it carries a literal."""
+    return "<a path carrying a private literal>" if _private(path) else path
+
+
+def denylisted(line, denylist):
+    """1-based denylist entry numbers the line's literals fall in."""
+    hits = []
+    for addr in addresses(line):
+        for n, net in enumerate(denylist, 1):
+            if addr.version == net.version and addr in net:
+                hits.append(n)
+    return hits
+
+
+def denylist_path():
+    return Path(os.environ.get("PROXENOS_ADDRESS_DENYLIST")
+                or Path.home() / ".config/proxenos/address-denylist")
+
+
+def load_denylist():
+    """(networks, refusals) from the local denylist; ([], []) when absent."""
+    path = denylist_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], []
+    except OSError as e:
+        return [], [f"{path}: unreadable denylist ({e.strerror})"]
+    nets, refusals = [], []
+    for n, raw in enumerate(text.splitlines(), 1):
+        entry = raw.split("#", 1)[0].strip()
+        if not entry:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            refusals.append(f"{path}:{n}: not an address or CIDR")
+    return nets, refusals
+
+
+def parse_allowlist(text):
+    """({path: (count, digest, reason)}, refusals)."""
+    entries, refusals = {}, []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        fields = raw.split("\t")
+        if (len(fields) != 4 or not (fields[1].isascii() and fields[1].isdigit())
+                or not re.fullmatch(r"[0-9a-f]{16}", fields[2]) or not fields[3].strip()):
+            refusals.append(f"{ALLOWLIST}:{n}: not `path<TAB>count<TAB>digest<TAB>reason`")
+            continue
+        path, count, digest, reason = fields[0], int(fields[1]), fields[2], fields[3]
+        if any(c in path for c in "*?[") or path.endswith("/"):
+            refusals.append(f"{ALLOWLIST}:{n}: entries are files, never globs or directories")
+        elif path in entries:
+            refusals.append(f"{ALLOWLIST}:{n}: a path listed twice")
+        elif count == 0:
+            refusals.append(f"{ALLOWLIST}:{n}: a zero count; remove the entry")
+        else:
+            entries[path] = (count, digest, reason)
+    return entries, refusals
+
+
+def exempt(path):
+    return re.match(r"third_party/[^/]+/", path) is not None
+
+
+def scan(path, text):
+    """[(line, label)] for the file's unexcused private literals; line 0 = the path."""
+    hits = [(0, label) for label in private_hits(path)]
+    return hits + [(n, label) for n, line in enumerate(text.splitlines(), 1)
+                   for label in private_hits(line)]
+
+
+def digest(path, text):
+    """A digest of the file's unexcused literal multiset (never printed for a new one)."""
+    lits = sorted(str(a) for line in [path] + text.splitlines() if MARKER not in line
+                  for a, _ in _private(line))
+    return hashlib.sha256("\n".join(lits).encode()).hexdigest()[:16]
+
+
+def check_files(files, allow_text):
+    """files: {path: text}. Return (hits scanned, refusals)."""
+    entries, refusals = parse_allowlist(allow_text)
+    total = 0
+    for path in sorted(files):
+        if exempt(path):
+            if path in entries:
+                refusals.append(f"{ALLOWLIST}: {shown(path)}: under an exempt prefix; remove the entry")
+            continue
+        hits = scan(path, files[path])
+        total += len(hits)
+        allowed, pinned, _ = entries.get(path, (0, "", ""))
+        if len(hits) > allowed:
+            where = "" if not allowed else f" (allow-listed for {allowed}, found {len(hits)})"
+            for n, label in hits:
+                refusals.append(f"{shown(path)}:{n}: private-address literal ({label}){where}")
+        elif len(hits) < allowed:
+            refusals.append(f"{ALLOWLIST}: {shown(path)}: allow-listed for {allowed}, found "
+                            f"{len(hits)}; re-pin it LOCALLY with --pin (the ratchet only shrinks)")
+        elif hits and digest(path, files[path]) != pinned:
+            refusals.append(f"{shown(path)}: a grandfathered literal was changed or swapped for "
+                            f"another (same count, different set); a re-number scrub re-pins "
+                            f"it LOCALLY with --pin")
+    for path in sorted(set(entries) - set(files)):
+        refusals.append(f"{ALLOWLIST}: {shown(path)}: not a tracked text file; remove the entry")
+    return total, refusals
+
+
+def pin(files, allow_text):
+    """The allow-list as the tree is now, keeping each surviving entry's reason."""
+    entries, _ = parse_allowlist(allow_text)
+    head = [line for line in allow_text.splitlines() if line.startswith("#")]
+    rows = []
+    for path in sorted(files):
+        hits = [] if exempt(path) else scan(path, files[path])
+        if hits:
+            reason = entries.get(path, (0, "", "REASON NEEDED"))[2]
+            rows.append(f"{path}\t{len(hits)}\t{digest(path, files[path])}\t{reason}")
+    return "\n".join(head + rows) + "\n"
+
+
+def decode(data):
+    """Text, or None for a binary. A UTF-16 BOM is text (PowerShell 5.1's `>`)."""
+    if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        return data.decode("utf-16", "replace")
+    if b"\0" in data[:8192]:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+def tracked_files(root):
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
+                         check=True, capture_output=True).stdout
+    files = {}
+    for rel in out.decode("utf-8", "surrogateescape").split("\0"):
+        path = root / rel
+        if not rel or path.is_symlink() or not path.is_file():
+            continue
+        text = decode(path.read_bytes())
+        if text is not None:
+            files[rel] = text
+    return files
+
+
+def check_message(text, denylist):
+    """Refusals for commit message text. EVERY line is read, `#` lines too:
+    `git commit -m` keeps them (cleanup=whitespace). Only the verbose diff
+    below git's scissors line is skipped (git drops it)."""
+    refusals = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("# ------------------------ >8 ------------------------"):
+            break
+        for label in private_hits(line):
+            refusals.append(f"commit message line {n}: private-address literal ({label})")
+        for entry in denylisted(line, denylist):
+            refusals.append(f"commit message line {n}: denylisted address (entry {entry})")
+    return refusals
+
+
+def diff_path(header):
+    """The `b/` path of a `+++ ` header, unquoting git's C-style quoting."""
+    target = header[4:]
+    if target.startswith('"') and target.endswith('"'):
+        try:
+            raw = codecs.escape_decode(target[1:-1].encode("utf-8"))[0]
+        except ValueError:  # not git's quoting; read the path as written
+            raw = target[1:-1].encode("utf-8")
+        target = raw.decode("utf-8", "replace")
+    return target[2:] if target.startswith("b/") else None
+
+
+def check_diff(text, denylist, allowlisted):
+    """Refusals for the `+` lines of a `git diff -U0`. Allow-listed and exempt
+    paths skip the private check (CI's pinned ratchet covers them); the
+    denylist applies everywhere."""
+    refusals, path, n, prev = [], None, 0, ""
+    for line in text.splitlines():
+        if line.startswith("+++ ") and prev.startswith("--- "):
+            path = diff_path(line)
+            if path is not None and not exempt(path):
+                for label in private_hits(path):
+                    refusals.append(f"{shown(path)}: private-address literal in the path ({label})")
+        elif line.startswith("@@"):
+            m = re.match(r"@@ -\S+ \+(\d+)", line)
+            n = int(m.group(1)) if m else 0
+        elif line.startswith("+") and path is not None:
+            body = line[1:]
+            if not (exempt(path) or path in allowlisted):
+                for label in private_hits(body):
+                    refusals.append(f"{shown(path)}:{n}: private-address literal ({label})")
+            for entry in denylisted(body, denylist):
+                refusals.append(f"{shown(path)}:{n}: denylisted address (entry {entry})")
+            n += 1
+        prev = line
+    return refusals
+
+
+# --- self-test ---------------------------------------------------------------
+# Fixture addresses are assembled, never written as literals, so this file
+# needs no allow-list entry and no marker of its own (the tree mode reads it).
+
+def q(a, b, c, d, sep="."):
+    return sep.join(str(x) for x in (a, b, c, d))
+
+
+def octs(*parts):
+    return ", ".join(str(p) for p in parts)
+
+
+H = q(192, 168, 1, 2)
+# (name, line, refused?)
+LINE_CASES = [
+    ("plain quad", f"host {H} up", True),
+    ("quad with port", f"{H}:22", True),
+    ("quad in a URL", f"http://{H}:8000/v1", True),
+    ("user@quad", f"ssh dustin@{H}", True),
+    ("10/8", q(10, 1, 2, 3), True),
+    ("172.16/12 low edge", q(172, 16, 0, 1), True),
+    ("172.16/12 high edge", q(172, 31, 255, 254), True),
+    ("CIDR", q(10, 0, 0, 0) + "/8", True),
+    ("netstat port suffix", f"tcp4 0 0 {H}.22 *.* LISTEN", True),
+    ("netstat port suffix, 5 digits", f"{H}.51234 ESTABLISHED", True),
+    ("zero-padded octets", q("192", "168", "001", "002"), True),
+    ("leading-zero first octet", q("010", 0, 0, 1), True),
+    ("regex-escaped dots", q(192, 168, 1, 21, sep="\\."), True),
+    ("reverse DNS", q(2, 1, 168, 192) + ".in-addr.arpa", True),
+    ("reverse DNS, dig record", q(9, 1, 168, 192) + ".IN-ADDR.ARPA.\tIN\tPTR odin.", True),
+    ("dashed hostname", "ip-" + q(10, 0, 0, 1, sep="-") + ".internal", True),
+    ("dashed nip.io name", q(192, 168, 1, 9, sep="-") + ".nip.io", True),
+    ("bracketed octets", f"SocketAddr::from(([{octs(10, 0, 0, 7)}], 40001))", True),
+    ("Ipv4Addr::new", f"Ipv4Addr::new({octs(192, 168, 1, 9)})", True),
+    ("Ipv4Addr::new, u8 suffix", f"Ipv4Addr::new({octs('10u8', 0, 0, 1)})", True),
+    ("Ipv4Addr::from, u8 suffix", f"Ipv4Addr::from([{octs('10_u8', 0, 0, 1)}])", True),
+    ("hex octets", f"Ipv4Addr::new({octs('0x0a', 0, 0, 1)})", True),
+    ("C struct initializer", f"in_addr a = {{ {octs(10, 0, 0, 1)} }};", True),
+    ("Go net.IPv4", f"net.IPv4({octs(192, 168, 1, 1)})", True),
+    ("Ipv6Addr::new link-local", f"Ipv6Addr::new({octs('0xfe80', 0, 0, 0, 0, 0, 0, 1)})", True),
+    ("Ipv6Addr::new ULA", f"Ipv6Addr::new({octs('0xfd00', 0, 0, 0, 0, 0, 0, 1)})", True),
+    ("CGNAT", q(100, 64, 0, 1), True),
+    ("CGNAT high edge", q(100, 127, 255, 1), True),
+    ("IPv4 link-local", q(169, 254, 169, 254), True),
+    ("ULA", "fd" + "00::1", True),
+    ("ULA CIDR", "fd" + "52:6197::/48", True),
+    ("ULA fc half", "fc" + "00::/7", True),
+    ("IPv6 link-local", "fe" + "80::1%en0", True),
+    ("IPv6 link-local bracketed", "[fe" + "80::1]:22", True),
+    ("IPv6 after key:", "listen_addr:fe" + "80::1%en0", True),
+    ("IPv6 after ip:", "ip:fd" + "00::1", True),
+    ("IPv4-mapped dotted", "::ffff:" + H, True),
+    ("IPv4-mapped hex", "::ffff:c0a8:" + "102", True),
+    ("quad after a letter", "addr=" + H, True),
+    ("two on one line both refused", f"{H} -> {q(10, 0, 0, 9)}", True),
+    ("public address", q(8, 8, 8, 8), False),
+    ("public reverse DNS", q(8, 8, 8, 8) + ".in-addr.arpa", False),
+    ("loopback", q(127, 0, 0, 1) + ":8645", False),
+    ("documentation range 1", q(192, 0, 2, 9), False),
+    ("documentation range 2", q(198, 51, 100, 7), False),
+    ("documentation range 3", q(203, 0, 113, 1), False),
+    ("172.32 is public", q(172, 32, 0, 1), False),
+    ("172.15 is public", q(172, 15, 0, 1), False),
+    ("100.128 is public", q(100, 128, 0, 1), False),
+    ("wildcard", q(0, 0, 0, 0) + ":8645", False),
+    ("IPv6 documentation", "[2001:db" + "8::1]", False),
+    ("IPv6 loopback", "[::1]:8645", False),
+    ("ULA-looking group inside a longer address", "2001:db8:0:0:fd" + "00::1", False),
+    ("ULA-looking tail after a non-address hex run", "12345:fd" + "00::1", False),
+    ("quad inside a longer version", "1." + q(10, 0, 0, 1) + ".5", False),
+    ("six-part version", q(10, 0, 0, 1) + ".5.6", False),
+    ("a longer number (last octet over 255)", q(10, 0, 0, 1) + "234", False),
+    ("octet over 255", q(10, 0, 0, 256), False),
+    ("bracketed octet over 255", f"[{octs(10, 0, 0, 300)}]", False),
+    ("two-part range shorthand", "192.168/16 and 10/8", False),
+    ("a date", "2026-10-15", False),
+    ("unbracketed number list", "0usize, 10, 0, 0, 1, 16_383", False),
+    ("five-element array", f"[{octs(10, 0, 0, 1, 5)}]", False),
+    ("a clock time", "12:34:56", False),
+    ("hex with colons that is not IPv6", "fd:ab:cd", False),
+    ("a sha", "fd00aa11bb22cc33dd44ee55ff6600112233445566", False),
+    ("marker on the line", f"\"{H}\", // {MARKER}", False),
+]
+
+
+def self_test():
+    failures = rows = 0
+
+    def row(ok, name, detail=""):
+        nonlocal failures, rows
+        rows += 1
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}{detail}")
+
+    for name, line, refused in LINE_CASES:
+        got = bool(private_hits(line))
+        row(got == refused, f"{name}: {'refused' if refused else 'passes'}")
+    row(len(private_hits(f"{H} -> {q(10, 0, 0, 9)}")) == 2, "two literals on a line: two hits")
+
+    # The marker excuses its own line only.
+    files = {"a.rs": f"// {MARKER}\nlet x = \"{H}\";\n"}
+    row(bool(check_files(files, "")[1]), "marker on the line above: refused")
+
+    # Output never echoes the literal, in a line or in a path.
+    _, refs = check_files({"a.rs": f"x {H}\n"}, "")
+    row(refs == ["a.rs:1: private-address literal (192.168/16)"] and H not in refs[0],
+        "refusal names path:line and range, not the literal")
+    _, refs = check_files({f"logs/{H}.log": "clean\n"}, "")
+    row(len(refs) == 1 and H not in refs[0] and ":0:" in refs[0],
+        "a literal in a path: refused, the path redacted")
+    _, refs = check_files({f"logs/{H}.log": f"{H}\n"}, "")
+    row(len(refs) == 2 and not any(H in r for r in refs), "a literal in a path and its text: redacted")
+
+    # The pinned ratchet.
+    two = {"e.txt": f"{H}\n{H}\n"}
+    pinned = pin(two, "")
+    row(not check_files(two, pinned)[1], "allow-listed at its pinned count and set: passes")
+    row(H not in pinned, "the allow-list pins no literal")
+    row(bool(check_files({"e.txt": f"{H}\n{H}\n{H}\n"}, pinned)[1]),
+        "one more than allow-listed: refused")
+    row(any("allow-listed for 2, found 1" in r for r in check_files({"e.txt": f"{H}\n"}, pinned)[1]),
+        "fewer than allow-listed: refused (re-pin)")
+    swapped = {"e.txt": f"{H}\n{q(10, 9, 9, 9)}\n"}
+    refs = check_files(swapped, pinned)[1]
+    row(any("swapped" in r for r in refs) and not any(q(10, 9, 9, 9) in r for r in refs),
+        "same count, a literal swapped: refused, nothing printed")
+    marked = {"e.txt": f"{H}\n{H}\n{q(10, 9, 9, 9)} {MARKER}\n"}
+    row(not check_files(marked, pinned)[1], "a marked line beside pinned literals: passes")
+    row(not check_files({"e.txt": "none\n"}, "")[1], "clean file, no entry: passes")
+    row(any("not a tracked" in r for r in check_files({}, "gone.txt\t1\t" + "0" * 16 + "\tx\n")[1]),
+        "entry for an absent file: refused")
+    row(any("zero count" in r for r in check_files(two, "e.txt\t0\t" + "0" * 16 + "\tx\n")[1]),
+        "zero count: refused")
+    row(any("never globs" in r for r in check_files(two, pinned + "docs/*\t2\t" + "0" * 16 + "\tx\n")[1]),
+        "glob entry: refused")
+    row(any("<TAB>reason" in r for r in check_files(two, "e.txt\t2\t" + "0" * 16 + "\t \n")[1]),
+        "entry with a blank reason: refused")
+    row(any("<TAB>reason" in r for r in check_files(two, "e.txt\t²\t" + "0" * 16 + "\tx\n")[1]),
+        "non-ASCII digit count: refused, no crash")
+    row(any("listed twice" in r for r in check_files(two, pinned + pinned.splitlines()[-1] + "\n")[1]),
+        "duplicate entry: refused")
+    new = {"docs/r/new.txt": f"{H}\n", "docs/r/old.txt": f"{H}\n"}
+    row(bool(check_files(new, pin({"docs/r/old.txt": f"{H}\n"}, ""))[1]),
+        "a NEW file beside a grandfathered one: refused")
+    row(not check_files({"third_party/x/a.rs": f"{H}\n"}, "")[1], "third_party/<project>/: exempt")
+    row(bool(check_files({"third_party/x.patch": f"+{H}\n"}, "")[1]),
+        "a project-authored file directly under third_party/: refused")
+    row(pin({"e.txt": "x\n"}, "# head\n") == "# head\n", "--pin keeps the header, drops clean files")
+    kept = pinned.replace("REASON NEEDED", "evidence")
+    row(pin(two, kept) == kept, "--pin keeps an entry's reason")
+
+    # The commit message arm.
+    deny = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
+    row(bool(check_message(f"fix: x\n\nseen at {H}\n", [])), "message with a literal: refused")
+    row(bool(check_message(f"fix: x\n\n#590 moved to {H}\n", [])),
+        "message `#` line (kept by -m): refused")
+    row(not check_message("fix: x\n\n# ------------------------ >8 ------------------------\n"
+                          f"+{H}\n", []), "message below the scissors line: ignored")
+    row(not check_message(f"fix: x\n\n{H} {MARKER}\n", []), "message line with the marker: passes")
+    msg = check_message(f"fix: x\n\nrelay {q(203, 0, 113, 50)}\n", deny)
+    row(msg == ["commit message line 3: denylisted address (entry 1)"],
+        "message with a denylisted public address: refused, entry not literal")
+
+    # The pre-push diff arm.
+    diff = (f"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,0 +5,3 @@\n"
+            f"+ok\n+x {H}\n")
+    row(check_diff(diff, [], set()) == ["a.rs:6: private-address literal (192.168/16)"],
+        "diff: an added literal refused at its new line number")
+    row(not check_diff(diff.replace("+x", "-x"), [], set()), "diff: a removed literal passes")
+    row(not check_diff(diff, [], {"a.rs"}), "diff: an allow-listed path is left to CI's pin")
+    pub = diff.replace(H, q(203, 0, 113, 9))
+    row(bool(check_diff(pub, deny, {"a.rs"})), "diff: a denylisted address refused even allow-listed")
+    row(not check_diff(diff.replace("b/a.rs", "/dev/null"), [], set()), "diff: a deleted file passes")
+    plusplus = diff.replace("+ok\n", "+++ not a header\n")
+    row(check_diff(plusplus, [], set()) == ["a.rs:6: private-address literal (192.168/16)"],
+        "diff: an added `++` content line is not a header")
+    quoted = diff.replace("+++ b/a.rs", '+++ "b/\\303\\274.rs"')
+    row(check_diff(quoted, [], set()) == ["ü.rs:6: private-address literal (192.168/16)"],
+        "diff: a C-quoted path is unquoted and checked")
+    odd = diff.replace("+++ b/a.rs", '+++ "b/a\\x.rs\\"')
+    row(len(check_diff(odd, [], set())) == 1, "diff: a malformed quoted path is read, no crash")
+    named = diff.replace("+++ b/a.rs", f"+++ b/{H}.rs").replace(f"+x {H}\n", "")
+    refs = check_diff(named, [], set())
+    row(len(refs) == 1 and H not in refs[0], "diff: a literal in a new path: refused, redacted")
+
+    # The denylist loader.
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "deny"
+        p.write_text(f"# infra\n{q(203, 0, 113, 50)}\n2001:db8::/32  # v6\nnonsense\n")
+        old = os.environ.get("PROXENOS_ADDRESS_DENYLIST")
+        os.environ["PROXENOS_ADDRESS_DENYLIST"] = str(p)
+        try:
+            nets, refs = load_denylist()
+            row(len(nets) == 2 and len(refs) == 1, "denylist: two entries, one bad line refused")
+            os.environ["PROXENOS_ADDRESS_DENYLIST"] = str(Path(tmp) / "absent")
+            row(load_denylist() == ([], []), "denylist absent: nothing loaded, nothing refused")
+        finally:
+            if old is None:
+                del os.environ["PROXENOS_ADDRESS_DENYLIST"]
+            else:
+                os.environ["PROXENOS_ADDRESS_DENYLIST"] = old
+
+        # Tree mode reads `git ls-files`: an untracked file is not scanned, a
+        # binary is skipped, a UTF-16 file is read, a symlink is not followed.
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        (repo / "a.txt").write_text(f"{H}\n")
+        (repo / "bin.dat").write_bytes(b"\0" + H.encode())
+        (repo / "u16.txt").write_bytes(f"x {H}\n".encode("utf-16"))
+        (repo / "untracked.txt").write_text(f"{H}\n")
+        (repo / "link.txt").symlink_to(repo / "untracked.txt")
+        subprocess.run(git + ["add", "a.txt", "bin.dat", "u16.txt", "link.txt"], check=True)
+        files = tracked_files(repo)
+        row(sorted(files) == ["a.txt", "u16.txt"],
+            "tree: tracked text only (no binary, symlink, untracked)")
+        row(bool(scan("u16.txt", files.get("u16.txt", ""))), "tree: a UTF-16 file's literal is found")
+
+    print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
+    return failures == 0
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--test"]:
+        sys.exit(0 if self_test() else 1)
+    allow_path = ROOT / ALLOWLIST
+    allow_text = allow_path.read_text(encoding="utf-8") if allow_path.exists() else ""
+    if args == ["--pin"]:
+        sys.stdout.write(pin(tracked_files(ROOT), allow_text))
+        return
+    if args and args[0] in ("--message", "--diff") and not denylist_path().exists():
+        # Every run says so: without the list, nothing here stops a public
+        # infrastructure address.
+        print(f"note: no address denylist at {denylist_path()}; public infrastructure "
+              f"addresses are NOT checked", file=sys.stderr)
+    if len(args) == 2 and args[0] == "--message":
+        denylist, refusals = load_denylist()
+        text = (sys.stdin.read() if args[1] == "-"
+                else Path(args[1]).read_text(encoding="utf-8", errors="replace"))
+        refusals += check_message(text, denylist)
+    elif args == ["--diff"]:
+        denylist, refusals = load_denylist()
+        refusals += check_diff(sys.stdin.read(), denylist, set(parse_allowlist(allow_text)[0]))
+    elif not args:
+        total, refusals = check_files(tracked_files(ROOT), allow_text)
+        if not refusals:
+            print(f"ok: no new private-address literal; {total} grandfathered in "
+                  f"{len(parse_allowlist(allow_text)[0])} allow-listed file(s)")
+            return
+    else:
+        sys.exit("usage: check-private-addresses.py [--test | --pin | --message FILE|- | --diff]")
+    for r in refusals:
+        print(r)
+    if refusals:
+        print(f"FAILED: {len(refusals)} refusal(s). Use a hostname, a documentation-range "
+              f"address (192.0.2/24), or mark a classifying fixture `{MARKER}`; "
+              f"see the header of scripts/check-private-addresses.py")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
