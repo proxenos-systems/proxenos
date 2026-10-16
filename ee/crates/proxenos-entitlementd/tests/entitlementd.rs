@@ -3051,22 +3051,62 @@ mod appstore_fixtures {
     }
 }
 
-/// Everything the service logs, for [`no_route_logs_a_per_root_identifier`].
-#[derive(Clone, Default)]
-struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+std::thread_local! {
+    /// This thread's capture buffer; `None` while the thread captures nothing.
+    static CAPTURE: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+}
 
-impl std::io::Write for Captured {
+/// The process-wide writer: appends to the CALLING thread's buffer when that
+/// thread turned capture on, and drops the bytes otherwise.
+struct ThreadCapture;
+
+impl std::io::Write for ThreadCapture {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .expect("capture lock")
-            .extend_from_slice(bytes);
+        CAPTURE.with(|buffer| {
+            if let Some(buffer) = buffer.borrow_mut().as_mut() {
+                buffer.extend_from_slice(bytes);
+            }
+        });
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+/// Start capturing, on this thread, what the service logs at `info` (the
+/// level `compose.yaml` ships).
+///
+/// Why a GLOBAL subscriber, installed once, and not the thread-local
+/// `set_default` guard the root workspace's F-51 rule prefers: CI runs this
+/// binary under plain `cargo test`, every test in one process, in parallel.
+/// A callsite first hit on another test's thread, with no subscriber there,
+/// could stay disabled for this thread's scoped subscriber (tracing's
+/// per-callsite interest cache). The capture then missed lines in 5 of 5
+/// local `cargo test` runs, and passed alone and under `--test-threads=1`.
+/// With one global dispatcher the interest is the same on every thread. F-51's
+/// two failures cannot occur here: the install runs once (`Once`), and each
+/// thread reads only its own buffer.
+fn capture_this_thread() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_env_filter("info")
+                .with_ansi(false)
+                .with_writer(|| ThreadCapture)
+                .finish(),
+        )
+        .expect("nothing else in this binary installs a subscriber");
+    });
+    CAPTURE.with(|buffer| *buffer.borrow_mut() = Some(Vec::new()));
+}
+
+/// Stop capturing on this thread and return what was written.
+fn captured_on_this_thread() -> String {
+    let bytes = CAPTURE.with(|buffer| buffer.borrow_mut().take().unwrap_or_default());
+    String::from_utf8(bytes).expect("the formatter writes UTF-8")
 }
 
 /// `future/0189` and ADR 0028 binding rule 10: at `info` (the level
@@ -3079,20 +3119,11 @@ impl std::io::Write for Captured {
 /// for field names. Row ids are small integers no grep can tell apart from a
 /// timestamp digit; their removal is pinned by review, not here.
 ///
-/// The subscriber is the thread-local `set_default` guard (the root
-/// workspace's F-51 rule: never a global install in tests); `#[tokio::test]`
-/// is current-thread, so every route runs on the thread it covers.
+/// The capture is per-thread ([`capture_this_thread`]); `#[tokio::test]` is
+/// current-thread, so every route runs on the thread it covers.
 #[tokio::test]
 async fn no_route_logs_a_per_root_identifier() {
-    let captured = Captured::default();
-    let sink = captured.clone();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_env_filter("info")
-            .with_ansi(false)
-            .with_writer(move || sink.clone())
-            .finish(),
-    );
+    capture_this_thread();
 
     let h = rail_harness().await;
     let txn = "2000000000000401";
@@ -3142,8 +3173,7 @@ async fn no_route_logs_a_per_root_identifier() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    let journal = String::from_utf8(captured.0.lock().expect("capture lock").clone())
-        .expect("the formatter writes UTF-8");
+    let journal = captured_on_this_thread();
     // The instrument fires: every path above wrote its line.
     for line in [
         "subscription bound",

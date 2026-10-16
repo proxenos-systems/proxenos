@@ -1535,16 +1535,17 @@ item below is indexed by `results/T8.1.jsonl`, registered in
 
 - **T8-1 — the preconditions and RT2-03 shipped (B1; future/0188 and
   future/0189 Resolved)** Five parts.
-  - **0188, at the default filter:**
-    - agora's journal formatter prints no span fields;
-    - the iroh crates (`iroh_relay` and `iroh`) are capped at `error` by a
-      filter on the journal layer, which no `RUST_LOG` can widen;
-    - every access line, and every coordinator line's device id, is at
-      `debug` (`crates/proxenos-agora/src/logging.rs`, `events.rs`, and
-      `proxenos-mesh`'s `coord_server.rs`).
+  - **0188**, as three measures on agora's journal layer that no
+    `RUST_LOG` can move (`crates/proxenos-agora/src/logging.rs`):
+    - an allow-list: below `error`, only agora's own targets;
+    - no span fields;
+    - no identifying field (`peer`, `endpoint_id`, `slot`,
+      `connection_id`).
 
-    A `debug` filter still journals device ids. The operator's build-time
-    gate (2026-10-16) is T8.6's.
+    Access lines are also at `debug` (`events.rs`). proxd's embedded
+    coordinator is unchanged (operator ruling, 2026-10-16). An identifier
+    in a message's text is not caught; the operator's build-time gate is
+    T8.6's.
   - **Rule 1's paid-box change:** a non-PAID tier is refused as
     `invalid voucher (unknown_issuer)`, byte for byte, with no tier in any
     line (`access.rs`).
@@ -1573,10 +1574,11 @@ item below is indexed by `results/T8.1.jsonl`, registered in
     - `local_twin::the_journal_names_no_client` (the access line spliced
       back to `info`);
     - `logging::tests::{no_line_carries_an_enclosing_spans_fields,
-      iroh_relay_is_error_only_whatever_rust_log_says}` (the default
-      formatter; the layer filter dropped);
-    - `publish_pushes_notify_and_tears_down_the_revoked_member` (a peer
-      spliced back onto a coordinator `info` line);
+      only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says,
+      no_line_prints_an_identifying_field}` (the default formatter; the
+      allow-list removed; the field drop removed);
+    - `publish_pushes_notify_and_tears_down_the_revoked_member` (the field
+      drop removed);
     - `access::tests::a_tier_mismatch_is_refused_as_an_unknown_issuer`
       (its arm removed);
     - `entitlementd::no_route_logs_a_per_root_identifier` (the root spliced

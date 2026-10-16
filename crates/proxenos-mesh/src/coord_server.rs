@@ -99,8 +99,7 @@ const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
 /// the distinction from the slot's own event stream. Two kill paths reading
 /// state at two moments is the shape that produced this bug.
 fn close_revoked(conn: &Arc<dyn MeshConn>, peer: &MeshId) {
-    tracing::info!(target: "agora", "coord_conn_revoked");
-    tracing::debug!(target: "agora", peer = %hex(peer), "coord_conn_revoked");
+    tracing::info!(target: "agora", peer = %hex(peer), "coord_conn_revoked");
     conn.close(CLOSE_REVOKED, b"revoked");
 }
 
@@ -376,23 +375,16 @@ pub async fn serve_conn(
     shutdown: CancellationToken,
 ) {
     let peer = conn.peer_id();
-    // Every connection-lifecycle line names its event at `info` and its peer
-    // only at `debug` (future/0188): a peer id is a device identifier, and on
-    // a hosted relay the device is a stranger's. The `debug` twin keeps one
-    // `RUST_LOG` away the per-seat view an operator debugging a seat needs.
-    tracing::info!(target: "agora", "coord_conn_opened");
-    tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
     let mut epoch_rx = state.subscribe();
     // Mark the current epoch as seen (notify announces CHANGES), THEN
     // recheck membership — any install that raced this subscription is
     // caught by the check; any later one fires the watch.
     let _ = *epoch_rx.borrow_and_update();
     if !state.is_member(&peer) {
-        tracing::info!(target: "agora", "coord_conn_revoked");
-        tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
+        tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
         conn.close(CLOSE_REVOKED, b"revoked");
-        tracing::info!(target: "agora", "coord_conn_closed");
-        tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+        tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
         return;
     }
 
@@ -411,8 +403,7 @@ pub async fn serve_conn(
                 // Lockstep teardown first — a revoked member must not get
                 // a notify.
                 if !state.is_member(&peer) {
-                    tracing::info!(target: "agora", "coord_conn_revoked");
-                    tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
+                    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
                     conn.close(CLOSE_REVOKED, b"revoked");
                     break;
                 }
@@ -426,8 +417,7 @@ pub async fn serve_conn(
                     )
                     .await;
                 }
-                tracing::info!(target: "agora", epoch, "notify_pushed");
-                tracing::debug!(target: "agora", peer = %hex(&peer), epoch, "notify_pushed");
+                tracing::info!(target: "agora", peer = %hex(&peer), epoch, "notify_pushed");
             }
             res = conn.accept_stream() => {
                 let mut stream = match res {
@@ -452,8 +442,7 @@ pub async fn serve_conn(
             }
         }
     }
-    tracing::info!(target: "agora", "coord_conn_closed");
-    tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
 }
 
 /// A hosted per-slot serving context (byzantion/10.2) — what
@@ -504,8 +493,7 @@ pub async fn serve_conn_routed(
     shutdown: CancellationToken,
 ) {
     let peer = conn.peer_id();
-    tracing::info!(target: "agora", "coord_conn_opened");
-    tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
 
     // Phase 1 — accept streams until the FIRST fetch binds a slot. There is no
     // epoch arm yet (no slot to watch). Publish/directory before a successful
@@ -527,8 +515,7 @@ pub async fn serve_conn_routed(
                 biased;
                 _ = shutdown.cancelled() => {
                     conn.close(CLOSE_SHUTDOWN, b"shutdown");
-                    tracing::info!(target: "agora", "coord_conn_closed");
-                    tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+                    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
                     return None;
                 }
                 res = conn.accept_stream() => {
@@ -602,8 +589,7 @@ pub async fn serve_conn_routed(
             // elapsed time for every unbound connection, so it is not an oracle.
             tracing::debug!(target: "agora", peer = %hex(&peer), "coord bind deadline; closing unbound");
             conn.close(CLOSE_PROTOCOL_ERROR, b"bind-deadline");
-            tracing::info!(target: "agora", "coord_conn_closed");
-            tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+            tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
             return;
         }
     };
@@ -702,8 +688,7 @@ pub async fn serve_conn_routed(
             }
         }
     }
-    tracing::info!(target: "agora", "coord_conn_closed");
-    tracing::debug!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
 }
 
 /// A `Publish`/directory request arrived before any successful fetch bound the

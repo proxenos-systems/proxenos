@@ -217,6 +217,10 @@ impl Subscription {
 pub enum RootStatus {
     /// No row of the requested tier exists for this root (the 404 arm).
     Unknown,
+    /// No row of the requested tier exists, and an ACTIVE row's plan buys no
+    /// tier at all (RT2-03's table). Answered exactly as [`Self::Unknown`];
+    /// distinct only so the route can warn the operator.
+    Unredeemable,
     /// Rows of the tier exist but none entitles at `now` (the 403 arm).
     Inactive,
     /// A row of the tier entitles at `now`; carries the one selected.
@@ -927,28 +931,22 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         // (RT2-03). Filtering after selection would let an older row of
         // another plan be the one selected and hide a valid row of this tier.
         let all = self.rows_for_root(root_pub_hash).await?;
-        // An active row that buys no tier at all (a plan outside the table)
-        // mints nothing and would otherwise answer 404 without a trace; this
-        // is the operator's one signal. Counts only: no per-root identifier
-        // (future/0189). A row of ANOTHER tier is not this, and stays quiet.
-        let unredeemable = all
-            .iter()
-            .filter(|row| {
-                row.active_at(now_unix) && redemption_tier(row.rail, row.plan.as_deref()).is_none()
-            })
-            .count();
-        if unredeemable > 0 {
-            tracing::warn!(
-                rows = unredeemable,
-                "an active row's plan buys no voucher tier (RT2-03's table)"
-            );
-        }
+        // An active row that buys no tier at all (a plan outside the table) is
+        // reported as such, so the route can tell the operator; a row of
+        // ANOTHER tier is not this.
+        let unredeemable = all.iter().any(|row| {
+            row.active_at(now_unix) && redemption_tier(row.rail, row.plan.as_deref()).is_none()
+        });
         let rows: Vec<Subscription> = all
             .into_iter()
             .filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))
             .collect();
         if rows.is_empty() {
-            return Ok(RootStatus::Unknown);
+            return Ok(if unredeemable {
+                RootStatus::Unredeemable
+            } else {
+                RootStatus::Unknown
+            });
         }
         // A live row this deployment may not redeem is the case worth a line:
         // it is the sandbox->production flip on an un-wiped volume, and an

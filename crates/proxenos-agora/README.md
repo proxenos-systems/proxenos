@@ -29,13 +29,14 @@ deployment-authored snapshot file (re-read on SIGHUP; the service never
 writes it). Restart ⇒ deny-all until re-fed by the deploy channel. The
 operational event stream (JSONL) is deployment-configurable; a strict-ZDR
 deployment ships it off-box or disables it. Disabling it is only half the
-mitigation, because every event is also traced. Every access event names a
-device's endpoint id (and a slot-attributed one a tenant's `root_pub_hash`),
-so all of them trace at `debug` and stay off a journal under the default
-`info` filter; a deployment that raises `RUST_LOG` to `debug` puts them on
-disk with the sink unset. The journal formatter prints no span fields (iroh's
-`conn` span carries the client's IP and port), and the iroh crates (`iroh`,
-`iroh_relay`) are held at `error` whatever `RUST_LOG` says (`future/0188`; `src/logging.rs`).
+mitigation, because every event is also traced. The journal subscriber
+(`src/logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move:
+below `error`, only agora's own targets reach it (an allow-list; iroh and its
+network stack write peer addresses into their own warnings); no line prints a
+span's fields (iroh's `conn` span carries the client's IP and port); and no
+line prints an identifying field (`peer`, `endpoint_id`, `slot`,
+`connection_id`). Access events also trace at `debug`. Changing any of this
+is a rebuild.
 
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because

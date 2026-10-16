@@ -11,17 +11,18 @@
 //! used to carry the client's IP and port next to its endpoint id. Three
 //! measures, each enough for a different line:
 //!
-//! - **No span context at all.** [`SpanlessFormat`] writes the time, level,
-//!   target and the event's OWN fields. A span field cannot reach the journal
-//!   through any line, whatever the filter says.
-//! - **The iroh crates at `error`, always.** iroh writes peer addresses into
-//!   some WARN messages themselves, not only into span fields: iroh-relay's
-//!   actor-error path, and iroh's own path pinging on the coordinator's
-//!   endpoint (a seat's direct address). Formatting alone cannot hold. The cap is a filter on the
-//!   journal layer itself, outside `RUST_LOG`'s reach: no directive (a more
-//!   specific target such as `iroh_relay::server=trace`, or a span-scoped one
-//!   such as `[conn]=warn`) can widen it. Widening it is a rebuild,
-//!   deliberately.
+//! - **An allow-list, outside `RUST_LOG`'s reach.** Below `error`, the journal
+//!   admits only agora's own targets (`journal_admits`). Every other crate
+//!   (iroh, iroh-relay, the QUIC and network stack under them, the shared
+//!   `proxenos-mesh`) reaches it only at `error`: iroh writes peer addresses
+//!   into WARN messages themselves, and no list of crates to deny stays
+//!   complete. The filter sits on the journal layer, so no directive (a more
+//!   specific target, or a span-scoped one such as `[conn]=warn`) widens it.
+//!   Widening it is a rebuild, deliberately.
+//! - **No span context, and no identifying field.** [`SpanlessFormat`] writes
+//!   the time, level, target and the event's OWN fields, minus
+//!   [`IDENTIFYING_FIELDS`]. A span field never reaches the journal, and
+//!   neither does a peer id, whatever the line's level or crate.
 //! - **Access lines at `debug`** ([`crate::events`]): an endpoint id is a
 //!   device identifier, slot or no slot.
 
@@ -41,14 +42,18 @@ use tracing_subscriber::{Layer as _, fmt as tsfmt};
 /// The filter when `RUST_LOG` is unset or does not parse.
 const DEFAULT_FILTER: &str = "info";
 
-/// The target prefix held at `error`: `iroh` and `iroh_relay` alike (see
-/// the module docs).
-const HELD_TARGET: &str = "iroh";
+/// Fields the journal never prints, on any line: device and slot identifiers.
+/// `peer` is the shared coordinator's (`proxenos_mesh::coord_server`, which
+/// keeps it at `info` for proxd's owner-run seats); the rest are agora's own.
+pub const IDENTIFYING_FIELDS: [&str; 4] = ["peer", "endpoint_id", "slot", "connection_id"];
 
-/// Whether the journal layer may write `meta`: anything `RUST_LOG` enabled,
-/// except an iroh-family event or span above `error`.
+/// Whether the journal layer may write `meta`: agora's own targets at
+/// whatever `RUST_LOG` enables, and every other target only at `error`.
+/// `agora` is the target agora's coordinator half logs under (its store,
+/// and the shared `coord_server`).
 fn journal_admits(meta: &Metadata<'_>) -> bool {
-    !(meta.target().starts_with(HELD_TARGET) && *meta.level() > Level::ERROR)
+    let target = meta.target();
+    target == "agora" || target.starts_with("proxenos_agora") || *meta.level() <= Level::ERROR
 }
 
 /// The subscriber `main` installs. `rust_log` is `RUST_LOG`'s value, passed in
@@ -70,9 +75,9 @@ where
 }
 
 /// A `log` record bridged into tracing arrives at a shared callsite whose
-/// target is `log`; its real target rides the `log.target` field (the field
-/// formatter skips `log.*` fields). This is what the default formatter's
-/// `normalized_metadata` reads, without a direct `tracing-log` dependency.
+/// target is `log`; its real target rides the `log.target` field. This is
+/// what the default formatter's `normalized_metadata` reads, without a direct
+/// `tracing-log` dependency.
 struct LogTarget(Option<String>);
 
 impl Visit for LogTarget {
@@ -85,9 +90,47 @@ impl Visit for LogTarget {
     fn record_debug(&mut self, _field: &Field, _value: &dyn fmt::Debug) {}
 }
 
-/// `<time> <LEVEL> <target>: <event fields>` — the default text layout minus
-/// the span context. [`subscriber`] also turns ANSI colour off: the journal is
-/// the reader, and escape codes in field names defeat a plain `grep`.
+/// The event's own fields as `message name=value …`, minus
+/// [`IDENTIFYING_FIELDS`] and the bridge's `log.*` bookkeeping.
+struct JournalFields<'a, 'w> {
+    writer: &'a mut Writer<'w>,
+    result: fmt::Result,
+}
+
+impl Visit for JournalFields<'_, '_> {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.write(format_args!("{value} "));
+        } else {
+            self.record_debug(field, &value);
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        let name = field.name();
+        if IDENTIFYING_FIELDS.contains(&name) || name.starts_with("log.") {
+            return;
+        }
+        if name == "message" {
+            self.write(format_args!("{value:?} "));
+        } else {
+            self.write(format_args!("{name}={value:?} "));
+        }
+    }
+}
+
+impl JournalFields<'_, '_> {
+    fn write(&mut self, args: fmt::Arguments<'_>) {
+        if self.result.is_ok() {
+            self.result = self.writer.write_fmt(args);
+        }
+    }
+}
+
+/// `<time> <LEVEL> <target>: <message> <fields>` — the default text layout
+/// minus the span context and the identifying fields. [`subscriber`] also
+/// turns ANSI colour off: the journal is the reader, and escape codes in
+/// field names defeat a plain `grep`.
 pub struct SpanlessFormat;
 
 impl<S, N> FormatEvent<S, N> for SpanlessFormat
@@ -97,7 +140,7 @@ where
 {
     fn format_event(
         &self,
-        ctx: &FmtContext<'_, S, N>,
+        _ctx: &FmtContext<'_, S, N>,
         mut writer: Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
@@ -109,7 +152,12 @@ where
         }
         let target = bridged.0.as_deref().unwrap_or(meta.target());
         write!(writer, " {:>5} {target}: ", meta.level())?;
-        ctx.format_fields(writer.by_ref(), event)?;
+        let mut fields = JournalFields {
+            writer: &mut writer,
+            result: Ok(()),
+        };
+        event.record(&mut fields);
+        fields.result?;
         writeln!(writer)
     }
 }
@@ -163,30 +211,29 @@ mod tests {
         );
     }
 
-    /// `iroh_relay` stays at `error` whatever `RUST_LOG` asks for: iroh writes
-    /// peer addresses into WARN messages themselves. Three shapes: `debug`
-    /// alone; a target MORE specific than the hold's (EnvFilter consults
-    /// longer targets first); and a span-scoped directive, which bypasses
-    /// static target directives entirely.
+    /// Below `error`, only agora's own targets reach the journal, whatever
+    /// `RUST_LOG` asks for: iroh and iroh-relay write peer addresses into WARN
+    /// messages themselves, and the QUIC/network stack under them is not a
+    /// list anyone keeps complete. Three `RUST_LOG` shapes: `debug` alone; a
+    /// target MORE specific than any default (EnvFilter consults longer
+    /// targets first); and a span-scoped directive, which bypasses static
+    /// target directives entirely.
     #[test]
-    fn iroh_relay_is_error_only_whatever_rust_log_says() {
+    fn only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says() {
         for rust_log in ["debug", "iroh_relay::server=trace", "[conn]=trace"] {
             let out = written(Some(rust_log), || {
                 let span = tracing::info_span!("conn", peer = %"203.0.113.7:4433");
                 let _entered = span.enter();
-                tracing::warn!(
-                    target: "iroh_relay::server::client",
-                    "peer 203.0.113.7:4433 errored"
-                );
-                tracing::warn!(
-                    target: "iroh::socket::remote_map::remote_state",
-                    "failed to ping path addr=203.0.113.7:4433"
-                );
+                tracing::warn!(target: "iroh_relay::server::client", "peer 203.0.113.7:4433 errored");
+                tracing::warn!(target: "iroh::socket", "peer 203.0.113.7:4433 errored");
+                tracing::warn!(target: "noq_udp", "peer 203.0.113.7:4433 errored");
+                tracing::warn!(target: "netwatch", "peer 203.0.113.7:4433 errored");
+                tracing::warn!(target: "proxenos_mesh::endpoint", "addr 203.0.113.7:4433");
                 tracing::error!(target: "iroh_relay::server", "an iroh error line");
             });
             assert!(
                 !out.contains("203.0.113.7"),
-                "{rust_log}: an iroh warn passed: {out}"
+                "{rust_log}: a foreign warn passed: {out}"
             );
             assert!(
                 out.contains("an iroh error line"),
@@ -195,25 +242,56 @@ mod tests {
         }
         let out = written(Some("debug"), || {
             tracing::debug!(target: "proxenos_agora::events", "an agora debug line");
+            tracing::info!(target: "agora", "a coordinator info line");
         });
         assert!(
             out.contains("an agora debug line"),
             "RUST_LOG must still apply: {out}"
         );
+        assert!(
+            out.contains("a coordinator info line"),
+            "`agora` is agora's: {out}"
+        );
     }
 
-    /// A `log`-crate record (rustls, in the TLS path) is journaled under its
-    /// own target, not the bridge's shared `log` callsite. The event below has
-    /// the bridge's shape: target `log`, the real one in `log.target`.
+    /// No identifying field is printed, on agora's own lines or the shared
+    /// coordinator's, at any level: the VALUE is absent, not just the name.
+    #[test]
+    fn no_line_prints_an_identifying_field() {
+        let out = written(Some("debug"), || {
+            tracing::info!(target: "agora", peer = %"aa11bb22cc33", epoch = 7u64, "notify_pushed");
+            tracing::debug!(
+                target: "proxenos_agora::events",
+                endpoint_id = "dd44ee55ff66",
+                slot = "0011223344",
+                connection_id = "c9",
+                event = "allow",
+                "relay access event"
+            );
+        });
+        for value in ["aa11bb22cc33", "dd44ee55ff66", "0011223344", "c9"] {
+            assert!(!out.contains(value), "{value} printed: {out}");
+        }
+        assert!(out.contains("notify_pushed epoch=7"), "{out}");
+        assert!(out.contains("relay access event event=\"allow\""), "{out}");
+    }
+
+    /// A `log`-crate record (rustls, in the TLS path) that reaches the
+    /// journal (at `error`: it is not agora's) is printed under its own
+    /// target, not the bridge's shared `log` callsite; below `error` it does
+    /// not reach the journal at all. The events below have the bridge's
+    /// shape: target `log`, the real one in `log.target`.
     #[test]
     fn a_bridged_log_record_keeps_its_target() {
         let out = written(None, || {
+            tracing::error!(target: "log", { log.target = "rustls::conn" }, "a bridged error");
             tracing::warn!(target: "log", { log.target = "rustls::conn" }, "a bridged warning");
         });
         assert!(
-            out.contains(" WARN rustls::conn: a bridged warning"),
+            out.contains(" ERROR rustls::conn: a bridged error"),
             "{out}"
         );
+        assert!(!out.contains("a bridged warning"), "{out}");
     }
 
     /// No or unparseable `RUST_LOG` means `info`.

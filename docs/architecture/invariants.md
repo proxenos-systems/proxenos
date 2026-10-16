@@ -4580,12 +4580,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   emit byte-identically and the six hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
   `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
-  also traced regardless of the sink, at `debug` (below the binary's `info`
-  default); the journal formatter prints no span fields and holds `iroh_relay`
-  at `error` (`future/0188`). Unsetting `events_jsonl` is therefore
-  half the ZDR mitigation and the filter is the other half — a hosted deployment
-  running at `debug` on a persistent journal retains the paying roster with the
-  sink off. `membership_is_empty`
+  also traced regardless of the sink, at `debug`. The journal subscriber
+  (`logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move: below
+  `error` it admits only agora's own targets (`agora`, `proxenos_agora*`); it
+  prints no span fields; and it drops the identifying fields (`peer`,
+  `endpoint_id`, `slot`, `connection_id`) from every line, at every level. So
+  unsetting `events_jsonl` keeps the paying roster off disk at any filter. An
+  identifier written into a message's text is not covered; the build-time
+  identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
   closed. Everything is RAM-only; the ZDR guard stays green (no
   `proxenos-store`/`proxenos-audit` edge). Config: `[relay.entitlement]` (an

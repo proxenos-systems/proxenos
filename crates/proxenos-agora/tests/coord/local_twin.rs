@@ -1444,8 +1444,8 @@ async fn a_matching_cached_voucher_rides_the_first_bind_with_the_issuer_offline(
 /// It greps for the fixture VALUES, in every form a formatter could render
 /// them (hex, a hex prefix such as iroh's short form, and the `[u8]` debug
 /// array), never for field names: a renamed field must not turn the check
-/// green. Every line is judged except the in-process seats' own stack
-/// (`crate::SEAT_SIDE_TARGETS`), which is not the relay's journal.
+/// green. Every captured line is judged, the in-process seats' included, and
+/// `crate::relay_journal` checks the allow-list's shape on each.
 ///
 /// The subscriber is the thread-local `set_default` guard (the repo rule, F-51:
 /// never a global install in tests), so the runtime is current-thread: the

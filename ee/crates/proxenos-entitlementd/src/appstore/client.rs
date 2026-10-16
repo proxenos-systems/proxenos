@@ -660,6 +660,7 @@ pub fn classify_key_probe(error: Option<&ClientError>) -> KeyProbeVerdict {
 mod tests {
     use super::*;
     use p256::ecdsa::signature::Verifier as _;
+    use p256::pkcs8::EncodePrivateKey as _;
 
     /// `future/0189`: a transport failure on the status call carries no
     /// transaction id into the bind path's ERROR line. A real reqwest error
@@ -668,27 +669,20 @@ mod tests {
     async fn a_rail_transport_error_names_no_transaction() {
         let txn = "2000000000000999";
         let url = format!("http://127.0.0.1:1/inApps/v1/subscriptions/{txn}");
-        let err = reqwest::Client::new()
-            .get(&url)
-            .send()
-            .await
-            .expect_err("nothing listens on port 1");
-        // The instrument: unmapped, the error names the transaction.
-        assert!(
-            ClientError::Transport(err.without_url().with_url(url.parse().unwrap()))
-                .to_string()
-                .contains(txn)
-        );
-        let err = reqwest::Client::new()
-            .get(&url)
-            .send()
-            .await
-            .expect_err("nothing listens on port 1");
-        let detail = rail_unavailable(ClientError::Transport(err)).detail;
+        let refused = || async {
+            reqwest::Client::new()
+                .get(&url)
+                .send()
+                .await
+                .expect_err("nothing listens on port 1")
+        };
+        // The instrument: reqwest's own, unmapped error names the transaction.
+        let unmapped = ClientError::Transport(refused().await).to_string();
+        assert!(unmapped.contains(txn), "{unmapped}");
+        let detail = rail_unavailable(ClientError::Transport(refused().await)).detail;
         assert!(!detail.contains(txn), "{detail}");
         assert!(detail.contains("transport"), "{detail}");
     }
-    use p256::pkcs8::EncodePrivateKey as _;
 
     /// A throwaway `.p8`, generated in-process — no key material is committed.
     fn credentials() -> (AscCredentials, p256::ecdsa::VerifyingKey) {

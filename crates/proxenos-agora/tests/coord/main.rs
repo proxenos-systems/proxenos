@@ -66,35 +66,24 @@ impl Captured {
     }
 }
 
-/// The seats' own stack, which runs in the test's process and logs its own
-/// endpoint ids and relay URLs. `iroh::` is excluded because the seats' iroh
-/// lines cannot be told apart from agora's own endpoint's in one process;
-/// agora's own iroh lines are held at `error` by the journal layer instead
-/// (`logging::tests::iroh_relay_is_error_only_whatever_rust_log_says` pins it).
-const SEAT_SIDE_TARGETS: &[&str] = &[
-    "iroh::",
-    "iroh_relay::client",
-    "proxenos_mesh::",
-    "proxenos_ipc",
-];
-
-/// The captured lines judged: every one except [`SEAT_SIDE_TARGETS`], so
-/// agora's lines under every target (`proxenos_agora::*`, `agora`) and
-/// iroh-relay's server are judged.
+/// The captured journal, every line of it, after checking the allow-list's
+/// shape: below `error`, only agora's own targets (`agora`, `proxenos_agora*`).
+/// The in-process seats' lines are judged too; under the shipped subscriber
+/// they reach the capture only at `error`, as any foreign crate's would.
 fn relay_journal(captured: &Captured) -> Vec<String> {
     let journal = String::from_utf8(captured.0.lock().expect("capture lock").clone())
         .expect("the formatter writes UTF-8");
-    journal
-        .lines()
-        .filter(|line| {
-            // `<time> <LEVEL> <target>: …` (logging::SpanlessFormat).
-            let target = line.split_whitespace().nth(2).unwrap_or("");
-            !SEAT_SIDE_TARGETS
-                .iter()
-                .any(|seat| target.starts_with(seat))
-        })
-        .map(str::to_owned)
-        .collect()
+    let lines: Vec<String> = journal.lines().map(str::to_owned).collect();
+    for line in &lines {
+        // `<time> <LEVEL> <target>: …` (logging::SpanlessFormat).
+        let mut columns = line.split_whitespace().skip(1);
+        let (level, target) = (columns.next().unwrap_or(""), columns.next().unwrap_or(""));
+        assert!(
+            level == "ERROR" || target == "agora:" || target.starts_with("proxenos_agora"),
+            "a foreign target reached the journal below error: {line}"
+        );
+    }
+    lines
 }
 
 /// No line names the loopback client address or any of `ids`, as a hex
