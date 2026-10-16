@@ -394,7 +394,8 @@ directory holding the script:
     changes it (decision 9 as amended), and the dead-man restores only what
     the flip changes. `status` reports the rule, read-only.
   - It copies the script durably into the generation's directory and
-    registers ONE SYSTEM task with TWO triggers, once at T+N and at startup.
+    registers ONE SYSTEM task with TWO triggers, once at T+N (a UTC
+    boundary, so a time-zone or DST change cannot move it) and at startup.
     Both run `callback -Generation <G>`.
   - It publishes READY only after the task reads back with both triggers.
 - **`arm`:**
@@ -413,7 +414,8 @@ directory holding the script:
   the flip from `arm` through the second gate run, record it in the
   transcript, and shorten N afterwards if the flip takes well under 10 min.
 - **Run `arm` from the console, never over ssh:** restarting the service may
-  end ssh sessions. VERIFY at the attended run.
+  end ssh sessions. `arm` and `revert` refuse when `SSH_CONNECTION` is set.
+  VERIFY at the attended run.
 
 **Verify through the mesh.** From mac-dev, in a NEW session that arrives on
 the loopback listener:
@@ -492,7 +494,9 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   already back. It leaves the firewall rule alone, as the flip did.
 - It cancels the task and releases the generation, keeping the decision and
   ownership tombstones.
-- It is idempotent and safe on a generation that never armed.
+- It is idempotent and safe on a generation that never armed. A generation
+  with no `before.txt` is released, unless its `arming-<G>`/`armed-<G>`
+  tombstones show `arm` ran: then it refuses (restore by hand, below).
 - With the checkout unavailable: copy
   `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over
   `C:\ProgramData\ssh\sshd_config` and run `Restart-Service sshd`. Later,

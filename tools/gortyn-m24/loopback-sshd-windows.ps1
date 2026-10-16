@@ -72,7 +72,9 @@ param(
   [string]$Verb,
   [ValidateRange(5, 240)][int]$DeadmanMinutes = 20,
   [ValidateRange(1, 65535)][int]$Port = 22,
-  [string]$Generation
+  # The shape `deadman` mints, and nothing else: the value becomes a path.
+  # Kept equal to $script:GenerationPattern (the self-test checks it).
+  [ValidatePattern('^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$')][string]$Generation
 )
 
 Set-StrictMode -Version 2.0
@@ -101,6 +103,7 @@ $script:ArmWaitSeconds = 5
 # limit even after the 30 min arm-owner wait.
 $script:RestoreAttempts = 3
 $script:RestoreRetrySeconds = 60
+$script:GenerationPattern = '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$'
 
 function Config-Path { Join-Path $script:SshDir 'sshd_config' }
 function Gen-Dir([string]$g) { Join-Path $script:Root "gen-$g" }
@@ -210,6 +213,7 @@ function Sys-ProcessStart([int]$procId) {
   if ($null -eq $p) { return $null }
   try { $p.StartTime.ToUniversalTime().ToString('o') } catch { $null }
 }
+function Sys-OverSsh { [bool]$env:SSH_CONNECTION }
 function Sys-SshServerAddress {
   if (-not $env:SSH_CONNECTION) { return '' }
   $f = $env:SSH_CONNECTION -split ' '
@@ -218,7 +222,12 @@ function Sys-SshServerAddress {
 function Sys-RegisterTask([string]$g, [datetime]$at, [string]$scriptPath) {
   Trip 'task registration'
   $action = New-ScheduledTaskAction -Execute $script:PowerShellExe -Argument (Callback-Arguments $scriptPath $g)
-  $triggers = @((New-ScheduledTaskTrigger -Once -At $at), (New-ScheduledTaskTrigger -AtStartup))
+  # The T+N boundary in UTC (Task Scheduler's "synchronize across time
+  # zones"): a time-zone or DST change cannot move it. A local boundary
+  # would fire late after the clock steps back.
+  $once = New-ScheduledTaskTrigger -Once -At $at
+  $once.StartBoundary = $at.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+  $triggers = @($once, (New-ScheduledTaskTrigger -AtStartup))
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 45) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -390,6 +399,12 @@ function Need-Admin {
   if (-not (Sys-IsAdmin)) { throw 'run elevated (an Administrator PowerShell)' }
   Sys-CheckPaths
 }
+# arm and revert restart sshd, which may end the ssh session they run from
+# mid-verb: a revert of a verified flip would leave sshd stopped with no
+# dead-man. The console only.
+function Need-Console([string]$verb) {
+  if (Sys-OverSsh) { throw "$verb runs from the console, never over ssh (SSH_CONNECTION is set): restarting sshd may end this session mid-$verb" }
+}
 function Read-Before([string]$g) {
   $h = @{}
   foreach ($l in [IO.File]::ReadAllLines((Join-Path (Gen-Dir $g) 'before.txt'))) {
@@ -431,7 +446,7 @@ function Invoke-Deadman {
   # partial record that reads as one.
   $record = (@("sha256=$sha", "port=$Port", "listen_class=$cls", "callback_sha256=$cbsha") -join "`r`n") + "`r`n"
   if (-not (New-Exclusive (Join-Path $d 'before.txt') $record)) { throw "generation ${g}'s before.txt already exists (this run did not make it): refusing" }
-  $at = (Sys-Now).AddMinutes($DeadmanMinutes).ToLocalTime()
+  $at = (Sys-Now).AddMinutes($DeadmanMinutes)   # UTC, as Sys-Now is
   Sys-RegisterTask $g $at $durable
   $t = Sys-TaskState $g
   if (-not ($t.Exists -and $t.Enabled -and $t.Boot -and $null -ne $t.Once)) { throw "the dead-man task for $g did not register with both triggers" }
@@ -442,6 +457,7 @@ function Invoke-Deadman {
 
 function Invoke-Arm {
   Need-Admin
+  Need-Console 'arm'
   Assert-StateRoot
   $g = Read-Small (Current-Path)
   if (-not $g) { throw 'no dead-man generation: run deadman first (rule 3)' }
@@ -517,6 +533,11 @@ function Restore-Generation([string]$g) {
   # so arm never ran: release the generation instead of wedging every later
   # deadman behind a revert that cannot read its record.
   if (-not (Test-Path -LiteralPath (Join-Path $d 'before.txt'))) {
+    # ...unless the tombstones say arm DID run (the record was removed by
+    # hand afterwards): releasing then would drop the dead-man on a flipped box.
+    if (((Read-Small (Arming-Path $g)) -like 'arm *') -or (Test-Path -LiteralPath (Armed-Path $g))) {
+      throw "generation $g has no before-record, yet arm ran (arming-$g / armed-$g): refusing to release it; restore sshd_config by hand (runbook section 4b)"
+    }
     if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
     Write-Log $g "RELEASED ${g}: no before-record (deadman never completed); nothing to restore"
     Sys-UnregisterTask $g
@@ -544,16 +565,22 @@ function Restore-Generation([string]$g) {
   if ($changed) { [IO.File]::WriteAllBytes($cfg, $saved) }
   if ($changed -or $armRan) { Sys-RestartSshd }
   if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
-  Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners ([int]$before['port'])))"
+  # The listener probe is a CIM call, informational here: its failure must
+  # not skip the unregister.
+  $cls = 'unknown'
+  try { $cls = Get-ListenClass (Sys-Listeners ([int]$before['port'])) } catch { }
   # Last: the callback may be the task's own running instance.
-  Sys-UnregisterTask $g
+  try { Write-Log $g "REVERTED ${g}: listen=$cls" } finally { Sys-UnregisterTask $g }
 }
 
 # Is the `arm *` ownership record's process still the one that wrote it?
 # pid + start time + boot time, so a recycled pid or a reboot reads dead.
+# A failed read (Sys-BootId is a CIM call, and may fail early in a boot)
+# reads dead: the callback fails toward rollback, never stalls before it.
 function Test-ArmOwnerAlive([string]$rec) {
   $f = $rec -split ' '
-  $f.Count -ge 4 -and (Sys-BootId) -eq $f[3] -and (Sys-ProcessStart ([int]$f[1])) -eq $f[2]
+  if ($f.Count -lt 4) { return $false }
+  try { $f[3] -eq (Sys-BootId) -and $f[2] -eq (Sys-ProcessStart ([int]$f[1])) } catch { $false }
 }
 
 function Wait-ArmOwner([string]$g) {
@@ -609,6 +636,7 @@ function Invoke-Callback {
 
 function Invoke-Revert {
   Need-Admin
+  Need-Console 'revert'
   $g = Read-Small (Current-Path)
   if (-not $g) {
     # No generation, but a task may outlive it (Restore-Generation releases
@@ -646,17 +674,30 @@ function Invoke-Revert {
 }
 
 function Invoke-Status {
-  $g = Read-Small (Current-Path)
-  "generation:   $(if ($g) { $g } else { '(none)' })"
+  # The state root is SYSTEM + Administrators only: unelevated, every read
+  # below would say "(none)" while a dead-man is live.
+  if (-not (Sys-IsAdmin)) {
+    'generation:   (unknown: the state root is readable only elevated; run elevated, an Administrator PowerShell)'
+    $g = $null
+  } else {
+    $g = Read-Small (Current-Path)
+    "generation:   $(if ($g) { $g } else { '(none)' })"
+  }
+  # The port deadman recorded, as arm, verify and the callback judge it.
+  $p = $Port
+  if ($g -and (Test-Path -LiteralPath (Join-Path (Gen-Dir $g) 'before.txt'))) {
+    $rp = [string](Read-Before $g)['port']
+    if ($rp -match '^[0-9]{1,5}$') { $p = [int]$rp }
+  }
   if ($g) {
     "ready:        $(Test-Path -LiteralPath (Join-Path (Gen-Dir $g) 'ready'))"
     "arming:       $(Read-Small (Arming-Path $g))"
     "armed:        $(Test-Path -LiteralPath (Armed-Path $g))"
     "decision:     $(Read-Small (Decision-Path $g))"
     $t = Sys-TaskState $g
-    "dead-man:     exists=$($t.Exists) enabled=$($t.Enabled) once=$($t.Once) boot=$($t.Boot)"
+    "dead-man:     exists=$($t.Exists) enabled=$($t.Enabled) running=$($t.Running) once=$($t.Once) boot=$($t.Boot)"
   }
-  "listen class: $(Get-ListenClass (Sys-Listeners $Port)) (port $Port)"
+  "listen class: $(Get-ListenClass (Sys-Listeners $p)) (port $p)"
   "rule:         $(Sys-RuleState) ($($script:RuleName))"
   $active = @([IO.File]::ReadAllLines((Config-Path)) | Where-Object { $_.Trim() -match '^(?i)ListenAddress\s' })
   "ListenAddress lines: $(if ($active.Count) { $active -join ' | ' } else { '(none active)' })"
@@ -683,7 +724,7 @@ function Invoke-SelfTest {
   # (1) the pure helpers
   Chk 'class loopback pair' (Get-ListenClass @('127.0.0.1', '::1')) 'loopback'
   Chk 'class wildcard pair' (Get-ListenClass @('0.0.0.0', '::')) 'wildcard'
-  Chk 'class worst wins' (Get-ListenClass @('::1', '192.168.1.230')) 'lan'
+  Chk 'class worst wins' (Get-ListenClass @('::1', '192.0.2.230')) 'lan'
   Chk 'class empty is none' (Get-ListenClass @()) 'none'
   $g5 = "#Port 22`r`n#AddressFamily any`r`n#ListenAddress 0.0.0.0`r`n#ListenAddress ::`r`nPasswordAuthentication no`r`nMatch Group administrators`r`n       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys`r`n"
   $flipped = Get-FlippedConfig $g5 'G' 22
@@ -713,15 +754,19 @@ function Invoke-SelfTest {
   # how many sshd -t runs / restarts fail next; plant = a file the listener
   # probe plants in the fresh generation directory; plantInRoot = an entry
   # in the state root before its ACL lands; rootBad = the root check
-  # refuses; plantArmedOnRestart = armed-<G> appears during arm's restart.
+  # refuses; plantArmedOnRestart = armed-<G> appears during arm's restart;
+  # admin / overSsh = the caller is elevated / in an ssh session;
+  # listenFails / bootFails = the listener probe / the boot-time read throw.
   function Reset-Box([bool]$ruleOn = $true) {
     if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
     [IO.File]::WriteAllText((Config-Path), $g5)
     $script:box = @{ rule = $(if ($ruleOn) { 'enabled' } else { 'disabled' }); restarts = 0; tasks = @{}; now = [datetime]::SpecifyKind([datetime]'2026-10-15T08:00:00', 'Utc'); boot = 'boot-1'; ssh = '127.0.0.1'; procs = @{}; sleeps = 0
-      failMove = $null; failTests = 0; failRestarts = 0; plant = $null; plantInRoot = $false; rootBad = $false; plantArmedOnRestart = $false }
+      failMove = $null; failTests = 0; failRestarts = 0; plant = $null; plantInRoot = $false; rootBad = $false; plantArmedOnRestart = $false
+      admin = $true; overSsh = $false; listenFails = $false; bootFails = $false }
     $script:box.procs[$PID] = 'start-self'
   }
-  function script:Sys-IsAdmin { $true }
+  function script:Sys-IsAdmin { $script:box.admin }
+  function script:Sys-OverSsh { $script:box.overSsh }
   function script:Sys-CheckPaths { }
   function script:Sys-SecureRoot([string]$p) {
     if (Test-Path -LiteralPath $p) { return }
@@ -741,13 +786,14 @@ function Invoke-SelfTest {
   }
   function script:Sys-RuleState { $script:box.rule }
   function script:Sys-Listeners([int]$p) {
+    if ($script:box.listenFails) { throw 'fake: the listener probe failed' }
     if ($script:box.plant) {
       [IO.File]::WriteAllText((Join-Path (Gen-Dir (Read-Small (Current-Path))) $script:box.plant), 'planted')
       $script:box.plant = $null
     }
     if ([IO.File]::ReadAllText((Config-Path)) -match '(?m)^ListenAddress 127\.0\.0\.1') { @('127.0.0.1', '::1') } else { @('0.0.0.0', '::') }
   }
-  function script:Sys-BootId { $script:box.boot }
+  function script:Sys-BootId { if ($script:box.bootFails) { throw 'fake: the boot-time read failed' }; $script:box.boot }
   function script:Sys-ProcessStart([int]$i) { $script:box.procs[$i] }
   function script:Sys-SshServerAddress { $script:box.ssh }
   function script:Sys-RegisterTask([string]$g, [datetime]$at, [string]$sp) { $script:box.tasks[$g] = @{ Exists = $true; Enabled = $true; Running = $false; Once = $at; Boot = $true; Execute = $script:PowerShellExe; Arguments = (Callback-Arguments $sp $g) } }
@@ -774,10 +820,12 @@ function Invoke-SelfTest {
     $g = Read-Small (Current-Path)
     Chk 'deadman: READY with both triggers' ("$(Test-Path (Join-Path (Gen-Dir $g) 'ready')) $($script:box.tasks[$g].Boot)") 'True True'
     Chk 'deadman: the durable callback is a copy of this script' ((Get-FileHash (Join-Path (Gen-Dir $g) 'callback.ps1')).Hash) ((Get-FileHash $PSCommandPath).Hash)
+    Chk 'deadman: the T+N trigger is registered in UTC' $script:box.tasks[$g].Once.Kind 'Utc'
+    Chk 'deadman mints a generation of the -Generation shape' ($g -match $script:GenerationPattern) $true
     Throws 'a second deadman refuses' { Invoke-Deadman } 'already recorded'
     Invoke-Arm | Out-Null
     Chk 'arm: loopback, the rule untouched, one restart' ("$(Get-ListenClass (Sys-Listeners 22)) $($script:box.rule) $($script:box.restarts)") 'loopback enabled 1'
-    $script:box.ssh = '192.168.1.25'
+    $script:box.ssh = '192.0.2.25'
     Throws 'verify refuses a LAN session' { Invoke-Verify } 'not the loopback listener'
     $script:box.ssh = '::1'
     Invoke-Verify | Out-Null
@@ -1027,6 +1075,60 @@ function Invoke-SelfTest {
       Throws "deadman refuses a planted $f" { Invoke-Deadman } 'already exists'
       Chk "deadman adopted no planted $f (no task registered)" $script:box.tasks.Count 0
     }
+
+    # (r) arm and revert refuse an ssh session: their restart may end it.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $script:box.overSsh = $true
+    Throws 'arm refuses to run over ssh' { Invoke-Arm } 'from the console, never over ssh'
+    Throws 'revert refuses to run over ssh' { Invoke-Revert } 'from the console, never over ssh'
+    $script:box.overSsh = $false
+    Chk 'the refused arm and revert changed nothing' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Read-Small (Current-Path)) $($script:box.restarts)" "True $g 0"
+
+    # (s) a failed listener probe cannot skip the unregister; a failed
+    # boot-time read reads the arm owner dead (rollback, not a stall).
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.listenFails = $true
+    $Generation = $g
+    try { Invoke-Callback | Out-Null } catch { }
+    $script:box.listenFails = $false
+    Chk 'a failed REVERTED probe still restores and unregisters' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $($script:box.tasks.ContainsKey($g))" 'True False False'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $script:box.procs[4343] = 'start-live'
+    $null = New-Exclusive (Arming-Path $g) "arm 4343 start-live boot-1"
+    $script:box.bootFails = $true
+    $Generation = $g
+    try { Invoke-Callback | Out-Null } catch { }
+    $script:box.bootFails = $false
+    Chk 'a failed boot-time read reads the owner dead: rollback, no wait' "$(Read-Small (Decision-Path $g)) $($script:box.sleeps) $(Test-Path (Current-Path))" 'reverting 0 False'
+
+    # (t) status: unelevated it says so instead of "(none)"; elevated it
+    # reads the recorded port, not this invocation's.
+    Reset-Box
+    Invoke-Deadman | Out-Null
+    $script:box.admin = $false
+    Chk 'status unelevated says run elevated' ((@(Invoke-Status) -join "`n") -like '*run elevated*') $true
+    $script:box.admin = $true
+    Chk 'status reads the port deadman recorded' ((@(& { $Port = 2222; Invoke-Status }) -join "`n") -like '*(port 22)*') $true
+
+    # (u) -Generation admits only the minted shape (it becomes a path).
+    $pattern = ''
+    try {
+      $attr = @((Get-Command -Name $PSCommandPath).Parameters['Generation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidatePatternAttribute] })
+      if ($attr.Count -eq 1) { $pattern = $attr[0].RegexPattern }
+    } catch { $pattern = "unreadable: $($_.Exception.Message)" }
+    Chk '-Generation carries the minted-shape pattern' $pattern $script:GenerationPattern
+    Chk 'a path-shaped generation does not match it' ('..\..\ssh' -match $script:GenerationPattern) $false
+
+    # (v) a generation with no before-record whose tombstones say arm ran
+    # is not released: that would drop the dead-man on a flipped box.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    Remove-Item -LiteralPath (Join-Path (Gen-Dir $g) 'before.txt') -Force
+    Throws 'revert refuses to release an armed generation with no before-record' { Invoke-Revert } 'yet arm ran'
+    Chk 'the refused release kept the generation and its task' "$(Read-Small (Current-Path)) $($script:box.tasks.ContainsKey($g))" "$g True"
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }
