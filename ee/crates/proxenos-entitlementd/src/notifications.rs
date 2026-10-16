@@ -182,7 +182,6 @@ pub async fn appstore_notification(
                 subtype = notification.subtype.as_deref().unwrap_or("-"),
                 outcome = label,
                 reason = reason.unwrap_or("-"),
-                row = applied.row_id.unwrap_or(-1),
                 "app store notification folded"
             );
             accepted(label, reason)

@@ -50,11 +50,41 @@ use crate::subscribe::NonceStore;
 
 /// Operational voucher validity: 7 days — ADR 0028 decision 7's
 /// {7 d voucher / daily seat refresh / 24 h relay slack} triple, well inside
-/// mesh-cert's 30-day format ceiling. FLAT from `now`, deliberately not
-/// clamped to `current_period_end`: flat validity rides through Apple
-/// billing-retry gaps, and the ≤7 d post-cancellation transit residual is the
-/// recorded accepted tail.
+/// mesh-cert's 30-day format ceiling. The CEILING, not the answer: see
+/// [`voucher_expiry`].
 pub const VOUCHER_VALIDITY_SECS: u64 = 7 * 24 * 3600;
+
+/// How far past a row's period end a voucher may run: 48 hours (N15, the
+/// operator's number, ruled 2026-10-15 for release-readiness T8.1).
+///
+/// The floor is the seat's cadence. A seat refreshes daily, and a refusal
+/// (`subscription_inactive`, which is what an un-renewed row answers) waits
+/// the full day before asking again. A seat that fetched just before its
+/// period ended fetches next about 23 hours after it; under a 24-hour grace
+/// one late renewal notice would leave the mesh without a valid voucher until
+/// the fetch after that. 48 hours absorbs one such miss.
+pub const VOUCHER_PERIOD_GRACE_SECS: u64 = 48 * 3600;
+
+/// A voucher's expiry: [`VOUCHER_VALIDITY_SECS`] from `now`, clamped to the
+/// selected row's period end plus [`VOUCHER_PERIOD_GRACE_SECS`] (RT2-03).
+///
+/// Before the clamp the validity was flat, so a lapse at period end bought up
+/// to seven more days of relay, eight with the relay's slack. The clamp bounds
+/// what a voucher can outlive its PERIOD by. It does not bound a refund that
+/// lands mid-period: the row goes inactive, but a voucher already issued
+/// admits new connections to its 7-day ceiling (no relay can revoke a voucher
+/// it verified offline), and live ones last a day more on the relay's sweep
+/// slack: ~8 days worst case, the residual byzantion/phase-10 decision 7
+/// recorded and accepted (`docs/prds/byzantion/phase-10-billing-and-subscription.md`). A row
+/// with no period end (an open-ended comp grant) is not clamped. The selected
+/// row is active, so its period end is in the future and the result is too.
+pub fn voucher_expiry(now: u64, current_period_end: Option<i64>) -> u64 {
+    let ceiling = now + VOUCHER_VALIDITY_SECS;
+    match current_period_end.and_then(|end| u64::try_from(end).ok()) {
+        Some(end) => ceiling.min(end.saturating_add(VOUCHER_PERIOD_GRACE_SECS)),
+        None => ceiling,
+    }
+}
 
 /// The largest `/v1/voucher` body accepted (byzantion/10 audit P11).
 ///
@@ -452,30 +482,45 @@ async fn voucher(
     let policy = RedemptionPolicy {
         app_store_environment: state.app_store.as_ref().map(|c| c.policy.environment),
     };
-    let status = match state.repo.root_status(&hash_hex, now_i64, policy).await {
+    // This route serves PAID vouchers only. A root whose rows buy another tier,
+    // or none (RT2-03's table), is answered as unknown here.
+    let tier = proxenos_mesh_cert::VOUCHER_TIER_PAID;
+    let status = match state
+        .repo
+        .root_status(&hash_hex, tier, now_i64, policy)
+        .await
+    {
         Ok(status) => status,
         Err(e) => {
-            tracing::error!(root = %hash_hex, error = %e, "subscription lookup failed");
+            tracing::error!(error = %e, "subscription lookup failed");
             return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
         }
     };
 
     match status {
-        RootStatus::Unknown => refusal(StatusCode::NOT_FOUND, "unknown_root"),
-        RootStatus::Inactive => refusal(StatusCode::FORBIDDEN, "subscription_inactive"),
+        RootStatus::Unknown { unredeemable } => {
+            warn_unredeemable(unredeemable);
+            refusal(StatusCode::NOT_FOUND, "unknown_root")
+        }
+        RootStatus::Inactive { unredeemable } => {
+            warn_unredeemable(unredeemable);
+            refusal(StatusCode::FORBIDDEN, "subscription_inactive")
+        }
         RootStatus::Active(row) => {
             // The mint never sees which rail paid — a comp voucher is
             // byte-indistinguishable from an app_store one by construction
-            // (the signer surface takes no rail input).
+            // (the signer surface takes no rail input). The row was selected
+            // FOR `tier` (it passed the table), so the tier and the expiry
+            // both come from that one row.
             let minted = state.signer.mint(
                 &root_pub_sec1,
-                proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                tier,
                 now,
-                now + VOUCHER_VALIDITY_SECS,
+                voucher_expiry(now, row.current_period_end),
             );
             match minted {
                 Ok(voucher) => {
-                    tracing::info!(root = %hash_hex, row = row.id, "voucher minted");
+                    tracing::info!("voucher minted");
                     let token = proxenos_mesh_cert::encode_token(&voucher);
                     (StatusCode::OK, Json(VoucherResponse { token })).into_response()
                 }
@@ -483,11 +528,21 @@ async fn voucher(
                     // Mint refusals on an ACTIVE row mean issuer-side breakage
                     // (bad stored state, a non-point key someone comp'd) —
                     // internal, never a caller-shaped refusal.
-                    tracing::error!(root = %hash_hex, reason = e.reason(), "voucher mint failed");
+                    tracing::error!(reason = e.reason(), "voucher mint failed");
                     refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
                 }
             }
         }
+    }
+}
+
+/// The operator's one signal for a paying customer whose plan the redemption
+/// table does not list, on either refusal. Counts nothing, names nothing
+/// (future/0189); one line per request, bounded like every line on this route
+/// by the per-source rate limiter.
+fn warn_unredeemable(unredeemable: bool) {
+    if unredeemable {
+        tracing::warn!("an active row's plan buys no voucher tier (RT2-03's table)");
     }
 }
 

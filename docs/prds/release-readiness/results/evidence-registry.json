@@ -1,7 +1,7 @@
 {
   "file": "docs/prds/release-readiness/README.md",
   "id_pattern": "(?:REL|BETA)-\\d+[a-z]?|\\d{4}",
-  "require_registered": "^[A-Z]\\d+[a-z]?\\.jsonl$",
+  "require_registered": "^[A-Z]\\d+(?:\\.\\d+)?[a-z]?\\.jsonl$",
   "records": {
     "T9": {
       "anchor": "*Close texts (2026-10-12, release-readiness/T9 — "
@@ -11,6 +11,11 @@
     },
     "T7d": {
       "anchor": "*Close texts (2026-10-15, release-readiness/T7d — "
+    },
+    "T8.1": {
+      "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
+      "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
+      "anchor": "*Close texts (2026-10-16, release-readiness/T8.1 — "
     }
   }
 }
