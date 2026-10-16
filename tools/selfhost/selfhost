@@ -835,7 +835,11 @@ refuse_downgrade() {
     case "$rel" in
         ahead) return 0 ;;
         diverged) warn "the running build ${running} and the bundle's commit ${candidate:0:7} have diverged (a branch build, or another line of history), so whether the bundle is older cannot be told from here; installing. If you did not expect this, 'selfhost rollback' restores the last promoted-good build (lkg)" ;;
-        identical) info "the bundle is the running build (${running}); reinstalling it" ;;
+        # One commit is not one stamp: a stamp is `git rev-parse --short` in the
+        # clone that built it (CI's shallow checkouts give 7 hex digits, a
+        # seat's full clone can give more). stamp() refuses a stamp current or
+        # lkg already names and installs any other, so this line names both.
+        identical) info "the bundle's commit is the running build's (${running}): if current or lkg is already build ${ARTIFACT_STAMP}, the install stops before touching any build; otherwise it proceeds as build ${ARTIFACT_STAMP}" ;;
         behind)
             if [ "${SELFHOST_ALLOW_DOWNGRADE:-0}" = 1 ]; then
                 warn "SELFHOST_ALLOW_DOWNGRADE=1 — installing ${candidate:0:7}, which is OLDER than the running ${running}"

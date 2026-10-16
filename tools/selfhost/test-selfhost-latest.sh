@@ -417,7 +417,9 @@ guard() { # <name> <relation|down> <want exit> <needle|->
 }
 guard guard-behind behind 1 'OLDER'
 guard guard-ahead ahead 0 PREPARED
-guard guard-identical identical 0 PREPARED
+# One commit can carry two stamps (CI's 7-digit one, a seat's longer one), and
+# stamp() refuses only a stamp current or lkg names, so the line says both.
+guard guard-identical identical 0 'if current or lkg is already build aaaaaaa, the install stops before touching any build; otherwise it proceeds as build aaaaaaa'
 guard guard-diverged diverged 0 'have diverged'
 guard guard-compare-down down 0 'could not compare'
 
