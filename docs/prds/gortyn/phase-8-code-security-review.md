@@ -19,7 +19,7 @@
 > `e4ca2608`. It found **7, all verified real**: 2 rated major by Astra and
 > minor by the Claude verifiers (A8-01, A8-02; the split is held for the
 > operator), 4 minor and 1 note. Six are fixed on `gortyn/8-astra-fixes`
-> (head `0e90898e`, after a local pre-check), whose PR into `gortyn/phase-8`
+> (after a local pre-check and #676's review round), whose PR into `gortyn/phase-8`
 > is pending. A8-07's wording is held for the operator.
 >
 > The ship gate of gortyn/phase-8 ([PRD](phase-8-windows-fleet-ssh.md)
@@ -624,7 +624,7 @@ An 8-hex id in the table is the start of a nextest run id. Lanes are as in
 | ID | Finding | Astra | Claude verification | Agreement | Disposition | Pins (lane) | Proof |
 |---|---|---|---|---|---|---|---|
 | A8-01 | `config::load` read `config.toml` by path before `Store::open` judged it, and the store's walk skipped the file on any metadata error. An account holding DELETE on the file could change a launch setting (`mesh.root_pub_path`, `[grants] set_path`), let proxd read it, then delete it before the check | major | confirmed (AV-A8-01), **minor**, borderline: every link holds, but the attack needs a foreign DELETE entry on the file in a directory that passes custody, plus a won read-to-check window | Astra-only | **fix** `78eedcb8`: `read_trusted_file` applies the file rule on the handle it reads through; only NotFound is absent | every: `dir_custody::tests::a_custody_refusal_is_never_absent_and_names_the_file_and_the_rule_table`, `config::tests::load_takes_only_a_file_not_found_as_absent_table`, `config::tests::load_reads_through_the_custody_checked_reader` (scrape), `proxenos-store` `tests::the_trusted_file_walk_skips_only_an_absent_file` (scrape). Windows: `file_acl::tests::read_trusted_file_reads_an_inherited_file_and_refuses_one_granting_another`, `config::tests::a_config_granting_another_principal_is_refused_before_it_is_parsed` | SV-X at `ee7095b5`, every splice RED: the refusal read as absent `75f0d0bc`, `31acd250`; any error taken as absent `ea0b0e6b`; the plain read `27f28552`; the old walk `5ca94c73`. The pre-fix read turns only the scrape red (`247dd894`), because off Windows the reader is `std::fs::read`. Windows rigs: the splice run (pending) |
-| A8-02 | Custody omitted the persisted mesh trust chain (`mesh\root-pub.sec1`, `snapshot.bin`, `grant-set.bin`), which was read raw and trusted. Another account whose write entry on such a file survived the migration could replace it, the root first, and nothing else pins the root | major | confirmed (AV-A8-02), **minor**: a critical-class outcome on a narrow precondition, a foreign or explicit entry on a mesh child that survived the migration, which proxd's own create and adopt cannot produce | Astra-only | **fix** `a651b820`: `read_trusted_file_and_dir` at every authority read, with the containing directory judged. That covers the root's two reads, the boot snapshot and each tick, the grant set at boot (a new read) and at each tick, and `ssh\host-pins`. A refusal at boot refuses startup; at a tick it keeps the last verified set and WARNs once per refused file. The host-pins writer grants the account (`create_custody_file`) | every: `dir_custody::tests::a_trusted_file_and_its_directory_each_take_the_file_rule_table`, `…::an_absent_file_is_absent_only_beside_a_directory_in_custody_table`, `…::a_polled_refusal_warns_once_per_refused_file_and_gives_no_bytes_table`; mesh `supervisor::tests::a_refused_snapshot_at_a_tick_keeps_the_installed_set_as_a_corrupt_one_does` and the scrapes `…::the_supervisor_reads_the_trust_chain_only_through_the_custody_reader`, `…::a_refused_boot_snapshot_refuses_the_start_before_the_absent_arm`, `…::the_snapshot_tick_reads_in_custody_and_warns_through_the_latch`; daemon `grants::install::tests::only_a_custody_refusal_of_the_grant_set_refuses_startup_table`, `…::a_refused_set_at_a_tick_keeps_the_installed_set_as_an_undecodable_one_does` and the scrapes `…::the_grant_set_is_read_through_the_custody_reader_at_boot_and_each_tick`, `main_rs_code_tests::main_reads_the_root_and_the_grant_set_in_custody_before_the_poller`; kernel `ssh::pin_tests::the_pin_file_is_read_in_custody_and_written_granting_the_account` (scrape). Windows: seven rigs (the reader's directory and absent arms; the start, grant-set and pin refusals; the live snapshot tick and grant poller). Elevated only: `file_acl::tests::a_custody_file_grants_the_account_and_system_and_reads_back` | SV-X at the pre-amend `5a7a3c28`, every splice RED. Directory rule `790cf7fc`, `88e50ec7`; latch `ffd7f1a9`, `11c71aee`, `2366b2d8`, `ee169735`; remedy text `2d2df77a`; root `4a0b63f7`; boot snapshot `20b967ac`, `2dfb0f1c`; tick `90420e8c`, `a421033e`; no bytes `44848930`, `f3d40308`, `6f587286`, `217884d4`, `1a0b3df0`; grant set `a179cefd`, `16ee7cf7`, `39ca30e4`, `60f44a5d`, `77683a16`; main `2fa83b3e`, `98bdf8ac`, `6f7f9c97`; pins `bc0c6e90`, `0bdae475`, `a4b56be7`. The amend's absent-file table: the orchestrator's direct run, RED, no run id. On every lane, only scrapes see the tick reads and main's reads (the keep-last-good tests drive the latch by hand), so their behaviour pins are the Windows rigs: the splice run (pending). The elevated pin waits for the visit |
+| A8-02 | Custody omitted the persisted mesh trust chain (`mesh\root-pub.sec1`, `snapshot.bin`, `grant-set.bin`), which was read raw and trusted. Another account whose write entry on such a file survived the migration could replace it, the root first, and nothing else pins the root | major | confirmed (AV-A8-02), **minor**: a critical-class outcome on a narrow precondition, a foreign or explicit entry on a mesh child that survived the migration, which proxd's own create and adopt cannot produce | Astra-only | **fix** `a651b820`: `read_trusted_file_and_dir` at every authority read, with the containing directory judged. That covers the root's two reads, the boot snapshot and each tick, the grant set at boot (a new read) and at each tick, and `ssh\host-pins`. A refusal at boot refuses startup; at a tick it keeps the last verified set and WARNs once per refused file. The host-pins writer grants the account (`create_custody_file`) | every: `dir_custody::tests::a_trusted_file_and_its_directory_each_take_the_file_rule_table`, `…::an_absent_file_is_absent_only_beside_a_directory_in_custody_table`, `…::a_polled_refusal_warns_once_per_refused_file_and_gives_no_bytes_table`; mesh `supervisor::tests::a_refused_snapshot_at_a_tick_keeps_the_installed_set_as_a_corrupt_one_does` and the scrapes `…::the_supervisor_reads_the_trust_chain_only_through_the_custody_reader`, `…::a_refused_boot_snapshot_refuses_the_start_before_the_absent_arm`, `…::the_snapshot_tick_reads_in_custody_and_warns_through_the_latch`; daemon `grants::install::tests::only_a_custody_refusal_of_the_grant_set_refuses_startup_table`, `…::a_refused_set_at_a_tick_keeps_the_installed_set_as_an_undecodable_one_does` and the scrapes `…::the_grant_set_is_read_through_the_custody_reader_at_boot_and_each_tick`, `main_rs_code_tests::main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller`; kernel `ssh::pin_tests::the_pin_file_is_read_in_custody_and_written_granting_the_account` (scrape). Windows: seven rigs (the reader's directory and absent arms; the start, grant-set and pin refusals; the live snapshot tick and grant poller). Elevated only: `file_acl::tests::a_custody_file_grants_the_account_and_system_and_reads_back` | SV-X at the pre-amend `5a7a3c28`, every splice RED. Directory rule `790cf7fc`, `88e50ec7`; latch `ffd7f1a9`, `11c71aee`, `2366b2d8`, `ee169735`; remedy text `2d2df77a`; root `4a0b63f7`; boot snapshot `20b967ac`, `2dfb0f1c`; tick `90420e8c`, `a421033e`; no bytes `44848930`, `f3d40308`, `6f587286`, `217884d4`, `1a0b3df0`; grant set `a179cefd`, `16ee7cf7`, `39ca30e4`, `60f44a5d`, `77683a16`; main `2fa83b3e`, `98bdf8ac`, `6f7f9c97`; pins `bc0c6e90`, `0bdae475`, `a4b56be7`. The amend's absent-file table: the orchestrator's direct run, RED, no run id. On every lane, only scrapes see the tick reads and main's reads (the keep-last-good tests drive the latch by hand), so their behaviour pins are the Windows rigs: the splice run (pending). The elevated pin waits for the visit |
 | A8-03 | Two `revert`s of one generation could both restore, and one delayed between `sshd -t` and its write could later install the older pre-flip config over a newer armed or verified generation (the `.ps1`) | minor | confirmed (orchestrator), minor: needs overlapping elevated console actions | Astra-only | **fix** `16c4befd`: each restore holds one `FileShare.None` handle on `<root>\restoring`; `current` is re-read under it before the write and the restart; `deadman` refuses while the lock is held | the `.ps1` self-test's (aa) cases, 6 checks | none run, since there is no PowerShell off Windows (stated deviation). SV-Z re-derived Z's 21-row splice table from the code and staged the copies; the mjolnir run is pending (below) |
 | A8-04 | When an upstream open timed out (W52's bound), its blocking job kept running, but the mesh tenant released the job's slot, so stalled opens escaped the 128-upstream cap. The runtime's drop also waits forever for a blocking job, so a stalled one held proxd's exit, and with it W14's fail-stop restart | minor | confirmed (orchestrator), minor: conditional on an OS open or owner read that stalls; no trigger is known | partial: extends W52's stated residual (one pool thread per stalled dial) | **fix** `195bb3bc`: each blocking attempt carries a clone of the slot until the OS call returns; `main` builds the runtime by hand and ends in `shutdown_timeout(RUNTIME_SHUTDOWN_BOUND)`, 2.025 s (W52's bound), with exit codes unchanged | every: `agent::upstream::tests::a_timed_out_open_keeps_its_hold_until_the_os_call_returns`, `…::the_upstream_slot_rides_the_dial_into_the_blocking_attempt` (scrape), `runtime_shutdown_tests::a_stuck_blocking_job_does_not_hold_the_exit_past_the_bound`, `…::main_runs_the_daemon_through_the_bounded_shutdown` (scrape), `…::the_bound_is_under_launchds_default_exit_grace` | SV-Y at the pre-amend `53e60bad`, every splice RED. The hold `f2122c56`, `46125d9b`, and `a1f65d5b` for the owner-read case alone; the slot `585ca12f`, `3d14d473`, `db956faa`; the pre-fix shape, both pins, `eb5722b6`; the bounded shutdown `191fd6b2`, `a72b9d20`; main `c0519e1a`, `3fd77c95`. The amend's launchd pin: the orchestrator's direct run (bound = 6 s), RED, no run id |
 | A8-05 | The directory's inheritance check ignored `NO_PROPAGATE_INHERIT_ACE`, so `(OI)(CI)(NP)` entries passed, though their copies stop at the direct children | minor | confirmed (orchestrator), minor and bounded: it takes a hand-made DACL, and grandchildren fall back to proxd's own token default | Astra-only | **fix** `195bb3bc`: each required entry must carry OI and CI with NP clear | every: `dir_custody::tests::the_directory_must_be_protected_and_inherited_a_file_need_not_be_table` (+3 rows). Windows: `file_acl::tests::a_state_dir_whose_two_entries_do_not_propagate_fails_custody` | SV-Y, each RED: `77d20dde` (the pre-fix mask), `a1265e04` (SYSTEM's row alone), `91682b07` (the over-strict direction). Windows rig: the splice run (pending) |
@@ -799,15 +799,24 @@ refuses neither migrated seat. For A8-05, both migrated directories'
 - **The Windows splice run** (§Rulings): one throwaway draft PR in #663's
   shape, with its predictions in its body. It covers the Windows rigs of
   A8-01, A8-02 and A8-05, and predicts no DEFERRED among them: `a_custody_file_grants_the_account_and_system_and_reads_back` has no elevation guard, so it runs and passes on the hosted (NETWORK SERVICE) runner without discriminating; it discriminates only at the attended visit.
-  Pending: its run id and the observed REDs against the prediction are
-  recorded here once it has run (with item 3 of §Verdict).
-- **The mjolnir `.ps1` self-test**, operator-run. Expected: **141 checks,
+  **Observed, as predicted.** The run was draft #677, closed with its
+  branch deleted. Run A (`2f55e490`: the file rule on the handle off, and
+  A8-05's NP mask reverted) was CI run `38900003128`, windows job
+  `116969681365`: 2683 tests run, 10 failed, exactly the 10 predicted, each
+  on its predicted first case. Run B (`44bd8ca8`: the directory judgment off,
+  and `absent_file_custody` always `Ok`) was CI run `38902325288`, windows job
+  `116977834492`: 2683 run, 6 failed, exactly the 6 predicted. On the linux
+  and macos lanes each run failed only its predicted every-lane table. The
+  lane prints no success output, so `DEFERRED[not-elevated]` lines are not
+  visible there.
+- **The mjolnir `.ps1` self-test**, operator-run. Expected: **147 checks,
   OK**, on sha256
-  `0f38fd756e464ae2df13e1707116ec0c743a7ad4a2a60178df4de7cf7083b96d`. That
-  is 117 plus 24 new checks: (aa) 6, (ab) 4, (ac) 6, (x) 2, (ad) 6. The
-  spliced copies are staged for the same operator run, 21 of them. Four (C3,
-  C8, R1c, R1g) abort before their summary by design, so each of those is
-  judged by its PASS count and its error. Pending: the result is recorded
+  `5245bef9e8f76e163c5843c7566064b6ec0fb2fdd3e3ffb22f5580add72022e7` (the
+  script after #676's round, `942100eb`). That is 117 plus 30 new checks:
+  (aa) 6, (ab) 4, (ac) 6, (x) 2, (ad) 6, (ae) 6. Twenty-eight spliced
+  copies are staged for the same operator run. Four of them (C3, C8, R1c,
+  R1g) abort before their summary by design, so each of those is judged by
+  its PASS count, its last PASS line and its error. Pending: the result is recorded
   here once the operator has run it.
 
 ### The local pre-check
@@ -825,7 +834,7 @@ candidate was checked against the code before anything was changed.
 | 2 | the directory is judged by its name, while the open follows reparse points | fixed in `882b3efc` (every reparse point refused), then **withdrawn** in `0e90898e` (below) |
 | 3 | an `ssh\host-pins` that an elevated proxd wrote is now refused | not a code change: a stated consequence, now also in the changelog (`882b3efc`) |
 | 4 | std's default open shares WRITE and DELETE, so a write handle opened while a DACL was loose survives `icacls /reset` | fixed in `882b3efc` (opened with `FILE_SHARE_READ` only), then **withdrawn** in `0e90898e` (below) |
-| 5 | the boot checks ran after the first tasks spawned, so a grant-set refusal skipped the drain and `Store::close` | **fixed in part** in `882b3efc`: the grant-set check now runs right after `Store::open`, before reconcile and the first spawn. The root's reads stay put, since they need the `MeshConfig` built later and moving them would derive the root path twice; the cost is a duplicate read |
+| 5 | the boot checks ran after the first tasks spawned, so a grant-set refusal skipped the drain and `Store::close` | **fixed in part** in `882b3efc`: the grant-set check now runs right after `Store::open`, before reconcile and the first spawn. The root's reads stayed put at the time; #676's round then deleted main's second root read, so main now takes the supervisor's verified bytes (below) |
 | 6 | the latch's `std::fs::metadata` ran on the async worker, and the account SID was re-read | the stamp **moved** into the `spawn_blocking` closure (`882b3efc`; after the delta it is taken only on a custody refusal). The SID half was **refuted**: it is read once and cached on success (#667's #9) |
 | 7 | a panic out of `daemon_main` dropped the runtime unbounded, so A8-04's hang returned on the panic path | **fixed** `4d7c78c2`: a `BoundedShutdown` guard calls `shutdown_timeout(RUNTIME_SHUTDOWN_BOUND)` on drop, both after `block_on` and during an unwind; the exit status is unchanged |
 | 8 | the `.ps1`'s `Test-Path` at :608 and :636 | **not changed**: SV-Z's rounds 2 and 3 classed both as safe (the arm-ran branch is guarded by the typed arming read, and :636 is redundant) |
@@ -865,7 +874,8 @@ attempts and what a fix must decide.
 - only NotFound is "none yet" at boot, for the snapshot and the grant set.
   On Windows' `ERROR_SHARING_VIOLATION` the read retries 10 times, 100 ms
   apart (about 0.9 s), and then the boot caller refuses. The bound is an
-  unmeasured choice, and the root's boot read is not retried;
+  unmeasured choice. Since #676's round, the root's boot read is retried
+  too, and each attempt runs on the blocking pool;
 - the panic-path bound (`4d7c78c2`);
 - the ordering move: the grant-set check runs right after `Store::open`.
 
@@ -886,10 +896,40 @@ went RED unless the row says otherwise. X's narrowing commit, `8abf2df9`, is
 | the first-existing-ancestor walk (`882b3efc`, kept) | every: `dir_custody::tests::an_absent_file_is_absent_only_beside_a_directory_in_custody_table` (+2 rows), `…::the_windows_reader_judges_an_absent_file_by_its_first_existing_ancestor` (scrape; renamed at `0e90898e` from `…::the_windows_reader_shares_read_only_and_refuses_reparse_points`). Windows: `file_acl::tests::an_absent_file_and_parent_are_judged_by_the_first_existing_ancestor` | `6aae75f5` (RED on a pre-existing row); `b630c329` (a splice that ignores inherited entries turns the new ancestor row RED); the walk scrape `babc897d` (a compiling splice); the orchestrator's direct run on the absent-dir table (above). At the head (SV-X r3): the walk `5d8151a2`. The Windows rig: the splice run |
 | only NotFound is "none yet" (`882b3efc`) | every (mesh): `supervisor::tests::only_an_absent_boot_snapshot_is_none_yet_and_any_other_failure_refuses_the_start` (scrape); every: `grants::install::tests::only_an_absent_or_readable_grant_set_starts_table` | `b6c33c33`, `6026c261`; `7df402c4` |
 | the bounded boot retry (`0e90898e`) | every: `dir_custody::tests::a_held_boot_read_is_retried_a_bounded_number_of_times_table`, `grants::install::tests::a_held_grant_set_is_retried_then_starts_or_refuses_table`, and the boot-read scrapes. Windows: `grants::install::tests::a_grant_set_held_by_another_handle_is_retried_then_refused` | SV-X r3: the retry arm `ddceab82`, the bound `19c8d31a`, the grant set's retry `0f7eb54b`, the boot reads `4e2b1512`, `4bedcac9`. The Windows rig: the splice run |
-| the ordering move (`882b3efc`; anchors `0e90898e`) | every: `main_rs_code_tests::main_reads_the_root_and_the_grant_set_in_custody_before_the_poller` (scrape) | `b3e99272` (the check moved back into the mesh block); the anchors (SV-X r3): below the reconcile `900b959c`; a detached spawn above the check `8e492351` (main has no `tokio::spawn(` after `Store::open` inside `daemon_main` to move below, so this is the realistic regression) |
+| the ordering move (`882b3efc`; anchors `0e90898e`) | every: `main_rs_code_tests::main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller` (scrape) | `b3e99272` (the check moved back into the mesh block); the anchors (SV-X r3): below the reconcile `900b959c`; a detached spawn above the check `8e492351` (main has no `tokio::spawn(` after `Store::open` inside `daemon_main` to move below, so this is the realistic regression) |
 | the stamp off the async thread (`882b3efc`; refusal-only at `0e90898e`) | every: the snapshot-tick and grant-poller scrapes | `b6723604`, `eb3d6ed8`, `bd1bb7d1`. A stamp taken on the async thread through a re-cloned path passes both scrapes (`9972f087`, `2c3154de`: GREEN, a gap in a neutral item). The refusal-only filter (SV-X r3): `2d683162`, `3446c10d` |
 | the panic-path bound (`4d7c78c2`) | every: `runtime_shutdown_tests::a_panic_with_a_stuck_blocking_job_still_unwinds_within_the_bound` | the orchestrator's direct runs, with no run ids. With the guard's drop made a plain drop, both runtime pins went RED. On the pre-fix shape (no guard), only the panic pin went RED, so it discriminates on its own |
 | `custody_dir` gated on `mesh` (`0e90898e`) | CI's no-mesh daemon clippy (the `linux` job) | SV-X's round 2 found it RED at `b14d3cca` (`custody_dir` never used); the narrowing commit's author ran it clean |
+
+### The #676 review round
+
+The coordinator posted the PR's one `/review`, at effort `xhigh` on Fable
+5.1, against `07d94742` (CI run `38900093891`, coverage certified). It
+returned 7 inline findings and 2 in its summary. The same head's `windows`
+lane failed only its rustdoc step: every test passed (2683 run, 2683
+passed). The cause was an intra-doc link that resolves only off Windows.
+
+| # | finding (path:line at `07d94742`) | outcome | direction |
+|---|---|---|---|
+| 1 | `main.rs:1991`: main's second, custody-checked root read only WARNed on a non-custody failure, and then never spawned the grant poller, so a seat could start and deny every grant under `on` for its whole life | **fixed** `d06966cb`: one verified root. `MeshSupervisor::root_pub_sec1()` hands main the bytes `start` read in custody, and main's second read is deleted. A root that cannot be read at boot is now always `start`'s startup refusal, which names the file and the cause, instead of a running seat that denies every grant: availability traded for loudness | tighten (no authority loosened) |
+| 2 | `supervisor.rs:4461`: the root's boot read had no sharing-violation retry, unlike the snapshot one line later | **fixed** `d06966cb`: it goes through `read_trusted_file_and_dir_at_boot` | tighten (availability) |
+| 3 | `dir_custody.rs:388`: the boot reads ran synchronous Win32 calls on the async runtime thread, up to 10 times | **fixed** `d06966cb`: each attempt runs in `spawn_blocking`, and a failed blocking task is a failed read, never "absent" | neutral |
+| 4 | `file_acl.rs:864`: the absent file-only path was handled twice | **fixed** `d06966cb`, behaviour-neutral: one path | neutral |
+| 5 | `dir_custody.rs:348`: a third 100 ms retry constant | **not changed**. The three pauses are separate knobs that share a value. One constant would let a retune of the accept-loop backoff silently move the boot-read bound | — |
+| 6 | `loopback-sshd-windows.ps1:594`: the restore lock reported every open failure as "another restore may be running" | **fixed** `7f62fd5e`, `4f62fd3e`, `942100eb`: only a sharing violation (HResult 0x80070020) gets that wording, every other fault throws its own message, and once revert has recorded its decision, every later failure gives its cause first and then says the decision stands (with "rerun" only where a rerun can succeed). (ae) adds the checks | neutral (fail-closed either way) |
+| 7 | `main.rs:2731`: the Windows custody test helper is written six times across five crates | **not changed**: test-only duplication. Consolidating it means changing five crates' dev-dependency features and every Windows rig, outside this round | — |
+| 8 | `config.rs:1511`: the source-scrape helper is copied into eight tests | **not changed**: test-only, the same cross-crate refactor | — |
+| 9 | `changelog.d/mesh-trust-files-refused-unless-readable.md:9`: new normative behaviour has no `invariants.md` text, and neither has #667's W44 custody rule | **held** (design, the operator's): the invariant text and a checklist line are drafted for approval in the PR's operator block; nothing is committed | — |
+
+The rustdoc failure was fixed in `ab9af4f2`: the link names
+`crate::read_trusted_file_and_dir`. A workspace-wide
+`cargo doc --target x86_64-pc-windows-gnu` with `-D warnings` is clean. The
+missing Windows rustdoc in the local gate is a tooling gap, which the
+coordinator is raising with the operator.
+
+The round's fixes had their own local pre-check (`/code-review` at
+`medium`) before the push, and their own splice proofs: SV-X for X's pins,
+SV-Z for the `.ps1`. The pre-check found a regression in the first `.ps1` fix (a non-sharing lock fault lost the decision note) and four guard and naming items in X's, all fixed (`4f62fd3e`, `009e5207`). SV-X round 4 at `da1dea18` (= `d06966cb`): main's guard `72be05f8`, `f2cffef3`, `290b19f9`; the supervisor's `ef4cff35`, `0fd4074e`; the refusal on a failed root read `1417fdae` (`start_seeds_a_cached_voucher_only_for_the_pinned_root`); the blocking-pool scrape `7aefe4b8`; the retry tables `7999490a`, `9d1d4d52`; baselines `98425f51`, `c5bace2f`, `011ce676`; `Cargo.lock` unchanged. The orchestrator's direct runs at `009e5207`: the new behavioural `supervisor::tests::the_supervisors_root_is_the_file_it_started_on_and_the_gates_anchor` RED with the getter returning other bytes, and `main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller` RED with a second root read spliced in before the poller's spawn. The `.ps1` cases: SV-Z re-staged the operator's mjolnir run at the final script (below).
 
 ## Verdict
 
@@ -911,9 +951,9 @@ only when all four of these hold:
    earlier run (100 checks, OK, sha256 `ba2ce1a1…`) covered the script before
    #667's review round. The Astra round changes the script (A8-03, A8-06, R1,
    N2), so the condition is now the self-test at the Astra fix PR's final
-   head: **141 checks, OK**, on sha256
-   `0f38fd756e464ae2df13e1707116ec0c743a7ad4a2a60178df4de7cf7083b96d`. That
-   is the script at `16c4befd`, unchanged at `0e90898e`; any later change
+   head: **147 checks, OK**, on sha256
+   `5245bef9e8f76e163c5843c7566064b6ec0fb2fdd3e3ffb22f5580add72022e7`. That
+   is the script at `942100eb`, after #676's review round; any later change
    to it restages the run.
 3. **The attended-visit pins: OPEN.** These must pass on mjolnir in an
    elevated console:
@@ -927,8 +967,9 @@ only when all four of these hold:
    elevated pins, and the dead-man's deliberate T+N callback with its
    `StartBoundary` read, run on the changed script.
 4. **The Astra fix PR: OPEN.** `gortyn/8-astra-fixes` → `gortyn/phase-8`
-   must merge with every CI lane green on its head, and the Windows splice
-   run must show the predicted REDs (§The Astra pass, pending proofs).
+   must merge with every CI lane green on its head. The Windows splice run
+   HOLDS: both runs showed exactly the predicted REDs (§The Astra pass,
+   pending proofs).
 
 ## What this changes for 8.5
 
