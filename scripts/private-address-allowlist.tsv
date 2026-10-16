@@ -1,0 +1,40 @@
+# The private-address ratchet (scripts/check-private-addresses.py).
+# path<TAB>exact count<TAB>literal-set digest<TAB>reason. FILE entries only,
+# never a glob, so a new file beside a grandfathered one is checked. The
+# digest pins WHICH literals, so one cannot be swapped for another. A count
+# may only fall: the re-number scrub (docs/release-engineering-followups.md,
+# homelab exposure) re-pins with `--pin` locally and shrinks this list. Operator ruling 2026-10-15: existing evidence may keep
+# its addresses until that scrub; code and new evidence may not.
+docs/build/self-hosted-ci-runner-windows.md	1	a17dc9ec6f7f4467	measurement prose naming a pre-renumber LAN host; awaits the re-number scrub
+docs/decisions/0023-evidence/environment-report.md	1	e2948fb71273b0b6	evidence: ADR 0023's environment report; kept until the re-number scrub
+docs/future/0121-iroh-upstream-path-open-spin-and-relay-token-refresh.md	2	8840f2547d70da35	measurement prose naming a pre-renumber LAN host; awaits the re-number scrub
+docs/future/0158-egress-has-no-resolved-ip-deny-floor.md	5	625137a567471fde	names the private ranges themselves as the deny floor's specification, not a host
+docs/future/README.md	1	34146ce1ba492ed7	names the private ranges themselves as the deny floor's specification, not a host
+docs/prds/byzantion/phase-8-firecracker-microvm.md	1	e2948fb71273b0b6	PRD or runbook prose naming a pre-renumber LAN host; awaits the re-number scrub
+docs/prds/byzantion/phase-9-writable-workspace.md	1	f07ab56e6a357621	PRD or runbook prose naming a pre-renumber LAN host; awaits the re-number scrub
+docs/prds/gortyn/phase-1-transition-ceremony-runbook.md	8	7cfed3d170de7524	PRD or runbook prose naming a pre-renumber LAN host; awaits the re-number scrub
+docs/prds/gortyn/results/M2.4.jsonl	3	212cc81a7470d01f	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M2.4-e21-ceremony.txt	1	aa66341ec6fddde3	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M2.4-g3-b-context.json	3	212cc81a7470d01f	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M2.4-s5-run.json	1	aa66341ec6fddde3	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-ceremony.txt	14	58fb4c9f93178d16	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-fulla-24-lan-probe-after-revert.txt	3	13ad0ebed171ec5a	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-fulla-29-genB-lan-probe-after-boot.txt	1	6727123bdea2a784	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-g2-prereads.txt	2	52c8d66bf3446d2e	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-odin-02-lan-probe-after-revert.txt	1	d49b5daa63f30a30	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-odin-05-pause-offbox-probe.txt	2	404e6c49284206be	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-odin-20-block1-lan-probe.txt	2	404e6c49284206be	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-odin-25-genA-lan-probe-after-fire.txt	1	e2948fb71273b0b6	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-odin-30-genB-lan-probe-after-boot.txt	1	e2948fb71273b0b6	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-thor-20-head.txt	1	d49b5daa63f30a30	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-thor-20b-stale-session.txt	2	404e6c49284206be	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M3.4-f1-p325-thor-34-genB-scanner-gate.txt	1	d49b5daa63f30a30	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M4.6-frigg-refresh-lan-armed.txt	2	3e4c75f31411440b	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M4.6-frigg-refresh-lan-before.txt	6	ae6bcb7619993f2a	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M4.6-frigg-refresh-preconditions.txt	1	edb785f1afeec4e1	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M4.6-frigg-refresh-scan.txt	1	d49b5daa63f30a30	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M4.6-g5-ping.txt	359	64b0952fa43d4936	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log	1	32a79cac0ec1086c	evidence: a closed milestone's record or transcript, integrity-bound; kept until the re-number scrub
+docs/prds/v1.0/phase-3-network-policy.md	1	c5eb5a4cc76a5cdb	PRD or runbook prose naming a pre-renumber LAN host; awaits the re-number scrub
+docs/spikes/context-delta-transport.md	2	8840f2547d70da35	measurement prose naming a pre-renumber LAN host; awaits the re-number scrub
+tools/gortyn-m24/validate-m24-evidence.mjs	3	212cc81a7470d01f	a verbatim copy of the closed M2.4 record's text that the validator compares; changes only with that record

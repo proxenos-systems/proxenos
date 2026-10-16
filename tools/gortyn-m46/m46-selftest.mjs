@@ -138,8 +138,8 @@ export function build(opts = {}) {
   g5Log.sort((a, b) => a.localeCompare(b));
   F["M4.6-g5-mesh-log-mac-dev.txt"] = `${g5Log.join("\n")}\n`;
   F["M4.6-g5-mesh-log-odin-dev.txt"] = `${g5KLog.join("\n")}\n`;
-  F["M4.6-g5-ping.txt"] = Array.from({ length: 40 }, (_, i) => `64 bytes from 192.168.1.9: icmp_seq=${i} ttl=64 time=1.5 ms`).join("\n") + "\n";
-  F["M4.6-g5-driver.json"] = { leg: "g5", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T, peer_uuid: K, peer_hex: K_HEX, n: g5N, interval_ms: 1500, ping_host: "192.168.1.9", started: iso(at(W1, 0)), ended: iso(at(W1, 2 + 1.5 * g5N + 1)), invocations };
+  F["M4.6-g5-ping.txt"] = Array.from({ length: 40 }, (_, i) => `64 bytes from 192.0.2.9: icmp_seq=${i} ttl=64 time=1.5 ms`).join("\n") + "\n";
+  F["M4.6-g5-driver.json"] = { leg: "g5", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T, peer_uuid: K, peer_hex: K_HEX, n: g5N, interval_ms: 1500, ping_host: "192.0.2.9", started: iso(at(W1, 0)), ended: iso(at(W1, 2 + 1.5 * g5N + 1)), invocations };
 
   // P4-55b — X's refused open, on X's clock, inside the G5 run.
   x1.push(boot(at(W1, -600)));
@@ -191,7 +191,7 @@ export function build(opts = {}) {
     dialed(k1, t0, { corr: `c-ctr-${i}`, peer: R, sandbox: SB_CTR });
     served(r1, t0, { corr: `c-ctr-${i}`, peer: K, peerHex: K_HEX, attested: SB_CTR, grant: SECOND, verdict: (t) => allowed(t, SECOND, true, K) });
   }
-  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.168.1.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpScheduledN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: cpN < cpScheduledN ? 1 : 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb, kind: tier === "avf" ? "native_macos_vm" : "native_linux" }, steps: Array.from({ length: cpScheduledN }, (_, i) => ({ exit_code: i < cpN ? 0 : 255 })) } });
+  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.0.2.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpScheduledN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: cpN < cpScheduledN ? 1 : 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb, kind: tier === "avf" ? "native_macos_vm" : "native_linux" }, steps: Array.from({ length: cpScheduledN }, (_, i) => ({ exit_code: i < cpN ? 0 : 255 })) } });
   F["M4.6-checkpoint-avf-driver.json"] = cpDriver("avf", SB_AVF, "mac-dev", "odin-dev", "native_vm");
   F["M4.6-checkpoint-container-driver.json"] = cpDriver("container", SB_CTR, "odin-dev", "mac-dev", "native");
 

@@ -1071,7 +1071,7 @@ mod tests {
         // And the shapes real recipes use must still pass.
         for (name, value) in [
             ("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            ("HTTPS_PROXY", "http://10.0.2.100:3128"),
+            ("HTTPS_PROXY", "http://10.0.2.100:3128"), // private-address: fixture
             ("NO_PROXY", "localhost,127.0.0.1,::1"),
             ("PROXENOS_LANDLOCK_RW_PATHS", "/tmp:/workspace:/home/agent"),
             ("_LEADING_UNDERSCORE", ""),

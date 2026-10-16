@@ -594,7 +594,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0282: unfiled -->
 
-<!-- future/0283: unfiled -->
+**[0283](./0283-restrict-private-infra-repo-references-after-the-iac-move.md)** Restrict private-infra repo references, and move the denylist populator, when the infra repo moves — Open · deferred-feature. not blocking; triggered by the move of the operator's infrastructure code into its own `proxenos-iac` repository.
 
 <!-- future/0284: unfiled -->
 
@@ -629,6 +629,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0299: unfiled -->
 
 <!-- future/0300: unfiled -->
+
+<!-- future/0301: unfiled -->
+
+<!-- future/0302: unfiled -->
+
+<!-- future/0303: unfiled -->
+
+<!-- future/0304: unfiled -->
+
+<!-- future/0305: unfiled -->
+
+<!-- future/0306: unfiled -->
+
+<!-- future/0307: unfiled -->
+
+<!-- future/0308: unfiled -->
+
+<!-- future/0309: unfiled -->
+
+<!-- future/0310: unfiled -->
+
+<!-- future/0311: unfiled -->
+
+<!-- future/0312: unfiled -->
+
+<!-- future/0313: unfiled -->
+
+<!-- future/0314: unfiled -->
+
+<!-- future/0315: unfiled -->
+
+<!-- future/0316: unfiled -->
+
+<!-- future/0317: unfiled -->
+
+<!-- future/0318: unfiled -->
+
+<!-- future/0319: unfiled -->
+
+<!-- future/0320: unfiled -->
+
+<!-- future/0321: unfiled -->
+
+<!-- future/0322: unfiled -->
+
+<!-- future/0323: unfiled -->
+
+<!-- future/0324: unfiled -->
+
+<!-- future/0325: unfiled -->
+
+<!-- future/0326: unfiled -->
+
+<!-- future/0327: unfiled -->
+
+<!-- future/0328: unfiled -->
+
+<!-- future/0329: unfiled -->
+
+<!-- future/0330: unfiled -->
+
+<!-- future/0331: unfiled -->
+
+<!-- future/0332: unfiled -->
+
+<!-- future/0333: unfiled -->
+
+<!-- future/0334: unfiled -->
+
+<!-- future/0335: unfiled -->
+
+<!-- future/0336: unfiled -->
+
+<!-- future/0337: unfiled -->
+
+<!-- future/0338: unfiled -->
+
+<!-- future/0339: unfiled -->
+
+<!-- future/0340: unfiled -->
+
+<!-- future/0341: unfiled -->
+
+<!-- future/0342: unfiled -->
+
+<!-- future/0343: unfiled -->
+
+<!-- future/0344: unfiled -->
+
+<!-- future/0345: unfiled -->
+
+<!-- future/0346: unfiled -->
+
+<!-- future/0347: unfiled -->
+
+<!-- future/0348: unfiled -->
+
+<!-- future/0349: unfiled -->
+
+<!-- future/0350: unfiled -->
 
 <!-- tracker:index:end -->
 
