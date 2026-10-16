@@ -382,7 +382,8 @@ pub async fn retry_boot_read(
     }
 }
 
-/// [`read_trusted_file_and_dir`] at boot: [`retry_boot_read`] over it, with
+/// [`read_trusted_file_and_dir`](crate::read_trusted_file_and_dir) at boot:
+/// [`retry_boot_read`] over it, with
 /// [`is_sharing_violation`] and [`BOOT_READ_RETRY_PAUSE`]. For the snapshot's
 /// boot read and the grant set's boot check.
 pub async fn read_trusted_file_and_dir_at_boot(path: &Path) -> io::Result<Vec<u8>> {
