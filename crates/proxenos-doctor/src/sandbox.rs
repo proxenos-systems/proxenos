@@ -170,5 +170,10 @@ mod tests {
             root.contains("  mode: root (as asked with --mode)\n"),
             "{root}"
         );
+        assert!(root.contains("  WARN: root mode is unvalidated"), "{root}");
+        assert!(
+            root.contains("OK (with warnings)"),
+            "root never reads as a clean OK: {root}"
+        );
     }
 }

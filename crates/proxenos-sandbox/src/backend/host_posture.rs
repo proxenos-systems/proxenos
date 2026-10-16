@@ -124,6 +124,11 @@ pub enum Residual {
     NoLandlockLayer,
     /// Rootless under the AppArmor sysctl: presumed restricted.
     UsernsPresumedRestricted,
+    /// Root mode itself: not a host fact but the project's own record. No
+    /// seat runs root and a root create failed on odin (future/0248), so a
+    /// root posture never reads as a clean bill of health until a root run
+    /// is measured.
+    RootModeUnvalidated,
 }
 
 impl Residual {
@@ -145,6 +150,11 @@ impl Residual {
                  namespaces unless an AppArmor profile for proxd grants `userns`; if none \
                  does, sandbox creates fail. Fix: an AppArmor profile for proxd allowing \
                  `userns`, or sysctl kernel.apparmor_restrict_unprivileged_userns=0."
+            }
+            Residual::RootModeUnvalidated => {
+                "root mode is unvalidated: no seat runs it, and a root container create \
+                 has failed at youki's exec stage on a measured host (future/0248). Fix: \
+                 run proxd rootless (the shipped systemd --user unit)."
             }
         }
     }
@@ -263,6 +273,7 @@ pub fn classify(f: &HostFacts) -> Posture {
     let mode = if f.root { Mode::Root } else { Mode::Rootless };
     let guarantee = match mode {
         Mode::Root => {
+            residuals.push(Residual::RootModeUnvalidated);
             if f.landlock == LandlockLevel::Unavailable {
                 residuals.push(Residual::NoLandlockLayer);
                 Guarantee::MountOnly
@@ -472,7 +483,7 @@ mod tests {
                 root,
                 Mode::Root,
                 G::MountAndLandlock,
-                vec![],
+                vec![R::RootModeUnvalidated],
                 vec![],
             ),
             (
@@ -483,7 +494,7 @@ mod tests {
                 },
                 Mode::Root,
                 G::MountOnly,
-                vec![R::NoLandlockLayer],
+                vec![R::RootModeUnvalidated, R::NoLandlockLayer],
                 vec![],
             ),
             (
@@ -499,7 +510,7 @@ mod tests {
                 },
                 Mode::Root,
                 G::MountAndLandlock,
-                vec![],
+                vec![R::RootModeUnvalidated],
                 vec![],
             ),
             (
@@ -510,7 +521,7 @@ mod tests {
                 },
                 Mode::Root,
                 G::None,
-                vec![],
+                vec![R::RootModeUnvalidated],
                 vec![F::NoCgroupV2],
             ),
             (
@@ -685,6 +696,7 @@ mod tests {
             Residual::TruncateNotDenied,
             Residual::NoLandlockLayer,
             Residual::UsernsPresumedRestricted,
+            Residual::RootModeUnvalidated,
         ];
         for r in residuals {
             assert!(r.describe().contains("Fix: "), "{r:?}");
