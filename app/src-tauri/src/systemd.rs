@@ -213,20 +213,6 @@ fn bundle_plan(proxd_source: &Path, stable: &Path) -> (Vec<(PathBuf, PathBuf)>, 
     (installs, stale)
 }
 
-/// Whether installing the bundle would change any file the daemon runs from
-/// the stable dir: a destination whose bytes differ from (or that is missing
-/// beside) its source, or a stale sibling still present. An unreadable file
-/// counts as changed — the safe direction is a stop the install did not need.
-fn bundle_changes_installed(proxd_source: &Path, stable: &Path) -> bool {
-    let (installs, stale) = bundle_plan(proxd_source, stable);
-    let differs = |(src, dest): &(PathBuf, PathBuf)| match (std::fs::read(src), std::fs::read(dest))
-    {
-        (Ok(a), Ok(b)) => a != b,
-        _ => true,
-    };
-    installs.iter().any(differs) || stale.iter().any(|p| std::fs::symlink_metadata(p).is_ok())
-}
-
 /// Copy a BUNDLED `proxd` to the stable path, and each of
 /// [`BUNDLED_SIBLINGS`] the bundle carries beside it (`<dir of proxd>/<name>`)
 /// to the stable path's sibling — where the daemon looks for it. A bundle
@@ -243,21 +229,40 @@ fn bundle_changes_installed(proxd_source: &Path, stable: &Path) -> bool {
 /// stale sibling, and each install with `proxd` LAST, first moves the file it
 /// replaces aside to `<dest>.prev` (a rename, so it is never half there). On
 /// any failure every `.prev` is renamed back and a file new to the set is
-/// removed, newest first, best effort; the `.prev` files go only once every
-/// name has moved. A directory at a destination fails the install (a stale
-/// one too). The staged temps are removed on failure.
-fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppError> {
+/// removed, newest first; the `.prev` files go only once every name has
+/// moved. A directory at a destination fails the install (a stale one too).
+/// The staged temps are removed on failure.
+///
+/// If putting the old set back fails too, the failure says so
+/// ([`InstallFailed::set_whole`] false): the stable dir may then hold a MIXED
+/// set, and the caller must not start the daemon on it. `rename` is
+/// `std::fs::rename` outside tests.
+fn deploy_bundled_copies(
+    proxd_source: &Path,
+    stable: &Path,
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), InstallFailed> {
+    let whole = |error: AppError| InstallFailed {
+        error,
+        set_whole: true,
+    };
     let dir = stable
         .parent()
-        .ok_or_else(|| AppError::local("io", "stable binary path has no parent"))?;
+        .ok_or_else(|| whole(AppError::local("io", "stable binary path has no parent")))?;
     std::fs::create_dir_all(dir)
-        .map_err(|e| AppError::local("io", format!("create proxd bin dir: {e}")))?;
+        .map_err(|e| whole(AppError::local("io", format!("create proxd bin dir: {e}"))))?;
     let (installs, stale) = bundle_plan(proxd_source, stable);
 
+    /// One destination the install has moved, recorded once its step is done.
+    struct Moved {
+        dest: PathBuf,
+        /// Its old file was moved aside to `<dest>.prev`.
+        old_aside: bool,
+        /// A new file was renamed in.
+        new_in: bool,
+    }
     let mut staged: Vec<PathBuf> = Vec::new();
-    // Each destination moved so far: (path, its old file is at `.prev`, a new
-    // file was renamed in).
-    let mut moved: Vec<(PathBuf, bool, bool)> = Vec::new();
+    let mut moved: Vec<Moved> = Vec::new();
     let outcome = (|| -> Result<(), AppError> {
         for (src, dest) in &installs {
             let tmp = dest.with_extension("tmp");
@@ -269,7 +274,7 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
             .map(|dest| (dest, false))
             .chain(installs.iter().map(|(_, dest)| (dest, true)));
         for (dest, install) in steps {
-            let aside = match std::fs::symlink_metadata(dest) {
+            let old_aside = match std::fs::symlink_metadata(dest) {
                 Ok(m) if m.is_dir() => {
                     return Err(AppError::local(
                         "io",
@@ -277,7 +282,7 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
                     ));
                 }
                 Ok(_) => {
-                    std::fs::rename(dest, dest.with_extension("prev")).map_err(|e| {
+                    rename(dest, &dest.with_extension("prev")).map_err(|e| {
                         AppError::local("io", format!("move aside {}: {e}", dest.display()))
                     })?;
                     true
@@ -290,39 +295,70 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
                     ));
                 }
             };
-            moved.push((dest.clone(), aside, false));
-            if install {
-                std::fs::rename(dest.with_extension("tmp"), dest).map_err(|e| {
-                    AppError::local("io", format!("install {}: {e}", dest.display()))
-                })?;
-                if let Some(last) = moved.last_mut() {
-                    last.2 = true;
-                }
+            let installed = install.then(|| rename(&dest.with_extension("tmp"), dest));
+            moved.push(Moved {
+                dest: dest.clone(),
+                old_aside,
+                new_in: matches!(installed, Some(Ok(()))),
+            });
+            if let Some(Err(e)) = installed {
+                return Err(AppError::local(
+                    "io",
+                    format!("install {}: {e}", dest.display()),
+                ));
             }
         }
         Ok(())
     })();
-    if outcome.is_err() {
-        for (dest, aside, moved_in) in moved.iter().rev() {
-            if *aside {
-                let _ = std::fs::rename(dest.with_extension("prev"), dest);
-            } else if *moved_in {
-                let _ = std::fs::remove_file(dest);
-            }
-        }
-        // A temp already renamed into place is simply gone.
-        for tmp in &staged {
-            let _ = std::fs::remove_file(tmp);
-        }
-    } else {
+    let Err(error) = outcome else {
         // Best effort: a `.prev` left behind is a name nothing runs.
-        for (dest, aside, _) in &moved {
-            if *aside {
-                let _ = std::fs::remove_file(dest.with_extension("prev"));
-            }
+        for m in moved.iter().filter(|m| m.old_aside) {
+            let _ = std::fs::remove_file(m.dest.with_extension("prev"));
+        }
+        return Ok(());
+    };
+    let mut unrestored: Vec<String> = Vec::new();
+    for m in moved.iter().rev() {
+        let restored = if m.old_aside {
+            rename(&m.dest.with_extension("prev"), &m.dest)
+        } else if m.new_in {
+            std::fs::remove_file(&m.dest)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = restored {
+            unrestored.push(format!("{}: {e}", m.dest.display()));
         }
     }
-    outcome
+    // A temp already renamed into place is simply gone; one left is a name
+    // nothing runs.
+    for tmp in &staged {
+        let _ = std::fs::remove_file(tmp);
+    }
+    if unrestored.is_empty() {
+        return Err(whole(error));
+    }
+    Err(InstallFailed {
+        error: AppError::local(
+            "io",
+            format!(
+                "{}; putting the old files back also failed ({}), so {} may hold a mixed set",
+                error.message,
+                unrestored.join("; "),
+                dir.display()
+            ),
+        ),
+        set_whole: false,
+    })
+}
+
+/// A failed [`deploy_bundled_copies`] (or the unit write after it).
+#[derive(Debug)]
+struct InstallFailed {
+    error: AppError,
+    /// The stable dir holds ONE build's whole set — the old one put back, or
+    /// the new one already in — so the daemon may be started on it.
+    set_whole: bool,
 }
 
 /// The version a `proxd` binary reports (`proxd --version` → `proxd X.Y.Z`),
@@ -370,16 +406,16 @@ fn unit_contents(proxd: &Path) -> String {
     )
 }
 
-/// Run `systemctl --user` with args; `Ok(())` on exit 0, else trimmed stderr.
-/// Callers ignore the error for best-effort stop/disable.
-fn systemctl(args: &[&str]) -> Result<(), String> {
+/// Run `systemctl --user` with args; its stdout on exit 0, else trimmed
+/// stderr. Callers ignore the error for best-effort stop/disable.
+fn systemctl(args: &[&str]) -> Result<String, String> {
     let out = Command::new("systemctl")
         .arg("--user")
         .args(args)
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
@@ -441,14 +477,30 @@ fn deploy_unit(proxd_source: &Path, is_bundled: bool, refresh: bool) -> Result<(
         &stable_proxd_path()?,
         &unit_path()?,
         &mut systemctl,
+        &mut |from: &Path, to: &Path| std::fs::rename(from, to),
     )
+}
+
+/// Whether the unit's daemon may be running, for the refresh's stop and
+/// `enable()`'s hands-off rule: systemd's `ActiveState` is anything but
+/// `inactive` or `failed`. `is-active` answers success only for `active` (and
+/// `reloading`), so a unit in `activating` — above all `Restart=on-failure`'s
+/// `auto-restart` wait, which runs the files in place again any moment — or
+/// `deactivating` read as stopped. An unreadable state counts as running: the
+/// safe direction is a stop the refresh did not need, or `enable()` leaving
+/// the files alone.
+fn unit_running(systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>) -> bool {
+    match systemctl(&["show", "--property=ActiveState", "--value", UNIT_NAME]) {
+        Ok(state) => !matches!(state.trim(), "inactive" | "failed"),
+        Err(_) => true,
+    }
 }
 
 /// Write the unit file `ExecStart`-ing `exec_path` and reload systemd.
 fn write_unit(
     unit: &Path,
     exec_path: &Path,
-    systemctl: &mut dyn FnMut(&[&str]) -> Result<(), String>,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
 ) -> Result<(), AppError> {
     let unit_dir = unit
         .parent()
@@ -458,6 +510,7 @@ fn write_unit(
     std::fs::write(unit, unit_contents(exec_path))
         .map_err(|e| AppError::local("io", format!("write unit: {e}")))?;
     systemctl(&["daemon-reload"])
+        .map(drop)
         .map_err(|e| AppError::local("io", format!("systemctl --user daemon-reload: {e}")))
 }
 
@@ -475,12 +528,14 @@ fn write_unit(
 /// would take effect at the next `Restart=on-failure`), and it is only wired
 /// to start at login (`enable --now` on an active unit starts nothing).
 ///
-/// **A refresh STOPS a running unit before a bundled file moves, and starts it
+/// **A refresh STOPS a running unit before anything moves, and starts it
 /// after** (S8, gortyn/7 secreview): the daemon spawns its helper (and VMM)
 /// from `<state_dir>/bin` by PATH per use, so a copy under a running daemon
 /// lets an approval asked in the copy→restart window run the NEW build's
-/// helper under the OLD daemon. The stop comes when the unit is active and
-/// the files will change.
+/// helper under the OLD daemon. Every running unit is stopped — a refresh
+/// ends in a restart anyway — so a change to the files or to the unit file
+/// alone (a moved `ExecStart`) never lands under a live daemon; "running" is
+/// [`unit_running`]'s, `activating` and `deactivating` included.
 ///
 /// On a refresh's failure: a failed stop installs nothing (the old daemon
 /// keeps running); a failed install leaves the whole old set in place,
@@ -488,44 +543,59 @@ fn write_unit(
 /// unrewritten, so the stopped unit is STARTED again on the old set, best
 /// effort, and the install's error returned; a failed unit write or reload
 /// after a good install starts the stopped unit too (the new files are whole
-/// by then), and returns that error.
+/// by then), and returns that error. If the old set could NOT be put back,
+/// the unit is left STOPPED and the error says so: a daemon down is the
+/// safe side of one started on a mixed set.
 fn deploy_unit_at(
     proxd_source: &Path,
     is_bundled: bool,
     refresh: bool,
     stable: &Path,
     unit: &Path,
-    systemctl: &mut dyn FnMut(&[&str]) -> Result<(), String>,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), AppError> {
     let exec_path = exec_path_for(proxd_source, is_bundled, stable);
-    let running = systemctl(&["is-active", "--quiet", UNIT_NAME]).is_ok();
+    let running = unit_running(systemctl);
     if !refresh {
         if !running {
             let first_install = is_bundled
                 && matches!(std::fs::symlink_metadata(&exec_path),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound);
             if first_install {
-                deploy_bundled_copies(proxd_source, &exec_path)?;
+                deploy_bundled_copies(proxd_source, &exec_path, rename).map_err(|f| f.error)?;
             }
             write_unit(unit, &exec_path, systemctl)?;
         }
         return systemctl(&["enable", "--now", UNIT_NAME])
+            .map(drop)
             .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")));
     }
-    // Only a bundled proxd is copied; an external one is run in place (and never
-    // overwritten — future/0028 defer-to-external), so it has no window.
-    let stopped = running && is_bundled && bundle_changes_installed(proxd_source, &exec_path);
+    let stopped = running;
     if stopped {
         systemctl(&["stop", UNIT_NAME])
             .map_err(|e| AppError::local("io", format!("systemctl --user stop: {e}")))?;
     }
-    let installed = (|| -> Result<(), AppError> {
-        if is_bundled {
-            deploy_bundled_copies(proxd_source, &exec_path)?;
+    // Only a bundled proxd is copied; an external one is run in place (and never
+    // overwritten — future/0028 defer-to-external).
+    let installed = if is_bundled {
+        deploy_bundled_copies(proxd_source, &exec_path, rename)
+    } else {
+        Ok(())
+    }
+    .and_then(|()| {
+        write_unit(unit, &exec_path, systemctl).map_err(|error| InstallFailed {
+            error,
+            set_whole: true,
+        })
+    });
+    if let Err(InstallFailed { error, set_whole }) = installed {
+        if stopped && !set_whole {
+            return Err(AppError::local(
+                "io",
+                format!("{}; the stopped unit was left stopped", error.message),
+            ));
         }
-        write_unit(unit, &exec_path, systemctl)
-    })();
-    if let Err(e) = installed {
         if stopped {
             // Never leave the daemon down because an update failed; its
             // error, if any, rides the install's.
@@ -534,14 +604,15 @@ fn deploy_unit_at(
                     "io",
                     format!(
                         "{}; restarting the stopped unit also failed: {start}",
-                        e.message
+                        error.message
                     ),
                 ));
             }
         }
-        return Err(e);
+        return Err(error);
     }
     systemctl(&["restart", UNIT_NAME])
+        .map(drop)
         .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
@@ -792,13 +863,13 @@ mod tests {
         std::fs::write(&src, b"#!/bin/sh\necho hi\n").unwrap();
         // Non-executable source + a not-yet-existing nested dest dir.
         let dest = dir.path().join("bin/proxd");
-        deploy_bundled_copies(&src, &dest).unwrap();
+        deploy_bundled_copies(&src, &dest, &mut fs_rename).unwrap();
         assert!(dest.exists());
         let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111, "the copied proxd must be executable");
         // A re-copy (the refresh path) overwrites an existing dest in place.
         std::fs::write(&src, b"#!/bin/sh\necho hi2\n").unwrap();
-        deploy_bundled_copies(&src, &dest).unwrap();
+        deploy_bundled_copies(&src, &dest, &mut fs_rename).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\necho hi2\n");
         // No leftover temp file beside the dest.
         assert!(!dest.with_extension("tmp").exists());
@@ -822,7 +893,7 @@ mod tests {
             }
             let stable = dir.path().join("state/bin/proxd");
 
-            deploy_bundled_copies(&proxd, &stable).unwrap();
+            deploy_bundled_copies(&proxd, &stable, &mut fs_rename).unwrap();
             let copy = dir.path().join("state/bin").join(name);
             assert_eq!(std::fs::read(&copy).unwrap(), name.as_bytes());
             let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
@@ -831,7 +902,7 @@ mod tests {
             // A bundle without it: proxd still deploys, the stale copy goes,
             // and the other sibling stays.
             std::fs::remove_file(appdir_bin.join(name)).unwrap();
-            deploy_bundled_copies(&proxd, &stable).unwrap();
+            deploy_bundled_copies(&proxd, &stable, &mut fs_rename).unwrap();
             assert!(stable.exists());
             assert!(
                 !copy.exists(),
@@ -844,7 +915,7 @@ mod tests {
                 );
             }
             // And again, with nothing to remove: not an error.
-            deploy_bundled_copies(&proxd, &stable).unwrap();
+            deploy_bundled_copies(&proxd, &stable, &mut fs_rename).unwrap();
         }
     }
 
@@ -874,7 +945,7 @@ mod tests {
             for sibling in BUNDLED_SIBLINGS {
                 std::fs::write(appdir_bin.join(sibling), format!("{sibling}-a")).unwrap();
             }
-            deploy_bundled_copies(&proxd, &stable).unwrap();
+            deploy_bundled_copies(&proxd, &stable, &mut fs_rename).unwrap();
 
             // Build B, with the fault planted.
             std::fs::write(&proxd, b"proxd-b").unwrap();
@@ -889,7 +960,7 @@ mod tests {
             std::fs::create_dir_all(fault.join("occupied")).unwrap();
 
             assert!(
-                deploy_bundled_copies(&proxd, &stable).is_err(),
+                deploy_bundled_copies(&proxd, &stable, &mut fs_rename).is_err(),
                 "{row}: the update must fail"
             );
             assert_eq!(
@@ -965,14 +1036,14 @@ mod tests {
             };
 
             carry("a", a_set);
-            deploy_bundled_copies(&proxd, &stable).unwrap();
+            deploy_bundled_copies(&proxd, &stable, &mut fs_rename).unwrap();
             carry("b", b_set);
             let fault = state_bin.join(planted);
             let _ = std::fs::remove_file(&fault);
             std::fs::create_dir_all(fault.join("occupied")).unwrap();
 
             assert!(
-                deploy_bundled_copies(&proxd, &stable).is_err(),
+                deploy_bundled_copies(&proxd, &stable, &mut fs_rename).is_err(),
                 "{row}: the update must fail"
             );
             assert_eq!(
@@ -1040,21 +1111,37 @@ mod tests {
             }
         }
 
-        /// `deploy_unit_at` for the bundle, the unit reported active or not.
-        fn deploy(&self, refresh: bool, active: bool) -> (Result<(), AppError>, Vec<Call>) {
+        /// `deploy_unit_at` for the bundle, systemd reporting the unit's
+        /// `ActiveState` as `state`.
+        fn deploy(&self, refresh: bool, state: &str) -> (Result<(), AppError>, Vec<Call>) {
+            self.deploy_renaming(refresh, state, &mut fs_rename)
+        }
+
+        /// [`Rig::deploy`] with every rename the install makes going through
+        /// `rename`.
+        fn deploy_renaming(
+            &self,
+            refresh: bool,
+            state: &str,
+            rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+        ) -> (Result<(), AppError>, Vec<Call>) {
             let mut calls: Vec<Call> = Vec::new();
             let stable = self.stable.clone();
-            let mut fake = |args: &[&str]| -> Result<(), String> {
+            let mut fake = |args: &[&str]| -> Result<String, String> {
                 calls.push((
                     args.join(" "),
                     std::fs::read_to_string(&stable).unwrap_or_default(),
                     std::fs::read_to_string(stable.with_file_name("proxenos-factor"))
                         .unwrap_or_default(),
                 ));
-                if args[0] == "is-active" && !active {
-                    return Err("inactive".to_string());
+                match args[0] {
+                    "show" => Ok(format!("{state}\n")),
+                    // systemctl(1): `is-active` succeeds for these two only.
+                    "is-active" if !matches!(state, "active" | "reloading") => {
+                        Err(state.to_string())
+                    }
+                    _ => Ok(String::new()),
                 }
-                Ok(())
             };
             let out = deploy_unit_at(
                 &self.appdir_bin.join("proxd"),
@@ -1063,9 +1150,14 @@ mod tests {
                 &self.stable,
                 &self.unit,
                 &mut fake,
+                rename,
             );
             (out, calls)
         }
+    }
+
+    fn fs_rename(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::rename(from, to)
     }
 
     fn call(args: &str, tag: &str) -> Call {
@@ -1078,24 +1170,67 @@ mod tests {
 
     /// S8, the remaining windows (gortyn/7 secreview): a refresh stops a
     /// running unit while build A's files are still in place, and starts it
-    /// only once build B's whole set is. (`enable()` never replaces the set:
+    /// only once build B's whole set is. "Running" is any `ActiveState` but
+    /// `inactive` and `failed` (#665 round 1): an `activating` unit — the
+    /// `Restart=on-failure` wait — or a `reloading` or `deactivating` one is
+    /// stopped too. A unit-file change alone (identical files) stops it as
+    /// well. (`enable()` never replaces the set:
     /// `enable_never_replaces_an_installed_binary`.)
     #[test]
     fn a_running_unit_is_stopped_before_its_files_move_and_started_after() {
+        let show = format!("show --property=ActiveState --value {UNIT_NAME}");
+        let stop = format!("stop {UNIT_NAME}");
+        let restart = format!("restart {UNIT_NAME}");
+        for state in [
+            "active",
+            "activating",
+            "reloading",
+            "deactivating",
+            "inactive",
+            "failed",
+        ] {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
+                .unwrap();
+            rig.bundle("b");
+            let (out, calls) = rig.deploy(true, state);
+            assert!(out.is_ok(), "{state}: {out:?}");
+            let want = if matches!(state, "inactive" | "failed") {
+                vec![
+                    call(&show, "a"),
+                    call("daemon-reload", "b"),
+                    call(&restart, "b"),
+                ]
+            } else {
+                vec![
+                    call(&show, "a"),
+                    call(&stop, "a"),
+                    call("daemon-reload", "b"),
+                    call(&restart, "b"),
+                ]
+            };
+            assert_eq!(calls, want, "{state}");
+        }
+
+        // The same build installed, only the unit file differs: the reload
+        // that moves `ExecStart` happens under no daemon.
         let rig = Rig::new();
         rig.bundle("a");
-        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
-        rig.bundle("b");
-        let (out, calls) = rig.deploy(true, true);
-        assert!(out.is_ok(), "{out:?}");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
+        std::fs::create_dir_all(rig.unit.parent().unwrap()).unwrap();
+        std::fs::write(&rig.unit, unit_contents(Path::new("/elsewhere/proxd"))).unwrap();
+        let (out, calls) = rig.deploy(true, "active");
+        assert!(out.is_ok(), "unit file only: {out:?}");
         assert_eq!(
             calls,
             vec![
-                call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
-                call(&format!("stop {UNIT_NAME}"), "a"),
-                call("daemon-reload", "b"),
-                call(&format!("restart {UNIT_NAME}"), "b"),
-            ]
+                call(&show, "a"),
+                call(&stop, "a"),
+                call("daemon-reload", "a"),
+                call(&restart, "a"),
+            ],
+            "a unit-file change alone stops the running unit"
         );
     }
 
@@ -1109,22 +1244,28 @@ mod tests {
     #[test]
     fn enable_never_replaces_an_installed_binary() {
         let unit_enable = format!("enable --now {UNIT_NAME}");
-        let is_active = format!("is-active --quiet {UNIT_NAME}");
+        let show = format!("show --property=ActiveState --value {UNIT_NAME}");
         let stale_unit = unit_contents(Path::new("/elsewhere/proxd"));
-        for (row, active) in [("installed, running", true), ("installed, stopped", false)] {
+        for (row, state) in [
+            ("installed, running", "active"),
+            ("installed, starting again", "activating"),
+            ("installed, stopped", "inactive"),
+        ] {
+            let active = state != "inactive";
             let rig = Rig::new();
             rig.bundle("a");
-            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
+                .unwrap();
             std::fs::create_dir_all(rig.unit.parent().unwrap()).unwrap();
             std::fs::write(&rig.unit, &stale_unit).unwrap();
             rig.bundle("b");
-            let (out, calls) = rig.deploy(false, active);
+            let (out, calls) = rig.deploy(false, state);
             assert!(out.is_ok(), "{row}: {out:?}");
             let want = if active {
-                vec![call(&is_active, "a"), call(&unit_enable, "a")]
+                vec![call(&show, "a"), call(&unit_enable, "a")]
             } else {
                 vec![
-                    call(&is_active, "a"),
+                    call(&show, "a"),
                     call("daemon-reload", "a"),
                     call(&unit_enable, "a"),
                 ]
@@ -1153,12 +1294,12 @@ mod tests {
         // whole before the unit is reloaded and enabled.
         let rig = Rig::new();
         rig.bundle("b");
-        let (out, calls) = rig.deploy(false, false);
+        let (out, calls) = rig.deploy(false, "inactive");
         assert!(out.is_ok(), "first install: {out:?}");
         assert_eq!(
             calls,
             vec![
-                (is_active.clone(), String::new(), String::new()),
+                (show.clone(), String::new(), String::new()),
                 call("daemon-reload", "b"),
                 call(&unit_enable, "b"),
             ],
@@ -1187,15 +1328,19 @@ mod tests {
         for planted in ["proxenos-factor.tmp/occupied", "proxd.prev/occupied"] {
             let rig = Rig::new();
             rig.bundle("a");
-            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
+                .unwrap();
             rig.bundle("b");
             std::fs::create_dir_all(rig.stable.with_file_name(planted)).unwrap();
-            let (out, calls) = rig.deploy(true, true);
+            let (out, calls) = rig.deploy(true, "active");
             assert!(out.is_err(), "{planted}: the install must fail");
             assert_eq!(
                 calls,
                 vec![
-                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                    call(
+                        &format!("show --property=ActiveState --value {UNIT_NAME}"),
+                        "a"
+                    ),
                     call(&format!("stop {UNIT_NAME}"), "a"),
                     call(&format!("start {UNIT_NAME}"), "a"),
                 ],
@@ -1210,6 +1355,43 @@ mod tests {
                 !rig.unit.exists(),
                 "{planted}: the unit file is not rewritten"
             );
+        }
+    }
+
+    /// #665 round 1: when putting the old set back fails too — here build
+    /// A's `firecracker.prev` cannot be renamed back after `proxd`'s step
+    /// fails — the stable dir may hold a mixed set (B's VMM beside A's
+    /// `proxd`), so the stopped unit is left STOPPED, and the error names the
+    /// failed restore beside the install's own error.
+    #[test]
+    fn a_failed_rollback_leaves_the_stopped_unit_stopped() {
+        let rig = Rig::new();
+        rig.bundle("a");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
+        rig.bundle("b");
+        std::fs::create_dir_all(rig.stable.with_file_name("proxd.prev/occupied")).unwrap();
+        let stuck = rig.stable.with_file_name("firecracker.prev");
+        let mut rename = |from: &Path, to: &Path| {
+            if from == stuck {
+                return Err(std::io::Error::other("planted rollback fault"));
+            }
+            std::fs::rename(from, to)
+        };
+        let (out, calls) = rig.deploy_renaming(true, "active", &mut rename);
+        let message = out.expect_err("the install must fail").message;
+        assert_eq!(
+            calls,
+            vec![
+                call(
+                    &format!("show --property=ActiveState --value {UNIT_NAME}"),
+                    "a"
+                ),
+                call(&format!("stop {UNIT_NAME}"), "a"),
+            ],
+            "no start on a mixed set"
+        );
+        for part in ["move aside", "planted rollback fault", "left stopped"] {
+            assert!(message.contains(part), "{part:?} missing from {message:?}");
         }
     }
 

@@ -164,8 +164,11 @@ lived in the bundle and updated atomically). The honest Linux realization:
   but the *running* user-service `proxd` is a separate copy. So on connect the
   app compares the running version (the session's `daemon_version`) to the
   resolved one (`proxd --version`) and **offers** to refresh — `proxd_refresh`
+  **stops** a running unit (any `ActiveState` but `inactive`/`failed`),
   **re-copies** the bundled `proxd` to the stable path, rewrites the unit, +
-  `systemctl --user restart`. A restart drops live sessions, so it is
+  `systemctl --user restart`; a failed install puts the old set back and
+  starts the unit on it, unless the old set could not be put back — then the
+  unit stays stopped and the error says so. A restart drops live sessions, so it is
   operator-initiated (an offer, never automatic), and it **no-ops for an
   externally-managed `proxd`** (decision 3 — the app never overrides an
   operator-provided binary, and never copies over it).
