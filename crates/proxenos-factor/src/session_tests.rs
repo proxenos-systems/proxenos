@@ -11,7 +11,11 @@ use std::path::Path;
 use super::*;
 use crate::rig::script;
 
-const UID: u32 = 1000;
+/// This process's uid: the rig's sockets are its, and S4's check compares
+/// an X server's `SO_PEERCRED` uid with the probe's.
+fn uid() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
 
 /// One logind session as `loginctl show-session -p …` prints it.
 struct S {
@@ -29,7 +33,7 @@ struct S {
 fn desktop() -> S {
     S {
         id: "3",
-        uid: UID,
+        uid: uid(),
         kind: "wayland",
         remote: "no",
         state: "active",
@@ -43,7 +47,7 @@ fn desktop() -> S {
 fn ssh() -> S {
     S {
         id: "7",
-        uid: UID,
+        uid: uid(),
         kind: "tty",
         remote: "yes",
         state: "active",
@@ -108,7 +112,7 @@ impl Rig {
             &format!("[ -f {r}/env ] || exit 1; cat {r}/env", r = root.display()),
         );
         let probe = Probe {
-            uid: UID,
+            uid: uid(),
             loginctl,
             systemctl,
             runtime_dir: root.join("run"),
@@ -160,11 +164,17 @@ fn the_logged_in_desktop_is_ready_at_step_one_with_or_without_an_ssh_session() {
     for sessions in [vec![desktop()], vec![desktop(), ssh()]] {
         let mut rig = Rig::new(&sessions);
         rig.live(&rig.run_dir("wayland-0"));
+        rig.live(&rig.x11(0));
         rig.env(&wayland_env(&rig, "wayland-0"));
         let display = rig.check().unwrap();
         assert_eq!(display.step, 1);
         assert_eq!(display.get("WAYLAND_DISPLAY"), Some("wayland-0"));
-        assert_eq!(display.get("DISPLAY"), Some(":0"));
+        // This uid's Xwayland behind `:0` (S4: read through SO_PEERCRED,
+        // Linux only — elsewhere no DISPLAY is passed under wayland).
+        assert_eq!(
+            display.get("DISPLAY"),
+            cfg!(target_os = "linux").then_some(":0")
+        );
         assert!(
             display
                 .get("DBUS_SESSION_BUS_ADDRESS")
@@ -255,7 +265,7 @@ fn closing_remote_seatless_and_other_users_sessions_do_not_count() {
     seatless.seat = "";
     let mut other_user = desktop();
     other_user.id = "8";
-    other_user.uid = UID + 1;
+    other_user.uid = uid() + 1;
     let mut rig = Rig::new(&[closing, desktop(), remote, seatless, other_user]);
     rig.live(&rig.run_dir("wayland-0"));
     rig.env(&wayland_env(&rig, "wayland-0"));
@@ -349,6 +359,97 @@ fn step_one_takes_only_a_bare_wayland_name_under_the_runtime_dir() {
         let display = rig.check().unwrap();
         assert_eq!(display.step, 2, "{named}");
         assert_eq!(display.get("WAYLAND_DISPLAY"), Some("wayland-0"), "{named}");
+    }
+}
+
+/// S4: under a wayland session the manager's `DISPLAY` (and `XAUTHORITY`
+/// with it) reaches the prompt only with this uid's X server behind it,
+/// asked where libxcb connects — the abstract name first, then the path.
+#[test]
+fn under_wayland_display_passes_only_to_this_uids_x_server() {
+    let env = |rig: &Rig, display: &str| {
+        format!(
+            "{}XAUTHORITY=/home/u/.Xauthority\n",
+            wayland_env(rig, "wayland-0").replace("DISPLAY=:0\n", &format!("DISPLAY={display}\n"))
+        )
+    };
+    let dropped = |display: &Display, why: &str| {
+        assert_eq!(display.step, 1, "{why}");
+        assert_eq!(display.get("WAYLAND_DISPLAY"), Some("wayland-0"), "{why}");
+        assert_eq!(display.get("DISPLAY"), None, "{why}");
+        assert_eq!(display.get("XAUTHORITY"), None, "{why}");
+    };
+
+    // No X server behind the number (a stale import), or a TCP / host form
+    // with no peer to ask: the wayland display still wins, without them.
+    let mut rig = Rig::new(&[desktop()]);
+    rig.live(&rig.run_dir("wayland-0"));
+    for display in [":0", "localhost:0", "otherhost:0.0", "unix:0"] {
+        rig.env(&env(&rig, display));
+        dropped(&rig.check().unwrap(), display);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::linux::net::SocketAddrExt as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::net::SocketAddr;
+
+        let bind_abstract = |rig: &mut Rig, n: u32| {
+            let name = rig.x11(n);
+            let addr = SocketAddr::from_abstract_name(name.as_os_str().as_bytes()).unwrap();
+            rig.listeners.push(UnixListener::bind_addr(&addr).unwrap());
+        };
+        let passed = |display: &Display, why: &str| {
+            assert_eq!(display.step, 1, "{why}");
+            assert_eq!(display.get("DISPLAY"), Some(":0"), "{why}");
+            assert_eq!(
+                display.get("XAUTHORITY"),
+                Some("/home/u/.Xauthority"),
+                "{why}"
+            );
+        };
+
+        // This uid's server on the path socket only (the abstract name is
+        // absent: libxcb falls back), then on the abstract name only.
+        let mut rig = Rig::new(&[desktop()]);
+        rig.live(&rig.run_dir("wayland-0"));
+        rig.live(&rig.x11(0));
+        rig.env(&env(&rig, ":0"));
+        passed(&rig.check().unwrap(), "path");
+        let mut rig = Rig::new(&[desktop()]);
+        rig.live(&rig.run_dir("wayland-0"));
+        bind_abstract(&mut rig, 0);
+        rig.env(&env(&rig, ":0"));
+        passed(&rig.check().unwrap(), "abstract");
+
+        // Another uid's server: the probe asks for uid+1's session, and
+        // every socket here is this process's — on the path, on the
+        // abstract name, on both.
+        let mut theirs = desktop();
+        theirs.uid = uid() + 1;
+        for (path, abstract_name) in [(true, false), (false, true), (true, true)] {
+            let mut rig = Rig::new(std::slice::from_ref(&theirs));
+            rig.probe.uid = uid() + 1;
+            rig.live(&rig.run_dir("wayland-0"));
+            if path {
+                rig.live(&rig.x11(0));
+            }
+            if abstract_name {
+                bind_abstract(&mut rig, 0);
+            }
+            rig.env(&env(&rig, ":0"));
+            dropped(
+                &rig.check().unwrap(),
+                &format!("path {path} abstract {abstract_name}"),
+            );
+
+            // And with no WAYLAND_DISPLAY in the manager, the X display
+            // would win step 1 alone: passed over, step 2 takes wayland-0.
+            rig.env("DISPLAY=:0\n");
+            let display = rig.check().unwrap();
+            assert_eq!((display.step, display.get("DISPLAY")), (2, None));
+        }
     }
 }
 
@@ -454,7 +555,7 @@ fn the_inherited_environment_is_never_read() {
     if let Some(root) = std::env::var_os("PROXENOS_FACTOR_P713_CHILD") {
         let root = PathBuf::from(root);
         let probe = Probe {
-            uid: UID,
+            uid: uid(),
             loginctl: root.join("loginctl"),
             systemctl: root.join("systemctl"),
             runtime_dir: root.join("run"),

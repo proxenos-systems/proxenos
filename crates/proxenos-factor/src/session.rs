@@ -203,6 +203,15 @@ fn the_one_session(probe: &Probe) -> Option<Session> {
 /// stale compositor's — #647's review, F6): its socket is not checked and
 /// the name is not passed on. And its `DISPLAY` must name the session's own
 /// display (D7), else step 2 resolves it.
+///
+/// Under a wayland session nothing ties the manager's `DISPLAY` to the
+/// session either, and an X display number is any local uid's to bind — in
+/// `/tmp/.X11-unix` (1777) and in the abstract namespace libxcb tries first.
+/// A stale `DISPLAY` whose number another uid took would draw an X11-only
+/// prompt on that uid's server (gortyn/7 secreview S4). So there it is
+/// passed only with THIS uid's X server behind it: dropped, with
+/// `XAUTHORITY`, when the wayland display won; the step passed over when
+/// the X display is the one that would win.
 fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
     let env = run(&probe.systemctl, &["--user", "show-environment"], probe)?;
     let imported = |name: &str| {
@@ -210,7 +219,8 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
             .filter(|v| !v.is_empty())
             .filter(|_| session.wayland || name != "WAYLAND_DISPLAY")
     };
-    if let Some(wayland) = imported("WAYLAND_DISPLAY") {
+    let x_server_is_ours = || imported("DISPLAY").is_some_and(|d| x_server_is_ours(probe, d));
+    let keep_display = if let Some(wayland) = imported("WAYLAND_DISPLAY") {
         // A wayland session's `WAYLAND_DISPLAY` has no logind tie (its
         // `Display` is empty, G10), so the manager's name is taken only when
         // step 2 would find the same socket: a bare `wayland-N` — never a
@@ -224,6 +234,7 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
         if !bare || one_live_wayland(probe)? != wayland {
             return None;
         }
+        x_server_is_ours()
     } else {
         let socket = x11_socket(probe, imported("DISPLAY")?)?;
         // An x11 session's prompt draws on THAT session's display: a live
@@ -232,12 +243,19 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
         if !session.wayland && x11_socket(probe, &session.display) != Some(socket.clone()) {
             return None;
         }
-        if !connects(&socket) {
+        let live = if session.wayland {
+            x_server_is_ours()
+        } else {
+            connects(&socket)
+        };
+        if !live {
             return None;
         }
-    }
+        true
+    };
     let mut vars: Vec<(&'static str, String)> = STEP_ONE_NAMES
         .iter()
+        .filter(|name| keep_display || !matches!(**name, "DISPLAY" | "XAUTHORITY"))
         .filter_map(|name| Some((*name, imported(name)?.to_owned())))
         .collect();
     vars.push(("XDG_RUNTIME_DIR", path_string(&probe.runtime_dir)?));
@@ -284,6 +302,42 @@ fn x11_socket(probe: &Probe, display: &str) -> Option<PathBuf> {
     let number = display.strip_prefix(':')?.split('.').next()?;
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
         .then(|| probe.x11_socket_dir.join(format!("X{number}")))
+}
+
+/// Whether `display` names an X server this uid runs, asked where libxcb
+/// connects (`_xcb_open_unix`): the abstract `@<x11 dir>/X<n>` first, the
+/// path only when the abstract name is absent or refuses — the listener's
+/// `SO_PEERCRED` uid must be this uid's. A TCP or host form (no `:N`) never
+/// is: no peer to ask (S4).
+fn x_server_is_ours(probe: &Probe, display: &str) -> bool {
+    let Some(socket) = x11_socket(probe, display) else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::ErrorKind;
+        use std::os::linux::net::SocketAddrExt as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::net::SocketAddr;
+
+        let stream = SocketAddr::from_abstract_name(socket.as_os_str().as_bytes())
+            .and_then(|abstract_name| UnixStream::connect_addr(&abstract_name))
+            .or_else(|e| match e.kind() {
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused => UnixStream::connect(&socket),
+                _ => Err(e),
+            });
+        stream
+            .ok()
+            .and_then(|s| rustix::net::sockopt::socket_peercred(&s).ok())
+            .is_some_and(|peer| peer.uid.as_raw() == probe.uid)
+    }
+    // No `SO_PEERCRED` to ask: never this uid's (the helper runs on Linux
+    // only; this arm is what the off-Linux tests see).
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (socket, probe.uid);
+        false
+    }
 }
 
 /// "The socket connects" (decision 6): a live listener accepts into its
