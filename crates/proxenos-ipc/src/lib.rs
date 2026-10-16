@@ -75,13 +75,16 @@ pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
 pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 pub use dir_custody::{
-    BUILTIN_ADMINISTRATORS_SID, CustodyViolation, DaclEntry, ObjectSecurity, StateObject,
-    owner_only_dir_sddl, state_custody, state_dir_adoptable,
+    BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE, CustodyViolation, DaclEntry,
+    OBJECT_INHERIT_ACE, ObjectSecurity, StateObject, owner_only_dir_sddl, state_custody,
+    state_dir_adoptable,
+};
+#[cfg(windows)]
+pub use file_acl::{
+    SecurityRead, adopt_owner_only_dir, create_owner_only_dir, read_object_security,
 };
 #[cfg(windows)]
 pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
-#[cfg(windows)]
-pub use file_acl::{adopt_owner_only_dir, create_owner_only_dir, read_object_security};
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(all(windows, any(test, feature = "test-seams")))]

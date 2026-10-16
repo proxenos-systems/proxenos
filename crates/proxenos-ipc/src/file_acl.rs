@@ -66,9 +66,10 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
-    GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, LookupAccountSidW,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, SID_NAME_USE, WELL_KNOWN_SID_TYPE,
+    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+    LookupAccountSidW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES,
+    SECURITY_DESCRIPTOR_CONTROL, SECURITY_MAX_SID_SIZE, SID_NAME_USE, WELL_KNOWN_SID_TYPE,
     WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
@@ -562,13 +563,51 @@ fn set_owner_only_acl_on_handle(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// One [`read_object_security`]: the owner and DACL in
+/// [`crate::state_custody`]'s terms, plus what a refusal needs to name a
+/// principal. Account names are NOT looked up by the read (review #667 #14:
+/// `LookupAccountSidW` can be a domain round trip per entry, and a passing
+/// read never shows a name); [`Self::describe`] renders them on the refusal
+/// path, from the SIDs inside the descriptor this value keeps alive. Not
+/// `Send`: it holds pointers into that descriptor.
+pub struct SecurityRead {
+    security: ObjectSecurity,
+    /// The owner and each allow entry's SID: its string and the SID itself,
+    /// inside `_sd`.
+    sids: Vec<(String, PSID)>,
+    /// The descriptor the `sids` point into; dropped (freed) last, with the
+    /// value.
+    _sd: LocalFreeGuard,
+}
+
+impl SecurityRead {
+    /// The owner and DACL as read.
+    pub fn security(&self) -> &ObjectSecurity {
+        &self.security
+    }
+
+    /// `violation` as the refusal states it, each SID it names rendered
+    /// `NAME (SID)` when it is one of this read's and its name resolves, the
+    /// bare SID otherwise (a SID the DACL lacks, such as a missing SYSTEM
+    /// entry). The text the eager read produced.
+    pub fn describe(&self, violation: &crate::CustodyViolation) -> String {
+        violation.describe(
+            |wanted| match self.sids.iter().find(|(sid, _)| sid == wanted) {
+                Some((_, psid)) => render_sid(*psid),
+                None => wanted.to_string(),
+            },
+        )
+    }
+}
+
 /// `path`'s owner and DACL in [`crate::state_custody`]'s terms, read by name
-/// (gortyn/phase-8 review W44). Each allow entry carries its SID string and a
-/// `NAME (SID)` rendering for the refusal; deny entries are typed only; any
-/// other ACE type is reported by number (its SID is not located — the same
+/// (gortyn/phase-8 review W44): the owner's SID, whether the DACL is protected
+/// (`SE_DACL_PROTECTED`), and each entry — an allow entry with its SID string
+/// and ACE flags (the directory rule reads `OI` / `CI`), a deny entry typed
+/// only, any other ACE type by number (its SID is not located — the same
 /// fail-closed reading as [`acl_grants_beyond_owner`]). A NULL DACL reads as
-/// `dacl: None`.
-pub fn read_object_security(path: &Path) -> io::Result<ObjectSecurity> {
+/// `dacl: None`. No account name is looked up here (see [`SecurityRead`]).
+pub fn read_object_security(path: &Path) -> io::Result<SecurityRead> {
     let wide = wide_path(path);
     let mut owner: PSID = std::ptr::null_mut();
     let mut dacl: *mut ACL = std::ptr::null_mut();
@@ -576,8 +615,8 @@ pub fn read_object_security(path: &Path) -> io::Result<ObjectSecurity> {
     // SAFETY: as `acl_grants_beyond_owner`'s read: `wide` is NUL-terminated
     // and alive for the call; the out-params are writable locals; nothing is
     // allocated on failure (WIN32_ERROR-return idiom); on success `owner` and
-    // `dacl` point INTO `sd`, owned by the named guard below, which outlives
-    // the whole walk.
+    // `dacl` point INTO `sd`, owned by the guard below, which the returned
+    // `SecurityRead` keeps alive with every SID pointer taken from it.
     let rc = unsafe {
         GetNamedSecurityInfoW(
             wide.as_ptr(),
@@ -593,14 +632,29 @@ pub fn read_object_security(path: &Path) -> io::Result<ObjectSecurity> {
     if rc != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(rc as i32));
     }
-    let _sd = LocalFreeGuard(sd);
+    let guard = LocalFreeGuard(sd);
+    let mut control: SECURITY_DESCRIPTOR_CONTROL = 0;
+    let mut revision: u32 = 0;
+    // SAFETY: `sd` is the valid self-relative descriptor just returned, alive
+    // via `guard`; `control` and `revision` are writable locals. Review #667
+    // #4: the directory rule needs `SE_DACL_PROTECTED`. BOOL + GetLastError
+    // idiom.
+    let ok = unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
     let owner_sid = sid_string(owner)?;
-    let owner_rendered = render_sid(owner);
+    let mut sids = vec![(owner_sid.clone(), owner)];
+    let protected = control & SE_DACL_PROTECTED != 0;
     if dacl.is_null() {
-        return Ok(ObjectSecurity {
-            owner_sid,
-            owner: owner_rendered,
-            dacl: None,
+        return Ok(SecurityRead {
+            security: ObjectSecurity {
+                owner_sid,
+                protected,
+                dacl: None,
+            },
+            sids,
+            _sd: guard,
         });
     }
 
@@ -627,27 +681,31 @@ pub fn read_object_security(path: &Path) -> io::Result<ObjectSecurity> {
     for i in 0..info.AceCount {
         let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: `i < AceCount` per the size query above; on success `ace`
-        // points to a kernel-validated ACE inside `dacl` (alive via `_sd`).
+        // points to a kernel-validated ACE inside `dacl` (alive via `guard`).
         // BOOL + GetLastError idiom.
         let ok = unsafe { GetAce(dacl, i, &mut ace) };
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: every ACE begins with an ACE_HEADER; the type is read
-        // through the raw pointer without materializing the struct.
-        let ace_type = unsafe { (*(ace as *const ACE_HEADER)).AceType };
-        entries.push(match ace_type {
+        // SAFETY: every ACE begins with an ACE_HEADER, a fixed 4-byte `Copy`
+        // struct ({AceType, AceFlags, AceSize}): copying the header alone
+        // reads only those bytes (unlike an ACE struct copy, which would cut
+        // its variable-length SID).
+        let header = unsafe { *(ace as *const ACE_HEADER) };
+        entries.push(match header.AceType {
             ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {
                 // SAFETY: types 0 and 9 share ACCESS_ALLOWED_ACE's layout
                 // ({Header, Mask, SidStart}); `SidStart`'s ADDRESS is taken
                 // through the raw pointer, never via a struct copy (see
                 // `acl_grants_beyond_owner`), so the variable-length SID is
-                // read in place inside `_sd`.
+                // read in place inside `guard`'s descriptor.
                 let sid =
                     unsafe { &raw const (*(ace as *const ACCESS_ALLOWED_ACE)).SidStart } as PSID;
+                let sid_str = sid_string(sid)?;
+                sids.push((sid_str.clone(), sid));
                 DaclEntry::Allow {
-                    sid: sid_string(sid)?,
-                    principal: render_sid(sid),
+                    sid: sid_str,
+                    flags: header.AceFlags,
                 }
             }
             ACCESS_DENIED_ACE_TYPE
@@ -657,10 +715,14 @@ pub fn read_object_security(path: &Path) -> io::Result<ObjectSecurity> {
             other => DaclEntry::Other(other),
         });
     }
-    Ok(ObjectSecurity {
-        owner_sid,
-        owner: owner_rendered,
-        dacl: Some(entries),
+    Ok(SecurityRead {
+        security: ObjectSecurity {
+            owner_sid,
+            protected,
+            dacl: Some(entries),
+        },
+        sids,
+        _sd: guard,
     })
 }
 
@@ -871,7 +933,8 @@ mod tests {
     }
 
     /// W44, the create posture: a directory `create_owner_only_dir` made reads
-    /// back owned by this account with exactly this account and SYSTEM, and a
+    /// back owned by this account, protected, with exactly this account and
+    /// SYSTEM, each inherited by files and subfolders (review #667 #4), and a
     /// file created inside inherits the same two entries (`OICI`).
     #[test]
     fn a_created_state_dir_is_owner_and_system_and_its_children_inherit() {
@@ -880,31 +943,35 @@ mod tests {
         let dir = tmp.path().join("state");
         create_owner_only_dir(&dir, &sid).unwrap();
         let read = read_object_security(&dir).unwrap();
+        let read = read.security();
         assert_eq!(
-            crate::state_custody(&read, &sid, crate::StateObject::Directory),
+            crate::state_custody(read, &sid, crate::StateObject::Directory),
             Ok(()),
             "{read:?}"
         );
-        let allowed: Vec<&str> = read
+        assert!(read.protected, "{read:?}");
+        let allowed: Vec<(&str, u8)> = read
             .dacl
             .iter()
             .flatten()
             .filter_map(|entry| match entry {
-                DaclEntry::Allow { sid, .. } => Some(sid.as_str()),
+                DaclEntry::Allow { sid, flags } => Some((sid.as_str(), *flags)),
                 _ => None,
             })
             .collect();
+        let oici = crate::OBJECT_INHERIT_ACE | crate::CONTAINER_INHERIT_ACE;
         assert_eq!(
             allowed,
-            [sid.as_str(), crate::LOCAL_SYSTEM_SID],
-            "exactly the two, in order"
+            [(sid.as_str(), oici), (crate::LOCAL_SYSTEM_SID, oici)],
+            "exactly the two, in order, each OICI"
         );
         std::fs::write(dir.join("state.db"), b"x").unwrap();
         let child = read_object_security(&dir.join("state.db")).unwrap();
         assert_eq!(
-            crate::state_custody(&child, &sid, crate::StateObject::Database),
+            crate::state_custody(child.security(), &sid, crate::StateObject::File),
             Ok(()),
-            "{child:?}"
+            "{:?}",
+            child.security()
         );
         // An existing path is not re-created.
         assert_eq!(
@@ -914,7 +981,9 @@ mod tests {
     }
 
     /// W44, the refusal: one extra allow entry on the state directory — here
-    /// Everyone, inheritable — fails custody and is named by its SID.
+    /// Everyone, inheritable — fails custody by its SID, and the refusal
+    /// renders it `NAME (S-1-1-0)`: the name is looked up on this path only
+    /// (review #667 #14), and the text is the eager read's.
     #[test]
     fn an_extra_entry_on_a_state_dir_fails_custody_by_name() {
         let sid = crate::current_process_user_sid().unwrap();
@@ -926,12 +995,33 @@ mod tests {
             &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FR;;;WD)"),
         );
         let read = read_object_security(&dir).unwrap();
-        match crate::state_custody(&read, &sid, crate::StateObject::Directory) {
-            Err(crate::CustodyViolation::Grant(principal)) => {
-                assert!(principal.contains("S-1-1-0"), "{principal}")
-            }
-            other => panic!("expected Everyone's grant to refuse, got {other:?}"),
-        }
+        let violation = crate::state_custody(read.security(), &sid, crate::StateObject::Directory)
+            .expect_err("Everyone's grant refuses");
+        assert_eq!(violation, crate::CustodyViolation::Grant("S-1-1-0".into()));
+        let text = read.describe(&violation);
+        // Everyone always resolves; its name is locale-dependent, its SID not.
+        assert!(
+            text.starts_with("its DACL grants ")
+                && text.ends_with(" (S-1-1-0)")
+                && text.len() > "its DACL grants  (S-1-1-0)".len(),
+            "{text}"
+        );
+    }
+
+    /// Review #667 #4: a hand migration that grants the two WITHOUT `(OI)(CI)`
+    /// fails custody, naming the account whose entry does not inherit.
+    #[test]
+    fn a_state_dir_granting_the_two_without_inheritance_fails_custody() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        apply_sddl(&dir, &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)"));
+        let read = read_object_security(&dir).unwrap();
+        assert_eq!(
+            crate::state_custody(read.security(), &sid, crate::StateObject::Directory),
+            Err(crate::CustodyViolation::NotInherited(sid.clone()))
+        );
     }
 
     /// W44, adoption: an existing empty directory (inheriting whatever its
@@ -945,9 +1035,10 @@ mod tests {
         adopt_owner_only_dir(&dir, &sid).unwrap();
         let read = read_object_security(&dir).unwrap();
         assert_eq!(
-            crate::state_custody(&read, &sid, crate::StateObject::Directory),
+            crate::state_custody(read.security(), &sid, crate::StateObject::Directory),
             Ok(()),
-            "{read:?}"
+            "{:?}",
+            read.security()
         );
     }
 

@@ -42,19 +42,27 @@ pub fn owner_only_dir_sddl(owner_sid: &str) -> String {
     format!("O:{owner_sid}D:P(A;OICI;FA;;;{owner_sid})(A;OICI;FA;;;SY)")
 }
 
+/// `OBJECT_INHERIT_ACE` (winnt.h): files created beneath inherit the entry.
+/// Frozen NT ABI, declared here so the rule reads flags on every lane.
+pub const OBJECT_INHERIT_ACE: u8 = 0x01;
+/// `CONTAINER_INHERIT_ACE` (winnt.h): subdirectories created beneath inherit
+/// the entry.
+pub const CONTAINER_INHERIT_ACE: u8 = 0x02;
 /// One DACL entry as the custody rule reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaclEntry {
     /// An access-allowed ACE (`ACCESS_ALLOWED_ACE_TYPE` or its callback
-    /// variant) for `sid`. `principal` is how a refusal names it: `NAME (SID)`
-    /// when the name resolves, the bare SID otherwise. Mask- and flag-blind,
-    /// like the key-file check: ANY allow entry is a grant, inherit-only
-    /// included (it is a grant to everything created beneath).
+    /// variant) for `sid`. Mask-blind, like the key-file check: ANY allow
+    /// entry is a grant, inherit-only included (it is a grant to everything
+    /// created beneath). The flags matter only for the directory's own two
+    /// entries, which must be inherited by files and subdirectories.
     Allow {
-        /// The SID as `ConvertSidToStringSidW` writes it.
+        /// The SID as `ConvertSidToStringSidW` writes it. A refusal renders
+        /// its account name only when it names it (the read's job, on the
+        /// refusal path; review #667 #14).
         sid: String,
-        /// The SID for a message, with its account name when one resolves.
-        principal: String,
+        /// The ACE header's `AceFlags`, as read.
+        flags: u8,
     },
     /// An access-denied ACE of any kind: never a grant.
     Deny,
@@ -68,61 +76,100 @@ pub enum DaclEntry {
 pub struct ObjectSecurity {
     /// The owner's SID string.
     pub owner_sid: String,
-    /// The owner for a message (`NAME (SID)` or the bare SID).
-    pub owner: String,
+    /// The DACL is protected (`SE_DACL_PROTECTED`): nothing is inherited from
+    /// the directory above.
+    pub protected: bool,
     /// The DACL's entries in order; `None` is a NULL DACL (everyone, full
     /// control).
     pub dacl: Option<Vec<DaclEntry>>,
 }
 
-/// Which state object a check is about: the owner rule differs.
+/// Which state object a check is about: the owner and inheritance rules
+/// differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateObject {
     /// The state directory: its owner must be the daemon's account. proxd sets
     /// that owner itself when it creates or adopts the directory, and an owner
     /// of the directory holds `WRITE_DAC` on it whatever the DACL says (Unix's
-    /// `chmod 0700` likewise fails on a directory another user owns).
+    /// `chmod 0700` likewise fails on a directory another user owns). Its DACL
+    /// must also be protected and grant the account and `LocalSystem` each by
+    /// an entry files and subdirectories inherit (`OI` + `CI`): everything
+    /// created in it later (SQLite's files, the lock file) takes the
+    /// directory's entries, so a non-inheriting or unprotected DACL would let
+    /// those be created under the token's default DACL or the parent's
+    /// entries (review #667 #4).
     Directory,
-    /// `state.db`: SQLite creates it, so its owner is the creating token's
-    /// default owner, which for an elevated proxd is `BUILTIN\Administrators`
-    /// and which proxd cannot choose. Its owner must be the daemon's account,
-    /// `LocalSystem` or `BUILTIN\Administrators`; another account owning it is
-    /// refused.
-    Database,
+    /// A file in the state directory that the daemon trusts on open:
+    /// `state.db`, SQLite's `-wal` / `-shm` / `-journal` beside it (replayed
+    /// into the store on open) and `config.toml` (the daemon's launch
+    /// defaults). Its entries may be its own or inherited (a migrated
+    /// directory's children carry only inherited ones); no inheritance flag or
+    /// protection is required of a file. SQLite creates the database files, so
+    /// the owner is the creating token's default owner, which for an elevated
+    /// proxd is `BUILTIN\Administrators` and which proxd cannot choose: the
+    /// owner must be the daemon's account, `LocalSystem` or
+    /// `BUILTIN\Administrators`; another account owning it is refused.
+    File,
 }
 
-/// Why a state object fails custody: the entry found, named for the message.
+/// Why a state object fails custody: the entry found, by SID. The message
+/// names each principal through [`CustodyViolation::describe`], which the
+/// Windows read renders as `NAME (SID)` only on the refusal path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CustodyViolation {
     /// The DACL is NULL: everyone has full control.
     NullDacl,
-    /// The object is owned by an account the rule does not admit.
+    /// The object is owned by an account the rule does not admit (its SID).
     Owner(String),
     /// An allow entry names a principal other than the daemon's account and
-    /// `LocalSystem`.
+    /// `LocalSystem` (its SID).
     Grant(String),
     /// An ACE type the reader cannot locate a SID in.
     UnrecognizedAce(u8),
+    /// The directory's DACL is not protected: it takes entries inherited
+    /// from the directory above.
+    NotProtected,
+    /// The directory grants no entry to this SID (the daemon's account or
+    /// `LocalSystem`) that both files and subdirectories inherit.
+    NotInherited(String),
+}
+
+impl CustodyViolation {
+    /// The violation as a refusal states it, each SID rendered by `principal`
+    /// (the Windows read's `NAME (SID)`; [`fmt::Display`] passes the bare SID).
+    pub fn describe(&self, principal: impl Fn(&str) -> String) -> String {
+        match self {
+            Self::NullDacl => "it has a NULL DACL (everyone has full control)".to_string(),
+            Self::Owner(sid) => format!("it is owned by {}", principal(sid)),
+            Self::Grant(sid) => format!("its DACL grants {}", principal(sid)),
+            Self::UnrecognizedAce(kind) => {
+                format!("its DACL holds an ACE of type {kind}, which is not read")
+            }
+            Self::NotProtected => "its DACL is not protected: it takes entries inherited from \
+                                   the directory above"
+                .to_string(),
+            Self::NotInherited(sid) => format!(
+                "its DACL has no entry for {} that files and subfolders inherit ((OI)(CI))",
+                principal(sid)
+            ),
+        }
+    }
 }
 
 impl fmt::Display for CustodyViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NullDacl => f.write_str("it has a NULL DACL (everyone has full control)"),
-            Self::Owner(owner) => write!(f, "it is owned by {owner}"),
-            Self::Grant(principal) => write!(f, "its DACL grants {principal}"),
-            Self::UnrecognizedAce(kind) => {
-                write!(f, "its DACL holds an ACE of type {kind}, which is not read")
-            }
-        }
+        f.write_str(&self.describe(str::to_string))
     }
 }
 
 /// The custody rule: `Ok` iff `security` is owned as `object` requires and
 /// its DACL grants exactly `daemon_sid` and `LocalSystem` — every allow entry
 /// names one of those two, deny entries are ignored, any other entry type and
-/// a NULL DACL refuse. The first offending entry is returned. An EMPTY DACL
-/// (no entries) grants no one and passes. Exact string comparison, as
+/// a NULL DACL refuse — and, for the [`StateObject::Directory`], the DACL is
+/// protected and grants each of the two by an entry carrying both `OI` and
+/// `CI`. A file's EMPTY DACL (no entries) grants no one and passes; a
+/// directory's cannot (it has no inheritable entries). The first offending
+/// entry is returned. Exact string comparison, as
 /// [`crate::pipe_server_admitted`]: both sides come from
 /// `ConvertSidToStringSidW`.
 pub fn state_custody(
@@ -132,24 +179,39 @@ pub fn state_custody(
 ) -> Result<(), CustodyViolation> {
     let owner_admitted = match object {
         StateObject::Directory => security.owner_sid == daemon_sid,
-        StateObject::Database => [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID]
+        StateObject::File => [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID]
             .contains(&security.owner_sid.as_str()),
     };
     if !owner_admitted {
-        return Err(CustodyViolation::Owner(security.owner.clone()));
+        return Err(CustodyViolation::Owner(security.owner_sid.clone()));
     }
     let Some(entries) = &security.dacl else {
         return Err(CustodyViolation::NullDacl);
     };
     for entry in entries {
         match entry {
-            DaclEntry::Allow { sid, principal } => {
+            DaclEntry::Allow { sid, .. } => {
                 if sid != daemon_sid && sid != LOCAL_SYSTEM_SID {
-                    return Err(CustodyViolation::Grant(principal.clone()));
+                    return Err(CustodyViolation::Grant(sid.clone()));
                 }
             }
             DaclEntry::Deny => {}
             DaclEntry::Other(kind) => return Err(CustodyViolation::UnrecognizedAce(*kind)),
+        }
+    }
+    if object == StateObject::Directory {
+        if !security.protected {
+            return Err(CustodyViolation::NotProtected);
+        }
+        const INHERITED_BY_BOTH: u8 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        for required in [daemon_sid, LOCAL_SYSTEM_SID] {
+            let inherited = entries.iter().any(|entry| {
+                matches!(entry, DaclEntry::Allow { sid, flags }
+                    if sid == required && flags & INHERITED_BY_BOTH == INHERITED_BY_BOTH)
+            });
+            if !inherited {
+                return Err(CustodyViolation::NotInherited(required.to_string()));
+            }
         }
     }
     Ok(())
@@ -189,29 +251,49 @@ mod tests {
     const OTHER: &str = "S-1-5-21-720390108-2935705586-3133287330-1005";
     const AUTHENTICATED_USERS: &str = "S-1-5-11";
     const APP_CAPABILITY: &str = "S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687";
+    const OICI: u8 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+    /// `INHERITED_ACE` (winnt.h): the entry came from the parent. The rule
+    /// does not read it (a child's inherited owner and SYSTEM entries are its
+    /// custody); the tables name it for the migrated posture.
+    const INHERITED_ACE: u8 = 0x10;
+    /// `INHERIT_ONLY_ACE` (winnt.h).
+    const INHERIT_ONLY: u8 = 0x08;
 
+    /// An allow entry as the created posture writes it: `(A;OICI;FA;;;sid)`.
     fn allow(sid: &str) -> DaclEntry {
+        allow_flagged(sid, OICI)
+    }
+
+    fn allow_flagged(sid: &str, flags: u8) -> DaclEntry {
         DaclEntry::Allow {
             sid: sid.to_string(),
-            principal: format!("NAME ({sid})"),
+            flags,
         }
     }
 
+    /// A protected DACL (`D:P…`), the created and migrated posture.
     fn security(owner: &str, dacl: Option<Vec<DaclEntry>>) -> ObjectSecurity {
         ObjectSecurity {
             owner_sid: owner.to_string(),
-            owner: format!("OWNER ({owner})"),
+            protected: true,
             dacl,
+        }
+    }
+
+    fn unprotected(owner: &str, dacl: Option<Vec<DaclEntry>>) -> ObjectSecurity {
+        ObjectSecurity {
+            protected: false,
+            ..security(owner, dacl)
         }
     }
 
     /// The rule, both objects: exactly the daemon's account and `LocalSystem`
     /// are granted; `BUILTIN\Administrators`, a capability SID and every other
-    /// principal refuse, named; the directory's owner must be the daemon's
-    /// account, the store's may also be `LocalSystem` or Administrators.
+    /// principal refuse, by SID; the directory's owner must be the daemon's
+    /// account, a file's may also be `LocalSystem` or Administrators.
     #[test]
     fn state_custody_admits_exactly_owner_and_system_table() {
-        use StateObject::{Database, Directory};
+        use StateObject::{Directory, File};
         let sy = LOCAL_SYSTEM_SID;
         let ba = BUILTIN_ADMINISTRATORS_SID;
         // (case, owner, dacl, object, expected)
@@ -231,20 +313,6 @@ mod tests {
                 Ok(()),
             ),
             (
-                "the account alone",
-                OWN,
-                Some(vec![allow(OWN)]),
-                Directory,
-                Ok(()),
-            ),
-            (
-                "an empty DACL grants no one",
-                OWN,
-                Some(vec![]),
-                Directory,
-                Ok(()),
-            ),
-            (
                 "a deny entry is not a grant",
                 OWN,
                 Some(vec![DaclEntry::Deny, allow(OWN), allow(sy)]),
@@ -256,30 +324,39 @@ mod tests {
                 OWN,
                 Some(vec![allow(sy), allow(ba), allow(OWN)]),
                 Directory,
-                Err(CustodyViolation::Grant(format!("NAME ({ba})"))),
+                Err(CustodyViolation::Grant(ba.to_string())),
             ),
             (
                 "a drive root's Authenticated Users",
                 OWN,
                 Some(vec![allow(OWN), allow(sy), allow(AUTHENTICATED_USERS)]),
                 Directory,
-                Err(CustodyViolation::Grant(format!(
-                    "NAME ({AUTHENTICATED_USERS})"
-                ))),
+                Err(CustodyViolation::Grant(AUTHENTICATED_USERS.to_string())),
             ),
             (
                 "a capability SID",
                 OWN,
                 Some(vec![allow(OWN), allow(APP_CAPABILITY)]),
                 Directory,
-                Err(CustodyViolation::Grant(format!("NAME ({APP_CAPABILITY})"))),
+                Err(CustodyViolation::Grant(APP_CAPABILITY.to_string())),
             ),
             (
                 "another account",
                 OWN,
                 Some(vec![allow(OWN), allow(OTHER)]),
                 Directory,
-                Err(CustodyViolation::Grant(format!("NAME ({OTHER})"))),
+                Err(CustodyViolation::Grant(OTHER.to_string())),
+            ),
+            (
+                "an inherit-only grant to another account is a grant",
+                OWN,
+                Some(vec![
+                    allow(OWN),
+                    allow(sy),
+                    allow_flagged(OTHER, OICI | INHERIT_ONLY),
+                ]),
+                Directory,
+                Err(CustodyViolation::Grant(OTHER.to_string())),
             ),
             (
                 "a NULL DACL",
@@ -300,62 +377,76 @@ mod tests {
                 ba,
                 Some(vec![allow(OWN), allow(sy)]),
                 Directory,
-                Err(CustodyViolation::Owner(format!("OWNER ({ba})"))),
+                Err(CustodyViolation::Owner(ba.to_string())),
             ),
             (
                 "a directory owned by SYSTEM",
                 sy,
                 Some(vec![allow(OWN), allow(sy)]),
                 Directory,
-                Err(CustodyViolation::Owner(format!("OWNER ({sy})"))),
+                Err(CustodyViolation::Owner(sy.to_string())),
             ),
             (
                 "a directory another account owns",
                 OTHER,
                 Some(vec![allow(OWN), allow(sy)]),
                 Directory,
-                Err(CustodyViolation::Owner(format!("OWNER ({OTHER})"))),
+                Err(CustodyViolation::Owner(OTHER.to_string())),
             ),
             (
                 "the store, owned by the account",
                 OWN,
                 Some(vec![allow(OWN), allow(sy)]),
-                Database,
+                File,
                 Ok(()),
             ),
             (
                 "the store an elevated proxd created",
                 ba,
                 Some(vec![allow(OWN), allow(sy)]),
-                Database,
+                File,
                 Ok(()),
             ),
             (
                 "the store, owned by SYSTEM",
                 sy,
                 Some(vec![allow(OWN), allow(sy)]),
-                Database,
+                File,
+                Ok(()),
+            ),
+            (
+                "a file's account alone",
+                OWN,
+                Some(vec![allow_flagged(OWN, 0)]),
+                File,
+                Ok(()),
+            ),
+            (
+                "a file's empty DACL grants no one",
+                OWN,
+                Some(vec![]),
+                File,
                 Ok(()),
             ),
             (
                 "a store another account owns",
                 OTHER,
                 Some(vec![allow(OWN), allow(sy)]),
-                Database,
-                Err(CustodyViolation::Owner(format!("OWNER ({OTHER})"))),
+                File,
+                Err(CustodyViolation::Owner(OTHER.to_string())),
             ),
             (
                 "a store granting Administrators",
                 ba,
                 Some(vec![allow(OWN), allow(sy), allow(ba)]),
-                Database,
-                Err(CustodyViolation::Grant(format!("NAME ({ba})"))),
+                File,
+                Err(CustodyViolation::Grant(ba.to_string())),
             ),
             (
                 "a store with a NULL DACL",
                 OWN,
                 None,
-                Database,
+                File,
                 Err(CustodyViolation::NullDacl),
             ),
         ];
@@ -365,6 +456,190 @@ mod tests {
                 expected,
                 "{case}"
             );
+        }
+    }
+
+    /// Review #667 #4: the DIRECTORY passes only when its DACL is protected
+    /// and grants the account and SYSTEM each by an entry files AND
+    /// subdirectories inherit, so everything SQLite creates in it later takes
+    /// the same two entries. A FILE needs neither: a migrated directory's
+    /// children carry only INHERITED owner and SYSTEM entries, unprotected,
+    /// and pass (the coordinator's staged migration, 2026-10-16).
+    #[test]
+    fn the_directory_must_be_protected_and_inherited_a_file_need_not_be_table() {
+        use StateObject::{Directory, File};
+        let sy = LOCAL_SYSTEM_SID;
+        let inherited = |sid: &str| allow_flagged(sid, INHERITED_ACE);
+        // (case, protected, dacl, object, expected)
+        type Row = (
+            &'static str,
+            bool,
+            Vec<DaclEntry>,
+            StateObject,
+            Result<(), CustodyViolation>,
+        );
+        let cases: Vec<Row> = vec![
+            (
+                "the migrated directory: /inheritance:r, both (OI)(CI)",
+                true,
+                vec![allow(OWN), allow(sy)],
+                Directory,
+                Ok(()),
+            ),
+            (
+                "inherit-only entries still reach every child",
+                true,
+                vec![
+                    allow_flagged(OWN, OICI | INHERIT_ONLY),
+                    allow_flagged(sy, OICI | INHERIT_ONLY),
+                ],
+                Directory,
+                Ok(()),
+            ),
+            (
+                "a hand migration without (OI)(CI): D:P(A;;FA;;;<sid>)(A;;FA;;;SY)",
+                true,
+                vec![allow_flagged(OWN, 0), allow_flagged(sy, 0)],
+                Directory,
+                Err(CustodyViolation::NotInherited(OWN.to_string())),
+            ),
+            (
+                "the account's entry reaches files only (OI)",
+                true,
+                vec![allow_flagged(OWN, OBJECT_INHERIT_ACE), allow(sy)],
+                Directory,
+                Err(CustodyViolation::NotInherited(OWN.to_string())),
+            ),
+            (
+                "the account's entry reaches subfolders only (CI)",
+                true,
+                vec![allow_flagged(OWN, CONTAINER_INHERIT_ACE), allow(sy)],
+                Directory,
+                Err(CustodyViolation::NotInherited(OWN.to_string())),
+            ),
+            (
+                "SYSTEM's entry does not inherit",
+                true,
+                vec![allow(OWN), allow_flagged(sy, 0)],
+                Directory,
+                Err(CustodyViolation::NotInherited(sy.to_string())),
+            ),
+            (
+                "the account alone: no SYSTEM entry",
+                true,
+                vec![allow(OWN)],
+                Directory,
+                Err(CustodyViolation::NotInherited(sy.to_string())),
+            ),
+            (
+                "an empty directory DACL inherits nothing",
+                true,
+                vec![],
+                Directory,
+                Err(CustodyViolation::NotInherited(OWN.to_string())),
+            ),
+            (
+                "the right entries, but inheritance from above left on",
+                false,
+                vec![allow(OWN), allow(sy)],
+                Directory,
+                Err(CustodyViolation::NotProtected),
+            ),
+            (
+                "a migrated directory's child: inherited owner + SYSTEM only",
+                false,
+                vec![inherited(OWN), inherited(sy)],
+                File,
+                Ok(()),
+            ),
+            (
+                "a child with no inheritance flag at all",
+                false,
+                vec![allow_flagged(OWN, 0), allow_flagged(sy, 0)],
+                File,
+                Ok(()),
+            ),
+            (
+                "a child inheriting a third principal still refuses",
+                false,
+                vec![inherited(OWN), inherited(sy), inherited(OTHER)],
+                File,
+                Err(CustodyViolation::Grant(OTHER.to_string())),
+            ),
+        ];
+        for (case, protected, dacl, object, expected) in cases {
+            let read = ObjectSecurity {
+                protected,
+                ..security(OWN, Some(dacl))
+            };
+            assert_eq!(state_custody(&read, OWN, object), expected, "{case}");
+        }
+        // A file's owner rule holds for a migrated child too: one an
+        // elevated process created is owned by Administrators and passes.
+        assert_eq!(
+            state_custody(
+                &unprotected(
+                    BUILTIN_ADMINISTRATORS_SID,
+                    Some(vec![inherited(OWN), inherited(sy)])
+                ),
+                OWN,
+                File
+            ),
+            Ok(())
+        );
+    }
+
+    /// Review #667 #14: the refusal names each principal through the
+    /// renderer it is handed (the Windows read's `NAME (SID)`, rendered only
+    /// on the refusal path) — the text the eager rendering produced, byte for
+    /// byte — and the bare SID through `Display`.
+    #[test]
+    fn a_violation_renders_each_principal_only_through_describe_table() {
+        let named = |sid: &str| format!("NAME ({sid})");
+        let ba = BUILTIN_ADMINISTRATORS_SID;
+        // (violation, described with names, displayed bare)
+        let cases: Vec<(CustodyViolation, String, String)> = vec![
+            (
+                CustodyViolation::Grant(ba.to_string()),
+                format!("its DACL grants NAME ({ba})"),
+                format!("its DACL grants {ba}"),
+            ),
+            (
+                CustodyViolation::Owner(OTHER.to_string()),
+                format!("it is owned by NAME ({OTHER})"),
+                format!("it is owned by {OTHER}"),
+            ),
+            (
+                CustodyViolation::NullDacl,
+                "it has a NULL DACL (everyone has full control)".to_string(),
+                "it has a NULL DACL (everyone has full control)".to_string(),
+            ),
+            (
+                CustodyViolation::UnrecognizedAce(5),
+                "its DACL holds an ACE of type 5, which is not read".to_string(),
+                "its DACL holds an ACE of type 5, which is not read".to_string(),
+            ),
+            (
+                CustodyViolation::NotProtected,
+                "its DACL is not protected: it takes entries inherited from the directory above"
+                    .to_string(),
+                "its DACL is not protected: it takes entries inherited from the directory above"
+                    .to_string(),
+            ),
+            (
+                CustodyViolation::NotInherited(OWN.to_string()),
+                format!(
+                    "its DACL has no entry for NAME ({OWN}) that files and subfolders inherit \
+                     ((OI)(CI))"
+                ),
+                format!(
+                    "its DACL has no entry for {OWN} that files and subfolders inherit ((OI)(CI))"
+                ),
+            ),
+        ];
+        for (violation, described, displayed) in cases {
+            assert_eq!(violation.describe(named), described);
+            assert_eq!(violation.to_string(), displayed);
         }
     }
 
@@ -378,10 +653,7 @@ mod tests {
             OWN,
             StateObject::Directory,
         );
-        assert_eq!(
-            found,
-            Err(CustodyViolation::Grant(format!("NAME ({lower})")))
-        );
+        assert_eq!(found, Err(CustodyViolation::Grant(lower)));
     }
 
     /// Adoption is for an empty directory nobody but the account and the OS
