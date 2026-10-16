@@ -336,6 +336,39 @@ touches no pinned path) —
 `M macos/proxenos-factor-ffi/include/proxenos_factor_ffi.h`,
 `M macos/proxenos-factor-ffi/src/lib.rs` (comments only).
 
+### The fix PR's review round (#665, 2026-10-15)
+
+One `/review` (Opus 5.5, medium) on `23f38c50`: 9 inline findings, no
+critical; the coordinator classed the `enable()` downgrade as major-class
+(the S8 follow-up `f4700be7` had let the launch-at-login toggle stop a
+running daemon and install an OLDER bundle). The operator ruled (2026-10-15,
+in session): `enable()` never replaces an installed binary, running or
+stopped; it installs only on a first install and otherwise points to
+Refresh; both states pinned; and the trust note's lead-in becomes "Today:".
+A narrowed read-only pre-check of the round's fixes found four more minors,
+fixed in `0f6893dc`. Every behaviour pin was proved red under a splice by a
+separate Opus 5.5 verifier on odin.
+
+| Thread / finding | Fix | Pin (verified) |
+|---|---|---|
+| `enable()` downgrade/bounce (systemd.rs:477) | `11c3e7d0`: copies only on a first install; a running unit untouched on disk; a stopped unit's files never replaced | `enable_never_replaces_an_installed_binary` (installed+running, installed+stopped, first install): four splices red |
+| unit-file change, no restart (:519) | `11c3e7d0` (enable never rewrites a running unit) + `f100ff0e` (refresh stops on a unit-file-only change) | the unit-file-only row: red |
+| `is-active` misses activating/reloading (:479) | `f100ff0e`: `ActiveState`; all but inactive/failed is running; unreadable counts as running (`0f6893dc`) | state rows + `an_unreadable_active_state_counts_as_running`: red |
+| a failed rollback then starts the unit (:257) | `f100ff0e`: no start; the error names what was not restored | `a_failed_rollback_leaves_the_stopped_unit_stopped`: red |
+| positional tuple (:257) | `f100ff0e`: a `Moved` struct | — |
+| double full reads (:217) | `f100ff0e`: the change check removed (no longer needed) | — |
+| hardening refusal before the parent check (factor main.rs:121) | `326cc2dd`: the parent check first | the source guard: three splices red; the CI smoke also catches removal |
+| closure shadowing (session.rs:222) | `326cc2dd`: renamed `display_is_ours` | — |
+| trust-note contradiction (future/0242:19) | `b9a279cf`: "Today:" (operator-ruled) | — |
+| pre-check: an incomplete rollback leaves the unit enabled | `0f6893dc`: disabled + an `install-incomplete` marker; toggle and Restart refuse | two pins: nine splices red |
+| pre-check: refresh's version gate only in the offer | `0f6893dc`: the command re-checks it | `refresh_deploys_only_a_bundle_newer_than_the_connected_daemon`: red (incl. `>=`) |
+| pre-check: `enable()` declines silently | `0f6893dc`: the status carries a notice | the notice row: red |
+| pre-check: `linux-packaging.md` overstated the restart | `0f6893dc` / `7020d6bf` | doc |
+
+Left by the ruling: a stopped, broken installed set has no in-app recovery
+(§Residuals); and a same-version AppImage does not replace an existing
+install (§What this changes for 7.4 and 7.5).
+
 ## Residuals
 
 - **A stopped, broken installed set (Linux app; #665 round 1).** Under the

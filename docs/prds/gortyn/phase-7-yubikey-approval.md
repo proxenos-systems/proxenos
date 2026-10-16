@@ -1772,13 +1772,22 @@ failed and restored):*
   Darwin; a Linux bundle packaged without the helper is refused.
   *Amended 2026-10-15 (the code security review, S8 and S9):* the app's Linux refresh
   stages every bundled file first and renames proxd LAST (`c9e384cd`), and stops an
-  active unit whose bundled files will change before any file moves, starting it after —
-  `enable()` included, so an active unit is bounced only when its files change
+  active unit whose bundled files will change before any file moves, starting it after
   (`f4700be7`, operator ruling 2026-10-15); a failed install puts the whole old set back —
   each replaced file moved aside to `<dest>.prev` first, every one renamed back, newest
   first, on any failure, files new to the set removed, a directory at a destination
   refused — and starts the stopped unit on it (`a354ecc3`, found by the local pre-check
-  before the first push). selfhost removes a stale `proxenos-factor`, `proxenos-approval`
+  before the first push). *Amended again 2026-10-15 (#665's review round, operator
+  ruling):* `enable()` (launch at login) copies files ONLY on a first install — with a
+  `proxd` already at the stable path, running or stopped, it replaces no installed binary,
+  never touches a running unit's files or unit file, and its status says the bundled
+  daemon was not installed (`11c3e7d0`, `0f6893dc`); the refresh, the only replacer, stops
+  every running unit (active, activating, reloading or deactivating; an unreadable state
+  counts as running) before anything moves, a unit-file change included (`f100ff0e`), and
+  re-checks its own strictly-newer gate against the connected daemon (`0f6893dc`); a
+  rollback that cannot put the old set back leaves the unit stopped AND disabled, writes an
+  `install-incomplete` marker, and the toggle and Restart refuse while the marker or any
+  `<name>.prev` remains (`f100ff0e`, `0f6893dc`). selfhost removes a stale `proxenos-factor`, `proxenos-approval`
   or `firecracker` in each no-helper or no-VMM arm of a reused build dir (`4fd4d698`), so
   "never a stale copy" now holds for a same-stamp reinstall. Discriminates (odin):
   `a_failed_sibling_leaves_the_old_proxd_in_place`,
