@@ -106,7 +106,25 @@ services:
       PROXENOS_ENTITLEMENT_ASC_KEY_ID: "<the key's kid, from App Store Connect>"
       PROXENOS_ENTITLEMENT_ASC_ISSUER_ID: "<the account issuer UUID>"
 
+      # `info` logs no per-root identifier on any route (future/0189): no root
+      # hash, no row id, no transaction id. `debug` is not that promise.
       RUST_LOG: "info"
+
+    # ---------------------------------------------------------------------
+    # Log retention: 14 DAYS, held by the HOST's journal (ADR 0028 binding
+    # rule 10: retention is named in days and configured; N17, ruled
+    # 2026-10-15). Docker's json-file and local drivers rotate by size only,
+    # so a bound in days needs the journald driver plus the host's
+    #
+    #   /etc/systemd/journald.conf:  MaxRetentionSec=14day
+    #
+    # journald's own default has no age limit, only a disk-use cap: until the
+    # host sets this, the 14 days is configured here but enforced nowhere
+    # (future/0283). The setting is journal-wide, so every compose project on
+    # the host (production and beta alike) shares the one bound.
+    # ---------------------------------------------------------------------
+    logging:
+      driver: journald
 
     # The process runs as uid 10001 from the image; it needs no capabilities
     # and never writes outside its data volume.

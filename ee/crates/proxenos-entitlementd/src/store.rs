@@ -907,7 +907,6 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         for row in &rows {
             if row.active_at(now_unix) && !policy.admits(row) {
                 tracing::warn!(
-                    row = row.id,
                     recorded = row.environment.as_deref().unwrap_or("<none>"),
                     admitted = policy
                         .app_store_environment

@@ -455,7 +455,7 @@ async fn voucher(
     let status = match state.repo.root_status(&hash_hex, now_i64, policy).await {
         Ok(status) => status,
         Err(e) => {
-            tracing::error!(root = %hash_hex, error = %e, "subscription lookup failed");
+            tracing::error!(error = %e, "subscription lookup failed");
             return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
         }
     };
@@ -463,7 +463,7 @@ async fn voucher(
     match status {
         RootStatus::Unknown => refusal(StatusCode::NOT_FOUND, "unknown_root"),
         RootStatus::Inactive => refusal(StatusCode::FORBIDDEN, "subscription_inactive"),
-        RootStatus::Active(row) => {
+        RootStatus::Active(_) => {
             // The mint never sees which rail paid — a comp voucher is
             // byte-indistinguishable from an app_store one by construction
             // (the signer surface takes no rail input).
@@ -475,7 +475,7 @@ async fn voucher(
             );
             match minted {
                 Ok(voucher) => {
-                    tracing::info!(root = %hash_hex, row = row.id, "voucher minted");
+                    tracing::info!("voucher minted");
                     let token = proxenos_mesh_cert::encode_token(&voucher);
                     (StatusCode::OK, Json(VoucherResponse { token })).into_response()
                 }
@@ -483,7 +483,7 @@ async fn voucher(
                     // Mint refusals on an ACTIVE row mean issuer-side breakage
                     // (bad stored state, a non-point key someone comp'd) —
                     // internal, never a caller-shaped refusal.
-                    tracing::error!(root = %hash_hex, reason = e.reason(), "voucher mint failed");
+                    tracing::error!(reason = e.reason(), "voucher mint failed");
                     refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
                 }
             }

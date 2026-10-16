@@ -3046,3 +3046,109 @@ mod appstore_fixtures {
         );
     }
 }
+
+/// Everything the service logs, for [`no_route_logs_a_per_root_identifier`].
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .expect("capture lock")
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `future/0189` and ADR 0028 binding rule 10: at `info` (the level
+/// `compose.yaml` ships), no route logs a per-root identifier — across a
+/// bind, a rebind to another root, a mint, an unknown root and a folded
+/// notification.
+///
+/// It greps for the fixture VALUES (each root's hash and key as a hex prefix,
+/// the hash as a `[u8]` array, the purchase's original transaction id), never
+/// for field names. Row ids are small integers no grep can tell apart from a
+/// timestamp digit; their removal is pinned by review, not here.
+///
+/// The subscriber is installed process-wide, which is sound under nextest's
+/// process-per-test model (the repo's only runner).
+#[tokio::test]
+async fn no_route_logs_a_per_root_identifier() {
+    let captured = Captured::default();
+    let sink = captured.clone();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_env_filter("info")
+            .with_ansi(false)
+            .with_writer(move || sink.clone())
+            .finish(),
+    )
+    .expect("this test owns its process's subscriber (nextest runs one test per process)");
+
+    let h = rail_harness().await;
+    let txn = "2000000000000401";
+    let first = mesh_root(0x91);
+    let holder = mesh_root(0x92);
+    let (status, _) = post_subscribe(
+        &h.router,
+        &first,
+        &transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = post_subscribe(
+        &h.router,
+        &holder,
+        &transaction_jws(txn, SIGNED_DATE_MS + 1_000, EXPIRES_MS),
+    )
+    .await;
+    assert_eq!(body["outcome"], "rebound", "{status}");
+    let holder_pub = holder.verifying_key().to_sec1_bytes().to_vec();
+    let (status, _) = post_voucher(&h.router, &encode_hex(&holder_pub)).await;
+    assert_eq!(status, StatusCode::OK);
+    let first_pub = first.verifying_key().to_sec1_bytes().to_vec();
+    post_voucher(&h.router, &encode_hex(&first_pub)).await;
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, _) = post_notification(
+        &h.router,
+        &notification_jws(
+            "DID_CHANGE_RENEWAL_STATUS",
+            Some("AUTO_RENEW_DISABLED"),
+            EVENT_SIGNED_MS,
+            Some(&inner),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let journal = String::from_utf8(captured.0.lock().expect("capture lock").clone())
+        .expect("the formatter writes UTF-8");
+    // The instrument fires: every path above wrote its line.
+    for line in [
+        "subscription bound",
+        "rebound to a different mesh root",
+        "voucher minted",
+        "app store notification folded",
+    ] {
+        assert!(journal.contains(line), "missing {line:?} in {journal}");
+    }
+
+    let mut forbidden = vec![txn.to_string()];
+    for key in [&first_pub, &holder_pub] {
+        let hash = root_pub_hash(key);
+        forbidden.push(encode_hex(&hash)[..10].to_string());
+        forbidden.push(format!("{:?}", &hash[..]));
+        forbidden.push(encode_hex(key)[..10].to_string());
+    }
+    for value in &forbidden {
+        assert!(
+            !journal.contains(value.as_str()),
+            "the log names a root ({value}): {journal}"
+        );
+    }
+}

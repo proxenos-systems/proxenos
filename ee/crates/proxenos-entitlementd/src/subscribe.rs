@@ -399,7 +399,7 @@ pub async fn subscribe(
         // into it would hold SQLite's write lock across a call to Apple and
         // serialize every other writer behind Apple's latency. Two short
         // transactions beat one long one holding a network round trip.
-        match confirm_with_rail(app_store, &transaction, &hash_hex, now, now_i64).await {
+        match confirm_with_rail(app_store, &transaction, now, now_i64).await {
             Ok(()) => outcome = bind(FirstBindLiveness::Confirmed).await,
             Err(refusal) => return refusal,
         }
@@ -430,17 +430,11 @@ pub async fn subscribe(
             // The rebind case is the one worth noticing in operations; the
             // root hash is the loggable identifier, never the key itself.
             match outcome {
-                BindOutcome::Rebound {
-                    previous_id,
-                    rebind_count,
-                    ..
-                } => tracing::warn!(
-                    root = %hash_hex,
-                    previous_id,
+                BindOutcome::Rebound { rebind_count, .. } => tracing::warn!(
                     rebind_count,
                     "app store transaction rebound to a different mesh root"
                 ),
-                _ => tracing::info!(root = %hash_hex, outcome = label, "subscription bound"),
+                _ => tracing::info!(outcome = label, "subscription bound"),
             }
             (
                 StatusCode::OK,
@@ -453,7 +447,6 @@ pub async fn subscribe(
         }
         Err(BindError::RebindRateExceeded { rebind_count }) => {
             tracing::warn!(
-                root = %hash_hex,
                 rebind_count,
                 "refusing rebind: rate exceeded for this period"
             );
@@ -468,7 +461,6 @@ pub async fn subscribe(
             row_signed_date_ms,
         }) => {
             tracing::warn!(
-                root = %hash_hex,
                 signed_date_ms,
                 row_signed_date_ms,
                 "refusing rebind: the artifact is not newer than the binding it would move"
@@ -479,10 +471,8 @@ pub async fn subscribe(
         // `transaction_revoked` and `unknown_product`). Named `rebind_`-first so
         // it can never be confused with `/v1/voucher`'s `subscription_inactive`,
         // which answers a different question.
-        Err(BindError::RebindSubscriptionInactive { row_id }) => {
+        Err(BindError::RebindSubscriptionInactive { .. }) => {
             tracing::warn!(
-                root = %hash_hex,
-                row_id,
                 "refusing rebind: the holding subscription is inactive and the artifact adds no period"
             );
             refusal(StatusCode::FORBIDDEN, "rebind_subscription_inactive")
@@ -492,14 +482,11 @@ pub async fn subscribe(
         // precondition changed without this handler learning — a bug, and a
         // loud one, never a silent create.
         Err(BindError::FirstBindNeedsRailConfirmation) => {
-            tracing::error!(
-                root = %hash_hex,
-                "the store asked for rail confirmation twice; refusing the bind"
-            );
+            tracing::error!("the store asked for rail confirmation twice; refusing the bind");
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }
         Err(BindError::Store(e)) => {
-            tracing::error!(root = %hash_hex, error = %e, "subscription bind failed");
+            tracing::error!(error = %e, "subscription bind failed");
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }
     }
@@ -530,7 +517,6 @@ const RAIL_RETRY_AFTER_SECS: u64 = 60;
 async fn confirm_with_rail(
     app_store: &AppStoreConfig,
     transaction: &TransactionPayload,
-    root_hash_hex: &str,
     now: u64,
     now_unix: i64,
 ) -> Result<(), Response> {
@@ -547,10 +533,7 @@ async fn confirm_with_rail(
         // ask. Only a `storekit-dev` build can express this.
         #[cfg(feature = "storekit-dev")]
         LivenessCheck::NoRailXcodeOnly => {
-            tracing::warn!(
-                root = %root_hash_hex,
-                "storekit-dev build: creating a binding with no rail confirmation"
-            );
+            tracing::warn!("storekit-dev build: creating a binding with no rail confirmation");
             return Ok(());
         }
     };
@@ -565,7 +548,6 @@ async fn confirm_with_rail(
             // subscribe, which is the failure this posture trades for. It is
             // the event an operator alerts on.
             tracing::error!(
-                root = %root_hash_hex,
                 detail = %e.detail,
                 "refusing a first bind: the billing rail could not be consulted"
             );
@@ -585,7 +567,6 @@ async fn confirm_with_rail(
     )
     .map_err(|not_live: NotLive| {
         tracing::warn!(
-            root = %root_hash_hex,
             reason = not_live.reason(),
             "refusing a first bind: the rail reports no live subscription"
         );

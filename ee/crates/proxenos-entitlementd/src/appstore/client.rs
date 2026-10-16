@@ -580,7 +580,16 @@ impl super::liveness::RailStatusSource for AppStoreServerApi {
         self.subscription_status(original_transaction_id, now_unix)
             .await
             .map(|entries| entries.into_iter().map(|e| e.transaction).collect())
-            .map_err(super::liveness::RailUnavailable::new)
+            .map_err(|e| match e {
+                // reqwest renders the request URL, and this one ends in the
+                // purchase's original transaction id: a per-root identifier
+                // in the operator log the bind path writes at ERROR
+                // (`future/0189`).
+                ClientError::Transport(e) => {
+                    super::liveness::RailUnavailable::new(ClientError::Transport(e.without_url()))
+                }
+                other => super::liveness::RailUnavailable::new(other),
+            })
     }
 }
 
