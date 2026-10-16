@@ -17,9 +17,12 @@
 #   tools/fleet/win-pwsh --batch -c '...'             # never prompt (ssh BatchMode)
 #   tools/fleet/win-pwsh --fleet-env FILE -c '...'    # read FLEET_WIN_HOST from FILE
 #
-# Host: --host, else $FLEET_WIN_HOST from fleet.env (or --fleet-env FILE), else
-# the `mjolnir` ssh alias. Only FLEET_WIN_HOST is read, in a child shell, and
-# only when no --host is given.
+# Host, first match wins (the order this script had before fleet.env moved
+# into a child shell): --host; else FLEET_WIN_HOST as fleet.env (or
+# --fleet-env FILE) sets it, an assignment there overriding an exported value;
+# else an exported FLEET_WIN_HOST; else the `mjolnir` ssh alias. Only
+# FLEET_WIN_HOST is read from the file, in a child shell, and only when no
+# --host is given.
 # File copy is just scp (already reliable): scp local 'mjolnir:C:/path/file'.
 set -euo pipefail
 
@@ -53,8 +56,12 @@ if [[ -n "$env_file" && ! -f "$env_file" ]]; then
 fi
 if [[ -z "$host" ]]; then
   env_file="${env_file:-${here}/fleet.env}"
+  # The child inherits an exported FLEET_WIN_HOST, so a file that does not
+  # set it yields the exported value, and one that does overrides it.
   if [[ -f "$env_file" ]]; then
     host="$(bash -c 'source "$1" >/dev/null 2>&1; printf "%s" "${FLEET_WIN_HOST:-}"' _ "$env_file")"
+  else
+    host="${FLEET_WIN_HOST:-}"
   fi
   host="${host:-mjolnir}"
 fi

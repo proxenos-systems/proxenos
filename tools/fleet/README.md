@@ -460,7 +460,8 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   END sentinel each `error`; a positive and a
   negative `--expect-loopback` control; `win-pwsh` reading only
   `FLEET_WIN_HOST` from a hostile scratch `--fleet-env` file, and nothing
-  under `--host`), the `expect=open` marker (a
+  under `--host`; with no fleet.env an exported `FLEET_WIN_HOST` names the
+  box, and a file's value overrides the export), the `expect=open` marker (a
   wildcard seat passes, its row keeps the class and names the
   expectation, an inconclusive on-node or external leg still fails, a
   missing sentinel fails, an open external leg beside an on-node
@@ -503,10 +504,11 @@ tools/fleet/win-pwsh --batch -c '...'           # never prompt: ssh/scp with Bat
 It base64(UTF-16LE)-encodes the script into `powershell -EncodedCommand` (no stdin, no
 PSReadLine), **auto-falls-back to `scp` + `-File`** when the script is too long for the
 command line, silences the CLIXML stream, and passes the **remote exit code** straight
-through. Host = `--host`, else `$FLEET_WIN_HOST` (fleet.env, or `--fleet-env FILE`), else
-the `mjolnir` ssh alias; the file is read in a child shell for that one variable, and
-not at all under `--host`, so nothing else in it (a function, a `PATH` edit) reaches the
-session. For files,
+through. Host = `--host`, else `FLEET_WIN_HOST` as fleet.env (or `--fleet-env FILE`) sets
+it, else an exported `FLEET_WIN_HOST`, else the `mjolnir` ssh alias (the order it had
+before the file moved into a child shell); the file is read in a child shell for that
+one variable, and not at all under `--host`, so nothing else in it (a function, a `PATH`
+edit) reaches the session. For files,
 plain `scp` is already reliable: `scp x 'mjolnir:C:/Users/dustin/...'`. Background on the
 gotchas (the gh-token DPAPI trap, the memory directory-junction) is in the
 `project_mjolnir_setup` fleet-memory fact.

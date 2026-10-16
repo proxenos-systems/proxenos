@@ -955,6 +955,20 @@ EOSENV
     "$here/win-pwsh" --batch --fleet-env "$stage/no-such.env" -c hostname >/dev/null 2>&1 || rc=$?
   chk 'win-pwsh: a missing --fleet-env file is refused, before any ssh' \
     "rc=$rc calls=$(grep -c . "$stage/win-calls")" "rc=2 calls=$win_calls_before"
+  # The host order before the child shell, kept: an exported FLEET_WIN_HOST
+  # names the box when there is no fleet.env (#667 round, #3), and a file
+  # that sets it still overrides the export. A copy of win-pwsh in the stage
+  # finds no fleet.env beside it, whatever this checkout holds.
+  mkdir -p "$stage/win-pwsh-bare"
+  cp "$here/win-pwsh" "$stage/win-pwsh-bare/win-pwsh"
+  FLEET_WIN_HOST=seat-win-exported FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$stage/win-pwsh-bare/win-pwsh" --batch -c hostname >/dev/null 2>&1 || true
+  chk 'win-pwsh: with no fleet.env, an exported FLEET_WIN_HOST names the box' \
+    "$(tail -1 "$stage/win-calls" | sed 's/ .*//')" 'target=seat-win-exported'
+  FLEET_WIN_HOST=seat-win-exported FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$here/win-pwsh" --batch --fleet-env "$stage/hostile-win.env" -c hostname >/dev/null 2>&1 || true
+  chk "win-pwsh: fleet.env's FLEET_WIN_HOST overrides an exported one" \
+    "$(tail -1 "$stage/win-calls" | sed 's/ .*//')" 'target=seat-win-from-file'
   if FAKE_WIN_ROWS="$win_lo" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
     chk '--expect-loopback passes a loopback windows seat' ok ok
   else
