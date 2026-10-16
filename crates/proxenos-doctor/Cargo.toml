@@ -20,12 +20,12 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 
-# The Landlock availability probe for the micro-VM tier's writable-share
-# advisory. Already a workspace dependency (proxenos-sandbox links it), so
-# this is graph-neutral. This binary is deliberately backend-crate-free —
-# the Windows-arm precedent — so it duplicates the ~10-line probe rather
-# than importing `proxenos_sandbox::backend::kernel_features`, exactly as
-# it already duplicates FIRECRACKER_PINNED_VERSION_LINE.
+# The Landlock probes (the micro-VM tier's writable-share advisory and the
+# `sandbox` report). Already a workspace dependency (proxenos-sandbox links
+# it), so this is graph-neutral. This binary is deliberately
+# backend-crate-free (the Windows-arm precedent), so it compiles
+# `proxenos-sandbox`'s `backend/host_posture.rs` in via `#[path]` rather than
+# depending on the crate; that file's probes need `landlock`.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
 # Reads `firecracker_binary` from the daemon's `<state_dir>/config.toml`, so

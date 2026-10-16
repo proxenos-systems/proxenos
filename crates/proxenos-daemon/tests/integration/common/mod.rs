@@ -958,9 +958,11 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
     }
 }
 
-/// Cheap kernel-feature pre-check for the rootless youki path (mirrors
-/// `native_linux.rs::should_skip`): cgroup v2 + unprivileged user namespaces.
-/// The base-image / cgroups / systemd availability is probed by the first live
+/// Cheap host pre-check for the youki path (mirrors
+/// `native_linux.rs::should_skip`): the first refusal the backend's `create`
+/// would return on this host (`host_posture::classify`, the ONE predicate:
+/// cgroup v2, the userns sysctls, Landlock, systemd, the session bus,
+/// `busctl`). The base-image availability is probed by the first live
 /// create instead (`create_live` / `recipe_launch_or_skip` self-skip on a
 /// failed create). Shared by the sandbox, recipe and gortyn/3.2 G1 live suites.
 ///
@@ -970,14 +972,12 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
 #[cfg(target_os = "linux")]
 #[track_caller]
 pub fn kernel_skip_reason() -> Option<&'static str> {
-    let f = proxenos_sandbox::backend::kernel_features::KernelFeatures::probe();
-    let reason = if !f.cgroup_v2 {
-        Some("cgroup v2 not mounted at /sys/fs/cgroup")
-    } else if !f.user_namespaces {
-        Some("unprivileged user namespaces are blocked")
-    } else {
-        None
-    };
+    use proxenos_sandbox::backend::host_posture::{classify, probe};
+    let root = rustix::process::getuid().is_root();
+    let reason = classify(&probe::host_facts(root))
+        .refusals
+        .first()
+        .map(|r| r.describe());
     if let Some(why) = reason {
         require_live_sandbox("a live-sandbox test", why);
     }

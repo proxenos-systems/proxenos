@@ -1197,6 +1197,43 @@ mod tests {
         assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=/tmp");
     }
 
+    /// A spec env entry naming a Landlock variable cannot empty the ruleset:
+    /// the daemon's entries come AFTER the spec's, and youki collapses the
+    /// process env into a map where the LAST duplicate wins (libcontainer
+    /// 0.6.0 `process/init/context.rs`, `parse_env(..).collect()`). This pins
+    /// the ordering half; the entrypoint skips Landlock only when BOTH lists
+    /// are empty.
+    #[test]
+    fn a_spec_env_landlock_entry_is_overridden_by_the_daemons() {
+        let spec = fixture_spec();
+        let spec_env = [
+            "PROXENOS_LANDLOCK_RO_PATHS=".to_string(),
+            "PROXENOS_LANDLOCK_RW_PATHS=/".to_string(),
+        ];
+        let oci = build_spec(
+            &spec,
+            fixture_ctx(Path::new("/x"), Path::new("/y"), &"0".repeat(64)),
+            &spec_env,
+        )
+        .unwrap();
+        let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();
+        let last = |key: &str| {
+            env.iter()
+                .rev()
+                .find(|e| e.starts_with(key))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_RO_PATHS="),
+            "PROXENOS_LANDLOCK_RO_PATHS=/"
+        );
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_RW_PATHS="),
+            "PROXENOS_LANDLOCK_RW_PATHS=/tmp"
+        );
+    }
+
     // -- v1.0/3.4: egress proxy-env injection --
     //
     // The egress socket no longer rides in as its own spec mount (youki

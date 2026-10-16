@@ -35,7 +35,6 @@ use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentitySto
 use proxenos_sandbox::SandboxStore;
 use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeLinuxBackend;
-use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
 use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::record::SandboxRecord;
@@ -67,16 +66,30 @@ async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 /// Returns `Some(reason)` when the current environment cannot run
-/// libcontainer-based sandboxes; the caller skips the test.
+/// libcontainer-based sandboxes; the caller skips the test. The reason is
+/// the first refusal `create` itself would return here: the skip and the
+/// refusal read ONE predicate (`host_posture::classify`), so a host the
+/// backend refuses is skipped with its fix, and a host it admits is tested.
+///
+/// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` (ci.yml's
+/// `linux` job) a refused host FAILS the calling test instead of skipping it,
+/// as the daemon suites' `common::kernel_skip_reason` does, so a misprovisioned
+/// runner (no session bus, no `busctl`, ...) can never pass by skipping.
+#[track_caller]
 fn should_skip() -> Option<&'static str> {
-    let f = KernelFeatures::probe();
-    if !f.cgroup_v2 {
-        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
+    use proxenos_sandbox::backend::host_posture::{classify, probe};
+    let root = rustix::process::getuid().is_root();
+    let reason = classify(&probe::host_facts(root))
+        .refusals
+        .first()
+        .map(|r| r.describe());
+    if let Some(why) = reason {
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but this host refuses container sandboxes: {why}"
+        );
     }
-    if !f.user_namespaces {
-        return Some("unprivileged user namespaces are blocked");
-    }
-    None
+    reason
 }
 
 /// Locate a prebuilt rootfs tarball. Honors

@@ -580,13 +580,13 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0275: unfiled -->
 
-<!-- future/0276: unfiled -->
+**[0276](./0276-root-mode-has-no-privileged-ci-lane.md)** Root mode has no privileged CI lane — Open · limitation. Root is descoped for this release (operator ruling, 2026-10-15, paraphrased); this lane is part of the way back. ADR 0008 decision 2 keeps root "first-class (same test coverage, same invariants)" as the trustworthy fallback, and no CI lane runs the `native_linux` suite as root. Every root path (the absolute cgroupfs placement, the read-only rootfs mount, the root cgroup's `subtree_control` write) runs only when someone runs it by hand. Filed from release-readiness T7d on the operator's Q6 ruling of 2026-10-15 (paraphrased: an accepted-risk line plus a future for the lane, naming the self-hosted pool as the preferred fix).
 
-<!-- future/0277: unfiled -->
+**[0277](./0277-rootless-sandboxes-share-a-metadata-writable-rootfs.md)** Rootless sandboxes share one rootfs whose metadata any of them can change — Open · defect · medium. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). On the default rootless container tier, a sandbox can change the mode, owner, times or xattrs of any file on the shared base image, for every later sandbox, until the image is re-unpacked. Filed from release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased: file it as release-blocking).
 
-<!-- future/0278: unfiled -->
+**[0278](./0278-ship-an-apparmor-profile-granting-userns.md)** Ship an AppArmor profile for proxd that grants `userns` — Open · deferred-feature. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). On Ubuntu 24.04+ (`kernel.apparmor_restrict_unprivileged_userns=1` by default) an unprofiled proxd cannot create the user namespace every rootless container sandbox needs, so the Linux package does not run its own default posture there. Filed from release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased: file the AppArmor profile as a release item).
 
-<!-- future/0279: unfiled -->
+**[0279](./0279-a-decisive-probe-for-the-apparmor-userns-restriction.md)** A decisive probe for the AppArmor userns restriction — Open · deferred-refinement. Nothing. On a host with `kernel.apparmor_restrict_unprivileged_userns=1`, T7d labels a failed container create with a hedged "likely cause", because the sysctl cannot show whether an AppArmor profile for proxd lifts it. Filed from release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased: option B now, plus a future for the decisive probe).
 
 <!-- future/0280: unfiled -->
 
@@ -626,7 +626,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0298: unfiled -->
 
-<!-- future/0299: unfiled -->
+**[0299](./0299-sandbox-suite-self-skips-ignore-require-live-sandbox.md)** The sandbox crate's live-suite self-skips ignore PROXENOS_REQUIRE_LIVE_SANDBOX — Open · limitation. Nothing; not release-gating. It is a fail-open instrument on a misprovisioned lane: `crates/proxenos-sandbox/tests/integration/native_linux.rs` gives up on several live tests with a plain `eprintln!("skipping …")` and a return, and none of those paths consults `PROXENOS_REQUIRE_LIVE_SANDBOX`, so a CI host that cannot build or start a container passes those tests by skipping. Filed from release-readiness T7d (number assigned by the coordinator, 2026-10-15).
 
 <!-- future/0300: unfiled -->
 

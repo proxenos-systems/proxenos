@@ -108,6 +108,23 @@ if [[ -n "$FLEET_BASE_IMAGE" ]]; then
   fi
 fi
 
+# Forward every PROXENOS_REQUIRE_* switch set here (REQUIRE_LANDLOCK,
+# REQUIRE_SECCOMP_PROBE, ...). Each turns a self-skipping privileged test into a
+# hard failure; dropped on the way to the box, the gate passes with the tests it
+# was told to require deferred, a fail-open instrument (T7d, 2026-10-15).
+require_env=""
+# `compgen -v` lists every shell variable's NAME, exported or not, so a switch
+# set in the sourced fleet.env (or as a plain assignment) is forwarded too. A
+# names-only list also means a value holding a newline cannot forge a name, as
+# a line-parse of `env` could.
+while read -r name; do
+  [[ "$name" =~ ^PROXENOS_REQUIRE_[A-Z0-9_]+$ ]] || continue
+  # Declared but never assigned: nothing to forward (and `${!name}` would trip
+  # `set -u`). `${!name+x}` is the bash-3.2-safe form of `[[ -v ]]`.
+  [[ -n "${!name+x}" ]] || continue
+  require_env+="export ${name}=$(printf '%q' "${!name}");"
+done < <(compgen -v)
+
 # Promotion and the gate are one locked child. Excluding target from the
 # stage->stable rsync both preserves the stable incremental cache and protects
 # it from --delete. The staging tree is removed on every child exit.
@@ -121,7 +138,7 @@ rsync -a --delete --checksum \
   --exclude app/src-tauri/gen/ \"\$stage/\" \"\$stable/\"
 cd \"\$stable\"
 find . -path ./target -prune -o -type f -print0 | xargs -0 touch
-${base_img} scripts/gate.sh${remote_args}"
+${base_img}${require_env} scripts/gate.sh${remote_args}"
 promote_q="$(printf '%q' "$promote")"
 
 # Serialize against other heavy work on the box. A full gate saturates it by

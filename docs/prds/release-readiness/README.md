@@ -1547,6 +1547,70 @@ registered in `results/evidence-registry.json`.)*
   as `Killed` without a stop) and `future/0255` (stopping the Windows seat
   task leaves its proxd running).
 
+*Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
+T9's block above: the item below is indexed by `results/T7d.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **REL-1 — the rootless-by-default follow-ups item: its parts (1), (2) and
+  (4) close and parts (3) and (5) carry accepted-risk lines (T7d batch (d);
+  REL-1 itself stays open for the follow-ups doc's other items)**
+  proxd reports the native-Linux container tier's posture.
+  - **Reporting.** One posture line per start names the mode and what holds
+    the sandbox rootfs read-only, and WARNs each caveat
+    (`backend/host_posture.rs`, `Posture::log`). `proxenos-doctor sandbox`
+    prints the same report from the same source, compiled in via `#[path]`.
+  - **Typed refusals.** A host missing a probed prerequisite refuses
+    `create` with `unavailable` naming the fix, before anything is
+    allocated: no cgroup v2 or `user.max_user_namespaces=0` in either mode;
+    no Landlock, systemd not booted, no session bus, no `busctl` or
+    `unprivileged_userns_clone=0` rootless.
+  - **The AppArmor userns restriction** WARNs. A libcontainer failure under
+    it reads `unavailable` with a hedged "likely cause" and both fixes
+    (option B; the decisive probe is `future/0279`, the packaged profile
+    `future/0278`, Gate RELEASE).
+  - **Root mode** is unsupported for this release and WARNs so at every
+    start (`future/0248`, `future/0276`).
+  - **The privilege audit and root-mode docs** are
+    `docs/architecture/linux-packaging.md` "Sandbox mode and privileges".
+  - **The normative text** is CLAUDE.md §Sandboxing, `invariants.md`, ADR
+    0008's as-built note and the follow-ups status, all in the operator's
+    words.
+
+  Deviations, the operator's (2026-10-15): no acknowledgement switch (Q1);
+  the logged-in-user units (Q2); the docs in `linux-packaging.md` (Q5); root
+  descoped; the shared-rootfs metadata-write gap (measured below) filed as
+  `future/0277`, Gate RELEASE, fixed in the next session, and named in the
+  guarantee text rather than WARNed. The builder's: `KernelFeatures` deleted,
+  so the live suites' skip predicates read the same `classify` as `create`
+  and fail under `PROXENOS_REQUIRE_LIVE_SANDBOX`; `tools/fleet/remote-gate`
+  forwards every `PROXENOS_REQUIRE_*` switch, which it used to drop.
+
+  Pinned by:
+  - `scenario_table` (fails with the no-Landlock refusal spliced out);
+  - `a_degraded_host_refuses_create_typed_before_allocating` (fails with the
+    create-time refusal spliced out, on odin);
+  - `the_apparmor_relabel_is_rootless_under_the_restriction_only`;
+  - `no_remedy_points_at_the_unsupported_root_mode`;
+  - `a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause`;
+  - `a_spec_env_landlock_entry_is_overridden_by_the_daemons`;
+  - `the_mode_comes_from_the_real_uid_not_the_effective_one`;
+  - the remote-gate forwarding arm of `test-remote-gate.sh`, which fails
+    with the forwarding removed and with `compgen -e` put back.
+
+  Measured on odin (rootless, uid 1000, 2026-10-15):
+  - `proxenos-doctor sandbox` reports rootless with Landlock ABI ≥ 3;
+  - the sandbox, daemon and doctor suites pass with both REQUIRE gates set
+    (952 passed; no Landlock or seccomp deferrals);
+  - a `chmod 000` and a `touch` from one live sandbox are seen by a second
+    (`future/0277`);
+  - inside an unprivileged user + mount namespace, youki's bare read-only
+    remount EPERMs only on a `nosuid,nodev` source, where restated flags and
+    `mount_setattr(MOUNT_ATTR_RDONLY)` both work.
+
+  Record: `results/T7d.jsonl`. Found on the way and filed: `future/0299`
+  (the sandbox suite's other self-skips ignore
+  `PROXENOS_REQUIRE_LIVE_SANDBOX`).
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -1601,7 +1665,9 @@ rows lack `actor_sandbox`) · 0155 (a failed create leaves a running sandbox —
 T7a) · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny
 floor on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503) · 0214 (an agent learns a
-refusal's reason only when its repository says where to look) · via T8:
+refusal's reason only when its repository says where to look) · 0277 (rootless
+sandboxes share one rootfs whose metadata any of them can change — T7d) ·
+0278 (no AppArmor profile grants proxd `userns` on Ubuntu 24.04+ — T7d) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
