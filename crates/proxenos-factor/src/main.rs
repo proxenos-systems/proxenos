@@ -225,6 +225,48 @@ mod tests {
         );
     }
 
+    /// S1's ORDER: `harden` runs before anything else the Linux entry point
+    /// does — before the command line is read, before the parent watch, the
+    /// factor file, the smart-card service or a prompt. No runner can observe
+    /// a process's dumpable flag or core limit before it exits, and this
+    /// `main` runs on Linux only, so the order is pinned on the source, which
+    /// every lane reads.
+    #[test]
+    fn harden_is_the_first_thing_the_linux_entry_point_does() {
+        // A Windows checkout may carry `\r\n`; the splits are on `\n`.
+        let source = include_str!("main.rs").replace("\r\n", "\n");
+        let body = source
+            .split_once("#[cfg(target_os = \"linux\")]\nfn main() -> ExitCode {")
+            .expect("the Linux entry point")
+            .1;
+        let body = body.split_once("\n}\n").expect("its end").0;
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("the Linux main calls {needle}"))
+        };
+        let harden = at("let hardened = harden();");
+        for later in [
+            "parse_args(",
+            "parent_watch::die_with_proxd()",
+            "sign::run(",
+            "enroll::run(",
+        ] {
+            assert!(harden < at(later), "harden() must precede {later}");
+        }
+        // Before it, only `use` lines and the usage text's constant.
+        let before: Vec<&str> = body[..harden]
+            .lines()
+            .map(str::trim)
+            .filter(|l| {
+                !(l.is_empty()
+                    || l.starts_with("use ")
+                    || l.starts_with("const USAGE")
+                    || l.starts_with("\"usage: "))
+            })
+            .collect();
+        assert!(before.is_empty(), "before harden(): {before:?}");
+    }
+
     fn args(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
     }

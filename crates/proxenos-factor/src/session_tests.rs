@@ -467,14 +467,22 @@ fn an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket()
     x11.kind = "x11";
     x11.display = ":1";
 
-    // Step 1: the manager's DISPLAY (":1.0" names socket X1), XAUTHORITY too.
+    // Step 1: the manager's DISPLAY (":1.0" names socket X1), XAUTHORITY too
+    // — but never its XDG_RUNTIME_DIR, for an x11 session as for a wayland
+    // one (S3): the prompt's is the probe's runtime dir.
     let mut rig = Rig::new(&[x11]);
     rig.live(&rig.x11(1));
-    rig.env("DISPLAY=:1.0\nXAUTHORITY=/home/u/.Xauthority\n");
+    rig.env(&format!(
+        "DISPLAY=:1.0\nXAUTHORITY=/home/u/.Xauthority\nXDG_RUNTIME_DIR={}\n",
+        rig.dir.path().join("elsewhere").display()
+    ));
     let display = rig.check().unwrap();
     assert_eq!((display.step, display.get("DISPLAY")), (1, Some(":1.0")));
     assert_eq!(display.get("XAUTHORITY"), Some("/home/u/.Xauthority"));
-    assert!(display.get("XDG_RUNTIME_DIR").is_some());
+    assert_eq!(
+        display.get("XDG_RUNTIME_DIR"),
+        Some(rig.probe.runtime_dir.to_str().unwrap())
+    );
 
     // Step 2: the session's own Display.
     let mut x11 = desktop();

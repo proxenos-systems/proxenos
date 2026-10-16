@@ -92,6 +92,13 @@ expect = "pass"
 timeout = "2m"
 description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon; a same-stamp reinstall that carries no VMM or approval helper (Linux proxenos-factor, macOS proxenos-approval) removes the earlier install's copy; sourced as a Linux (or stub-signed Darwin) seat against a scratch home"
 
+[suite.package-bundle-helpers-table]
+cmd = ["scripts/test-package-bundle-helpers.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "package-proxd-bundle.sh refuses, by name and before anything is read or written, a Linux bundle without proxenos-factor and a macOS bundle without proxenos-approval; with the helper the same call reaches the --from check; also run by ci.yml's agent-hooks job"
+
 [suite.selfhost-health-wait-table]
 cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]
 parser = "generic"
