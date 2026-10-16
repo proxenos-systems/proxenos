@@ -1533,10 +1533,15 @@ async fn the_row_table_over_finite_and_unlimited_allowances() {
     }
     for (what, behaviour, expect) in table {
         for finite in [true, false] {
+            // An 800 ms rig second — the ceiling `Rig::build` allows (15 x
+            // 800 ms + WAIT_SLACK = WAIT) — so the ask's 12 s deadline outlasts
+            // a puppet a loaded runner is slow to start: at 200 ms (a 3 s
+            // deadline) a macOS runner timed the "failed before ready" row out
+            // before the helper's line arrived (CI run 38862113736, 32 s).
             let rig = Rig::with(
                 EnforcePosture::On,
                 15,
-                Duration::from_millis(200),
+                Duration::from_millis(800),
                 Helper::Puppet,
             );
             let record = if finite {
