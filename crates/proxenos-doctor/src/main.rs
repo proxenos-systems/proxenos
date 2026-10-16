@@ -26,6 +26,8 @@ use proxenos_credentials::backend::{
 use proxenos_credentials::{BackendError, Secret};
 use uuid::Uuid;
 
+mod sandbox;
+
 /// Account-name suffixes the `keyring_smoke` `#[ignore]`-gated tests
 /// touch. Kept in lockstep with `proxenos-credentials/tests/
 /// keyring_smoke.rs::SMOKE_ACCOUNTS`. The cleanup sweep uses this
@@ -86,6 +88,16 @@ enum Command {
         #[arg(long)]
         state_dir: Option<std::path::PathBuf>,
     },
+    /// Report the Linux container sandbox tier's mode (root or rootless)
+    /// and what it guarantees on this host, the same report proxd logs at
+    /// startup (ADR 0008). Exits 1 when proxd in that mode would refuse
+    /// container sandbox creates here. Not applicable off Linux.
+    Sandbox {
+        /// Classify for this mode instead of the current user's (e.g.
+        /// `--mode root` to check the root unit from a user shell).
+        #[arg(long, value_enum)]
+        mode: Option<sandbox::ModeArg>,
+    },
 }
 
 #[tokio::main]
@@ -103,6 +115,7 @@ async fn main() -> Result<()> {
         Command::CleanTest => clean_test().await,
         // Synchronous, read-only shell-outs — no need for the async runtime.
         Command::Virtualization { state_dir } => virtualization(state_dir),
+        Command::Sandbox { mode } => sandbox::sandbox(mode),
     }
 }
 
