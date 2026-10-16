@@ -101,25 +101,26 @@ impl Helpers {
     }
 }
 
-/// proxd's startup warning when its own hard core-file limit is 0 and the PIN
-/// prompt can run ([`core_limit_warning`]; gortyn/7 Astra A1, operator ruling
-/// 2026-10-16): the Linux YubiKey helper inherits proxd's limits, and under a
-/// hard 0 it sets its core limit to 0, not 1, so a crash handler that ignores
-/// the limit (Apport) still receives a crashed PIN prompt's dump — none of its
-/// memory (the helper's dump filter is 0), but its registers. The
-/// operator-approved text, byte for byte;
-/// `proxenos-factor enroll` prints the same line from its own copy
+/// proxd's warning when its own hard core-file limit is 0 and the PIN prompt
+/// can run ([`core_limit_warning`]; gortyn/7 Astra A1, operator ruling
+/// 2026-10-16), logged once per process, at startup or at the first ask that
+/// finds it due (`warn_core_limit_once`): the Linux YubiKey helper inherits
+/// proxd's limits, and under a hard 0 it sets its core limit to 0, not 1, so a
+/// crash handler that ignores the limit (Apport) still receives a crashed PIN
+/// prompt's dump — none of its memory (the helper's dump filter is 0), but its
+/// registers. The operator-approved text, byte for byte, and the one copy in
+/// this crate; `proxenos-factor enroll` prints the same line from its own copy
 /// (`proxenos-factor/src/main.rs`), each pinned by a test in its crate: the
 /// one crate both link is `proxenos-piv-attestation`, a P7-15 pinned signing
 /// path.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
+pub(crate) const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
                                  prompt can leave PIN digits in a crash report (e.g. Apport). Set \
                                  the hard core limit to 1 for the user proxd runs as (still no \
                                  core files) and restart proxd; see the YubiKey approval runbook.";
 
-/// The startup warning, due only where the PIN prompt can run this boot
-/// (operator ruling 2026-10-16): posture `on`, the YubiKey helper resolved, a
+/// The warning, due only where the PIN prompt can run this boot (operator
+/// ruling 2026-10-16): posture `on`, the YubiKey helper resolved, a
 /// usable YubiKey enrollment, and a hard core-file limit of 0. The prompt runs
 /// only in an ask at `on` — `audit`'s would-be ask runs no helper
 /// (`grants::signing::ask::would_ask`) and at `off` nothing asks; the posture
@@ -128,7 +129,8 @@ const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a c
 /// map holds the YubiKey helper's path on every Linux proxd whose executable
 /// resolves (existence unchecked, `runner::helpers_beside`), so the helper
 /// alone put it on every hard-0 Linux host, enrolled or not, at any posture. A
-/// YubiKey enrolled after startup hears the same line from `enroll` itself.
+/// YubiKey enrolled after startup hears the same line from `enroll` itself,
+/// and from proxd at the first ask that finds it (`warn_core_limit_once`).
 ///
 /// The caller passes the facts, so the decision is one table: whether the
 /// helper map has `yubikey_piv`, whether the enrollment read found a usable
@@ -148,6 +150,36 @@ fn core_limit_warning(
         && yubikey_enrolled
         && hard == Some(0))
     .then_some(HARD_CORE_LIMIT_0)
+}
+
+/// Logs [`HARD_CORE_LIMIT_0`] at WARN where [`core_limit_warning`] is due, at
+/// most once per process (operator ruling 2026-10-16). Two sites decide it,
+/// each from the facts it holds: the startup line ([`log_startup`]), and the
+/// ask (`grants::signing::ask::decide`), because enrolling after startup is
+/// the primary flow and the startup line cannot see a YubiKey enrolled later.
+/// They share this one latch, so a startup warning silences every ask, and
+/// after a silent startup the first ask that finds it due warns and no later
+/// ask does. A call that is not due leaves the latch unspent. Linux only, like
+/// both callers.
+#[cfg(target_os = "linux")]
+pub(crate) fn warn_core_limit_once(
+    posture: proxenos_kernel::EnforcePosture,
+    yubikey_helper: bool,
+    yubikey_enrolled: bool,
+    hard: Option<u64>,
+) {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(warning) = core_limit_warning(posture, yubikey_helper, yubikey_enrolled, hard) else {
+        return;
+    };
+    // `swap`, not a load then a store: two asks at once log it once.
+    if WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    // The target already renders as `approval: `, so the line reads as the
+    // approved text once, not as "approval: approval: …".
+    let text = warning.strip_prefix("approval: ").unwrap_or(warning);
+    tracing::warn!(target: "approval", "{text}");
 }
 
 /// The `[approval]` table resolved.
@@ -310,10 +342,12 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// On Linux, before that line, one WARN where the PIN prompt can run and
 /// this proxd's hard core-file limit is 0 ([`core_limit_warning`]): the
 /// helper inherits the limit and runs at a core limit of 0, and its `sign`
-/// says nothing (P6-1), so this is where the operator hears it. Here because
+/// says nothing (P6-1), so proxd is where the operator hears it. Here because
 /// the posture, the helper map (resolved once, just before this call) and
 /// this line's own enrollment read are all in hand; that one read decides it,
-/// never a second.
+/// never a second. This is the first of two sites sharing one latch
+/// (`warn_core_limit_once`): enrolling after startup is the primary flow, so
+/// the ask warns too when this line could not — once per process across both.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,
@@ -326,19 +360,14 @@ pub(crate) fn log_startup(
         let uid = rustix::process::geteuid().as_raw();
         let read = enrollment::read_enrolled(&enrollment::factors_dir(state_dir), uid);
         #[cfg(target_os = "linux")]
-        if let Some(warning) = core_limit_warning(
+        warn_core_limit_once(
             posture,
             helpers.for_kind(FactorKind::YubikeyPiv).is_some(),
             read.factors
                 .iter()
                 .any(|e| e.factor.kind == FactorKind::YubikeyPiv),
             rustix::process::getrlimit(rustix::process::Resource::Core).maximum,
-        ) {
-            // The target already renders as `approval: `, so the line reads as
-            // the approved text once, not as "approval: approval: …".
-            let text = warning.strip_prefix("approval: ").unwrap_or(warning);
-            tracing::warn!(target: "approval", "{text}");
-        }
+        );
         // The selection is stated only where the line describes asks: posture
         // `on` with a helper (at `off` nothing asks; `audit`'s would-be ask
         // runs no helper and selects nothing; no helper is no factor).
@@ -720,7 +749,9 @@ mod tests {
     /// helper or none; and while the hard limit is nonzero. Never off Linux.
     /// The test lowers its own process's limit (nextest runs each test alone)
     /// after the row that needs it nonzero; a runner already at 0 skips that
-    /// row and says so.
+    /// row and says so. Row (1) runs last: its warning spends the process's
+    /// one (`warn_core_limit_once`), so a silent row after it would be silent
+    /// for the latch, not for its own facts.
     #[cfg(unix)]
     #[test]
     fn the_startup_warns_on_linux_at_a_hard_core_limit_of_0_only_where_the_pin_prompt_can_run() {
@@ -808,11 +839,6 @@ mod tests {
             },
         )
         .expect("lowering the core limit to 0");
-        assert_eq!(
-            warned(&yubikey_enrolled, &yubikey, On),
-            cfg!(target_os = "linux"),
-            "(1) on, the YubiKey helper, the YubiKey enrolled: warned on Linux only"
-        );
         assert!(
             !warned(&yubikey_enrolled, &yubikey, Audit),
             "(2) audit runs no helper: silent"
@@ -836,6 +862,11 @@ mod tests {
         assert!(
             !warned(&yubikey_enrolled, &Helpers::default(), On),
             "(5) no helper: silent"
+        );
+        assert_eq!(
+            warned(&yubikey_enrolled, &yubikey, On),
+            cfg!(target_os = "linux"),
+            "(1) on, the YubiKey helper, the YubiKey enrolled: warned on Linux only"
         );
     }
 

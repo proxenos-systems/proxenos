@@ -619,7 +619,32 @@ pub(super) async fn decide(
         SelfSeatVerdict::Deny(denial) => Asked::plain(Verdict::Deny(denial.reason), false),
         SelfSeatVerdict::NeedsApproval if advisory => would_ask(plane, sign, &factors).await,
         SelfSeatVerdict::NeedsApproval => match sandbox {
-            Some(sandbox) => ask(plane, sign, sandbox, inputs).await,
+            Some(sandbox) => {
+                // Linux: the hard-core-limit-0 warning's second site (gortyn/7
+                // Astra A1, operator ruling 2026-10-16). The startup line
+                // (`approval::log_startup`) warns only for a YubiKey enrolled
+                // by then, but enrolling after startup is the primary flow
+                // (the per-ask read, `Approvals::enrolled`), so the first ask
+                // that finds one at a hard limit of 0 warns, through the latch
+                // the startup line shares: once per process across both. No
+                // posture check: only `on` reaches this arm (`advisory` is
+                // `audit`'s, and at `off` `verdict_task` evaluates nothing).
+                // `enrolled` pairs each factor with its kind's helper, so a
+                // YubiKey in it is both enrolled and served.
+                #[cfg(target_os = "linux")]
+                {
+                    let yubikey = enrolled
+                        .iter()
+                        .any(|(e, _)| e.factor.kind == FactorKind::YubikeyPiv);
+                    crate::approval::warn_core_limit_once(
+                        proxenos_kernel::EnforcePosture::On,
+                        yubikey,
+                        yubikey,
+                        rustix::process::getrlimit(rustix::process::Resource::Core).maximum,
+                    );
+                }
+                ask(plane, sign, sandbox, inputs).await
+            }
             // No listener attributed it, so no sheet could name it: refused as
             // what it then is — this request cannot ask. The local door always
             // attributes (its sandbox is fixed at create).
