@@ -62,6 +62,7 @@ use crate::daemon::DaemonState;
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 /// The systemd user-unit name (the `systemctl --user` target).
 const UNIT_NAME: &str = "proxd.service";
@@ -69,6 +70,34 @@ const UNIT_NAME: &str = "proxd.service";
 /// The default loopback inference-endpoint address written into a freshly
 /// created `config.toml` (matches launchd.rs + the daemon README example).
 const DEFAULT_HTTP_LISTEN: &str = "127.0.0.1:8645";
+
+/// The one lock every operation on the unit or its files holds: a refresh,
+/// the launch-at-login toggle (either way) and a restart each run on their
+/// own blocking thread, and the UI disables only the clicked button — so
+/// without it a toggle or Restart during a refresh's stop→copy window started
+/// the OLD daemon while the new files moved in beside it (S8, #665
+/// adversarial check). The seams take it as a parameter so each test has its
+/// own and threaded `cargo test` never sees another test's.
+static DAEMON_OPS: Mutex<()> = Mutex::new(());
+
+/// Take `ops` or refuse at once. Refuse, not wait: a waiting Restart would
+/// bounce the daemon the refresh just started, dropping its sessions twice,
+/// and a waiting toggle would leave its button pending for the whole drain
+/// with nothing said; a refusal says why, and the retry acts on the state
+/// the finished operation left. A poisoned lock is taken as free: it guards
+/// no data, and a panicked operation left the files and unit as an error
+/// return would have, which every operation reads afresh.
+fn one_at_a_time(ops: &Mutex<()>) -> Result<MutexGuard<'_, ()>, AppError> {
+    match ops.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => Err(AppError::local(
+            "unavailable",
+            "another daemon operation (a refresh, a launch-at-login change or a restart) \
+             is in progress; try again when it finishes",
+        )),
+    }
+}
 
 /// Known absolute install locations to probe after `PATH` (decision 2/3).
 const KNOWN_PROXD_LOCATIONS: [&str; 2] = ["/usr/local/bin/proxd", "/usr/bin/proxd"];
@@ -515,6 +544,7 @@ fn deploy_unit(
         refresh,
         &stable_proxd_path()?,
         &unit_path()?,
+        &DAEMON_OPS,
         &mut systemctl,
         &mut |from: &Path, to: &Path| std::fs::rename(from, to),
     )
@@ -593,15 +623,21 @@ fn write_unit(
 /// operator ruling 2026-10-15; the recovery is by hand.) `enable()`'s first
 /// install, the one copy it makes, never starts a set it could not put back
 /// either: it returns before `enable --now`.
+///
+/// Both run under `ops` ([`DAEMON_OPS`]), as do [`disable_at`] and
+/// [`restart_at`]: while one holds it the others refuse before any step.
+#[allow(clippy::too_many_arguments)]
 fn deploy_unit_at(
     proxd_source: &Path,
     is_bundled: bool,
     refresh: bool,
     stable: &Path,
     unit: &Path,
+    ops: &Mutex<()>,
     systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, AppError> {
+    let _one = one_at_a_time(ops)?;
     let exec_path = exec_path_for(proxd_source, is_bundled, stable);
     let running = unit_running(systemctl);
     if !refresh {
@@ -690,12 +726,21 @@ fn enable() -> Result<Option<String>, AppError> {
 }
 
 fn disable() -> Result<(), AppError> {
+    disable_at(&unit_path()?, &DAEMON_OPS, &mut systemctl)
+}
+
+/// [`disable`] past its path resolution, under `ops` ([`DAEMON_OPS`]).
+fn disable_at(
+    unit: &Path,
+    ops: &Mutex<()>,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
+) -> Result<(), AppError> {
+    let _one = one_at_a_time(ops)?;
     // Best-effort stop + disable (a not-loaded unit is not a failure), remove
     // the unit file, then reload so systemd forgets it.
     let _ = systemctl(&["disable", "--now", UNIT_NAME]);
-    let unit = unit_path()?;
     if unit.exists() {
-        std::fs::remove_file(&unit)
+        std::fs::remove_file(unit)
             .map_err(|e| AppError::local("io", format!("remove unit: {e}")))?;
     }
     let _ = systemctl(&["daemon-reload"]);
@@ -894,18 +939,29 @@ fn refresh_at(
 #[tauri::command]
 pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
     tauri::async_runtime::spawn_blocking(|| {
-        if !unit_path()?.exists() {
-            return Err(AppError::local(
-                "unavailable",
-                "the daemon isn't running as the user service — restart it manually",
-            ));
-        }
-        systemctl(&["restart", UNIT_NAME])
-            .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))?;
+        restart_at(&unit_path()?, &DAEMON_OPS, &mut systemctl)?;
         launch_agent_status()
     })
     .await
     .map_err(|e| AppError::local("io", format!("restart task: {e}")))?
+}
+
+/// [`proxd_restart`] past its path resolution, under `ops` ([`DAEMON_OPS`]).
+fn restart_at(
+    unit: &Path,
+    ops: &Mutex<()>,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
+) -> Result<(), AppError> {
+    let _one = one_at_a_time(ops)?;
+    if !unit.exists() {
+        return Err(AppError::local(
+            "unavailable",
+            "the daemon isn't running as the user service — restart it manually",
+        ));
+    }
+    systemctl(&["restart", UNIT_NAME])
+        .map(drop)
+        .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
 #[cfg(test)]
@@ -1278,6 +1334,7 @@ mod tests {
         appdir_bin: PathBuf,
         stable: PathBuf,
         unit: PathBuf,
+        ops: Mutex<()>,
     }
 
     /// One fake `systemctl` call: its args, then the stable `proxd` and
@@ -1296,6 +1353,7 @@ mod tests {
                 appdir_bin,
                 stable,
                 unit,
+                ops: Mutex::new(()),
             }
         }
 
@@ -1333,6 +1391,7 @@ mod tests {
                 refresh,
                 &self.stable,
                 &self.unit,
+                &self.ops,
                 &mut fake,
                 rename,
             );
@@ -1448,6 +1507,109 @@ mod tests {
                 call(&restart, "a"),
             ],
             "a unit-file change alone stops the running unit"
+        );
+    }
+
+    /// S8, #665 adversarial check: while a refresh holds the lock — here
+    /// inside its `stop`, build A still in place and B about to move in —
+    /// the launch-at-login toggle (on: `enable()`'s body; off: `disable()`'s)
+    /// and Restart each refuse before any `systemctl` call or file step, so
+    /// none can start the old daemon beside the new files. The refresh then
+    /// finishes as it would alone; the lock is free after it, and a poisoned
+    /// lock is taken as free.
+    #[test]
+    fn a_toggle_or_restart_during_a_refresh_refuses_before_any_step() {
+        let rig = Rig::new();
+        rig.bundle("a");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
+        std::fs::create_dir_all(rig.unit.parent().unwrap()).unwrap();
+        std::fs::write(&rig.unit, unit_contents(&rig.stable)).unwrap();
+        rig.bundle("b");
+
+        // Each operation's systemctl calls and renames, as "<op>: <args>".
+        let steps = std::cell::RefCell::new(Vec::<String>::new());
+        let record = |op: &'static str| {
+            let steps = &steps;
+            move |args: &[&str]| -> Result<String, String> {
+                steps.borrow_mut().push(format!("{op}: {}", args.join(" ")));
+                Ok(if args[0] == "show" { "inactive\n" } else { "" }.to_string())
+            }
+        };
+        let mut refusals = Vec::new();
+        let out = deploy_unit_at(
+            &rig.appdir_bin.join("proxd"),
+            true,
+            true,
+            &rig.stable,
+            &rig.unit,
+            &rig.ops,
+            &mut |args: &[&str]| {
+                steps
+                    .borrow_mut()
+                    .push(format!("refresh: {}", args.join(" ")));
+                if args[0] == "stop" {
+                    let mut rename = |from: &Path, to: &Path| {
+                        steps.borrow_mut().push(format!(
+                            "enable: rename {} {}",
+                            from.display(),
+                            to.display()
+                        ));
+                        std::fs::rename(from, to)
+                    };
+                    refusals.push(
+                        deploy_unit_at(
+                            &rig.appdir_bin.join("proxd"),
+                            true,
+                            false,
+                            &rig.stable,
+                            &rig.unit,
+                            &rig.ops,
+                            &mut record("enable"),
+                            &mut rename,
+                        )
+                        .map(drop),
+                    );
+                    refusals.push(disable_at(&rig.unit, &rig.ops, &mut record("disable")));
+                    refusals.push(restart_at(&rig.unit, &rig.ops, &mut record("restart")));
+                }
+                Ok(if args[0] == "show" { "active\n" } else { "" }.to_string())
+            },
+            &mut fs_rename,
+        );
+        assert!(out.is_ok(), "the refresh itself: {out:?}");
+        assert_eq!(refusals.len(), 3);
+        for refused in &refusals {
+            let err = refused.as_ref().expect_err("refused inside the refresh");
+            assert_eq!(err.code, "unavailable");
+            assert!(err.message.contains("in progress"), "{}", err.message);
+        }
+        assert_eq!(
+            steps.take(),
+            [
+                format!("refresh: show --property=ActiveState --value {UNIT_NAME}"),
+                format!("refresh: stop {UNIT_NAME}"),
+                "refresh: daemon-reload".to_string(),
+                format!("refresh: restart {UNIT_NAME}"),
+            ],
+            "nothing but the refresh ran a step"
+        );
+        assert_eq!(std::fs::read_to_string(&rig.stable).unwrap(), "proxd-b");
+        assert!(rig.unit.exists(), "disable removed no unit file");
+
+        // Free after, and free when poisoned: a panicked operation wedges none.
+        restart_at(&rig.unit, &rig.ops, &mut record("restart")).unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = rig.ops.lock().unwrap();
+            panic!("an operation panics holding the lock");
+        }));
+        assert!(rig.ops.is_poisoned());
+        restart_at(&rig.unit, &rig.ops, &mut record("restart")).unwrap();
+        assert_eq!(
+            steps.take(),
+            [
+                format!("restart: restart {UNIT_NAME}"),
+                format!("restart: restart {UNIT_NAME}"),
+            ]
         );
     }
 
