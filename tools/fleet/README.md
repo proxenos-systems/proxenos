@@ -397,9 +397,15 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   `closed` there, and a seat whose proxd is down would be
   reachable only at its console. Strictly mesh-only Windows, and what it
   costs: the phase-2 runbook's §4b. Gate mode does not fail on its exposure, but an inconclusive
-  leg (`error`, `unresolved`, no family) still fails it; its row keeps the
-  real class and adds `"expect":"open"`. The reason belongs in the run's
-  transcript beside the row. `expect=open` is the only expectation defined.
+  leg (`error`, `unresolved`, no family) still fails it, and so do legs that
+  contradict each other — external `open` while the on-node table lists
+  `none` or `loopback`, which means the table cannot explain what answered
+  off the box. Its row keeps the real class and adds `"expect":"open"`; every
+  marked seat also prints an `EXEMPT: seat <name> (expect=open) …` line on
+  stderr, and the JSON header lists them all in `"exempted":[…]`. The marker
+  is refused on a Linux or macOS seat (decision 9: those keep the loopback
+  posture). The reason belongs in the run's transcript beside the row.
+  `expect=open` is the only expectation defined.
 - **Names and classes only leave the tool.** The raw `ss`/`netstat`/`nmap` lines
   carry addresses, so they stay in a `mktemp` staging dir that the exit trap
   deletes; the table and `--json` carry the seat NAME, its os, the per-family
@@ -409,12 +415,16 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   retired) run the on-node leg over
   [`win-pwsh --batch`](#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir):
   `hostname`, then EVERY `Get-NetTCPConnection -State Listen` row filtered to
-  the port in PowerShell and printed `[addr]:port`. Not `-LocalPort <port>`
+  the port in PowerShell and printed `[addr]:port`, then an in-band
+  `END listeners=<n>` line counting every listener. Not `-LocalPort <port>`
   on the cmdlet: it throws when nothing listens, so a free port would look
   like a failure; the unfiltered list is never empty on a running box, so any
-  throw is a real one (exit 1 → `error`). The CRLF output is stripped before
-  the hostname comparison, and a line in any other shape makes the leg
-  `error` rather than a guess. A Windows seat cannot be `local`.
+  throw is a real one (exit 1 → `error`). A failed listing and a free port
+  print the same rows (none), so the exit code is not the only witness: the
+  sentinel must come once, last, with `n > 0`, or the leg is `error`, never
+  `none`. The CRLF output is stripped before the hostname comparison, and a
+  line in any other shape makes the leg `error` rather than a guess. A
+  Windows seat cannot be `local`.
 - **An empty result from a successful, hostname-bound on-node session is
   `none`.** An SSH or in-place command failure is `error`, never `none`; it
   therefore fails `--expect-loopback`. The canned command seam is private to
@@ -443,12 +453,19 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   target absent from the report; an unreachable via target failing the
   gate), the Windows leg through the real `win-pwsh` (a fake `ssh` decodes
   the `-EncodedCommand` and records the target, `BatchMode` and that the
-  cmdlet and the port were carried; CRLF rows classifying wildcard,
+  cmdlet, the port, `Stop`, the catch's `exit 1` and the END sentinel were
+  carried; CRLF rows classifying wildcard,
   loopback, a mixed table's worst and an empty table's `none`; a failing
-  remote, a wrong hostname and a stray line each `error`; a positive and a
-  negative `--expect-loopback` control), the `expect=open` marker (a
+  remote, a wrong hostname, a stray line, a missing, zero or non-final
+  END sentinel each `error`; a positive and a
+  negative `--expect-loopback` control; `win-pwsh` reading only
+  `FLEET_WIN_HOST` from a hostile scratch `--fleet-env` file, and nothing
+  under `--host`), the `expect=open` marker (a
   wildcard seat passes, its row keeps the class and names the
-  expectation, an inconclusive on-node or external leg still fails, and
+  expectation, an inconclusive on-node or external leg still fails, a
+  missing sentinel fails, an open external leg beside an on-node
+  `loopback` or `none` fails while beside a wildcard it passes, each
+  marked seat prints one `EXEMPT:` line and is listed in the header, and
   the exemption does not reach an unmarked seat in the same run), the
   `--fleet-env` seam (a comment-only seat file refused, a
   one-seat file read), the canned seam refused outside its parent self-test,
@@ -456,9 +473,11 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   non-numeric refused; a seat name outside `[A-Za-z0-9._-]` refused — the
   port reaches a remote shell and the name reaches the report; `local` with
   `via=`, an empty or shell-active via value, an unknown marker, a `local`
-  Windows seat, an `expect=` other than `open` and a repeated marker
-  refused). It prints its own check count and how many checks it skipped on
-  this box.
+  Windows seat, an `expect=` other than `open`, `expect=open` on a Linux or
+  macOS seat and a repeated marker refused). It prints its own check count
+  and how many checks it skipped on this box. It runs in panoptest's
+  `m24-selftests` suite (`panoptest run m24-selftests`), the recorded "did it
+  run"; no CI lane runs it.
 
 The iPad-rooted test mesh (frigg, fulla and saga, one seat per platform): its
 setup, maintenance and re-pair are in [`test-mesh.md`](test-mesh.md).
@@ -484,7 +503,10 @@ tools/fleet/win-pwsh --batch -c '...'           # never prompt: ssh/scp with Bat
 It base64(UTF-16LE)-encodes the script into `powershell -EncodedCommand` (no stdin, no
 PSReadLine), **auto-falls-back to `scp` + `-File`** when the script is too long for the
 command line, silences the CLIXML stream, and passes the **remote exit code** straight
-through. Host = `$FLEET_WIN_HOST` (fleet.env), else the `mjolnir` ssh alias. For files,
+through. Host = `--host`, else `$FLEET_WIN_HOST` (fleet.env, or `--fleet-env FILE`), else
+the `mjolnir` ssh alias; the file is read in a child shell for that one variable, and
+not at all under `--host`, so nothing else in it (a function, a `PATH` edit) reaches the
+session. For files,
 plain `scp` is already reliable: `scp x 'mjolnir:C:/Users/dustin/...'`. Background on the
 gotchas (the gh-token DPAPI trap, the memory directory-junction) is in the
 `project_mjolnir_setup` fleet-memory fact.
