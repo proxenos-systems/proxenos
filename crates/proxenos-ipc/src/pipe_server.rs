@@ -14,6 +14,13 @@
 //! daemon's own SID. A non-administrator cannot create an object owned by
 //! another account, so the owner is the creator's.
 //!
+//! The same check guards this crate's own client, `Connection::connect_pipe`
+//! (gortyn/phase-8 review W1): while proxd is down any local account can
+//! create `\\.\pipe\proxenos`, and `proxenos-ssh`'s `dial` and `known-hosts`
+//! hooks would trust its answers. It admits `LocalSystem` and the caller's own
+//! SID (`connect_pipe_admitted`), and drops a refused client unread
+//! (`admit_pipe_server`).
+//!
 //! The comparison half lives here, platform-neutral, so its table runs on
 //! every lane; the read is Windows-only beside the crate's other Win32 FFI.
 
@@ -38,6 +45,57 @@ pub const ERROR_PIPE_BUSY: i32 = 231;
 /// `admitted` admits nothing.
 pub fn pipe_server_admitted(found: &str, admitted: &[impl AsRef<str>]) -> bool {
     admitted.iter().any(|sid| sid.as_ref() == found)
+}
+
+/// The accounts `Connection::connect_pipe` admits as a pipe's SERVER
+/// (gortyn/phase-8 review W1): `LocalSystem` and `own_sid`, the CALLER's
+/// process-token user SID — never `BUILTIN\Administrators` (the review
+/// record's §Administrators: an elevated administrator is outside the threat
+/// model, and proxd's own pipe names its owner explicitly — `host_pipe_sddl`'s
+/// `O:` — so it never needs that group). The daemon pipe's clients run as the
+/// daemon's account; the HCS helper's client reaches a `LocalSystem` service.
+/// An empty `own_sid` (never produced by the converter) adds nothing, so the
+/// set can never admit an empty owner.
+#[cfg(any(windows, test))]
+pub(crate) fn connect_pipe_admitted(own_sid: &str) -> Vec<&str> {
+    let mut admitted = vec![LOCAL_SYSTEM_SID];
+    if !own_sid.is_empty() {
+        admitted.push(own_sid);
+    }
+    admitted
+}
+
+/// Admit `client` — a pipe just opened, nothing written to it — iff its
+/// server's owner (`owner_of`) is one of `admitted`; otherwise drop it unread
+/// and fail closed with an error naming the owner found. An owner that cannot
+/// be read is a refusal too. Generic over the client and the read so the
+/// check's splices (skipped, or failing open) turn a test red on every lane;
+/// `Connection::connect_pipe` is the Windows caller.
+#[cfg(any(windows, test))]
+pub(crate) fn admit_pipe_server<C>(
+    pipe: &str,
+    client: C,
+    owner_of: impl FnOnce(&C) -> std::io::Result<String>,
+    admitted: &[&str],
+) -> Result<C, crate::IpcError> {
+    let owner = match owner_of(&client) {
+        Ok(owner) => owner,
+        Err(source) => {
+            drop(client);
+            return Err(crate::IpcError::PipeServerUnverified {
+                pipe: pipe.to_owned(),
+                source,
+            });
+        }
+    };
+    if !pipe_server_admitted(&owner, admitted) {
+        drop(client);
+        return Err(crate::IpcError::PipeServerNotAdmitted {
+            pipe: pipe.to_owned(),
+            owner,
+        });
+    }
+    Ok(client)
 }
 
 #[cfg(test)]
@@ -85,6 +143,128 @@ mod tests {
         ];
         for (case, found, admitted, expected) in cases {
             assert_eq!(pipe_server_admitted(found, admitted), *expected, "{case}");
+        }
+    }
+
+    /// W1's admitted SET for `Connection::connect_pipe`, on every lane: the
+    /// caller's own account and `LocalSystem`, nothing else — Administrators
+    /// included (§Administrators), and an empty own SID never widens it.
+    #[test]
+    fn connect_pipe_admits_only_system_and_the_callers_own_sid_table() {
+        // (case, the caller's own SID, the owner found, admitted?)
+        let cases: &[(&str, &str, &str, bool)] = &[
+            ("proxd's own pipe, same account", OWN, OWN, true),
+            (
+                "a LocalSystem server (the HCS helper service)",
+                OWN,
+                LOCAL_SYSTEM_SID,
+                true,
+            ),
+            ("another local account (the squatter)", OWN, PROBE, false),
+            (
+                "an elevated default owner: Administrators",
+                OWN,
+                "S-1-5-32-544",
+                false,
+            ),
+            ("NETWORK SERVICE is not the caller", OWN, "S-1-5-20", false),
+            (
+                "a caller that IS the probe account admits only itself",
+                PROBE,
+                OWN,
+                false,
+            ),
+            ("an empty owner", OWN, "", false),
+            (
+                "an empty own SID does not admit an empty owner",
+                "",
+                "",
+                false,
+            ),
+            (
+                "an empty own SID still admits LocalSystem",
+                "",
+                LOCAL_SYSTEM_SID,
+                true,
+            ),
+        ];
+        for (case, own, found, expected) in cases {
+            let admitted = connect_pipe_admitted(own);
+            assert_eq!(pipe_server_admitted(found, &admitted), *expected, "{case}");
+        }
+        assert_eq!(connect_pipe_admitted(OWN), [LOCAL_SYSTEM_SID, OWN]);
+    }
+
+    /// A stand-in client that records whether it was dropped.
+    struct Client<'a> {
+        dropped: &'a std::cell::Cell<bool>,
+    }
+
+    impl Drop for Client<'_> {
+        fn drop(&mut self) {
+            self.dropped.set(true);
+        }
+    }
+
+    /// W1, the check's half on every lane: a server outside the set is
+    /// refused with its owner NAMED and the client dropped — never handed to
+    /// a caller that could write to it; an unreadable owner refuses too (fail
+    /// closed); an admitted one is handed back intact. A splice that skips the
+    /// check, or admits on a failed read, turns this red.
+    #[test]
+    fn a_refused_or_unreadable_server_is_dropped_unread_table() {
+        let admitted = connect_pipe_admitted(OWN);
+        let pipe = r"\\.\pipe\proxenos";
+
+        let dropped = std::cell::Cell::new(false);
+        match admit_pipe_server(
+            pipe,
+            Client { dropped: &dropped },
+            |_| Ok(PROBE.to_owned()),
+            &admitted,
+        ) {
+            Ok(_) => panic!("a squatter's pipe was handed to the caller"),
+            Err(crate::IpcError::PipeServerNotAdmitted { pipe: p, owner }) => {
+                assert_eq!(owner, PROBE);
+                assert_eq!(p, pipe);
+            }
+            Err(other) => panic!("refused by the wrong arm: {other}"),
+        }
+        assert!(dropped.get(), "the squatter's handle is closed, not kept");
+        let message = crate::IpcError::PipeServerNotAdmitted {
+            pipe: pipe.to_owned(),
+            owner: PROBE.to_owned(),
+        }
+        .to_string();
+        assert!(
+            message.contains(PROBE),
+            "the refusal names the owner: {message}"
+        );
+
+        let dropped = std::cell::Cell::new(false);
+        match admit_pipe_server(
+            pipe,
+            Client { dropped: &dropped },
+            |_| Err(std::io::Error::other("owner unreadable")),
+            &admitted,
+        ) {
+            Ok(_) => panic!("an unreadable owner was admitted"),
+            Err(crate::IpcError::PipeServerUnverified { .. }) => {}
+            Err(other) => panic!("refused by the wrong arm: {other}"),
+        }
+        assert!(dropped.get(), "an unverified server's handle is closed");
+
+        for owner in [LOCAL_SYSTEM_SID, OWN] {
+            let dropped = std::cell::Cell::new(false);
+            let client = admit_pipe_server(
+                pipe,
+                Client { dropped: &dropped },
+                |_| Ok(owner.to_owned()),
+                &admitted,
+            )
+            .unwrap_or_else(|error| panic!("{owner} is admitted: {error}"));
+            assert!(!dropped.get(), "{owner}");
+            drop(client);
         }
     }
 }

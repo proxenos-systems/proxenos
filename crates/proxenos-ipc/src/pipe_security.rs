@@ -102,24 +102,30 @@ impl Drop for PipeSecurity {
 unsafe impl Send for PipeSecurity {}
 unsafe impl Sync for PipeSecurity {}
 
-/// Build the scoped SDDL for the daemon's HOST named pipe: a protected (`P`,
-/// no inherited ACEs) DACL granting full access to `LocalSystem` (`SY`) and to
-/// `owner_sid`, and to nobody else.
+/// Build the scoped SDDL for the daemon's HOST named pipe: the pipe object is
+/// OWNED by `owner_sid` (`O:`), and a protected (`P`, no inherited ACEs) DACL
+/// grants full access to `LocalSystem` (`SY`) and to `owner_sid`, and to
+/// nobody else. The host listener, its agent-door twin, and the test rig
+/// `create_owned_pipe_instance` all build this ONE string.
 ///
-/// The twin of `proxenos_hcs_helper::sddl::helper_pipe_sddl` and deliberately
-/// the same shape — one string, one place, no builder. Duplicated rather than
-/// shared because `proxenos-ipc` must not depend on the helper crate (the
-/// helper depends on this one) and a one-line `format!` is not worth a third
-/// crate.
+/// The DACL is the twin of `proxenos_hcs_helper::sddl::helper_pipe_sddl` and
+/// deliberately the same shape — one string, one place, no builder.
+/// Duplicated rather than shared because `proxenos-ipc` must not depend on the
+/// helper crate (the helper depends on this one) and a one-line `format!` is
+/// not worth a third crate.
 ///
 /// `SY` is granted for the same reason the helper pipe grants it: a
 /// `LocalSystem` service (an installer, a future supervisor) must be able to
-/// reach the daemon without the DACL naming a human account. Elevation is NOT
-/// a separate case — an elevated process runs with the SAME user SID, so
-/// `owner_sid` covers both postures, exactly as the M12.5b HvSocket bind SDDL
-/// concluded.
+/// reach the daemon without the DACL naming a human account. For the DACL,
+/// elevation is not a separate case — an elevated process runs with the SAME
+/// user SID, so `owner_sid` covers both postures, exactly as the M12.5b
+/// HvSocket bind SDDL concluded. For the OWNER it is: elevation keeps the user
+/// SID but changes the token's default owner to `BUILTIN\Administrators`, so
+/// without the explicit `O:` an elevated proxd's pipe would be owned by that
+/// group, and `Connection::connect_pipe`'s server-owner check (gortyn/phase-8
+/// review W1: `LocalSystem` or the caller's own SID only) would refuse it.
 pub(crate) fn host_pipe_sddl(owner_sid: &str) -> String {
-    format!("D:P(A;;FA;;;SY)(A;;FA;;;{owner_sid})")
+    format!("O:{owner_sid}D:P(A;;FA;;;SY)(A;;FA;;;{owner_sid})")
 }
 
 /// The current process token's user SID as a string (e.g. `S-1-5-21-...`).
@@ -325,9 +331,12 @@ mod tests {
     fn host_pipe_sddl_is_protected_and_never_world() {
         let sid = "S-1-5-21-720390108-2935705586-3133287330-1000";
         let s = host_pipe_sddl(sid);
-        assert_eq!(s, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"));
+        assert_eq!(s, format!("O:{sid}D:P(A;;FA;;;SY)(A;;FA;;;{sid})"));
+        // Owned by the daemon's account (review W1), never left to the token's
+        // default owner — which is `BUILTIN\Administrators` when elevated.
+        assert!(s.starts_with(&format!("O:{sid}D:")));
         // Protected: no inherited ACEs can widen it.
-        assert!(s.starts_with("D:P"));
+        assert!(s.contains("D:P("));
         // Never World / Everyone (`WD`), never Authenticated Users (`AU`) —
         // the OS default named-pipe DACL grants both, which is the defect.
         assert!(!s.contains(";WD)"));
@@ -457,5 +466,136 @@ mod tests {
         // And the descriptor actually parses — an SDDL string that Windows
         // refuses would fail the bind at startup rather than here.
         PipeSecurity::from_sddl(&host_pipe_sddl(&sid)).expect("SDDL must parse");
+    }
+
+    /// Serve one connection on `server` and count the bytes the client sends
+    /// before it goes away (EOF or a broken pipe both end the count).
+    fn count_bytes(
+        mut server: tokio::net::windows::named_pipe::NamedPipeServer,
+    ) -> tokio::task::JoinHandle<usize> {
+        use tokio::io::AsyncReadExt as _;
+        tokio::spawn(async move {
+            server.connect().await.expect("the client opens the pipe");
+            let mut seen = Vec::new();
+            let _ = server.read_to_end(&mut seen).await;
+            seen.len()
+        })
+    }
+
+    /// Review W1 through the real pipe: `connect_pipe`'s check refuses a
+    /// server its set does not name AFTER the open and BEFORE any byte — the
+    /// server sees the client come and go with zero bytes — and the error
+    /// names the owner it read. A rig cannot serve as another account, so
+    /// (the upstream dial's pattern) the set handed in excludes the rig's own
+    /// SID and the rig stands in for the squatter. A splice that skips the
+    /// owner check hands the connection back and turns this red.
+    #[tokio::test]
+    async fn connect_pipe_refuses_a_server_outside_the_set_before_a_byte() {
+        let own = current_process_user_sid().expect("the current process has a user SID");
+        assert_ne!(own, crate::LOCAL_SYSTEM_SID, "the rig is not SYSTEM");
+        let name = rig_name("w1-squat");
+        let server =
+            crate::create_owned_pipe_instance(name.as_ref(), true).expect("the rig's pipe binds");
+        let counted = count_bytes(server);
+        let refused =
+            crate::Connection::connect_pipe_admitting(&name, &[crate::LOCAL_SYSTEM_SID]).await;
+        match refused {
+            Ok(_) => panic!("a server outside the set was handed to the caller"),
+            Err(crate::IpcError::PipeServerNotAdmitted { owner, .. }) => {
+                assert_eq!(owner, own, "the refusal names the owner read")
+            }
+            Err(other) => panic!("refused by something other than the owner check: {other}"),
+        }
+        assert_eq!(
+            counted.await.unwrap(),
+            0,
+            "no byte reaches a refused server"
+        );
+    }
+
+    /// Review W1 on the PRODUCTION set: a pipe owned by `BUILTIN\Administrators`
+    /// — what an elevated server's pipe is owned by when it names no owner —
+    /// is refused by `connect_pipe` itself (§Administrators: never admitted),
+    /// before any byte. Only an elevated process may assign that owner, so a
+    /// non-elevated run cannot build the rig and says DEFERRED.
+    #[tokio::test]
+    async fn connect_pipe_refuses_an_administrators_owned_server() {
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        const ERROR_INVALID_OWNER: i32 = 1307;
+        const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+        let own = current_process_user_sid().expect("the current process has a user SID");
+        let name = rig_name("w1-admins");
+        let security = PipeSecurity::from_sddl(&format!("O:BAD:P(A;;FA;;;SY)(A;;FA;;;{own})"))
+            .expect("an Administrators-owner SDDL parses");
+        let mut attrs = security.attributes();
+        // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
+        // still-alive descriptor; `CreateNamedPipe` copies it into the kernel
+        // pipe object during the call, and `attrs` outlives the call.
+        let created = unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(true)
+                .create_with_security_attributes_raw(
+                    &name,
+                    &mut attrs as *mut _ as *mut std::ffi::c_void,
+                )
+        };
+        let server = match created {
+            Ok(server) => server,
+            Err(error) if error.raw_os_error() == Some(ERROR_INVALID_OWNER) => {
+                eprintln!(
+                    "DEFERRED[not-elevated]: connect_pipe_refuses_an_administrators_owned_server \
+                     needs an elevated process to assign the Administrators owner"
+                );
+                return;
+            }
+            Err(error) => panic!("the rig's pipe binds: {error}"),
+        };
+        let counted = count_bytes(server);
+        match crate::Connection::connect_pipe(&name).await {
+            Ok(_) => panic!("an Administrators-owned server was admitted"),
+            Err(crate::IpcError::PipeServerNotAdmitted { owner, .. }) => {
+                assert_eq!(owner, ADMINISTRATORS_SID)
+            }
+            Err(other) => panic!("refused by something other than the owner check: {other}"),
+        }
+        assert_eq!(
+            counted.await.unwrap(),
+            0,
+            "no byte reaches a refused server"
+        );
+    }
+
+    /// Review W1's other half: proxd's own pipe, bound through
+    /// `Listener::bind_pipe` (`host_pipe_sddl`, `O:<own SID>`), is admitted by
+    /// the production `connect_pipe` and carries a frame — elevated or not.
+    /// On an elevated run (the hosted Windows arm) this pins the `O:`: without
+    /// it the pipe is owned by `BUILTIN\Administrators` and the check refuses.
+    #[tokio::test]
+    async fn connect_pipe_admits_the_host_pipe_elevated_or_not() {
+        use proxenos_proto::ipc::PingRequest;
+
+        let own = current_process_user_sid().expect("the current process has a user SID");
+        let name = rig_name("w1-host");
+        let listener = crate::Listener::bind_pipe(name.clone()).expect("bind_pipe");
+        let server = tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.expect("accept");
+            let request: Option<PingRequest> = conn.recv().await.expect("recv");
+            request.is_some()
+        });
+        let mut client = crate::Connection::connect_pipe(&name)
+            .await
+            .expect("proxd's own pipe is admitted");
+        client.send(&PingRequest {}).await.expect("send");
+        assert!(server.await.unwrap(), "the frame reached the server");
+
+        // The owner the check admitted is this account, read off the object.
+        use std::os::windows::io::AsHandle as _;
+        let name2 = rig_name("w1-host-owner");
+        let _listener = crate::Listener::bind_pipe(name2.clone()).expect("bind_pipe");
+        let raw = tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(&name2)
+            .expect("the host pipe opens");
+        assert_eq!(pipe_owner_sid(raw.as_handle()).expect("owner"), own);
     }
 }

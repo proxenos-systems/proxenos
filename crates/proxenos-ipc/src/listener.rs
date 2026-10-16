@@ -137,10 +137,12 @@ fn create_pipe_instance(
 }
 
 /// One named-pipe server instance OWNED by this process's own user SID
-/// (`O:<sid>`), with the host pipe's scoped DACL. Without the explicit owner
-/// an elevated process's pipe is owned by `BUILTIN\Administrators`, which the
-/// upstream agent dial's owner check (gortyn/8.1 P8-7a) does not admit as the
-/// daemon's own. For a rig standing in for the operator's agent service
+/// (`O:<sid>`), with the host pipe's scoped DACL — exactly the host pipe's
+/// SDDL, `host_pipe_sddl`, which carries the owner itself since gortyn/phase-8
+/// review W1 (production and this rig build ONE string). Without the explicit
+/// owner an elevated process's pipe is owned by `BUILTIN\Administrators`,
+/// which the upstream agent dial's owner check (gortyn/8.1 P8-7a) does not
+/// admit as the daemon's own. For a rig standing in for the operator's agent service
 /// (gortyn/8.2: the key-holding seat's suites on the Windows lane, hosted
 /// arms elevated): the instance is NOT a [`Listener`] because the agent
 /// protocol is raw bytes, not this crate's framing. `first` claims the name;
@@ -160,7 +162,7 @@ pub fn create_owned_pipe_instance(
         Some(security) => security,
         None => {
             let sid = crate::pipe_security::current_process_user_sid()?;
-            let sddl = format!("O:{sid}{}", crate::pipe_security::host_pipe_sddl(&sid));
+            let sddl = crate::pipe_security::host_pipe_sddl(&sid);
             // A racing first caller may have set it; either value is the same.
             let _ = OWNED.set(PipeSecurity::from_sddl(&sddl)?);
             OWNED.get().expect("set above")
@@ -607,7 +609,9 @@ impl Listener {
     /// pipe's DACL is the access boundary (NT has no UID check). That DACL is
     /// SCOPED — `crate::pipe_security::host_pipe_sddl` over the calling process's
     /// own user SID plus `LocalSystem`, applied to the first instance and to
-    /// every successor minted on accept.
+    /// every successor minted on accept. The same string makes that SID the
+    /// pipe object's OWNER, elevated or not, which is what
+    /// [`crate::Connection::connect_pipe`]'s server check admits (review W1).
     ///
     /// R39: this used to pass `None`, taking the OS default named-pipe DACL,
     /// which grants `Everyone` read — so any local account could open the

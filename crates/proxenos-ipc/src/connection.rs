@@ -192,10 +192,40 @@ impl Connection {
     /// accepts — WITHOUT bound: a pipe that stays busy keeps this future
     /// pending, so a caller that must not hang bounds the call itself
     /// (`proxenos-ssh` runs it inside its pre-switch deadline). The resulting
-    /// [`PeerInfo`] records the daemon (server) side; the client does not
-    /// itself verify it.
+    /// [`PeerInfo`] records the daemon (server) side.
+    ///
+    /// **The server is checked** (gortyn/phase-8 review W1): after the open
+    /// and before this returns — so before any byte can be written — the pipe
+    /// object's OWNER is read through the client handle (`pipe_owner_sid`, the
+    /// P8-7a mechanism) and must be `LocalSystem` or this process's own user
+    /// SID; anything else (another local account holding the name while proxd
+    /// is down, or an elevated server whose default owner is
+    /// `BUILTIN\Administrators`) drops the handle unread and fails
+    /// [`IpcError::PipeServerNotAdmitted`] naming the owner found. An owner
+    /// that cannot be read fails [`IpcError::PipeServerUnverified`]. proxd's
+    /// own pipe names its owner explicitly (`host_pipe_sddl`'s `O:`), so an
+    /// elevated proxd still passes.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
+        let own = crate::pipe_security::current_process_user_sid().map_err(|source| {
+            IpcError::PipeServerUnverified {
+                pipe: name.to_owned(),
+                source,
+            }
+        })?;
+        Self::connect_pipe_admitting(name, &crate::pipe_server::connect_pipe_admitted(&own)).await
+    }
+
+    /// [`Self::connect_pipe`] with its admitted set as a VALUE: production
+    /// passes `connect_pipe_admitted(<own SID>)`; a rig, which cannot serve a
+    /// pipe as another account, passes a set without its own SID so its server
+    /// stands in for the squatter (the upstream dial's `dial_pipe` pattern).
+    #[cfg(windows)]
+    pub(crate) async fn connect_pipe_admitting(
+        name: &str,
+        admitted: &[&str],
+    ) -> Result<Self, IpcError> {
+        use std::os::windows::io::AsHandle as _;
         use tokio::net::windows::named_pipe::ClientOptions;
 
         let client = loop {
@@ -207,6 +237,12 @@ impl Connection {
                 Err(e) => return Err(IpcError::Io(e)),
             }
         };
+        let client = crate::pipe_server::admit_pipe_server(
+            name,
+            client,
+            |client| crate::pipe_security::pipe_owner_sid(client.as_handle()),
+            admitted,
+        )?;
         let peer = PeerInfo {
             uid: 0,
             pid: None,

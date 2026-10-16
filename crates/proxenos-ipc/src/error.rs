@@ -49,4 +49,36 @@ pub enum IpcError {
     /// The peer closed the connection while a frame was being read.
     #[error("connection closed by peer")]
     PeerClosed,
+
+    /// A named pipe's server is an account `Connection::connect_pipe` does
+    /// not admit (Windows, gortyn/phase-8 review W1): the pipe's owner is
+    /// neither `LocalSystem` nor the caller's own account. Any local account
+    /// can create a pipe name while its real server is down, so the client
+    /// handle was dropped unread and nothing was sent.
+    #[error(
+        "refusing pipe {pipe}: it is served by {owner}, which is neither LocalSystem nor \
+         this account; another local account can hold a pipe name while its server is \
+         down, so nothing was sent"
+    )]
+    PipeServerNotAdmitted {
+        /// The pipe name that was opened.
+        pipe: String,
+        /// The SID string of the pipe object's owner, as read.
+        owner: String,
+    },
+
+    /// A named pipe's server could not be verified (Windows, review W1): the
+    /// pipe's owner, or this process's own SID, could not be read. Fails
+    /// closed; nothing was sent.
+    #[error(
+        "refusing pipe {pipe}: cannot verify which account serves it, so nothing was sent: \
+         {source}"
+    )]
+    PipeServerUnverified {
+        /// The pipe name that was opened (or about to be).
+        pipe: String,
+        /// The underlying read failure.
+        #[source]
+        source: std::io::Error,
+    },
 }
