@@ -1157,6 +1157,32 @@ outcome is the operator's ruling (2026-10-16):
 | 7 | `tools/fleet/test-mesh.md:124`: the maintenance-install note names only `read_failed` | **fixed** `34b57811`: it names both reasons, as the grant-ceremony runbook does |
 | 8 | `install.rs:484`: the error is classified in five separate passes | **not changed**: it goes with `future/0312`'s rework |
 
+**Proof.** SV-R1, a fresh verifier, spliced the :533 fix at `d035937a`,
+which differs from `5e487e1c` only in comments and docs:
+- The new pin went RED with the custody latch's reset dropped ("custody_refused: the
+  lost row is appended at the next poll", `[]` against
+  `["custody_refused"]`).
+- It went RED, the same way for `read_failed`, with the read-failure budget set
+  whether or not the row landed.
+- It went RED with `audit_rejection` reporting every append as landed, for both reasons.
+- A fake that never fails an append fails the pin's INSTRUMENT check.
+
+Each splice was restored and the tests ran GREEN again. W5 of the
+Windows splice set no longer applied, because `34b57811` wrapped its
+context, so it was rebased. The other 13 apply with offsets and no fuzz.
+Only W5's predicted RED set changes: it adds the new pin, and the Windows
+baseline is now 24.
+
+The operator re-ran the set on mjolnir at `5e487e1c` (2026-10-16, over
+the elevated ssh logon). The baseline was 24/24 before and after, and
+**16 of 16 runs matched their predictions**, W5's five REDs included.
+W13 and W14 stayed GREEN as predicted. Transcript
+`splice-676-5e487e1c-mjolnir.txt`, sha256
+`32e9f67b706941c191a465b5e544321600ae744037d0af2d13e191daccf78ddb`.
+
+SV-R1's claims check found wording slips in the round's comments and
+docs, and all of them are fixed in `5e487e1c`.
+
 ## Verdict
 
 **PENDING.** Neither round found a critical finding. The Claude review's one major
@@ -1221,7 +1247,9 @@ only when all four of these hold:
 4. **The Astra fix PR: OPEN.** `gortyn/8-astra-fixes` → `gortyn/phase-8`
    must merge with every CI lane green on its head. The Windows splice runs
    HOLD: #677's two runs showed exactly the predicted REDs, and so did the
-   rulings round's mjolnir run, 16 of 16 (§The Astra pass).
+   rulings round's mjolnir run, 16 of 16 (§The Astra pass), and the
+   narrowed review's re-run at `5e487e1c`, 16 of 16 (§The #676 review
+   round).
 
 ## What this changes for 8.5
 
