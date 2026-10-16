@@ -95,24 +95,47 @@ use uuid::Uuid;
 /// precedent) — keep the two in lockstep.
 pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
 
-/// A host-probe failure — why the micro-VM tier is absent on this
+/// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY
+/// lives in `proxenos-doctor`'s Linux `virtualization` arm (that binary is
+/// backend-crate-free); its test reads this file and fails if they drift.
+pub const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinned VMM beside \
+     proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` \
+     override that points elsewhere; a source checkout fetches the pinned VMM with \
+     assets/firecracker-vmm/fetch.sh and points that override at it";
+
+/// Why the tier is absent on a host without `/dev/kvm`. A LOCKSTEP COPY
+/// lives in `proxenos-doctor` beside [`FIRECRACKER_BINARY_REMEDY`]'s.
+pub const KVM_MISSING_REASON: &str = "/dev/kvm does not exist on this host (the kernel \
+     exposes no hardware virtualization: the kvm module is not loaded, virtualization is \
+     off in firmware, or this is a VM without nested virtualization); the container tier \
+     is unaffected";
+
+/// Why the tier is absent when the embedded guest image is empty. A bundle
+/// always embeds the guest, so only a source-built proxd lacks one.
+pub const EMPTY_GUEST_IMAGE_REASON: &str = "embedded Firecracker guest image is empty: this \
+     proxd was built without it (a Linux proxd bundle embeds it; a source build needs \
+     PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<path to proxenos-firecracker-guest.tar.zst>, \
+     see assets/firecracker-guest/build.sh)";
+
+/// A host-probe failure — one reason the micro-VM tier is absent on this
 /// daemon. The `Display` text is what the daemon logs and what the
 /// registry's `TierUnavailable` refusal carries (ledger 4: the typed
 /// refusal names the missing prerequisite and the remedy).
 #[derive(Debug, thiserror::Error)]
 pub enum FirecrackerProbeError {
-    /// `/dev/kvm` could not be opened read-write.
+    /// `/dev/kvm` does not exist: the host exposes no hardware
+    /// virtualization to this kernel. Most such hosts never wanted the
+    /// tier, so the text says what is missing rather than a group fix.
+    #[error("{KVM_MISSING_REASON}")]
+    KvmMissing,
+    /// `/dev/kvm` exists but could not be opened read-write.
     #[error("/dev/kvm not usable: {detail} (on 0660-KVM distros, add the user to the `kvm` group)")]
     Kvm {
         /// The underlying open error.
         detail: String,
     },
     /// The pinned binary is missing or not executable.
-    #[error(
-        "firecracker binary not runnable at `{path}`: {detail} (install per \
-         docs/decisions/0023-evidence/spike/get-firecracker.sh, or set \
-         `firecracker_binary` in config.toml / PROXENOS_FIRECRACKER_BINARY)"
-    )]
+    #[error("firecracker binary not runnable at `{path}`: {detail} ({FIRECRACKER_BINARY_REMEDY})")]
     Binary {
         /// The path (or PATH-resolved name) that failed to run.
         path: PathBuf,
@@ -122,7 +145,7 @@ pub enum FirecrackerProbeError {
     /// The binary runs but reports a version outside the pinned line.
     #[error(
         "firecracker version mismatch: `{path}` reports {found:?}, the pinned line is \
-         {FIRECRACKER_PINNED_VERSION_LINE}x"
+         {FIRECRACKER_PINNED_VERSION_LINE}x ({FIRECRACKER_BINARY_REMEDY})"
     )]
     Version {
         /// The binary that answered `--version`.
@@ -132,30 +155,70 @@ pub enum FirecrackerProbeError {
     },
 }
 
-/// Startup probe: the micro-VM tier is offered iff `/dev/kvm` opens
-/// read-write AND the pinned `firecracker` binary resolves and reports
-/// the pinned version line. Failure ⇒ the tier is ABSENT and requests
-/// refuse `unavailable` — never a silent container downgrade (ADR
-/// 0008: degraded hosts are observable).
-pub fn probe_host(binary: &Path) -> Result<(), FirecrackerProbeError> {
-    probe_kvm()?;
-    probe_binary_version(binary)
+/// Whether the daemon offers the micro-VM tier, and if not, why.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TierDecision {
+    /// Every prerequisite holds.
+    Offered,
+    /// At least one prerequisite is missing; the reason names EVERY one, so
+    /// fixing the first does not restart into a second (`future/0185`).
+    Absent(String),
 }
 
-fn probe_kvm() -> Result<(), FirecrackerProbeError> {
+/// The tier decision over the three startup checks. Pure, so every
+/// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
+/// `/dev/kvm` opens read-write AND the pinned binary answers AND the
+/// embedded guest unpacked. Absence is never a silent container downgrade
+/// (ADR 0008: degraded hosts are observable).
+pub fn tier_decision(
+    kvm: Result<(), FirecrackerProbeError>,
+    binary: Result<(), FirecrackerProbeError>,
+    image_ready: bool,
+) -> TierDecision {
+    let mut reasons: Vec<String> = [kvm.err(), binary.err()]
+        .into_iter()
+        .flatten()
+        .map(|e| e.to_string())
+        .collect();
+    if !image_ready {
+        reasons.push(EMPTY_GUEST_IMAGE_REASON.to_string());
+    }
+    // Each reason may hold "; " itself, so more than one is numbered and
+    // joined by " | ", which no reason text holds.
+    match reasons.len() {
+        0 => TierDecision::Offered,
+        1 => TierDecision::Absent(reasons.remove(0)),
+        n => TierDecision::Absent(format!(
+            "{n} prerequisites missing: {}",
+            reasons
+                .iter()
+                .enumerate()
+                .map(|(i, r)| format!("({}) {r}", i + 1))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        )),
+    }
+}
+
+/// `/dev/kvm` opens read-write.
+pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
     match std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/kvm")
     {
         Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(FirecrackerProbeError::KvmMissing)
+        }
         Err(e) => Err(FirecrackerProbeError::Kvm {
             detail: e.to_string(),
         }),
     }
 }
 
-fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> {
+/// The pinned `firecracker` binary runs and reports the pinned version line.
+pub fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> {
     let output = std::process::Command::new(binary)
         .arg("--version")
         .output()
@@ -1839,6 +1902,99 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `future/0185`: the decision names EVERY missing prerequisite, in
+    /// check order, over all eight (kvm × binary × image) combinations. The
+    /// old `probe_kvm()?` short-circuit and the image arm reached only on a
+    /// passing probe each drop a reason from the multi-failure rows.
+    #[test]
+    fn tier_decision_names_every_missing_prerequisite() {
+        let kvm_err = || FirecrackerProbeError::KvmMissing;
+        let bin_err = || FirecrackerProbeError::Binary {
+            path: PathBuf::from("/nonexistent/firecracker"),
+            detail: "No such file or directory (os error 2)".into(),
+        };
+        let kvm = kvm_err().to_string();
+        let bin = bin_err().to_string();
+        let img = EMPTY_GUEST_IMAGE_REASON;
+        let absent = |s: String| TierDecision::Absent(s);
+        // Literal expectations, row by row: the format is pinned here, not
+        // re-derived from production code.
+        let rows: [(bool, bool, bool, TierDecision); 8] = [
+            (true, true, true, TierDecision::Offered),
+            (true, true, false, absent(img.to_string())),
+            (true, false, true, absent(bin.clone())),
+            (
+                true,
+                false,
+                false,
+                absent(format!("2 prerequisites missing: (1) {bin} | (2) {img}")),
+            ),
+            (false, true, true, absent(kvm.clone())),
+            (
+                false,
+                true,
+                false,
+                absent(format!("2 prerequisites missing: (1) {kvm} | (2) {img}")),
+            ),
+            (
+                false,
+                false,
+                true,
+                absent(format!("2 prerequisites missing: (1) {kvm} | (2) {bin}")),
+            ),
+            (
+                false,
+                false,
+                false,
+                absent(format!(
+                    "3 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {img}"
+                )),
+            ),
+        ];
+        for (kvm_ok, bin_ok, image_ready, expected) in rows {
+            let kvm_r = if kvm_ok { Ok(()) } else { Err(kvm_err()) };
+            let bin_r = if bin_ok { Ok(()) } else { Err(bin_err()) };
+            assert_eq!(
+                tier_decision(kvm_r, bin_r, image_ready),
+                expected,
+                "kvm_ok={kvm_ok} bin_ok={bin_ok} image_ready={image_ready}"
+            );
+        }
+    }
+
+    /// Each reason names a remedy an operator can act on from a bundle
+    /// install, and the `/dev/kvm` reason says whether the device exists
+    /// (operator ruling 2026-10-15: always WARN, the text tells the cases apart).
+    #[test]
+    fn tier_absent_reasons_name_their_remedy() {
+        let missing = FirecrackerProbeError::KvmMissing.to_string();
+        assert!(missing.contains("does not exist"), "{missing}");
+        assert!(!missing.contains("kvm` group"), "{missing}");
+        let unusable = FirecrackerProbeError::Kvm {
+            detail: "Permission denied (os error 13)".into(),
+        }
+        .to_string();
+        assert!(unusable.contains("kvm` group"), "{unusable}");
+        for e in [
+            FirecrackerProbeError::Binary {
+                path: PathBuf::from("firecracker"),
+                detail: "not found".into(),
+            },
+            FirecrackerProbeError::Version {
+                path: PathBuf::from("firecracker"),
+                found: "Firecracker v1.15.0".into(),
+            },
+        ] {
+            let text = e.to_string();
+            assert!(text.contains(FIRECRACKER_BINARY_REMEDY), "{text}");
+            assert!(
+                !text.contains("get-firecracker.sh"),
+                "stale spike remedy: {text}"
+            );
+        }
+        assert!(EMPTY_GUEST_IMAGE_REASON.contains("Linux proxd bundle embeds it"));
+    }
 
     struct DestroyFixture {
         backend: Arc<FirecrackerBackend>,

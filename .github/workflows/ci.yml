@@ -2611,6 +2611,8 @@ jobs:
     # the PR's text shaped, is silent until a review relies on it. And
     # scripts/check-action-pins.py: a pin check that wrongly passes lets a
     # movable `@v5` back into every lane, so its fixtures run before the tree.
+    # So does scripts/check-private-addresses.py: a lint that wrongly passes
+    # lets a home-network address into a tree that is going public.
     # It needs PyYAML on the system python3; the runner image's yamllint
     # carries its own copy in a pipx venv, so the step below checks first.
     needs: preflight
@@ -2649,6 +2651,10 @@ jobs:
         run: python3 -I scripts/check-action-pins.py --test
       - name: action pins (every uses under .github/ is SHA-pinned)
         run: python3 -I scripts/check-action-pins.py
+      - name: private-address check self-test (scripts/check-private-addresses.py)
+        run: python3 -I scripts/check-private-addresses.py --test
+      - name: private addresses (no new private-network literal in the tree)
+        run: python3 -I scripts/check-private-addresses.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):

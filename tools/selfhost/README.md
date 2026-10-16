@@ -455,7 +455,7 @@ SELFHOST_BACKENDS='--kind mlx --paging-policy demand-paged --endpoint http://127
 
 # LM Studio (local) + LAN oMLX, on one install:
 SELFHOST_BACKENDS='--kind lm-studio --paging-policy demand-paged --endpoint http://127.0.0.1:1234/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok
---kind mlx --paging-policy demand-paged --endpoint http://192.168.1.34:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
+--kind mlx --paging-policy demand-paged --endpoint http://192.0.2.34:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
   tools/selfhost/selfhost install
 ```
 

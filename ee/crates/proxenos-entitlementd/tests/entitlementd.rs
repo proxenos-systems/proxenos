@@ -390,7 +390,7 @@ async fn rate_limit_trips_per_source() {
     assert_eq!(body["error"], "rate_limited");
 
     // A different source is unaffected.
-    let other = SocketAddr::from(([10, 0, 0, 7], 40001));
+    let other = SocketAddr::from(([10, 0, 0, 7], 40001)); // private-address: fixture
     let response = h
         .router
         .clone()
@@ -416,7 +416,7 @@ async fn voucher_rate_limit_keys_on_the_forwarded_client() {
     )
     .await;
     let root_hex = encode_hex(&fresh_root());
-    let proxy = SocketAddr::from(([10, 0, 0, 1], 9999));
+    let proxy = SocketAddr::from(([10, 0, 0, 1], 9999)); // private-address: fixture
 
     // Seat A, behind one more hop: the leftmost entry is client-supplied and
     // must not be read.
@@ -519,7 +519,7 @@ async fn voucher_rate_limit_ignores_untrusted_forwarded_for() {
     })
     .await;
     let root_hex = encode_hex(&fresh_root());
-    let peer = SocketAddr::from(([10, 0, 0, 1], 9999));
+    let peer = SocketAddr::from(([10, 0, 0, 1], 9999)); // private-address: fixture
 
     for i in 0..2 {
         let status = post_request(
@@ -554,7 +554,7 @@ async fn voucher_rate_limit_reads_the_last_forwarded_for_field_line() {
     )
     .await;
     let root_hex = encode_hex(&fresh_root());
-    let proxy = SocketAddr::from(([10, 0, 0, 1], 9999));
+    let proxy = SocketAddr::from(([10, 0, 0, 1], 9999)); // private-address: fixture
 
     // The client writes its own line; the trusted hop appends a second one.
     // Only the hop's line is an address anyone actually observed. Built inline

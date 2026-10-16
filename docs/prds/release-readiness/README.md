@@ -1438,6 +1438,30 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   read (each fails with its line spliced out: reads `max`), on odin; the trade-off
   is in future/0177.
 
+- **0185 (T7c, 2026-10-15):** the micro-VM tier's ABSENT reason names every
+  missing prerequisite (`/dev/kvm`, the VMM, the embedded guest) through the
+  pure `tier_decision`, at WARN, saying whether `/dev/kvm` exists; the remedies
+  are bundle-first and the doctor's copies are lockstep. Deviation: `probe_host`
+  had one caller, so it was removed rather than kept. Pinned by
+  `tier_decision_names_every_missing_prerequisite` (fails with the old
+  short-circuit spliced back) and `tier_texts_are_the_daemons` (fails with a
+  drifted copy), on odin; live, a scratch proxd with no VMM and an empty guest
+  logged one WARN naming both.
+
+- **0187 (T7c, 2026-10-15):** resolved as not a limitation. The shipped
+  Firecracker v1.16.2 carries a non-ASCII literal whole to the guest kernel
+  (measured on odin through the backend's call sequence), so the Firecracker
+  ASCII refusal was removed by operator ruling, and the R24 invariant and
+  CLAUDE.md headline were edited to match. Deviation: the scope ruled at the
+  start (a legible refusal) was superseded by the measurement; the new
+  `InvalidSpec` label ("invalid sandbox spec", still `bad_request`) shipped for
+  R24, the command-line budget and the mount-path refusals. Pinned by
+  `every_vm_shape_carries_a_non_ascii_literal`, the proptest's every-shape
+  arm and the live arm `live_fc_carries_a_non_ascii_env_literal` (each fails
+  with the refusal spliced back), and by the label pins (each old variant
+  spliced back fails 2–9 sandbox tests; the old wire text fails the dispatch
+  table), on odin.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
