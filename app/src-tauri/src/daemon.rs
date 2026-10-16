@@ -417,35 +417,64 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     Ok(session.status_after(ping))
 }
 
+/// Why [`status_within`] gave up. The two leave the session in different
+/// states, so the caller's refusal can say what to do next.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub(crate) enum StatusWaitExpired {
+    /// Another command held the session slot past the slot wait's bound. No
+    /// ping went out and the session is untouched.
+    SlotBusy,
+    /// The daemon did not answer the ping in time. The session is marked
+    /// failed and drops when the slot is released.
+    NoAnswer,
+}
+
 /// [`status_of`] for a caller that holds something other commands need
 /// while it waits — the Linux refresh holds its operation lock, which
-/// Restart, the way out of a hung daemon, also takes. The slot wait and the
-/// ping both end at `deadline`. A ping cut off there marks the connection
-/// failed, so the slot drops the session on release: `round_trip` does not
-/// match replies to request ids, and with the ping sent and its reply unread
-/// the next command would read this reply as its own.
+/// Restart, the way out of a hung daemon, also takes. Both waits are bounded,
+/// and the slot wait cannot spend the ping's time: with one deadline for
+/// both, a slot freed just before it let the ping go out with almost nothing
+/// left, and the cut-off ping dropped a healthy session.
+///
+/// The slot wait ends `slot_wait` after the call, and past that no ping goes
+/// out, also when the lock is handed over late (tokio's `Timeout` polls the
+/// lock before its timer). Refusing there leaves the session alone. The ping
+/// ends `total` after the call: more than `total - slot_wait` after it is
+/// sent, and all of `total` when the slot was free. A ping cut off there
+/// marks the connection failed, so the slot drops the session on release:
+/// `round_trip` does not match replies to request ids, and with the ping
+/// sent and its reply unread the next command would read this reply as its
+/// own.
 #[cfg(target_os = "linux")]
 pub(crate) async fn status_within(
     state: &DaemonState,
-    deadline: std::time::Duration,
-) -> Result<DaemonStatus, tokio::time::error::Elapsed> {
-    let end = tokio::time::Instant::now() + deadline;
-    let mut slot = tokio::time::timeout_at(end, state.lock()).await?;
+    slot_wait: std::time::Duration,
+    total: std::time::Duration,
+) -> Result<DaemonStatus, StatusWaitExpired> {
+    let start = tokio::time::Instant::now();
+    let slot_end = start + slot_wait;
+    let mut slot = tokio::time::timeout_at(slot_end, state.lock())
+        .await
+        .map_err(|_| StatusWaitExpired::SlotBusy)?;
+    if tokio::time::Instant::now() >= slot_end {
+        return Err(StatusWaitExpired::SlotBusy);
+    }
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());
     };
     match tokio::time::timeout_at(
-        end,
+        start + total,
         session.round_trip(proto::client_frame::Body::Ping(proto::PingRequest {})),
     )
     .await
     {
         Ok(ping) => Ok(session.status_after(ping)),
-        Err(elapsed) => {
-            session
-                .transport_failure
-                .get_or_insert_with(|| format!("no answer to a status ping within {deadline:?}"));
-            Err(elapsed)
+        Err(_) => {
+            session.transport_failure.get_or_insert_with(|| {
+                format!("no answer to a status ping within {total:?} of the check")
+            });
+            Err(StatusWaitExpired::NoAnswer)
         }
     }
 }

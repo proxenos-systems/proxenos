@@ -58,7 +58,7 @@
 //! the bundle only on a first install and never changes what a running unit
 //! runs (`deploy_unit_at_guarded`).
 
-use crate::daemon::DaemonState;
+use crate::daemon::{DaemonState, StatusWaitExpired};
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -904,38 +904,50 @@ pub async fn proxd_refresh(
     .map_err(|e| AppError::local("io", format!("refresh task: {e}")))?
 }
 
-/// How long a refresh waits, holding [`DAEMON_OPS`], to read the connected
-/// daemon's version: the session slot, then a ping. Unbounded, a daemon that
-/// kept its connection open but never answered held the lock until the app
-/// restarted, and with it Restart, the way out of a hung daemon, and the
-/// toggle. 2 s is the app's deadline for its other local-service probe (the
-/// local-engine `GET` in onboarding.rs); a ping over the local socket does
-/// less work than that request. Another command still waiting on the daemon
-/// holds the slot, and that refuses too. Past it the refresh refuses, and the
-/// retry reads afresh.
+/// How long a refresh waits in all, holding [`DAEMON_OPS`], to read the
+/// connected daemon's version: the session slot, then a ping. Unbounded, a
+/// daemon that kept its connection open but never answered held the lock
+/// until the app restarted, and with it Restart, the way out of a hung
+/// daemon, and the toggle. 2 s is the app's deadline for its other
+/// local-service probe (the local-engine `GET` in onboarding.rs); a ping over
+/// the local socket does less work than that request.
 const REFRESH_STATUS_DEADLINE: Duration = Duration::from_secs(2);
+
+/// The slot wait's share of [`REFRESH_STATUS_DEADLINE`]. Another command
+/// still waiting on the daemon holds the slot; past this the refresh refuses
+/// without touching the session, and the retry reads afresh. Half, so the
+/// ping keeps at least the other half from its send.
+const REFRESH_SLOT_WAIT: Duration = Duration::from_secs(1);
 
 /// Acquire before reading the connected version. Ping through the existing
 /// session guard so a completed refresh's dead connection cannot supply its
 /// cached old version to a second call. The returned Send guard follows the
-/// snapshot into [`refresh_at`]'s blocking work; a read past
-/// [`REFRESH_STATUS_DEADLINE`] refuses and releases it.
+/// snapshot into [`refresh_at`]'s blocking work; a read past its bounds
+/// refuses and releases it.
 async fn start_refresh<'a>(
     ops: &'a Mutex<()>,
     state: &DaemonState,
 ) -> Result<(MutexGuard<'a, ()>, Option<String>), AppError> {
     let one = one_at_a_time(ops)?;
-    let running = crate::daemon::status_within(state, REFRESH_STATUS_DEADLINE)
+    let running = crate::daemon::status_within(state, REFRESH_SLOT_WAIT, REFRESH_STATUS_DEADLINE)
         .await
-        .map_err(|_| {
+        .map_err(|expired| {
             AppError::local(
                 "unavailable",
-                format!(
-                    "refresh skipped: no answer from the running daemon within {} s (to this \
-                     check, or to another request still waiting on it); try again, or use \
-                     Restart if it is hung",
-                    REFRESH_STATUS_DEADLINE.as_secs()
-                ),
+                // Each says what is true afterwards: a busy slot leaves the
+                // session, so a retry reads afresh; a cut-off ping drops it,
+                // so a retry would only find no daemon connected.
+                match expired {
+                    StatusWaitExpired::SlotBusy => {
+                        "refresh skipped: another operation is still using the daemon \
+                         connection; try again when it finishes"
+                    }
+                    StatusWaitExpired::NoAnswer => {
+                        "refresh skipped: the running daemon did not answer in time, and its \
+                         session was closed; use Connect to open a new one, or Restart if the \
+                         daemon is hung"
+                    }
+                },
             )
         })?
         .daemon_version;
@@ -2129,8 +2141,11 @@ mod tests {
                 .expect("the refresh must give up on the hung daemon by itself")
                 .expect_err("a daemon that never answers must refuse the refresh");
         assert_eq!(refused.code, "unavailable");
+        // The session is gone, so "try again" would only meet "none
+        // connected": the refusal names the way back instead.
         assert!(
-            refused.message.contains("no answer from"),
+            refused.message.contains("session was closed; use Connect")
+                && !refused.message.contains("try again"),
             "{}",
             refused.message
         );
@@ -2142,26 +2157,135 @@ mod tests {
         peer.abort();
     }
 
-    /// The same deadline covers the wait for the session slot, which another
-    /// command holds while it waits on the daemon.
+    /// The wait for the session slot, which another command holds while it
+    /// waits on the daemon, is bounded too. DAEMON_OPS stays held while the
+    /// refresh waits: released before the read and re-taken after, two
+    /// refreshes could both read the old version and both deploy (A3).
     #[tokio::test]
     async fn a_busy_session_slot_cannot_hold_the_operation_lock() {
         let state = DaemonState::default();
         let busy = state.lock().await;
         let ops = Mutex::new(());
 
-        let refused =
-            tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, start_refresh(&ops, &state))
-                .await
-                .expect("the refresh must give up on the busy slot by itself")
-                .expect_err("a slot held past the deadline must refuse the refresh");
+        let mut refresh = std::pin::pin!(start_refresh(&ops, &state));
         assert!(
-            refused.message.contains("no answer from"),
+            tokio::time::timeout(REFRESH_SLOT_WAIT / 4, refresh.as_mut())
+                .await
+                .is_err(),
+            "the refresh waits on the held slot"
+        );
+        assert!(
+            one_at_a_time(&ops).is_err(),
+            "the refresh holds the operation lock while it waits to read the version"
+        );
+        let refused = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, refresh)
+            .await
+            .expect("the refresh must give up on the busy slot by itself")
+            .expect_err("a slot held past its bound must refuse the refresh");
+        assert!(
+            refused
+                .message
+                .contains("another operation is still using the daemon connection; try again"),
             "{}",
             refused.message
         );
         drop(one_at_a_time(&ops).expect("Restart and the toggle can take the lock again"));
         drop(busy);
+    }
+
+    /// Contention for the session slot must not cost a healthy session its
+    /// life. With one deadline for the slot wait and the ping, a slot freed
+    /// just before it let the ping go out with almost no time left; the
+    /// cut-off ping dropped the session, and with it its daemon-side jobs and
+    /// session capabilities. The stub daemon answers every ping 0.75 s after
+    /// it arrives: inside the ping's own time, and later than what a shared
+    /// deadline leaves it in either phase below.
+    #[tokio::test]
+    async fn a_slot_freed_near_its_deadline_keeps_a_healthy_session() {
+        use proxenos_proto::ipc as proto;
+        const REPLY_DELAY: Duration = Duration::from_millis(750);
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let peer = tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
+                tokio::time::sleep(REPLY_DELAY).await;
+                let reply = proto::ServerFrame {
+                    request_id: frame.request_id,
+                    body: Some(proto::server_frame::Body::Ping(proto::PingResponse {
+                        daemon_version: "0.0.0-stub".into(),
+                    })),
+                };
+                let _ = conn.send(&reply).await;
+            }
+        });
+        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(crate::daemon::DaemonSession::over_stub(
+            conn,
+            "healthy",
+            socket,
+            dir.path().to_path_buf(),
+        ));
+        let ops = Mutex::new(());
+
+        // 1. The slot frees after the slot wait's bound but well inside the
+        // total. Blocking the runtime past the bound makes the late hand-over
+        // certain: the refresh's next poll finds the slot free AND its timer
+        // expired, and tokio's Timeout polls the lock first, so it gets the
+        // slot. No ping may go out then; a shared deadline sent one with
+        // ~0.45 s left.
+        let busy = state.lock().await;
+        let mut refresh = std::pin::pin!(start_refresh(&ops, &state));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), refresh.as_mut())
+                .await
+                .is_err(),
+            "the refresh waits on the held slot"
+        );
+        std::thread::sleep(REFRESH_SLOT_WAIT + (REFRESH_STATUS_DEADLINE - REFRESH_SLOT_WAIT) / 2);
+        drop(busy);
+        let late = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, refresh)
+            .await
+            .expect("the refresh must finish by itself");
+        assert!(
+            state.lock().await.is_some(),
+            "a slot handed over late must not cost the session its life"
+        );
+        if let Err(refused) = &late {
+            assert!(
+                refused.message.contains("using the daemon connection"),
+                "{}",
+                refused.message
+            );
+        }
+        drop(late);
+
+        // 2. The slot frees halfway through the slot wait: the ping keeps
+        // its own time and the refresh reads the version.
+        let busy = state.lock().await;
+        let mut refresh = std::pin::pin!(start_refresh(&ops, &state));
+        assert!(
+            tokio::time::timeout(REFRESH_SLOT_WAIT / 2, refresh.as_mut())
+                .await
+                .is_err(),
+            "the refresh waits on the held slot"
+        );
+        drop(busy);
+        let read = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, refresh)
+            .await
+            .expect("the refresh must finish by itself");
+        assert!(
+            state.lock().await.is_some(),
+            "a slot freed before its bound must not cost the session its life"
+        );
+        let (one, running) = read.expect("a healthy daemon's answer reads the version");
+        assert_eq!(running.as_deref(), Some("0.0.0-stub"));
+        drop(one);
+        peer.abort();
     }
 
     /// #665 round 1: the refresh command re-checks the offer's rule itself —
