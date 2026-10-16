@@ -638,7 +638,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0304: unfiled -->
 
-<!-- future/0305: unfiled -->
+**[0305](./0305-pinentry-gnome3s-gcr-prompter-holds-the-pin-outside-the-helpers-crash-hardening.md)** pinentry-gnome3's gcr-prompter holds the PIN outside the helper's crash hardening — Open · hardening · minor. Not a release gate. The Linux YubiKey helper keeps the PIN out of any core file for itself and for every prompt program it starts: it is non-dumpable, and it sets a core limit of one byte and a zero core-dump filter, which a prompt it execs inherits (the kernel aborts a piped core at that limit; the gortyn/phase-7 code security review's S1, amended by the GPT-6 Astra pass's A1). pinentry-gnome3 is the one prompt in the helper's discovery order that does not read the PIN in its own process: it hands the dialog to gcr-prompter, which the D-Bus session bus starts, not the helper, so gcr-prompter inherits neither setting. If gcr-prompter crashes while it holds the PIN, the desktop's crash handler receives its core. systemd-coredump drops it below a page of core limit, but gcr-prompter's limit is the session's, not the helper's. A handler that ignores the limit (Apport, per its source) keeps the full core in `/var/crash`. The helper reaches pinentry-gnome3 only when none of the five askpass paths ahead of it in `PROMPT_PATHS` exists.
 
 <!-- future/0306: unfiled -->
 

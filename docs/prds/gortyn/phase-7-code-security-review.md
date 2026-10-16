@@ -3,10 +3,14 @@
 > **Status:** recorded; dispositions approved by the operator on
 > 2026-10-15. (Dates: the operator's rulings and the amendments they
 > authorize carry the operator's local date, 2026-10-15 for every ruling in
-> this review; measurements carry their UTC time with a `Z`, which on that
-> evening already reads 2026-10-16.) The fixes LANDED on `gortyn/7-security-fixes` (a sub-PR
-> into `gortyn/phase-7`, after this record; §Fixes as landed), its merge
-> still owed. **23 dispositioned items, no
+> the review itself and 2026-10-16 for the addendum's; measurements carry
+> their UTC time with a `Z`, which on 2026-10-15's evening already reads
+> 2026-10-16.) The fixes LANDED on `gortyn/7-security-fixes` (#665, a sub-PR
+> into `gortyn/phase-7`, after this record; §Fixes as landed), merged as
+> `12ea55ac`. The operator's GPT-6 Astra pass over the whole phase then
+> found 4 minors and 1 nit this review missed; their fixes land on
+> `gortyn/7-astra-fixes` (§Addendum: the GPT-6 Astra cross-model pass).
+> **23 dispositioned items, no
 > critical, no major:** 18 minor (S1–S18: 7 reached independently by
 > units on two models — S1, S2 (three units), S5, S8, S9, S13, S15 (three
 > units), four of them also verifier-confirmed; 7 raised by one unit and
@@ -38,7 +42,7 @@
 > (`crates/proxenos-daemon/src/grants/signing/ask.rs:258` at `2e62b1ca`,
 > `:285` after the fixes) stays Dark until
 > every disposition that precedes the flip has landed: the fix sub-PR
-> merged and 7.4's items above landed. S6 and S7, the third condition,
+> merged, the Astra round's sub-PR merged, and 7.4's items above landed. S6 and S7, the fourth condition,
 > were measured (2026-10-16 03:58Z and 03:48Z) and dispositioned (S6
 > fixed, S7 a G-item).
 > S22 and S7's G-item are 7.5's own instructions and the residuals are
@@ -456,13 +460,24 @@ recorded with the stopped-broken-install residual and documented in
 - **Swap and hibernation** (S1's notes): the PIN is not `mlock`ed. That is
   the general `Secret` residual; `mlockall` would need a workspace feature
   change, and nothing here changes it.
+- **A1's D-Bus prompter (§Addendum).** A1's fix covers every prompt program
+  the helper execs. pinentry-gnome3 does not read the PIN itself: it hands
+  the dialog to gcr-prompter, which the D-Bus session bus starts, so
+  gcr-prompter inherits neither the one-byte core limit nor the zero
+  core-dump filter. If gcr-prompter crashes with the PIN in flight, on a
+  host whose crash handler ignores the core limit (Apport, per its
+  source), the core is stored. The helper reaches pinentry-gnome3 only
+  when none of the five askpass paths ahead of it exists. By the
+  operator's ruling of 2026-10-16 this is a future item: `future/0305`.
 
 S8's two remaining windows are closed (`f4700be7`), so they are not
 residual. What the fixes as landed leave unpinned or unmeasured, recorded
 here and not counted among the three:
-- **S1's refusal arms** are unpinned: lowering a limit cannot fail short
-  of a seccomp or LSM denial, and a failure seam would be test-only code in
-  production. **S1 on a non-`wheel` seat** is unmeasured: odin's live sign
+- **S1's refusal arms** were unpinned at #665: lowering a limit cannot
+  fail short of a seccomp or LSM denial, and a failure seam would be
+  test-only code in production. Since A1 raises the limit to 1, a hard
+  limit of 0 makes it fail, and the addendum's follow-up (`25bd29c0`) pins both
+  arms in CI with the real binary (§Addendum). **S1 on a non-`wheel` seat** is unmeasured: odin's live sign
   ran a `wheel` user, so polkit's stock-rule path for a non-dumpable
   helper of another user is unread.
 - **S3's bare-name check** is redundant with its equality to the one live
@@ -487,15 +502,21 @@ here and not counted among the three:
   toggle launch-at-login; the #665 residual above); the `unsafe` allow-list (S16, as
   scheduled); and as OPERATOR QUESTIONS the invariants N12 paragraph naming
   both helpers (S15, not yet in the delta) and §The normative surface's Mac
-  key lookup (S19).
+  key lookup (S19). Proposed by the addendum, not yet scheduled: on a GNOME
+  desktop whose crash handler is Apport, install an askpass so the helper's
+  prompt discovery stops before pinentry-gnome3 (`future/0305`,
+  candidate 4).
 - **7.5 (the legs):** the DARK switch flips only after every disposition
-  that precedes it lands (the fix sub-PR merged, 7.4's items landed; S6
+  that precedes it lands (the fix sub-PR merged, the Astra round's sub-PR
+  merged, 7.4's items landed; S6
   and S7 were measured, 2026-10-16 03:58Z and 03:48Z, and dispositioned);
   the flip is three
   edits (S22); G-item S7 (the PIN dialog that outlives the helper) is
   7.5's to dispose; the legs observe S1's
-  refuse-on-hardening-failure and S3's tightened step (1) on the Linux seat,
-  and S5's helper exit and S6's on-console refusal on the Mac. A leg that
+  refuse-on-hardening-failure (with A1's one-byte core limit and zero
+  core-dump filter) and S3's tightened step (1) on the Linux seat, and S5's
+  helper exit, A4's banner in the helper's process group and S6's
+  on-console refusal on the Mac. A leg that
   installs the fixed build through the Linux APP must first remove an
   existing `<state_dir>/bin/proxd`: under the #665 round-1 ruling the
   toggle copies only on a first install, and Refresh is offered only for a
@@ -504,3 +525,141 @@ here and not counted among the three:
   "kept the installed daemon"). A selfhost install is unaffected.
 - No wire, audit kind, reason, proto or dependency change is proposed;
   kinds stay 60.
+
+## Addendum: the GPT-6 Astra cross-model pass (2026-10-16)
+
+After #665 merged, the operator's GPT-6 Astra pass (the Codex harness) read
+the whole phase, `90675f9b..12ea55ac`, with two lenses: check the fixes, and
+hunt what this review missed. It found **4 minors and 1 nit, each new
+against S1–S23 and both #665 rounds**. This review's units and both of
+#665's rounds missed all five. Astra wrote fixes for A2–A5, and its own
+findings record stayed in its worktree, unlanded. The four fix commits
+carry `Co-Authored-By: GPT-6 Astra` and were cherry-picked unchanged.
+
+The orchestrator first checked each finding against the source. Then one
+Opus 5.5 verifier per fix, neither Astra nor a fixer, splice-proved it.
+That turned up two follow-ups and one test gap: A2's stale message, A3's
+unbounded read under the lock, and A4's untimed drop row. The follow-ups'
+own verifiers then found three gaps in the refresh bound. A1's verifier
+found an availability case (§Open for the operator, below) and a way to
+pin S1's refusal arms. A1 had no fix and went to the operator with
+options.
+
+| A | Severity | Against | Finding | Disposition |
+|---|---|---|---|---|
+| A1 | minor | S1 | The helper is non-dumpable, but exec resets the dumpable flag for the askpass or pinentry it starts. That prompt holds the PIN while it runs dumpable. When `core_pattern` pipes to a handler, the kernel streams the prompt's whole core to it whatever the limit, and passes the limit on only as `%c`. A handler that ignores `%c` (Apport, per its source) stores it. This contradicts the data inventory's "PIN … NEVER disk" | **fix**, option A (operator ruling 2026-10-16), commit `d18f8232`: `harden()` sets the core limit to 1, soft and hard, then writes a zero `coredump_filter`, then turns non-dumpable; a failure of any step refuses (an inherited hard core limit of 0 is one: below, and `25bd29c0`). **Closed for the prompts the helper execs.** A prompter the helper does not start is a residual: pinentry-gnome3's D-Bus-activated gcr-prompter, `future/0305` (operator ruling 2026-10-16). The PRD's wording for it awaits the operator's approval (below) |
+| A2 | minor | S9 | `selfhost` rebuilding or reinstalling a build whose stamp `current` or `lkg` already names wrote into that build's directory before smoke. The running build's helpers, firecracker, `.origin` and test client could change, and a rejected candidate could still destroy the rollback target | **fix**: Astra's `3a27db37` refuses that stamp before touching any byte. The operator accepted the new refusals (2026-10-16): a second dirty-tree update at one commit; a clean rebuild at current's or lkg's commit; a repair reinstall of the running bundle; a re-run install at one stamp; a local build over a bundle of the same commit (arguably right: it rewrote `.origin`). Rollback and promote are unaffected. Follow-up `17583d44`: `refuse_downgrade`'s identical-commit line said "reinstalling it", which was no longer always true |
+| A3 | minor | S8, #665 | The app's refresh read the connected daemon's version outside `DAEMON_OPS`, and could use a dead session's cached version | **fix**: Astra's `6ae06752` reads and checks the version under the lock. Follow-up `f95f5a0b`: that fix introduced a minor of its own. The read under the lock had no deadline, so a hung but open daemon held the lock, and Restart (the hung-daemon escape) refused until the app restarted. It is now bounded. A bare timeout would hand a cancelled ping's reply to the next command (`round_trip` matches no request id), so a ping timeout closes the session instead. Its verifier found three gaps in that bound, fixed in `8fd9156d`: a slot freed just before the deadline let a healthy session's ping be cut off and the session closed; nothing pinned the lock staying held through the read; and the refusal said "try again" when the session had been closed. The slot wait is now bounded at 1 s and refuses a late hand-over; the ping keeps 2 s from the call; the total stays 2 s; each refusal says what to do. That follow-up's verifier found the slot bound's and the total's values unpinned and a Restart named where the app shows none after the drop: `6d52781f` |
+| A4 | minor | S5 | The Mac helper's banner (osascript, launched through Foundation `Process`) ran in its own process group, so it could outlive proxd's death or the ask | **fix**: Astra's `48af6a3e` launches it with `posix_spawn` in the helper's group and kills it after 1 s or on drop. That matches the Linux banner (`banner.rs`'s 1 s `POST_WAIT`). The cost is that a banner slower than 1 s never posts. The operator was told and did not object (2026-10-16). Test gap `17583d44`: the drop row had no time bound |
+| A5 | nit | — | The 7.0 spike's README misnamed the production attestation parser and the Mac PC/SC path | **doc**: Astra's `ce25eb61` |
+
+**The verifiers' splices** (each red on its row, the tree restored green):
+
+| Commit | Pin | Splices (each red) | Platform |
+|---|---|---|---|
+| `3a27db37` (A2) | `test-selfhost-layout.sh` `same-stamp-refuses-current`, `same-stamp-refuses-lkg` | the guard deleted (both rows); the current half only (the lkg row only); the lkg half only (the current row only); S9's `proxenos-factor` `rm -f` removed (`same-stamp-drops-stale`, so S9's rows still discriminate). At the head: layout 12/12, latest 68/68 | platform-neutral shell; an `ARTIFACT_STAMP` of `(none)` fails closed |
+| `48af6a3e` (A4) | `tests/BannerTests.swift`; `ParentWatchTests` | `POSIX_SPAWN_SETPGROUP` (72/74: the group row and the killed-proxd row); the kill removed from `stop()` (the timeout row; the drop row PASSED after a ~60 s stall, the test gap); `deinit {}` (the drop row); the old `Process` launcher in the parent-death stand-in (the parent-watch row, proving the old test gap) | macOS (mac-dev). Premise measured: a Foundation `Process` child gets a new process group, a `BannerProcess` child keeps the parent's |
+| `6ae06752` (A3) | `a_second_refresh_refuses_before_reading_either_version`; `a_refresh_cannot_use_a_dead_sessions_cached_version` | the status read before `one_at_a_time`; the old cached read. Unpinned: the guard dropped before `spawn_blocking` with the deploy re-taking it (no test catches; a compile check only proves a guard on SOME `Mutex<()>`) | Linux app (odin, remote gate: 254 tests) |
+| `17583d44` | the banner drop row (timed, 3 s); `test-selfhost-latest.sh` `guard-identical` | the drop path's kill removed (the drop row, "the drop exceeded three seconds", 62 s, not after the 60 s wait); the kill removed from `stop()` (the timeout and drop rows, 72/74); `deinit {}` (the drop row, "the child survived its owner"); the old row under the same splice still PASSES (the gap reproduced); the old identical-commit line (`guard-identical`, 67/68). The bound: `wait()` measured at 1.0015–1.0115 s; a drop at 0.38–0.54 ms worst over 3×20 cycles | macOS; shell |
+| `f95f5a0b` | `a_hung_daemon_cannot_hold_the_operation_lock`; `a_busy_session_slot_cannot_hold_the_operation_lock` | the ping's deadline removed (the hung row, failing on its outer 10 s timeout rather than hanging); the slot wait's deadline removed (the busy row); the transport-failed mark removed (the hung row's session-drop assertion); a stale cached version returned on a ping timeout (the hung row); one outer timeout around the lock and an unbounded read, the bare-timeout shape the fix deviates from (the hung row: the cancelled read never marks the session). Not caught: the guard released before the read and re-taken after it (all four refresh rows green), pinned by the follow-up `8fd9156d`. Merits: a dropped session is not silent (a WARN, the session-dropped event, the sidebar); concurrent commands queue on the one slot; the reply desync a bare timeout would cause is real (`round_trip` matches no request id) | Linux app (odin) |
+| `d18f8232` | `harden_sets_the_core_limit_to_zero_soft_and_hard` (asserts 1/1 and, on Linux, filter `00000000`; its rename awaits the wording approval); `harden_refuses_when_the_coredump_filter_write_fails`; the order by every `harden().expect` test on non-root Linux | the limit back to {0,0} (the S1 test, both hosts); soft 1 with the hard limit unset (the S1 test's hard half); the filter write removed, the filter written as `33` (read as `0x21`), each the S1 test's filter half; the filter write after `NotDumpable` (all three `harden()` tests, `EACCES`: the order pin); the write's result ignored (the refuse pin, which RAN: the remote gate runs uid 1000). The Linux splices are red on odin and false-pass on macOS, as expected. Not caught: `main`'s refusal arm bypassed; pinned by the follow-up `25bd29c0` | Linux (odin) and macOS |
+| `25bd29c0` (A1's follow-up) | CI's factor-helper job: the real helper under a hard core limit of 0, and under a seccomp filter that fails `PR_SET_DUMPABLE`; `harden_under_a_hard_core_limit_of_0_refuses_and_names_the_fix` | the CI block run verbatim on odin (`bash -eo pipefail`, after S13's step) green; then main's sign refusal arm bypassed (the hard-0 sign's `rc -eq 1`); setrlimit's result ignored (the same line, and the unit test on both hosts); `NotDumpable`'s result ignored (the seccomp arm's sign `rc` line); the hint removed (the hard-0 enroll grep and the unit test); enroll's refusal arm bypassed (the enroll grep: the redirected PC/SC socket keeps it off pcscd); the filter step's result ignored (caught by the existing refuse unit test, not the step). Every `rc` check is `-eq 1`, so a panic, a signal or a shim failure also fails. The shim fails only `PR_SET_DUMPABLE`, with `EPERM`; actionlint and shellcheck clean | Linux (odin, the CI step's shell run verbatim); the unit test also on macOS |
+| `8fd9156d` (the refresh bound's follow-up) | `a_slot_freed_near_its_deadline_keeps_a_healthy_session` (new, two phases); the busy row now asserts `one_at_a_time` refuses while the refresh waits; the hung and busy rows assert each refusal's text | the late hand-over check removed (the new row's phase 1); f95f5a0b's single shared deadline (the same); the guard dropped before the read and re-taken after (the busy row: the e2 gap closed); the ping's deadline set to the slot's (the new row's phase 2); the two texts swapped (three rows, each on its text). No loosening against `f95f5a0b` in any interleaving: every admit and every drop now also happened under it; only a slot taken between 1 s and 2 s is now refused, with the session kept. Not caught: the slot bound's value (1 s → 2 s green) and the total's (2 s → 3 s green), and the NoAnswer text named a Restart with no button after the drop; all three fixed in `6d52781f` | Linux app (odin) |
+| `6d52781f` (its follow-up) | `the_slot_wait_leaves_the_ping_at_least_a_second` (the slot bound leaves the ping at least 1 s of the total); the hung row's outer timeout a literal 2.75 s (the 2 s total plus the 0.75 s stall budget the other rows use; measured 2.022–2.030 s on odin); the hung row asserts the NoAnswer text names Connect, not Restart | the slot bound 1 → 2 s and 1 → 1.5 s, total unchanged (the relation row, each); the total 2 → 3 s (the hung row at 2.774 s); the old Restart text (the hung row). A smaller pair (0.9 s of 1.9 s) stays green, a tightening of what is admitted. The 2.75 s bound is near-deterministic on one runtime clock: the ping's deadline always expires about 0.75 s before the outer one | Linux app (odin) |
+
+**A1, measured** on odin at 2026-10-16T09:49:28Z. The coordinator ran it
+on the operator's authorization. Kernel 7.2.9-201.fc44, systemd 259.9,
+`core_pattern` piping to systemd-coredump with `%c`, run as uid 1000.
+A stand-in helper applied each arm's steps in order, then exec'd a child
+that crashed with SIGSEGV:
+- **arm 0** (S1's {0,0}, then non-dumpable): the child was dumpable
+  again, and its whole core reached the pipe. systemd-coredump logged it
+  ("Resource limits disable core dumping") and kept nothing.
+- **arm 1** ({1,1}, filter 0, then non-dumpable): no journal entry, and the
+  kernel logged "RLIMIT_CORE is set to 1, aborting core".
+- **arm 1x** (non-dumpable first): the filter write failed with `EACCES`,
+  because a non-dumpable task's `/proc` files belong to root.
+- **arm 2** ({1,1} alone): no entry.
+
+The evidence file, `a1-coredump-odin-20261016T094928Z.txt`
+(sha256 `8bd8bb72…a6c531`), is held with the operator's evidence.
+**Apport itself was not measured**, because the fleet has no Ubuntu
+desktop with Apport; a VM on another seat would be a larger check
+(operator, 2026-10-16, paraphrased). Apport's behaviour is taken from its
+source (apport `81be06ba`, `data/apport:1054-1059`). Also from source:
+pinentry-gnome3 hands the PIN to gcr-prompter (pinentry `15b7e8aa`,
+`pinentry-gnome3.c:325`). Ruled out from source: seahorse's askpass draws
+its own in-process dialog (GNOME/seahorse `05bba755`,
+`ssh/seahorse-ssh-askpass.vala:82` → `common/passphrase-prompt.vala:28`),
+and ksshaskpass stores nothing for the helper's prompt line.
+
+**The operator's rulings** (2026-10-16, paraphrased):
+- land the round;
+- A1 as option A, refusing on any hardening failure;
+- the gcr-prompter case is a future item;
+- A4's 1 s kill stands.
+
+**Open for the operator: an inherited hard core limit of 0.** A1's verifier
+found that the one-byte limit RAISES the hard limit when the helper
+inherits a hard limit of 0. An unprivileged process cannot do that, so
+`harden()` fails with `EPERM` (measured on macOS under `ulimit -Hc 0` and
+on odin as uid 1000). Under the refuse ruling such a seat cannot approve:
+sign answers `helper_unavailable`, and enroll refuses. Who hits it: a
+CIS-style `* hard core 0` (pam_limits applies it to the systemd user
+manager, so proxd's unit inherits it), a unit's `LimitCORE=0`, a
+launcher's `ulimit -Hc 0`. Stock Fedora and Ubuntu leave the hard limit
+unlimited. S1's {0,0} could not fail this way. The coordinator ruled
+that the sub-PR ships as built, refusing (R), because the alternative
+loosens what the operator ruled and is the operator's call:
+- enroll's refusal names the fix (raise the hard core-file limit to at
+  least 1);
+- sign's cannot, because proxd discards the helper's stderr and the
+  failure set is closed;
+- CI pins both refusal arms with the real binary (`25bd29c0`).
+
+The alternative, recommended by the orchestrator, is (C): clamp the
+limit to the inherited hard limit (0 where it is already 0), keep the
+zero filter and `NotDumpable`, and refuse on any other failure. On such a
+seat a prompt's crash still reaches a piped handler at limit 0, with no
+memory mappings in the core, only its notes. Whether registers there can
+hold PIN bytes is UNCONFIRMED. If the operator picks (C), it lands as a
+fix commit in this sub-PR's review round.
+
+**Awaiting the operator's approval:** new wording for S1's amendment in
+P7-7, the data inventory's and the custody table's PIN rows, and the S1
+test's name. The wording commit on this sub-PR is marked pending.
+
+**Unpinned or unmeasured** (not counted as residuals):
+- A3's Tauri command wiring (its `tauri::State` leaves no one-line pin).
+- The banner's cold-start latency (only G9's warm 102 ms is measured).
+- A1 on an Apport host.
+- A1's refuse pin cannot drive a failure under euid 0, and A1's tests need
+  nextest's one process per test (under `cargo test` a second `harden()`
+  in one process fails).
+- A1 rests on the kernel's limit-of-1 abort, which is a recursion guard,
+  not an API, and logs a kernel line per crash.
+- The refresh bound's 2 s total (1 s of it for the slot) is borrowed from
+  the app's and the daemon's probe deadlines, not measured.
+- A seat whose hard core limit drops to 0 after enrollment fails every
+  sign as `helper_unavailable` with no hint (sign has no human-visible
+  channel). A 7.4 runbook line could name it.
+- Outside this round, found by the last verifier: against a truly hung
+  daemon, Connect itself hangs. `daemon_connect` holds the session slot
+  through its handshake with no deadline, so a refresh then refuses with
+  the busy-slot text until the app restarts. The Settings pane, where the
+  refusal shows, offers "Apply & reconnect" rather than a button named
+  Connect. Both predate this sub-PR.
+- A prompt's own crash handler is a second capture path, not a core dump:
+  ksshaskpass (fourth in the discovery order) is a KDE program whose
+  KCrash handler can start DrKonqi. On a host without systemd-coredump,
+  DrKonqi may attach a debugger and keep a backtrace. UNCONFIRMED, and
+  outside A1's core-dump fix (`future/0305` records it).
+- The CI step that fails `PR_SET_DUMPABLE` builds a small seccomp shim
+  with the runner's `cc` and kernel headers. It is the only unprivileged
+  way to make that call fail.
+
+The enforcer (`macos/tools/assert-signing-files.sh 12ea55ac`): `48af6a3e`
+(A4) is the only commit that touches a pinned path. It changes
+`scripts/build-approval-helper-macos.sh`, adding one `swiftc` input for
+`Banner.swift`, and its body carries the FAIL line. Checks 1 and 3 pass.
+`FactorFFI.swift` is still the only Swift file that calls the shim.
