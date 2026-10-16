@@ -102,7 +102,9 @@ has not been checked.
     shipped subscriber at its default filter) greps the relay's lines for
     the fixture values: the client IP, both seats' endpoint ids and the slot
     root, each as a hex prefix and as a `[u8]` array. It fails with the
-    access line spliced back to `info`.
+    allow-list spliced out. (With the field drop in place, an access line
+    spliced back to `info` names nothing, so the access lines' `debug`
+    level is now defence in depth and no longer pinned on its own.)
   - `logging::tests::no_line_carries_an_enclosing_spans_fields` fails with
     the default formatter spliced in.
   - `logging::tests::only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says`

@@ -1571,8 +1571,7 @@ item below is indexed by `results/T8.1.jsonl`, registered in
   - **Deviation (operator-approved, 2026-10-15):** the table returns the
     tier only; the signer column joins with the second signer (B4).
   - **Pinning tests, proved to discriminate:**
-    - `local_twin::the_journal_names_no_client` (the access line spliced
-      back to `info`);
+    - `local_twin::the_journal_names_no_client` (the allow-list removed);
     - `logging::tests::{no_line_carries_an_enclosing_spans_fields,
       only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says,
       no_line_prints_an_identifying_field}` (the default formatter; the
