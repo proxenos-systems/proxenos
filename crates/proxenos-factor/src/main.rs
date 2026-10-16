@@ -108,10 +108,11 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 ///    ruling 2026-10-16: min(1, the inherited hard limit)), so such a seat
 ///    still approves, at a cost: a handler that ignores the limit gets a
 ///    crashed prompt's dump — none of its heap or stack (step 2), but its
-///    registers, which may hold PIN digits. So enroll prints
-///    [`HARD_CORE_LIMIT_0`] and proxd logs it once where the prompt can run
-///    (posture `on`, this helper, a YubiKey enrolled): at startup, or at the
-///    first ask that finds a YubiKey enrolled after it. The EPERM alone does
+///    registers, which may hold PIN digits. So enroll says so for its own
+///    limit ([`ENROLL_HARD_CORE_LIMIT_0`]), and proxd, whose limit sign
+///    inherits, logs its own warning once where the prompt can run (posture
+///    `on`, this helper, a YubiKey enrolled): at startup, or at the first ask
+///    that finds a YubiKey enrolled after it. The EPERM alone does
 ///    not say the hard limit is 0: a seccomp filter or an LSM can refuse the
 ///    raise and allow {0,0}, and a policy is not a hard limit, so the
 ///    fallback reads the limit ([`core_limit_falls_back_to_0`]; #675's
@@ -214,17 +215,16 @@ enum CoreLimit {
 }
 
 /// What enroll prints, on stderr before it starts, when `harden()` set
-/// [`CoreLimit::Zero`]: the operator-approved text (2026-10-16), the line
-/// proxd logs when its own hard limit is 0 (the helper inherits proxd's
-/// limits) and the prompt can run there: posture `on`, this helper mapped, a
-/// YubiKey enrolled — once per process, at startup or, for a YubiKey enrolled
-/// after proxd started, at the first ask that finds it; enroll's line is the
-/// one heard at enrollment. A copy, pinned in each crate by a test: the one
-/// crate both link is `proxenos-piv-attestation`, a P7-15 pinned signing path.
-const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
-                                 prompt can leave PIN digits in a crash report (e.g. Apport). Set \
-                                 the hard core limit to 1 for the user proxd runs as (still no \
-                                 core files) and restart proxd; see the YubiKey approval runbook.";
+/// [`CoreLimit::Zero`]: the operator-approved text (2026-10-16), byte for
+/// byte. It speaks for enroll's own limit, inherited from whatever ran
+/// enroll (a shell, a launcher), which can differ from proxd's either way
+/// (#675's narrowed review). proxd's warning, for its own limit (the one
+/// sign inherits), is a different text in `proxenos-daemon/src/approval.rs`.
+const ENROLL_HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0 for this enroll, \
+                                        so a crash in its PIN prompt can leave PIN digits in a \
+                                        crash report (e.g. Apport). Set the hard core limit to 1 \
+                                        for this user (still no core files); proxd warns \
+                                        separately if its own limit is 0.";
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
@@ -277,10 +277,10 @@ fn main() -> ExitCode {
             Ok(limit),
         ) => {
             // Said and gone on: a hard limit of 0 is the operator's to raise
-            // (operator ruling 2026-10-16). sign stays silent (P6-1); proxd's
-            // startup or first-ask line covers it.
+            // (operator ruling 2026-10-16). sign stays silent (P6-1): its
+            // limit is proxd's, which proxd's startup or first-ask line covers.
             if limit == CoreLimit::Zero {
-                eprintln!("{HARD_CORE_LIMIT_0}");
+                eprintln!("{ENROLL_HARD_CORE_LIMIT_0}");
             }
             let request = enroll::Request {
                 dir: Path::new(&dir),
@@ -481,17 +481,18 @@ mod tests {
         }
     }
 
-    /// enroll's hard-0 line is the operator-approved text, byte for byte
-    /// (2026-10-16). proxd's startup warning is its own copy, pinned to the
-    /// same text in `proxenos-daemon/src/approval.rs`.
+    /// enroll's hard-0 line is its own operator-approved text, byte for byte
+    /// (operator ruling 2026-10-16, after #675's narrowed review): it speaks
+    /// for enroll's own limit. proxd's warning is a different text, pinned in
+    /// `proxenos-daemon/src/approval.rs`.
     #[test]
-    fn the_hard_core_limit_0_line_is_the_approved_text() {
+    fn the_enroll_hard_core_limit_0_line_is_the_approved_text() {
         assert_eq!(
-            HARD_CORE_LIMIT_0,
-            "approval: the hard core-file limit is 0, so a crash in the PIN prompt can leave PIN \
-             digits in a crash report (e.g. Apport). Set the hard core limit to 1 for the user \
-             proxd runs as (still no core files) and restart proxd; see the YubiKey approval \
-             runbook."
+            ENROLL_HARD_CORE_LIMIT_0,
+            "approval: the hard core-file limit is 0 for this enroll, so a crash in its PIN \
+             prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core \
+             limit to 1 for this user (still no core files); proxd warns separately if its own \
+             limit is 0."
         );
     }
 

@@ -2604,9 +2604,10 @@ jobs:
         # fails with EPERM, so the helper sets {0,0} and goes on (operator
         # ruling 2026-10-16). sign answers as the control (c) above does: exit
         # 0, the version line then `failed helper_unavailable`, nothing on
-        # stderr (P6-1). enroll's first stderr line is the hard-0 line proxd
-        # also logs at startup or its first ask, its second the no-pcscd
-        # refusal; nothing on stdout, nothing written. The refusal arms, one
+        # stderr (P6-1). enroll's first stderr line is its own hard-0 line,
+        # for enroll's own limit (proxd warns for its own limit in its own
+        # words), its second the no-pcscd refusal; nothing on stdout, nothing
+        # written. The refusal arms, one
         # hardening step made to fail under a seccomp filter, unprivileged:
         # sign exits 1 with its parent alive, the version line then `failed
         # helper_unavailable` (before `ready`, nothing spent), nothing on
@@ -2672,7 +2673,7 @@ jobs:
             return 127;
           }
           EOF
-          hard0='approval: the hard core-file limit is 0, so a crash in the PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for the user proxd runs as (still no core files) and restart proxd; see the YubiKey approval runbook.'
+          hard0='approval: the hard core-file limit is 0 for this enroll, so a crash in its PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for this user (still no core files); proxd warns separately if its own limit is 0.'
           rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0:0 "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 0 ]
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
