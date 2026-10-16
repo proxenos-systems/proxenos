@@ -652,9 +652,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0311: unfiled -->
 
-<!-- future/0312: unfiled -->
+**[0312](./0312-an-unreadable-mesh-snapshot-is-silent-at-a-poll-until-restart.md)** An unreadable mesh snapshot is silent at a poll until restart — Open · hardening. Not blocking. A mesh snapshot file that is there but cannot be read (macOS or Linux permissions, an I/O fault, a Windows lock that never lifts) is silent at every poll: no WARN and no `mesh.snapshot_rejected` row. proxd keeps the installed membership, so a snapshot that removes a member takes no effect, and the first sign is the next restart refusing to start. The grant set's poller reports the same case (the gortyn/phase-8 Astra round, operator ruling 2026-10-16); the snapshot's does not.
 
-<!-- future/0313: unfiled -->
+**[0313](./0313-a-grant-set-file-whose-read-keeps-failing-and-recovering-rows-once-per-recurrence.md)** A grant-set file whose read keeps failing and recovering rows once per recurrence — Open · hardening. Not blocking. A polled grant-set file that is there but was never read appends `grant.set_rejected` (`custody_refused` or `read_failed`) once per refused file, and any read that lands re-arms the budget. So a file whose read keeps failing and recovering (flaky storage, a network mount, a tool that holds it past a poll now and then) rows once per recurrence, and the audit chain has no prune. The bound is a row per recurrence, never silence: the operator ruled noise over silence (2026-10-16) after each tighter rule tried let a new, unread version go unreported.
 
 <!-- future/0314: unfiled -->
 

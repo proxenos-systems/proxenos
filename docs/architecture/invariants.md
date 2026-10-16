@@ -113,7 +113,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `off`, which is what puts a disarm on the tamper-evident chain rather
   than only in a rotating log; `grant.set_rejected`'s `reason` is
   append-only from birth (the nineteen `GrantError::reason()` strings +
-  `decode` + `rollback_refused`) and its two sequence fields are populated
+  `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
+  for a polled file that is there but was never read, gortyn/phase-8's
+  Astra round) and its two sequence fields are populated
   ONLY on `rollback_refused`, the one arm where the candidate is
   authenticated; `grant.set_installed` carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
@@ -121,7 +123,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
   statement to one row; a PARKED delivery (no snapshot binds this seat yet)
   emits nothing, and the poller's unchanged-bytes memo holds the chain to
-  one row per delivered artifact rather than one per tick;
+  one row per delivered artifact rather than one per tick (an unread file,
+  which has no bytes, to one row per refused file: the failure plus the
+  file's modification time and length);
   `source ∈ {file, coordinator, publish}` append-only, the
   `mesh.snapshot_*` vocabulary) → **57** (+3
   `grant.allowed`/`grant.denied`/`grant.set_aging`, gortyn/1.1 — the grant
@@ -242,6 +246,46 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   refactor that replaces a threaded `UserId`/`actor_user` with a hardcoded
   operator identity, or introduces a global "current user", is a structural
   violation. v1 has exactly one user; the structure does not assume it.
+- **Windows state-dir custody: nothing in the state directory is trusted
+  before it is judged** (gortyn/phase-8 review W44; Astra round A8-01,
+  A8-02, A8-05).
+  - The state directory must be owned by the daemon's account. Its DACL is
+    protected and grants exactly that account and `LocalSystem`, each by an
+    entry carrying `OI` and `CI` with `NO_PROPAGATE` clear.
+  - An existing directory out of custody is refused. Only an EMPTY one the
+    account, SYSTEM or Administrators could have made is adopted.
+  - `state.db`, its `-wal`, `-shm` and `-journal`, and `config.toml` are
+    judged by the file rule before SQLite or the config layer uses them.
+    Under the file rule, the owner is the account, SYSTEM or Administrators,
+    and allow entries name only the account and SYSTEM.
+  - `config.toml`, the mesh root, the snapshot, the grant set and
+    `ssh\host-pins` are judged on the handle they are read through. The four
+    mesh and ssh files' containing directory takes the file rule too, and
+    for an absent one so does its first existing ancestor; `config.toml`'s
+    directory is the state directory, which `Store::open` then judges by the
+    directory rule.
+  - Only NotFound is absent. A refusal at startup refuses startup. At a
+    later poll it keeps the last verified set and WARNs once per refused
+    file, and a refused grant set appends `grant.set_rejected` (reason
+    `custody_refused`).
+  - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
+    tables), `file_acl` (the Windows readers), `proxenos-store`
+    `Store::open`, and their Windows rigs.
+- **A mesh snapshot or grant set that exists but cannot be read refuses
+  startup on every OS** (the Astra round's pre-check). Only an absent file
+  means "none yet". On Windows a sharing violation at boot is retried,
+  boundedly (~1 s), first. At a later poll such a grant set is not
+  installed: it WARNs and appends `grant.set_rejected` (reason
+  `read_failed`) once per refused file, and again only when the failure or
+  the file's version (modification time and length) changes from the last
+  reported, re-armed when the file reads or is absent again, except that a
+  Windows sharing or lock violation counts only when the file is still held
+  at the next poll.
+- **proxd's wait for its blocking jobs after the drain is bounded** by
+  `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
+  a normal return and on an unwind, and stays under launchd's 5 s grace. A
+  stalled blocking job never holds the exit that W14's fail-stop restart
+  depends on (Astra A8-04).
 
 ---
 
@@ -3156,9 +3200,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
   `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
   for the service), so the daemon's `connect_pipe` owner check (W1) admits it; a
-  helper service under any other account is refused; the project's first
-  named-pipe trust boundary). The helper protocol
-  is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
+  helper service under any account other than `LocalSystem` or the daemon's
+  own is refused; the project's first named-pipe trust boundary). The helper
+  protocol is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
   adds no `proxenos.ipc.v1` oneof tag.
 
 - **Every Windows host IPC pipe is scoped at construction; no production
@@ -5302,7 +5346,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   including `off` — that is what puts a disarm on the tamper-evident chain
   rather than only in a rotating log. `grant.set_rejected`'s `reason` is
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
-  `rollback_refused`), and its two sequence fields are populated ONLY on
+  `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
+  and `read_failed`, for a polled file that is there but was never read, once
+  per refused file and never at boot, where the read refuses startup instead),
+  and its two sequence fields are populated ONLY on
   `rollback_refused`, the one arm where the candidate is authenticated —
   elsewhere copying a `seq` out of an unverified payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the

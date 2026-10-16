@@ -258,6 +258,10 @@ interval, default 5 s):
    epoch-`$NEW_EPOCH` bytes (the standing per-epoch discipline).
 2. `grant-set.bin` → `[grants].set_path` (default
    `<state_dir>/mesh/grant-set.bin`) ← the seq-`$SEQ` bytes.
+   After copying, check that proxd's account can read them: a snapshot or
+   grant set that is there but unreadable refuses the next start, and at a
+   poll it is not installed (a grant set appends
+   `grant.set_rejected{read_failed}`).
 3. Read back, ALL of (`query-audit` prints OLDEST rows first — reach the
    newest with a generous `--limit` and take the tail):
    - `query-audit --kind mesh.snapshot_installed` newest row at
@@ -272,9 +276,11 @@ interval, default 5 s):
    `query-audit` prints ONE JSON array, not JSON lines; bookmark each
    kind's last `sequence` BEFORE the ceremony and read back with `--since`.
 4. A refused candidate surfaces as `grant.set_rejected` with the reason
-   (`rollback_refused` on a stale seq; a verify failure names itself) —
-   an absent row plus an absent install row means the file never landed
-   at `set_path`; fix the path, the poller takes it on the next tick.
+   (`rollback_refused` on a stale seq; a verify failure names itself; a
+   file proxd could not read is `read_failed`, or on Windows
+   `custody_refused` when it or `mesh` grants another account) — an absent
+   row plus an absent install row means the file never landed at
+   `set_path`; fix the path, the poller takes it on the next tick.
 5. **On every ARMED seat, the positive control** (the arming runbook §4's,
    re-run because the set changed under it): one served SIGN with each
    renewed signing record's key through a brokered sandbox —
