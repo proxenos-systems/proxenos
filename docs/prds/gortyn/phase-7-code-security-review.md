@@ -23,11 +23,12 @@
 > local pre-check before the first push), 1 G-item for 7.5 (S7, confirmed: the PIN dialog survives
 > the helper's kill), one grouped test commit (S11–S13, S21 and S23's
 > test nits), one grouped doc commit (S14, S15's code comment, S17, S19's
-> close-text deviation, S23's doc nits, and the S2 and S3 amendments), 5
+> close-text deviation, S23's doc nits, and the S2 and S3 amendments), 6
 > items owed by 7.4 (S14's runbook line, S15's and S19's normative
-> wording, S16, S18), 1 carried to 7.5's kickoff (S22), and 3 recorded
-> residuals (S19's optional tightening, not taken; the trust note as S2
-> narrows it; swap and hibernation). What the fixes leave unpinned or
+> wording, S16, S18, the Linux app's stopped-install recovery line), 1
+> carried to 7.5's kickoff (S22), and 4 recorded residuals (S19's optional
+> tightening, not taken; the trust note as S2 narrows it; swap and
+> hibernation; a stopped, broken Linux app install, #665 round 1). What the fixes leave unpinned or
 > unmeasured is listed under §Residuals, not counted among the three.
 >
 > The ship gate over 7.1–7.3 (the review kickoff's "the DARK switch flips
@@ -337,6 +338,17 @@ touches no pinned path) —
 
 ## Residuals
 
+- **A stopped, broken installed set (Linux app; #665 round 1).** Under the
+  operator's ruling that `enable()` never replaces an installed binary,
+  running or stopped, an installed set that is stopped and cannot start or
+  connect (e.g. an older stable `proxd` facing a state DB a newer external
+  `proxd` migrated, or a damaged file) has no in-app recovery: the toggle
+  will not copy over it and Refresh is offered only to a connected, older
+  daemon. Recorded as a residual (operator ruling 2026-10-15); the manual
+  recovery — remove the installed `<state_dir>/bin/proxd` so the next toggle
+  is a first install — is in `docs/architecture/linux-packaging.md`; the
+  user-runbook line is owed by 7.4. An incomplete rollback has its own
+  refusal message and marker.
 - **S19's optional tightening.** The Mac helper accepts any CTK token
   presenting the enrolled public key. A second token can receive the PIN in
   VERIFY but cannot produce a signature that verifies against the enrolled
@@ -376,7 +388,9 @@ here and not counted among the three:
 ## What this changes for 7.4 and 7.5
 
 - **7.4 (docs):** the runbook's "never enable APDU tracing" (S14); "stop the
-  sheets" removes every factor file (S18); the `unsafe` allow-list (S16, as
+  sheets" removes every factor file (S18); the Linux app's "the daemon won't
+  start after switching builds" line (remove `<state_dir>/bin/proxd`, then
+  toggle launch-at-login; the #665 residual above); the `unsafe` allow-list (S16, as
   scheduled); and as OPERATOR QUESTIONS the invariants N12 paragraph naming
   both helpers (S15, not yet in the delta) and §The normative surface's Mac
   key lookup (S19).
@@ -387,6 +401,12 @@ here and not counted among the three:
   edits (S22); G-item S7 (the PIN dialog that outlives the helper) is
   7.5's to dispose; the legs observe S1's
   refuse-on-hardening-failure and S3's tightened step (1) on the Linux seat,
-  and S5's helper exit and S6's on-console refusal on the Mac.
+  and S5's helper exit and S6's on-console refusal on the Mac. A leg that
+  installs the fixed build through the Linux APP must first remove an
+  existing `<state_dir>/bin/proxd`: under the #665 round-1 ruling the
+  toggle copies only on a first install, and Refresh is offered only for a
+  strictly newer version, so a same-version (0.29.0) AppImage carrying
+  these fixes keeps the old installed daemon and helper (its status says
+  "kept the installed daemon"). A selfhost install is unaffected.
 - No wire, audit kind, reason, proto or dependency change is proposed;
   kinds stay 60.

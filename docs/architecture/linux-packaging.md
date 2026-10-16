@@ -132,7 +132,12 @@ twice — by the offer (`proxd_refresh_status`) and again inside the
 `proxd --version` with the CONNECTED daemon's `daemon_version`, never the
 installed binary's (the command runs no installed binary). Known limit: a
 hand-run older daemon on the socket can make an older bundle look newer, and
-a refresh then installs that bundle over a newer installed set.
+a refresh then installs that bundle over a newer installed set. Known limit
+(a recorded residual, operator ruling 2026-10-15): a STOPPED installed set
+that cannot start or connect has no in-app recovery — the toggle will not
+copy over it and Refresh is offered only to a connected daemon. The manual
+recovery: remove the installed `<state_dir>/bin/proxd`; the next toggle is
+then a first install and copies the bundled set.
 
 **The Firecracker VMM rides with the bundled copy (2026-10-01).** A release
 AppImage carries the pinned `firecracker` beside its `proxd`
@@ -180,8 +185,11 @@ lived in the bundle and updated atomically). The honest Linux realization:
   the unit stays stopped, is DISABLED (so a login does not start it on a mixed
   set), and an `install-incomplete` marker is written beside the stable
   `proxd`; the error says so, and the toggle and Restart refuse while that
-  marker or any `<name>.prev` is there, until the folder is fixed by hand (or
-  a later refresh installs a whole set, which removes the marker). A restart
+  marker or any `<name>.prev` is there, until the folder is fixed by hand:
+  put back or remove the named leftovers and the marker. (Only a FULLY
+  successful refresh — install, unit write and reload — removes the marker,
+  and with the unit disabled no daemon is connected to offer one; so in
+  practice the recovery is by hand, the residual the review record names.) A restart
   drops live sessions, so it is
   operator-initiated (an offer, never automatic), and it **no-ops for an
   externally-managed `proxd`** (decision 3 — the app never overrides an
