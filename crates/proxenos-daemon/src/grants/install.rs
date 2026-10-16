@@ -55,8 +55,9 @@ use tokio_util::sync::CancellationToken;
 /// remote-driven, the three `grant.*` kinds are append-only, and the audit chain
 /// has no retention, prune or vacuum path — so an unbounded refusal row is a
 /// permanent disk fill plus a growing `verify_chain` cost. Today the only
-/// production caller is pinned to `File` and dedups on a `last_bytes` memo,
-/// which is the whole reason this is latent. `docs/future/0077`.
+/// production caller is pinned to `File` and dedups on a `last_bytes` memo
+/// (and a file it could not read on its refusal budget, `on_read`), which is
+/// the whole reason this is latent. `docs/future/0077`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GrantSetSource {
     /// The on-disk artifact at `[grants].set_path`, polled by
@@ -103,6 +104,20 @@ const REJECT_REASON_DECODE: &str = "decode";
 /// The reason for a candidate the install gate refused as a rollback.
 const REJECT_REASON_ROLLBACK: &str = "rollback_refused";
 
+/// The reason for a polled grant-set file the custody check refused (Windows:
+/// it, or the directory holding it, grants another principal). Its bytes were
+/// never read, so it never reached the decoder or the gate. It is a row and
+/// not only a WARN because the seat keeps running on the set it has, and a
+/// revocation delivered in a refused file silently takes no effect.
+const REJECT_REASON_CUSTODY: &str = "custody_refused";
+
+/// The reason for a polled grant-set file that is there but could not be read
+/// for any other cause (Mac/Linux: its permissions; anywhere: an I/O fault).
+/// The same row as [`REJECT_REASON_CUSTODY`], for the same reason: the boot
+/// read refuses startup on it, and a running seat would otherwise keep its
+/// set without a word (operator ruling 2026-10-16).
+const REJECT_REASON_READ_FAILED: &str = "read_failed";
+
 /// What one delivered grant-set artifact did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GrantSetOutcome {
@@ -119,6 +134,9 @@ pub(crate) enum GrantSetOutcome {
         candidate: u64,
     },
     /// Refused before the gate: undecodable, or [`verify_grant_set`] said no.
+    /// (A file that was not read, refused custody or a failed read, never
+    /// gets this far: no bytes reach the gate, and its row is
+    /// [`GrantSetPoller::on_read`]'s.)
     Rejected {
         /// The append-only reason: [`GrantError::reason`] or
         /// [`REJECT_REASON_DECODE`].
@@ -360,6 +378,16 @@ pub(crate) struct GrantSetPoller {
     /// gate on every install attempt. `None` on rigs without a supervisor.
     sweep: Option<GrantSweepClient>,
     serve_agent: bool,
+    /// Astra review A8-02: one WARN and one `grant.set_rejected` row per
+    /// refused grant-set file, not one per tick.
+    refusals: proxenos_ipc::RefusalLatch,
+    /// The same budget for a read that failed for any other cause: the
+    /// failure last reported, and the file's stamp at that poll.
+    read_failure: Option<(String, Option<proxenos_ipc::FileStamp>)>,
+    /// Whether the last poll found the file held by another program (a
+    /// Windows sharing or lock violation): one held poll is a copy still
+    /// writing, two in a row are reported.
+    held_at_last_poll: bool,
     /// The clock the aging band is judged against.
     ///
     /// A field rather than a direct `now_unix()` call, because the band is the
@@ -385,6 +413,9 @@ impl GrantSetPoller {
             last_bytes: None,
             sweep: None,
             serve_agent: false,
+            refusals: proxenos_ipc::RefusalLatch::default(),
+            read_failure: None,
+            held_at_last_poll: false,
             clock: super::now_unix,
         }
     }
@@ -406,6 +437,132 @@ impl GrantSetPoller {
     fn with_clock(mut self, clock: fn() -> u64) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// One poll tick from the file's custody-checked read, and `stamp`, its
+    /// [`proxenos_ipc::file_stamp`] when the read failed other than by
+    /// finding no file. An absent file hands the tick nothing, the
+    /// not-yet-delivered steady state and not an error to report. A file that
+    /// is there but was not read (the custody check refused it, or the read
+    /// failed) hands it nothing too, so the installed set stays, and that IS
+    /// reported, once per refused file: a WARN, and a `grant.set_rejected`
+    /// row (Astra round, operator ruling 2026-10-16), because the seat keeps
+    /// running on that set and a revocation in the file takes no effect. Both
+    /// sequences stay 0, as on every reason but `rollback_refused`: no bytes
+    /// were read.
+    ///
+    /// A custody refusal is budgeted by the latch the other trusted-file
+    /// pollers share, and any other failure here, by the same rule: reported
+    /// again only when the refusal or failure, or the file's version
+    /// (modification time and length), changes from the last reported, and
+    /// re-armed by any read that lands or finds no file. A refusal or a
+    /// failure never re-arms the other's budget, so a file flapping between
+    /// the two is reported once each, not every other tick. A file whose read
+    /// keeps failing and recovering rows once per recurrence (`future/0313`):
+    /// the operator ruled noise over silence, because each tighter re-arm
+    /// tried here let a new, unread version go unreported (the record's
+    /// rulings round).
+    ///
+    /// A Windows sharing or lock violation at one poll is a copy still
+    /// writing the file: it is not reported, and the next poll reads the file
+    /// again. A file still held at that next poll is reported as a failed
+    /// read keyed like any other, on the file's current version (operator
+    /// ruling 2026-10-16), so a version written under the hold rows too. One
+    /// poll interval, 5 s by default, is already five times the boot read's
+    /// ~1 s retry, so a lock that outlasts it is not a copy finishing, and
+    /// left silent it would hold a revocation back with no limit.
+    pub(crate) async fn on_read(
+        &mut self,
+        set_path: &Path,
+        read: std::io::Result<Vec<u8>>,
+        stamp: Option<proxenos_ipc::FileStamp>,
+    ) -> Option<GrantSetOutcome> {
+        let rearms = match &read {
+            Ok(_) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        let held_by = read.as_ref().err().and_then(held_by_another);
+        let held_again = held_by.is_some() && self.held_at_last_poll;
+        self.held_at_last_poll = held_by.is_some();
+        let unfinished = read
+            .as_ref()
+            .err()
+            .and_then(|e| e.get_ref())
+            .is_some_and(|inner| inner.is::<BlockingReadFailed>());
+        let denied = read
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let failed = read
+            .as_ref()
+            .err()
+            .filter(|e| {
+                e.kind() != std::io::ErrorKind::NotFound
+                    && proxenos_ipc::custody_refusal(e).is_none()
+                    && (held_by.is_none() || held_again)
+            })
+            .map(|e| (e.to_string(), stamp));
+        match failed {
+            Some(failure) if self.read_failure.as_ref() != Some(&failure) => {
+                // The text names who holds the remedy, by the error: another
+                // program, proxd's account, or the read itself (the
+                // deny-reason rule).
+                let (cause, remedy) = match held_by {
+                    Some(HeldBy::Open) => (
+                        "another program has held it open since the last poll",
+                        "that program closes it",
+                    ),
+                    Some(HeldBy::Lock) => (
+                        "another program has held a lock on it since the last poll",
+                        "that program releases it",
+                    ),
+                    None if unfinished => ("its read did not complete", "a read of it completes"),
+                    None if denied => ("it could not be read", "proxd's account can read it"),
+                    None => ("it could not be read", "the read succeeds"),
+                };
+                tracing::warn!(
+                    target: "grants",
+                    set_path = %set_path.display(),
+                    reason = REJECT_REASON_READ_FAILED,
+                    "grant set file not installed: {cause} ({}). The installed grant set, \
+                     if any, stays, so a newer one, a revocation included, takes no effect \
+                     until {remedy}",
+                    failure.0
+                );
+                self.read_failure = Some(failure);
+                audit_rejection(
+                    self.audit.as_ref(),
+                    REJECT_REASON_READ_FAILED,
+                    GrantSetSource::File,
+                    0,
+                    0,
+                )
+                .await;
+            }
+            Some(_) => {}
+            None if rearms => self.read_failure = None,
+            None => {}
+        }
+        let (bytes, refused) = self.refusals.judge(read, stamp);
+        if let Some(refusal) = refused {
+            tracing::warn!(
+                target: "grants",
+                set_path = %set_path.display(),
+                reason = REJECT_REASON_CUSTODY,
+                "grant set file not installed: {refusal} The installed grant set, if \
+                 any, stays, so a newer one, a revocation included, takes no effect \
+                 until this file is fixed"
+            );
+            audit_rejection(
+                self.audit.as_ref(),
+                REJECT_REASON_CUSTODY,
+                GrantSetSource::File,
+                0,
+                0,
+            )
+            .await;
+        }
+        self.on_tick(bytes).await
     }
 
     /// One poll tick. `bytes` is the artifact's current content (`None` =
@@ -523,47 +680,85 @@ pub(crate) async fn grant_set_file_task(
         .with_serve_agent(serve_agent);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Astra review A8-02: one WARN per refused grant-set file, not one per tick.
-    let mut refusals = proxenos_ipc::RefusalLatch::default();
     loop {
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => break,
             _ = ticker.tick() => {
-                // An absent or unreadable file is `None` — the not-yet-delivered
-                // steady state, not an error to report. A file that fails
-                // custody (Windows: it, or the directory holding it, grants
-                // another principal) is `None` too, so the installed set stays,
-                // and that IS reported, once per refused file.
+                // Read in custody (Astra review A8-02); `on_read` judges it.
                 let path = set_path.clone();
-                // The read and, when it failed, the file's stamp: both
-                // blocking, both off the async thread.
+                // The read and, when it failed with the file there, the
+                // file's stamp: both blocking, both off the async thread.
                 let (read, stamp) = tokio::task::spawn_blocking(move || {
                     let read = proxenos_ipc::read_trusted_file_and_dir(&path);
                     let stamp = read
                         .as_ref()
                         .err()
-                        .filter(|e| proxenos_ipc::custody_refusal(e).is_some())
+                        .filter(|e| e.kind() != std::io::ErrorKind::NotFound)
                         .and_then(|_| proxenos_ipc::file_stamp(&path));
                     (read, stamp)
                 })
                 .await
-                .unwrap_or_else(|e| (Err(std::io::Error::other(e)), None));
-                let (bytes, refused) = refusals.judge(read, stamp);
-                if let Some(refusal) = refused {
-                    tracing::warn!(
-                        target: "grants",
-                        set_path = %set_path.display(),
-                        "grant set file not installed: {refusal} The installed grant set, if \
-                         any, stays, so a newer one, a revocation included, takes no effect \
-                         until this file is fixed"
-                    );
-                }
-                poller.on_tick(bytes).await;
+                .unwrap_or_else(|e| (Err(blocking_read_failed(&e)), None));
+                poller.on_read(&set_path, read, stamp).await;
             }
         }
     }
     tracing::debug!(target: "grants", "grant-set file poller stopped");
+}
+
+/// A blocking read that never returned, as a failed read with a FIXED text.
+/// The `JoinError`'s own text names the task id, which is new every tick, and
+/// the read-failure budget keys on the text, so a read that panicked every
+/// tick would otherwise append a `read_failed` row every tick (SV-Y).
+fn blocking_read_failed(error: &tokio::task::JoinError) -> std::io::Error {
+    std::io::Error::other(BlockingReadFailed {
+        panicked: error.is_panic(),
+    })
+}
+
+/// [`blocking_read_failed`]'s error: typed, so the WARN can say the read did
+/// not complete rather than that the file could not be read.
+#[derive(Debug)]
+struct BlockingReadFailed {
+    panicked: bool,
+}
+
+impl std::fmt::Display for BlockingReadFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.panicked {
+            "the blocking read panicked"
+        } else {
+            "the blocking read was cancelled"
+        })
+    }
+}
+
+impl std::error::Error for BlockingReadFailed {}
+
+/// `ERROR_LOCK_VIOLATION` (winerror.h): another process holds a byte-range
+/// lock over the part of the file the read reached. Frozen ABI.
+const ERROR_LOCK_VIOLATION: i32 = 33;
+
+/// How another program kept a read from the file (Windows only; elsewhere the
+/// same numbers are other errors).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldBy {
+    /// A sharing violation: it has the file open without sharing reads.
+    Open,
+    /// A lock violation: it holds a byte-range lock the read ran into.
+    Lock,
+}
+
+/// Whether `error` is another program holding the file, and how.
+fn held_by_another(error: &std::io::Error) -> Option<HeldBy> {
+    if proxenos_ipc::is_sharing_violation(error) {
+        Some(HeldBy::Open)
+    } else if cfg!(windows) && error.raw_os_error() == Some(ERROR_LOCK_VIOLATION) {
+        Some(HeldBy::Lock)
+    } else {
+        None
+    }
 }
 
 /// The grant set's boot read (Astra review A8-02), before any task starts:
@@ -1455,8 +1650,8 @@ mod tests {
     /// custody check refuses at a tick leaves the installed set exactly as an
     /// undecodable one does (keep last-good). The refused bytes never reach
     /// the gate, so a newer set in that file, a revocation included, takes no
-    /// effect until it is fixed; the WARN says so, once. Unlike the decode
-    /// rejection it appends no `grant.set_rejected` row (no reason names it).
+    /// effect until it is fixed; the WARN says so, once, and so does one
+    /// `grant.set_rejected{custody_refused}` row (operator ruling 2026-10-16).
     #[tokio::test]
     async fn a_refused_set_at_a_tick_keeps_the_installed_set_as_an_undecodable_one_does() {
         let path = Path::new("mesh/grant-set.bin");
@@ -1478,18 +1673,30 @@ mod tests {
                 "INSTRUMENT: the base install"
             );
             if refused {
-                let mut latch = proxenos_ipc::RefusalLatch::default();
-                let (bytes, warn) = latch.judge(Err(refusal()), None);
-                assert!(warn.is_some() && bytes.is_none());
                 assert_eq!(
-                    poller.on_tick(bytes).await,
+                    poller.on_read(path, Err(refusal()), None).await,
                     None,
                     "nothing reached the gate"
                 );
-                let (bytes, warn) = latch.judge(Err(refusal()), None);
-                assert!(warn.is_none() && bytes.is_none(), "quiet on the next tick");
-                assert_eq!(poller.on_tick(bytes).await, None);
-                assert_eq!(rig.audit.kinds(), vec!["grant.set_installed".to_owned()]);
+                assert_eq!(poller.on_read(path, Err(refusal()), None).await, None);
+                assert_eq!(
+                    rig.audit.kinds(),
+                    vec![
+                        "grant.set_installed".to_owned(),
+                        "grant.set_rejected".to_owned()
+                    ],
+                    "one row for the refused file, quiet on the next tick"
+                );
+                assert_eq!(
+                    rig.audit.last::<audit_proto::GrantSetRejectedPayload>(),
+                    audit_proto::GrantSetRejectedPayload {
+                        reason: "custody_refused".into(),
+                        source: "file".into(),
+                        current_seq: 0,
+                        candidate_seq: 0,
+                    },
+                    "no bytes were read, so no sequence is recorded"
+                );
             } else {
                 assert!(matches!(
                     poller.on_tick(Some(b"not a grant set".to_vec())).await,
@@ -1503,6 +1710,394 @@ mod tests {
             vec![Some(1), Some(1)],
             "the same outcome: last-good kept"
         );
+    }
+
+    /// The Astra round's audit rows (operator rulings 2026-10-16), on every
+    /// lane: a grant-set file that is there but not read appends one
+    /// `grant.set_rejected` row per refused file, not one per tick —
+    /// `custody_refused` when the custody check refused it, `read_failed`
+    /// when the read failed for any other cause. Each rows again only when
+    /// its refusal or failure, or the file's version, changes from the last
+    /// reported; any read that lands, or an absent file, re-arms both, so a
+    /// recurring failure rows once per recurrence and is never silent (the
+    /// record's D1–D3, `future/0313`); a refusal and a failure each keep the
+    /// other's budget. A Windows sharing or lock violation (a copy still
+    /// writing) rows nothing and keeps the read-failure budget at the first
+    /// poll that meets it, and from the next is a failure like any other, on
+    /// the file's current version (off Windows 32 and 33 are `EPIPE` and
+    /// `EDOM`, failures). Every WARN names the actor holding the remedy. The
+    /// installed set stays throughout, and no row records a sequence.
+    #[tokio::test]
+    async fn a_set_that_is_there_but_not_read_appends_one_row_per_refused_file_table() {
+        use std::io::{Error, ErrorKind};
+        use std::time::SystemTime;
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global (F-51).
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let path = Path::new("mesh/grant-set.bin");
+        let refusal = |found: &str| {
+            Error::from(proxenos_ipc::CustodyRefusal {
+                path: path.to_path_buf(),
+                found: found.to_string(),
+                account: "S-1-5-21-1-2-3-1000".to_string(),
+            })
+        };
+        let everyone = "its DACL grants Everyone (S-1-1-0)";
+        let admins = "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)";
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        let fault = || Error::other("the disk went away");
+        let reset = || Error::other("the controller reset");
+        let held = || Error::from_raw_os_error(proxenos_ipc::ERROR_SHARING_VIOLATION);
+        let locked = || Error::from_raw_os_error(ERROR_LOCK_VIOLATION);
+        let stamp = |secs: u64| Some((SystemTime::UNIX_EPOCH + Duration::from_secs(secs), 100));
+        let w = cfg!(windows);
+        let rig = Rig::new();
+        rig.enroll();
+        let mut poller = rig.poller_at(|| NOW);
+        // (custody_refused rows, read_failed rows), every row checked whole.
+        let rows = || {
+            let events = rig.audit.0.lock().unwrap();
+            let mut counts = (0, 0);
+            for event in events.iter().filter(|e| e.kind == "grant.set_rejected") {
+                let row =
+                    audit_proto::GrantSetRejectedPayload::decode(event.payload.as_slice()).unwrap();
+                assert_eq!(
+                    (row.source.as_str(), row.current_seq, row.candidate_seq),
+                    ("file", 0, 0),
+                    "{row:?}"
+                );
+                match row.reason.as_str() {
+                    "custody_refused" => counts.0 += 1,
+                    "read_failed" => counts.1 += 1,
+                    other => panic!("unexpected reason {other}"),
+                }
+            }
+            counts
+        };
+        assert_eq!(
+            poller.on_read(path, Ok(rig.set_bytes(1, None)), None).await,
+            Some(GrantSetOutcome::Installed { seq: 1 }),
+            "INSTRUMENT: the base install"
+        );
+        // (case, the read, its stamp, the rows after it); `w` picks the
+        // Windows count where 32 and 33 mean another program holds the file.
+        type Step = (
+            &'static str,
+            std::io::Result<Vec<u8>>,
+            Option<proxenos_ipc::FileStamp>,
+            (usize, usize),
+        );
+        let pick = |on_windows: usize, elsewhere: usize| if w { on_windows } else { elsewhere };
+        let steps: Vec<Step> = vec![
+            ("refused", Err(refusal(everyone)), stamp(10), (1, 0)),
+            (
+                "the same refusal of the same file: quiet",
+                Err(refusal(everyone)),
+                stamp(10),
+                (1, 0),
+            ),
+            (
+                "the same refusal, the file replaced",
+                Err(refusal(everyone)),
+                stamp(11),
+                (2, 0),
+            ),
+            (
+                "a different refusal of the same file",
+                Err(refusal(admins)),
+                stamp(11),
+                (3, 0),
+            ),
+            ("a failed read", Err(denied()), stamp(11), (3, 1)),
+            (
+                "the same failure of the same file: quiet",
+                Err(denied()),
+                stamp(11),
+                (3, 1),
+            ),
+            (
+                "the custody latch kept through it: quiet",
+                Err(refusal(admins)),
+                stamp(11),
+                (3, 1),
+            ),
+            (
+                "the failure budget kept through a refusal: quiet",
+                Err(denied()),
+                stamp(11),
+                (3, 1),
+            ),
+            (
+                "the same failure, the file replaced",
+                Err(denied()),
+                stamp(12),
+                (3, 2),
+            ),
+            (
+                "a different failure of the same file",
+                Err(fault()),
+                stamp(12),
+                (3, 3),
+            ),
+            (
+                "another failure of the same kind",
+                Err(reset()),
+                stamp(12),
+                (3, 4),
+            ),
+            (
+                "absent",
+                Err(Error::from(ErrorKind::NotFound)),
+                None,
+                (3, 4),
+            ),
+            (
+                "the same failure right after an absence",
+                Err(reset()),
+                stamp(12),
+                (3, 5),
+            ),
+            (
+                "held: quiet at its first poll",
+                Err(held()),
+                stamp(12),
+                (3, pick(5, 6)),
+            ),
+            (
+                "the failure before it: quiet where it was kept",
+                Err(reset()),
+                stamp(12),
+                (3, pick(5, 7)),
+            ),
+            ("held once more", Err(held()), stamp(12), (3, pick(5, 8))),
+            (
+                "still held at the next poll: reported",
+                Err(held()),
+                stamp(12),
+                (3, pick(6, 8)),
+            ),
+            (
+                "still held, the same version: quiet",
+                Err(held()),
+                stamp(12),
+                (3, pick(6, 8)),
+            ),
+            (
+                "a version written under the hold: reported",
+                Err(held()),
+                stamp(13),
+                (3, pick(7, 9)),
+            ),
+            (
+                "absent again",
+                Err(Error::from(ErrorKind::NotFound)),
+                None,
+                (3, pick(7, 9)),
+            ),
+            (
+                "locked: quiet at its first poll",
+                Err(locked()),
+                stamp(14),
+                (3, pick(7, 10)),
+            ),
+            (
+                "still locked at the next poll: reported",
+                Err(locked()),
+                stamp(14),
+                (3, pick(8, 10)),
+            ),
+            (
+                "a failure after the lock",
+                Err(fault()),
+                stamp(12),
+                (3, pick(9, 11)),
+            ),
+            (
+                "the same refusal after an absence",
+                Err(refusal(admins)),
+                stamp(11),
+                (4, pick(9, 11)),
+            ),
+        ];
+        for (case, read, stamp, expected) in steps {
+            assert_eq!(
+                poller.on_read(path, read, stamp).await,
+                None,
+                "{case}: nothing reached the gate"
+            );
+            assert_eq!(rows(), expected, "{case}: {:?}", rig.audit.kinds());
+            assert_eq!(rig.installed_seq(), Some(1), "{case}: the set stays");
+        }
+        let before = rows();
+        assert_eq!(
+            poller.on_read(path, Ok(rig.set_bytes(2, None)), None).await,
+            Some(GrantSetOutcome::Installed { seq: 2 }),
+            "fixed, the newer set installs"
+        );
+        assert_eq!(poller.on_read(path, Err(fault()), stamp(12)).await, None);
+        assert_eq!(
+            poller.on_read(path, Err(refusal(admins)), stamp(11)).await,
+            None
+        );
+        assert_eq!(
+            rows(),
+            (before.0 + 1, before.1 + 1),
+            "a read that lands re-arms both"
+        );
+        // The same bytes again re-arm too: a failure that recurs on an
+        // unchanged file rows once per recurrence, never silent (D1–D3:
+        // each tighter re-arm let an unread new version go unreported).
+        assert_eq!(
+            poller.on_read(path, Ok(rig.set_bytes(2, None)), None).await,
+            None,
+            "INSTRUMENT: the same bytes are not judged again"
+        );
+        assert_eq!(poller.on_read(path, Err(fault()), stamp(12)).await, None);
+        assert_eq!(
+            poller.on_read(path, Err(refusal(admins)), stamp(11)).await,
+            None
+        );
+        assert_eq!(
+            rows(),
+            (before.0 + 2, before.1 + 2),
+            "the same bytes re-arm both"
+        );
+        // D1: a failure with no version (its metadata unreadable too) rows
+        // again after any read that lands, so a new set delivered that way is
+        // never the failure already reported.
+        assert_eq!(poller.on_read(path, Err(denied()), None).await, None);
+        assert_eq!(
+            poller.on_read(path, Ok(rig.set_bytes(2, None)), None).await,
+            None
+        );
+        assert_eq!(poller.on_read(path, Err(denied()), None).await, None);
+        assert_eq!(
+            rows(),
+            (before.0 + 2, before.1 + 4),
+            "no version: rows again after a read"
+        );
+        // Each WARN names who holds the remedy.
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        let count = |text: &str| logs.matches(text).count();
+        assert_eq!(
+            count("another program has held it open since the last poll"),
+            pick(2, 0),
+            "{logs}"
+        );
+        assert_eq!(count("until that program closes it"), pick(2, 0));
+        assert_eq!(
+            count("another program has held a lock on it since the last poll"),
+            pick(1, 0),
+            "{logs}"
+        );
+        assert_eq!(count("until that program releases it"), pick(1, 0));
+        assert_eq!(count("until proxd's account can read it"), 4, "{logs}");
+        assert_eq!(count("until the read succeeds"), pick(6, 11), "{logs}");
+    }
+
+    /// SV-Y's latent per-tick row: a blocking read that panics on every tick
+    /// is ONE failure to the read-failure budget, whatever task id each
+    /// tick's `JoinError` names, so it appends one `read_failed` row, not one
+    /// per tick.
+    #[tokio::test]
+    async fn a_read_task_that_fails_every_tick_appends_one_row() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global (F-51).
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let rig = Rig::new();
+        rig.enroll();
+        let mut poller = rig.poller_at(|| NOW);
+        let path = Path::new("mesh/grant-set.bin");
+        for _ in 0..3 {
+            let join = tokio::task::spawn_blocking(|| -> Vec<u8> {
+                panic!("INSTRUMENT: a read that panics")
+            })
+            .await
+            .expect_err("INSTRUMENT: the read task panicked");
+            assert!(join.is_panic(), "INSTRUMENT: {join}");
+            assert_eq!(
+                poller
+                    .on_read(path, Err(blocking_read_failed(&join)), None)
+                    .await,
+                None
+            );
+        }
+        assert_eq!(
+            rig.audit.kinds(),
+            vec!["grant.set_rejected".to_owned()],
+            "one row for three ticks"
+        );
+        assert_eq!(
+            rig.audit
+                .last::<audit_proto::GrantSetRejectedPayload>()
+                .reason,
+            "read_failed"
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            logs.matches("its read did not complete (the blocking read panicked)")
+                .count(),
+            1,
+            "the WARN says the read did not complete, not that the file is unreadable: {logs}"
+        );
+    }
+
+    /// SV-Y's O1: a tick that reads nothing (a refused, a failed or an absent
+    /// file) still judges the aging band. That is the seat these rows are
+    /// about: one whose newer set is not arriving.
+    #[tokio::test]
+    async fn a_tick_that_reads_nothing_still_judges_the_aging_band_table() {
+        use std::io::{Error, ErrorKind};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CLOCK: AtomicU64 = AtomicU64::new(0);
+        const HALF_CEILING: u64 = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS / 2;
+        let path = Path::new("mesh/grant-set.bin");
+        type Read = fn() -> std::io::Result<Vec<u8>>;
+        let reads: Vec<(&str, Read)> = vec![
+            ("refused", || {
+                Err(Error::from(proxenos_ipc::CustodyRefusal {
+                    path: Path::new("mesh/grant-set.bin").to_path_buf(),
+                    found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                    account: "S-1-5-21-1-2-3-1000".to_string(),
+                }))
+            }),
+            ("failed", || Err(Error::from(ErrorKind::PermissionDenied))),
+            ("absent", || Err(Error::from(ErrorKind::NotFound))),
+        ];
+        for (case, read) in reads {
+            CLOCK.store(NOW, Ordering::SeqCst);
+            let rig = Rig::new();
+            rig.enroll();
+            let mut poller = rig.poller_at(|| CLOCK.load(Ordering::SeqCst));
+            let aging = || {
+                rig.audit
+                    .kinds()
+                    .iter()
+                    .filter(|k| *k == "grant.set_aging")
+                    .count()
+            };
+            assert_eq!(
+                poller.on_read(path, Ok(rig.set_bytes(1, None)), None).await,
+                Some(GrantSetOutcome::Installed { seq: 1 }),
+                "INSTRUMENT: {case}: the base install"
+            );
+            assert_eq!(aging(), 0, "INSTRUMENT: {case}: not yet in the band");
+            CLOCK.store(NOW + HALF_CEILING + 1, Ordering::SeqCst);
+            assert_eq!(poller.on_read(path, read(), None).await, None);
+            assert_eq!(aging(), 1, "{case}: {:?}", rig.audit.kinds());
+        }
     }
 
     /// Astra review A8-02 and the pre-check, the grant set's boot read: a set
@@ -1562,9 +2157,11 @@ mod tests {
     }
 
     /// Astra review A8-02, the call sites, on every lane: the poller reads
-    /// through the custody reader off the async thread, judges the read with
-    /// the latch, WARNs on a refusal and hands the tick the bytes, in that
-    /// order; the boot check reads through the same reader.
+    /// through the custody reader off the async thread and hands the read to
+    /// `on_read`, which WARNs and appends its row on a failed read, judges the
+    /// read with the latch, WARNs and appends its row on a refusal, and hands
+    /// the tick the bytes, in that order; the boot check reads through the
+    /// same reader.
     #[test]
     fn the_grant_set_is_read_through_the_custody_reader_at_boot_and_each_tick() {
         let code: String = include_str!("install.rs")
@@ -1591,18 +2188,48 @@ mod tests {
             task.find(needle)
                 .unwrap_or_else(|| panic!("the poller lacks `{needle}`: {task}"))
         };
-        let latch = at("let mut refusals = proxenos_ipc::RefusalLatch::default();");
+        let blocking = at("tokio::task::spawn_blocking(move || {");
         let read = at(reader);
-        let gated = at(".filter(|e| proxenos_ipc::custody_refusal(e).is_some())");
+        let gated = at(".filter(|e| e.kind() != std::io::ErrorKind::NotFound)");
         let stamped = at(concat!("proxenos_ipc::file", "_stamp(&path)"));
-        let judged = at("let (bytes, refused) = refusals.judge(read, stamp);");
+        let joined = at("unwrap_or_else(|e| (Err(blocking_read_failed(&e)), None))");
+        let judged = at("poller.on_read(&set_path, read, stamp).await;");
         assert!(
-            read < gated && gated < stamped && stamped < judged,
-            "a stamp only for a refusal, taken off the async thread"
+            blocking < read && read < gated && gated < stamped && stamped < judged,
+            "a stamp only for a file that is there, taken off the async thread"
         );
-        let warn = at("tracing::warn!(");
-        let tick = at("poller.on_tick(bytes).await;");
-        assert!(latch < read && read < judged && judged < warn && warn < tick);
+        assert!(joined < judged, "a failed read task gets the fixed text");
+        // Whitespace-blind: rustfmt decides where the calls wrap.
+        let on_read = production
+            .split_once("pub(crate) async fn on_read(")
+            .expect("the poller's read judge")
+            .1
+            .split_once("\n    }\n")
+            .expect("on_read is unclosed")
+            .0
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let at = |needle: &str| {
+            on_read
+                .find(needle)
+                .unwrap_or_else(|| panic!("on_read lacks `{needle}`: {on_read}"))
+        };
+        let failed_warn = at("tracing::warn!(");
+        let failed_row = at("REJECT_REASON_READ_FAILED, GrantSetSource::File,");
+        let judged = at("let (bytes, refused) = self.refusals.judge(read, stamp);");
+        let custody = &on_read[judged..];
+        let warn = custody.find("tracing::warn!(").expect("the custody WARN");
+        let row = custody
+            .find("REJECT_REASON_CUSTODY, GrantSetSource::File,")
+            .expect("the custody row");
+        let tick = custody.find("self.on_tick(bytes).await").expect("the tick");
+        assert!(failed_warn < failed_row && failed_row < judged);
+        assert!(warn < row && row < tick);
+        assert!(
+            !on_read.contains("return"),
+            "every read reaches the tick, so the aging band is judged"
+        );
         let boot = production
             .split_once("pub(crate) async fn refuse_grant_set_out_of_custody(")
             .expect("the boot check")
@@ -1880,6 +2507,96 @@ mod tests {
             .expect("the poller does not panic");
     }
 
+    /// SV-Y3's G-A, the task's glue on every Unix lane: a grant-set file the
+    /// process cannot read rows `read_failed`, and a NEW version put in its
+    /// place while it stays unreadable rows again. The task's stamp on a
+    /// failed read is what tells the versions apart; without it the new set,
+    /// a revocation included, would be the failure already reported. As root
+    /// the file reads anyway, so the rig cannot run and says so.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unreadable_set_replaced_while_unreadable_rows_again_through_the_task() {
+        use std::io::Write as _;
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let rig = Rig::new();
+        rig.enroll();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grant-set.bin");
+        // Created unreadable (mode 000) and written through the creating
+        // handle, then renamed into place: the poller never sees it readable.
+        let put_unreadable = |bytes: &[u8], name: &str| {
+            let staged = dir.path().join(name);
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o000)
+                .open(&staged)
+                .expect("INSTRUMENT: create the unreadable file");
+            file.write_all(bytes).unwrap();
+            drop(file);
+            std::fs::rename(&staged, &path).unwrap();
+        };
+        put_unreadable(b"v1", "staged-1");
+        if std::fs::read(&path).is_ok() {
+            eprintln!(
+                "DEFERRED[root]: a mode-000 file is readable to this process (root), so \
+                 an unreadable grant-set file cannot be made here"
+            );
+            // Readable again for the tempdir's removal.
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            return;
+        }
+        let read_failed = || {
+            rig.audit
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.kind == "grant.set_rejected")
+                .filter(|e| {
+                    audit_proto::GrantSetRejectedPayload::decode(e.payload.as_slice())
+                        .unwrap()
+                        .reason
+                        == "read_failed"
+                })
+                .count()
+        };
+        let wait_for = |rows: usize| async move {
+            for _ in 0..500 {
+                if read_failed() >= rows {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(grant_set_file_task(
+            rig.plane.clone(),
+            rig.audit.clone(),
+            rig.root_pub(),
+            path.clone(),
+            Duration::from_millis(20),
+            None,
+            false,
+            shutdown.clone(),
+        ));
+        wait_for(1).await;
+        assert_eq!(read_failed(), 1, "INSTRUMENT: the unreadable file rows");
+        // A new version (another length, so another stamp whatever the
+        // clock's grain), still unreadable.
+        put_unreadable(b"version two, unreadable too", "staged-2");
+        wait_for(2).await;
+        assert_eq!(read_failed(), 2, "the new version rows again");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(read_failed(), 2, "and only once, not once per poll");
+        assert_eq!(rig.installed_seq(), None, "nothing was installed");
+        shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the poller exits on shutdown")
+            .expect("the poller does not panic");
+    }
+
     /// Astra review A8-02, the poller's glue on Windows, through the real
     /// task: a grant-set file that comes to grant another principal keeps the
     /// installed set at every later poll, a newer set written into it
@@ -1954,6 +2671,26 @@ mod tests {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(warned(), first, "not one per poll");
+        // The operator ruling of 2026-10-16: one row per WARN, each a custody
+        // refusal (a write in flight is no read failure).
+        let reasons: Vec<String> = rig
+            .audit
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "grant.set_rejected")
+            .map(|e| {
+                audit_proto::GrantSetRejectedPayload::decode(e.payload.as_slice())
+                    .unwrap()
+                    .reason
+            })
+            .collect();
+        assert_eq!(
+            reasons,
+            vec!["custody_refused".to_owned(); first],
+            "one grant.set_rejected row per WARN"
+        );
         let logs = std::fs::read_to_string(log.path()).unwrap();
         assert!(
             logs.contains("(S-1-1-0)") && logs.contains("/reset"),

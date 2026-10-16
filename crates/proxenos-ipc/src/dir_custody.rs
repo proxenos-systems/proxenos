@@ -479,7 +479,8 @@ pub fn file_stamp(path: &Path) -> Option<FileStamp> {
 /// is judged once per delivered artifact. A different refusal, or the same one
 /// on a file replaced since (another modification time or length), WARNs
 /// again, so a second refused delivery is never silent. A read that succeeds
-/// or finds no file re-arms it; any other failure leaves it as it was.
+/// or finds no file re-arms it; any other failure leaves it as it was. The
+/// grant-set poller appends its `grant.set_rejected` row on the same budget.
 #[derive(Debug, Default)]
 pub struct RefusalLatch {
     warned: Option<(String, Option<FileStamp>)>,
