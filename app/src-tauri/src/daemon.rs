@@ -153,6 +153,29 @@ impl DaemonSession {
         }
     }
 
+    /// What a status ping's outcome reports. A ping that finds the
+    /// CONNECTION dead reports disconnected and leaves the drop (and its WARN
+    /// and event) to the slot guard, like every other command. A ping a live
+    /// daemon answers oddly (a wire error, an odd frame) reports CONNECTED,
+    /// with a WARN: the session stays in the slot, so the frontend must keep
+    /// showing it — an error here would read as disconnected there
+    /// (`transition`'s catch) and clear the jobs list while the job watchers
+    /// keep polling the kept session.
+    fn status_after(&self, ping: Result<proto::server_frame::Body, AppError>) -> DaemonStatus {
+        match ping {
+            Ok(_) => self.status(),
+            Err(_) if self.transport_failure.is_some() => DaemonStatus::disconnected(),
+            Err(e) => {
+                tracing::warn!(
+                    code = %e.code,
+                    error = %e.message,
+                    "daemon answered the status ping oddly; keeping the session"
+                );
+                self.status()
+            }
+        }
+    }
+
     pub(crate) async fn round_trip(
         &mut self,
         body: proto::client_frame::Body,
@@ -383,32 +406,46 @@ pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Daemo
 }
 
 /// `daemon_status`'s body, over the state itself so a test can drive it.
-///
-/// A ping that finds the CONNECTION dead reports disconnected and leaves the
-/// drop (and its WARN and event) to the slot guard, like every other
-/// command. A ping a live daemon answers oddly (a wire error, an odd frame)
-/// reports CONNECTED, with a WARN: the session stays in the slot, so the
-/// frontend must keep showing it — an error here would read as disconnected
-/// there (`transition`'s catch) and clear the jobs list while the job
-/// watchers keep polling the kept session.
-pub(crate) async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
+async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());
     };
-    match session
+    let ping = session
         .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
-        .await
+        .await;
+    Ok(session.status_after(ping))
+}
+
+/// [`status_of`] for a caller that holds something other commands need
+/// while it waits — the Linux refresh holds its operation lock, which
+/// Restart, the way out of a hung daemon, also takes. The slot wait and the
+/// ping both end at `deadline`. A ping cut off there marks the connection
+/// failed, so the slot drops the session on release: `round_trip` does not
+/// match replies to request ids, and with the ping sent and its reply unread
+/// the next command would read this reply as its own.
+#[cfg(target_os = "linux")]
+pub(crate) async fn status_within(
+    state: &DaemonState,
+    deadline: std::time::Duration,
+) -> Result<DaemonStatus, tokio::time::error::Elapsed> {
+    let end = tokio::time::Instant::now() + deadline;
+    let mut slot = tokio::time::timeout_at(end, state.lock()).await?;
+    let Some(session) = slot.as_mut() else {
+        return Ok(DaemonStatus::disconnected());
+    };
+    match tokio::time::timeout_at(
+        end,
+        session.round_trip(proto::client_frame::Body::Ping(proto::PingRequest {})),
+    )
+    .await
     {
-        Ok(_) => Ok(session.status()),
-        Err(_) if session.transport_failure.is_some() => Ok(DaemonStatus::disconnected()),
-        Err(e) => {
-            tracing::warn!(
-                code = %e.code,
-                error = %e.message,
-                "daemon answered the status ping oddly; keeping the session"
-            );
-            Ok(session.status())
+        Ok(ping) => Ok(session.status_after(ping)),
+        Err(elapsed) => {
+            session
+                .transport_failure
+                .get_or_insert_with(|| format!("no answer to a status ping within {deadline:?}"));
+            Err(elapsed)
         }
     }
 }
