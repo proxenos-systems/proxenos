@@ -1,0 +1,16 @@
+{"head": "b5e5e2c75cbcbb435a74a29f206cf6786bcd512f", "tracked_tree_clean": true}
+{"group": "0188", "splice": "none (baseline)", "rc": 0, "ran": 7, "failed": []}
+{"group": "rule1", "splice": "none (baseline)", "rc": 0, "ran": 1, "failed": []}
+{"group": "0189", "splice": "none (baseline)", "rc": 0, "ran": 2, "failed": []}
+{"group": "RT2-03", "splice": "none (baseline)", "rc": 0, "ran": 5, "failed": []}
+{"group": "0188", "splice": "allow-list removed (every target at every level)", "rc": 100, "ran": 7, "failed": ["local_twin::the_journal_names_no_client", "logging::tests::a_bridged_log_record_keeps_its_target", "logging::tests::only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says"], "discriminates": true}
+{"group": "0188", "splice": "identifying fields printed", "rc": 100, "ran": 7, "failed": ["logging::tests::no_line_prints_an_identifying_field", "publish_pushes_notify_and_tears_down_the_revoked_member"], "discriminates": true}
+{"group": "0188", "splice": "default Full formatter (span fields printed)", "rc": 100, "ran": 7, "failed": ["logging::tests::a_bridged_log_record_keeps_its_target", "logging::tests::no_line_carries_an_enclosing_spans_fields", "logging::tests::no_line_prints_an_identifying_field", "logging::tests::only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says", "publish_pushes_notify_and_tears_down_the_revoked_member"], "discriminates": true}
+{"group": "rule1", "splice": "UnknownTier arm removed (refusal names the tier)", "rc": 100, "ran": 1, "failed": ["access::tests::a_tier_mismatch_is_refused_as_an_unknown_issuer"], "discriminates": true}
+{"group": "0189", "splice": "root back on the mint line", "rc": 100, "ran": 2, "failed": ["no_route_logs_a_per_root_identifier"], "discriminates": true}
+{"group": "0189", "splice": "root back on the bind line", "rc": 100, "ran": 2, "failed": ["no_route_logs_a_per_root_identifier"], "discriminates": true}
+{"group": "0189", "splice": "rail transport error keeps its URL", "rc": 100, "ran": 2, "failed": ["appstore::client::tests::a_rail_transport_error_names_no_transaction"], "discriminates": true}
+{"group": "RT2-03", "splice": "a non-relay plan mapped to PAID (every app_store plan)", "rc": 100, "ran": 5, "failed": ["a_plan_outside_the_table_mints_nothing", "another_plans_active_row_does_not_revive_a_lapsed_paid_row", "mixed_rows_select_only_the_paid_row_in_either_order"], "discriminates": true}
+{"group": "RT2-03", "splice": "tier filter removed (pre-RT2-03 candidates)", "rc": 100, "ran": 5, "failed": ["a_plan_outside_the_table_mints_nothing", "another_plans_active_row_does_not_revive_a_lapsed_paid_row", "mixed_rows_select_only_the_paid_row_in_either_order"], "discriminates": true}
+{"group": "RT2-03", "splice": "tier applied after selection (first redeemable row by id)", "rc": 100, "ran": 5, "failed": ["a_plan_outside_the_table_mints_nothing", "mixed_rows_select_only_the_paid_row_in_either_order"], "discriminates": true}
+{"group": "RT2-03", "splice": "clamp removed (flat 7-day validity)", "rc": 100, "ran": 5, "failed": ["mixed_rows_select_only_the_paid_row_in_either_order", "the_expiry_is_clamped_to_the_period_end_plus_grace"], "discriminates": true}
