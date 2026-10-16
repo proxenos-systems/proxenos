@@ -52,6 +52,10 @@ mod pipe_server;
 // Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
 #[cfg(windows)]
 mod pipe_security;
+// Windows-only (gortyn/phase-8 review W3): whether this process's token holds
+// a group, enabled — the network-logon read behind the serve_agent refusal.
+#[cfg(windows)]
+mod token_groups;
 // `mesh` feature only (ADR 0015): the graduated mesh transport seam —
 // `MeshTransport`/`MeshConn`/`MeshStream` with `IrohTransport` behind it, plus
 // the H1 `after_handshake` admission gate. OFF by default so the workspace
@@ -104,6 +108,8 @@ pub use peer::read_peer_info;
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
+#[cfg(windows)]
+pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]
 pub use transport::{
     AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,

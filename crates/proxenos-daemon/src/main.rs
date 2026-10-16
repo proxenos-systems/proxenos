@@ -163,6 +163,13 @@ async fn main() -> anyhow::Result<()> {
         launch.ssh_agent_socket.as_deref(),
         cfg!(target_os = "windows"),
     )?;
+    // gortyn/phase-8 review W3: and on a Windows NETWORK logon, where the
+    // OpenSSH agent lists keys but signs nothing — refused here, naming the
+    // cause, rather than spending every peer's uses on `upstream_refused`.
+    #[cfg(windows)]
+    config::refuse_serve_agent_on_network_logon(&mesh_file, || {
+        proxenos_ipc::current_token_has_enabled_group(proxenos_ipc::NETWORK_LOGON_SID)
+    })?;
 
     // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
     // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
@@ -187,6 +194,15 @@ async fn main() -> anyhow::Result<()> {
     let socket_path = default_socket_path(uid);
     #[cfg(windows)]
     let pipe_name = proxenos_ipc::host_pipe_name().context("resolve the daemon's pipe name")?;
+    // gortyn/phase-8 review W30: the HOST pipe's held name refuses here,
+    // phrased, before the store opens and reconcile runs — not only at the
+    // bind ~1,200 lines on, as an unphrased "Access is denied". The twin's
+    // early check below is the model; the bind stays the authority.
+    #[cfg(windows)]
+    {
+        let pipe = std::path::Path::new(&pipe_name);
+        classify_host_pipe(pipe, proxenos_ipc::pipe_exists(pipe))?;
+    }
     // gortyn/8.3 (P8-18, P8-19): the Windows door's early refusals, before the
     // store opens — the Unix block's below, for a pipe. Its NAME derives from
     // the pipe this daemon will serve; an upstream that names it refuses; and a
@@ -2489,6 +2505,45 @@ fn seat_pin_lookup(
     Arc::new(move |seat: &str| pins.pinned_keys(seat).map_err(|e| e.to_string()))
 }
 
+/// The early look at the daemon's HOST pipe name, before the store opens
+/// (gortyn/phase-8 code security review, W30) — `classify_door_pipe`'s
+/// (`agent::host_door`) twin, for the host pipe and for the same reason: the
+/// first-instance bind refuses a held name only after the store opened, the
+/// backend doctor ran and `reconcile_at_startup` orphaned every live sandbox,
+/// and its error ("failed to bind socket at …: Access is denied") reads as a
+/// permission fault, naming no other daemon. Under a seat task's restart loop
+/// that is a reconcile-and-die cycle.
+///
+/// A listed name REFUSES (a pipe lives only while a server handle is open: a
+/// listed name has a live holder — a proxd of this account still exiting, a
+/// second proxd, perhaps another user's, since the pipe name is not
+/// per-user, or another process). A listing that FAILED does not refuse: the
+/// bind is the authority and refuses a held name on its own. Pure over
+/// `proxenos_ipc::pipe_exists`'s answer, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn classify_host_pipe(pipe: &std::path::Path, listed: std::io::Result<bool>) -> anyhow::Result<()> {
+    match listed {
+        Ok(false) => Ok(()),
+        Ok(true) => anyhow::bail!(
+            "the daemon's pipe {} is already held: by a proxd of this account that has not \
+             finished exiting (if proxd was just restarted, start it again once the old one \
+             is gone), by another daemon — perhaps another user's proxd, since the pipe \
+             name is not per-user — or by another process holding the name. Refusing to \
+             start before the store opens.",
+            pipe.display()
+        ),
+        Err(error) => {
+            tracing::warn!(
+                pipe = %pipe.display(),
+                %error,
+                "could not list the pipe namespace to check the daemon's pipe name early; \
+                 the bind will still refuse a name another process holds"
+            );
+            Ok(())
+        }
+    }
+}
+
 /// `main.rs` with every `//` comment removed, for the source scrapes that pin
 /// main's startup order (gortyn/4.6 review round 2). A scrape matches CODE,
 /// so a commented-out call can never satisfy one. A `//` inside a string
@@ -2826,6 +2881,56 @@ mod nofile_tests {
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
         assert!(raise < store && raise < bind);
+    }
+}
+
+/// gortyn/phase-8 review W30: the host pipe's early held-name refusal.
+#[cfg(test)]
+mod host_pipe_tests {
+    use std::path::Path;
+
+    /// The decision, every lane: an absent name proceeds; a held one refuses
+    /// naming the pipe and that another daemon (another user's) may hold it;
+    /// a failed listing proceeds (the bind decides).
+    #[test]
+    fn a_held_host_pipe_refuses_early_and_a_failed_listing_defers_to_the_bind() {
+        let pipe = Path::new("\\\\.\\pipe\\proxenos");
+        super::classify_host_pipe(pipe, Ok(false)).expect("an absent name binds");
+        let text = super::classify_host_pipe(pipe, Ok(true))
+            .expect_err("a held name must refuse")
+            .to_string();
+        for named in [
+            "\\\\.\\pipe\\proxenos",
+            "another daemon",
+            "another user's proxd",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+        super::classify_host_pipe(pipe, Err(std::io::Error::other("listing failed")))
+            .expect("a failed listing defers to the bind");
+    }
+
+    /// The call site: on Windows, with the listing of the daemon's own pipe
+    /// name, before the store opens and before the bind.
+    #[test]
+    fn main_checks_the_host_pipe_name_before_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let call = body
+            .find("classify_host_pipe(pipe, proxenos_ipc::pipe_exists(pipe))?;")
+            .expect("main checks the host pipe name");
+        let pipe = body
+            .find("let pipe = std::path::Path::new(&pipe_name);")
+            .expect("the checked name is the daemon's pipe name");
+        let store = body.find("Store::open(").expect("main opens the store");
+        let bind = body
+            .find("Listener::bind_pipe(pipe_name)")
+            .expect("main binds the host pipe");
+        assert!(pipe < call && call < store && store < bind);
+        assert!(
+            body[..pipe].trim_end().ends_with("#[cfg(windows)]\n    {"),
+            "the check is the Windows arm's"
+        );
     }
 }
 

@@ -402,6 +402,47 @@ pub fn refuse_serve_agent_if_unsatisfiable(
     Ok(())
 }
 
+/// `[mesh].serve_agent` refuses STARTUP on a NETWORK logon (gortyn/phase-8
+/// code security review, W3; operator ruling 2026-10-16) — a Windows token
+/// carrying the enabled `NETWORK` group (`S-1-5-2`), e.g. a proxd started from
+/// an SSH session. The OpenSSH agent lists keys to such a client but refuses
+/// every sign (M8.1, measured on mjolnir at all three impersonation levels;
+/// the cause is not known), and nothing else would say so: the startup probe
+/// connects, passes and logs `probe=ok`, and each peer sign then SPENDS its
+/// grant use and fails `upstream_refused`, the text a missing key gives.
+///
+/// `network_logon` is the token read (`main` passes
+/// `proxenos_ipc::current_token_has_enabled_group(NETWORK_LOGON_SID)`, Windows
+/// only), taken only when `serve_agent` is set; a read that fails refuses too
+/// (fail closed: a seat that cannot tell must not spend uses it may not sign
+/// for). Pure over that answer so its table runs on every lane. S4U (saga's
+/// batch logon) is not a network logon and is not judged here.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn refuse_serve_agent_on_network_logon(
+    mesh: &Option<MeshFileConfig>,
+    network_logon: impl FnOnce() -> std::io::Result<bool>,
+) -> anyhow::Result<()> {
+    if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
+        return Ok(());
+    }
+    match network_logon() {
+        Ok(false) => Ok(()),
+        Ok(true) => anyhow::bail!(
+            "[mesh] serve_agent = true, but this proxd runs from a network logon (its token \
+             holds the enabled NETWORK group, S-1-5-2; an SSH session is one): the OpenSSH \
+             agent lists keys to such a process but refuses to sign for it, so every \
+             forwarded sign would spend a grant use and fail upstream_refused. Start proxd \
+             from an interactive logon (the seat's Interactive scheduled task), or remove \
+             serve_agent."
+        ),
+        Err(error) => anyhow::bail!(
+            "[mesh] serve_agent = true, but whether this proxd runs from a network logon \
+             could not be read ({error}); refusing to serve signs that may all fail. Start \
+             proxd from an interactive logon, or remove serve_agent."
+        ),
+    }
+}
+
 /// The OpenSSH-for-Windows agent service's pipe: the value a Windows seat
 /// names as its upstream (gortyn/8.1; the service sets no `SSH_AUTH_SOCK`,
 /// measured on mjolnir at gortyn/8.0).
@@ -1598,6 +1639,74 @@ mod tests {
             // gortyn/8.1 (P8-11): the remedy names the Windows pipe too.
             assert!(text.contains(WINDOWS_AGENT_PIPE), "{text}");
         }
+    }
+
+    /// W3 (gortyn/phase-8 review): `serve_agent` on a network logon refuses,
+    /// naming the cause and the remedy; so does a token read that failed; an
+    /// interactive logon serves; and with `serve_agent` off the token is never
+    /// read (a seat that serves nothing, saga's S4U runner, asks nothing).
+    #[test]
+    fn serve_agent_refuses_startup_on_a_network_logon_table() {
+        let with_agent = |serve_agent: Option<bool>| {
+            Some(MeshFileConfig {
+                serve_agent,
+                ..empty_mesh()
+            })
+        };
+        for mesh in [None, with_agent(None), with_agent(Some(false))] {
+            refuse_serve_agent_on_network_logon(&mesh, || -> std::io::Result<bool> {
+                panic!("the token is read only when serve_agent is set")
+            })
+            .unwrap_or_else(|e| panic!("off asks for nothing: {e}"));
+        }
+        let on = with_agent(Some(true));
+        refuse_serve_agent_on_network_logon(&on, || Ok(false))
+            .unwrap_or_else(|e| panic!("an interactive logon serves: {e}"));
+        let text = refuse_serve_agent_on_network_logon(&on, || Ok(true))
+            .expect_err("a network logon must refuse")
+            .to_string();
+        for named in [
+            "serve_agent",
+            "network logon",
+            "S-1-5-2",
+            "interactive logon",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+        let text = refuse_serve_agent_on_network_logon(&on, || {
+            Err(std::io::Error::other("the token read failed"))
+        })
+        .expect_err("an unreadable token must refuse")
+        .to_string();
+        assert!(text.contains("the token read failed"), "{text}");
+    }
+
+    /// W3's call site: `main` runs the refusal on Windows, with the NETWORK
+    /// group's read, before the store opens (so a refused seat orphans
+    /// nothing and binds nothing).
+    #[test]
+    fn main_refuses_serve_agent_on_a_network_logon_before_the_store_opens() {
+        let main = crate::main_rs_code();
+        let store = main.find("Store::open(").expect("main opens the store");
+        let calls: Vec<usize> = main
+            .match_indices("config::refuse_serve_agent_on_network_logon(")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(calls.len(), 1, "main calls the network-logon refusal once");
+        assert!(calls[0] < store, "the refusal runs before the store opens");
+        let before = &main[..calls[0]];
+        assert!(
+            before.trim_end().ends_with("#[cfg(windows)]"),
+            "the call is the Windows arm's"
+        );
+        let call = &main[calls[0]..];
+        let call = &call[..call.find(")?;").expect("the call ends")];
+        assert!(
+            call.contains(
+                "proxenos_ipc::current_token_has_enabled_group(proxenos_ipc::NETWORK_LOGON_SID)"
+            ),
+            "the read is the NETWORK group's: {call}"
+        );
     }
 
     /// A `[mesh]` table with every key absent.
