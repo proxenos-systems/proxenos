@@ -66,12 +66,6 @@ use std::process::Command;
 /// The systemd user-unit name (the `systemctl --user` target).
 const UNIT_NAME: &str = "proxd.service";
 
-/// The file a refresh writes beside the stable `proxd` when it could not put
-/// the old set back ([`InstallFailed::set_whole`] false). A rollback whose
-/// failure was removing a file new to the set leaves no `.prev` behind, so
-/// the `.prev` names alone would not show every such dir.
-const INSTALL_INCOMPLETE: &str = "install-incomplete";
-
 /// The default loopback inference-endpoint address written into a freshly
 /// created `config.toml` (matches launchd.rs + the daemon README example).
 const DEFAULT_HTTP_LISTEN: &str = "127.0.0.1:8645";
@@ -234,11 +228,13 @@ fn bundle_plan(proxd_source: &Path, stable: &Path) -> (Vec<(PathBuf, PathBuf)>, 
 /// VMM (which the stopped unit, started again on failure, would run). Every
 /// file is STAGED beside its destination before any name moves; then each
 /// stale sibling, and each install with `proxd` LAST, first moves the file it
-/// replaces aside to `<dest>.prev` (a rename, so it is never half there). On
-/// any failure every `.prev` is renamed back and a file new to the set is
-/// removed, newest first; the `.prev` files go only once every name has
-/// moved. A directory at a destination fails the install (a stale one too).
-/// The staged temps are removed on failure.
+/// replaces aside to a name nothing holds ([`free_aside_name`]: `<dest>.prev`,
+/// else `<dest>.prev-N`; a rename, so it is never half there). On any failure
+/// each file moved aside is renamed back from the exact name it went to, and a
+/// file new to the set is removed, newest first; the aside files go only once
+/// every name has moved. An earlier install's leftover `.prev` is never
+/// renamed over, restored or removed. A directory at a destination fails the
+/// install (a stale one too). The staged temps are removed on failure.
 ///
 /// If putting the old set back fails too, the failure says so
 /// ([`InstallFailed::set_whole`] false): the stable dir may then hold a MIXED
@@ -263,8 +259,8 @@ fn deploy_bundled_copies(
     /// One destination the install has moved, recorded once its step is done.
     struct Moved {
         dest: PathBuf,
-        /// Its old file was moved aside to `<dest>.prev`.
-        old_aside: bool,
+        /// The name its old file was moved aside to, if it had one.
+        aside: Option<PathBuf>,
         /// A new file was renamed in.
         new_in: bool,
     }
@@ -281,7 +277,7 @@ fn deploy_bundled_copies(
             .map(|dest| (dest, false))
             .chain(installs.iter().map(|(_, dest)| (dest, true)));
         for (dest, install) in steps {
-            let old_aside = match std::fs::symlink_metadata(dest) {
+            let aside = match std::fs::symlink_metadata(dest) {
                 Ok(m) if m.is_dir() => {
                     return Err(AppError::local(
                         "io",
@@ -289,12 +285,13 @@ fn deploy_bundled_copies(
                     ));
                 }
                 Ok(_) => {
-                    rename(dest, &dest.with_extension("prev")).map_err(|e| {
+                    let aside = free_aside_name(dest)?;
+                    rename(dest, &aside).map_err(|e| {
                         AppError::local("io", format!("move aside {}: {e}", dest.display()))
                     })?;
-                    true
+                    Some(aside)
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => {
                     return Err(AppError::local(
                         "io",
@@ -305,7 +302,7 @@ fn deploy_bundled_copies(
             let installed = install.then(|| rename(&dest.with_extension("tmp"), dest));
             moved.push(Moved {
                 dest: dest.clone(),
-                old_aside,
+                aside,
                 new_in: matches!(installed, Some(Ok(()))),
             });
             if let Some(Err(e)) = installed {
@@ -318,16 +315,16 @@ fn deploy_bundled_copies(
         Ok(())
     })();
     let Err(error) = outcome else {
-        // Best effort: a `.prev` left behind is a name nothing runs.
-        for m in moved.iter().filter(|m| m.old_aside) {
-            let _ = std::fs::remove_file(m.dest.with_extension("prev"));
+        // Best effort: an aside file left behind is a name nothing runs.
+        for aside in moved.iter().filter_map(|m| m.aside.as_ref()) {
+            let _ = std::fs::remove_file(aside);
         }
         return Ok(());
     };
     let mut unrestored: Vec<String> = Vec::new();
     for m in moved.iter().rev() {
-        let restored = if m.old_aside {
-            rename(&m.dest.with_extension("prev"), &m.dest)
+        let restored = if let Some(aside) = &m.aside {
+            rename(aside, &m.dest)
         } else if m.new_in {
             std::fs::remove_file(&m.dest)
         } else {
@@ -359,39 +356,33 @@ fn deploy_bundled_copies(
     })
 }
 
-/// Refuse while the stable dir shows an install that did not finish: a
-/// `<name>.prev` for `proxd` or a [`BUNDLED_SIBLINGS`] entry, or the
-/// [`INSTALL_INCOMPLETE`] marker. The dir may then hold a MIXED set, which
-/// `enable()` (it never recopies an installed set) and a plain restart would
-/// start as it is. A `.prev` a finished install failed to remove refuses too
-/// — a false refusal the user clears by hand is the safe side — and so does
-/// a name that cannot be stat'ed.
-fn refuse_incomplete_install(stable: &Path) -> Result<(), AppError> {
-    let leftovers: Vec<String> = BUNDLED_SIBLINGS
-        .into_iter()
-        .chain(["proxd"])
-        .map(|name| stable.with_file_name(name).with_extension("prev"))
-        .chain([stable.with_file_name(INSTALL_INCOMPLETE)])
-        .filter(|p| {
-            !matches!(std::fs::symlink_metadata(p),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        })
-        .map(|p| p.display().to_string())
-        .collect();
-    if leftovers.is_empty() {
-        return Ok(());
+/// The name [`deploy_bundled_copies`] moves `dest`'s old file aside to: the
+/// first of `<dest>.prev`, `<dest>.prev-1`, `<dest>.prev-2`, … that nothing
+/// holds. An existing `.prev` is an earlier unfinished install's copy of the
+/// older build — the file a by-hand recovery puts back
+/// (`docs/architecture/linux-packaging.md`) — so a later install must never
+/// rename over it (#665 delta). A name that cannot be stat'ed fails the
+/// install rather than being guessed free. (A name taken between the check
+/// and the rename would still be replaced: `std::fs::rename` has no
+/// no-replace form, and the dir is the user's own.)
+fn free_aside_name(dest: &Path) -> Result<PathBuf, AppError> {
+    let candidates = std::iter::once(dest.with_extension("prev"))
+        .chain((1..=u32::MAX).map(|n| dest.with_extension(format!("prev-{n}"))));
+    for candidate in candidates {
+        match std::fs::symlink_metadata(&candidate) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Ok(_) => {}
+            Err(e) => {
+                return Err(AppError::local(
+                    "io",
+                    format!("stat {}: {e}", candidate.display()),
+                ));
+            }
+        }
     }
-    let dir = stable.parent().unwrap_or(stable);
     Err(AppError::local(
-        "unavailable",
-        format!(
-            "an earlier daemon update did not finish, so {} may hold files from two builds \
-             (left behind: {}); the daemon is not started on them. Make sure that folder holds \
-             one build's proxd, firecracker and proxenos-factor (each NAME.prev is the older \
-             build's NAME), remove the files listed, then try again",
-            dir.display(),
-            leftovers.join(", ")
-        ),
+        "io",
+        format!("no free name to move {} aside to", dest.display()),
     ))
 }
 
@@ -577,8 +568,7 @@ fn write_unit(
 /// to start at login (`enable --now` on an active unit starts nothing).
 /// When it leaves an installed (or running) daemon in place of a bundled one
 /// it says so: the `Some` notice, for the Settings pane (#665 round 1), since
-/// the toggle alone reads the same either way. And it refuses while
-/// [`refuse_incomplete_install`] does: it would start a mixed set as it is.
+/// the toggle alone reads the same either way.
 ///
 /// **A refresh STOPS a running unit before anything moves, and starts it
 /// after** (S8, gortyn/7 secreview): the daemon spawns its helper (and VMM)
@@ -596,12 +586,13 @@ fn write_unit(
 /// effort, and the install's error returned; a failed unit write or reload
 /// after a good install starts the stopped unit too (the new files are whole
 /// by then), and returns that error. If the old set could NOT be put back,
-/// the unit is left STOPPED and is DISABLED, the [`INSTALL_INCOMPLETE`]
-/// marker is written, and the error says so: a daemon down is the safe side
-/// of one started on a mixed set, and with the unit still enabled the next
-/// login would start it (#665 round 1). `enable()` and a restart then refuse
-/// ([`refuse_incomplete_install`]) until the dir is fixed by hand; a later
-/// refresh that installs a whole set removes the marker.
+/// the unit is left STOPPED and the error names what was not restored: a
+/// daemon down is the safe side of one started on a mixed set. (The unit
+/// stays enabled, so a later login can still start that set: the double
+/// fault the operator's recorded stopped-broken-install residual covers,
+/// operator ruling 2026-10-15; the recovery is by hand.) `enable()`'s first
+/// install, the one copy it makes, never starts a set it could not put back
+/// either: it returns before `enable --now`.
 fn deploy_unit_at(
     proxd_source: &Path,
     is_bundled: bool,
@@ -611,9 +602,6 @@ fn deploy_unit_at(
     systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, AppError> {
-    if !refresh {
-        refuse_incomplete_install(stable)?;
-    }
     let exec_path = exec_path_for(proxd_source, is_bundled, stable);
     let running = unit_running(systemctl);
     if !refresh {
@@ -666,27 +654,12 @@ fn deploy_unit_at(
     });
     if let Err(InstallFailed { error, set_whole }) = installed {
         if !set_whole {
-            let marker = stable.with_file_name(INSTALL_INCOMPLETE);
-            let mut message = format!(
-                "{}; the daemon was left stopped and its login service disabled, so nothing \
-                 starts it on those files",
-                error.message
-            );
-            if let Err(e) = systemctl(&["disable", UNIT_NAME]) {
-                message.push_str(&format!(
-                    " (disabling it failed: {e}; run `systemctl --user disable {UNIT_NAME}`)"
-                ));
-            }
-            if let Err(e) = std::fs::write(&marker, &error.message) {
-                message.push_str(&format!(
-                    "; writing the marker {} also failed: {e}",
-                    marker.display()
-                ));
-            }
-            message.push_str(
-                ". Start at login and Restart refuse until that folder holds one build's files",
-            );
-            return Err(AppError::local("io", message));
+            // Never START a set that may be mixed; the install's error names
+            // each file that was not put back.
+            return Err(AppError::local(
+                "io",
+                format!("{}; the daemon was left stopped", error.message),
+            ));
         }
         if stopped {
             // Never leave the daemon down because an update failed; its
@@ -702,11 +675,6 @@ fn deploy_unit_at(
             }
         }
         return Err(error);
-    }
-    if is_bundled {
-        // A whole set is in now: an earlier incomplete restore no longer
-        // describes the dir. Best effort; a marker left refuses safely.
-        let _ = std::fs::remove_file(stable.with_file_name(INSTALL_INCOMPLETE));
     }
     systemctl(&["restart", UNIT_NAME])
         .map(|_| None)
@@ -929,31 +897,18 @@ fn refresh_at(
 #[tauri::command]
 pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
     tauri::async_runtime::spawn_blocking(|| {
-        restart_unit_at(&unit_path()?, &stable_proxd_path()?, &mut systemctl)?;
+        if !unit_path()?.exists() {
+            return Err(AppError::local(
+                "unavailable",
+                "the daemon isn't running as the user service — restart it manually",
+            ));
+        }
+        systemctl(&["restart", UNIT_NAME])
+            .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))?;
         launch_agent_status()
     })
     .await
     .map_err(|e| AppError::local("io", format!("restart task: {e}")))?
-}
-
-/// [`proxd_restart`] past its path resolution. Refuses, too, while
-/// [`refuse_incomplete_install`] does (#665 round 1): a restart starts a
-/// stopped unit, on whatever set the dir holds.
-fn restart_unit_at(
-    unit: &Path,
-    stable: &Path,
-    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
-) -> Result<(), AppError> {
-    if !unit.exists() {
-        return Err(AppError::local(
-            "unavailable",
-            "the daemon isn't running as the user service — restart it manually",
-        ));
-    }
-    refuse_incomplete_install(stable)?;
-    systemctl(&["restart", UNIT_NAME])
-        .map(drop)
-        .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
 #[cfg(test)]
@@ -1163,25 +1118,33 @@ mod tests {
     /// S8, the rollback (gortyn/7 secreview): a failure AFTER siblings have
     /// moved puts the whole old set back — each replaced sibling's old bytes,
     /// a stale one removed for the update, and no sibling new to the set —
-    /// with no `.tmp` or `.prev` left (the planted fault aside). Each fault is
-    /// a non-empty directory, so it fails even as root: at `proxd.prev`,
-    /// moving build A's `proxd` aside fails once both siblings are in.
+    /// with no `.tmp` or aside file left (the planted fault aside). A planted
+    /// fault is a non-empty directory, so it fails even as root; `proxd`'s
+    /// step fails at the rename moving build A's `proxd` aside, once both
+    /// siblings are in (`None` below; #665 delta: a planted `proxd.prev` no
+    /// longer fails it, since the move-aside takes the next free name).
     #[test]
     fn a_failed_install_puts_the_whole_old_set_back() {
         let both: &[&str] = &BUNDLED_SIBLINGS;
-        let rows: [(&str, &str, &[&str], &[&str]); 4] = [
-            // (row, the directory planted in state/bin, A's siblings, B's)
-            ("proxd's step fails", "proxd.prev", both, both),
-            ("the helper's step fails", "proxenos-factor", both, both),
+        // (row, the directory planted in state/bin, A's siblings, B's)
+        type Row<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a [&'a str]);
+        let rows: [Row; 4] = [
+            ("proxd's step fails", None, both, both),
+            (
+                "the helper's step fails",
+                Some("proxenos-factor"),
+                both,
+                both,
+            ),
             (
                 "proxd's step fails, B adds the VMM",
-                "proxd.prev",
+                None,
                 &["proxenos-factor"],
                 both,
             ),
             (
                 "proxd's step fails, B drops the helper",
-                "proxd.prev",
+                None,
                 both,
                 &["firecracker"],
             ),
@@ -1208,12 +1171,20 @@ mod tests {
             carry("a", a_set);
             deploy_bundled_copies(&proxd, &stable, &mut fs_rename).unwrap();
             carry("b", b_set);
-            let fault = state_bin.join(planted);
-            let _ = std::fs::remove_file(&fault);
-            std::fs::create_dir_all(fault.join("occupied")).unwrap();
+            let fault = planted.map(|name| state_bin.join(name));
+            if let Some(fault) = &fault {
+                let _ = std::fs::remove_file(fault);
+                std::fs::create_dir_all(fault.join("occupied")).unwrap();
+            }
+            let mut rename = |from: &Path, to: &Path| {
+                if fault.is_none() && from == stable {
+                    return Err(std::io::Error::other("planted move-aside fault"));
+                }
+                std::fs::rename(from, to)
+            };
 
             assert!(
-                deploy_bundled_copies(&proxd, &stable, &mut fs_rename).is_err(),
+                deploy_bundled_copies(&proxd, &stable, &mut rename).is_err(),
                 "{row}: the update must fail"
             );
             assert_eq!(
@@ -1221,7 +1192,7 @@ mod tests {
                 b"proxd-a",
                 "{row}: build A's proxd"
             );
-            for sibling in BUNDLED_SIBLINGS.into_iter().filter(|s| *s != planted) {
+            for sibling in BUNDLED_SIBLINGS.into_iter().filter(|s| Some(*s) != planted) {
                 let path = state_bin.join(sibling);
                 if a_set.contains(&sibling) {
                     assert_eq!(
@@ -1233,13 +1204,71 @@ mod tests {
                     assert!(!path.exists(), "{row}: B's new {sibling} removed again");
                 }
             }
+            let mut left: Vec<String> = std::fs::read_dir(&state_bin)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| Some(name.as_str()) != planted)
+                .collect();
+            left.sort();
+            let mut want: Vec<String> = a_set
+                .iter()
+                .copied()
+                .chain(["proxd"])
+                .filter(|name| Some(*name) != planted)
+                .map(str::to_string)
+                .collect();
+            want.sort();
+            assert_eq!(left, want, "{row}: nothing but build A's set left");
+        }
+    }
+
+    /// #665 delta: an earlier unfinished install's `<name>.prev` — the older
+    /// build's copy the user is told to restore — is never renamed over,
+    /// restored or removed. A refresh moves the files it replaces aside to
+    /// the next free name (`<name>.prev-1`) instead, and removes exactly those
+    /// once it succeeds; a failed one puts the old set back from exactly
+    /// those names.
+    #[test]
+    fn an_earlier_leftover_prev_is_never_renamed_over() {
+        for fails in [false, true] {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
+                .unwrap();
             for name in BUNDLED_SIBLINGS.into_iter().chain(["proxd"]) {
-                for ext in ["tmp", "prev"] {
-                    let left = state_bin.join(format!("{name}.{ext}"));
-                    if left != fault {
-                        assert!(!left.exists(), "{row}: {} left behind", left.display());
-                    }
+                std::fs::write(
+                    rig.stable.with_file_name(format!("{name}.prev")),
+                    format!("{name}-old"),
+                )
+                .unwrap();
+            }
+            rig.bundle("b");
+            let stable = rig.stable.clone();
+            let mut rename = |from: &Path, to: &Path| {
+                if fails && from == stable {
+                    return Err(std::io::Error::other("planted move-aside fault"));
                 }
+                std::fs::rename(from, to)
+            };
+            let out =
+                deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut rename);
+            assert_eq!(out.is_err(), fails, "fails={fails}: {out:?}");
+            let tag = if fails { "a" } else { "b" };
+            for name in BUNDLED_SIBLINGS.into_iter().chain(["proxd"]) {
+                assert_eq!(
+                    std::fs::read(rig.stable.with_file_name(name)).unwrap(),
+                    format!("{name}-{tag}").as_bytes(),
+                    "fails={fails}: build {tag}'s {name}"
+                );
+                assert_eq!(
+                    std::fs::read(rig.stable.with_file_name(format!("{name}.prev"))).unwrap(),
+                    format!("{name}-old").as_bytes(),
+                    "fails={fails}: the leftover {name}.prev is untouched"
+                );
+                assert!(
+                    !rig.stable.with_file_name(format!("{name}.prev-1")).exists(),
+                    "fails={fails}: this install's own aside {name}.prev-1 is gone"
+                );
             }
         }
     }
@@ -1612,15 +1641,27 @@ mod tests {
     /// or at `proxd`'s step (both siblings already in, then put back).
     #[test]
     fn a_failed_install_starts_the_stopped_unit_on_the_old_set() {
-        // A non-empty directory where the fault goes: it fails even as root.
-        for planted in ["proxenos-factor.tmp/occupied", "proxd.prev/occupied"] {
+        // Staging fails at a non-empty directory where the helper's temp goes
+        // (it fails even as root); `proxd`'s step fails at the rename moving
+        // build A's `proxd` aside (a planted `proxd.prev` no longer fails it:
+        // the move-aside takes the next free name).
+        for planted in ["proxenos-factor.tmp/occupied", "moving proxd aside"] {
             let rig = Rig::new();
             rig.bundle("a");
             deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
                 .unwrap();
             rig.bundle("b");
-            std::fs::create_dir_all(rig.stable.with_file_name(planted)).unwrap();
-            let (out, calls) = rig.deploy(true, "active");
+            let fail_from = (!planted.contains('/')).then(|| rig.stable.clone());
+            if fail_from.is_none() {
+                std::fs::create_dir_all(rig.stable.with_file_name(planted)).unwrap();
+            }
+            let mut rename = |from: &Path, to: &Path| {
+                if Some(from) == fail_from.as_deref() {
+                    return Err(std::io::Error::other("planted move-aside fault"));
+                }
+                std::fs::rename(from, to)
+            };
+            let (out, calls) = rig.deploy_renaming(true, "active", &mut rename);
             assert!(out.is_err(), "{planted}: the install must fail");
             assert_eq!(
                 calls,
@@ -1646,17 +1687,15 @@ mod tests {
         }
     }
 
-    /// #665 round 1: when putting the old set back fails too — here build
-    /// A's `firecracker.prev` cannot be renamed back after `proxd`'s step
+    /// When putting the old set back fails too — here build A's
+    /// `firecracker.prev` cannot be renamed back after moving `proxd` aside
     /// fails — the stable dir may hold a mixed set (B's VMM beside A's
-    /// `proxd`), so the unit is left STOPPED and DISABLED (else the next
-    /// login starts it on that set), the incomplete-install marker is
-    /// written, and the error names the failed restore and the disable.
-    /// After it, `enable()` refuses; a later refresh that installs a whole
-    /// set removes the marker, and `enable()` works again. A unit that was
-    /// not running is disabled the same way.
+    /// `proxd`), so the unit is never STARTED, whether or not the refresh
+    /// stopped it, and the error names the failed restore (operator ruling
+    /// 2026-10-15: no marker, no disable; the unit stays enabled — the
+    /// recorded stopped-broken-install residual).
     #[test]
-    fn a_failed_rollback_leaves_the_unit_stopped_and_disabled() {
+    fn a_failed_rollback_leaves_the_stopped_unit_stopped() {
         let show = format!("show --property=ActiveState --value {UNIT_NAME}");
         for state in ["active", "inactive"] {
             let rig = Rig::new();
@@ -1664,10 +1703,12 @@ mod tests {
             deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
                 .unwrap();
             rig.bundle("b");
-            let fault = rig.stable.with_file_name("proxd.prev");
-            std::fs::create_dir_all(fault.join("occupied")).unwrap();
             let stuck = rig.stable.with_file_name("firecracker.prev");
+            let stable = rig.stable.clone();
             let mut rename = |from: &Path, to: &Path| {
+                if from == stable {
+                    return Err(std::io::Error::other("planted move-aside fault"));
+                }
                 if from == stuck {
                     return Err(std::io::Error::other("planted rollback fault"));
                 }
@@ -1679,97 +1720,19 @@ mod tests {
             if state == "active" {
                 want.push(call(&format!("stop {UNIT_NAME}"), "a"));
             }
-            want.push(call(&format!("disable {UNIT_NAME}"), "a"));
-            assert_eq!(
-                calls, want,
-                "{state}: no start on a mixed set, and disabled"
-            );
+            assert_eq!(calls, want, "{state}: no start on a mixed set");
             for part in [
                 "move aside",
                 "planted rollback fault",
+                "firecracker",
                 "left stopped",
-                "disabled",
             ] {
                 assert!(
                     message.contains(part),
                     "{state}: {part:?} missing from {message:?}"
                 );
             }
-            assert!(
-                rig.stable.with_file_name(INSTALL_INCOMPLETE).exists(),
-                "{state}: the marker"
-            );
-
-            // The toggle now refuses, before it asks systemd anything.
-            let (out, calls) = rig.deploy(false, "inactive");
-            assert!(
-                out.expect_err("enable on a mixed set")
-                    .message
-                    .contains(INSTALL_INCOMPLETE),
-                "{state}: the refusal names the marker"
-            );
-            assert!(calls.is_empty(), "{state}: {calls:?}");
-
-            // Fixed: the fault gone, a refresh installs B whole; the marker
-            // goes with it and the toggle works again.
-            std::fs::remove_dir_all(&fault).unwrap();
-            let (out, _) = rig.deploy(true, "inactive");
-            assert!(out.is_ok(), "{state}: the refresh: {out:?}");
-            assert!(
-                !rig.stable.with_file_name(INSTALL_INCOMPLETE).exists(),
-                "{state}: a whole install removes the marker"
-            );
-            let (out, _) = rig.deploy(false, "inactive");
-            assert!(out.is_ok(), "{state}: enable after the fix: {out:?}");
         }
-    }
-
-    /// #665 round 1: any name an unfinished install leaves in the stable dir
-    /// — a `.prev` for `proxd` or either sibling, or the marker — refuses
-    /// `enable()` and the Restart button before either touches systemd; with
-    /// none, Restart restarts.
-    #[test]
-    fn an_unfinished_install_refuses_enable_and_restart() {
-        for leftover in [
-            "proxd.prev",
-            "firecracker.prev",
-            "proxenos-factor.prev",
-            INSTALL_INCOMPLETE,
-        ] {
-            let rig = Rig::new();
-            rig.bundle("a");
-            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
-                .unwrap();
-            write_unit(&rig.unit, &rig.stable, &mut |_| Ok(String::new())).unwrap();
-            std::fs::write(rig.stable.with_file_name(leftover), b"left").unwrap();
-
-            let (out, calls) = rig.deploy(false, "inactive");
-            let err = out.expect_err(leftover);
-            assert!(err.message.contains(leftover), "{leftover}: {err:?}");
-            assert!(calls.is_empty(), "{leftover}: enable: {calls:?}");
-
-            let mut calls: Vec<Call> = Vec::new();
-            let out = restart_unit_at(
-                &rig.unit,
-                &rig.stable,
-                &mut rig.fake_systemctl("inactive", &mut calls),
-            );
-            assert!(out.is_err(), "{leftover}: restart must refuse");
-            assert!(calls.is_empty(), "{leftover}: restart: {calls:?}");
-        }
-
-        let rig = Rig::new();
-        rig.bundle("a");
-        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
-        write_unit(&rig.unit, &rig.stable, &mut |_| Ok(String::new())).unwrap();
-        let mut calls: Vec<Call> = Vec::new();
-        let out = restart_unit_at(
-            &rig.unit,
-            &rig.stable,
-            &mut rig.fake_systemctl("active", &mut calls),
-        );
-        assert!(out.is_ok(), "a whole set: {out:?}");
-        assert_eq!(calls, vec![call(&format!("restart {UNIT_NAME}"), "a")]);
     }
 
     /// #665 round 1: the refresh command re-checks the offer's rule itself —
