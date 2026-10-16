@@ -5307,6 +5307,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_supervisors_root_is_the_file_it_started_on_and_the_gates_anchor() {
+        // #676 round 1: the daemon's grant-set installer verifies against
+        // `root_pub_sec1()` instead of reading the root a second time, so the
+        // getter must hand out exactly the bytes of the root file `start`
+        // read, the ones the install gate anchors on: a boot snapshot signed
+        // by that root installs, and the getter, the gate's anchor and the
+        // file agree byte for byte.
+        let dir = custody_tempdir();
+        let root = MeshRoot::generate();
+        let member = ([7u8; 32], "00000000-0000-4000-8000-0000000000a7");
+        let paths = write_paths(dir.path(), &root, &snapshot_bytes(&root, 1, &[member], &[]));
+        let on_disk = std::fs::read(&paths.root_pub).unwrap();
+        assert_eq!(
+            on_disk,
+            root.root_public_sec1(),
+            "INSTRUMENT: the rig's root"
+        );
+
+        let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.authorized = Some(shared.clone());
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        assert_eq!(
+            shared.read().unwrap().epoch(),
+            1,
+            "the gate verified the boot snapshot against this root"
+        );
+        assert_eq!(sup.root_pub_sec1(), on_disk, "the file start read");
+        assert_eq!(sup.root_pub_sec1(), sup.core.root_pub, "the gate's anchor");
+    }
+
+    #[tokio::test]
     async fn an_injected_authorized_handle_is_the_one_the_install_gate_writes() {
         // gortyn/1.1: the grant plane reads the live membership set from
         // outside this crate, so the daemon allocates the handle and hands the
@@ -14518,11 +14550,6 @@ mod tests {
             "_and_dir_at_boot(&cfg.root_pub_path) .await .map_err("
         );
         assert_eq!(squashed.matches(root).count(), 1, "the root read, retried");
-        // #676 round 1: the daemon's other verifiers take THIS root.
-        assert!(
-            squashed
-                .contains("pub fn root_pub_sec1(&self) -> Vec<u8> { self.core.root_pub.clone() }")
-        );
     }
 
     /// The boot snapshot read (Astra pre-check and delta): read through the

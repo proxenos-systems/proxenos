@@ -365,13 +365,13 @@ pub fn is_sharing_violation(error: &io::Error) -> bool {
 /// returned; every other outcome returns at once. The boot callers take only
 /// NotFound as "none yet" and refuse every other failure, so a file still
 /// held after the bound refuses startup.
-pub async fn retry_boot_read<Read>(
-    mut read: impl FnMut() -> Read,
+pub async fn retry_boot_read<ReadFut>(
+    mut read: impl FnMut() -> ReadFut,
     held: impl Fn(&io::Error) -> bool,
     pause: std::time::Duration,
 ) -> io::Result<Vec<u8>>
 where
-    Read: std::future::Future<Output = io::Result<Vec<u8>>>,
+    ReadFut: std::future::Future<Output = io::Result<Vec<u8>>>,
 {
     let mut attempt = 1;
     loop {

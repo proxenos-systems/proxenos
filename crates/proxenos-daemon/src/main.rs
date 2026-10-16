@@ -2748,7 +2748,7 @@ mod main_rs_code_tests {
     /// refused startup on failing, so no second read can fail into a seat
     /// that runs but denies every grant.
     #[test]
-    fn main_reads_the_root_and_the_grant_set_in_custody_before_the_poller() {
+    fn main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller() {
         let code = super::main_rs_code();
         let at = |needle: &str, from: usize| {
             code[from..]
@@ -2779,20 +2779,32 @@ mod main_rs_code_tests {
                 None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
             }
         }
-        // One root: no read of it in main, the poller handed the supervisor's.
+        // One root: main reads no file whose path names the root (a read
+        // call taking a `root_pub…` argument), and the poller is handed the
+        // supervisor's bytes. Other reads in main are not this guard's.
         let production = code
             .split_once(concat!("#[cfg(test)]\n", "fn main_rs_code()"))
             .expect("main's production half")
             .0;
+        let squashed = production.split_whitespace().collect::<Vec<_>>().join(" ");
         for read in [
             "read_trusted_file_and_dir(",
             "read_trusted_file_and_dir_at_boot(",
+            "read_trusted_file(",
             "fs::read(",
-            "root_pub_path",
+            "fs::read_to_string(",
         ] {
-            assert!(!production.contains(read), "main reads the root: `{read}`");
+            for (at, _) in squashed.match_indices(read) {
+                let argument = squashed[at + read.len()..]
+                    .split_once(')')
+                    .map_or("", |(argument, _)| argument);
+                assert!(
+                    !argument.contains("root_pub"),
+                    "main reads the root again (`{read}{argument})`): the poller must take \
+                     the supervisor's"
+                );
+            }
         }
-        let squashed = production.split_whitespace().collect::<Vec<_>>().join(" ");
         let task = squashed
             .split_once(concat!("tasks.spawn(grants::", "grant_set_file_task("))
             .expect("the poller is spawned")
