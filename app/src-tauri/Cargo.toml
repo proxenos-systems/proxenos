@@ -190,6 +190,10 @@ tauri-build.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# test-util on top of the workspace features: paused-clock tests only
+# (`start_paused` runs the Linux refresh's 1 s slot wait and 2 s total, and the
+# refresh rows' stub daemon, in zero wall-clock time).
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

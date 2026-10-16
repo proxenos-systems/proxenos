@@ -2597,6 +2597,126 @@ jobs:
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
           [ "$(wc -l <"$d/out")" -eq 2 ]
+      - name: the real helper binary at a hard core limit of 0, and its refusal arms (S1)
+        # gortyn/7 Astra A1 follow-up: main runs harden() first, and no unit
+        # test runs main, so this drives the binary the step above built. (d)
+        # A hard core limit of 0 (`prlimit`, util-linux): the {1,1} raise
+        # fails with EPERM, so the helper sets {0,0} and goes on (operator
+        # ruling 2026-10-16). sign answers as the control (c) above does: exit
+        # 0, the version line then `failed helper_unavailable`, nothing on
+        # stderr (P6-1). enroll's first stderr line is its own hard-0 line,
+        # for enroll's own limit (proxd warns for its own limit in its own
+        # words), its second the no-pcscd refusal; nothing on stdout, nothing
+        # written. The refusal arms, one
+        # hardening step made to fail under a seccomp filter, unprivileged:
+        # sign exits 1 with its parent alive, the version line then `failed
+        # helper_unavailable` (before `ready`, nothing spent), nothing on
+        # stderr; enroll prints one line on stderr naming the step and never
+        # the hard-0 line, nothing on stdout, nothing written. (e)
+        # PR_SET_DUMPABLE failing with EPERM (no unprivileged process can fail
+        # it any other way). (f) setrlimit and prlimit64 failing with EPERM:
+        # where the hard limit reads nonzero the helper refuses at {1,1},
+        # and where it reads 0 its {0,0} fails too. PCSCLITE_CSOCK_NAME names
+        # no socket, so an enroll past its arm still reaches no pcscd.
+        run: |
+          bin=target/debug/proxenos-factor
+          d="${RUNNER_TEMP}/factor-unhardened"
+          mkdir -p "$d"
+          cc -o "$d/deny" -x c - <<'EOF'
+          /* deny dumpable|rlimit <command>...: runs the command with
+             prctl(PR_SET_DUMPABLE, ...), or setrlimit and every prlimit64,
+             failing EPERM. */
+          #include <errno.h>
+          #include <linux/filter.h>
+          #include <linux/seccomp.h>
+          #include <stddef.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/prctl.h>
+          #include <sys/syscall.h>
+          #include <unistd.h>
+          int main(int argc, char **argv) {
+            struct sock_filter dumpable[] = {
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prctl, 0, 3),
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_SET_DUMPABLE, 0, 1),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            };
+            struct sock_filter rlimit[] = {
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+              /* Some arches (loongarch64) have no setrlimit syscall. No
+                 jump crosses this one, so every offset holds without it. */
+              #ifdef SYS_setrlimit
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_setrlimit, 1, 0),
+              #endif
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 1),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            };
+            struct sock_fprog prog;
+            if (argc > 2 && !strcmp(argv[1], "dumpable")) {
+              prog = (struct sock_fprog){sizeof dumpable / sizeof dumpable[0], dumpable};
+            } else if (argc > 2 && !strcmp(argv[1], "rlimit")) {
+              prog = (struct sock_fprog){sizeof rlimit / sizeof rlimit[0], rlimit};
+            } else {
+              fputs("usage: deny dumpable|rlimit <command>...\n", stderr);
+              return 125;
+            }
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+                prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
+              perror("deny");
+              return 125;
+            }
+            execvp(argv[2], argv + 2);
+            perror("deny");
+            return 127;
+          }
+          EOF
+          hard0='approval: the hard core-file limit is 0 for this enroll, so a crash in its PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for this user (still no core files); proxd warns separately if its own limit is 0.'
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0:0 "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/hard0"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" prlimit --core=0:0 "$bin" enroll "$d/hard0" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 2 ]
+          [ "$(sed -n 1p "$d/err")" = "$hard0" ]
+          [ "$(sed -n 2p "$d/err")" = "proxenos-factor enroll: the smart-card service (pcscd) cannot be reached; nothing written" ]
+          [ -z "$(ls -A "$d/hard0")" ]
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" dumpable "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/undumpable"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" dumpable "$bin" enroll "$d/undumpable" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 1 ]
+          grep -qF "cannot keep the PIN out of a core dump: PR_SET_DUMPABLE: Operation not permitted (os error 1); nothing written" "$d/err"
+          if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for another failure:"; cat "$d/err"; exit 1; fi
+          [ -z "$(ls -A "$d/undumpable")" ]
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" rlimit "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/rlimit-denied"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" rlimit "$bin" enroll "$d/rlimit-denied" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 1 ]
+          grep -qF "cannot keep the PIN out of a core dump: setrlimit RLIMIT_CORE: Operation not permitted (os error 1); nothing written" "$d/err"
+          if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for a filter's EPERM:"; cat "$d/err"; exit 1; fi
+          [ -z "$(ls -A "$d/rlimit-denied")" ]
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in

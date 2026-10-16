@@ -835,7 +835,16 @@ refuse_downgrade() {
     case "$rel" in
         ahead) return 0 ;;
         diverged) warn "the running build ${running} and the bundle's commit ${candidate:0:7} have diverged (a branch build, or another line of history), so whether the bundle is older cannot be told from here; installing. If you did not expect this, 'selfhost rollback' restores the last promoted-good build (lkg)" ;;
-        identical) info "the bundle is the running build (${running}); reinstalling it" ;;
+        # One commit is not one stamp: a stamp is `git rev-parse --short` in the
+        # clone that built it (CI's shallow checkouts give 7 hex digits, a
+        # seat's full clone can give more). stamp() refuses a stamp current or
+        # lkg already names and installs any other, so say which one this is.
+        identical)
+            if [ "$ARTIFACT_STAMP" = "$running" ] || [ "$ARTIFACT_STAMP" = "$(link_sha "$LKG")" ]; then
+                info "the bundle's commit is the running build's (${running}), already installed as build ${ARTIFACT_STAMP}; this run will stop before touching it"
+            else
+                info "the bundle's commit is the running build's (${running}); installing it as build ${ARTIFACT_STAMP}"
+            fi ;;
         behind)
             if [ "${SELFHOST_ALLOW_DOWNGRADE:-0}" = 1 ]; then
                 warn "SELFHOST_ALLOW_DOWNGRADE=1 — installing ${candidate:0:7}, which is OLDER than the running ${running}"
@@ -1089,6 +1098,14 @@ stamp() {
     stamp="$(git_stamp)"
     stamped="$BIN_DIR/proxd-$stamp"
     build_dir="$BUILDS_DIR/$stamp"
+    # Dirty rebuilds share a stamp. Reusing the running build's directory
+    # changes its helper before smoke/restart; reusing lkg destroys the
+    # rollback target even if smoke subsequently rejects the candidate.
+    # Refuse before touching any bytes in either referenced set. An
+    # unreferenced stamp can still be rebuilt (and drops stale siblings).
+    if [ "$stamp" = "$(link_sha "$CURRENT")" ] || [ "$stamp" = "$(link_sha "$LKG")" ]; then
+        die "refusing to overwrite build $stamp: it is current or last-known-good; commit changes or install a different build first (use rollback to select lkg)"
+    fi
     mkdir -p "$build_dir"
     install_file "$BUILT" "$build_dir/proxd"
     if [ "$OS" = Darwin ]; then
@@ -1439,6 +1456,11 @@ point_current() {
     return 0
 }
 
+# Whether the bundle in play carries an updater: a source build has no bundle,
+# and a bundle from before the updater has none. install_updater acts on this
+# and cmd_install's health-failure message reports it, so they cannot disagree.
+bundle_has_updater() { [ -n "$ARTIFACT_DIR" ] && [ -f "$ARTIFACT_DIR/selfhost" ]; }
+
 # Install the updater from the bundle so the seat can fetch the NEXT one with
 # no checkout. Called only after the new daemon is verified healthy: this is the
 # script that performs a rollback, so replacing it before the daemon has proven
@@ -1449,7 +1471,7 @@ point_current() {
 # make it resume at a byte offset into different content; rename swaps the
 # directory entry and leaves the running inode alone.
 install_updater() {
-    [ -n "$ARTIFACT_DIR" ] && [ -f "$ARTIFACT_DIR/selfhost" ] || return 0
+    bundle_has_updater || return 0
     local tmp="$BIN_DIR/.selfhost.$$"
     if cp "$ARTIFACT_DIR/selfhost" "$tmp" && chmod +x "$tmp" && mv -f "$tmp" "$BIN_DIR/selfhost"; then
         info "updater installed at $BIN_DIR/selfhost"
@@ -1543,8 +1565,42 @@ cmd_install() {
     info "current = lkg = $(link_sha "$CURRENT")"
     svc_up
     info "waiting for daemon on $HTTP_LISTEN (macOS may prompt for keychain access — click 'Always Allow') ..."
-    wait_daemon_healthy "proxd $(link_sha "$CURRENT")" \
-        || die "daemon did not become healthy ($([ "$OS" = Darwin ] && echo "a pending keychain prompt can block boot — approve it; full log: $LOG_DIR/proxd.out.log" || echo "full log: journalctl --user -u $UNIT"), then re-run 'selfhost install')"
+    if ! wait_daemon_healthy "proxd $(link_sha "$CURRENT")"; then
+        # current and lkg both name this build by now, so stamp() refuses a
+        # re-run of install that resolves to it, and rollback selects it
+        # again. One line per fact: what a re-run does, each route that runs
+        # the skipped steps and its cost, the hand steps, and last the next
+        # step that works.
+        local built updater="" src other client
+        built="$(link_sha "$CURRENT")"
+        # Both routes named below acquire this build again, so they need its
+        # source again; `latest` and `branch:` resolve afresh on every run,
+        # and a checkout's stamp is its HEAD plus whether the tree is dirty.
+        src="this checkout, still at $built"
+        other="a new commit, or the tree turning clean or dirty"
+        if [ -n "$ARTIFACT_DIR" ]; then
+            src="this build's bundle again (the same --from; 'latest' and 'branch:' may since name a newer build)"
+            other="another bundle, or --from 'latest' or 'branch:' once either names a newer build"
+        fi
+        bundle_has_updater && updater="installing the bundle's updater at $BIN_DIR/selfhost (install_updater), "
+        # The client register_backend would have used: the alias point_current
+        # set for this build's stamped client, else $TEST_CLIENT.
+        client="$TEST_CLIENT"
+        [ -x "$BIN_DIR/test-client" ] && client="$BIN_DIR/test-client"
+        warn "build $built is current and lkg and its service was started, but its daemon did not become healthy ($([ "$OS" = Darwin ] && echo "a pending keychain prompt can block boot — approve it; full log: $LOG_DIR/proxd.out.log" || echo "full log: journalctl --user -u $UNIT"))"
+        warn "these install steps did not run: ${updater}registering SELFHOST_BACKENDS (register_backend), and checking for the seeded claude-code recipe (assert_seeded_recipe)"
+        warn "a re-run of 'selfhost install' is refused while it resolves to build $built (it is current and lkg); one that resolves to another build ($other) is not refused for that reason and installs that build instead"
+        warn "no selfhost command runs the skipped steps for build $built without deleting state or moving current and lkg, and both routes that do need $src"
+        warn "route 1: 'selfhost uninstall --purge' then 'selfhost install' deletes $SELFHOST_HOME, state included, and any updater at $BIN_DIR/selfhost with it (run that install from another copy of selfhost)"
+        warn "route 2: 'selfhost install' of another build and then of $built again moves current and lkg twice (an attested bundle older than the running build also needs SELFHOST_ALLOW_DOWNGRADE=1)"
+        if [ -x "$client" ]; then
+            warn "to keep both, do the steps by hand: register any SELFHOST_BACKENDS lines with '$client --state-dir $STATE_DIR backend register <line>' (tools/selfhost/README.md, Backends), and check that '$client --state-dir $STATE_DIR recipe list' shows claude-code"
+        else
+            warn "to keep both, do the steps by hand with a proxenos-test-client from a checkout or another bundle (none was installed with build $built): register any SELFHOST_BACKENDS lines with 'proxenos-test-client --state-dir $STATE_DIR backend register <line>' (tools/selfhost/README.md, Backends), and check that 'proxenos-test-client --state-dir $STATE_DIR recipe list' shows claude-code"
+        fi
+        [ -z "$updater" ] || warn "the bundle's updater comes with the next successful 'selfhost update --from' a newer bundle"
+        die "install stopped. Fix the cause, then run 'selfhost stop' and 'selfhost start' to restart build $built, and 'selfhost status' to confirm it"
+    fi
     install_updater
     register_backend
     assert_seeded_recipe

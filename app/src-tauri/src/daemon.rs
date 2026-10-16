@@ -142,7 +142,7 @@ impl DaemonSession {
         &self.state_dir
     }
 
-    pub(crate) fn status(&self) -> DaemonStatus {
+    fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: true,
             daemon_version: Some(self.daemon_version.clone()),
@@ -150,6 +150,29 @@ impl DaemonSession {
             user_handle: Some(self.user_handle.clone()),
             capabilities_issued: Some(self.capabilities_issued),
             socket_path: Some(self.socket_path.display().to_string()),
+        }
+    }
+
+    /// What a status ping's outcome reports. A ping that finds the
+    /// CONNECTION dead reports disconnected and leaves the drop (and its WARN
+    /// and event) to the slot guard, like every other command. A ping a live
+    /// daemon answers oddly (a wire error, an odd frame) reports CONNECTED,
+    /// with a WARN: the session stays in the slot, so the frontend must keep
+    /// showing it — an error here would read as disconnected there
+    /// (`transition`'s catch) and clear the jobs list while the job watchers
+    /// keep polling the kept session.
+    fn status_after(&self, ping: Result<proto::server_frame::Body, AppError>) -> DaemonStatus {
+        match ping {
+            Ok(_) => self.status(),
+            Err(_) if self.transport_failure.is_some() => DaemonStatus::disconnected(),
+            Err(e) => {
+                tracing::warn!(
+                    code = %e.code,
+                    error = %e.message,
+                    "daemon answered the status ping oddly; keeping the session"
+                );
+                self.status()
+            }
         }
     }
 
@@ -383,32 +406,80 @@ pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Daemo
 }
 
 /// `daemon_status`'s body, over the state itself so a test can drive it.
-///
-/// A ping that finds the CONNECTION dead reports disconnected and leaves the
-/// drop (and its WARN and event) to the slot guard, like every other
-/// command. A ping a live daemon answers oddly (a wire error, an odd frame)
-/// reports CONNECTED, with a WARN: the session stays in the slot, so the
-/// frontend must keep showing it — an error here would read as disconnected
-/// there (`transition`'s catch) and clear the jobs list while the job
-/// watchers keep polling the kept session.
 async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());
     };
-    match session
+    let ping = session
         .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+        .await;
+    Ok(session.status_after(ping))
+}
+
+/// Why [`status_within`] gave up. The two leave the session in different
+/// states, so the caller's refusal can say what to do next.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub(crate) enum StatusWaitExpired {
+    /// Another command held the session slot past the slot wait's bound (a
+    /// slot handed over late counts only when it holds a session). No ping
+    /// went out and the session is untouched.
+    SlotBusy,
+    /// The daemon did not answer the ping in time. The session is marked
+    /// failed and drops when the slot is released.
+    NoAnswer,
+}
+
+/// [`status_of`] for a caller that holds something other commands need
+/// while it waits — the Linux refresh holds its operation lock, which
+/// Restart, the way out of a hung daemon, also takes. Both waits are bounded,
+/// and the slot wait cannot spend the ping's time: with one deadline for
+/// both, a slot freed just before it let the ping go out with almost nothing
+/// left, and the cut-off ping dropped a healthy session.
+///
+/// The slot wait ends `slot_wait` after the call, and past that no ping goes
+/// out, also when the lock is handed over late (tokio's `Timeout` polls the
+/// lock before its timer). Refusing there leaves the session alone. A slot
+/// handed over empty reports disconnected, late or not. The ping
+/// ends `total` after the call: more than `total - slot_wait` after it is
+/// sent, and all of `total` when the slot was free. A ping cut off there
+/// marks the connection failed, so the slot drops the session on release:
+/// `round_trip` does not match replies to request ids, and with the ping
+/// sent and its reply unread the next command would read this reply as its
+/// own.
+#[cfg(target_os = "linux")]
+pub(crate) async fn status_within(
+    state: &DaemonState,
+    slot_wait: std::time::Duration,
+    total: std::time::Duration,
+) -> Result<DaemonStatus, StatusWaitExpired> {
+    let start = tokio::time::Instant::now();
+    let slot_end = start + slot_wait;
+    let mut slot = tokio::time::timeout_at(slot_end, state.lock())
         .await
+        .map_err(|_| StatusWaitExpired::SlotBusy)?;
+    // An empty slot reads as disconnected however late it was handed over:
+    // no ping goes out either way, and calling it busy would send the retry
+    // to meet the same empty slot under another reason.
+    let Some(session) = slot.as_mut() else {
+        return Ok(DaemonStatus::disconnected());
+    };
+    if tokio::time::Instant::now() >= slot_end {
+        return Err(StatusWaitExpired::SlotBusy);
+    }
+    match tokio::time::timeout_at(
+        start + total,
+        session.round_trip(proto::client_frame::Body::Ping(proto::PingRequest {})),
+    )
+    .await
     {
-        Ok(_) => Ok(session.status()),
-        Err(_) if session.transport_failure.is_some() => Ok(DaemonStatus::disconnected()),
-        Err(e) => {
-            tracing::warn!(
-                code = %e.code,
-                error = %e.message,
-                "daemon answered the status ping oddly; keeping the session"
-            );
-            Ok(session.status())
+        Ok(ping) => Ok(session.status_after(ping)),
+        Err(_) => {
+            session.transport_failure.get_or_insert_with(|| {
+                format!("no answer to a status ping within {total:?} of the check")
+            });
+            Err(StatusWaitExpired::NoAnswer)
         }
     }
 }

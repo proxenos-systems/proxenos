@@ -78,6 +78,7 @@ swiftc -O -swift-version 6 -target "$TARGET" \
     "${REPO_ROOT}/macos/proxenos-approval/Kind.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/ClassifyToken.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/ParentWatch.swift" \
+    "${REPO_ROOT}/macos/proxenos-approval/Banner.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/Session.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/FactorFile.swift" \
     "${REPO_ROOT}/macos/proxenos-approval/FactorFFI.swift" \

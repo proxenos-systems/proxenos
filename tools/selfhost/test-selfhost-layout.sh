@@ -158,12 +158,13 @@ drive factor-prune '
   echo "RESULT=$(cat "$(beside_daemon)/proxenos-factor")"'
 expect factor-prune 'RESULT=factor-a'
 
-# One stamp, two installs (every dirty tree at a sha stamps `<sha>-dirty`, and
-# a same-sha rebuild reuses its stamp): the second build carries no YubiKey
-# helper and no VMM, so neither of the first build's may stay beside its proxd.
+# One unreferenced stamp, two installs (every dirty tree at a sha stamps
+# `<sha>-dirty`): the second build carries no YubiKey helper and no VMM, so
+# neither of the first build's may stay beside its proxd. Current and lkg
+# stamps are protected separately below.
 drive same-stamp-drops-stale '
   ARTIFACT_STAMP=ffff0001-dirty; FACTOR_BUILT="$FIX/factor-a"; FIRECRACKER_BUILT="$FIX/vmm-a"
-  point_current "$(stamp)"
+  stamp >/dev/null
   FACTOR_BUILT=""; FIRECRACKER_BUILT=""
   point_current "$(stamp)"
   d="$(beside_daemon)"
@@ -181,13 +182,165 @@ drive same-stamp-drops-stale-approval '
   printf "#!/bin/sh\nexit 0\n" >"$REPO_ROOT/scripts/codesign-proxd-macos.sh"
   chmod +x "$REPO_ROOT/scripts/codesign-proxd-macos.sh"
   ARTIFACT_STAMP=ffff0002-dirty; HELPER_BUILT="$FIX/factor-a"
-  point_current "$(stamp)"
+  stamp >/dev/null
   [ -e "$BUILDS_DIR/ffff0002-dirty/proxenos-approval" ] || { echo "the first build has no helper"; exit 1; }
   HELPER_BUILT="$FIX/none"
   point_current "$(stamp)"
   [ -e "$BUILDS_DIR/ffff0002-dirty/proxenos-approval" ] && { echo "the earlier build'"'"'s helper stayed"; exit 1; }
   echo RESULT=none'
 expect same-stamp-drops-stale-approval 'RESULT=none'
+
+# A failed update must leave current's bytes alone. A dirty rebuild shares
+# its stamp with the running build; refuse before copying or smoke, rather
+# than replace the helper the old daemon will resolve at its next ask.
+drive same-stamp-refuses-current '
+  ARTIFACT_STAMP=ffff0003-dirty; FACTOR_BUILT="$FIX/factor-a"
+  point_current "$(stamp)"
+  require_os() { :; }; ensure_dirs() { :; }; ensure_config() { :; }
+  acquire() { BUILT="$FIX/vmm-b"; FACTOR_BUILT=""; }
+  smoke() { touch "$SELFHOST_HOME/smoked"; return 1; }
+  svc_restart() { echo "unexpected service restart"; exit 1; }
+  # Run outside an OR-list so selfhost retains its production errexit
+  # semantics; testing the function itself with `||` disables them in Bash.
+  cmd_update >"$SELFHOST_HOME/update.out" 2>&1 & job=$!
+  rc=0; wait "$job" || rc=$?
+  cat "$SELFHOST_HOME/update.out"
+  [ "$rc" -ne 0 ] || { echo "update accepted a current stamp"; exit 1; }
+  # Any earlier failure in cmd_update also exits nonzero with nothing touched;
+  # only the refusal text proves the guard in stamp() stopped it.
+  grep -Fq "refusing to overwrite build ffff0003-dirty" "$SELFHOST_HOME/update.out" \
+    || { echo "update failed without the same-stamp refusal"; exit 1; }
+  [ "$(cat "$CURRENT")" = proxd ] || { echo "current daemon overwritten"; exit 1; }
+  [ "$(cat "$(beside_daemon)/proxenos-factor")" = factor-a ] || { echo "current helper changed"; exit 1; }
+  [ ! -e "$SELFHOST_HOME/smoked" ] || { echo "reached smoke before refusing"; exit 1; }
+  echo RESULT=preserved'
+expect same-stamp-refuses-current 'RESULT=preserved'
+
+# A candidate can also collide with the promoted rollback target while a
+# different build is current. Preserve that recovery set, including helper
+# and provenance, before stamp installs any file or removes a stale helper.
+drive same-stamp-refuses-lkg '
+  ARTIFACT_STAMP=ffff0004-dirty; FACTOR_BUILT="$FIX/factor-a"
+  old="$(stamp)"; ln -sfn "$old" "$LKG"
+  cp "$old.origin" "$SELFHOST_HOME/old-origin"
+  ARTIFACT_STAMP=ffff0005; point_current "$(stamp)"
+  ARTIFACT_STAMP=ffff0004-dirty; BUILT="$FIX/vmm-b"; FACTOR_BUILT=""
+  rc=0; (stamp) >"$SELFHOST_HOME/stamp.out" 2>&1 || rc=$?
+  cat "$SELFHOST_HOME/stamp.out"
+  [ "$rc" -ne 0 ] || { echo "stamp accepted the rollback target"; exit 1; }
+  # As above: an earlier failure in stamp() would leave these files alone too.
+  grep -Fq "refusing to overwrite build ffff0004-dirty" "$SELFHOST_HOME/stamp.out" \
+    || { echo "stamp failed without the same-stamp refusal"; exit 1; }
+  [ "$(cat "$LKG")" = proxd ] || { echo "rollback daemon overwritten"; exit 1; }
+  [ "$(cat "$BUILDS_DIR/ffff0004-dirty/proxenos-factor")" = factor-a ] || { echo "rollback helper changed"; exit 1; }
+  cmp "$old.origin" "$SELFHOST_HOME/old-origin" || { echo "rollback provenance changed"; exit 1; }
+  echo RESULT=preserved'
+expect same-stamp-refuses-lkg 'RESULT=preserved'
+
+# An install whose daemon never answers has already made the build current and
+# lkg, so the guard above refuses a re-run of install that resolves to it. The
+# error must say what a re-run does, name each install step that did not run
+# (the updater only when the bundle carries one, as install_updater decides),
+# each costly route with the source it needs, the hand steps with the test
+# client that exists, and end on a short line with the next step that works.
+# The re-run is refused as the error says, and the another-build route runs
+# every skipped step.
+# install_unhealthy <name> <kind: yes = a bundle with an updater and a client |
+# no = a bundle with neither | source = a source build> <the steps that did not
+# run> <the source the routes need> <what else a re-run may resolve to>
+# <the client the hand steps name | none>
+install_unhealthy() {
+  local why=ok h="$tmp/$1/home" hand plain
+  drive "$1" '
+    eval "real_$(declare -f install_updater)"
+    KIND='"$2"'; ARTIFACT_STAMP=ffff0006; mkdir -p "$SELFHOST_HOME/bundle" "$SELFHOST_HOME/checkout"
+    if [ "$KIND" = yes ]; then
+      printf "#!/bin/sh\n" >"$SELFHOST_HOME/bundle/selfhost"
+      printf "#!/bin/sh\n" >"$SELFHOST_HOME/bundle/proxenos-test-client"
+      chmod +x "$SELFHOST_HOME/bundle/proxenos-test-client"
+    fi
+    require_os() { :; }; ensure_dirs() { :; }; ensure_config() { :; }
+    acquire() {
+      if [ "$KIND" = source ]; then TEST_CLIENT="$SELFHOST_HOME/checkout/proxenos-test-client"
+      else ARTIFACT_DIR="$SELFHOST_HOME/bundle"; TEST_CLIENT="$ARTIFACT_DIR/proxenos-test-client"; fi
+    }
+    # The source row creates its client after stamp has looked for it: the one
+    # order that leaves no alias, so the hand steps fall back to TEST_CLIENT as
+    # register_backend does.
+    smoke() {
+      [ "$KIND" != source ] || { printf "#!/bin/sh\n" >"$TEST_CLIENT"; chmod +x "$TEST_CLIENT"; }
+    }
+    svc_up() { :; }; wait_daemon_healthy() { return 1; }
+    PHASE=""
+    install_updater() { echo install_updater >>"$SELFHOST_HOME/ran$PHASE"; }
+    register_backend() { echo register_backend >>"$SELFHOST_HOME/ran$PHASE"; }
+    assert_seeded_recipe() { echo assert_seeded_recipe >>"$SELFHOST_HOME/ran$PHASE"; }
+    cmd_status() { echo cmd_status >>"$SELFHOST_HOME/ran$PHASE"; }
+    cmd_install >"$SELFHOST_HOME/install.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    cat "$SELFHOST_HOME/install.out"
+    [ "$rc" -ne 0 ] || { echo "install succeeded with an unhealthy daemon"; exit 1; }
+    [ ! -e "$SELFHOST_HOME/ran" ] || { echo "ran after the health failure: $(cat "$SELFHOST_HOME/ran")"; exit 1; }
+    [ "$(link_sha "$CURRENT")/$(link_sha "$LKG")" = ffff0006/ffff0006 ] \
+      || { echo "current/lkg: $(link_sha "$CURRENT")/$(link_sha "$LKG")"; exit 1; }
+    # The message and the real install_updater agree on the updater.
+    acquire; ( real_install_updater ) >/dev/null 2>&1
+    named=no; grep -Fq "(install_updater)" "$SELFHOST_HOME/install.out" && named=yes
+    installed=no; [ ! -e "$BIN_DIR/selfhost" ] || installed=yes
+    [ "$named" = "$installed" ] \
+      || { echo "the error names the updater: $named, install_updater installs one: $installed"; exit 1; }
+    cmd_install >"$SELFHOST_HOME/again.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    cat "$SELFHOST_HOME/again.out"
+    [ "$rc" -ne 0 ] && grep -Fq "refusing to overwrite build ffff0006" "$SELFHOST_HOME/again.out" \
+      || { echo "a re-run of install was not refused by the same-stamp guard"; exit 1; }
+    # The costly route the error names: another build, then this one again,
+    # with a daemon that answers, runs every skipped step for this build.
+    wait_daemon_healthy() { return 0; }
+    PHASE=-other ARTIFACT_STAMP=ffff0007 cmd_install >"$SELFHOST_HOME/other.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    [ "$rc" -eq 0 ] || { cat "$SELFHOST_HOME/other.out"; echo "installing another build failed"; exit 1; }
+    PHASE=-again cmd_install >"$SELFHOST_HOME/back.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    [ "$rc" -eq 0 ] || { cat "$SELFHOST_HOME/back.out"; echo "installing this build again failed"; exit 1; }
+    [ "$(link_sha "$CURRENT")/$(tr "\n" " " <"$SELFHOST_HOME/ran-again")" = "ffff0006/install_updater register_backend assert_seeded_recipe cmd_status " ] \
+      || { echo "the route did not run the skipped steps for ffff0006"; exit 1; }
+    echo RESULT=refused'
+  if [ "$6" = none ]; then
+    hand="do the steps by hand with a proxenos-test-client from a checkout or another bundle (none was installed with build ffff0006): register any SELFHOST_BACKENDS lines with 'proxenos-test-client --state-dir $h/state backend register <line>' (tools/selfhost/README.md, Backends), and check that 'proxenos-test-client --state-dir $h/state recipe list' shows claude-code"
+  else
+    hand="do the steps by hand: register any SELFHOST_BACKENDS lines with '$6 --state-dir $h/state backend register <line>' (tools/selfhost/README.md, Backends), and check that '$6 --state-dir $h/state recipe list' shows claude-code"
+  fi
+  # selfhost colours its prefixes; the whole-line check reads them stripped.
+  # shellcheck disable=SC2001 # an ANSI pattern needs sed, not ${//}
+  plain="$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"$OUT")"
+  if [ "$STATUS" -ne 0 ]; then why="exit $STATUS"
+  elif ! grep -Fxq RESULT=refused <<<"$OUT"; then why="missing: RESULT=refused"
+  elif ! grep -Fq -- "these install steps did not run: $3" <<<"$OUT"; then why="the skipped steps are not named as: $3"
+  elif ! grep -Fq -- "a re-run of 'selfhost install' is refused while it resolves to build ffff0006 (it is current and lkg); one that resolves to another build ($5) is not refused for that reason and installs that build instead" <<<"$OUT"; then
+    why="what a re-run does is not said exactly"
+  elif ! grep -Fq -- "no selfhost command runs the skipped steps for build ffff0006 without deleting state or moving current and lkg, and both routes that do need $4" <<<"$OUT" \
+    || ! grep -Fq -- "route 1: 'selfhost uninstall --purge' then 'selfhost install' deletes $h, state included, and any updater at $h/bin/selfhost with it (run that install from another copy of selfhost)" <<<"$OUT" \
+    || ! grep -Fq -- "route 2: 'selfhost install' of another build and then of ffff0006 again moves current and lkg twice" <<<"$OUT"; then
+    why="the routes that run the skipped steps are not named exactly"
+  elif ! grep -Fq -- "$hand" <<<"$OUT"; then why="the hand steps do not name the client that exists ($6)"
+  elif [ "$2" = yes ] && ! grep -Fq -- "the bundle's updater comes with the next successful 'selfhost update --from' a newer bundle" <<<"$OUT"; then
+    why="the updater's next source is not named"
+  elif ! grep -Fxq -- "[selfhost] ERROR: install stopped. Fix the cause, then run 'selfhost stop' and 'selfhost start' to restart build ffff0006, and 'selfhost status' to confirm it" <<<"$plain"; then
+    why="the error line is not the next step alone"
+  elif grep -Fq -- "re-run 'selfhost install'" <<<"$OUT"; then why="advises the re-run the guard refuses"
+  fi
+  verdict "$1" "$why"
+}
+SKIPPED="registering SELFHOST_BACKENDS (register_backend), and checking for the seeded claude-code recipe (assert_seeded_recipe)"
+AGAIN_BUNDLE="this build's bundle again (the same --from; 'latest' and 'branch:' may since name a newer build)"
+OTHER_BUNDLE="another bundle, or --from 'latest' or 'branch:' once either names a newer build"
+install_unhealthy install-unhealthy-names-skips yes \
+  "installing the bundle's updater at $tmp/install-unhealthy-names-skips/home/bin/selfhost (install_updater), $SKIPPED" \
+  "$AGAIN_BUNDLE" "$OTHER_BUNDLE" "$tmp/install-unhealthy-names-skips/home/bin/test-client"
+install_unhealthy install-unhealthy-no-updater no "$SKIPPED" "$AGAIN_BUNDLE" "$OTHER_BUNDLE" none
+install_unhealthy install-unhealthy-source-build source "$SKIPPED" "this checkout, still at ffff0006" \
+  "a new commit, or the tree turning clean or dirty" "$tmp/install-unhealthy-source-build/home/checkout/proxenos-test-client"
 
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'

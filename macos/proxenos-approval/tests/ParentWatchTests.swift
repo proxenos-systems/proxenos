@@ -65,11 +65,10 @@ func parentWatchRole() {
         // The real production watch, then a stand-in prompt in the helper's
         // group, then block as a helper mid-ask does.
         guard dieWithProxd() else { exit(3) }
-        guard let prompt = spawn("/bin/sleep", ["60"]) else { exit(4) }
-        print("PIDS \(getpid()) \(prompt)")
+        guard let prompt = BannerProcess("/bin/sleep", arguments: ["60"]) else { exit(4) }
+        print("PIDS \(getpid()) \(prompt.processIdentifier)")
         fflush(stdout)
-        var status: Int32 = 0
-        waitpid(prompt, &status, 0)
+        prompt.wait(for: .seconds(60))
         exit(0)
     case "proxd":
         guard
@@ -130,7 +129,8 @@ func parentWatchRows() -> [(String, String?)] {
     }
     // The real thing: this executable re-runs itself as a stand-in proxd, which
     // spawns it again as the helper, leading its own group exactly as
-    // runner.rs spawns, which starts a "prompt" (`sleep`). proxd is SIGKILLed:
+    // runner.rs spawns, which starts a "prompt" (`sleep`) with the production
+    // banner launcher. proxd is SIGKILLed:
     // no drop, no group kill runs. The helper and its prompt must both go.
     do {
         let me = Bundle.main.executablePath ?? CommandLine.arguments[0]

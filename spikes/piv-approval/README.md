@@ -64,7 +64,7 @@ LaunchAgent label is `systems.proxenos.piv-spike`, never
 | Piece | Role |
 |---|---|
 | `src/piv.rs` | the APDU module: PC/SC, serial-pinned reader choice, SELECT / GET VERSION / GET SERIAL / GET METADATA / VERIFY / GENERAL AUTHENTICATE / ATTEST / GET DATA f9, TLV parsing; every exchange logged with timings |
-| `src/attest.rs` | G5's throwaway decode (x509-parser 0.18, the parser decision 18's crate will use): subject CN, issuer, public key, the Yubico `.3.3` / `.3.7` / `.3.8` / `.3.9` extensions |
+| `src/attest.rs` | G5's throwaway decode (x509-parser 0.18; decision 18's production crate uses x509-cert instead): subject CN, issuer, public key, the Yubico `.3.3` / `.3.7` / `.3.8` / `.3.9` extensions |
 | `src/main.rs` → `piv-spike` | `info` (everything readable without a PIN, plus G5's agreement checks), `g1`, `g2 --arm reissue\|loop`, `g12 --arm select\|noselect` (gortyn/7.2b: a raw GENERAL AUTHENTICATE with NO VERIFY right after CryptoTokenKit's −3/6982; 39070350 only), `helper` (the Linux helper's shape, speaking `proxenos-approval/1`), `parent` (proxd's twin: spawns a helper, one deadline, file-name-order fallback across `--enrolled-dir`, verify, one JSON line per ask = the replay vectors), `enroll-read` (a format-2-SHAPED file, scratch only), `decode`, `request`, `verify` |
 | `destructive.sh` | 39070350 only: `setup` / `regenerate` (generate 9c + its self-signed holder certificate), `import-arm` |
 | `ykman-reads.sh` | read-only `ykman` readings of any key (info, `keys info 9c`, `keys attest`, `certificates export f9`) |
@@ -95,8 +95,11 @@ mac/agent.sh run $S/g9-1 -- $PWD/$B parent --serial $K --enrolled $S/enrolled/yu
 ```
 
 The mac-dev `parent --n 50` run measures **macOS PC/SC** (CryptoTokenKit-backed,
-no pcscd) — G8's signatures and the touch path; the shipped Mac helper never
-opens PC/SC. G7's **readiness** distribution for the Linux helper is odin's:
+no pcscd) — G8's signatures and the touch path. The shipped Mac helper signs
+through CryptoTokenKit; since 7.2b it also reads readiness and enrollment
+metadata through the shared PC/SC module in its Rust FFI, before or after a
+signature, never during it. G7's **readiness** distribution for the Linux
+helper is odin's:
 
 ```sh
 # from proxd's environment (a user unit); no touch: stop after `ready`

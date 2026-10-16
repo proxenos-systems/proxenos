@@ -619,7 +619,37 @@ pub(super) async fn decide(
         SelfSeatVerdict::Deny(denial) => Asked::plain(Verdict::Deny(denial.reason), false),
         SelfSeatVerdict::NeedsApproval if advisory => would_ask(plane, sign, &factors).await,
         SelfSeatVerdict::NeedsApproval => match sandbox {
-            Some(sandbox) => ask(plane, sign, sandbox, inputs).await,
+            Some(sandbox) => {
+                // Linux: the hard-core-limit-0 warning's second site (gortyn/7
+                // Astra A1, operator ruling 2026-10-16). The startup line
+                // (`approval::log_startup`) warns only for a YubiKey enrolled
+                // by then, but enrolling after startup is the primary flow
+                // (the per-ask read, `Approvals::enrolled`), so the first ask
+                // that finds one at a hard limit of 0 warns, through the latch
+                // the startup line shares: once per process across both. No
+                // posture check: only `on` reaches this arm (`advisory` is
+                // `audit`'s, and at `off` `verdict_task` evaluates nothing);
+                // that `audit`'s would-be ask and an identities read stay
+                // silent is pinned by `factor_sets::`
+                // `an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent`.
+                // `enrolled` pairs each factor with its kind's helper, so a
+                // YubiKey in it is both enrolled and served. The latch is read
+                // first: once it is spent, no ask pays for the getrlimit and
+                // the scan (the narrowed review's F7).
+                #[cfg(target_os = "linux")]
+                if !crate::approval::core_limit_warned() {
+                    let yubikey = enrolled
+                        .iter()
+                        .any(|(e, _)| e.factor.kind == FactorKind::YubikeyPiv);
+                    crate::approval::warn_core_limit_once(
+                        proxenos_kernel::EnforcePosture::On,
+                        yubikey,
+                        yubikey,
+                        rustix::process::getrlimit(rustix::process::Resource::Core).maximum,
+                    );
+                }
+                ask(plane, sign, sandbox, inputs).await
+            }
             // No listener attributed it, so no sheet could name it: refused as
             // what it then is — this request cannot ask. The local door always
             // attributes (its sandbox is fixed at create).
