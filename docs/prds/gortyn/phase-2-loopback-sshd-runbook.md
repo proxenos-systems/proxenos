@@ -449,12 +449,20 @@ attempt): run `revert` at the console.
   `revert` also on `verified` (the planned reopen).
 - A callback whose restore fails retries it, 3 attempts 60 s apart, inside
   the task's 45 min limit; then it fails and leaves the generation for
-  `revert`. The steps before the restore (reading the root's ACL and
-  `current`, the two claims) share 3 attempts of their own, the same 60 s
-  apart, because the task's triggers are one-shot: a transient fault there
-  would otherwise leave the flip in place until the next boot. A root that
-  reads and fails its check is never retried: it refuses at once (below,
-  "A refused state root"). A log write that fails never stops a rollback.
+  `revert`. The steps before the restore (the generation directory's
+  existence, reading the root's ACL and `current`, the two claims) share 3
+  attempts of their own, the same 60 s apart, because the task's triggers
+  are one-shot: a transient fault there would otherwise leave the flip in
+  place until the next boot. Only a file that is not there reads as absent
+  (the state root and its `refused` marker, the generation directory,
+  `current`, a decision or ownership record); any other fault reading one
+  is retried by the callback and refused by the console verbs, never read
+  as absent. Misread as absent, a faulted `current` would drop the
+  callback's own dead-man with the flip in place, a faulted root would
+  skip its ACL check, and a faulted marker would trust a refused root. A
+  root that reads and fails its check is never retried: it refuses at once
+  (below, "A refused state root"). A log write that fails never stops a
+  rollback.
 - A callback that wins the separate `arming-<G>` claim first means `arm`
   refuses.
 - A callback that loses it waits while the recorded arm process is alive,
@@ -504,6 +512,19 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 - It is idempotent and safe on a generation that never armed. A generation
   with no `before.txt` is released, unless its `arming-<G>`/`armed-<G>`
   tombstones show `arm` ran: then it refuses (restore by hand, below).
+- **One restore at a time.** Every restore (`revert` or a callback) holds
+  the root's `restoring` file open, unshared, from its first read to its
+  last effect. While one is held, a second `revert` refuses with `could
+  not take the restore lock`, naming the decision it has already recorded
+  (it stands): wait for the running restore, then rerun. A callback
+  retries it within its rollback attempts. `deadman` usually refuses
+  earlier, on the recorded generation; it meets the lock only between a
+  restore's release of `current` and that restore's end, and refuses then
+  too. A restore whose generation is no longer `current` installs nothing
+  and restarts nothing, so a delayed one cannot put an older generation's
+  `sshd_config` over a later flip. Windows closes the handle when its
+  process dies, so a crashed restore never blocks the next; the file left
+  behind is not a lock.
 - **A refused state root.** Before it reads `current` or anything else
   beneath the root, `revert` checks it as `arm` and the callback do: owned
   by SYSTEM or Administrators, a protected ACL granting no one else, not a
@@ -511,8 +532,11 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   nothing, and `revert` says so: its `before.txt` and `sshd_config.before`
   may not be the ones `deadman` wrote, so nothing in it is copied back,
   by `revert` or by hand. A read of the ACL that fails is not a refusal:
-  rerun `revert`. By hand, elevated at the console, using nothing from the
-  root:
+  rerun `revert`. The same holds for any console verb that refuses with
+  a raw .NET message (a read of the root, its `refused` marker, `current`
+  or a record that faulted): rerun it; if the refusal persists, restore
+  by hand with steps 1–3 below. By hand, elevated at the console, using
+  nothing from the root:
   1. If `C:\ProgramData\ssh\sshd_config` holds the flip's three lines
      (`# proxenos-loopback-sshd <G> (gortyn/8.4): loopback only`, then
      `ListenAddress 127.0.0.1` and `ListenAddress ::1`), delete exactly
