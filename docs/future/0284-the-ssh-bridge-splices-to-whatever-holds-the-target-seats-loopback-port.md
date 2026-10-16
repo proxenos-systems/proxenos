@@ -72,5 +72,5 @@ V6, whose working notes, kept outside the tree, hold the splice-target,
 spend-order and pin-site links and the `SO_REUSEADDR` source read; the
 record's W7 row is their summary). An uncounted grant spends nothing, so
 the burned use needs a counted admission grant (V6's correction). The code
-predates phase-8, and 8.4 newly exposed it by making a Windows seat a
+predates gortyn/phase-8, and gortyn/8.4 newly exposed it by making a Windows seat a
 `serve_ssh` target.

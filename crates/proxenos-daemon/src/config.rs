@@ -265,8 +265,8 @@ pub struct MeshFileConfig {
     /// than serving something the operator did not mean: there would be no
     /// upstream to sign with, and every request would answer
     /// `upstream_unavailable` forever. Windows is no longer refused: since
-    /// gortyn/8.1 the upstream dials the OpenSSH agent's pipe and since 8.2
-    /// the tenant is offered there (`refuse_serve_agent_if_unsatisfiable`).
+    /// gortyn/8.1 the upstream dials the OpenSSH agent's pipe and since
+    /// gortyn/8.2 the tenant is offered there (`refuse_serve_agent_if_unsatisfiable`).
     /// A Windows NETWORK logon refuses startup instead
     /// (`refuse_serve_agent_on_network_logon`, gortyn/phase-8 review W3).
     ///

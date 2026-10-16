@@ -975,7 +975,7 @@ EOSENV
     chk '--expect-loopback passes a loopback windows seat' failed ok
   fi
   # The gate fails a wildcard seat whatever its class reads, so the exit code
-  # alone cannot see a returned 2.3 carve-out (`n/a-windows` fails it too):
+  # alone cannot see a returned gortyn/2.3 carve-out (`n/a-windows` fails it too):
   # the retirement is pinned by the class the gate NAMES (gortyn/phase-8 code
   # security review W46, its S26c splice).
   wild_rc=0

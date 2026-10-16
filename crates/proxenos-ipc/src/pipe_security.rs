@@ -391,7 +391,8 @@ mod tests {
             .expect("an owner + DACL SDDL parses");
         // The production creator, so this test adds no `unsafe` block of its
         // own (gortyn/phase-8 review W16); the review's fixes add further
-        // blocks in this crate (PRD phase-8 decision 14's amendment).
+        // blocks in this crate (the gortyn/phase-8 PRD's decision 14
+        // amendment).
         let _server = crate::listener::create_pipe_instance(name.as_ref(), true, &security)
             .expect("the rig's pipe binds");
         let client = ClientOptions::new()
