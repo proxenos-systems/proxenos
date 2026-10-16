@@ -7,16 +7,22 @@
 > `read_failed`) once per refused file, and any read that lands re-arms the
 > budget. So a file whose read keeps failing and recovering (flaky storage,
 > a network mount, a tool that holds it past a poll now and then) rows once
-> per recurrence, and the audit chain has no prune. The bound is a row per
-> recurrence, never silence: the operator ruled noise over silence
-> (2026-10-16) after each tighter rule tried let a new, unread version go
-> unreported.
+> per recurrence, and the audit chain has no prune. A file that is not read
+> while its version keeps changing rows every poll, about 17,280 rows a day
+> at the 5 s default: an account that can touch or append to a refused
+> file, a holder that keeps writing under its hold, or any writer of a file
+> proxd's account cannot read (#676's narrowed review). Neither is silence:
+> the operator ruled noise over silence (2026-10-16) after each tighter rule
+> tried let a new, unread version go unreported, and added no rate bound in
+> #676's narrowed review (a candidate below).
 > **Trigger:** a seat whose chain shows recurring `read_failed` or
-> `custody_refused` rows on an unchanged file, the R27 emission-bound work
+> `custody_refused` rows on an unchanged file, or rows every poll on one
+> file, the R27 emission-bound work
 > (`future/0077`), or the shared-latch work of `future/0312`.
 > **Related:** the gortyn/phase-8 code security review record (§The Astra
 > pass: the operator's rulings, item 4; the rulings round's pre-check and
-> its delta); `future/0077`; `future/0312`.
+> its delta; §The #676 review round, the narrowed review); `future/0077`;
+> `future/0312`.
 
 ## What is there today
 
@@ -26,6 +32,15 @@ length). A different failure or a new version rows again. Any read that
 lands, or an absent file, re-arms both budgets. A Windows sharing or lock
 violation is quiet at its first poll and is a failure like any other from
 the next.
+
+The version is part of every key, so the budget bounds no writer that
+keeps changing it. On Windows, an account that a refused file's DACL
+grants write access can touch it (`SetFileTime`) or append a byte each
+poll, and each poll then rows `custody_refused`. Any writer of a file
+proxd's account cannot read does the same through `read_failed`. A
+holder that keeps writing under its hold rows `read_failed` each poll from
+the second held poll: R-B stopped that, and its revert (below) brought it
+back.
 
 ## The options already rejected
 

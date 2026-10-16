@@ -191,7 +191,9 @@ pub trait AuditLogExt: AuditLog {
 }
 
 // Blanket impl: coherence forbids any other impl, so no implementor can
-// override (and weaken) the loss-logging policy.
+// override (and weaken) the loss-logging policy. A caller that must know
+// whether its row landed calls `append` itself and logs a loss the same way
+// (`proxenos-daemon`'s `grants::install::audit_rejection`).
 impl<T: AuditLog + ?Sized> AuditLogExt for T {}
 
 /// Binding between an audit event kind string and its canonical

@@ -55,9 +55,13 @@ use tokio_util::sync::CancellationToken;
 /// remote-driven, the three `grant.*` kinds are append-only, and the audit chain
 /// has no retention, prune or vacuum path — so an unbounded refusal row is a
 /// permanent disk fill plus a growing `verify_chain` cost. Today the only
-/// production caller is pinned to `File` and dedups on a `last_bytes` memo
-/// (and a file it could not read on its refusal budget, `on_read`), which is
-/// the whole reason this is latent. `docs/future/0077`.
+/// production caller is pinned to `File` and dedups on a `last_bytes` memo,
+/// which is the whole reason this is latent. `docs/future/0077`. A file it
+/// could not read rows on `on_read`'s budget instead, which is keyed on the
+/// file's version and so is no bound against a writer that keeps changing
+/// it: an account that can touch or append to a refused file, a holder that
+/// keeps writing under its hold, or any writer of a file proxd's account
+/// cannot read, rows every poll (`future/0313`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GrantSetSource {
     /// The on-disk artifact at `[grants].set_path`, polled by
@@ -345,10 +349,12 @@ pub(crate) async fn install_grant_set(
 /// One `grant.set_rejected` row. Kernel-initiated (all-`None` actors): no
 /// session delivers a grant set.
 ///
-/// Returns whether the row landed. A lost row is logged as `append_or_log`
-/// logs it and never fails the caller; the install gate's callers ignore the
-/// answer, and [`GrantSetPoller::on_read`] re-arms its budget on it, so a
-/// row it lost is appended at the next poll rather than counted as reported.
+/// Returns whether the row landed. A lost row is logged with
+/// `append_or_log`'s level, text and fields (under this module's target) and
+/// never fails the caller; the install gate's callers ignore the answer, and
+/// [`GrantSetPoller::on_read`] re-arms its budget on it, so a row it lost is
+/// appended at the next poll that still finds the file unread rather than
+/// counted as reported.
 async fn audit_rejection(
     audit: &dyn AuditLog,
     reason: &str,
@@ -469,12 +475,17 @@ impl GrantSetPoller {
     /// re-armed by any read that lands or finds no file. A refusal or a
     /// failure never re-arms the other's budget, so a file flapping between
     /// the two is reported once each, not every other tick. A file whose read
-    /// keeps failing and recovering rows once per recurrence (`future/0313`):
-    /// the operator ruled noise over silence, because each tighter re-arm
-    /// tried here let a new, unread version go unreported (the record's
-    /// rulings round). Only a row that lands spends the budget: one whose
-    /// append fails leaves its refusal or failure unreported, so the next
-    /// poll WARNs and appends it again (#676's narrowed review).
+    /// keeps failing and recovering rows once per recurrence, and one whose
+    /// version keeps changing while it is not read rows every poll: an
+    /// account that can touch or append to a refused file, a holder that
+    /// keeps writing under its hold, or any writer of a file proxd's account
+    /// cannot read (`future/0313`). The budget keys on the version, which
+    /// each such writer changes, so it bounds none of them. The operator
+    /// ruled noise over silence, because each tighter re-arm tried here let
+    /// a new, unread version go unreported (the record's rulings round). Only
+    /// a row that lands spends the budget: one whose append fails leaves its
+    /// refusal or failure unreported, so the next poll that still finds the
+    /// file unread WARNs and appends it (#676's narrowed review).
     ///
     /// A Windows sharing or lock violation at one poll is a copy still
     /// writing the file: it is not reported, and the next poll reads the file
@@ -2083,9 +2094,10 @@ mod tests {
     }
 
     /// #676's narrowed review: a `custody_refused` or `read_failed` row whose
-    /// append fails is not counted as reported, so the next poll of the same
-    /// file appends it, and from then on the budget holds as before. The
-    /// loss is logged as `append_or_log` logs it.
+    /// append fails is not counted as reported, so the next poll that still
+    /// finds the file unread appends it, and from then on the budget holds as
+    /// before. The loss is logged with `append_or_log`'s level, text and
+    /// fields.
     #[tokio::test]
     async fn a_lost_unread_file_row_is_appended_at_the_next_poll_table() {
         use std::io::{Error, ErrorKind};

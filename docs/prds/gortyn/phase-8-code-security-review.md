@@ -756,8 +756,9 @@ none is a loosening:
      default) is already five times the ~1 s the boot read retries a
      sharing violation. The boot read does not retry a lock violation (os
      error 33): a lock at boot refuses startup at once, fail closed, and on
-     the fleet seats `run-seat.ps1`'s loop starts proxd again 10 s later
-     (W14's reading).
+     mjolnir `run-seat.ps1`'s loop starts proxd again 10 s later (W14's
+     reading, §Measurements; saga's runner does the same per
+     `tools/fleet/test-mesh.md`).
 
    The operator widened the row twice in the fixing session, each time on
    a side review's note:
@@ -777,8 +778,10 @@ none is a loosening:
    - The pre-check's R-A and the hold-start key were built and then
      reverted by the operator. Each let a new, unread version go
      unreported (the delta's D1, D2), and R-A also failed on parked seats
-     (D3). None of the three can occur now. The cost, a row per recurrence
-     on storage that keeps failing and recovering, is `future/0313`.
+     (D3). None of the three can occur now. The cost is `future/0313`: a
+     row per recurrence on storage that keeps failing and recovering, and a
+     row every poll while an unread file's version keeps changing (#676's
+     narrowed review).
    - Both sequences are 0.
    - The WARN names who holds the remedy, by the error: another program
      (open or locked), proxd's account (access denied), the read itself (a
@@ -801,7 +804,9 @@ none is a loosening:
      `…::a_tick_that_reads_nothing_still_judges_the_aging_band_table`; and,
      from SV-Y3's G-A, `…::an_unreadable_set_replaced_while_unreadable_rows_again_through_the_task`
      (Unix: the real task, a new version put in place while unreadable,
-     rows again; DEFERRED as root).
+     rows again; DEFERRED as root); and, from #676's narrowed review,
+     `…::a_lost_unread_file_row_is_appended_at_the_next_poll_table` (every
+     lane).
    - Proof: SV-Y spliced the first cut (`ea69758d`), all eight RED as
      predicted. SV-Y2 spliced the second (`a245418e`), all but one RED, and
      that gap (N4) is closed by G1. SV-Y3 spliced the reverted rule's first
@@ -854,7 +859,7 @@ these two tables are local, pre-amend commits) returned 13 findings:
 | # | finding | outcome |
 |---|---|---|
 | R-A | a read that lands the same bytes re-armed the read-failure budget, so a recurring failure on an unchanged file rowed once per recurrence (SV-Y2's F1 too) | **fixed** by ruling, then **reverted** by ruling after the delta (D1, D3): any landed read re-arms; the noise is `future/0313` |
-| R-B | a held file whose writer grows it took a new version each poll and rowed every poll | **fixed** by ruling (amended once: with no version at all, R-A and R-B together hid a new file held again, a side review found), then **reverted** by ruling after the delta (D2): a held lock is keyed like any failure on the current version |
+| R-B | a held file whose writer grows it took a new version each poll and rowed every poll | **fixed** by ruling (amended once: with no version at all, R-A and R-B together hid a new file held again, a side review found), then **reverted** by ruling after the delta (D2): a held lock is keyed like any failure on the current version, so the every-poll rows came back with the revert, a stated residual (#676's narrowed review) |
 | R-C | the snapshot poller is still silent on a non-custody failed read | **future/0312**, by ruling (pre-existing; outside ruling 4) |
 | R-D | the approved custody bullet claimed `config.toml`'s directory is judged at the read | **amended** by ruling |
 | R-E | the approved checklist line claimed the store files are judged on a read handle | **amended** by ruling |
@@ -921,6 +926,25 @@ noise as `future/0313`.
   a read lands or the file is absent (accepted by the operator).
 - A file whose read keeps failing and recovering rows once per recurrence,
   permanently on the chain: `future/0313`. Never silent.
+- A file that is not read rows every poll while its version keeps
+  changing, about 17,280 rows a day at the 5 s default: an account that can
+  touch or append to a refused file, a holder that keeps writing under its
+  hold (from the second held poll), or any writer of a file proxd's account
+  cannot read (#676's narrowed review). Each budget keys on the version,
+  which each such writer changes. No rate bound
+  was added, by the operator's ruling (2026-10-16): `future/0313`.
+- A byte-range lock (os error 33) on the root, the snapshot or the grant
+  set at boot refuses startup at once: the shared boot retry treats only a
+  sharing violation (os error 32) as held, while the grant-set poll treats
+  both as held (#676's narrowed review). Owed — the phase-8 close triage.
+- A failed audit append loses an install-gate row for good. A grant set
+  that does not decode, fails verification or is a rollback is remembered
+  by its bytes whether or not its `grant.set_rejected` row landed, so a
+  lost row is never retried. The refusal itself holds, and the loss is
+  logged at ERROR. The item owed is the policy for a failed audit write
+  across the `append_or_log` sites, not this one site (a side review in
+  #676's narrowed round, ruled 2026-10-16). Owed — the phase-8 close
+  triage.
 - The held-lock allowance counts polls, not time (the pre-check's R-F,
   ruled a residual). At the 1 s minimum `snapshot_poll_secs`, a copy that
   holds the grant set across two polls rows `read_failed` once. Grant-set
@@ -1115,6 +1139,23 @@ X's splices (a renamed binding, a helper in main) both go RED, and a
 chain-split reformat stays GREEN. The orchestrator's independent splice (a
 renamed binding read before the poller's spawn) goes RED. The `.ps1`
 script is final at `27639663`.
+
+**The narrowed review** (`/review 484cc952..` at effort `high` on Opus
+5.5, at `6956ac02`, run `38976996925`) covered the rulings round. It
+returned 8 inline findings. Its coverage is not certified: 13 of the 15
+files in range were not read, and the operator accepted the gap. Each
+outcome is the operator's ruling (2026-10-16):
+
+| # | finding (path:line at `6956ac02`) | outcome |
+|---|---|---|
+| 1 | `install.rs:547`: the unread-file budget keys on the file's version, which an account outside custody controls, so touching or appending to a refused file rows every poll; the `GrantSetSource` doc called the budget a bound | **doc**: the `GrantSetSource` and `on_read` docs say the budget bounds no such writer; a stated residual, folded into `future/0313`. No rate bound |
+| 2 | `install.rs:741`: the boot read retries only a sharing violation (os error 32), so a byte-range lock (33) at boot refuses startup at once, and the one-poll grace's reason ("five times the boot read's ~1 s retry") does not hold for a lock | **doc** `34b57811`: the `on_read` doc and ruling 4 corrected. The boot case is a stated residual, owed — the phase-8 close triage |
+| 3 | `install.rs:506`: after R-B's revert, a holder that keeps writing under its hold rows every poll, and no residual or `future/` item says so | **doc**: a stated residual, folded into `future/0313` |
+| 4 | `install.rs:533`: the budget was spent before the row was appended, so a failed append lost the row for good while the budget counted it reported | **fixed** `34b57811`: only a row that lands spends the budget. A failed append clears the read-failure budget or resets the custody latch, so the next poll that still finds the file unread WARNs and appends it. Pin: `grants::install::tests::a_lost_unread_file_row_is_appended_at_the_next_poll_table` (every lane, both reasons) |
+| 5 | `install.rs:386`: the read-failure budget copies `RefusalLatch`'s rule | **not changed**: folding it into the latch is `future/0312`'s fix shape (the pre-check's #12) |
+| 6 | `CLAUDE.md:157`: a mesh and grant-plane headline sits in the root checklist, not in `.claude/rules/mesh.md` | **split**: the Windows custody part stays in the checklist, and the every-OS clause moves to `.claude/rules/mesh.md` as a headline (the texts await approval) |
+| 7 | `tools/fleet/test-mesh.md:124`: the maintenance-install note names only `read_failed` | **fixed** `34b57811`: it names both reasons, as the grant-ceremony runbook does |
+| 8 | `install.rs:484`: the error is classified in five separate passes | **not changed**: it goes with `future/0312`'s rework |
 
 ## Verdict
 

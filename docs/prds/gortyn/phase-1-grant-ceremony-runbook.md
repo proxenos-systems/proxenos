@@ -278,7 +278,8 @@ interval, default 5 s):
 4. A refused candidate surfaces as `grant.set_rejected` with the reason
    (`rollback_refused` on a stale seq; a verify failure names itself; a
    file proxd could not read is `read_failed`, or on Windows
-   `custody_refused` when it or `mesh` grants another account) — an absent
+   `custody_refused` when it or `mesh` is owned by, or grants, another
+   account) — an absent
    row plus an absent install row means the file never landed at
    `set_path`; fix the path, the poller takes it on the next tick.
 5. **On every ARMED seat, the positive control** (the arming runbook §4's,
