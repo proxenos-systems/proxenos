@@ -2646,7 +2646,11 @@ jobs:
             };
             struct sock_filter rlimit[] = {
               BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+              /* Some arches (loongarch64) have no setrlimit syscall. No
+                 jump crosses this one, so every offset holds without it. */
+              #ifdef SYS_setrlimit
               BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_setrlimit, 1, 0),
+              #endif
               BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 1),
               BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
               BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
@@ -2698,7 +2702,8 @@ jobs:
           if grep -qF "core-file limit" "$d/err"; then echo "the core-limit fix named for another failure:"; cat "$d/err"; exit 1; fi
           [ -z "$(ls -A "$d/undumpable")" ]
           # shellcheck disable=SC2016 # expanded by the inner bash, under prlimit
-          prlimit --core=0: bash -c '[ "$(ulimit -Sc)" = 0 ] && [ "$(ulimit -Hc)" != 0 ]'
+          prlimit --core=0: bash -c '[ "$(ulimit -Sc)" = 0 ] && [ "$(ulimit -Hc)" != 0 ]' ||
+            { echo "row (f)'s precondition failed: it needs the runner's hard core limit nonzero (soft 0 under prlimit); the runner changed, not the helper"; exit 1; }
           rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0: "$d/deny" rlimit "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]

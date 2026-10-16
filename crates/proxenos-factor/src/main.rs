@@ -105,9 +105,10 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 ///    limits.conf `hard core 0`, a unit's `LimitCORE=0`, a launcher's
 ///    `ulimit -Hc 0`), and no unprivileged process raises its hard limit:
 ///    the call fails with EPERM and the helper refuses. When the hard limit
-///    reads 0 the error names the fix for enroll's refusal line; any other
-///    failure here, a filter's EPERM included, gives the OS error under the
-///    step's name, as steps 2 and 3 do. sign's stderr reaches no one (proxd
+///    reads 0 the error names the fix for enroll's refusal line, and when it
+///    cannot be read, the fix hedged; any other failure here, a filter's
+///    EPERM included, gives the OS error under the step's name, as steps 2
+///    and 3 do ([`core_limit_refusal`]). sign's stderr reaches no one (proxd
 ///    discards it, and P6-1 keeps it empty), so there the refusal is
 ///    `failed helper_unavailable` alone.
 /// 2. Linux: `coredump_filter` 0, so a core still made (a handler mode
@@ -125,9 +126,6 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 fn harden() -> std::io::Result<()> {
     use rustix::process::{Resource, Rlimit, setrlimit};
 
-    // enroll prints the refusal as its one line, so it names the failed step.
-    let refused_at =
-        |step: &str, e: std::io::Error| std::io::Error::new(e.kind(), format!("{step}: {e}"));
     if let Err(e) = setrlimit(
         Resource::Core,
         Rlimit {
@@ -135,35 +133,24 @@ fn harden() -> std::io::Result<()> {
             maximum: Some(1),
         },
     ) {
-        // A seccomp filter on the call also fails it with EPERM, and no limit
-        // change fixes that, so the fix is named only when the hard limit
-        // (the failed call left it as it was) reads 0. Linux reads it from
+        // The failed call left the hard limit as it was. Linux reads it from
         // /proc: rustix's `getrlimit` cannot fail (a refused read panics in a
         // debug build and reads uninitialized memory in a release one), and
         // it is the set's own syscall, prlimit64, so a filter that refused
         // the set by number refuses the read too. Elsewhere only tests run
         // this.
         #[cfg(target_os = "linux")]
-        let hard_0 = std::fs::read_to_string("/proc/self/limits").is_ok_and(|limits| {
-            limits.lines().any(|l| {
-                l.strip_prefix("Max core file size")
-                    .is_some_and(|rest| rest.split_whitespace().nth(1) == Some("0"))
-            })
-        });
+        let read_hard_0 = || hard_core_limit_is_0(std::fs::read_to_string("/proc/self/limits"));
         #[cfg(not(target_os = "linux"))]
-        let hard_0 = rustix::process::getrlimit(Resource::Core).maximum == Some(0);
-        if e == rustix::io::Errno::PERM && hard_0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "the inherited hard core-file limit is 0: raise it to at least 1 where it is set \
-                 (limits.conf `hard core`, the unit's LimitCORE, or a launcher's `ulimit -Hc`)",
-            ));
-        }
-        return Err(refused_at("setrlimit RLIMIT_CORE", e.into()));
+        let read_hard_0 = || Some(rustix::process::getrlimit(Resource::Core).maximum == Some(0));
+        return Err(core_limit_refusal(e, read_hard_0));
     }
     #[cfg(target_os = "linux")]
     {
         use std::io::Write as _;
+        // enroll prints the refusal as its one line, so it names the step.
+        let refused_at =
+            |step: &str, e: std::io::Error| std::io::Error::new(e.kind(), format!("{step}: {e}"));
         std::fs::OpenOptions::new()
             .write(true)
             .open("/proc/self/coredump_filter")
@@ -173,6 +160,46 @@ fn harden() -> std::io::Result<()> {
             .map_err(|e| refused_at("PR_SET_DUMPABLE", e.into()))?;
     }
     Ok(())
+}
+
+/// Step 1's refusal, the line enroll prints. Only EPERM can mean an
+/// inherited hard limit of 0, so only EPERM calls `read_hard_0` (`Some(true)`
+/// the hard limit is 0, `Some(false)` it is not, `None` it could not be
+/// read). Is 0: the fix. Unread: the fix, hedged, since a hard 0 is the
+/// likelier cause of the EPERM (#675's delta review). Not 0: a seccomp
+/// filter's EPERM, which no limit change fixes, so the OS error under the
+/// step's name, as for any other errno.
+#[cfg(unix)]
+fn core_limit_refusal(
+    e: rustix::io::Errno,
+    read_hard_0: impl FnOnce() -> Option<bool>,
+) -> std::io::Error {
+    const FIX: &str = "raise it to at least 1 where it is set (limits.conf `hard core`, the \
+                       unit's LimitCORE, or a launcher's `ulimit -Hc`)";
+    let hint = |text: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, text);
+    match (e == rustix::io::Errno::PERM).then(read_hard_0) {
+        Some(Some(true)) => hint(format!("the inherited hard core-file limit is 0: {FIX}")),
+        Some(None) => hint(format!(
+            "the hard core-file limit could not be read; if it is 0, {FIX}"
+        )),
+        Some(Some(false)) | None => {
+            let e = std::io::Error::from(e);
+            std::io::Error::new(e.kind(), format!("setrlimit RLIMIT_CORE: {e}"))
+        }
+    }
+}
+
+/// What a read of `/proc/<pid>/limits` says of the hard core-file limit:
+/// `Some(true)` 0, `Some(false)` not 0, and `None` when the read failed or
+/// the text does not say (no such line, or the line cut short) — unknown,
+/// never "not 0" (#675's delta review).
+fn hard_core_limit_is_0(limits: std::io::Result<String>) -> Option<bool> {
+    let limits = limits.ok()?;
+    let line = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max core file size"))?;
+    // The columns after the name: soft, hard, units.
+    line.split_whitespace().nth(1).map(|hard| hard == "0")
 }
 
 #[cfg(target_os = "linux")]
@@ -348,9 +375,82 @@ mod tests {
         let refused = harden().expect_err("a hard core limit of 0 must refuse");
         assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(
-            refused.to_string().contains("raise it to at least 1"),
-            "the refusal names its fix: {refused}"
+            refused
+                .to_string()
+                .starts_with("the inherited hard core-file limit is 0: raise it to at least 1"),
+            "the refusal names its fix, the hard limit read as 0: {refused}"
         );
+    }
+
+    /// #675's delta review: step 1's refusal by what the hard limit reads —
+    /// the fix at 0, the fix hedged when it could not be read, the step's OS
+    /// error when it is not 0 — and the limit is read for EPERM alone, so
+    /// another errno's refusal never calls the reader.
+    #[cfg(unix)]
+    #[test]
+    fn the_core_limit_refusal_names_the_fix_by_what_the_hard_limit_reads() {
+        use rustix::io::Errno;
+        use std::io::ErrorKind::PermissionDenied;
+
+        let fix = "raise it to at least 1 where it is set (limits.conf `hard core`, the unit's \
+                   LimitCORE, or a launcher's `ulimit -Hc`)";
+        let os = |e: Errno| std::io::Error::from(e).to_string();
+        let is_0 = core_limit_refusal(Errno::PERM, || Some(true));
+        assert_eq!(is_0.kind(), PermissionDenied);
+        assert_eq!(
+            is_0.to_string(),
+            format!("the inherited hard core-file limit is 0: {fix}")
+        );
+        let unread = core_limit_refusal(Errno::PERM, || None);
+        assert_eq!(unread.kind(), PermissionDenied);
+        assert_eq!(
+            unread.to_string(),
+            format!("the hard core-file limit could not be read; if it is 0, {fix}")
+        );
+        let not_0 = core_limit_refusal(Errno::PERM, || Some(false));
+        assert_eq!(not_0.kind(), PermissionDenied);
+        assert_eq!(
+            not_0.to_string(),
+            format!("setrlimit RLIMIT_CORE: {}", os(Errno::PERM))
+        );
+        let other = core_limit_refusal(Errno::INVAL, || {
+            panic!("the hard limit read for an errno other than EPERM")
+        });
+        assert_eq!(
+            other.to_string(),
+            format!("setrlimit RLIMIT_CORE: {}", os(Errno::INVAL))
+        );
+    }
+
+    /// The hard column of `/proc/<pid>/limits` as the kernel prints it
+    /// (`proc_pid_limits`: the name padded to 25 columns, soft and hard to
+    /// 20): 0 only when the HARD column is "0", so a soft 0 under a nonzero
+    /// hard limit is not, and no answer when the read failed or the text
+    /// does not say.
+    #[test]
+    fn the_hard_core_limit_is_read_from_its_own_column() {
+        let header =
+            "Limit                     Soft Limit           Hard Limit           Units     \n";
+        let limits = |soft: &str, hard: &str| {
+            format!(
+                "{header}Max cpu time              unlimited            unlimited            \
+                 seconds   \nMax core file size        {soft:<20} {hard:<20} bytes     \n"
+            )
+        };
+        let read = |text: &str| hard_core_limit_is_0(Ok(text.to_owned()));
+        assert_eq!(read(&limits("0", "0")), Some(true));
+        assert_eq!(read(&limits("0", "unlimited")), Some(false));
+        assert_eq!(read(&limits("0", "1")), Some(false));
+        assert_eq!(read(&limits("unlimited", "unlimited")), Some(false));
+        assert_eq!(read(header), None);
+        assert_eq!(read(""), None);
+        assert_eq!(read("Max core file size        0\n"), None);
+        for unreadable in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::PermissionDenied,
+        ] {
+            assert_eq!(hard_core_limit_is_0(Err(unreadable.into())), None);
+        }
     }
 
     /// S1, Linux: after `harden`, the process is not dumpable — the kernel
