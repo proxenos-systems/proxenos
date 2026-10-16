@@ -378,6 +378,79 @@ mod shape_tests {
         }
     }
 
+    /// The code of the item that opens at `anchor` in `peer.rs`, to its
+    /// closing brace at column 0: comment lines dropped, CRLF normalized (a
+    /// Windows checkout). The anchors are `concat!`ed so this module's own
+    /// text never matches them.
+    fn peer_item(anchor: &str) -> String {
+        let code: String = include_str!("peer.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let (_, item) = code
+            .split_once(anchor)
+            .unwrap_or_else(|| panic!("peer.rs no longer contains `{anchor}`"));
+        let (item, _) = item
+            .split_once("\n}\n")
+            .unwrap_or_else(|| panic!("`{anchor}` is unclosed"));
+        item.to_owned()
+    }
+
+    /// W20's call site, which the conversion table cannot see (no rig yields
+    /// a pid at or past 2^31): the named-pipe reader converts the client's pid
+    /// through `client_pid_i32` and `?`s the failure (the pid-unreadable
+    /// drop) before the pid reaches `PeerInfo`, and no raw `as i32` cast
+    /// comes back. The reader is `cfg(windows)`, so a scrape is its only pin;
+    /// it runs on every lane.
+    #[test]
+    fn the_pipe_reader_converts_its_client_pid_through_the_helper() {
+        let reader = peer_item(concat!("fn read_named_pipe_client", "("));
+        let converted = reader
+            .find("client_pid_i32(client_pid)")
+            .expect("the reader converts through `client_pid_i32`");
+        let failed = reader[converted..]
+            .find(")?;")
+            .map(|at| converted + at)
+            .expect("the conversion's failure returns");
+        let used = reader
+            .find("pid: Some(client_pid)")
+            .expect("the converted pid is the one reported");
+        assert!(converted < failed && failed < used, "{reader}");
+        assert!(!reader.contains(" as i32"), "a raw `as i32` cast is back");
+    }
+
+    /// W11: `ImpersonationGuard`'s drop READS `RevertToSelf`'s BOOL and aborts
+    /// on FALSE — a thread that could not revert still carries the client's
+    /// token. A failure cannot be injected and the drop is `cfg(windows)`, so a
+    /// scrape is its only pin; it runs on every lane. It pins the form (the
+    /// one call bound, its zero arm aborting), not the OS's behaviour.
+    #[test]
+    fn the_impersonation_guard_checks_revert_to_self() {
+        let drop = peer_item(concat!("impl Drop for ImpersonationGuard", " {"));
+        assert_eq!(
+            drop.matches("RevertToSelf()").count(),
+            1,
+            "one RevertToSelf call: {drop}"
+        );
+        let call = drop
+            .find("let reverted = unsafe { windows_sys::Win32::Security::RevertToSelf() };")
+            .expect("RevertToSelf's BOOL is bound");
+        let checked = drop
+            .find("if reverted == 0 {")
+            .expect("the BOOL is checked");
+        let aborted = drop
+            .find("std::process::abort();")
+            .expect("a failed revert aborts");
+        assert!(call < checked && checked < aborted, "{drop}");
+        let arm = &drop[checked..aborted];
+        assert!(
+            !arm.contains('}'),
+            "the abort is inside the failure arm: {arm}"
+        );
+    }
+
     #[test]
     fn carries_optional_vm_id() {
         let g = Guid::from_bytes([1u8; 16]);

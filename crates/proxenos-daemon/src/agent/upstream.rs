@@ -142,20 +142,14 @@ fn production_admitted() -> &'static [String] {
 /// another account holding the name with a DACL that shuts this one out —
 /// WARNs once too ([`open_failure_warning`]). A missing pipe stays silent: the
 /// agent is simply not running, which the startup probe already reports.
-/// Logging only; the dial fails exactly as before.
+/// Logging only; the dial fails exactly as before. Which error warns, and the
+/// once-per-arm latches, are [`dial_warning`]'s, platform-neutral; this is
+/// only the WARN lines.
 #[cfg(windows)]
 fn warn_once_if_not_admitted(error: &std::io::Error) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static WARNED_NOT_ADMITTED: AtomicBool = AtomicBool::new(false);
-    static WARNED_UNREADABLE: AtomicBool = AtomicBool::new(false);
-    static WARNED_OPEN_FAILED: AtomicBool = AtomicBool::new(false);
-    match error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
-    {
-        Some(ServerRefusal::NotAdmitted { owner })
-            if !WARNED_NOT_ADMITTED.swap(true, Ordering::Relaxed) =>
-        {
+    static LATCHES: DialWarnLatches = DialWarnLatches::new();
+    match dial_warning(error, &LATCHES) {
+        Some(DialWarning::NotAdmitted { owner }) => {
             tracing::warn!(
                 target: "agent",
                 owner = %owner,
@@ -164,22 +158,86 @@ fn warn_once_if_not_admitted(error: &std::io::Error) {
                  service running? another account can hold the pipe name while it is stopped)"
             );
         }
-        Some(ServerRefusal::OwnerUnreadable { error })
-            if !WARNED_UNREADABLE.swap(true, Ordering::Relaxed) =>
-        {
+        Some(DialWarning::OwnerUnreadable { error: reason }) => {
             tracing::warn!(
                 target: "agent",
-                %error,
+                error = %reason,
                 "cannot read the upstream agent pipe's owner, so its server is not trusted — \
                  not sending it anything"
             );
         }
-        Some(_) => {}
+        Some(DialWarning::OpenFailed(warning)) => {
+            tracing::warn!(target: "agent", %error, "{warning}");
+        }
+        None => {}
+    }
+}
+
+/// The dial's warn-once latches, one per WARN arm: set by the first WARN of
+/// its arm, never cleared (a process-lifetime `static` in production).
+#[cfg(any(windows, test))]
+pub(crate) struct DialWarnLatches {
+    not_admitted: std::sync::atomic::AtomicBool,
+    unreadable: std::sync::atomic::AtomicBool,
+    open_failed: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(any(windows, test))]
+impl DialWarnLatches {
+    pub(crate) const fn new() -> Self {
+        use std::sync::atomic::AtomicBool;
+        Self {
+            not_admitted: AtomicBool::new(false),
+            unreadable: AtomicBool::new(false),
+            open_failed: AtomicBool::new(false),
+        }
+    }
+}
+
+/// What [`dial_warning`] says to WARN.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DialWarning<'a> {
+    /// P8-7a: the owner read, and is not admitted.
+    NotAdmitted { owner: &'a str },
+    /// P8-7a: the owner could not be read.
+    OwnerUnreadable { error: &'a str },
+    /// W26: the open itself failed ([`open_failure_warning`]'s text).
+    OpenFailed(&'static str),
+}
+
+/// The dial error's WARN, or `None` (gortyn/phase-8 review W26; P8-7a's two
+/// refusal arms): the server check's refusal WARNs once per arm; any other
+/// error WARNs once in all, and only when [`open_failure_warning`] says it
+/// warns — a silent error (a missing or busy pipe, the deadline) does not
+/// spend the latch. Pure over `latches`, so its table runs on every lane and
+/// the Windows glue only prints what it returns.
+#[cfg(any(windows, test))]
+pub(crate) fn dial_warning<'a>(
+    error: &'a std::io::Error,
+    latches: &DialWarnLatches,
+) -> Option<DialWarning<'a>> {
+    use std::sync::atomic::Ordering;
+    match error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
+    {
+        Some(ServerRefusal::NotAdmitted { owner })
+            if !latches.not_admitted.swap(true, Ordering::Relaxed) =>
+        {
+            Some(DialWarning::NotAdmitted { owner })
+        }
+        Some(ServerRefusal::OwnerUnreadable { error })
+            if !latches.unreadable.swap(true, Ordering::Relaxed) =>
+        {
+            Some(DialWarning::OwnerUnreadable { error })
+        }
+        Some(_) => None,
         None => match open_failure_warning(error) {
-            Some(warning) if !WARNED_OPEN_FAILED.swap(true, Ordering::Relaxed) => {
-                tracing::warn!(target: "agent", %error, "{warning}");
+            Some(warning) if !latches.open_failed.swap(true, Ordering::Relaxed) => {
+                Some(DialWarning::OpenFailed(warning))
             }
-            _ => {}
+            _ => None,
         },
     }
 }

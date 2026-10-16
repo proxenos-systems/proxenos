@@ -2745,6 +2745,61 @@ mod tests {
         }
     }
 
+    /// W38's call sites in `main.rs`, which the table above cannot see: BOTH
+    /// doors that open the daemon's pipe — `connector` and `enable
+    /// --identity-agent`'s door check — read `--pipe` through
+    /// `resolve_pipe_name`, whose flag arm is `pipe_from_flag` with its `None`
+    /// a refusal (never a fallback to the raw value), and `main.rs` reads
+    /// `args.pipe` nowhere else but the hook writer's pass-through. The doors
+    /// are `cfg(windows)`, so a scrape is their only every-lane pin. Comment
+    /// lines dropped, CRLF normalized (a Windows checkout).
+    #[test]
+    fn both_doors_read_the_pipe_flag_through_pipe_from_flag() {
+        let code: String = include_str!("main.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let resolve = code
+            .split_once("fn resolve_pipe_name(args: &cli::Args) -> anyhow::Result<String> {\n")
+            .expect("main.rs has no `resolve_pipe_name`")
+            .1
+            .split_once("\n}\n")
+            .expect("`resolve_pipe_name` is unclosed")
+            .0;
+        assert!(
+            resolve.contains("Some(value) => enable::pipe_from_flag(value).with_context("),
+            "the flag arm is pipe_from_flag, refused on None: {resolve}"
+        );
+        assert!(
+            !resolve.contains("unwrap_or"),
+            "no fallback to the raw value: {resolve}"
+        );
+        assert!(
+            code.contains(
+                "enable::identity_agent_door_pipe(std::path::Path::new(&resolve_pipe_name(args)?))"
+            ),
+            "the identity-agent door reads the resolved pipe"
+        );
+        assert_eq!(
+            code.matches("let pipe_name = resolve_pipe_name(args)?;")
+                .count(),
+            1,
+            "the connector reads the resolved pipe"
+        );
+        assert_eq!(
+            code.matches("connect_pipe(").count(),
+            code.matches("connect_pipe(&pipe_name)").count(),
+            "every dial is of the resolved pipe"
+        );
+        assert_eq!(
+            code.matches("args.pipe").count(),
+            2,
+            "`args.pipe` is read by resolve_pipe_name and the hook writer only"
+        );
+    }
+
     /// gortyn/phase-8 code security review, W37 + W32: the Windows success
     /// notice says a stale line names a pipe ANOTHER account can hold — never
     /// "points at nothing", which is Unix's (a private directory) — and that

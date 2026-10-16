@@ -460,6 +460,45 @@ mod tests {
     use super::*;
     use prost::Message;
 
+    /// W38's call site, which the name table below cannot see:
+    /// `connect_pipe` refuses a name `pipe_name_is_dialable` rejects BEFORE
+    /// anything is opened — the check and its `PipeNameNotLocal` return come
+    /// ahead of the dial, and the open lives only in `connect_pipe_admitting`.
+    /// `connect_pipe` is `cfg(windows)`, so a scrape is its only every-lane
+    /// pin. Comment lines dropped, CRLF normalized (a Windows checkout).
+    #[test]
+    fn connect_pipe_checks_the_name_before_the_dial() {
+        let code: String = include_str!("connection.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let anchor = concat!("pub async fn connect_pipe", "(name: &str)");
+        let body = code
+            .split_once(anchor)
+            .unwrap_or_else(|| panic!("connection.rs no longer contains `{anchor}`"))
+            .1
+            .split_once("\n    }\n")
+            .expect("`connect_pipe` is unclosed")
+            .0;
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("`connect_pipe` no longer contains `{needle}`"))
+        };
+        let checked = at("if !pipe_name_is_dialable(name) {");
+        let refused = at("return Err(IpcError::PipeNameNotLocal {");
+        let dialed = at("Self::connect_pipe_admitting(name,");
+        assert!(
+            checked < refused && refused < dialed,
+            "the name is refused before the dial: {body}"
+        );
+        assert!(
+            !body.contains(".open("),
+            "`connect_pipe` opens nothing itself"
+        );
+    }
+
     /// W38: `connect_pipe`'s name check, on every lane. The accepted rows are
     /// every name a caller dials (the default pipe, its `-agent` twin, the
     /// HCS helper's, the test rigs'); each refused row in the second table

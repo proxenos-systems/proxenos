@@ -385,6 +385,87 @@ fn the_open_failure_warning_table() {
     assert_eq!(open_failure_warning(&timed_out), None, "the deadline");
 }
 
+/// gortyn/phase-8 review W26's warn-once arm, and P8-7a's two: what the
+/// Windows dial WARNs, as [`dial_warning`] decides it, against fresh latches.
+/// Access denied WARNs once, and a silent error before it (a missing or busy
+/// pipe, the deadline) does not spend the latch; after it no open failure
+/// re-warns. Each refusal arm WARNs once on its own latch, independent of the
+/// open failures'. Every lane: the glue only prints what this returns.
+#[test]
+fn the_dial_warn_once_table() {
+    use super::{DialWarnLatches, DialWarning, dial_warning};
+    let os = io::Error::from_raw_os_error;
+    let refusal = |refusal| io::Error::new(io::ErrorKind::PermissionDenied, refusal);
+    let not_admitted = || {
+        refusal(ServerRefusal::NotAdmitted {
+            owner: SQUATTER.to_owned(),
+        })
+    };
+    let unreadable = || {
+        refusal(ServerRefusal::OwnerUnreadable {
+            error: "access is denied".to_owned(),
+        })
+    };
+    let timed_out = io::Error::new(io::ErrorKind::TimedOut, "no answer within 2s");
+
+    let latches = DialWarnLatches::new();
+    assert_eq!(dial_warning(&os(2), &latches), None, "a missing pipe");
+    assert_eq!(
+        dial_warning(&os(proxenos_ipc::ERROR_PIPE_BUSY), &latches),
+        None,
+        "a busy pipe"
+    );
+    assert_eq!(dial_warning(&timed_out, &latches), None, "the deadline");
+    let denied = os(5);
+    match dial_warning(&denied, &latches) {
+        Some(DialWarning::OpenFailed(warning)) => {
+            assert!(warning.contains("access denied"), "{warning}")
+        }
+        other => panic!("access denied WARNs once the silent errors passed: {other:?}"),
+    }
+    assert_eq!(dial_warning(&os(5), &latches), None, "access denied, again");
+    assert_eq!(
+        dial_warning(&os(1450), &latches),
+        None,
+        "any later open failure"
+    );
+    let squatted = not_admitted();
+    assert_eq!(
+        dial_warning(&squatted, &latches),
+        Some(DialWarning::NotAdmitted { owner: SQUATTER }),
+        "the refusal's own latch is unspent"
+    );
+    assert_eq!(
+        dial_warning(&not_admitted(), &latches),
+        None,
+        "not admitted, again"
+    );
+    let owner_unreadable = unreadable();
+    assert_eq!(
+        dial_warning(&owner_unreadable, &latches),
+        Some(DialWarning::OwnerUnreadable {
+            error: "access is denied"
+        }),
+    );
+    assert_eq!(
+        dial_warning(&unreadable(), &latches),
+        None,
+        "unreadable, again"
+    );
+
+    // The arms' latches are independent the other way too: refusals first.
+    let latches = DialWarnLatches::new();
+    assert!(dial_warning(&not_admitted(), &latches).is_some());
+    assert!(dial_warning(&unreadable(), &latches).is_some());
+    assert!(
+        matches!(
+            dial_warning(&os(1450), &latches),
+            Some(DialWarning::OpenFailed(_))
+        ),
+        "another OS error WARNs after the refusals"
+    );
+}
+
 /// The real named pipe (P8-7, P8-7a, P8-8): a tokio pipe server stands in for
 /// the OpenSSH agent. Its owner is read from the SERVER's handle — the
 /// object's ground truth, independent of the client-side read under test —

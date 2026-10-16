@@ -561,11 +561,90 @@ fn the_door_pid_conversion_table() {
     }
 }
 
+/// W20's call site, which the table above cannot see (every real pid fits):
+/// the door's own pid goes through `pid_to_compare` — the ONE read of
+/// `std::process::id()` in `host_door.rs` is `own_pid`'s, through the helper —
+/// and no `as i32` cast (a wrap) comes back anywhere in the file's code.
+/// Every lane: a scrape of `host_door.rs` with comment lines dropped, CRLF
+/// normalized (a Windows checkout).
+#[test]
+fn the_door_own_pid_goes_through_pid_to_compare() {
+    let code: String = include_str!("host_door.rs")
+        .replace("\r\n", "\n")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let own_pid = code
+        .split_once("fn own_pid() -> i32 {\n")
+        .expect("host_door.rs has no `own_pid`")
+        .1
+        .split_once("\n}\n")
+        .expect("`own_pid` is unclosed")
+        .0;
+    assert_eq!(
+        own_pid.trim(),
+        "pid_to_compare(std::process::id())",
+        "own_pid converts through the helper"
+    );
+    assert_eq!(
+        code.matches("process::id()").count(),
+        1,
+        "the door reads its own pid in `own_pid` only"
+    );
+    assert!(
+        !code.contains(" as i32"),
+        "a raw `as i32` cast is back in host_door.rs"
+    );
+}
+
+/// Every captured event, as `(level, message)`.
+type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
+
+/// Every event emitted on THIS thread while the guard it returns lives,
+/// as `(level, message)`. A thread-local default (`set_default`), never
+/// the global subscriber: nextest isolates processes, but nothing here may
+/// leak into another test's logging.
+fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    struct Capture(Events);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Message(String);
+            impl tracing::field::Visit for Message {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+            }
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0
+                .lock()
+                .unwrap()
+                .push((*event.metadata().level(), message.0));
+        }
+    }
+    let events = std::sync::Arc::default();
+    let subscriber = tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
+    (events, tracing::subscriber::set_default(subscriber))
+}
+
 /// gortyn/phase-8 review W14: the door's fail-stop guard. A task that ends
 /// holding it while shutdown is live — a panic unwinding it, an abort, or a
-/// plain return — cancels the daemon's shutdown token; one dropped after
-/// shutdown began leaves the token as it was. Every lane: the guard is pure
-/// over the token.
+/// plain return — cancels the daemon's shutdown token and logs an ERROR; one
+/// dropped after shutdown began does neither. Every lane: the guard is pure
+/// over the token and the thread's log.
 #[tokio::test]
 async fn the_door_fail_stop_table() {
     use super::host_door::DoorFailStop;
@@ -594,21 +673,43 @@ async fn the_door_fail_stop_table() {
         "an aborted loop fail-stops the daemon"
     );
 
+    // A plain return: observed through its ERROR too, so the last row's
+    // silence is a measurement (this thread's events; the drop is synchronous).
     let shutdown = CancellationToken::new();
+    let (events, log) = capture_events();
     drop(DoorFailStop::arm(shutdown.clone()));
+    drop(log);
     assert!(
         shutdown.is_cancelled(),
         "a return without stop fail-stops too"
     );
+    let errors = |events: &Events| {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(level, _)| *level == tracing::Level::ERROR)
+            .count()
+    };
+    assert_eq!(errors(&events), 1, "the fail-stop names itself at ERROR");
 
-    // After shutdown began: nothing to do, and the child a door serves under
-    // is cancelled by its parent, not by the guard.
+    // After shutdown began: nothing to do — no ERROR on an ordinary shutdown
+    // (the early return; a second cancel would be a no-op, so the token alone
+    // cannot show it), and the child a door serves under is cancelled by its
+    // parent, not by the guard.
     let shutdown = CancellationToken::new();
     let child = shutdown.child_token();
     let guard = DoorFailStop::arm(shutdown.clone());
     shutdown.cancel();
+    let (events, log) = capture_events();
     drop(guard);
+    drop(log);
     assert!(shutdown.is_cancelled() && child.is_cancelled());
+    assert_eq!(
+        errors(&events),
+        0,
+        "a guard dropped after shutdown began logs nothing"
+    );
 }
 
 /// W14's wiring in `main.rs`, which nothing in the types forces: the Windows
@@ -807,6 +908,7 @@ mod socket {
         DoorPeer, DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
         run_door_accept_loop,
     };
+    use super::capture_events;
     use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1615,49 +1717,6 @@ mod socket {
             };
             assert_eq!(stale_probe(probe, *xnu), *expected, "{case}");
         }
-    }
-
-    /// Every captured event, as `(level, message)`.
-    type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
-
-    /// Every event emitted on THIS thread while the guard it returns lives,
-    /// as `(level, message)`. A thread-local default (`set_default`), never
-    /// the global subscriber: nextest isolates processes, but nothing here may
-    /// leak into another test's logging.
-    fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
-        use tracing_subscriber::layer::SubscriberExt as _;
-
-        struct Capture(Events);
-        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
-            fn on_event(
-                &self,
-                event: &tracing::Event<'_>,
-                _: tracing_subscriber::layer::Context<'_, S>,
-            ) {
-                struct Message(String);
-                impl tracing::field::Visit for Message {
-                    fn record_debug(
-                        &mut self,
-                        field: &tracing::field::Field,
-                        value: &dyn std::fmt::Debug,
-                    ) {
-                        if field.name() == "message" {
-                            self.0 = format!("{value:?}");
-                        }
-                    }
-                }
-                let mut message = Message(String::new());
-                event.record(&mut message);
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((*event.metadata().level(), message.0));
-            }
-        }
-        let events = std::sync::Arc::default();
-        let subscriber =
-            tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
-        (events, tracing::subscriber::set_default(subscriber))
     }
 
     /// The pre-bind clear's DISPATCH, observed through a real bind (round-2
