@@ -3,29 +3,34 @@
 > **Status:** recorded; dispositions approved by the operator on
 > 2026-10-15; the fixes are OWED on `gortyn/7-security-fixes` (a sub-PR
 > into `gortyn/phase-7`, after this record). **23 dispositioned items, no
-> critical, no major:** 18 minor (S1–S18: 12 confirmed, 3 reproduced
-> independently across models, 2 plausible pending a measurement, 1
-> confirmed flow with a plausible leak), 2 downgraded minor → nit (S19,
-> S20) and 3 nit rows (S21–S23; S23 gathers about twenty code nits and four
-> test nits). 5 raw findings were refuted. Dispositions: 9 behaviour fixes
-> (S1–S5, S8–S10, S20; S1 in two commits), 2 more if a measurement
-> confirms them (S6, S7), one grouped test commit (S11–S13, S21 and S23's
-> test nits), one grouped doc commit (S14, S15's code comment, S17, S19's
-> close-text deviation, S23's doc nits), 5 items owed by 7.4 (S14's runbook
-> line, S15's and S19's normative wording, S16, S18), 1 carried to 7.5's
-> kickoff (S22), and 1 recorded residual (S19's optional tightening, not
-> taken).
+> critical, no major:** 18 minor (S1–S18: 7 reached independently by
+> units on two models — S1, S2 (three units), S5, S8, S9, S13, S15, four
+> of them also verifier-confirmed; 8 confirmed by a verifier from one
+> unit; 2 plausible pending a measurement; 1 confirmed flow with a
+> plausible leak), 2 downgraded minor → nit (S19, S20) and 3 nit rows
+> (S21–S23; S23 gathers about twenty code nits and four test nits). 5 raw
+> findings were refuted. Dispositions: 9 behaviour fixes (S1–S5, S8–S10,
+> S20; S1 in one commit for the core limit plus a second, `NotDumpable`,
+> that ships only if odin's live sign admits it), 1 more if its
+> measurement confirms it (S6; a confirmed S7 becomes a G-item, not a
+> fix), one grouped test commit (S11–S13, S21 and S23's test nits), one
+> grouped doc commit (S14, S15's code comment, S17, S19's close-text
+> deviation, S23's doc nits), 5 items owed by 7.4 (S14's runbook line,
+> S15's and S19's normative wording, S16, S18), 1 carried to 7.5's kickoff
+> (S22), and 3 recorded residuals (S19's optional tightening, not taken;
+> the trust note as S2 narrows it; swap and hibernation).
 >
 > The ship gate over 7.1–7.3 ([PRD](phase-7-yubikey-approval.md) §Size and
-> sessions; the review kickoff's "the DARK switch flips only after every
-> disposition lands"): `const SELECTION: Selection = Selection::Dark`
+> sessions): the review kickoff's "the DARK switch flips only after every
+> disposition lands". `const SELECTION: Selection = Selection::Dark`
 > (`crates/proxenos-daemon/src/grants/signing/ask.rs:258`) stays Dark until
-> the fix sub-PR merges; 7.5 flips it.
+> the fix sub-PR has merged, 7.4's items above have landed, and S6 and S7
+> are measured and dispositioned; 7.5 flips it.
 >
 > **Read with:** the [PRD](phase-7-yubikey-approval.md) (decisions 3–6, 8,
 > 16–18, §Approval surface, §Custody table, §Data inventory, the trust
 > note) · [`phase-6-code-security-review.md`](phase-6-code-security-review.md)
-> (the precedent this record follows).
+> (gortyn/phase-6's record, the precedent this record follows).
 
 ## What the review covered
 
@@ -77,10 +82,14 @@ of its fix.
   attestation accepted at read time; a helper resolved from anywhere but
   beside proxd; another reader's card selected; a malformed input panicking
   or allocating without bound; the Mac mode signing without its dialog; UB
-  across the FFI; a guest byte reaching a host process. Four reached no
-  goal (A1, A5's goal, A7, A10), A9 found nothing, the rest found minors.
+  across the FFI; a guest byte reaching a host process. Their yield, as
+  finally dispositioned: A1 → S11 (raised as a nit, upgraded by V8); A2 →
+  S2 and S3; A3 → S1; A4 → S2; A5 → S8 and S9; A6 → S19 (downgraded) and
+  A6-2 (refuted); A7 → one nit (S23); A8 → S19; A9 → nothing; A10 → S15
+  (raised as a nit, minor at V10) and nits.
 - **8 verifiers on Opus 5.5** (V1, V3, V4, V5, V7–V10), one narrow lens per
-  confirmed cluster. Two clusters took no dedicated verifier, by plan,
+  confirmed cluster. Three clusters took no dedicated verifier (the two
+  planned slots V2 and V6), by plan,
   because independent cross-model reproduction already stood as the
   verification: C3 (S2: A4 and A2 on Opus, F6-max on Fable) and C10/C11
   (S8, S9: A5 on Opus, F4-max on Fable).
@@ -168,11 +177,11 @@ reached the same defect.
 
 | ID | Verdict | Finding | Disposition |
 |---|---|---|---|
-| S1 (C8: A3-1, F2-2) | confirmed (V4) | The Linux helper sets no core limit and does not mark itself non-dumpable. A core-dumping signal while the PIN is live (a same-uid `SIGQUIT`/`SIGABRT`, an abort-class crash in libpcsclite, Ctrl-\ during enroll) writes the PIN to systemd-coredump storage. That falsifies the data inventory's "PIN: NEVER disk" | **fix**: a hardening step first in the helper's `main`, in every mode: `setrlimit(Core, 0/0)`, then `NotDumpable` (safe `rustix`, no new dependency), each its own commit. Operator ruling 2026-10-15: if hardening fails, refuse with `helper_unavailable` before `ready`, nothing spent. The `NotDumpable` half ships only if one live sign on odin shows pcscd/polkit still admitting a non-dumpable helper; otherwise only the core limit ships |
+| S1 (C8: A3-1, F2-2) | confirmed (V4); reproduced ×2 (A3 Opus, F2 Fable) | The Linux helper sets no core limit and does not mark itself non-dumpable. A core-dumping signal while the PIN is live (a same-uid `SIGQUIT`/`SIGABRT`, an abort-class crash in libpcsclite, Ctrl-\ during enroll) writes the PIN to systemd-coredump storage. That falsifies the data inventory's "PIN: NEVER disk" | **fix**: a hardening step first in the helper's `main`, in every mode: `setrlimit(Core, 0/0)`, then `NotDumpable` (safe `rustix`, no new dependency), each its own commit. Operator ruling 2026-10-15: if hardening fails, refuse with `helper_unavailable` before `ready`, nothing spent. The `NotDumpable` half ships only if one live sign on odin shows pcscd/polkit still admitting a non-dumpable helper; otherwise only the core limit ships |
 | S2 (C3: A4-1, A2-2, F6max-1) | reproduced ×3 (two Opus, one Fable) | The sign-time readiness check compares the slot's public key and PIN retries, but never the policy and origin its own GET METADATA returned. A format-2 file written directly (not by `enroll`) for an IMPORTED key with touch NEVER signs with no touch while the row says `pin_touch`. Same uid only; both platforms share the code | **fix**: readiness refuses `key_invalidated` unless the token reports PIN ALWAYS, touch ALWAYS and origin GENERATED. Breaks the S3 + S2 chain (below). The trust note's sentence (locked decision 18) changes with the fix, wording approved by the operator 2026-10-15: Linux closes the gap for files `enroll` wrote, and every sign reads the token's policy and origin |
 | S3 (C7a: A2-1) | confirmed (V3), matches the PRD as written | Decision 6's step (1) takes the user manager's `WAYLAND_DISPLAY` with only a "the socket connects" check, not step (2)'s one-live-socket rule. A same-uid second compositor (a headless sway for wayvnc that imports its environment) receives the PIN prompt: decision 15's rejected split. The touch stays at the seat | **G10's** (operator ruling 2026-10-15: on its own it shows no approval without a person, and S2's fix breaks the chain), **and the step (1) change taken**: step (1) accepts only a bare `wayland-N` under the probe's runtime dir, and only when it is the one live `wayland-*` socket; anything else falls to step (2) or `pin_required`. A tightening; decision 6's text is amended, dated, with the fix |
 | S4 (C7b: F9-1) | confirmed, narrowed (V3) | Under a Wayland session the manager's `DISPLAY` passes to the prompt unchecked, and nothing checks who listens behind a resolved X socket. Another local uid that binds a stale display number (the abstract name, which libxcb tries first, or the path under the world-writable `/tmp/.X11-unix`) receives the prompt of an Xlib-only askpass: it can cancel or type a wrong PIN (a use spent, a retry burned). Never an approval, never a disclosure | **fix**: the X server's peer uid must be ours, checked in libxcb's connect order (abstract first, then the path); a TCP form under Wayland is not passed; on failure `DISPLAY` is dropped |
-| S5 (C9a: F8-1) | confirmed (V5); F8-max reproduced it | 7.2a's `process_group(0)` also applies on macOS, where it removes launchd's process-group kill. A proxd crash or SIGKILL mid-ask leaves the Touch ID sheet or the YubiKey PIN dialog up (the latter holding the token, so the next ask fails before `ready`). This makes phase-6's recorded residual live. No approval, spend or count effect | **fix**: the Swift helper exits on stdin EOF (or a parent-pid watch); a Swift test row, then one live arm on mac-dev (SIGKILL proxd with the sheet up). Mac only; Linux has its parent watch |
+| S5 (C9a: F8-1) | confirmed (V5); reproduced ×2 (F8 Opus, F8-max Fable) | 7.2a's `process_group(0)` also applies on macOS, where it removes launchd's process-group kill. A proxd crash or SIGKILL mid-ask leaves the Touch ID sheet or the YubiKey PIN dialog up (the latter holding the token, so the next ask fails before `ready`). This makes gortyn/phase-6's recorded residual live. No approval, spend or count effect | **fix**: the Swift helper exits on stdin EOF (or a parent-pid watch); a Swift test row, then one live arm on mac-dev (SIGKILL proxd with the sheet up). Mac only; Linux has its parent watch |
 | S6 (C9c: F7max-2) | plausible (V5) | The YubiKey mode's only session gate is the screen-lock flag. A fast-user-switched-away session passes it: `ready`, a use spent, the PIN dialog drawn where nobody sees it, `approval_timeout` | **measure** on mac-dev (the session dictionary across A → B → A), then **fix** if confirmed: also refuse unless `kCGSessionOnConsoleKey` |
 | S7 (C9b: F7-1, F7max-4) | plausible (V5) | Whether the CTK PIN dialog outlives a deadline kill of the helper is unmeasured; this is a normal path (the dialog is open 5–11 s against a configurable deadline) | **measure** on mac-dev (a 5 s deadline, nobody types); a G-item if the dialog survives |
 | S8 (C10: A5-1, F4max-1) | reproduced ×2 (Opus, Fable) | The app's update path renames proxd into place first and the helpers last; a failed helper copy returns early and the next start pairs the new proxd with the old build's helper, silently (the version line matches, no build stamp). No wrong approval (the verify is against the enrolled key) | **fix**: stage every file, rename proxd last |
@@ -180,9 +189,9 @@ reached the same defect.
 | S10 (F3b-1) | confirmed (V7) | A factor file enrolled or replaced after startup and then refused at read time fails every ask as `prompt_unavailable`, with no log naming the file or the reason (startup logs it; the per-ask read drops it) | **fix**: a change-gated WARN in `enrolled()` (a per-ask WARN would spam) |
 | S11 (A1-1) | confirmed, upgraded nit → minor (V8) | No test signs the right request with ANOTHER enrolled factor's key: a mutant that verifies against any enrolled key survives (a Touch ID signature approving a `yubikey_piv` row). The code is correct | **test** |
 | S12 (F1b-1) | confirmed (V8) | The one-deadline-across-candidates rule is undiscriminated: every wait assertion is `.is_some()`. A per-candidate fresh deadline stays green; the pin needs candidate 1 to fail LATE | **test** |
-| S13 (F8-2) | confirmed (V8); F8-max reproduced it | No lane runs the real Linux helper binary: dropping the parent watch or the usage arm's exit 64 stays green everywhere (the Mac helper is smoked in CI) | **test** (a CI smoke step mirroring the Mac's) |
+| S13 (F8-2) | confirmed (V8); reproduced ×2 (F8 Opus, F8-max Fable) | No lane runs the real Linux helper binary: dropping the parent watch or the usage arm's exit 64 stays green everywhere (the Mac helper is smoked in CI) | **test** (a CI smoke step mirroring the Mac's) |
 | S14 (F2-1, F6max-4) | confirmed flow; plausible leak (V10) | The PRD's PIN rows omit the PC/SC layer: VERIFY crosses pcscd's socket into pcscd (root). APDU tracing (`pcscd --apdu`, libccid logging) would journal the PIN | **doc** (the PRD rows) + **7.4** (the runbook: never enable APDU tracing). The odin measurement was skipped by the operator's ruling of 2026-10-15 |
-| S15 (C5: A10-2, F4-1, F9-3) | confirmed (V10) | N12's prose (`invariants.md:371-375`, `sandbox_create.rs:259-263`) names only the macOS helper as the host executable a sandbox can have proxd run on demand; Linux now runs `proxenos-factor` from the same directory. The WARN itself is platform-neutral | **doc** (the code comment) + **7.4** (the invariants wording, an operator question; not yet in 7.4's delta) |
+| S15 (C5: A10-2, F4-1, F9-3) | confirmed (V10); reproduced ×2 (A10 Opus; F4, F9 Fable) | N12's prose (`docs/architecture/invariants.md:372-376`, through its closing "(the phase-6 security review's S1)"; `crates/proxenos-kernel/src/sandbox_create.rs:259-263`) names only the macOS helper as the host executable a sandbox can have proxd run on demand; Linux now runs `proxenos-factor` from the same directory. The WARN itself is platform-neutral | **doc** (the code comment) + **7.4** (the invariants wording, an operator question; not yet in 7.4's delta) |
 | S16 (F7b-N) | confirmed, count corrected (V10) | The `unsafe` allow-list ("four crates") omits `macos/proxenos-factor-ffi` (10 `unsafe` blocks, 8 `unsafe fn` items) and the pre-existing `ios/mesh-cert-ffi` | **7.4** (already scheduled by the 2026-10-13 ruling) |
 | S17 (F9-2) | confirmed (V10) | The sheet line rides askpass/notify-send argv (readable in `/proc/<pid>/cmdline` by every local uid for the prompt's life), and the factor file's name (the serial) rides the helper's argv. Inherent to askpass; the data inventory names no such flow | **doc** (a data-inventory row) |
 | S18 (V10, new) | confirmed | The Touch ID runbook's "stop the sheets" (remove `macos_secure_enclave.json`) no longer stops them once a `yubikey_piv-*.json` is enrolled | **7.4** |
@@ -251,8 +260,9 @@ measurement skipped.
   scheduled); and as OPERATOR QUESTIONS the invariants N12 paragraph naming
   both helpers (S15, not yet in the delta) and §The normative surface's Mac
   key lookup (S19).
-- **7.5 (the legs):** the DARK switch flips only after the fix sub-PR
-  merges; the flip is three edits (S22); the legs observe S1's
+- **7.5 (the legs):** the DARK switch flips only after every disposition
+  lands (the fix sub-PR merged, 7.4's items landed, S6 and S7 measured and
+  dispositioned); the flip is three edits (S22); the legs observe S1's
   refuse-on-hardening-failure and S3's tightened step (1) on the Linux seat,
   and S5's helper exit on the Mac.
 - No wire, audit kind, reason, proto or dependency change is proposed;
