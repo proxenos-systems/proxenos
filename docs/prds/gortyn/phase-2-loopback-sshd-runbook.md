@@ -229,8 +229,9 @@ records what launchd took. gortyn/3.4 F1 finding D2 (thor, 2026-09-15): the
 first real-box `revert` on the revised script read the loopback job as loaded
 on the very next `print` and refused with the listener already removed and
 the state + marker guards kept — recoverable for an operator (a second
-`revert` completes), but a dead-man callback runs `revert` once and never
-retries, so on a `remote_login_was=on` seat the callback would have stopped
+`revert` completes), but a dead-man callback then ran `revert` once and never
+retried (it now retries a bounded three times, §5, gortyn/phase-8 review
+W41), so on a `remote_login_was=on` seat the callback would have stopped
 BEFORE `restore_system_sshd`: no sshd at all, the stranding the dead-man
 exists to prevent. The 2.4 script never proved absence; the proof was added in
 the 2.4 close review against fixtures that answer not-found on the first
@@ -587,11 +588,13 @@ that generation's two paths. A wildcard listener, a direct shell, mismatched
 state, or a `reverting` winner exits nonzero and leaves rollback in control.
 A `reverting` winner is in control only while its rollback runs: a callback
 that fails after recording `reverting` is not retried by the timer or the
-boot path. The Linux twin now retries the failed rollback in-script (three
-attempts, 60 s apart), and its `verify` says whether the rollback is still
-running or decided but idle ("run revert"), gortyn/phase-8 review W41. The
-macOS twin still has the gap: its `verify` says "in control" for a
-decided-but-idle rollback (pending a ruling).
+boot path. All three twins (Linux, macOS, and the Windows script, §4b) now
+retry the failed rollback in-script (three attempts, 60 s apart), and each
+`verify` says whether the rollback is still running or decided but idle
+("run revert"), gortyn/phase-8 review W41. On macOS "running" is the
+generation's timer PID still live with its recorded identity (sleeping or
+reverting) or its boot job reading `state = running`; an answer it cannot
+read says so and names both.
 Requiring cancellation through the loopback listener is not the off-box mesh
 proof (§6).
 

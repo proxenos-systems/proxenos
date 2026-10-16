@@ -683,8 +683,9 @@ launchctl_job_absent() {
   # the whole teardown. The first real-box revert on this script (thor,
   # 2026-09-15, gortyn/3.4 F1 finding D2) read the job as loaded on the
   # very next `print` and refused with the listener already gone — and a
-  # dead-man callback, which runs this once and never retries, would have
-  # left a remote_login_was=on seat with no sshd at all. So a loaded answer
+  # dead-man callback, which then ran this once and never retried (it now
+  # retries a bounded three times, callback_revert), would have left a
+  # remote_login_was=on seat with no sshd at all. So a loaded answer
   # is polled, bounded, the stop_legacy_pid shape; the count is printed so
   # every real revert records how long launchd actually took.
   while :; do
@@ -1141,8 +1142,75 @@ do_revert() {
   printf 'REVERTED (Remote Login back to %s)\n' "$was"
 }
 
+# A dead-man callback that fails after it recorded `reverting` is retried
+# here, a bounded number of times: neither callback path restarts it (the
+# detached timer runs once, the boot plist is a RunAtLoad job with no
+# KeepAlive), so a single failure would wait for the next boot while
+# `verify` refuses. Each attempt runs in a subshell under `set -e`, exactly
+# as one callback would; the decision claim and the restore are idempotent
+# (bootout of an absent job, enable, bootstrap's EALREADY), so a retry
+# resumes where the failed attempt stopped.
+callback_attempts=3
+callback_retry_seconds=60
+[[ -z "$prefix" ]] || callback_retry_seconds=0
+callback_revert() {
+  local attempt=1 rc
+  while true; do
+    set +e
+    (set -e; do_revert)
+    rc=$?
+    set -e
+    [[ "$rc" != 0 ]] || return 0
+    if ((attempt >= callback_attempts)); then
+      echo "error: dead-man rollback for generation $callback_generation failed after $attempt attempts; run revert" >&2
+      return "$rc"
+    fi
+    echo "dead-man rollback attempt $attempt failed (status $rc); retrying in ${callback_retry_seconds}s" >&2
+    sleep "$callback_retry_seconds"
+    attempt=$((attempt + 1))
+  done
+}
+
+# Is a dead-man callback for the generation live now? 0 yes, 1 no, 2
+# unknown. The detached timer execs the callback in place, so a live PID
+# with the recorded boot and process-start identity is the timer, sleeping
+# or already reverting. The boot callback is the generation's launchd job:
+# absent until the next boot (it is never bootstrapped in the current one),
+# `state = running` while it runs, `state = not running` once it exited.
+rollback_running() {
+  local generation="$1" pid_path pid recorded_boot recorded_start current_boot current_start label output rc
+  pid_path="$(deadman_pid_path "$generation")"
+  if [[ -e "$pid_path" ]]; then
+    pid="$(read_field "$pid_path" pid 2>/dev/null || true)"
+    recorded_boot="$(read_field "$pid_path" timer_boot 2>/dev/null || true)"
+    recorded_start="$(read_field "$pid_path" timer_start 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ && -n "$recorded_boot" && -n "$recorded_start" ]] || return 2
+    if kill -0 "$pid" 2>/dev/null; then
+      current_boot="$(boot_identity 2>/dev/null || true)"
+      current_start="$(process_start_identity "$pid" 2>/dev/null || true)"
+      [[ -n "$current_boot" && -n "$current_start" ]] || return 2
+      if [[ "$current_boot" == "$recorded_boot" && "$current_start" == "$recorded_start" ]]; then return 0; fi
+    fi
+  fi
+  # A dry run cannot see launchd; the seam stands in for it under test.
+  if [[ "$dry_run" == 1 && -z "$launchctl_cmd" ]]; then return 1; fi
+  label="$(deadman_label "$generation")"
+  if output="$(launchctl_call print "system/$label" 2>&1)"; then rc=0; else rc=$?; fi
+  if [[ "$rc" != 0 ]]; then
+    case "$output" in
+      *"Could not find service"*|*"service not found"*) return 1 ;;
+      *) return 2 ;;
+    esac
+  fi
+  case "$output" in
+    *"state = not running"*) return 1 ;;
+    *"state = running"*|*"state = spawn scheduled"*) return 0 ;;
+    *) return 2 ;;
+  esac
+}
+
 do_verify() {
-  local class generation state_port decision_rc
+  local class generation state_port decision_rc running_rc
   generation="$(ready_generation)" || {
     echo "error: no complete current dead-man generation; refusing to verify" >&2
     return 1
@@ -1174,6 +1242,18 @@ do_verify() {
     decision_rc=0
   else
     decision_rc=$?
+  fi
+  if [[ "$decision_rc" == 2 ]]; then
+    # A callback whose every attempt failed leaves `reverting` recorded and
+    # nothing running: "in control" would strand the flip until a boot.
+    if rollback_running "$generation"; then running_rc=0; else running_rc=$?; fi
+    case "$running_rc" in
+      0) printf 'A revert callback already claimed this generation, and its rollback is running (or its timer is still due); leaving it in control.\n' >&2 ;;
+      1) printf 'A revert callback already claimed this generation, and no rollback is running: run revert.\n' >&2 ;;
+      *) printf 'A revert callback already claimed this generation; whether its rollback still runs is unknown (launchctl print system/%s; the timer in %s): if it is not running, run revert.\n' \
+           "$(deadman_label "$generation")" "$(deadman_pid_path "$generation")" >&2 ;;
+    esac
+    return 1
   fi
   if [[ "$decision_rc" != 0 ]]; then
     printf 'A revert callback already claimed this generation; leaving its rollback in control.\n' >&2
@@ -2162,6 +2242,88 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
   chk 'unloaded-job failure retains rollback state' \
     "$([[ -e "$restore_unloaded/var/db/proxenos-loopback-sshd/state.env" ]] && echo kept || echo lost)" kept
 
+  # A callback that fails after it recorded `reverting` retries in-script, a
+  # bounded number of times, then fails loudly. verify then says no rollback
+  # is running (run revert), not "in control", and says otherwise while the
+  # timer or the boot job is live. The fault: `launchctl enable` of the
+  # system sshd fails on every attempt until its file is cleared.
+  retry_root="$stage/retry-callback"
+  retry_generation=retry-callback
+  retry_state="$retry_root/var/db/proxenos-loopback-sshd"
+  mkdir -p "$retry_state/decisions" "$retry_root/Library/LaunchDaemons"
+  printf 'generation=%s\nport=22\ncreated=fixture\n' "$retry_generation" >"$retry_state/deadman-state.env"
+  printf 'generation=%s\nready=fixture\n' "$retry_generation" >"$retry_state/.deadman-ready"
+  printf 'generation=%s\nremote_login_was=on\nport=22\narmed=fixture\n' "$retry_generation" >"$retry_state/state.env"
+  printf '<plist>loopback fixture</plist>\n' >"$retry_root/Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist"
+  printf '<plist>boot dead-man fixture</plist>\n' \
+    >"$retry_root/Library/LaunchDaemons/$(deadman_label "$retry_generation").plist"
+  printf 'generation=%s\noutcome=arming\npid=999999999\nnonce=fixture\nat=fixture\nport=22\n' "$retry_generation" \
+    >"$retry_state/decisions/.arming-$retry_generation"
+  printf 'generation=%s\noutcome=armed\nat=fixture\nport=22\n' "$retry_generation" \
+    >"$retry_state/decisions/.armed-$retry_generation"
+  retry_fault="$retry_root/enable.fails"
+  : >"$retry_fault"
+  retry_seam() { # the dead-man job's `print` answer
+    printf '%s' "$(seam_log "$retry_root")"'case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman"*) '"$1"' ;; "enable system/com.openssh.sshd") [ ! -e "'"$retry_fault"'" ] || exit 9 ;; "print-disabled system") printf "\"com.openssh.sshd\" => enabled\n" ;; *) exit 0 ;; esac'
+  }
+  job_absent='printf "Could not find service\n" >&2; exit 113'
+  retry_verify() { # out-file seam
+    SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" \
+      --listen-cmd "$lo" --launchctl-cmd "$2" verify >"$retry_root/$1" 2>&1
+  }
+  if "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" --launchctl-cmd "$(retry_seam "$job_absent")" \
+      --generation "$retry_generation" --callback-source timer revert >"$retry_root/revert.out" 2>&1; then
+    chk 'a callback that fails every attempt exits nonzero' passed failed
+  else
+    chk 'a callback that fails every attempt exits nonzero' failed failed
+  fi
+  chk 'the failing callback retries in-script' \
+    "$(grep -c '^dead-man rollback attempt [0-9]* failed' "$retry_root/revert.out" || true)" 2
+  chk 'each retry re-runs the restore' \
+    "$(grep -c '^enable system/com.openssh.sshd$' "$retry_root/launchctl.log" || true)" 3
+  chk 'the failing callback stops at the bound and says run revert' \
+    "$(grep -c 'failed after 3 attempts; run revert' "$retry_root/revert.out" || true)" 1
+  chk 'the failing callback recorded reverting' \
+    "$(read_field "$retry_state/decisions/$retry_generation" outcome)" reverting
+  if retry_verify verify-idle.out "$(retry_seam "$job_absent")"; then
+    chk 'verify after a failed rollback refuses' passed refused
+  else
+    chk 'verify after a failed rollback refuses' refused refused
+  fi
+  chk 'verify after a failed rollback says run revert' \
+    "$(grep -c 'no rollback is running: run revert' "$retry_root/verify-idle.out" || true)" 1
+  retry_verify verify-boot.out "$(retry_seam 'printf "state = running\n"')" || true
+  chk 'verify while the boot callback runs says it is running' \
+    "$(grep -c 'its rollback is running' "$retry_root/verify-boot.out" || true)" 1
+  retry_verify verify-exited.out "$(retry_seam 'printf "state = not running\n"')" || true
+  chk 'verify after the boot callback exited says run revert' \
+    "$(grep -c 'no rollback is running: run revert' "$retry_root/verify-exited.out" || true)" 1
+  retry_verify verify-garbled.out "$(retry_seam 'printf "unexpected\n"')" || true
+  chk 'verify that cannot read the boot job says so' \
+    "$(grep -c 'whether its rollback still runs is unknown' "$retry_root/verify-garbled.out" || true)" 1
+  printf 'pid=%s\ngeneration=%s\ntimer_token=fixture\ntimer_boot=fixture-boot\ntimer_start=start-%s\n' \
+    "$$" "$retry_generation" "$$" >"$retry_state/deadman-$retry_generation.pid"
+  retry_verify verify-timer.out "$(retry_seam "$job_absent")" || true
+  chk 'verify while the timer is live says it is running' \
+    "$(grep -c 'its rollback is running' "$retry_root/verify-timer.out" || true)" 1
+  sleep 0 &
+  retry_dead_pid=$!
+  wait "$retry_dead_pid" 2>/dev/null || true
+  printf 'pid=%s\ngeneration=%s\ntimer_token=fixture\ntimer_boot=fixture-boot\ntimer_start=start-%s\n' \
+    "$retry_dead_pid" "$retry_generation" "$retry_dead_pid" >"$retry_state/deadman-$retry_generation.pid"
+  retry_verify verify-dead-timer.out "$(retry_seam "$job_absent")" || true
+  chk 'verify after the timer exited says run revert' \
+    "$(grep -c 'no rollback is running: run revert' "$retry_root/verify-dead-timer.out" || true)" 1
+  rm -f "$retry_state/deadman-$retry_generation.pid" "$retry_fault"
+  if "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" --launchctl-cmd "$(retry_seam "$job_absent")" \
+      --generation "$retry_generation" --callback-source timer revert >"$retry_root/revert-again.out" 2>&1; then
+    chk 'the callback completes once the fault clears' ok ok
+  else
+    chk 'the callback completes once the fault clears' failed ok
+  fi
+  chk 'the completed callback removes the rollback state' \
+    "$([[ -e "$retry_state/state.env" ]] && echo present || echo removed)" removed
+
   legacy_job_busy="$stage/legacy-launchd-active"
   mkdir -p "$legacy_job_busy/var/db/proxenos-loopback-sshd" "$legacy_job_busy/Library/LaunchDaemons" "$legacy_job_busy/usr/local/sbin"
   printf 'remote_login_was=off\nport=22\narmed=fixture\n' >"$legacy_job_busy/var/db/proxenos-loopback-sshd/state.env"
@@ -2272,7 +2434,7 @@ fi
 case "$verb" in
   arm) do_arm ;;
   verify) do_verify ;;
-  revert) do_revert ;;
+  revert) if [[ -n "$callback_generation" ]]; then callback_revert; else do_revert; fi ;;
   deadman) do_deadman ;;
   cancel) do_public_cancel ;;
   status) do_status ;;
