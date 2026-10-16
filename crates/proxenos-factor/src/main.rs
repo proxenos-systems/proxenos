@@ -239,7 +239,7 @@ fn main() -> ExitCode {
         ) => {
             // Said and gone on: a hard limit of 0 is the operator's to raise
             // (operator ruling 2026-10-16). sign stays silent (P6-1); proxd's
-            // startup line covers it.
+            // startup or first-ask line covers it.
             if limit == CoreLimit::Zero {
                 eprintln!("{HARD_CORE_LIMIT_0}");
             }

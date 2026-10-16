@@ -2599,23 +2599,23 @@ jobs:
           [ "$(wc -l <"$d/out")" -eq 2 ]
       - name: the real helper binary at a hard core limit of 0, and its refusal arms (S1)
         # gortyn/7 Astra A1 follow-up: main runs harden() first, and no unit
-        # test runs main, so this drives the binary the step above built.
-        # (d) A hard core limit of 0 (`prlimit`, util-linux): the {1,1} raise
+        # test runs main, so this drives the binary the step above built. (d)
+        # A hard core limit of 0 (`prlimit`, util-linux): the {1,1} raise
         # fails with EPERM, so the helper sets {0,0} and goes on (operator
-        # ruling 2026-10-16). sign answers as the control (c) above does:
-        # exit 0, the version line then `failed helper_unavailable`, nothing
-        # on stderr (P6-1). enroll's first stderr line is the hard-0 line
-        # proxd also logs at startup, its second the no-pcscd refusal;
-        # nothing on stdout, nothing written. The refusal arms, one hardening
-        # step made to fail under a seccomp filter, unprivileged: sign exits
-        # 1 with its parent alive, the version line then `failed
+        # ruling 2026-10-16). sign answers as the control (c) above does: exit
+        # 0, the version line then `failed helper_unavailable`, nothing on
+        # stderr (P6-1). enroll's first stderr line is the hard-0 line proxd
+        # also logs at startup or its first ask, its second the no-pcscd
+        # refusal; nothing on stdout, nothing written. The refusal arms, one
+        # hardening step made to fail under a seccomp filter, unprivileged:
+        # sign exits 1 with its parent alive, the version line then `failed
         # helper_unavailable` (before `ready`, nothing spent), nothing on
         # stderr; enroll prints one line on stderr naming the step and never
-        # the hard-0 line, nothing on stdout, nothing written.
-        # (e) PR_SET_DUMPABLE failing with EPERM (no unprivileged process can
-        # fail it any other way). (f) setrlimit and prlimit64 failing with
-        # EPERM, so the {0,0} fallback fails too. PCSCLITE_CSOCK_NAME names
-        # no socket, so an enroll past its arm still reaches no pcscd.
+        # the hard-0 line, nothing on stdout, nothing written. (e)
+        # PR_SET_DUMPABLE failing with EPERM (no unprivileged process can fail
+        # it any other way). (f) setrlimit and prlimit64 failing with EPERM,
+        # so the {0,0} fallback fails too. PCSCLITE_CSOCK_NAME names no
+        # socket, so an enroll past its arm still reaches no pcscd.
         run: |
           bin=target/debug/proxenos-factor
           d="${RUNNER_TEMP}/factor-unhardened"
@@ -2707,14 +2707,14 @@ jobs:
           [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
           [ "$(wc -l <"$d/out")" -eq 2 ]
           [ ! -s "$d/err" ]
-          mkdir -m 700 "$d/unlimited"
-          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" rlimit "$bin" enroll "$d/unlimited" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          mkdir -m 700 "$d/rlimit-denied"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" rlimit "$bin" enroll "$d/rlimit-denied" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ ! -s "$d/out" ]
           [ "$(wc -l <"$d/err")" -eq 1 ]
           grep -qF "cannot keep the PIN out of a core dump: setrlimit RLIMIT_CORE: Operation not permitted (os error 1); nothing written" "$d/err"
           if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for a filter's EPERM:"; cat "$d/err"; exit 1; fi
-          [ -z "$(ls -A "$d/unlimited")" ]
+          [ -z "$(ls -A "$d/rlimit-denied")" ]
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
