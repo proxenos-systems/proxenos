@@ -1931,7 +1931,11 @@ async fn daemon_main() -> anyhow::Result<()> {
         // `off` included — posture is not the gate, enrollment is.
         {
             let (root_pub_path, poll_interval) = grant_set_inputs;
-            match std::fs::read(&root_pub_path) {
+            // Astra review A8-02: a grant set that fails custody (Windows)
+            // refuses startup here, as the root and snapshot did in `start`;
+            // absent or unreadable is still the poller's to retry.
+            grants::refuse_grant_set_out_of_custody(&grant_settings.set_path)?;
+            match proxenos_ipc::read_trusted_file_and_dir(&root_pub_path) {
                 Ok(root_pub_sec1) => {
                     tasks.spawn(grants::grant_set_file_task(
                         grant_plane.clone(),
@@ -1947,6 +1951,16 @@ async fn daemon_main() -> anyhow::Result<()> {
                         serve_agent,
                         shutdown.clone(),
                     ));
+                }
+                // Astra review A8-02: the root passed custody in `start` a
+                // moment ago, so failing it now means it changed since: refuse
+                // startup rather than verify every grant set against a file
+                // another account may have just written.
+                Err(e) if proxenos_ipc::custody_refusal(&e).is_some() => {
+                    return Err(anyhow::Error::new(e).context(format!(
+                        "read the pinned mesh root at {}",
+                        root_pub_path.display()
+                    )));
                 }
                 // Unreachable in practice — `start` above already hard-failed
                 // on an unreadable pinned root. Handled rather than unwrapped
@@ -2683,6 +2697,22 @@ fn main_rs_code() -> String {
     code
 }
 
+/// Take a rig's seat directory into the daemon's custody on Windows (Astra
+/// review A8-02): the mesh root, snapshot and grant-set reads refuse a file,
+/// or a directory holding one, that grants anyone but this account and
+/// SYSTEM, and a bare temporary directory carries the profile's entries (the
+/// CI lane's grant `BUILTIN\Administrators`, review record §Corrections).
+/// Children that exist already take the new inheritable entries; ones written
+/// later inherit them. Nothing elsewhere.
+#[cfg(test)]
+pub(crate) fn custody_dir(dir: &std::path::Path) {
+    #[cfg(windows)]
+    proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
+        .unwrap();
+    #[cfg(not(windows))]
+    let _ = dir;
+}
+
 /// The scrape helper itself (gortyn/4.6 review round 2): comments go,
 /// code and string literals stay.
 #[cfg(test)]
@@ -2706,6 +2736,55 @@ mod main_rs_code_tests {
             !code.contains(concat!("the macOS descriptor", " raise")),
             "a doc comment survived"
         );
+    }
+
+    /// Astra review A8-02, on every lane: main's mesh block checks the grant
+    /// set's custody before the poller exists, reads the pinned root again
+    /// through the custody reader, and refuses startup on a custody refusal
+    /// there BEFORE the arm that only WARNs for any other failure. No plain
+    /// read of the root remains in main.
+    #[test]
+    fn main_reads_the_root_and_the_grant_set_in_custody_before_the_poller() {
+        let code = super::main_rs_code();
+        let at = |needle: &str, from: usize| {
+            code[from..]
+                .find(needle)
+                .map(|i| from + i)
+                .unwrap_or_else(|| panic!("main.rs lacks `{needle}` after byte {from}"))
+        };
+        let check = at(
+            concat!(
+                "grants::refuse_grant_set_out_of_custody",
+                "(&grant_settings.set_path)?;"
+            ),
+            0,
+        );
+        let root = at(
+            concat!(
+                "match proxenos_ipc::read_trusted_file",
+                "_and_dir(&root_pub_path) {"
+            ),
+            check,
+        );
+        let spawned = at(
+            concat!("tasks.spawn(grants::", "grant_set_file_task("),
+            root,
+        );
+        let refused = at(
+            concat!(
+                "Err(e) if proxenos_ipc::custody_refusal",
+                "(&e).is_some() => {"
+            ),
+            spawned,
+        );
+        let returned = at(
+            concat!("return Err(anyhow::Error::new(e)", ".context("),
+            refused,
+        );
+        let warned = at(concat!("Err(e) => tracing::", "warn!("), returned);
+        assert!(check < root && root < spawned && spawned < refused && refused < returned);
+        assert!(returned < warned);
+        assert!(!code.contains(concat!("fs::read", "(&root_pub_path)")));
     }
 
     /// Main drains the agent tracker before `Store::close`, UNGATED (moved

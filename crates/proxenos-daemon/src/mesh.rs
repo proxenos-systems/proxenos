@@ -583,4 +583,98 @@ mod tests {
         }]);
         assert!(config_from_file(t, Path::new("/s")).is_err());
     }
+
+    /// Astra review A8-02, the snapshot tick's glue on Windows, through a real
+    /// supervisor started from the production config path: a snapshot file
+    /// that comes to grant another principal keeps the installed snapshot at
+    /// every later tick, a newer one written into it included, and WARNs once
+    /// per refused file rather than once per tick; once the entry is removed,
+    /// the newer snapshot installs at the next tick.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_refused_snapshot_at_a_tick_keeps_the_installed_one_and_warns() {
+        use prost::Message as _;
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global (F-51); the run loop runs on this thread.
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let warned = || {
+            std::fs::read_to_string(log.path())
+                .unwrap()
+                .matches("snapshot file not installed")
+                .count()
+        };
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let snap = |epoch: u64| {
+            root.sign_snapshot(epoch, &[], &[])
+                .expect("sign snapshot")
+                .encode_to_vec()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        crate::custody_dir(dir.path());
+        let mesh = dir.path().join("mesh");
+        std::fs::create_dir_all(&mesh).unwrap();
+        std::fs::write(mesh.join("root-pub.sec1"), root.root_public_sec1()).unwrap();
+        let snapshot = mesh.join("snapshot.bin");
+        std::fs::write(&snapshot, snap(1)).unwrap();
+        let icacls = |args: &[&str]| {
+            let status = std::process::Command::new("icacls")
+                .arg(&snapshot)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("INSTRUMENT: icacls runs");
+            assert!(status.success(), "INSTRUMENT: icacls {args:?}");
+        };
+        let table: MeshFileConfig = toml::from_str("lan_discovery = false").expect("mesh table");
+        let mut cfg = config_from_file(table, dir.path()).unwrap();
+        cfg.loopback_only = true;
+        cfg.poll_interval = Duration::from_millis(20);
+        let authorized = Arc::new(std::sync::RwLock::new(
+            proxenos_mesh::AuthorizedSet::default(),
+        ));
+        cfg.authorized = Some(authorized.clone());
+        let epoch = || authorized.read().unwrap().epoch();
+        let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
+        assert_eq!(epoch(), 1, "INSTRUMENT: the boot install, in custody");
+        let token = tokio_util::sync::CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        icacls(&["/grant", "*S-1-1-0:(R)"]);
+        // A newer snapshot into the same file: it keeps the entry just added.
+        std::fs::write(&snapshot, snap(2)).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(epoch(), 1, "the refused snapshot stays out");
+        let first = warned();
+        assert!(
+            (1..=2).contains(&first),
+            "one WARN per refused file: {first}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(warned(), first, "not one per tick");
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert!(
+            logs.contains("(S-1-1-0)") && logs.contains("/reset"),
+            "{logs}"
+        );
+
+        icacls(&["/remove:g", "*S-1-1-0"]);
+        for _ in 0..500 {
+            if epoch() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(epoch(), 2, "fixed, the newer snapshot installs");
+        token.cancel();
+        tokio::time::timeout(Duration::from_secs(10), run)
+            .await
+            .expect("the run loop stops")
+            .expect("the run loop does not panic");
+    }
 }

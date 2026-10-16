@@ -158,7 +158,15 @@ keys:
    1. stop proxd;
    2. copy `state/mesh` aside as `mesh.<old-root>-<ts>`;
    3. move `grant-set.bin` aside, because it's signed by the old root;
-   4. install the new `root-pub.sec1` and `snapshot.bin`;
+   4. **copy** the new `root-pub.sec1` and `snapshot.bin` into `state/mesh`
+      (`scp`, `cp`, `Copy-Item`). On Windows never move a mesh file in from
+      elsewhere on the same volume: a copy takes `mesh`'s inherited entries,
+      but a move keeps the DACL the file had (a file from `Downloads` carries
+      a `BUILTIN\Administrators` entry). proxd refuses a root, snapshot or
+      grant set, or a `mesh` directory, granting anyone but the seat's account
+      and SYSTEM. At startup it refuses to start. At a later poll it keeps the
+      installed snapshot or grant set and WARNs, so the new one, a revocation
+      included, does not take effect until the file is fixed;
    5. start proxd.
 
    The seat keys and configs are reused, so the `[[mesh.peers]]` entries
@@ -167,7 +175,13 @@ keys:
    - On saga, after copying files in, run `icacls
      C:\Users\proxenos\proxenos-seat /setowner SAGA\proxenos /T /C /Q`.
      Files copied over ssh land owned by Administrators, and proxd refuses keys
-     it doesn't own.
+     it doesn't own. An Administrators owner is admitted on the root, snapshot
+     and grant set; the keys need the account.
+   - Then check, read-only, `icacls C:\Users\proxenos\proxenos-seat\state\mesh
+     /T`. Every line names only `NT AUTHORITY\SYSTEM` and `SAGA\proxenos`, and
+     the copied files' entries are inherited, `(I)`. Any other principal is a
+     file that was moved in: copy it in again, or reset it to inherit `mesh`'s
+     entries with `icacls <file> /reset`.
    - Then `Start-ScheduledTask proxenos-seat`.
 6. **Done** when every seat's `fleet status` shows the new root's epoch 1 and
    every peer `direct`. Grants restart at seq 1 in a later ceremony. Measured

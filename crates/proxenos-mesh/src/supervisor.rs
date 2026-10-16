@@ -347,12 +347,25 @@ pub enum MeshStartError {
     /// Transport-key custody failed (permissions, malformed file, io).
     #[error(transparent)]
     Keyfile(#[from] crate::keyfile::KeyfileError),
-    /// The pinned root public key is unreadable.
+    /// The pinned root public key is unreadable, or (Windows) it or the
+    /// directory holding it is not in the daemon's custody.
     #[error("read mesh root public key at {path}: {source}")]
     RootPub {
         /// The configured `root_pub_path`.
         path: String,
         /// The underlying error.
+        source: std::io::Error,
+    },
+    /// The membership snapshot, or the directory holding it, is not in the
+    /// daemon's custody (Windows; Astra review A8-02), an absent snapshot
+    /// beside a directory out of custody included. An absent snapshot in a
+    /// directory in custody, or an otherwise unreadable one, is no error: the
+    /// seat boots with none and the first tick reads the file again.
+    #[error("read mesh membership snapshot at {path}: {source}")]
+    Snapshot {
+        /// The configured `snapshot_path`.
+        path: String,
+        /// The custody refusal.
         source: std::io::Error,
     },
     /// A configured relay URL does not parse.
@@ -4439,10 +4452,17 @@ impl MeshSupervisor {
                  until one is provisioned"
             ),
         }
-        let root_pub = std::fs::read(&cfg.root_pub_path).map_err(|e| MeshStartError::RootPub {
-            path: cfg.root_pub_path.display().to_string(),
-            source: e,
-        })?;
+        // Astra review A8-02: on Windows the root, and the directory holding
+        // it, are judged on the handle the bytes come from; nothing else pins
+        // the root, so a replaced one would be the anchor every snapshot and
+        // grant set verifies against. Off Windows, `std::fs::read`.
+        let root_pub =
+            proxenos_ipc::read_trusted_file_and_dir(&cfg.root_pub_path).map_err(|e| {
+                MeshStartError::RootPub {
+                    path: cfg.root_pub_path.display().to_string(),
+                    source: e,
+                }
+            })?;
         // R4b (`docs/future/0215`): the cached voucher rides the first bind
         // only if it names THIS root. After a root switch that kept the
         // endpoint key, the old root's voucher is still genuine, and the relay
@@ -4513,8 +4533,20 @@ impl MeshSupervisor {
         // see the snapshot file first — over the same shared Arcs the core
         // takes below. The boot `snapshot_installed{source=file}` fires
         // exactly once: the core remembers these bytes and the first tick's
-        // re-read dedups.
-        let boot_bytes = std::fs::read(&cfg.snapshot_path).ok();
+        // re-read dedups. Absent or unreadable is no snapshot yet, as before;
+        // a file that fails custody (Windows, Astra review A8-02), or an
+        // absent one beside a directory out of custody, refuses the start
+        // instead, like the root above.
+        let boot_bytes = match proxenos_ipc::read_trusted_file_and_dir(&cfg.snapshot_path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if proxenos_ipc::custody_refusal(&e).is_some() => {
+                return Err(MeshStartError::Snapshot {
+                    path: cfg.snapshot_path.display().to_string(),
+                    source: e,
+                });
+            }
+            Err(_) => None,
+        };
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
@@ -4972,6 +5004,10 @@ impl MeshSupervisor {
 
         let mut ticker = tokio::time::interval(poll_interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Astra review A8-02: a snapshot file that fails custody (Windows)
+        // gives the tick no bytes, as an absent or unreadable one does, so the
+        // installed set stays; the WARN fires once per refused file.
+        let mut refusals = proxenos_ipc::RefusalLatch::default();
         loop {
             // Reap finished leaf tasks (non-blocking; events and ticks drive
             // the loop often enough that completion never accumulates).
@@ -4986,7 +5022,21 @@ impl MeshSupervisor {
                 biased;
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {
-                    let bytes = tokio::fs::read(&snapshot_path).await.ok();
+                    let path = snapshot_path.clone();
+                    let read = tokio::task::spawn_blocking(move || {
+                        proxenos_ipc::read_trusted_file_and_dir(&path)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                    let (bytes, refused) = refusals.judge(&snapshot_path, read);
+                    if let Some(refusal) = refused {
+                        tracing::warn!(
+                            target: "mesh",
+                            snapshot = %snapshot_path.display(),
+                            "snapshot file not installed: {refusal} The installed snapshot, if \
+                             any, stays; this file installs only once it is fixed"
+                        );
+                    }
                     core.on_tick(bytes);
                 }
                 ev = rx.recv() => match ev {
@@ -5167,6 +5217,23 @@ mod tests {
         }
     }
 
+    /// A temporary directory for a seat's files. On Windows it is taken into
+    /// the daemon's custody first (Astra review A8-02): the root and snapshot
+    /// reads refuse a file, or a directory, granting anyone but this account
+    /// and SYSTEM, and a bare temporary directory carries the profile's
+    /// entries (the CI lane's grant `BUILTIN\Administrators`, review record
+    /// §Corrections). Elsewhere it is the plain temporary directory.
+    fn custody_tempdir() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        proxenos_ipc::adopt_owner_only_dir(
+            tmp.path(),
+            &proxenos_ipc::current_process_user_sid().unwrap(),
+        )
+        .unwrap();
+        tmp
+    }
+
     struct Paths {
         root_pub: std::path::PathBuf,
         snapshot: std::path::PathBuf,
@@ -5229,7 +5296,7 @@ mod tests {
         //
         // Asserted through the boot install, which runs synchronously inside
         // `start()` before bind — no timers, no poll tick, no flake surface.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let root = MeshRoot::generate();
         let member = ([1u8; 32], "00000000-0000-4000-8000-0000000000a1");
         let paths = write_paths(dir.path(), &root, &snapshot_bytes(&root, 1, &[member], &[]));
@@ -5261,7 +5328,7 @@ mod tests {
         // outbound-refusal posture, never fatal; provisioned = loaded with
         // the seed's public half; present-but-open = startup FAILS (custody
         // is enforced from birth, the transport-key discipline).
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let root = MeshRoot::generate();
         let paths = write_paths(dir.path(), &root, b"");
         let cap_path = paths.key.with_file_name("capability.key");
@@ -5347,7 +5414,7 @@ mod tests {
         // offered and an a2a dial cannot connect; with a handler, a member
         // peer round-trips a request stream — and the a2a connection never
         // moves presence (it is transport, not liveness).
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -5523,7 +5590,7 @@ mod tests {
     /// supervisor, because the offer list is fixed at `start()`.
     #[tokio::test]
     async fn ssh_alpn_binds_fail_closed_on_a_configured_handler() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -5600,7 +5667,7 @@ mod tests {
         // Serving ON: the same fixture with a handler configured offers it.
         // A fresh supervisor because `start()` fixes the offer list; a fresh
         // transport key directory for the same reason.
-        let dir2 = tempfile::tempdir().unwrap();
+        let dir2 = custody_tempdir();
         let id_s2 = load_or_create_transport_key(&dir2.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -5649,7 +5716,7 @@ mod tests {
         // The epoch sweep covers a2a connections like any other: a revoked
         // peer's held-open a2a connection dies on the next poll tick with
         // the revoked close code.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -5718,7 +5785,7 @@ mod tests {
         // provisioned + both members => mint (issuer/audience/on_behalf_of
         // verified by the serving side's decode) and the origin-tagged
         // result comes back.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -5904,7 +5971,7 @@ mod tests {
 
     #[tokio::test]
     async fn teardown_on_epoch_advance_closes_both_directions_and_spares_unaffected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         // The supervisor's key must exist before minting (certs bind the id).
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
@@ -6090,7 +6157,7 @@ mod tests {
 
     #[tokio::test]
     async fn equal_or_lower_epoch_is_refused_and_tears_nothing_down() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -6197,7 +6264,7 @@ mod tests {
 
     #[tokio::test]
     async fn keepalive_timeout_degrades_then_goes_gone_with_the_close_observed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -6299,8 +6366,8 @@ mod tests {
 
     #[tokio::test]
     async fn two_supervisors_sustain_up_and_graceful_shutdown_carries_the_cause() {
-        let dir_a = tempfile::tempdir().unwrap();
-        let dir_b = tempfile::tempdir().unwrap();
+        let dir_a = custody_tempdir();
+        let dir_b = custody_tempdir();
         let key_a = dir_a.path().join("mesh/transport.key");
         let key_b = dir_b.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_a).unwrap().endpoint_id();
@@ -6779,7 +6846,7 @@ mod tests {
 
         // (a) Installed, relay-bearing, selection narrows: posture = the
         // selected slice of the ceiling; config relay_urls ignored.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -6820,7 +6887,7 @@ mod tests {
 
         // (b) Installed LAN-only (empty relay set): binds relay-less even
         // with config relays present — the signed posture wins.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -6851,7 +6918,7 @@ mod tests {
         drop(sup);
 
         // (c) No snapshot: the epoch-0 bootstrap window honors config.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -6893,7 +6960,7 @@ mod tests {
         let fsn1: RelayUrl = "https://127.0.0.1:9092".parse().unwrap();
 
         // Bootstrap-bound seat (config relay, no snapshot yet).
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -6975,7 +7042,7 @@ mod tests {
 
         // The 0→n floor: a relay-less-bound endpoint stages the growth —
         // no reconcile tap, no ops, belief stays empty.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -7040,7 +7107,7 @@ mod tests {
         let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
         let byo: RelayUrl = "https://byo.example.org".parse().unwrap();
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7122,7 +7189,7 @@ mod tests {
         let root = MeshRoot::generate();
         let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7269,7 +7336,7 @@ mod tests {
         let a: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
         let b: RelayUrl = "https://hel1.relay.proxenos.test".parse().unwrap();
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7398,7 +7465,7 @@ mod tests {
     async fn relay_health_folds_the_deny_grammar_from_injected_reasons() {
         let root = MeshRoot::generate();
         let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7542,7 +7609,7 @@ mod tests {
     async fn an_expired_cached_voucher_reports_no_tier() {
         let root = MeshRoot::generate();
         let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7652,7 +7719,7 @@ mod tests {
             ),
         ];
         for (cached, kept, verdict, what) in cases {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = custody_tempdir();
             let paths = Paths {
                 root_pub: dir.path().join("root-pub.sec1"),
                 snapshot: dir.path().join("absent.bin"),
@@ -7688,7 +7755,7 @@ mod tests {
 
         // The screen runs AFTER the root read: an unreadable pinned root still
         // fails startup with the ordinary error, cached voucher or not.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("missing-root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7710,7 +7777,7 @@ mod tests {
         let root = MeshRoot::generate();
         let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
         let byo: RelayUrl = "https://byo.example.org".parse().unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -7781,7 +7848,7 @@ mod tests {
     /// completes direct on the hints (strip-not-refuse: no DoS lever).
     #[tokio::test]
     async fn out_of_ceiling_static_hint_strips_and_the_dial_completes_direct() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -8194,8 +8261,8 @@ mod tests {
     /// RTT — on BOTH sides, with each side's registered direction.
     #[tokio::test]
     async fn path_report_at_keepalive_cadence_with_direct_loopback_fields() {
-        let dir_a = tempfile::tempdir().unwrap();
-        let dir_b = tempfile::tempdir().unwrap();
+        let dir_a = custody_tempdir();
+        let dir_b = custody_tempdir();
         let key_a = dir_a.path().join("mesh/transport.key");
         let key_b = dir_b.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_a).unwrap().endpoint_id();
@@ -8513,7 +8580,7 @@ mod tests {
 
     #[tokio::test]
     async fn coordinator_source_installs_via_push_and_tears_down_files_untouched() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_s = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -8652,7 +8719,7 @@ mod tests {
 
     #[tokio::test]
     async fn client_refeeds_a_stale_coordinator_and_republishes_on_reconnect() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_s = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -8753,7 +8820,7 @@ mod tests {
     #[tokio::test]
     async fn derived_dial_targets_respect_presence_self_override_and_membership() {
         // Deterministic, driven through the core's step methods.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_self = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -8857,7 +8924,7 @@ mod tests {
     /// trust decision.
     #[tokio::test]
     async fn a_second_coordinators_listing_replaces_only_its_own_directory_slice() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_self = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -8956,7 +9023,7 @@ mod tests {
     /// forever.
     #[tokio::test]
     async fn a_hostile_directory_cannot_grow_the_stripped_hint_dedup_set() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_self = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -9030,7 +9097,7 @@ mod tests {
     /// remaining paths — strip-not-refuse is unchanged.
     #[tokio::test]
     async fn a_members_out_of_ceiling_hint_still_strips_exactly_once() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_self = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -9077,7 +9144,7 @@ mod tests {
     /// covers breadth).
     #[tokio::test]
     async fn one_gate_arbitrates_both_sources_and_feeds_the_audit_events() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -9248,7 +9315,7 @@ mod tests {
     /// independent budgets.
     #[tokio::test]
     async fn rejection_rows_are_bounded_per_source_and_deduped_at_the_gate() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -9577,7 +9644,7 @@ mod tests {
     /// offer list is fixed at `start()`.
     #[tokio::test]
     async fn agent_alpn_binds_fail_closed_on_a_configured_handler() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -9631,7 +9698,7 @@ mod tests {
         drop(client);
 
         // ---- leg 2: the handler configured, nothing else.
-        let dir2 = tempfile::tempdir().unwrap();
+        let dir2 = custody_tempdir();
         let id_s2 = load_or_create_transport_key(&dir2.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -9924,7 +9991,7 @@ mod tests {
     /// its sibling) must still publish presence alone.
     #[tokio::test]
     async fn a_seat_serving_the_agent_tenant_publishes_no_agent_service() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
@@ -14002,7 +14069,7 @@ mod tests {
     async fn bootstrap_relays_reach_the_wire_as_their_own_list() {
         let root = MeshRoot::generate();
         let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let paths = Paths {
             root_pub: dir.path().join("root-pub.sec1"),
             snapshot: dir.path().join("absent.bin"),
@@ -14208,7 +14275,7 @@ mod tests {
     /// path RETAINED past the connection's removal.
     #[tokio::test]
     async fn mesh_status_live_peer_up_with_path_then_gone_with_advancing_timestamps() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
             .unwrap()
@@ -14342,7 +14409,7 @@ mod tests {
     /// field (the ZDR line).
     #[tokio::test]
     async fn mesh_status_serving_flag_and_static_coordinator_target() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = custody_tempdir();
         let root = MeshRoot::generate();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
@@ -14382,6 +14449,249 @@ mod tests {
 
         token.cancel();
         run.await.unwrap();
+    }
+
+    // ---- Astra review A8-02: the trust chain read in custody ----
+
+    /// `supervisor.rs` with every `//` line dropped: the scrapes below match
+    /// code, never a comment.
+    fn supervisor_code() -> String {
+        include_str!("supervisor.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    }
+
+    /// The production half of this file (before its test module).
+    fn production_code() -> String {
+        let code = supervisor_code();
+        let anchor = concat!("#[cfg(test)]\n", "mod tests {\n");
+        code.split_once(anchor)
+            .expect("the test module")
+            .0
+            .to_string()
+    }
+
+    /// Every read of the trust chain in production goes through the custody
+    /// reader: the root and the boot snapshot in `start`, the snapshot at
+    /// each tick; no plain `fs::read` remains to bypass it.
+    #[test]
+    fn the_supervisor_reads_the_trust_chain_only_through_the_custody_reader() {
+        let code = production_code();
+        let reader = concat!("proxenos_ipc::read_trusted_file", "_and_dir(");
+        assert_eq!(code.matches(reader).count(), 3, "root, boot snapshot, tick");
+        assert!(!code.contains("fs::read("), "no plain read remains");
+        // Whitespace-blind: rustfmt decides where the `let` wraps.
+        let squashed = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        let root = concat!(
+            "let root_pub = proxenos_ipc::read_trusted_file",
+            "_and_dir(&cfg.root_pub_path).map_err(|e| {"
+        );
+        assert_eq!(squashed.matches(root).count(), 1, "the root read");
+    }
+
+    /// The boot snapshot read: a custody refusal refuses the start, judged
+    /// BEFORE the arm that takes any other failure for "no snapshot yet".
+    #[test]
+    fn a_refused_boot_snapshot_refuses_the_start_before_the_absent_arm() {
+        let code = production_code();
+        let anchor = concat!(
+            "let boot_bytes = match proxenos_ipc::read_trusted_file",
+            "_and_dir(&cfg.snapshot_path) {\n"
+        );
+        let body = code
+            .split_once(anchor)
+            .expect("the boot snapshot read")
+            .1
+            .split_once("\n        };\n")
+            .expect("the boot read is unclosed")
+            .0;
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("the boot read lacks `{needle}`: {body}"))
+        };
+        let ok = at("Ok(bytes) => Some(bytes),");
+        let refused = at(concat!(
+            "Err(e) if proxenos_ipc::custody_refusal",
+            "(&e).is_some() => {"
+        ));
+        let start_refused = at("return Err(MeshStartError::Snapshot {");
+        let absent = at("Err(_) => None,");
+        assert!(ok < refused && refused < start_refused && start_refused < absent);
+    }
+
+    /// The tick read: the custody reader off the async thread, the latch,
+    /// the WARN on a refusal, then the tick, in that order.
+    #[test]
+    fn the_snapshot_tick_reads_in_custody_and_warns_through_the_latch() {
+        let code = production_code();
+        let anchor = concat!("_ = ticker.tick() => ", "{\n");
+        assert_eq!(code.matches(anchor).count(), 1, "one snapshot tick arm");
+        let body = code
+            .split_once(anchor)
+            .unwrap()
+            .1
+            .split_once("\n                }\n")
+            .expect("the tick arm is unclosed")
+            .0;
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("the tick lacks `{needle}`: {body}"))
+        };
+        let read = at(concat!(
+            "proxenos_ipc::read_trusted_file",
+            "_and_dir(&path)"
+        ));
+        let judged = at("let (bytes, refused) = refusals.judge(&snapshot_path, read);");
+        let warned = at("if let Some(refusal) = refused {");
+        let warn = at("tracing::warn!(");
+        let tick = at("core.on_tick(bytes);");
+        assert!(read < judged && judged < warned && warned < warn && warn < tick);
+        assert!(
+            code.contains("let mut refusals = proxenos_ipc::RefusalLatch::default();"),
+            "one latch for the loop's life, not one per tick"
+        );
+    }
+
+    /// Astra review A8-02 and the operational review: a snapshot file the
+    /// custody check refuses at a tick leaves the seat exactly as a corrupt
+    /// one does — the installed epoch and set kept (keep last-good), every
+    /// member still admitted. The refused bytes never reach the gate (the
+    /// read gives none); the corrupt ones reach it and are rejected. So a
+    /// refused delivery that would have revoked `id_d` leaves it a member
+    /// until the file is fixed; the WARN says so, once.
+    #[tokio::test]
+    async fn a_refused_snapshot_at_a_tick_keeps_the_installed_set_as_a_corrupt_one_does() {
+        let root = MeshRoot::generate();
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let d_uuid = "00000000-0000-4000-8000-0000000000dd";
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, d_uuid),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let path = std::path::Path::new("mesh/snapshot.bin");
+        let refusal = || {
+            std::io::Error::from(proxenos_ipc::CustodyRefusal {
+                path: path.to_path_buf(),
+                found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)".to_string(),
+                account: "S-1-5-21-1-2-3-1000".to_string(),
+            })
+        };
+        let mut outcomes = Vec::new();
+        for refused in [false, true] {
+            let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+            let transport = Arc::new(
+                IrohTransport::bind_local(
+                    random_secret(),
+                    vec![PRESENCE_ALPN.to_vec()],
+                    AdmissionHook::new(authorized.clone()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut core = det_core(
+                transport,
+                authorized.clone(),
+                root.root_public_sec1(),
+                id_self,
+                None,
+            );
+            core.on_tick(Some(snap1.clone()));
+            assert_eq!(
+                authorized.read().unwrap().epoch(),
+                1,
+                "INSTRUMENT: the base install"
+            );
+            if refused {
+                let mut latch = proxenos_ipc::RefusalLatch::default();
+                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                assert!(warn.is_some(), "the refusal WARNs");
+                assert_eq!(bytes, None, "no bytes reach the gate");
+                core.on_tick(bytes);
+                // The next tick finds the same refused file: no bytes, quiet.
+                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                assert!(warn.is_none() && bytes.is_none());
+                core.on_tick(bytes);
+            } else {
+                core.on_tick(Some(b"not a snapshot".to_vec()));
+            }
+            let set = authorized.read().unwrap();
+            outcomes.push((set.epoch(), set.contains(&id_d), set.len()));
+        }
+        assert_eq!(outcomes[0], (1, true, 2), "the corrupt file kept the set");
+        assert_eq!(
+            outcomes[1], outcomes[0],
+            "the refused file: the same outcome"
+        );
+    }
+
+    /// Astra review A8-02, the Windows glue: a root or snapshot file that
+    /// grants another principal, or a directory holding them that does,
+    /// refuses the start, naming the object. In custody, the same layout
+    /// starts.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_root_snapshot_or_mesh_dir_granting_another_principal_refuses_the_start() {
+        fn icacls(path: &Path, args: &[&str]) {
+            let status = std::process::Command::new("icacls")
+                .arg(path)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("INSTRUMENT: icacls runs");
+            assert!(status.success(), "INSTRUMENT: icacls {args:?}");
+        }
+        let root = MeshRoot::generate();
+        let snap = snapshot_bytes(
+            &root,
+            1,
+            &[(
+                *random_secret().public().as_bytes(),
+                "00000000-0000-4000-8000-00000000d5e1",
+            )],
+            &[],
+        );
+        // (case, the file given Everyone's entry or the directory, expect a
+        // Snapshot refusal)
+        for (case, target, snapshot) in [
+            ("the root", Some("root-pub.sec1"), false),
+            ("the snapshot", Some("snapshot.bin"), true),
+            ("the directory holding them", None, false),
+        ] {
+            let tmp = custody_tempdir();
+            let dir = tmp.path().join("mesh");
+            std::fs::create_dir(&dir).unwrap();
+            let paths = write_paths(&dir, &root, &snap);
+            let granted = target.map_or_else(|| dir.clone(), |name| dir.join(name));
+            icacls(&granted, &["/grant", "*S-1-1-0:(W)"]);
+            let refusal =
+                match MeshSupervisor::start(config(&paths, inert_keepalive(), vec![])).await {
+                    Err(MeshStartError::RootPub { source, .. }) if !snapshot => source,
+                    Err(MeshStartError::Snapshot { source, .. }) if snapshot => source,
+                    Err(other) => panic!("{case}: {other}"),
+                    Ok(_) => panic!("{case}: started"),
+                };
+            let refusal = proxenos_ipc::custody_refusal(&refusal)
+                .unwrap_or_else(|| panic!("{case}: not a custody refusal: {refusal}"));
+            assert_eq!(refusal.path, granted, "{case}");
+            assert!(
+                refusal.found.ends_with(" (S-1-1-0)"),
+                "{case}: {}",
+                refusal.found
+            );
+            icacls(&granted, &["/remove:g", "*S-1-1-0"]);
+            let sup = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]))
+                .await
+                .unwrap_or_else(|e| panic!("{case}: in custody it starts: {e}"));
+            drop(sup);
+        }
     }
 
     mod source_arbitration_proptest {
@@ -14753,7 +15063,7 @@ mod tests {
         }
 
         async fn pair() -> Pair {
-            let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (dir_a, dir_b) = (custody_tempdir(), custody_tempdir());
             let id_a = load_or_create_transport_key(&dir_a.path().join("mesh/transport.key"))
                 .unwrap()
                 .endpoint_id();

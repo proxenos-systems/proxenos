@@ -26,7 +26,7 @@
 //! the gate costs no behaviour and keeps the mesh-off build's wiring honest
 //! (the daemon's `mesh` feature is wiring only, by its own definition).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -523,18 +523,62 @@ pub(crate) async fn grant_set_file_task(
         .with_serve_agent(serve_agent);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Astra review A8-02: one WARN per refused grant-set file, not one per tick.
+    let mut refusals = proxenos_ipc::RefusalLatch::default();
     loop {
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => break,
             _ = ticker.tick() => {
                 // An absent or unreadable file is `None` — the not-yet-delivered
-                // steady state, not an error to report.
-                poller.on_tick(tokio::fs::read(&set_path).await.ok()).await;
+                // steady state, not an error to report. A file that fails
+                // custody (Windows: it, or the directory holding it, grants
+                // another principal) is `None` too, so the installed set stays,
+                // and that IS reported, once per refused file.
+                let path = set_path.clone();
+                let read = tokio::task::spawn_blocking(move || {
+                    proxenos_ipc::read_trusted_file_and_dir(&path)
+                })
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                let (bytes, refused) = refusals.judge(&set_path, read);
+                if let Some(refusal) = refused {
+                    tracing::warn!(
+                        target: "grants",
+                        set_path = %set_path.display(),
+                        "grant set file not installed: {refusal} The installed grant set, if \
+                         any, stays, so a newer one, a revocation included, takes no effect \
+                         until this file is fixed"
+                    );
+                }
+                poller.on_tick(bytes).await;
             }
         }
     }
     tracing::debug!(target: "grants", "grant-set file poller stopped");
+}
+
+/// The grant set's boot read (Astra review A8-02), before the poller starts:
+/// a set the custody check refuses (Windows: the file, or the directory
+/// holding it, grants another principal) refuses startup, like the root and
+/// snapshot reads in `MeshSupervisor::start`; so does an absent set beside a
+/// directory out of custody. Absent in a directory in custody (saga's), or
+/// otherwise unreadable, is no error, as before: the poller's first tick, at
+/// once, reads it again through the same check. These bytes are not kept.
+pub(crate) fn refuse_grant_set_out_of_custody(set_path: &Path) -> anyhow::Result<()> {
+    boot_grant_set_verdict(set_path, proxenos_ipc::read_trusted_file_and_dir(set_path))
+}
+
+/// [`refuse_grant_set_out_of_custody`]'s judgment, platform-neutral so its
+/// table runs on every lane: only a custody refusal refuses.
+fn boot_grant_set_verdict(set_path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<()> {
+    match read {
+        Err(e) if proxenos_ipc::custody_refusal(&e).is_some() => {
+            Err(anyhow::Error::new(e)
+                .context(format!("read the grant set at {}", set_path.display())))
+        }
+        Ok(_) | Err(_) => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -1392,6 +1436,182 @@ mod tests {
         );
     }
 
+    /// Astra review A8-02 and the operational review: a grant-set file the
+    /// custody check refuses at a tick leaves the installed set exactly as an
+    /// undecodable one does (keep last-good). The refused bytes never reach
+    /// the gate, so a newer set in that file, a revocation included, takes no
+    /// effect until it is fixed; the WARN says so, once. Unlike the decode
+    /// rejection it appends no `grant.set_rejected` row (no reason names it).
+    #[tokio::test]
+    async fn a_refused_set_at_a_tick_keeps_the_installed_set_as_an_undecodable_one_does() {
+        let path = Path::new("mesh/grant-set.bin");
+        let refusal = || {
+            std::io::Error::from(proxenos_ipc::CustodyRefusal {
+                path: path.to_path_buf(),
+                found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)".to_string(),
+                account: "S-1-5-21-1-2-3-1000".to_string(),
+            })
+        };
+        let mut kept = Vec::new();
+        for refused in [false, true] {
+            let rig = Rig::new();
+            rig.enroll();
+            let mut poller = rig.poller_at(|| NOW);
+            assert_eq!(
+                poller.on_tick(Some(rig.set_bytes(1, None))).await,
+                Some(GrantSetOutcome::Installed { seq: 1 }),
+                "INSTRUMENT: the base install"
+            );
+            if refused {
+                let mut latch = proxenos_ipc::RefusalLatch::default();
+                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                assert!(warn.is_some() && bytes.is_none());
+                assert_eq!(
+                    poller.on_tick(bytes).await,
+                    None,
+                    "nothing reached the gate"
+                );
+                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                assert!(warn.is_none() && bytes.is_none(), "quiet on the next tick");
+                assert_eq!(poller.on_tick(bytes).await, None);
+                assert_eq!(rig.audit.kinds(), vec!["grant.set_installed".to_owned()]);
+            } else {
+                assert!(matches!(
+                    poller.on_tick(Some(b"not a grant set".to_vec())).await,
+                    Some(GrantSetOutcome::Rejected { .. })
+                ));
+            }
+            kept.push(rig.installed_seq());
+        }
+        assert_eq!(
+            kept,
+            vec![Some(1), Some(1)],
+            "the same outcome: last-good kept"
+        );
+    }
+
+    /// Astra review A8-02, the grant set's boot read: only a custody refusal
+    /// refuses startup, naming the file; a set in custody, an absent one and
+    /// an unreadable one are the poller's, as before.
+    #[test]
+    fn only_a_custody_refusal_of_the_grant_set_refuses_startup_table() {
+        use std::io::{Error, ErrorKind};
+        let path = Path::new("/state/mesh/grant-set.bin");
+        let refusal = Error::from(proxenos_ipc::CustodyRefusal {
+            path: path.to_path_buf(),
+            found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+            account: "S-1-5-21-1-2-3-1000".to_string(),
+        });
+        // (case, the read, refuses)
+        let rows: Vec<(&str, std::io::Result<Vec<u8>>, bool)> = vec![
+            ("in custody", Ok(b"set".to_vec()), false),
+            ("absent", Err(Error::from(ErrorKind::NotFound)), false),
+            ("unreadable", Err(Error::other("sharing violation")), false),
+            (
+                "denied by the OS",
+                Err(Error::from(ErrorKind::PermissionDenied)),
+                false,
+            ),
+            ("refused custody", Err(refusal), true),
+        ];
+        for (case, read, refuses) in rows {
+            match boot_grant_set_verdict(path, read) {
+                Ok(()) => assert!(!refuses, "{case}"),
+                Err(e) => {
+                    assert!(refuses, "{case}: {e:#}");
+                    let text = format!("{e:#}");
+                    assert!(
+                        text.contains("read the grant set at /state/mesh/grant-set.bin")
+                            && text.contains("is not in this daemon's custody"),
+                        "{case}: {text}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Astra review A8-02, the call sites, on every lane: the poller reads
+    /// through the custody reader off the async thread, judges the read with
+    /// the latch, WARNs on a refusal and hands the tick the bytes, in that
+    /// order; the boot check reads through the same reader.
+    #[test]
+    fn the_grant_set_is_read_through_the_custody_reader_at_boot_and_each_tick() {
+        let code: String = include_str!("install.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let production = code
+            .split_once(concat!("#[cfg(test)]\n", "mod tests {\n"))
+            .expect("the test module")
+            .0;
+        assert!(!production.contains("fs::read("), "no plain read remains");
+        let reader = concat!("proxenos_ipc::read_trusted_file", "_and_dir(");
+        assert_eq!(production.matches(reader).count(), 2, "boot and tick");
+        let task = production
+            .split_once("pub(crate) async fn grant_set_file_task(")
+            .expect("the poller")
+            .1
+            .split_once("\n}\n")
+            .expect("the poller is unclosed")
+            .0;
+        let at = |needle: &str| {
+            task.find(needle)
+                .unwrap_or_else(|| panic!("the poller lacks `{needle}`: {task}"))
+        };
+        let latch = at("let mut refusals = proxenos_ipc::RefusalLatch::default();");
+        let read = at(reader);
+        let judged = at("let (bytes, refused) = refusals.judge(&set_path, read);");
+        let warn = at("tracing::warn!(");
+        let tick = at("poller.on_tick(bytes).await;");
+        assert!(latch < read && read < judged && judged < warn && warn < tick);
+        let boot = production
+            .split_once("pub(crate) fn refuse_grant_set_out_of_custody(")
+            .expect("the boot check")
+            .1
+            .split_once("\n}\n")
+            .unwrap()
+            .0;
+        assert!(
+            boot.contains(concat!(
+                "boot_grant_set_verdict(set_path, proxenos_ipc::read_trusted_file",
+                "_and_dir(set_path))"
+            )),
+            "{boot}"
+        );
+    }
+
+    /// Astra review A8-02, the Windows glue: a grant set granting another
+    /// principal refuses startup at the boot read; in custody, or absent, it
+    /// does not.
+    #[cfg(windows)]
+    #[test]
+    fn a_grant_set_granting_another_principal_refuses_startup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
+        proxenos_ipc::create_owner_only_dir(&state, &account).unwrap();
+        let mesh = state.join("mesh");
+        std::fs::create_dir(&mesh).unwrap();
+        let set = mesh.join("grant-set.bin");
+        refuse_grant_set_out_of_custody(&set).expect("absent: the poller's");
+        std::fs::write(&set, b"a set").unwrap();
+        refuse_grant_set_out_of_custody(&set).expect("in custody");
+        let status = std::process::Command::new("icacls")
+            .arg(&set)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let refused = format!("{:#}", refuse_grant_set_out_of_custody(&set).unwrap_err());
+        assert!(
+            refused.contains("is not in this daemon's custody") && refused.contains("(S-1-1-0)"),
+            "{refused}"
+        );
+    }
+
     /// Scope is what makes per-seat distribution sound: a set is root-signed
     /// but not secret, so handing this seat the higher-`seq` set composed for
     /// another one would otherwise install cleanly and read as "every grant I
@@ -1496,6 +1716,8 @@ mod tests {
         let rig = Rig::new();
         rig.enroll();
         let dir = tempfile::tempdir().unwrap();
+        // The poller reads in custody (Astra review A8-02).
+        crate::custody_dir(dir.path());
         let path = dir.path().join("grant-set.bin");
         std::fs::write(&path, rig.set_bytes(7, None)).unwrap();
 
@@ -1522,6 +1744,105 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), task)
             .await
             .expect("the poller exits on shutdown rather than outliving the daemon")
+            .expect("the poller does not panic");
+    }
+
+    /// Astra review A8-02, the poller's glue on Windows, through the real
+    /// task: a grant-set file that comes to grant another principal keeps the
+    /// installed set at every later poll, a newer set written into it
+    /// included, and WARNs once per refused file rather than once per poll;
+    /// once the entry is removed, the newer set installs at the next poll.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_refused_set_at_a_poll_keeps_the_installed_set_and_warns() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global (F-51); the task runs on this thread.
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let warned = || {
+            std::fs::read_to_string(log.path())
+                .unwrap()
+                .matches("grant set file not installed")
+                .count()
+        };
+        let rig = Rig::new();
+        rig.enroll();
+        let dir = tempfile::tempdir().unwrap();
+        crate::custody_dir(dir.path());
+        let path = dir.path().join("grant-set.bin");
+        let icacls = |args: &[&str]| {
+            let status = std::process::Command::new("icacls")
+                .arg(&path)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("INSTRUMENT: icacls runs");
+            assert!(status.success(), "INSTRUMENT: icacls {args:?}");
+        };
+        std::fs::write(&path, rig.set_bytes(1, None)).unwrap();
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(grant_set_file_task(
+            rig.plane.clone(),
+            rig.audit.clone(),
+            rig.root_pub(),
+            path.clone(),
+            Duration::from_millis(20),
+            None,
+            false,
+            shutdown.clone(),
+        ));
+        for _ in 0..500 {
+            if rig.installed_seq() == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            rig.installed_seq(),
+            Some(1),
+            "INSTRUMENT: in custody it installs"
+        );
+        assert_eq!(warned(), 0);
+
+        icacls(&["/grant", "*S-1-1-0:(R)"]);
+        // A newer set into the same file: it keeps the entry just added.
+        std::fs::write(&path, rig.set_bytes(2, None)).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(rig.installed_seq(), Some(1), "the refused set stays out");
+        let first = warned();
+        assert!(
+            (1..=2).contains(&first),
+            "one WARN per refused file: {first}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(warned(), first, "not one per poll");
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert!(
+            logs.contains("(S-1-1-0)") && logs.contains("/reset"),
+            "{logs}"
+        );
+
+        icacls(&["/remove:g", "*S-1-1-0"]);
+        for _ in 0..500 {
+            if rig.installed_seq() == Some(2) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            rig.installed_seq(),
+            Some(2),
+            "fixed, the newer set installs"
+        );
+        shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the poller exits on shutdown")
             .expect("the poller does not panic");
     }
 }

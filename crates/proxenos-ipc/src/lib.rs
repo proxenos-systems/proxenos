@@ -76,20 +76,24 @@ pub use codec::MAX_FRAME_BYTES;
 pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 pub use dir_custody::{
     BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE, CustodyRefusal, CustodyViolation, DaclEntry,
-    OBJECT_INHERIT_ACE, ObjectSecurity, StateObject, custody_refusal, owner_only_dir_sddl,
-    state_custody, state_dir_adoptable,
+    OBJECT_INHERIT_ACE, ObjectSecurity, RefusalLatch, StateObject, TrustedObject,
+    absent_file_custody, custody_refusal, owner_only_dir_sddl, state_custody, state_dir_adoptable,
+    trusted_file_custody,
 };
-// gortyn/phase-8 Astra review A8-01: one name on every platform, so a call
-// site carries no `cfg`; the Windows read checks custody on its handle.
+// gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
+// call site carries no `cfg`; the Windows reads check custody on the handle
+// they read through.
 #[cfg(not(windows))]
-pub use dir_custody::read_trusted_file;
+pub use dir_custody::{read_trusted_file, read_trusted_file_and_dir};
 #[cfg(windows)]
 pub use file_acl::{
     SecurityRead, adopt_owner_only_dir, create_owner_only_dir, read_object_security,
-    read_trusted_file,
+    read_trusted_file, read_trusted_file_and_dir,
 };
 #[cfg(windows)]
-pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
+pub use file_acl::{
+    acl_grants_beyond_owner, create_custody_file, create_owner_only_file, set_owner_only_acl,
+};
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(all(windows, any(test, feature = "test-seams")))]

@@ -206,6 +206,7 @@ struct LiveLeg {
 impl LiveLeg {
     async fn start(poll_interval: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        crate::custody_dir(dir.path());
         let key_path = dir.path().join("mesh/transport.key");
         let seat_ep = load_or_create_transport_key(&key_path)
             .expect("seat transport key")
@@ -498,6 +499,7 @@ async fn g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back(
     }
 
     let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
     let root = MeshRoot::generate();
     let seat_ep = endpoint(1);
     let snap = snapshot_bytes(&root, seat_ep, endpoint(2));
@@ -640,6 +642,7 @@ impl TwoSeatRig {
     /// sweeps nothing this rig admits). The G4 run B sets it short.
     async fn start_with(target_tick: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        crate::custody_dir(dir.path());
         let seat_key_path = dir.path().join("seat/mesh/transport.key");
         let seat_ep = load_or_create_transport_key(&seat_key_path)
             .expect("seat transport key")

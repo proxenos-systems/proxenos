@@ -491,6 +491,24 @@ pub fn set_owner_only_acl(path: &Path) -> io::Result<()> {
 /// `path` (including [`acl_grants_beyond_owner`]) fail with a sharing
 /// violation; check custody after the handle is dropped.
 pub fn create_owner_only_file(path: &Path) -> io::Result<File> {
+    create_protected_file(path, None)
+}
+
+/// Create `path` as [`create_owner_only_file`] does, but granting this
+/// daemon's ACCOUNT and SYSTEM rather than the file's OWNER and SYSTEM (Astra
+/// review A8-02): the posture [`read_trusted_file_and_dir`]'s rule admits,
+/// for a file proxd writes and later trusts (`ssh\host-pins`). The two differ
+/// only for an elevated proxd: its files are owned by
+/// `BUILTIN\Administrators` (the elevated token's default owner), which
+/// [`create_owner_only_file`] would then grant, and the rule refuses.
+pub fn create_custody_file(path: &Path) -> io::Result<File> {
+    let account = crate::current_process_user_sid()?;
+    create_protected_file(path, Some(&account))
+}
+
+/// [`create_owner_only_file`] and [`create_custody_file`]: the DACL grants
+/// `grantee`, or the file's owner when `None`, and SYSTEM.
+fn create_protected_file(path: &Path, grantee: Option<&str>) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     // `write(true)` satisfies std's create_new validation; `access_mode`
     // then replaces the derived mask verbatim, so it must re-request the
@@ -503,7 +521,7 @@ pub fn create_owner_only_file(path: &Path) -> io::Result<File> {
         .share_mode(0)
         .access_mode(FILE_GENERIC_WRITE | WRITE_DAC)
         .open(path)?;
-    match set_owner_only_acl_on_handle(&file) {
+    match set_owner_only_acl_on_handle(&file, grantee) {
         Ok(()) => Ok(file),
         Err(e) => {
             // Close before removing (share_mode(0) blocks even our own
@@ -516,33 +534,39 @@ pub fn create_owner_only_file(path: &Path) -> io::Result<File> {
 }
 
 /// The handle-based half of [`create_owner_only_file`]: read the owner off
-/// the handle, apply the protected owner-only DACL through the same handle.
-fn set_owner_only_acl_on_handle(file: &File) -> io::Result<()> {
+/// the handle (unless `grantee` names the SID to grant instead), apply the
+/// protected DACL granting it and SYSTEM through the same handle.
+fn set_owner_only_acl_on_handle(file: &File, grantee: Option<&str>) -> io::Result<()> {
     let handle = file.as_raw_handle() as HANDLE;
-    let mut owner: PSID = std::ptr::null_mut();
-    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: `handle` is a live file handle with READ_CONTROL (see the open
-    // mask in the caller); out-params are writable locals. WIN32_ERROR-return
-    // idiom: nothing is allocated on failure; on success `owner` points INTO
-    // `sd`, owned by the named guard.
-    let rc = unsafe {
-        GetSecurityInfo(
-            handle,
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut sd,
-        )
+    let grantee = match grantee {
+        Some(sid) => sid.to_string(),
+        None => {
+            let mut owner: PSID = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            // SAFETY: `handle` is a live file handle with READ_CONTROL (see
+            // the open mask in the caller); out-params are writable locals.
+            // WIN32_ERROR-return idiom: nothing is allocated on failure; on
+            // success `owner` points INTO `sd`, owned by the named guard.
+            let rc = unsafe {
+                GetSecurityInfo(
+                    handle,
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION,
+                    &mut owner,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut sd,
+                )
+            };
+            if rc != ERROR_SUCCESS {
+                return Err(io::Error::from_raw_os_error(rc as i32));
+            }
+            let _sd = LocalFreeGuard(sd);
+            sid_string(owner)?
+        }
     };
-    if rc != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(rc as i32));
-    }
-    let _sd = LocalFreeGuard(sd);
-    let owner_str = sid_string(owner)?;
-    let (_guard, dacl) = parse_sddl_dacl(&owner_only_sddl(&owner_str))?;
+    let (_guard, dacl) = parse_sddl_dacl(&owner_only_sddl(&grantee))?;
     // SAFETY: `handle` is live and carries WRITE_DAC (the open mask); `dacl`
     // points into `_guard`'s descriptor, alive past the call. WIN32_ERROR-
     // return idiom.
@@ -791,32 +815,120 @@ unsafe fn security_read(
 /// cannot be read, is a [`crate::CustodyRefusal`] (kind `PermissionDenied`).
 /// Any other failure is the open's or the read's own error, and once the file
 /// is open never `NotFound`: only a file the open did not find is absent.
+///
+/// For a file directly in the state directory (`config.toml`): the directory
+/// is `Store::open`'s to judge, by the stricter directory rule.
 pub fn read_trusted_file(path: &Path) -> io::Result<Vec<u8>> {
+    read_in_custody(path, false)
+}
+
+/// [`read_trusted_file`], and the directory holding the file judged too, by
+/// [`crate::trusted_file_custody`] (Astra review A8-02): for the mesh root,
+/// snapshot and grant set and the SSH host pins, wherever a config key puts
+/// them. The directory's owner and DACL are read by name after the file is
+/// open. A file the open does not find is absent (`NotFound`) only when its
+/// directory is absent too or passes [`crate::absent_file_custody`]: an
+/// account that could delete a file in custody there is refused like one
+/// that could swap it.
+pub fn read_trusted_file_and_dir(path: &Path) -> io::Result<Vec<u8>> {
+    read_in_custody(path, true)
+}
+
+/// An error raised after the file was found: never `NotFound`, which only
+/// the open of an absent file may return.
+fn not_absent(e: io::Error) -> io::Error {
+    if e.kind() == io::ErrorKind::NotFound {
+        io::Error::other(e)
+    } else {
+        e
+    }
+}
+
+/// The directory a trusted file is judged in: its parent, `.` for a bare
+/// name; none for a path with no parent (a root), which refuses.
+fn containing_dir(path: &Path) -> Option<&Path> {
+    match path.parent() {
+        Some(dir) if dir.as_os_str().is_empty() => Some(Path::new(".")),
+        other => other,
+    }
+}
+
+/// [`read_trusted_file`] and [`read_trusted_file_and_dir`].
+fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
-    let present = |e: io::Error| {
-        if e.kind() == io::ErrorKind::NotFound {
-            io::Error::other(e)
-        } else {
-            e
+    // `config.toml`'s read: an absent file is absent; the state directory is
+    // `Store::open`'s to judge.
+    let opened = match File::open(path) {
+        Err(absent) if absent.kind() == io::ErrorKind::NotFound && !directory => {
+            return Err(absent);
         }
+        other => other,
     };
-    let mut file = File::open(path)?;
-    let account = crate::current_process_user_sid().map_err(present)?;
-    let refused = |found: String| crate::CustodyRefusal {
-        path: path.to_path_buf(),
+    let account = crate::current_process_user_sid().map_err(not_absent)?;
+    let refused = |object: &Path, found: String| crate::CustodyRefusal {
+        path: object.to_path_buf(),
         found,
         account: account.clone(),
     };
+    let dir = match directory.then(|| containing_dir(path)) {
+        None => None,
+        Some(Some(dir)) => Some(dir),
+        Some(None) => {
+            return Err(refused(path, "it has no directory to judge".to_string()).into());
+        }
+    };
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(absent) if absent.kind() == io::ErrorKind::NotFound => {
+            let Some(dir) = dir else {
+                return Err(absent);
+            };
+            return match read_object_security(dir) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Err(absent),
+                Err(e) => Err(refused(
+                    dir,
+                    format!(
+                        "its owner and DACL could not be read ({e}), so the file it would hold \
+                         is not known to be absent"
+                    ),
+                )
+                .into()),
+                Ok(dir_read) => {
+                    match crate::absent_file_custody(Some(dir_read.security()), &account) {
+                        Ok(()) => Err(absent),
+                        Err(violation) => Err(refused(dir, dir_read.describe(&violation)).into()),
+                    }
+                }
+            };
+        }
+        Err(e) => return Err(e),
+    };
     let read = read_handle_security(&file).map_err(|e| {
-        refused(format!(
-            "its owner and DACL could not be read off the handle that opened it ({e})"
-        ))
+        refused(
+            path,
+            format!("its owner and DACL could not be read off the handle that opened it ({e})"),
+        )
     })?;
-    crate::state_custody(read.security(), &account, crate::StateObject::File)
-        .map_err(|violation| refused(read.describe(&violation)))?;
+    if let Some(dir) = dir {
+        let dir_read = read_object_security(dir).map_err(|e| {
+            refused(
+                dir,
+                format!("its owner and DACL could not be read ({e}), so the file in it is not"),
+            )
+        })?;
+        crate::trusted_file_custody(dir_read.security(), read.security(), &account).map_err(
+            |(object, violation)| match object {
+                crate::TrustedObject::Directory => refused(dir, dir_read.describe(&violation)),
+                crate::TrustedObject::File => refused(path, read.describe(&violation)),
+            },
+        )?;
+    } else {
+        crate::state_custody(read.security(), &account, crate::StateObject::File)
+            .map_err(|violation| refused(path, read.describe(&violation)))?;
+    }
     drop(read);
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(present)?;
+    file.read_to_end(&mut bytes).map_err(not_absent)?;
     Ok(bytes)
 }
 
@@ -1193,5 +1305,154 @@ mod tests {
         let absent = read_trusted_file(&dir.join("absent.toml")).unwrap_err();
         assert_eq!(absent.kind(), std::io::ErrorKind::NotFound);
         assert!(crate::custody_refusal(&absent).is_none());
+    }
+
+    /// Astra review A8-02, the reader with its directory: a file in an
+    /// inherited `mesh\` under a state directory in custody reads back; a
+    /// non-inheriting grant to Everyone on `mesh\` alone (the file untouched)
+    /// refuses, naming the DIRECTORY; the same on the file names the file. An
+    /// absent file, or an absent `mesh\`, is the open's `NotFound`.
+    #[test]
+    fn read_trusted_file_and_dir_judges_the_directory_holding_the_file() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let absent =
+            read_trusted_file_and_dir(&state.join("mesh").join("snapshot.bin")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "no mesh dir");
+        let mesh = state.join("mesh");
+        std::fs::create_dir(&mesh).unwrap();
+        let file = mesh.join("snapshot.bin");
+        std::fs::write(&file, b"snapshot").unwrap();
+        assert_eq!(read_trusted_file_and_dir(&file).unwrap(), b"snapshot");
+        let absent = read_trusted_file_and_dir(&mesh.join("grant-set.bin")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "no grant set");
+        assert!(crate::custody_refusal(&absent).is_none());
+
+        let status = std::process::Command::new("icacls")
+            .arg(&mesh)
+            .args(["/grant", "*S-1-1-0:(W)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let file_read = read_object_security(&file).unwrap();
+        assert_eq!(
+            crate::state_custody(file_read.security(), &sid, crate::StateObject::File),
+            Ok(()),
+            "INSTRUMENT: the grant reached the directory only"
+        );
+        drop(file_read);
+        let refused = read_trusted_file_and_dir(&file).unwrap_err();
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, mesh, "the directory is named");
+        assert!(refusal.found.ends_with(" (S-1-1-0)"), "{}", refusal.found);
+        // The file-only read does not judge the directory (config.toml's).
+        assert_eq!(read_trusted_file(&file).unwrap(), b"snapshot");
+
+        let status = std::process::Command::new("icacls")
+            .arg(&mesh)
+            .args(["/remove:g", "*S-1-1-0"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /remove:g");
+        apply_sddl(
+            &file,
+            &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FR;;;BA)"),
+        );
+        let refused = read_trusted_file_and_dir(&file).unwrap_err();
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, file, "the file is named");
+        assert!(
+            refusal.found.ends_with(" (S-1-5-32-544)"),
+            "{}",
+            refusal.found
+        );
+    }
+
+    /// Astra review A8-02, the delete half: a file the open does not find, in
+    /// a directory granting Everyone, is a custody refusal naming the
+    /// DIRECTORY (an account that could delete a file in custody there must
+    /// not make it read as absent); in a clean directory, or with no
+    /// directory at all, it is `NotFound`. `config.toml`'s file-only read
+    /// still takes an absent file as absent (its directory is the store's).
+    #[test]
+    fn an_absent_file_in_a_directory_granting_another_principal_is_refused() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let ssh = state.join("ssh");
+        let pins = ssh.join("host-pins");
+        let absent = read_trusted_file_and_dir(&pins).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "no ssh dir");
+        std::fs::create_dir(&ssh).unwrap();
+        let absent = read_trusted_file_and_dir(&pins).unwrap_err();
+        assert_eq!(
+            absent.kind(),
+            std::io::ErrorKind::NotFound,
+            "a clean ssh dir"
+        );
+        assert!(crate::custody_refusal(&absent).is_none());
+
+        let status = std::process::Command::new("icacls")
+            .arg(&ssh)
+            .args(["/grant", "*S-1-1-0:(M)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let refused = read_trusted_file_and_dir(&pins).unwrap_err();
+        assert_ne!(refused.kind(), std::io::ErrorKind::NotFound);
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, ssh, "the directory is named");
+        assert!(refusal.found.ends_with(" (S-1-1-0)"), "{}", refusal.found);
+        let absent = read_trusted_file(&ssh.join("config.toml")).unwrap_err();
+        assert_eq!(
+            absent.kind(),
+            std::io::ErrorKind::NotFound,
+            "file-only read"
+        );
+    }
+
+    /// Astra review A8-02, the writer: a file `create_custody_file` made in a
+    /// directory in custody grants exactly this account and SYSTEM, and reads
+    /// back through the directory-judging read. (It differs from
+    /// `create_owner_only_file` only when elevated, where the owner is
+    /// Administrators: that half waits for an elevated run.)
+    #[test]
+    fn a_custody_file_grants_the_account_and_system_and_reads_back() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let ssh = state.join("ssh");
+        std::fs::create_dir(&ssh).unwrap();
+        let path = ssh.join("host-pins");
+        let mut f = create_custody_file(&path).unwrap();
+        f.write_all(b"pins").unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        let read = read_object_security(&path).unwrap();
+        let allowed: Vec<&str> = read
+            .security()
+            .dacl
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                DaclEntry::Allow { sid, .. } => Some(sid.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(allowed, [sid.as_str(), crate::LOCAL_SYSTEM_SID]);
+        assert!(read.security().protected);
+        drop(read);
+        assert_eq!(read_trusted_file_and_dir(&path).unwrap(), b"pins");
+        assert_eq!(
+            create_custody_file(&path).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
     }
 }

@@ -10,4 +10,8 @@ section: Changed
   depth, and refuses a `state.db`, its `-wal`, `-shm` or `-journal` file or
   `config.toml` granting anyone else (`config.toml` judged on the handle it
   is read through, before startup uses it); a directory it creates is set
-  that way, and an existing one is migrated by hand.
+  that way, and an existing one is migrated by hand. It refuses the same of
+  the mesh root, snapshot and grant set and the directory holding each (at
+  startup by not starting, at a later poll by keeping the installed set,
+  with a WARN), and of `ssh\host-pins` (the pin read fails). Copy mesh files
+  into place: a move keeps the old DACL.

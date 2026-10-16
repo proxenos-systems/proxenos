@@ -624,7 +624,10 @@ mod tests {
         // on Windows `Store::open` creates it in owner + SYSTEM custody
         // (gortyn/phase-8 review W44), while a directory that already holds
         // files refuses — and `fleet()` mints `mesh/transport.key` under `dir`
-        // before the seat exists, to put its id in the snapshot.
+        // before the seat exists, to put its id in the snapshot. The seat's
+        // own files are read in custody (Astra review A8-02), so `dir` is
+        // taken into it first on Windows.
+        crate::custody_dir(dir);
         let store = Store::open(&dir.join("store")).await.unwrap();
         let mesh_dir = dir.join("mesh");
         std::fs::create_dir_all(&mesh_dir).unwrap();
