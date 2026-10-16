@@ -634,7 +634,7 @@ function Restore-Generation([string]$g) {
   if ([string]$before['port'] -notmatch '^[0-9]{1,5}$') { throw "generation ${g}'s before-record has no valid port: refusing to restore (runbook section 4b, by hand)" }
   $savedPath = Join-Path $d 'sshd_config.before'
   $saved = [IO.File]::ReadAllBytes($savedPath)
-  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it" }
+  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it (runbook section 4b, by hand)" }
   $cfg = Config-Path
   $changed = ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $before['sha256'])
   # sshd may run the flipped config whenever arm got as far as its claim
@@ -812,9 +812,16 @@ function Invoke-Revert {
   # The decision is on disk before the restore takes its lock, so any
   # failure from here on (the lock, whatever the cause, or a later step of
   # the restore) leaves it standing: every such refusal says so, after its
-  # own cause.
+  # own cause. A rerun can clear a fault, never a cause that already
+  # directs a hand restore (its message says "by hand": an invalid
+  # before-record, a copy that no longer hashes, no before-record yet arm
+  # ran), so only the others are told to rerun.
   try { Restore-Generation $g }
-  catch { throw "$($_.Exception.Message) (generation ${g}'s decision is already recorded as '$won' and stands: rerun revert once the cause is fixed)" }
+  catch {
+    $m = $_.Exception.Message
+    $rerun = if ($m -like '*by hand*') { '' } else { ': rerun revert once the cause is fixed' }
+    throw "$m (generation ${g}'s decision is already recorded as '$won' and stands$rerun)"
+  }
 }
 
 function Invoke-Status {
@@ -1403,7 +1410,7 @@ function Invoke-SelfTest {
     Reset-Box
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
     $held = [IO.File]::Open((Restore-LockPath), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-    try { Throws 'revert refuses while another restore holds the restore lock, naming its recorded decision' { Invoke-Revert } "decision is already recorded as 'reverting'" } finally { $held.Dispose() }
+    try { Throws 'revert refuses while another restore holds the restore lock, naming its recorded decision' { Invoke-Revert } "could not take the restore lock*another restore may be running*decision is already recorded as 'reverting'" } finally { $held.Dispose() }
     Chk 'that lock-refused revert installed nothing and kept the generation' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts)" "loopback $g 1"
     try { Invoke-Revert | Out-Null } catch { }
     Chk 'a lock file no handle holds is no lock: the next revert restores' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $(Test-Path (Restore-LockPath))" 'True False True'
@@ -1487,23 +1494,29 @@ function Invoke-SelfTest {
     # (ae) only a sharing violation reads as another restore: a lock open
     # that fails for any other reason refuses with its own fault, and a
     # revert past its decision always says, after the cause, that the
-    # decision stands. A
-    # directory at the lock path stands in for an ACL fault (access denied,
-    # not an IOException); a missing root for another IOException (not
-    # found, not a sharing violation).
+    # decision stands (with rerun advice only where a rerun can succeed).
+    # A directory at the lock path stands in for an ACL fault (access
+    # denied, not an IOException); a missing root for another IOException
+    # (not found, not a sharing violation).
     Reset-Box
     Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
-    Remove-Item -LiteralPath (Restore-LockPath) -Force
+    Remove-Item -LiteralPath (Restore-LockPath) -Force -ErrorAction SilentlyContinue
     $null = New-Item -ItemType Directory -Path (Restore-LockPath)
     $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
     Chk 'a revert whose lock open faults for another reason refuses with that fault, not as another restore' "$($null -ne $msg) $($msg -like '*another restore may be running*') $($msg -like '*restoring*')" 'True False True'
-    Chk 'that refusal gives its cause first, then the recorded decision that stands' ($msg -like "*restoring*decision is already recorded as 'reverting' and stands*") $true
+    Chk 'that refusal gives its cause first, then the recorded decision that stands' ($msg -like "*restoring*decision is already recorded as 'reverting' and stands: rerun revert once the cause is fixed)") $true
     Chk 'that lock-faulted revert installed nothing and kept the generation and its task' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts) $($script:box.tasks.ContainsKey($g))" "loopback $g 1 True"
     # A later step of the restore that fails says the same, after its cause.
     Remove-Item -LiteralPath (Restore-LockPath) -Force
     $script:box.failTests = 1
     $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
-    Chk 'a revert whose restore fails later gives that cause first, then the recorded decision that stands' ($msg -like "sshd -t refused (fake fault)*decision is already recorded as 'reverting' and stands*") $true
+    Chk 'a revert whose restore fails later gives that cause first, then the recorded decision that stands' ($msg -like "sshd -t refused (fake fault)*decision is already recorded as 'reverting' and stands: rerun revert once the cause is fixed)") $true
+    # A cause that already directs a hand restore gets no rerun advice: a
+    # rerun cannot clear it.
+    [IO.File]::WriteAllText((Join-Path (Gen-Dir $g) 'before.txt'), 'sha256=')
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    $handNote = $msg -like "*by hand)*decision is already recorded as 'reverting' and stands)"
+    Chk 'a revert refused for a hand restore says its decision stands, with no rerun advice' "$handNote $($msg -like '*rerun*')" 'True False'
     $keepRoot = $script:Root; $msg = $null
     try {
       $script:Root = Join-Path $tmpRoot 'no-such-root'

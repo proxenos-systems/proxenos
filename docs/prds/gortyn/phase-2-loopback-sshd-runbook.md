@@ -521,8 +521,13 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   refuses with its own message (below, "A refused state root", on a raw
   .NET message). Either way, and for any later step of the restore that
   fails, `revert` has already recorded its decision: the refusal gives
-  its cause first, then says the decision is recorded and stands, and
-  rerunning `revert` once the cause is fixed restores the generation. A
+  its cause first, then says the decision is recorded and stands. Where a
+  rerun can clear the cause (the lock, a fault, `sshd -t`), it adds
+  "rerun revert once the cause is fixed", and that rerun restores the
+  generation. Where the cause already says "by hand" (an invalid
+  before-record, a copy that no longer hashes, no before-record although
+  `arm` ran), no rerun can, and the refusal says only that the decision
+  stands: restore by hand ("A refused state root", steps 1–3). A
   callback retries either within its rollback attempts. `deadman` usually
   refuses earlier, on the recorded generation; it meets the lock only
   between a restore's release of `current` and that restore's end, and
