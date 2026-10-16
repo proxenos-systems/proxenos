@@ -63,7 +63,8 @@ serves `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a
 host named-pipe door, and is loopback-only behind the mesh — gortyn/8.0–8.4,
 with no new wire tag, audit kind, grant format, config key or IPC error
 code, and no new `unsafe` outside `proxenos-ipc` (one block: the upstream
-pipe's server check, review Q-1, ruled 2026-10-12).** The verdict path, the tenant's wire, the grant classes and the
+pipe's server check, review Q-1, ruled 2026-10-12).**
+*(2026-10-16: plus the review's W44 and W3 calls, decision 14's amendment.)* The verdict path, the tenant's wire, the grant classes and the
 door driver are already platform-neutral; what this phase changes is the
 TRANSPORT the Windows seat lacks (a named pipe in place of a Unix socket, at
 two places) and the Windows half of the operator's carve-out. Parity here
@@ -244,7 +245,9 @@ kickoff's question number is in brackets.
    `LocalSystem` (the R39 SDDL, `D:P(A;;FA;;;SY)(A;;FA;;;<own-sid>)`),
    attributed by `peer::read_named_pipe_client`; accepted through the
    existing `Listener`, so no new `unsafe` for the door (decision 4's
-   server check is the phase's one block). The first instance is
+   server check is the phase's one block).
+   *(2026-10-16: plus the review's W44 and W3 calls, decision 14's amendment.)*
+   The first instance is
    created `FILE_FLAG_FIRST_PIPE_INSTANCE` already (`listener.rs:114-120`),
    so a squatted name fails the bind; a failed twin bind REFUSES STARTUP
    like the Unix door's `AddrInUse` (`host_door.rs:474-480`), never a seat
