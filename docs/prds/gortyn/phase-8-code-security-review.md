@@ -462,9 +462,9 @@ as it stands in the tree.
 - **"One `unsafe` block."** Every such claim now points at decision 14's
   amendment: the thesis, decision 7, §Additivity, P8-7a, W16's row above, and
   the test comment in `pipe_security.rs` that said the crate's phase-8 range
-  adds one block. One draft line is left for the operator because it is
-  normative: the PRD's §The invariants delta still says "the one `unsafe`
-  block lives in `proxenos-ipc`".
+  adds one block. The PRD's §The invariants delta, a normative draft, said
+  "the one `unsafe` block lives in `proxenos-ipc`"; on 2026-10-16 the
+  operator approved replacing it with the wording that now stands there.
 - **W12:** the fix commit's "an `Option` no longer compiles" holds only for a
   partial revert. A full revert of the `None` arm compiles, and the source
   scan is the real pin (SV6's splices S8 and S9).

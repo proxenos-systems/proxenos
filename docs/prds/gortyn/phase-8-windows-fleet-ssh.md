@@ -1568,8 +1568,9 @@ Anchors cite bullets by their bold headline (line numbers drift).
 - **`invariants.md` §grant plane, the key-holding seat's upstream** (review
   Q-1, ruled 2026-10-12): "on Windows the upstream pipe's SERVER is
   verified before the first frame — `LocalSystem` or the daemon's own SID —
-  else `upstream_unavailable`; the one `unsafe` block lives in
-  `proxenos-ipc`".
+  else `upstream_unavailable`; the `unsafe` lives in `proxenos-ipc`
+  (decision 4's server check; decision 14's amendment adds the review's W44
+  and W3 calls)".
 
 ## Considered alternatives (recorded to avoid re-litigation)
 
