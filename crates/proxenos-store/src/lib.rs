@@ -251,7 +251,7 @@ impl Store {
         }
         // Before the lock file, the database or anything else is created in it.
         #[cfg(windows)]
-        windows_custody::prepare_state_dir(&state_dir)?;
+        let _ = windows_custody::prepare_state_dir(&state_dir);
 
         let lock = StateLock::acquire(&state_dir)?;
 
