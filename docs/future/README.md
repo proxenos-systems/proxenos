@@ -580,13 +580,13 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0275: unfiled -->
 
-<!-- future/0276: unfiled -->
+**[0276](./0276-root-mode-has-no-privileged-ci-lane.md)** Root mode has no privileged CI lane — Open · limitation. Root is descoped for this release (operator ruling, 2026-10-16, paraphrased); this lane is part of the way back. ADR 0008 decision 2 keeps root "first-class (same test coverage, same invariants)" as the trustworthy fallback, and no CI lane runs the `native_linux` suite as root. Every root path (the absolute cgroupfs placement, the read-only rootfs mount, the root cgroup's `subtree_control` write) runs only when someone runs it by hand. Filed from release-readiness T7d on the operator's Q6 ruling of 2026-10-15 (paraphrased: an accepted-risk line plus a future for the lane, naming the self-hosted pool as the preferred fix).
 
-<!-- future/0277: unfiled -->
+**[0277](./0277-rootless-sandboxes-share-a-metadata-writable-rootfs.md)** Rootless sandboxes share one rootfs whose metadata any of them can change — Open · defect · medium. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). On the default rootless container tier, a sandbox can change the mode, owner, times or xattrs of any file on the shared base image, for every later sandbox, until the image is re-unpacked. Filed from release-readiness T7d on the operator's ruling of 2026-10-16 (paraphrased: file it as release-blocking).
 
-<!-- future/0278: unfiled -->
+**[0278](./0278-ship-an-apparmor-profile-granting-userns.md)** Ship an AppArmor profile for proxd that grants `userns` — Open · deferred-feature. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). On Ubuntu 24.04+ (`kernel.apparmor_restrict_unprivileged_userns=1` by default) an unprofiled proxd cannot create the user namespace every rootless container sandbox needs, so the Linux package does not run its own default posture there. Filed from release-readiness T7d on the operator's ruling of 2026-10-16 (paraphrased: file the AppArmor profile as a release item).
 
-<!-- future/0279: unfiled -->
+**[0279](./0279-a-decisive-probe-for-the-apparmor-userns-restriction.md)** A decisive probe for the AppArmor userns restriction — Open · deferred-refinement. Nothing. On a host with `kernel.apparmor_restrict_unprivileged_userns=1`, T7d labels a failed container create with a hedged "likely cause", because the sysctl cannot show whether an AppArmor profile for proxd lifts it. Filed from release-readiness T7d on the operator's ruling of 2026-10-16 (paraphrased: option B now, plus a future for the decisive probe).
 
 <!-- future/0280: unfiled -->
 
@@ -629,6 +629,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0299: unfiled -->
 
 <!-- future/0300: unfiled -->
+
+<!-- future/0301: unfiled -->
+
+<!-- future/0302: unfiled -->
+
+<!-- future/0303: unfiled -->
+
+<!-- future/0304: unfiled -->
+
+<!-- future/0305: unfiled -->
+
+<!-- future/0306: unfiled -->
+
+<!-- future/0307: unfiled -->
+
+<!-- future/0308: unfiled -->
+
+<!-- future/0309: unfiled -->
+
+<!-- future/0310: unfiled -->
+
+<!-- future/0311: unfiled -->
+
+<!-- future/0312: unfiled -->
+
+<!-- future/0313: unfiled -->
+
+<!-- future/0314: unfiled -->
+
+<!-- future/0315: unfiled -->
+
+<!-- future/0316: unfiled -->
+
+<!-- future/0317: unfiled -->
+
+<!-- future/0318: unfiled -->
+
+<!-- future/0319: unfiled -->
+
+<!-- future/0320: unfiled -->
+
+<!-- future/0321: unfiled -->
+
+<!-- future/0322: unfiled -->
+
+<!-- future/0323: unfiled -->
+
+<!-- future/0324: unfiled -->
+
+<!-- future/0325: unfiled -->
+
+<!-- future/0326: unfiled -->
+
+<!-- future/0327: unfiled -->
+
+<!-- future/0328: unfiled -->
+
+<!-- future/0329: unfiled -->
+
+<!-- future/0330: unfiled -->
+
+<!-- future/0331: unfiled -->
+
+<!-- future/0332: unfiled -->
+
+<!-- future/0333: unfiled -->
+
+<!-- future/0334: unfiled -->
+
+<!-- future/0335: unfiled -->
+
+<!-- future/0336: unfiled -->
+
+<!-- future/0337: unfiled -->
+
+<!-- future/0338: unfiled -->
+
+<!-- future/0339: unfiled -->
+
+<!-- future/0340: unfiled -->
+
+<!-- future/0341: unfiled -->
+
+<!-- future/0342: unfiled -->
+
+<!-- future/0343: unfiled -->
+
+<!-- future/0344: unfiled -->
+
+<!-- future/0345: unfiled -->
+
+<!-- future/0346: unfiled -->
+
+<!-- future/0347: unfiled -->
+
+<!-- future/0348: unfiled -->
+
+<!-- future/0349: unfiled -->
+
+<!-- future/0350: unfiled -->
 
 <!-- tracker:index:end -->
 

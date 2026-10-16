@@ -1577,7 +1577,9 @@ rows lack `actor_sandbox`) · 0155 (a failed create leaves a running sandbox —
 T7a) · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny
 floor on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503) · 0214 (an agent learns a
-refusal's reason only when its repository says where to look) · via T8:
+refusal's reason only when its repository says where to look) · 0277 (rootless
+sandboxes share one rootfs whose metadata any of them can change — T7d) ·
+0278 (no AppArmor profile grants proxd `userns` on Ubuntu 24.04+ — T7d) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
