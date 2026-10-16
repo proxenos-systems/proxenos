@@ -136,7 +136,20 @@ pub(crate) fn host_pipe_sddl(owner_sid: &str) -> String {
 /// and the alternative — a fifth crate holding one Win32 token query — buys
 /// nothing. Same reasoning that put a second `SDDL_REVISION_1` in
 /// `file_acl.rs`.
+///
+/// Read from the token once per process and cached (review #667 #9: every
+/// `Connection::connect_pipe` asks): a process token's user never changes
+/// for the process's life (impersonation changes a THREAD's token, which this
+/// does not read). Only a successful read is cached
+/// (`pipe_server::read_once`), so a transient failure is retried on the next
+/// call.
 pub fn current_process_user_sid() -> io::Result<String> {
+    static OWN_SID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    crate::pipe_server::read_once(&OWN_SID, read_process_user_sid)
+}
+
+/// The token read behind [`current_process_user_sid`].
+fn read_process_user_sid() -> io::Result<String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};

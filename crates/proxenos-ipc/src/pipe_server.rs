@@ -74,15 +74,35 @@ pub fn pipe_server_admitted(found: &str, admitted: &[impl AsRef<str>]) -> bool {
 /// model, and proxd's own pipe names its owner explicitly — `host_pipe_sddl`'s
 /// `O:` — so it never needs that group). The daemon pipe's clients run as the
 /// daemon's account; the HCS helper's client reaches a `LocalSystem` service.
-/// An empty `own_sid` (never produced by the converter) adds nothing, so the
-/// set can never admit an empty owner.
+///
+/// An empty `own_sid` (never produced by the converter) admits NOTHING,
+/// `LocalSystem` included: the one answer `connect_pipe` gives a caller whose
+/// own SID cannot be read, which fails closed before this is reached (review
+/// #667 #9). Whether a `LocalSystem` server should be admitted to such a
+/// caller is the operator's question, not this set's.
 #[cfg(any(windows, test))]
 pub(crate) fn connect_pipe_admitted(own_sid: &str) -> Vec<&str> {
-    let mut admitted = vec![LOCAL_SYSTEM_SID];
-    if !own_sid.is_empty() {
-        admitted.push(own_sid);
+    if own_sid.is_empty() {
+        return Vec::new();
     }
-    admitted
+    vec![LOCAL_SYSTEM_SID, own_sid]
+}
+
+/// `cache`'s value, or `read`'s, kept in `cache` only when it SUCCEEDED
+/// (review #667 #9): for a fact fixed for the process's life, such as its
+/// token's user SID, read once; a failed read is returned and the next call
+/// reads again, so a transient failure is never what every later call sees.
+#[cfg(any(windows, test))]
+pub(crate) fn read_once(
+    cache: &std::sync::OnceLock<String>,
+    read: impl FnOnce() -> std::io::Result<String>,
+) -> std::io::Result<String> {
+    if let Some(value) = cache.get() {
+        return Ok(value.clone());
+    }
+    let value = read()?;
+    // A racing first read stored the same fact; either copy is it.
+    Ok(cache.get_or_init(|| value).clone())
 }
 
 /// Admit `client` — a pipe just opened, nothing written to it — iff its
@@ -202,10 +222,10 @@ mod tests {
                 false,
             ),
             (
-                "an empty own SID still admits LocalSystem",
+                "an empty own SID admits nothing, LocalSystem included (fail closed, #667 #9)",
                 "",
                 LOCAL_SYSTEM_SID,
-                true,
+                false,
             ),
         ];
         for (case, own, found, expected) in cases {
@@ -213,6 +233,39 @@ mod tests {
             assert_eq!(pipe_server_admitted(found, &admitted), *expected, "{case}");
         }
         assert_eq!(connect_pipe_admitted(OWN), [LOCAL_SYSTEM_SID, OWN]);
+        assert!(connect_pipe_admitted("").is_empty());
+    }
+
+    /// Review #667 #9: the own SID is read once and cached, but only a
+    /// SUCCESSFUL read is: a failure is returned, not cached, and the next
+    /// call reads again; once a read succeeds no further read happens.
+    #[test]
+    fn only_a_successful_read_is_cached_table() {
+        let cache = std::sync::OnceLock::new();
+        let reads = std::cell::Cell::new(0);
+        let read = |answer: std::io::Result<&str>| {
+            reads.set(reads.get() + 1);
+            answer.map(str::to_owned)
+        };
+        // (case, what the read would answer, the call's result, reads so far)
+        type Row = (
+            &'static str,
+            Result<&'static str, &'static str>,
+            Result<&'static str, ()>,
+            u32,
+        );
+        let cases: &[Row] = &[
+            ("a failed first read", Err("transient"), Err(()), 1),
+            ("is not cached: the next call reads", Ok(OWN), Ok(OWN), 2),
+            ("a cached value is not re-read", Ok(PROBE), Ok(OWN), 2),
+            ("nor replaced by a failure", Err("transient"), Ok(OWN), 2),
+        ];
+        for (case, answer, expected, reads_after) in cases {
+            let answer = answer.map_err(std::io::Error::other);
+            let got = read_once(&cache, || read(answer)).map_err(|_| ());
+            assert_eq!(got.as_deref(), expected.as_ref().map(|s| *s), "{case}");
+            assert_eq!(reads.get(), *reads_after, "{case}");
+        }
     }
 
     /// A stand-in client that records whether it was dropped.

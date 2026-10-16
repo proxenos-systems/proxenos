@@ -202,7 +202,9 @@ impl Connection {
     /// is down, or an elevated server whose default owner is
     /// `BUILTIN\Administrators`) drops the handle unread and fails
     /// [`IpcError::PipeServerNotAdmitted`] naming the owner found. An owner
-    /// that cannot be read fails [`IpcError::PipeServerUnverified`]. proxd's
+    /// that cannot be read fails [`IpcError::PipeServerUnverified`], and so
+    /// does a caller whose OWN SID cannot be read, before anything is opened
+    /// (fail closed whatever the server: review #667 #9). proxd's
     /// own pipe names its owner explicitly (`host_pipe_sddl`'s `O:`), so an
     /// elevated proxd still passes.
     ///
