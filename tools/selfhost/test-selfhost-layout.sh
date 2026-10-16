@@ -158,5 +158,36 @@ drive factor-prune '
   echo "RESULT=$(cat "$(beside_daemon)/proxenos-factor")"'
 expect factor-prune 'RESULT=factor-a'
 
+# One stamp, two installs (every dirty tree at a sha stamps `<sha>-dirty`, and
+# a same-sha rebuild reuses its stamp): the second build carries no YubiKey
+# helper and no VMM, so neither of the first build's may stay beside its proxd.
+drive same-stamp-drops-stale '
+  ARTIFACT_STAMP=ffff0001-dirty; FACTOR_BUILT="$FIX/factor-a"; FIRECRACKER_BUILT="$FIX/vmm-a"
+  point_current "$(stamp)"
+  FACTOR_BUILT=""; FIRECRACKER_BUILT=""
+  point_current "$(stamp)"
+  d="$(beside_daemon)"
+  [ "$d" = "$BUILDS_DIR/ffff0001-dirty" ] || { echo "daemon dir: $d"; exit 1; }
+  [ -e "$d/proxenos-factor" ] && { echo "the earlier build'"'"'s helper stayed"; exit 1; }
+  [ -e "$d/firecracker" ] && { echo "the earlier build'"'"'s VMM stayed"; exit 1; }
+  echo RESULT=none'
+expect same-stamp-drops-stale 'RESULT=none'
+
+# The same for the macOS approval helper, sourced as a Darwin seat whose
+# codesign step is a stub (the row is about the build dir, not signing).
+drive same-stamp-drops-stale-approval '
+  OS=Darwin; ARTIFACT_SIGNED=""; REPO_ROOT="$FIX/repo"
+  mkdir -p "$REPO_ROOT/scripts"
+  printf "#!/bin/sh\nexit 0\n" >"$REPO_ROOT/scripts/codesign-proxd-macos.sh"
+  chmod +x "$REPO_ROOT/scripts/codesign-proxd-macos.sh"
+  ARTIFACT_STAMP=ffff0002-dirty; HELPER_BUILT="$FIX/factor-a"
+  point_current "$(stamp)"
+  [ -e "$BUILDS_DIR/ffff0002-dirty/proxenos-approval" ] || { echo "the first build has no helper"; exit 1; }
+  HELPER_BUILT="$FIX/none"
+  point_current "$(stamp)"
+  [ -e "$BUILDS_DIR/ffff0002-dirty/proxenos-approval" ] && { echo "the earlier build'"'"'s helper stayed"; exit 1; }
+  echo RESULT=none'
+expect same-stamp-drops-stale-approval 'RESULT=none'
+
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'

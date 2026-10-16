@@ -90,7 +90,7 @@ cmd = ["tools/selfhost/test-selfhost-layout.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon, sourced as a Linux seat against a scratch home"
+description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon; a same-stamp reinstall that carries no VMM or approval helper (Linux proxenos-factor, macOS proxenos-approval) removes the earlier install's copy; sourced as a Linux (or stub-signed Darwin) seat against a scratch home"
 
 [suite.selfhost-health-wait-table]
 cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]

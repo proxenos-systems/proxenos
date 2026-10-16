@@ -1096,7 +1096,11 @@ stamp() {
             install_file "$HELPER_BUILT" "$build_dir/proxenos-approval"
         else
             # A bundle from before gortyn/6.1 has none. Its proxd never asks, so
-            # installing it is still correct; say what is missing.
+            # installing it is still correct; say what is missing. A reused
+            # build dir (one stamp, `<sha>-dirty`, for every dirty tree at that
+            # sha) may hold an earlier install's helper: never leave it beside
+            # this proxd.
+            rm -f "$build_dir/proxenos-approval"
             warn "this build carries no proxenos-approval — runtime approval is unavailable with it" >&2
         fi
     fi
@@ -1105,7 +1109,9 @@ stamp() {
         if [ -n "$FACTOR_BUILT" ] && [ -f "$FACTOR_BUILT" ]; then
             install_file "$FACTOR_BUILT" "$build_dir/proxenos-factor"
         else
-            # A bundle from before gortyn/7.2b, or a host without pcsc-lite.
+            # A bundle from before gortyn/7.2b, or a host without pcsc-lite. As
+            # above, an earlier install's helper in a reused build dir goes.
+            rm -f "$build_dir/proxenos-factor"
             warn "this build carries no proxenos-factor — YubiKey approval is unavailable with it" >&2
         fi
     fi
@@ -1116,6 +1122,10 @@ stamp() {
     # built and pinned against, with no alias to move.
     if [ -n "$FIRECRACKER_BUILT" ]; then
         install_file "$FIRECRACKER_BUILT" "$build_dir/firecracker"
+    else
+        # No VMM in this build: the daemon falls back to config.toml / PATH,
+        # never an earlier install's VMM left in a reused build dir.
+        rm -f "$build_dir/firecracker"
     fi
     # Relative, so the tree survives a move of SELFHOST_HOME.
     ln -sfn "builds/$stamp/proxd" "$stamped"
