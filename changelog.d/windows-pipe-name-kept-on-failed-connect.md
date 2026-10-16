@@ -5,4 +5,6 @@ section: Fixed
   that any account but LocalSystem or their own serves, naming that account;
   and the pipe no longer frees its name for a moment after a failed client
   connect or a cancelled accept, nor drops a client that connected as an
-  accept was cancelled.
+  accept was cancelled. A pipe that cannot stand up its next instance retries
+  every 100 ms with one warning, instead of spinning a core and logging a
+  warning per attempt.

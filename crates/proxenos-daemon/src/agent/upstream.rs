@@ -18,8 +18,11 @@
 //! pipe is not transient and fails at once. Before the first frame, the
 //! pipe's server is checked: its owner must be one of the admitted SIDs
 //! (`LocalSystem`, the agent service; or this daemon's own account), else
-//! the handle is dropped unread (P8-7a). Both halves live in `open_checked`,
-//! platform-neutral, so a splice of either is observable on every lane.
+//! the handle is dropped unread (P8-7a). The open and the owner read are
+//! synchronous Win32 calls, so they run off the async runtime under an outer
+//! timer that ends the dial the same way (gortyn/phase-8 review W52). All of
+//! it lives in `open_checked`, platform-neutral, so a splice of any half is
+//! observable on every lane.
 
 use std::path::Path;
 use std::pin::Pin;
@@ -30,7 +33,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// How long the startup probe waits for the upstream before reporting it
 /// unreachable — and, on Windows, the bound on the busy-pipe retry for every
-/// dial. A local agent answers in microseconds; a launcher that hands the
+/// dial, and (one busy pause later) on the open itself (gortyn/phase-8 review
+/// W52). A local agent answers in microseconds; a launcher that hands the
 /// daemon a dead path (or a privacy layer that never answers) should not hold
 /// startup longer than this.
 pub(crate) const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
@@ -79,9 +83,13 @@ pub(crate) async fn dial_pipe(path: &Path, admitted: &[String]) -> std::io::Resu
     let mut options = ClientOptions::new();
     // Byte mode, the default: the OpenSSH agent's pipe is a byte stream.
     options.security_qos_flags(proxenos_ipc::UPSTREAM_PIPE_QOS);
+    // Owned: each attempt runs on the blocking pool (`open_checked`).
+    let path = path.to_owned();
     let client = open_checked(
-        || options.open(path.as_os_str()),
-        |client| proxenos_ipc::pipe_owner_sid(client.as_handle()),
+        move || options.open(path.as_os_str()),
+        |client: &tokio::net::windows::named_pipe::NamedPipeClient| {
+            proxenos_ipc::pipe_owner_sid(client.as_handle())
+        },
         admitted,
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
@@ -184,39 +192,86 @@ impl std::error::Error for ServerRefusal {}
 /// Open, retrying ONLY a busy pipe and only until `deadline` from the first
 /// attempt (P8-8); then read the server's owner and admit it or drop the
 /// client unread (P8-7a). Generic over the opener and the owner read so the
-/// two splices this milestone must discriminate — an unbounded retry, a
-/// skipped check — turn a test red on every lane, not only on Windows.
+/// splices this milestone must discriminate — an unbounded retry, a skipped
+/// check, an unbounded open — turn a test red on every lane, not only on
+/// Windows.
 ///
 /// An owner that cannot be read is a refusal too: the check fails closed, as
 /// `ServerRefusal::OwnerUnreadable` (gortyn/8.1 review F5, D1).
+///
+/// The bound on the open itself (gortyn/phase-8 review W52, operator ruling
+/// 2026-10-16). `open` and `owner_of` are SYNCHRONOUS calls (`CreateFileW`,
+/// `GetSecurityInfo`) that no timer can preempt on the runtime's thread, so
+/// each attempt — the open and, when it succeeds, the owner read — runs on the
+/// blocking pool, and an outer timer ends the dial `TimedOut` "no answer
+/// within" the deadline, which the probe reports as unreachable and a request
+/// answers as `upstream_unavailable`, exactly as the busy deadline does. The
+/// outer timer runs one busy `pause` past the deadline: at the deadline
+/// itself the busy retry makes its last attempt and answers with its own
+/// wording ("the pipe stayed busy"), which a timer at the same instant would
+/// race. So a dial answers within `deadline + pause` whatever the open does.
+///
+/// Residual, stated: a blocking open the timer abandoned cannot be cancelled.
+/// Its pool thread stays in `CreateFileW` until the call returns; if it ever
+/// does, the handle it returns (and its owner read) is the detached task's
+/// output, which nothing awaits, so it is dropped there unread — no byte is
+/// ever written to a handle that arrives after the timer fired. Each stalled
+/// dial can hold one pool thread for as long as the OS call stalls.
 #[cfg(any(windows, test))]
-pub(crate) async fn open_checked<C>(
-    mut open: impl FnMut() -> std::io::Result<C>,
-    owner_of: impl Fn(&C) -> std::io::Result<String>,
+pub(crate) async fn open_checked<C: Send + 'static>(
+    open: impl Fn() -> std::io::Result<C> + Send + Sync + 'static,
+    owner_of: impl Fn(&C) -> std::io::Result<String> + Send + Sync + 'static,
     admitted: &[String],
     deadline: Duration,
     pause: Duration,
 ) -> std::io::Result<C> {
+    let open = std::sync::Arc::new(open);
+    let owner_of = std::sync::Arc::new(owner_of);
     let started = tokio::time::Instant::now();
-    let client = loop {
-        match open() {
-            Ok(client) => break client,
-            Err(error) if error.raw_os_error() == Some(proxenos_ipc::ERROR_PIPE_BUSY) => {
-                let elapsed = started.elapsed();
-                if elapsed >= deadline {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!("no answer within {deadline:?}: the pipe stayed busy"),
-                    ));
+    let attempts = async {
+        loop {
+            let (open, owner_of) = (open.clone(), owner_of.clone());
+            let attempt = tokio::task::spawn_blocking(move || {
+                open().map(|client| {
+                    let owner = owner_of(&client);
+                    (client, owner)
+                })
+            })
+            .await;
+            let attempt = match attempt {
+                Ok(attempt) => attempt,
+                Err(join) if join.is_panic() => std::panic::resume_unwind(join.into_panic()),
+                Err(join) => Err(std::io::Error::other(join)),
+            };
+            match attempt {
+                Ok(opened) => break Ok(opened),
+                Err(error) if error.raw_os_error() == Some(proxenos_ipc::ERROR_PIPE_BUSY) => {
+                    let elapsed = started.elapsed();
+                    if elapsed >= deadline {
+                        break Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("no answer within {deadline:?}: the pipe stayed busy"),
+                        ));
+                    }
+                    tokio::time::sleep(pause.min(deadline - elapsed)).await;
                 }
-                tokio::time::sleep(pause.min(deadline - elapsed)).await;
+                Err(error) => break Err(error),
             }
-            Err(error) => return Err(error),
         }
     };
+    let (client, owner) = tokio::time::timeout(deadline + pause, attempts)
+        .await
+        .map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "no answer within {deadline:?}: the pipe's open or owner read did not return"
+                ),
+            )
+        })??;
     // Fail closed, and say which check refused: a raw OS error here (access
     // denied reading the owner) would read as an unreachable agent.
-    let owner = owner_of(&client).map_err(|error| {
+    let owner = owner.map_err(|error| {
         std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             ServerRefusal::OwnerUnreadable {

@@ -458,7 +458,13 @@ pub const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 /// - **Windows:** a named-pipe path ([`proxenos_ipc::is_local_pipe_path`]);
 ///   anything else — a drive path, an AF_UNIX socket file, a remote pipe —
 ///   refuses naming the source and the agent service's pipe, rather than
-///   failing every request.
+///   failing every request. So does a pipe NAME Win32's open rewrites
+///   ([`proxenos_ipc::pipe_name_opens_as_written`]: a `/`, with its `.` and
+///   `..` segments, or a trailing dot or space): the prefix test reads the
+///   text as written, the open reads it normalized, and a `..` climbs out of
+///   `pipe\` — `\\.\pipe\x/../../UNC/host/pipe/name` opens
+///   `\\.\UNC\host\pipe\name`, a REMOTE pipe (gortyn/phase-8 review W2,
+///   measured on mjolnir). Refused, never rewritten.
 ///
 /// `on_windows` is passed IN (the `refuse_serve_agent_if_unsatisfiable` idiom)
 /// and the Unix test is byte-level (`/`, exactly Unix's `is_absolute`), so the
@@ -472,21 +478,33 @@ pub fn refuse_agent_socket_if_unusable(
         return Ok(());
     };
     if on_windows {
-        if !proxenos_ipc::is_local_pipe_path(path) {
-            // Echo at most 96 characters, controls masked: the value reaches a
-            // startup line and may have come from the environment.
-            let shown: String = path
-                .to_string_lossy()
+        // Echo at most 96 characters, controls masked: the value reaches a
+        // startup line and may have come from the environment.
+        let shown = || -> String {
+            path.to_string_lossy()
                 .chars()
                 .take(96)
                 .map(|c| if c.is_control() { '?' } else { c })
-                .collect();
-            anyhow::bail!(
-                "ssh_agent_socket is not a named-pipe path: \"{shown}\" — {}. A Windows \
+                .collect()
+        };
+        match proxenos_ipc::local_pipe_name(path) {
+            None => anyhow::bail!(
+                "ssh_agent_socket is not a named-pipe path: \"{}\" — {}. A Windows \
                  daemon dials its upstream agent as a local pipe (\\\\.\\pipe\\<name>); \
                  for the OpenSSH ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
+                shown(),
                 source.describe()
-            );
+            ),
+            Some(name) if !proxenos_ipc::pipe_name_opens_as_written(name) => anyhow::bail!(
+                "ssh_agent_socket names a pipe Windows would open under another name: \
+                 \"{}\" — {}. A '/' (with its '.' and '..' segments) or a trailing dot or \
+                 space is rewritten before the open, and can leave the local pipe \
+                 namespace; name the pipe plainly (\\\\.\\pipe\\<name>) — for the OpenSSH \
+                 ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
+                shown(),
+                source.describe()
+            ),
+            Some(_) => {}
         }
     } else if !path.as_os_str().as_encoded_bytes().starts_with(b"/") {
         anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
@@ -809,7 +827,9 @@ pub enum AgentSocketSource {
     /// No socket, although the daemon inherited an `SSH_AUTH_SOCK`: on Windows
     /// the upstream is a named pipe, and the inherited value is not one — Git
     /// for Windows' `ssh-agent` exports an MSYS path (`/tmp/ssh-…/agent.N`)
-    /// no Windows process can dial (gortyn/8.1).
+    /// no Windows process can dial (gortyn/8.1). A pipe-prefixed value whose
+    /// name Win32's open would rewrite lands here too (gortyn/phase-8 review
+    /// W2): it is not the pipe it spells.
     InheritedNotAPipe,
 }
 
@@ -1009,8 +1029,9 @@ pub fn clear_leftover_door_socket(path: &Path) {
 /// against the door ([`refuse_upstream_if_door`]), and the door refuses this
 /// process at accept whatever the source.
 ///
-/// On Windows (gortyn/8.1) an inherited value that is not a named-pipe path
-/// is ignored the same way, and for the same reason the door seat's is: it is
+/// On Windows (gortyn/8.1) an inherited value that is not a named-pipe path —
+/// or names one Win32's open would rewrite, the shape check's second refusal
+/// (gortyn/phase-8 review W2) — is ignored the same way, and for the same reason the door seat's is: it is
 /// the environment's, not the operator's choice — Git for Windows' bash
 /// exports an MSYS socket path no Windows process can dial — so it never
 /// becomes an upstream, and never refuses startup the way a CONFIGURED
@@ -1033,7 +1054,10 @@ pub fn resolve_agent_socket(
     } else if let Some(path) = inherited {
         if door_seat {
             (None, AgentSocketSource::InheritedIgnored)
-        } else if on_windows && !proxenos_ipc::is_local_pipe_path(Path::new(&path)) {
+        } else if on_windows
+            && !proxenos_ipc::local_pipe_name(Path::new(&path))
+                .is_some_and(proxenos_ipc::pipe_name_opens_as_written)
+        {
             (None, AgentSocketSource::InheritedNotAPipe)
         } else {
             (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
@@ -2226,6 +2250,22 @@ mod tests {
                 AgentSocketSource::InheritedNotAPipe,
             ),
             (
+                "a pipe spelling Win32 rewrites out of `pipe\\` is dropped on Windows (W2)",
+                None,
+                os(r"\\.\pipe\x/../../UNC/host/pipe/name"),
+                true,
+                None,
+                AgentSocketSource::InheritedNotAPipe,
+            ),
+            (
+                "a `/` in an inherited pipe name is dropped on Windows (W2)",
+                None,
+                os(r"\\.\pipe\a/b"),
+                true,
+                None,
+                AgentSocketSource::InheritedNotAPipe,
+            ),
+            (
                 "an inherited pipe is the fallback on Windows",
                 None,
                 os(WINDOWS_AGENT_PIPE),
@@ -2339,6 +2379,54 @@ mod tests {
                 }
             }
         }
+        // gortyn/phase-8 review W2: pipe-prefixed spellings the prefix test
+        // admits (each row asserts that, so it exercises the second check)
+        // but Win32's open rewrites — a `/` with its `.` and `..` segments, a
+        // trailing dot or space — refuse on Windows, naming the rewrite. The
+        // first row is the measured climb (mjolnir: it opens
+        // `\\.\UNC\host\pipe\name`, a remote pipe); the second the
+        // measured climb onto a drive (`\\.\C:\probe.txt`).
+        let rewritten: &[(&str, &str)] = &[
+            (
+                "the measured UNC climb",
+                r"\\.\pipe\x/../../UNC/host/pipe/name",
+            ),
+            ("the measured drive climb", r"\\.\pipe\x/../../C:/probe.txt"),
+            ("a `/` in the name", r"\\.\pipe\a/b"),
+            ("a `.` segment", r"\\.\pipe\./openssh-ssh-agent"),
+            ("a `..` segment", r"\\.\pipe\x/../openssh-ssh-agent"),
+            ("a `..` name", r"\\.\pipe\.."),
+            ("a `.` name", r"\\.\pipe\."),
+            ("a trailing dot", r"\\.\pipe\openssh-ssh-agent."),
+            ("a trailing space", "\\\\.\\pipe\\openssh-ssh-agent "),
+            (
+                "a `..` segment, even verbatim (the door's rule, one predicate)",
+                r"\\?\pipe\x/../openssh-ssh-agent",
+            ),
+        ];
+        for (case, value) in rewritten {
+            assert!(
+                proxenos_ipc::is_local_pipe_path(Path::new(value)),
+                "{case}: the prefix test alone admits it"
+            );
+            let text = refuse_agent_socket_if_unusable(Some(Path::new(value)), src, true)
+                .expect_err(case)
+                .to_string();
+            assert!(
+                text.contains("would open under another name"),
+                "{case}: {text}"
+            );
+            assert!(text.contains(src.describe()), "{case}: {text}");
+            assert!(text.contains(WINDOWS_AGENT_PIPE), "{case}: {text}");
+            // Unix judges the same text by its own rule, unchanged.
+            assert!(
+                refuse_agent_socket_if_unusable(Some(Path::new(value)), src, false).is_err(),
+                "{case}: relative on Unix"
+            );
+        }
+        refuse_agent_socket_if_unusable(Some(Path::new(r"\\.\pipe\pro.xenos")), src, true)
+            .expect("an interior dot is no rewrite");
+
         refuse_agent_socket_if_unusable(None, AgentSocketSource::Unset, true)
             .expect("no upstream is not a shape fault");
         refuse_agent_socket_if_unusable(None, AgentSocketSource::Unset, false)
@@ -2580,6 +2668,53 @@ mod tests {
         );
         for call in calls {
             assert!(call < store, "the refusal must run before the store opens");
+        }
+    }
+
+    /// gortyn/phase-8 review W45: the Windows early held-twin check runs
+    /// exactly once, before the store opens and before ANY backend's
+    /// `reconcile_at_startup` (the Windows one among them) — so a twin another
+    /// process holds refuses startup before reconcile has orphaned anything,
+    /// not at the late bind after it (the reconcile-and-die loop). A DROP of
+    /// the call is the Windows lint's (`classify_door_pipe` would be dead
+    /// code); a MOVE compiles and lints clean on every lane, so this scrape
+    /// is its pin. Every lane: `main_rs_code()` reads `main.rs` as text.
+    #[test]
+    fn main_checks_a_held_door_pipe_before_the_store_opens_and_reconcile() {
+        let main = crate::main_rs_code();
+        let calls: Vec<usize> = main
+            .match_indices(
+                "agent::host_door::classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door))?;",
+            )
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(
+            calls.len(),
+            1,
+            "main must run the Windows early held-twin check exactly once"
+        );
+        let check = calls[0];
+        let store = main.find("Store::open(").expect("main opens the store");
+        assert!(
+            check < store,
+            "the held-twin check must run before the store opens"
+        );
+        let windows_backend = main
+            .find("NativeWindowsVmBackend::new(")
+            .expect("main builds the Windows backend");
+        let reconciles: Vec<usize> = main
+            .match_indices(".reconcile_at_startup()")
+            .map(|(at, _)| at)
+            .collect();
+        assert!(
+            reconciles.iter().any(|&at| at > windows_backend),
+            "the Windows backend's reconcile is among the scraped calls"
+        );
+        for at in reconciles {
+            assert!(
+                check < at,
+                "the held-twin check must run before every reconcile_at_startup"
+            );
         }
     }
 

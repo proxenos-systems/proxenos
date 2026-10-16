@@ -5,8 +5,9 @@
 //! (P8-8's busy retry, P8-7a's server check — the `discriminate` targets),
 //! then the real named-pipe rigs on Windows (P8-7, P8-7a, P8-8).
 
-use std::cell::Cell;
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::*;
@@ -22,15 +23,25 @@ fn admitted() -> Vec<String> {
     vec![proxenos_ipc::LOCAL_SYSTEM_SID.to_owned(), OWN.to_owned()]
 }
 
-/// A stand-in client that records whether it was dropped.
-struct Client<'a> {
-    dropped: &'a Cell<bool>,
+/// A counter the opener (which runs on the blocking pool, so `'static`)
+/// shares with the test.
+fn counter() -> Arc<AtomicU32> {
+    Arc::new(AtomicU32::new(0))
 }
 
-impl Drop for Client<'_> {
+/// A stand-in client that records whether it was dropped.
+struct Client {
+    dropped: Arc<AtomicBool>,
+}
+
+impl Drop for Client {
     fn drop(&mut self) {
-        self.dropped.set(true);
+        self.dropped.store(true, Ordering::SeqCst);
     }
+}
+
+fn flag() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
 }
 
 /// P8-8: a pipe that stays busy fails `TimedOut` AT the deadline, measured
@@ -39,13 +50,14 @@ impl Drop for Client<'_> {
 /// outer timeout fires, and the `expect` turns this red.
 #[tokio::test(start_paused = true)]
 async fn a_pipe_that_stays_busy_fails_at_the_deadline() {
-    let attempts = Cell::new(0u32);
+    let attempts = counter();
+    let counted = attempts.clone();
     let started = tokio::time::Instant::now();
     let result = tokio::time::timeout(
         UPSTREAM_PROBE_DEADLINE * 4,
         open_checked(
-            || -> io::Result<()> {
-                attempts.set(attempts.get() + 1);
+            move || -> io::Result<()> {
+                counted.fetch_add(1, Ordering::SeqCst);
                 Err(busy())
             },
             |_| Ok(OWN.to_owned()),
@@ -59,8 +71,10 @@ async fn a_pipe_that_stays_busy_fails_at_the_deadline() {
     let error = result.expect_err("a pipe that never frees is unreachable");
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     assert!(
-        error.to_string().contains("no answer within 2s"),
-        "the probe's wording: {error}"
+        error
+            .to_string()
+            .contains("no answer within 2s: the pipe stayed busy"),
+        "the probe's wording, the busy retry's own: {error}"
     );
     assert_eq!(
         started.elapsed(),
@@ -70,22 +84,25 @@ async fn a_pipe_that_stays_busy_fails_at_the_deadline() {
     // One attempt at t=0, one after each pause up to and including the
     // deadline: never a spin, never a single give-up.
     let expected = 1 + (UPSTREAM_PROBE_DEADLINE.as_millis() / BUSY_RETRY_PAUSE.as_millis()) as u32;
-    assert_eq!(attempts.get(), expected);
+    assert_eq!(attempts.load(Ordering::SeqCst), expected);
 }
 
 /// A busy pipe that frees inside the deadline is connected, not refused.
 #[tokio::test(start_paused = true)]
 async fn a_pipe_that_frees_inside_the_deadline_connects() {
-    let attempts = Cell::new(0u32);
-    let dropped = Cell::new(false);
+    let attempts = counter();
+    let counted = attempts.clone();
+    let dropped = flag();
+    let handed = dropped.clone();
     let started = tokio::time::Instant::now();
     let client = open_checked(
-        || {
-            attempts.set(attempts.get() + 1);
-            if attempts.get() <= 3 {
+        move || {
+            if counted.fetch_add(1, Ordering::SeqCst) < 3 {
                 Err(busy())
             } else {
-                Ok(Client { dropped: &dropped })
+                Ok(Client {
+                    dropped: handed.clone(),
+                })
             }
         },
         |_| Ok(OWN.to_owned()),
@@ -95,9 +112,9 @@ async fn a_pipe_that_frees_inside_the_deadline_connects() {
     )
     .await
     .expect("freed inside the deadline");
-    assert_eq!(attempts.get(), 4);
+    assert_eq!(attempts.load(Ordering::SeqCst), 4);
     assert_eq!(started.elapsed(), BUSY_RETRY_PAUSE * 3);
-    assert!(!dropped.get());
+    assert!(!dropped.load(Ordering::SeqCst));
     drop(client);
 }
 
@@ -110,11 +127,12 @@ async fn only_a_busy_pipe_is_retried() {
         io::ErrorKind::PermissionDenied,
         io::ErrorKind::ConnectionRefused,
     ] {
-        let attempts = Cell::new(0u32);
+        let attempts = counter();
+        let counted = attempts.clone();
         let started = tokio::time::Instant::now();
         let result = open_checked(
-            || -> io::Result<()> {
-                attempts.set(attempts.get() + 1);
+            move || -> io::Result<()> {
+                counted.fetch_add(1, Ordering::SeqCst);
                 Err(io::Error::from(error))
             },
             |_| Ok(OWN.to_owned()),
@@ -124,8 +142,99 @@ async fn only_a_busy_pipe_is_retried() {
         )
         .await;
         assert_eq!(result.expect_err("not retried").kind(), error, "{error:?}");
-        assert_eq!(attempts.get(), 1, "{error:?}");
+        assert_eq!(attempts.load(Ordering::SeqCst), 1, "{error:?}");
         assert_eq!(started.elapsed(), Duration::ZERO, "{error:?}");
+    }
+}
+
+/// gortyn/phase-8 review W52: an open — or an owner read — that never returns
+/// is bounded too. Each blocks on the blocking pool until the test releases
+/// it; the dial answers `TimedOut` "no answer within" one busy pause past the
+/// deadline, as the busy deadline does, and the handle that arrives AFTER the
+/// timer fired is dropped by the abandoned attempt, never handed to anyone
+/// who could write to it.
+///
+/// A short REAL clock: the blocking pool holds a paused clock still while an
+/// attempt is in flight, so a paused clock would never reach the deadline.
+/// The release comes from a plain thread 500 ms in, so a splice that runs the
+/// open on the runtime's own thread (no timer can fire there) returns the
+/// late client and turns this red rather than hanging; a splice that drops
+/// the outer timer waits for the release and turns it red the same way.
+#[tokio::test]
+async fn an_open_or_owner_read_that_never_returns_is_bounded() {
+    const DEADLINE: Duration = Duration::from_millis(60);
+    const PAUSE: Duration = Duration::from_millis(10);
+    for stall_owner_read in [false, true] {
+        let case = if stall_owner_read {
+            "the owner read stalls"
+        } else {
+            "the open stalls"
+        };
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Arc::new(std::sync::Mutex::new(gate));
+        let dropped = flag();
+        let owner_reads = counter();
+        let (open_gate, read_gate) = (gate.clone(), gate);
+        let (handed, reads) = (dropped.clone(), owner_reads.clone());
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = release.send(());
+        });
+        let started = std::time::Instant::now();
+        let result = open_checked(
+            move || {
+                if !stall_owner_read {
+                    let _ = open_gate.lock().unwrap().recv();
+                }
+                Ok(Client {
+                    dropped: handed.clone(),
+                })
+            },
+            move |_| {
+                reads.fetch_add(1, Ordering::SeqCst);
+                if stall_owner_read {
+                    let _ = read_gate.lock().unwrap().recv();
+                }
+                Ok(OWN.to_owned())
+            },
+            &admitted(),
+            DEADLINE,
+            PAUSE,
+        )
+        .await;
+        let waited = started.elapsed();
+        let Err(error) = result else {
+            panic!("{case}: a client that arrived after the deadline was handed over");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{case}: {error}");
+        assert!(
+            error.to_string().contains("no answer within 60ms"),
+            "{case}: the probe's wording: {error}"
+        );
+        assert!(
+            waited >= DEADLINE + PAUSE && waited < Duration::from_millis(500),
+            "{case}: bounded by the deadline plus one pause, before the release: {waited:?}"
+        );
+        assert!(
+            !dropped.load(Ordering::SeqCst),
+            "{case}: the stalled attempt still holds its client"
+        );
+        // The release lets the abandoned attempt finish; its client is
+        // dropped there, by the task nothing awaits.
+        releaser.join().unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !dropped.load(Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < until,
+                "{case}: the late client was never dropped"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            owner_reads.load(Ordering::SeqCst),
+            1,
+            "{case}: one attempt, never a second open behind the stalled one"
+        );
     }
 }
 
@@ -136,12 +245,18 @@ async fn only_a_busy_pipe_is_retried() {
 /// and turns this red.
 #[tokio::test]
 async fn a_server_the_set_does_not_name_is_dropped_unread() {
-    let dropped = Cell::new(false);
-    let owner_reads = Cell::new(0u32);
+    let dropped = flag();
+    let handed = dropped.clone();
+    let owner_reads = counter();
+    let reads = owner_reads.clone();
     let result = open_checked(
-        || Ok(Client { dropped: &dropped }),
-        |_| {
-            owner_reads.set(owner_reads.get() + 1);
+        move || {
+            Ok(Client {
+                dropped: handed.clone(),
+            })
+        },
+        move |_| {
+            reads.fetch_add(1, Ordering::SeqCst);
             Ok(SQUATTER.to_owned())
         },
         &admitted(),
@@ -160,17 +275,25 @@ async fn a_server_the_set_does_not_name_is_dropped_unread() {
         panic!("the refusal carries the owner: {error}");
     };
     assert_eq!(owner, SQUATTER);
-    assert_eq!(owner_reads.get(), 1);
-    assert!(dropped.get(), "the squatter's handle is closed, not kept");
+    assert_eq!(owner_reads.load(Ordering::SeqCst), 1);
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "the squatter's handle is closed, not kept"
+    );
 }
 
 /// An owner that cannot be read refuses too (fail closed), and the client is
 /// dropped; an admitted owner is handed over intact.
 #[tokio::test]
 async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
-    let dropped = Cell::new(false);
+    let dropped = flag();
+    let handed = dropped.clone();
     let unreadable = open_checked(
-        || Ok(Client { dropped: &dropped }),
+        move || {
+            Ok(Client {
+                dropped: handed.clone(),
+            })
+        },
         // Not PermissionDenied on ANY platform (raw 5 is on Windows), so the
         // kind assertion below discriminates a dropped re-map (review D4).
         |_| Err(io::Error::from(io::ErrorKind::Other)),
@@ -200,20 +323,25 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
             .contains("cannot read the pipe server's owner"),
         "{error}"
     );
-    assert!(dropped.get());
+    assert!(dropped.load(Ordering::SeqCst));
 
     for owner in [proxenos_ipc::LOCAL_SYSTEM_SID, OWN] {
-        let dropped = Cell::new(false);
+        let dropped = flag();
+        let handed = dropped.clone();
         let client = open_checked(
-            || Ok(Client { dropped: &dropped }),
-            |_| Ok(owner.to_owned()),
+            move || {
+                Ok(Client {
+                    dropped: handed.clone(),
+                })
+            },
+            move |_| Ok(owner.to_owned()),
             &admitted(),
             UPSTREAM_PROBE_DEADLINE,
             BUSY_RETRY_PAUSE,
         )
         .await
         .unwrap_or_else(|error| panic!("{owner} is admitted: {error}"));
-        assert!(!dropped.get(), "{owner}");
+        assert!(!dropped.load(Ordering::SeqCst), "{owner}");
         drop(client);
     }
 }
@@ -431,8 +559,6 @@ mod pipe {
     /// `PROXENOS_LIVE_WINDOWS_AGENT_KEY=SHA256:…` (the key's fingerprint).
     #[tokio::test]
     async fn live_the_seats_agent_pipe_lists_and_signs_through_the_dial() {
-        use std::cell::RefCell;
-
         use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
         use proxenos_ssh_agent_broker::generators::encode_sign_request;
         use proxenos_ssh_agent_broker::identities::parse_identities_answer;
@@ -537,12 +663,15 @@ mod pipe {
         async fn measure(path: &Path, qos: u32, want: &str) -> Measured {
             let mut options = ClientOptions::new();
             options.security_qos_flags(qos);
-            let owner = RefCell::new(String::from("-"));
+            // Shared with the blocking pool, where `open_checked` reads it.
+            let owner = Arc::new(std::sync::Mutex::new(String::from("-")));
+            let seen = owner.clone();
+            let path = path.to_owned();
             let opened = open_checked(
-                || options.open(path),
-                |client| {
+                move || options.open(&path),
+                move |client: &tokio::net::windows::named_pipe::NamedPipeClient| {
                     let sid = proxenos_ipc::pipe_owner_sid(client.as_handle())?;
-                    owner.replace(sid.clone());
+                    *seen.lock().unwrap() = sid.clone();
                     Ok(sid)
                 },
                 production_admitted(),
@@ -551,7 +680,7 @@ mod pipe {
             )
             .await;
             let mut measured = Measured {
-                owner: owner.take(),
+                owner: std::mem::take(&mut *owner.lock().unwrap()),
                 listing: String::new(),
                 listed: false,
                 sign: "not_attempted".into(),

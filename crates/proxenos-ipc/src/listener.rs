@@ -110,6 +110,12 @@ fn classify_accept_error(e: &std::io::Error) -> AcceptFault {
 /// descriptor. `first` claims the name (the first instance); successors pass
 /// `false`. When `security` is `Some`, the instance is created with that SDDL's
 /// `SECURITY_ATTRIBUTES` so only the granted principals may connect.
+///
+/// Every instance sets `PIPE_REJECT_REMOTE_CLIENTS` EXPLICITLY (gortyn/phase-8
+/// review W15): a client on another machine is refused by the pipe itself,
+/// before any DACL or SID check sees it. tokio's `ServerOptions` default is
+/// the same today; a default is not a decision, so it is stated here and
+/// pinned by `every_pipe_instance_rejects_remote_clients_explicitly`.
 #[cfg(windows)]
 fn create_pipe_instance(
     name: &std::ffi::OsStr,
@@ -118,6 +124,7 @@ fn create_pipe_instance(
 ) -> std::io::Result<NamedPipeServer> {
     let mut opts = ServerOptions::new();
     opts.first_pipe_instance(first);
+    opts.reject_remote_clients(true);
     match security {
         None => opts.create(name),
         Some(sec) => {
@@ -131,6 +138,65 @@ fn create_pipe_instance(
                     name,
                     &mut attrs as *mut _ as *mut std::ffi::c_void,
                 )
+            }
+        }
+    }
+}
+
+/// How long a named-pipe accept waits before standing up an instance again
+/// after the create failed (gortyn/phase-8 review W5): the Unix loops'
+/// exhaustion backoff and the host agent door's pause, so a create that keeps
+/// failing is a slow retry, never a spin.
+#[cfg_attr(not(windows), allow(dead_code))]
+const PIPE_CREATE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Stand a pipe instance up for an accept whose slot is EMPTY, retrying a
+/// failed create after `pause` until it succeeds (gortyn/phase-8 review W5).
+///
+/// The empty slot is the one create site that can spin: each of the other two
+/// runs only after a connect on an instance this listener stood up (the
+/// replacement for a failed connect, the refill after a good one), so a
+/// failure there returns once and leaves the slot empty — and the NEXT accept
+/// lands here. Returning
+/// that error instead made the host IPC pipe's loop (`spawn_accept`, which
+/// logs and re-polls at once) a hot loop with a WARN per turn for as long as
+/// the create kept failing (`docs/future/0262`'s aftermath: another account
+/// holding the name). Absorbing it HERE is what every caller inherits: the
+/// IPC loop and the host agent door alike.
+///
+/// The streak is the listener's (`failing`), not this call's: the daemon's IPC
+/// loop drops and re-creates its accept whenever reaping a finished
+/// connection wins its select, and a streak per call would WARN again each
+/// time. The first failure of a streak WARNs, the rest log at debug, and the
+/// first success after one logs at INFO. Cancel safe: nothing is held across
+/// the pause but the caller's accept lock. Pure over its creator, so its
+/// table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+async fn create_until_ready<T>(
+    failing: &std::sync::atomic::AtomicBool,
+    pause: std::time::Duration,
+    mut create: impl FnMut() -> std::io::Result<T>,
+) -> T {
+    loop {
+        match create() {
+            Ok(instance) => {
+                if failing.swap(false, Ordering::Relaxed) {
+                    tracing::info!("named-pipe listener is standing up pipe instances again");
+                }
+                return instance;
+            }
+            Err(error) => {
+                if failing.swap(true, Ordering::Relaxed) {
+                    tracing::debug!(%error, "named-pipe instance create failed again");
+                } else {
+                    tracing::warn!(
+                        %error,
+                        retry_ms = pause.as_millis() as u64,
+                        "named-pipe listener could not stand up its next pipe instance; \
+                         retrying (further failures at debug until it recovers)"
+                    );
+                }
+                tokio::time::sleep(pause).await;
             }
         }
     }
@@ -419,6 +485,9 @@ struct NamedPipeState {
     /// [`PendingInstance`] return a cancelled accept's instance there without
     /// ever dropping one that is already connected.
     accept_lock: tokio::sync::Mutex<()>,
+    /// Whether the last empty-slot create failed: the WARN-once streak of
+    /// [`create_until_ready`] (gortyn/phase-8 review W5).
+    create_failing: std::sync::atomic::AtomicBool,
     /// The pids of anonymous clients [`Listener::accept`] already WARNed for
     /// (gortyn/8.3 review, N4); bounded by [`UNATTRIBUTED_WARN_CAP`].
     unattributed_warned: std::sync::Mutex<std::collections::HashSet<i32>>,
@@ -672,6 +741,7 @@ impl Listener {
             inner: ListenerInner::NamedPipe(NamedPipeState {
                 server: std::sync::Mutex::new(Some(server)),
                 accept_lock: tokio::sync::Mutex::new(()),
+                create_failing: std::sync::atomic::AtomicBool::new(false),
                 unattributed_warned: std::sync::Mutex::default(),
                 name,
                 security,
@@ -700,6 +770,11 @@ impl Listener {
     /// immediately stands up the next instance, and attributes the client by
     /// PID **and SID**; a client whose credentials can't be read is dropped +
     /// counted and the loop continues (never attributed to a placeholder).
+    /// An instance create that fails after a connect (the replacement for a
+    /// failed one, or the refill) returns its error once; the next accept
+    /// then finds the slot empty and retries the create after a pause until
+    /// it succeeds, rather than returning (`create_until_ready`, gortyn/phase-8
+    /// review W5), so a caller that re-polls at once never spins.
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
         match &self.inner {
             #[cfg(unix)]
@@ -846,14 +921,21 @@ impl Listener {
             // but *before* refilling the slot (a transient connect/create error)
             // leaves the slot empty — stand a fresh instance up rather than panic,
             // so a misbehaving local client cannot permanently wedge the listener.
-            let server = {
-                let mut guard = state
-                    .server
-                    .lock()
-                    .expect("named-pipe listener mutex poisoned");
-                match guard.take() {
-                    Some(server) => server,
-                    None => create_pipe_instance(&state.name, false, state.security.as_ref())?,
+            // A create that keeps failing retries after a pause rather than
+            // returning, so no caller's loop can spin on it (review W5). The
+            // accept lock keeps the slot ours across that pause.
+            let taken = state
+                .server
+                .lock()
+                .expect("named-pipe listener mutex poisoned")
+                .take();
+            let server = match taken {
+                Some(server) => server,
+                None => {
+                    create_until_ready(&state.create_failing, PIPE_CREATE_RETRY_PAUSE, || {
+                        create_pipe_instance(&state.name, false, state.security.as_ref())
+                    })
+                    .await
                 }
             };
 
@@ -1559,6 +1641,144 @@ mod accept_pipe_order_tests {
             line == "drop(server);"
         });
         assert!(create < refill && refill < dropped, "{arm:#?}");
+    }
+}
+
+// gortyn/phase-8 review W5 and W15: the empty-slot retry's decision logic (a
+// pure helper, run here on every lane) and two Windows-only call sites read
+// as text, so every lane pins them too.
+#[cfg(test)]
+mod pipe_create_retry_tests {
+    use super::create_until_ready;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A create that fails `n` times is retried after a pause each time —
+    /// never a spin, never an error handed to the caller's loop — and the
+    /// listener's streak flag is clear once it succeeds. A short REAL clock:
+    /// this crate's dev tokio has no `test-util`. The lower bound is the pin
+    /// (a retry without the pause takes ~0); no upper bound, for a busy CI box.
+    #[tokio::test]
+    async fn an_empty_slot_create_that_fails_retries_after_a_pause_table() {
+        const PAUSE: Duration = Duration::from_millis(20);
+        // (case, failures before success, streak flag going in)
+        let cases: &[(&str, u32, bool)] = &[
+            ("succeeds at once", 0, false),
+            ("fails once", 1, false),
+            ("fails three times", 3, false),
+            ("a streak from an earlier accept ends", 0, true),
+            ("a streak from an earlier accept continues", 2, true),
+        ];
+        for (case, failures, failing_before) in cases {
+            let failing = AtomicBool::new(*failing_before);
+            let attempts = AtomicU32::new(0);
+            let started = Instant::now();
+            let got = create_until_ready(&failing, PAUSE, || {
+                let n = attempts.fetch_add(1, Ordering::Relaxed);
+                if n < *failures {
+                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(n)
+                }
+            })
+            .await;
+            assert_eq!(got, *failures, "{case}: the instance of the first success");
+            assert_eq!(attempts.load(Ordering::Relaxed), failures + 1, "{case}");
+            assert!(
+                started.elapsed() >= PAUSE * *failures,
+                "{case}: one pause per failure, got {:?}",
+                started.elapsed()
+            );
+            assert!(
+                !failing.load(Ordering::Relaxed),
+                "{case}: a success ends the streak"
+            );
+        }
+    }
+
+    /// While the create keeps failing the accept stays PENDING (no error
+    /// reaches the caller, whose loop would re-poll at once), and the streak
+    /// flag is set for the next accept to continue.
+    #[tokio::test]
+    async fn a_create_that_keeps_failing_keeps_the_accept_pending() {
+        let failing = AtomicBool::new(false);
+        let attempts = AtomicU32::new(0);
+        let pending = tokio::time::timeout(
+            Duration::from_millis(250),
+            create_until_ready(
+                &failing,
+                Duration::from_millis(100),
+                || -> std::io::Result<()> {
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                },
+            ),
+        )
+        .await;
+        assert!(
+            pending.is_err(),
+            "a failing create never resolves the accept"
+        );
+        let made = attempts.load(Ordering::Relaxed);
+        assert!(
+            (1..=4).contains(&made),
+            "~one attempt per pause, never a spin: {made}"
+        );
+        assert!(failing.load(Ordering::Relaxed), "the streak carries over");
+    }
+
+    /// The Windows-only arm that uses it: an EMPTY slot stands its instance up
+    /// through `create_until_ready`, awaited — never a bare create whose `?`
+    /// hands the failure to the caller's loop.
+    #[test]
+    fn the_empty_slot_arm_retries_through_the_helper() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("let server = match taken {")
+            .expect("accept_pipe_server's slot take");
+        let arm: String = source[start..]
+            .lines()
+            .take_while(|line| line.trim() != "};")
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(arm.contains("create_until_ready("), "{arm}");
+        assert!(arm.contains(".await"), "{arm}");
+        assert!(
+            !arm.contains(")?"),
+            "the empty slot never propagates: {arm}"
+        );
+    }
+
+    /// W15: `PIPE_REJECT_REMOTE_CLIENTS` is set explicitly on every instance —
+    /// in the ONE creator, before the security split, so both arms carry it —
+    /// and nothing in this file turns it off.
+    #[test]
+    fn every_pipe_instance_rejects_remote_clients_explicitly() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("fn create_pipe_instance(")
+            .expect("the one pipe-instance creator");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("its end")];
+        let set = body
+            .find("opts.reject_remote_clients(true);")
+            .unwrap_or_else(|| panic!("the creator sets it explicitly: {body}"));
+        let split = body.find("match security").expect("the security split");
+        assert!(set < split, "set before the split, so both arms carry it");
+        assert!(
+            !source.contains(concat!("reject_remote_clients(", "false")),
+            "nothing turns remote rejection off"
+        );
+        // Production code ends where the first test module begins.
+        let production = &source[..source
+            .find("mod accept_fault_tests")
+            .expect("the first test module")];
+        assert_eq!(
+            production
+                .matches(concat!("ServerOptions", "::new()"))
+                .count(),
+            1,
+            "every production pipe instance comes from the one creator"
+        );
     }
 }
 

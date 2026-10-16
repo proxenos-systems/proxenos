@@ -187,13 +187,17 @@ async fn host_pipe_dacl_names_only_the_daemon_user_and_system() {
         sddl.starts_with("D:P"),
         "the DACL must be protected so no inherited ACE can widen it: {sddl}"
     );
-    // And the two principals that MUST be there, so the fix cannot degenerate
-    // into "deny everyone, ourselves included".
-    assert!(sddl.contains(";SY)"), "LocalSystem must be granted: {sddl}");
+    // And ONLY the two principals that must be there (gortyn/phase-8 review
+    // W47): the whole DACL, so an extra ACE (BU, AU, a foreign SID), a deny
+    // ACE, or narrower rights fail here, and the fix cannot degenerate into
+    // "deny everyone, ourselves included". The live read-back is measured
+    // byte-identical to this string (M8.0 transcript). The DACL only: the
+    // owner `bind_pipe` names is `connect_pipe`'s check (review W1).
     let own_trustee = sddl_trustee(&own);
-    assert!(
-        sddl.contains(&format!(";{own_trustee})")),
-        "the daemon's own SID {own} (SDDL trustee {own_trustee}) must be granted: {sddl}"
+    assert_eq!(
+        sddl,
+        format!("D:P(A;;FA;;;SY)(A;;FA;;;{own_trustee})"),
+        "exactly LocalSystem and the daemon's own SID {own}, full access, protected"
     );
 }
 
@@ -233,11 +237,12 @@ async fn agent_door_pipe_dacl_names_only_the_daemon_user_and_system() {
         sddl.starts_with("D:P"),
         "the DACL must be protected: {sddl}"
     );
-    assert!(sddl.contains(";SY)"), "LocalSystem must be granted: {sddl}");
+    // Exactly the host pipe's DACL, nothing more (review W47; see above).
     let own_trustee = sddl_trustee(&own);
-    assert!(
-        sddl.contains(&format!(";{own_trustee})")),
-        "the daemon's own SID {own} (SDDL trustee {own_trustee}) must be granted: {sddl}"
+    assert_eq!(
+        sddl,
+        format!("D:P(A;;FA;;;SY)(A;;FA;;;{own_trustee})"),
+        "exactly LocalSystem and the daemon's own SID {own}, full access, protected"
     );
 }
 

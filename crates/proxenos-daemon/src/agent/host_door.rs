@@ -1303,12 +1303,16 @@ impl DoorPipeIdentity {
 ///
 /// An accept ERROR does not end the loop — unlike the Unix twin's fatal
 /// `accept(2)` fault. The only error `accept_raw_pipe` returns is a failure to
-/// stand up a pipe instance (a connect that fails, and a client whose pid
-/// cannot be read, are absorbed inside `proxenos_ipc`), and the listener tries
-/// again on its next call: the host IPC pipe's own loop logs it and continues
-/// (`main.rs`'s `spawn_accept`). Ending here would drop every instance and
-/// release the door's NAME while proxd keeps running — for a squatter to
-/// take. So the loop retries after [`PIPE_ACCEPT_RETRY_PAUSE`], WARNs the
+/// stand up a pipe instance after a connect, failed or not (a connect that
+/// fails, and a client whose pid cannot be read, are absorbed inside
+/// `proxenos_ipc`), and the listener tries again on its next call: the host
+/// IPC pipe's own loop logs it and continues (`main.rs`'s `spawn_accept`).
+/// That next call finds its slot empty, and an empty slot's create retries
+/// INSIDE `proxenos_ipc` after the same pause, its streak logged there, so
+/// neither loop can spin on a create that keeps failing (gortyn/phase-8
+/// review W5). Ending here would drop every instance and release the door's
+/// NAME while proxd keeps running — for a squatter to take. So the loop
+/// retries after [`PIPE_ACCEPT_RETRY_PAUSE`], WARNs the
 /// first failure of a streak (debug after, INFO on recovery), and ends only
 /// on `stop`. A retry cannot take back a name another process created in the
 /// gap: the refill does not claim the first instance, so it joins that pipe
