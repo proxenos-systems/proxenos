@@ -85,27 +85,50 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 /// heap, and that send can wait on another PC/SC client's transaction — a
 /// crash signal there would hand the image, PIN included, to the system's
 /// core handler (systemd-coredump keeps it on disk), where the PIN's custody
-/// says it never goes. Run FIRST in every mode, before a prompt, the
-/// smart-card service or a file is touched; `Err` refuses, nothing spent.
+/// says it never goes. The askpass or pinentry program the helper runs holds
+/// the PIN too, and exec makes a same-uid program dumpable again (GPT-6
+/// Astra's A1), so what covers it must survive fork and exec. Run FIRST in
+/// every mode, before a prompt, the smart-card service or a file is touched;
+/// any step's `Err` refuses, nothing spent.
 ///
-/// On Linux the process is also made non-dumpable: the kernel ignores the
-/// core limit when `core_pattern` pipes to a handler, and only the dumpable
-/// flag stops it producing a core at all. It also takes the same uid's
-/// ptrace and `/proc/<pid>/mem` reach away.
+/// Three steps, in this order:
+/// 1. The core limit {1,1}, not {0,0}. When `core_pattern` pipes to a
+///    handler the kernel does not stop at the limit: it streams the whole
+///    core and passes the limit on as `%c`, which systemd-coredump honours
+///    and a handler like Apport ignores. At exactly 1 the kernel aborts the
+///    dump before any handler runs, and a file core below one page is never
+///    written. The hard limit too: nothing in this process can raise it.
+/// 2. Linux: `coredump_filter` 0, so a core still made (a handler mode
+///    without that abort) holds no anonymous memory — no heap, no stack.
+/// 3. Linux: non-dumpable, so this process makes no core at all and the same
+///    uid loses its ptrace and `/proc/<pid>/mem` reach. LAST: a non-dumpable
+///    task's `/proc` files belong to root, so the filter write after it fails.
+///
+/// Measured on odin (2026-10-16, kernel 7.2.9, systemd-coredump on a pipe):
+/// under {0,0} and non-dumpable, a crashing child's full core reached the
+/// pipe; under these three steps the kernel aborted it ("RLIMIT_CORE is set
+/// to 1, aborting core"), the child holding 1/1 and filter 0; and the filter
+/// write after non-dumpable failed with EACCES.
 #[cfg(unix)]
-fn harden() -> rustix::io::Result<()> {
+fn harden() -> std::io::Result<()> {
     use rustix::process::{Resource, Rlimit, setrlimit};
 
-    // The hard limit too: nothing in this process can raise it back.
     setrlimit(
         Resource::Core,
         Rlimit {
-            current: Some(0),
-            maximum: Some(0),
+            current: Some(1),
+            maximum: Some(1),
         },
     )?;
     #[cfg(target_os = "linux")]
-    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open("/proc/self/coredump_filter")?
+            .write_all(b"0")?;
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    }
     Ok(())
 }
 
@@ -201,9 +224,14 @@ mod tests {
 
     use super::*;
 
-    /// S1: after `harden`, no core file of any size — the hard limit too, so
-    /// nothing later in the process can raise it back. nextest runs each test
-    /// in its own process, so the limit set here is this test's alone.
+    /// S1, A1: after `harden`, the core limit is 1 soft and hard — the value
+    /// at which the kernel aborts a piped core before any handler runs; the
+    /// hard limit too, so nothing later in the process can raise it back —
+    /// and on Linux the coredump filter is 0. Both survive fork and exec, so
+    /// the prompt program the helper runs inherits them. On Linux, for any
+    /// user but root, this also pins the order: a filter write after
+    /// non-dumpable fails, and `harden` with it. nextest runs each test in its
+    /// own process, so the state set here is this test's alone.
     #[cfg(unix)]
     #[test]
     fn harden_sets_the_core_limit_to_zero_soft_and_hard() {
@@ -211,7 +239,30 @@ mod tests {
 
         harden().expect("harden");
         let limit = getrlimit(Resource::Core);
-        assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
+        assert_eq!((limit.current, limit.maximum), (Some(1), Some(1)));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            std::fs::read_to_string("/proc/self/coredump_filter").expect("coredump_filter"),
+            "00000000\n"
+        );
+    }
+
+    /// A1: a failed `coredump_filter` write refuses — `harden` returns `Err`,
+    /// never `Ok` with the filter unset. The second call's write comes after
+    /// the first call left the process non-dumpable, when its `/proc` files
+    /// belong to root, so for any other user that write fails. Root writes
+    /// them anyway, so under euid 0 there is no failure to drive and the test
+    /// says so.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn harden_refuses_when_the_coredump_filter_write_fails() {
+        if rustix::process::geteuid().is_root() {
+            println!("SKIP: euid 0 writes a non-dumpable task's /proc files; no failure to drive");
+            return;
+        }
+        harden().expect("the first harden");
+        let refused = harden().expect_err("the filter write after non-dumpable must refuse");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
     }
 
     /// S1, Linux: after `harden`, the process is not dumpable — the kernel
