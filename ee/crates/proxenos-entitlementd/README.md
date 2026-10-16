@@ -356,12 +356,12 @@ require it.
 
 ### 3. The subscription group and products
 
-One subscription group; two products:
-
-| product | price |
-|---|---|
-| `…relay.monthly` | $2.99 / month |
-| `…relay.yearly` | $29.99 / year |
+One subscription group with ONE product: the yearly plan at **$9.99 a year**
+(ADR 0028's amendment, ratified 2026-10-15; yearly only at launch). Its id is
+`systems.proxenos.relay.yearly` in production and
+`systems.proxenos.beta.relay.yearly` in the beta app. Product ids are unique
+per account and never reusable, so **never register a monthly id**: it buys
+nothing here (see "Which purchases redeem").
 
 Add the **14-day introductory offer** to the group.
 
