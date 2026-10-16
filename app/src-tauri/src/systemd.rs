@@ -50,8 +50,9 @@
 //! app bundle; on Linux the GUI updates via the AppImage (carrying a fresh
 //! bundled `proxd`) while the *running* user-service `proxd` is the separate
 //! stable copy. So on connect the app compares the running version to the
-//! resolved one and OFFERS to refresh (re-copy the bundled `proxd` + rewrite
-//! the unit + restart) — `proxd_refresh_status` / `proxd_refresh`. An
+//! resolved one and OFFERS to refresh (stop the running unit, re-copy the
+//! bundled `proxd` + rewrite the unit, start it again) — `proxd_refresh_status`
+//! / `proxd_refresh`. An
 //! externally-managed `proxd` is never force-refreshed.
 
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
@@ -188,6 +189,41 @@ fn stage_executable_copy(src: &Path, tmp: &Path) -> Result<(), AppError> {
 /// never from `PATH`, decision 3).
 const BUNDLED_SIBLINGS: [&str; 2] = ["firecracker", "proxenos-factor"];
 
+/// What installing the bundle at `proxd_source` into `stable`'s dir does:
+/// `(source, destination)` pairs in install order, `proxd` LAST, and the
+/// stable siblings the bundle no longer carries.
+fn bundle_plan(proxd_source: &Path, stable: &Path) -> (Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
+    let mut installs: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut stale: Vec<PathBuf> = Vec::new();
+    for name in BUNDLED_SIBLINGS {
+        let stable_sibling = stable.with_file_name(name);
+        match proxd_source
+            .parent()
+            .map(|d| d.join(name))
+            .filter(|p| p.is_file())
+        {
+            Some(sibling) => installs.push((sibling, stable_sibling)),
+            None => stale.push(stable_sibling),
+        }
+    }
+    installs.push((proxd_source.to_path_buf(), stable.to_path_buf()));
+    (installs, stale)
+}
+
+/// Whether installing the bundle would change any file the daemon runs from
+/// the stable dir: a destination whose bytes differ from (or that is missing
+/// beside) its source, or a stale sibling still present. An unreadable file
+/// counts as changed — the safe direction is a stop the install did not need.
+fn bundle_changes_installed(proxd_source: &Path, stable: &Path) -> bool {
+    let (installs, stale) = bundle_plan(proxd_source, stable);
+    let differs = |(src, dest): &(PathBuf, PathBuf)| match (std::fs::read(src), std::fs::read(dest))
+    {
+        (Ok(a), Ok(b)) => a != b,
+        _ => true,
+    };
+    installs.iter().any(differs) || stale.iter().any(|p| std::fs::symlink_metadata(p).is_ok())
+}
+
 /// Copy a BUNDLED `proxd` to the stable path, and each of
 /// [`BUNDLED_SIBLINGS`] the bundle carries beside it (`<dir of proxd>/<name>`)
 /// to the stable path's sibling — where the daemon looks for it. A bundle
@@ -207,21 +243,7 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
         .ok_or_else(|| AppError::local("io", "stable binary path has no parent"))?;
     std::fs::create_dir_all(dir)
         .map_err(|e| AppError::local("io", format!("create proxd bin dir: {e}")))?;
-    // (source, destination) in install order, proxd LAST.
-    let mut installs: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut stale: Vec<PathBuf> = Vec::new();
-    for name in BUNDLED_SIBLINGS {
-        let stable_sibling = stable.with_file_name(name);
-        match proxd_source
-            .parent()
-            .map(|d| d.join(name))
-            .filter(|p| p.is_file())
-        {
-            Some(sibling) => installs.push((sibling, stable_sibling)),
-            None => stale.push(stable_sibling),
-        }
-    }
-    installs.push((proxd_source.to_path_buf(), stable.to_path_buf()));
+    let (installs, stale) = bundle_plan(proxd_source, stable);
 
     let mut staged: Vec<PathBuf> = Vec::new();
     let outcome = (|| -> Result<(), AppError> {
@@ -367,26 +389,88 @@ fn ensure_default_config() -> Result<(), AppError> {
 /// in place and never copied.
 fn deploy_unit(proxd_source: &Path, is_bundled: bool, restart: bool) -> Result<(), AppError> {
     ensure_default_config()?;
-    let stable = stable_proxd_path()?;
-    let exec_path = exec_path_for(proxd_source, is_bundled, &stable);
+    deploy_unit_at(
+        proxd_source,
+        is_bundled,
+        restart,
+        &stable_proxd_path()?,
+        &unit_path()?,
+        &mut systemctl,
+    )
+}
+
+/// [`deploy_unit`] past its path resolution, with `systemctl` passed in so a
+/// test can watch the order of the calls against the files.
+///
+/// **A running unit is STOPPED before a bundled file moves, and started after**
+/// (S8, gortyn/7 secreview): the daemon spawns its helper (and VMM) from
+/// `<state_dir>/bin` by PATH per use, so a copy under a running daemon lets an
+/// approval asked in the copy→restart window run the NEW build's helper under
+/// the OLD daemon. The stop comes when the unit is active and the files will
+/// change, for a refresh and `enable()` alike — so `enable()` on an active
+/// unit whose files change now bounces it (`enable --now` alone starts only a
+/// stopped unit), and an `enable()` that changes nothing leaves it running.
+///
+/// On failure: a failed stop installs nothing (the old daemon keeps running);
+/// a failed install leaves the old `proxd` in place ([`deploy_bundled_copies`])
+/// and the unit file unrewritten, so the stopped unit is STARTED again on the
+/// old set, best effort, and the install's error returned; a failed unit write
+/// or reload after a good install starts the stopped unit too (the new files
+/// are whole by then), and returns that error.
+fn deploy_unit_at(
+    proxd_source: &Path,
+    is_bundled: bool,
+    restart: bool,
+    stable: &Path,
+    unit: &Path,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<(), String>,
+) -> Result<(), AppError> {
+    let exec_path = exec_path_for(proxd_source, is_bundled, stable);
     // Only a bundled proxd is copied; an external one is run in place (and never
-    // overwritten — future/0028 defer-to-external).
-    if is_bundled {
-        deploy_bundled_copies(proxd_source, &exec_path)?;
+    // overwritten — future/0028 defer-to-external), so it has no window.
+    let stopped = is_bundled
+        && bundle_changes_installed(proxd_source, &exec_path)
+        && systemctl(&["is-active", "--quiet", UNIT_NAME]).is_ok();
+    if stopped {
+        systemctl(&["stop", UNIT_NAME])
+            .map_err(|e| AppError::local("io", format!("systemctl --user stop: {e}")))?;
     }
-    let unit = unit_path()?;
-    std::fs::create_dir_all(unit_dir()?)
-        .map_err(|e| AppError::local("io", format!("create systemd user dir: {e}")))?;
-    std::fs::write(&unit, unit_contents(&exec_path))
-        .map_err(|e| AppError::local("io", format!("write unit: {e}")))?;
-    systemctl(&["daemon-reload"])
-        .map_err(|e| AppError::local("io", format!("systemctl --user daemon-reload: {e}")))?;
+    let installed = (|| -> Result<(), AppError> {
+        if is_bundled {
+            deploy_bundled_copies(proxd_source, &exec_path)?;
+        }
+        let unit_dir = unit
+            .parent()
+            .ok_or_else(|| AppError::local("io", "unit path has no parent"))?;
+        std::fs::create_dir_all(unit_dir)
+            .map_err(|e| AppError::local("io", format!("create systemd user dir: {e}")))?;
+        std::fs::write(unit, unit_contents(&exec_path))
+            .map_err(|e| AppError::local("io", format!("write unit: {e}")))?;
+        systemctl(&["daemon-reload"])
+            .map_err(|e| AppError::local("io", format!("systemctl --user daemon-reload: {e}")))
+    })();
+    if let Err(e) = installed {
+        if stopped {
+            // Never leave the daemon down because an update failed; its
+            // error, if any, rides the install's.
+            if let Err(start) = systemctl(&["start", UNIT_NAME]) {
+                return Err(AppError::local(
+                    "io",
+                    format!(
+                        "{}; restarting the stopped unit also failed: {start}",
+                        e.message
+                    ),
+                ));
+            }
+        }
+        return Err(e);
+    }
     if restart {
         systemctl(&["restart", UNIT_NAME])
             .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
     } else {
-        // `enable --now` is idempotent; it enables + starts, and a re-enable
-        // after a unit rewrite (a fresh proxd path) takes effect on next start.
+        // `enable --now` is idempotent; it enables + starts — the unit stopped
+        // above included. An unstopped active unit had no file change.
         systemctl(&["enable", "--now", UNIT_NAME])
             .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")))
     }
@@ -764,6 +848,170 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A bundle in a temp dir, a stable dir to install it into, a unit path,
+    /// and a fake `systemctl` that records each call with the stable `proxd`
+    /// and helper it would act on at that moment.
+    struct Rig {
+        _dir: tempfile::TempDir,
+        appdir_bin: PathBuf,
+        stable: PathBuf,
+        unit: PathBuf,
+    }
+
+    /// One fake `systemctl` call: its args, then the stable `proxd` and
+    /// helper on disk when it ran (empty when absent).
+    type Call = (String, String, String);
+
+    impl Rig {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let appdir_bin = dir.path().join("AppDir/usr/bin");
+            std::fs::create_dir_all(&appdir_bin).unwrap();
+            let stable = dir.path().join("state/bin/proxd");
+            let unit = dir.path().join("config/systemd/user").join(UNIT_NAME);
+            Self {
+                _dir: dir,
+                appdir_bin,
+                stable,
+                unit,
+            }
+        }
+
+        /// Put build `tag`'s proxd and siblings in the bundle.
+        fn bundle(&self, tag: &str) {
+            std::fs::write(self.appdir_bin.join("proxd"), format!("proxd-{tag}")).unwrap();
+            for sibling in BUNDLED_SIBLINGS {
+                std::fs::write(self.appdir_bin.join(sibling), format!("{sibling}-{tag}")).unwrap();
+            }
+        }
+
+        /// `deploy_unit_at` for the bundle, the unit reported active or not.
+        fn deploy(&self, restart: bool, active: bool) -> (Result<(), AppError>, Vec<Call>) {
+            let mut calls: Vec<Call> = Vec::new();
+            let stable = self.stable.clone();
+            let mut fake = |args: &[&str]| -> Result<(), String> {
+                calls.push((
+                    args.join(" "),
+                    std::fs::read_to_string(&stable).unwrap_or_default(),
+                    std::fs::read_to_string(stable.with_file_name("proxenos-factor"))
+                        .unwrap_or_default(),
+                ));
+                if args[0] == "is-active" && !active {
+                    return Err("inactive".to_string());
+                }
+                Ok(())
+            };
+            let out = deploy_unit_at(
+                &self.appdir_bin.join("proxd"),
+                true,
+                restart,
+                &self.stable,
+                &self.unit,
+                &mut fake,
+            );
+            (out, calls)
+        }
+    }
+
+    fn call(args: &str, tag: &str) -> Call {
+        (
+            args.to_string(),
+            format!("proxd-{tag}"),
+            format!("proxenos-factor-{tag}"),
+        )
+    }
+
+    /// S8, the remaining windows (gortyn/7 secreview): a running unit is
+    /// stopped while build A's files are still in place, and started only once
+    /// build B's whole set is — for a refresh, and for an `enable()` that
+    /// changes the files (`enable --now` alone would leave the running A beside
+    /// B's helper). An `enable()` that changes nothing does not bounce the
+    /// daemon, and an inactive unit is not stopped.
+    #[test]
+    fn a_running_unit_is_stopped_before_its_files_move_and_started_after() {
+        let unit_restart = format!("restart {UNIT_NAME}");
+        let unit_enable = format!("enable --now {UNIT_NAME}");
+        let rows: [(&str, bool, bool, Vec<Call>); 3] = [
+            (
+                "refresh, active",
+                true,
+                true,
+                vec![
+                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                    call(&format!("stop {UNIT_NAME}"), "a"),
+                    call("daemon-reload", "b"),
+                    call(&unit_restart, "b"),
+                ],
+            ),
+            (
+                "enable, active",
+                false,
+                true,
+                vec![
+                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                    call(&format!("stop {UNIT_NAME}"), "a"),
+                    call("daemon-reload", "b"),
+                    call(&unit_enable, "b"),
+                ],
+            ),
+            (
+                "enable, inactive",
+                false,
+                false,
+                vec![
+                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                    call("daemon-reload", "b"),
+                    call(&unit_enable, "b"),
+                ],
+            ),
+        ];
+        for (row, restart, active, want) in rows {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+            rig.bundle("b");
+            let (out, calls) = rig.deploy(restart, active);
+            assert!(out.is_ok(), "{row}: {out:?}");
+            assert_eq!(calls, want, "{row}");
+        }
+
+        // Nothing to change: an active unit keeps running through enable().
+        let rig = Rig::new();
+        rig.bundle("b");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+        let (out, calls) = rig.deploy(false, true);
+        assert!(out.is_ok(), "{out:?}");
+        assert_eq!(
+            calls,
+            vec![call("daemon-reload", "b"), call(&unit_enable, "b")],
+            "enable with nothing to change must not stop the daemon"
+        );
+    }
+
+    /// A failed install after the stop starts the unit again on build A's set
+    /// — the unit file unrewritten, no reload, no restart — and returns the
+    /// install's error: an update never leaves the daemon down.
+    #[test]
+    fn a_failed_install_starts_the_stopped_unit_on_the_old_set() {
+        let rig = Rig::new();
+        rig.bundle("a");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+        rig.bundle("b");
+        // A directory where the helper is staged: staging fails even as root.
+        std::fs::create_dir_all(rig.stable.with_file_name("proxenos-factor.tmp/occupied")).unwrap();
+        let (out, calls) = rig.deploy(true, true);
+        assert!(out.is_err(), "the install must fail");
+        assert_eq!(
+            calls,
+            vec![
+                call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                call(&format!("stop {UNIT_NAME}"), "a"),
+                call(&format!("start {UNIT_NAME}"), "a"),
+            ]
+        );
+        assert!(!rig.unit.exists(), "the unit file is not rewritten");
     }
 
     #[test]
