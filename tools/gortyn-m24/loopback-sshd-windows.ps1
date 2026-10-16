@@ -587,11 +587,18 @@ function Invoke-Verify {
 # another process or this one) and closes it when its process dies, so a
 # crashed restore never blocks the next, and no liveness record (no CIM
 # read) stands between the callback and its rollback. The file's bytes mean
-# nothing: a file left behind is not a held lock.
+# nothing: a file left behind is not a held lock. Only a sharing violation
+# (an IOException with HResult 0x80070020, ERROR_SHARING_VIOLATION) means
+# another holder; any other fault (an ACL, a path, the disk) refuses with
+# its own message, never as a restore to wait for.
 function Open-RestoreLock {
   $path = Restore-LockPath
   try { [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
-  catch { throw "could not take the restore lock $path ($($_.Exception.Message)): another restore may be running; wait for it, then rerun" }
+  catch {
+    $e = $_.Exception; if ($e -isnot [IO.IOException]) { $e = $e.InnerException }
+    if (-not ($e -is [IO.IOException] -and $e.HResult -eq -2147024864)) { throw $_ }
+    throw "could not take the restore lock $path ($($e.Message)): another restore may be running; wait for it, then rerun"
+  }
 }
 
 # The shared restore: idempotent, safe on a never-armed generation, and
@@ -1478,6 +1485,25 @@ function Invoke-SelfTest {
     $out = ''; try { $out = @(Invoke-Revert) -join "`n" } catch { $out = "threw: $($_.Exception.Message)" }
     Chk 'a revert with no state root at all says nothing to do' ($out -like '*nothing to do*') $true
     Chk 'the existence probe and the root gates call no Test-Path' ((${function:Test-Exists}.ToString() + ${function:Test-StateRoot}.ToString() + ${function:Get-RefusedMark}.ToString()) -match 'Test-Path') $false
+
+    # (ae) only a sharing violation reads as another restore: a lock open
+    # that fails for any other reason refuses with its own fault. A
+    # directory at the lock path stands in for an ACL fault (access denied,
+    # not an IOException); a missing root for another IOException (not
+    # found, not a sharing violation).
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    Remove-Item -LiteralPath (Restore-LockPath) -Force
+    $null = New-Item -ItemType Directory -Path (Restore-LockPath)
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    Chk 'a revert whose lock open faults for another reason refuses with that fault, not as another restore' "$($null -ne $msg) $($msg -like '*another restore may be running*') $($msg -like '*restoring*')" 'True False True'
+    Chk 'that lock-faulted revert installed nothing and kept the generation and its task' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts) $($script:box.tasks.ContainsKey($g))" "loopback $g 1 True"
+    $keepRoot = $script:Root; $msg = $null
+    try {
+      $script:Root = Join-Path $tmpRoot 'no-such-root'
+      try { $s = Open-RestoreLock; $s.Dispose() } catch { $msg = $_.Exception.Message }
+    } finally { $script:Root = $keepRoot }
+    Chk 'a lock open that fails with another IOException names that fault, not another restore' "$($null -ne $msg) $($msg -like '*another restore may be running*')" 'True False'
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }

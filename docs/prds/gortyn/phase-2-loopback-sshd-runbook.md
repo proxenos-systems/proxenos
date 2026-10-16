@@ -516,12 +516,15 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   the root's `restoring` file open, unshared, from its first read to its
   last effect. While one is held, a second `revert` refuses with `could
   not take the restore lock`, naming the decision it has already recorded
-  (it stands): wait for the running restore, then rerun. A callback
-  retries it within its rollback attempts. `deadman` usually refuses
-  earlier, on the recorded generation; it meets the lock only between a
-  restore's release of `current` and that restore's end, and refuses then
-  too. A restore whose generation is no longer `current` installs nothing
-  and restarts nothing, so a delayed one cannot put an older generation's
+  (it stands): wait for the running restore, then rerun. That wording
+  means a sharing violation only; any other fault opening the file (an
+  ACL, a path, the disk) refuses with its own message (below, "A refused
+  state root", on a raw .NET message). A callback retries either within
+  its rollback attempts. `deadman` usually refuses earlier, on the
+  recorded generation; it meets the lock only between a restore's release
+  of `current` and that restore's end, and refuses then too. A restore
+  whose generation is no longer `current` installs nothing and restarts
+  nothing, so a delayed one cannot put an older generation's
   `sshd_config` over a later flip. Windows closes the handle when its
   process dies, so a crashed restore never blocks the next; the file left
   behind is not a lock.
