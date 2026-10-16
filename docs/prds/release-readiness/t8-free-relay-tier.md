@@ -1522,9 +1522,58 @@ B8 may run in parallel with each other.
 
 ## Close texts
 
-None yet. Each milestone's close opens a block
+Each milestone's close opens a block
 `*Close texts (<date>, release-readiness/T8.N — ` here (including the
 `a`/`b` suffix for T8.8's split records), registered as its
 record's anchor (§Evidence, the plumbing), with one close-text line per
 `T8-N` item: what shipped, the deviation, and the pinning test proved to
 discriminate.
+
+*Close texts (2026-10-16, release-readiness/T8.1 — the referenced form: the
+item below is indexed by `results/T8.1.jsonl`, registered in
+`results/evidence-registry.json`.)*
+
+- **T8-1 — the preconditions and RT2-03 shipped (B1; future/0188 and
+  future/0189 Resolved)** Five parts.
+  - **0188:** agora's journal formatter prints no span fields, and
+    `iroh_relay` is held at `error` after `RUST_LOG` is parsed. Every access
+    line is at `debug` (`crates/proxenos-agora/src/logging.rs`, `events.rs`).
+  - **Rule 1's paid-box change:** a non-PAID tier is refused as
+    `invalid voucher (unknown_issuer)`, byte for byte, with no tier in any
+    line (`access.rs`).
+  - **0189:** no `info`+ line on any entitlementd route carries a root hash,
+    row id or transaction id. The rail error drops reqwest's URL.
+    `compose.yaml` logs to journald, with the 14-day bound (N17, ruled
+    2026-10-15) held by the host's `MaxRetentionSec` (`future/0283`).
+  - **RT2-03:** redemption is the compiled-in `(rail, plan) → tier` table
+    `store::redemption_tier`: comp and both yearly ids buy PAID, and
+    nothing else buys anything. It is applied before activity, scope and
+    selection. The tier and the expiry clamp, `min(now + 7 d, period_end +
+    48 h)` (N15, ruled 2026-10-15), come from the one selected row. The
+    clamp bounds a lapse at period end. It does not bound a refund that
+    lands mid-period: a voucher already issued still admits new
+    connections to its 7-day ceiling and live ones a day more, ~8 days
+    worst case (the residual byzantion/phase-10 decision 7 accepted;
+    reported to the operator 2026-10-16).
+  - **The owed sweep:** classified in PR #666; one runbook price was
+    corrected, and ADR 0028's title is listed for the operator.
+  - **Deviation (operator-approved, 2026-10-15):** the table returns the
+    tier only; the signer column joins with the second signer (B4).
+  - **Pinning tests, proved to discriminate:**
+    - `local_twin::the_journal_names_no_client` (the access line spliced
+      back to `info`);
+    - `logging::tests::{no_line_carries_an_enclosing_spans_fields,
+      iroh_relay_is_error_only_even_under_a_debug_rust_log}` (the default
+      formatter; the directive dropped);
+    - `access::tests::a_tier_mismatch_is_refused_as_an_unknown_issuer`
+      (its arm removed);
+    - `entitlementd::no_route_logs_a_per_root_identifier` (the root spliced
+      back into the mint and bind lines);
+    - the RT2-03 five (`a_plan_outside_the_table_mints_nothing`,
+      `a_comp_row_still_mints_paid`,
+      `mixed_rows_select_only_the_paid_row_in_either_order`,
+      `another_plans_active_row_does_not_revive_a_lapsed_paid_row`,
+      `the_expiry_is_clamped_to_the_period_end_plus_grace`). They fail
+      under each of four splices: a non-relay plan mapped to PAID, the tier
+      filter removed, the tier applied after selection, and the clamp
+      removed. The splices' head is pinned in the record.
