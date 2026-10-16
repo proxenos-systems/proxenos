@@ -2,12 +2,14 @@
 
 > **Status:** recorded; dispositions approved by the operator 2026-10-16; fixes
 > pending on `gortyn/8-security-fixes` (sub-PR into `gortyn/phase-8`). **59
-> confirmed findings: no critical, 1 major, 17 minor, 41 note; 2 refuted** (W27,
-> W62). W6's claim as stated was also refuted; its narrower residual is the
-> finding counted, at minor. The
+> findings: no critical, 1 major, 17 minor, 41 note** — 56 confirmed by a
+> verifier, 3 plausible (W6's residual, W24, W58: each rests on a named,
+> unmeasured platform fact); **2 refuted** (W27, W62). W6's claim as stated was
+> also refuted; its narrower residual is the finding counted, at minor. The
 > major (W1) and W44 (minor, ruled a gate) are OPEN until the fix PR merges;
-> every other finding is dispositioned below. The operator's GPT-6 Astra pass
-> over the same range is pending and is merged into this record when it lands.
+> every other finding is dispositioned below. The operator's additional GPT-6
+> Astra round runs over the whole phase after the fixes merge (§The Astra
+> pass).
 >
 > The ship gate of gortyn/phase-8 ([PRD](phase-8-windows-fleet-ssh.md)
 > decision 12, P8-28): the code-complete review of 8.1–8.4's integrated diff
@@ -54,16 +56,16 @@ the read-and-classify units (U8–U11, U13), with a Fable 5.1 max fallback rule
 adversarial verdict, every verifier verdict and every severity change was made
 by Opus 5.5. The table names each unit's model.
 
-The orchestrator ran in its own worktree, with no workflow: 13 **finder** units (one lens × one surface each), 11 **adversarial**
-reviewers (one attacker goal each), 2 **fallback** re-runs, and 14
-**verifiers**. Every agent was read-only and argued from the tree; the only
-execution was two operator-run, read-only Windows measurements. Finder models
-were recalibrated by the operator at dispatch (Fable 5.1 max for the new trust
-boundary's core, stepped down elsewhere) with a fallback rule: a stepped-down
-unit that came back thin on a surface where its paired adversarial reviewer
-then found something is re-run on Fable 5.1 max. It fired twice (U5 → U5b,
-U9 → U9b). No unit tripped and none was downgraded to an older model, so no
-unit went to the Astra pass by default.
+The orchestrator ran in its own worktree, with no workflow: 13 **finder** units
+(one lens × one surface each), 11 **adversarial** reviewers (one attacker goal
+each), 2 **fallback** re-runs, and 14 **verifiers**. Every agent was read-only
+and argued from the tree; the only execution was three read-only Windows
+measurements on mjolnir (§Measurements): W2's run by the operator, and the
+ACL/upcase reads and the state-dir read run by the release-readiness
+coordinator. The fallback rule — a stepped-down unit that came back thin on a
+surface where its paired adversarial reviewer then found something is re-run on
+Fable 5.1 max — fired twice (U5 → U5b, U9 → U9b). No unit tripped and none was
+downgraded to an older model, so no unit went to the Astra pass by default.
 
 | Unit | Lens · surface | Model | Result |
 |---|---|---|---|
@@ -81,31 +83,33 @@ unit went to the Astra pass by default.
 | U12 | 4/3 · Windows SSH target | Fable 5.1 high | 1 minor, 1 note |
 | U13 | 7 · overclaims | Opus 5.5 max | 2 minor, 9 notes; no status contradicted by its evidence |
 | A1–A11 | one attacker goal each | Opus 5.5 | A2 found W1; A1, A3–A11 reached no goal (notes; one minor each from A9 and A11; A10's open question raised W1 independently) |
-| V1–V10, N1–N4 | one verifier per minor group / note cluster | Opus 5.5 | W6 refuted as stated (residual kept); 5 downgraded minor→note (W3, W4, W9, W10, W11); W62 refuted; 1 raised in substance (W42); a measurement refuted W27 |
+| V1–V10, N1–N4 | one verifier per minor group / note cluster | Opus 5.5 | W6 refuted as stated (residual kept); 5 downgraded minor→note (W3, W4, W9, W10, W11; an earlier draft's "7" was a miscount); W62 refuted; 1 raised in substance (W42); a measurement refuted W27 |
 
 Cross-agent agreement was high: W1 was found by A2 and raised independently
 as an open question by A10 and U4; W2 four ways
 (A7, A9, U4, U5b), and eleven more findings two ways. Measurements (below)
-settled W2, W27, W38, W42 and W44's platform links.
+settled W2, W38, W42 and W44's platform links and refuted W27.
 
 ## Findings and dispositions
 
 Every disposition below is against the **reviewed head `e00a5240`** (P8-28's
-pin), and each table's ID column names it. Ids are the review's working ids (`W1`…`W63`); the gaps are items merged into
-another (W18, W31 → W37); W27 and W62 are refuted (below). Every fix tightens; none loosens a
-gate, except that W44's refusal threshold awaits the operator (its row). Pins and splices are added by the fix PR and recorded there.
+pin), and each table's ID column names it. Ids are the review's working ids
+(`W1`…`W63`); the gaps are items merged into another (W18, W31 → W37); W27 and
+W62 are refuted (below). Every fix tightens; none loosens a gate, except that
+W44's refusal threshold awaits the operator (its row). Pins and splices are
+added by the fix PR and recorded there.
 
 ### Major
 
 | ID (at `e00a5240`) | Verdict | Finding | Disposition |
 |---|---|---|---|
-| W1 | confirmed (V1) | On Windows, `proxenos-ssh dial` (the `*.mesh` ProxyCommand) and `known-hosts` (the KnownHostsCommand) open `\\.\pipe\proxenos` with plain client options and check nothing about the server (`proxenos-ipc` `connection.rs` `connect_pipe`). While proxd is down (a logon-task seat before sign-in), another local account can create that name; proxd's first-instance bind then refuses, and the owner's `ssh <uuid>.mesh` reaches the squatter, whose `known-hosts` answer ssh trusts under `StrictHostKeyChecking yes`. The proxd-pinned `.mesh` host-key control is bypassed. The code predates the range; phase-8 makes the Windows dialer a goal (PRD §Thesis, M8.5 clause 3, decision 11(c)). Unix is protected by the 0700 state-dir discovery file, which Windows has no twin of. The same client is used by `proxenos-test-client` and the HCS helper client. PRD §Risks named the down window only for the agent pipe and the twin | **fix**, its own commit: a server-owner check in `connect_pipe` reusing P8-7a's `pipe_owner_sid`, admitting ONLY LocalSystem and the caller's own SID; `host_pipe_sddl` gains `O:<the daemon user's SID>`, so an elevated proxd's pipe is owned by that SID rather than `BUILTIN\Administrators` (admitting Administrators would reopen the squat for any other elevated account, and would be a loosening). The `host_pipe_sddl` doc's "elevation is not a separate case" is corrected: elevation keeps the user SID but changes the default owner. A refusal fails closed and names the owner found. `future/0262` sharpened (its option 3 is this fix) |
+| W1 | confirmed (V1) | On Windows, `proxenos-ssh dial` (the `*.mesh` ProxyCommand) and `known-hosts` (the KnownHostsCommand) open `\\.\pipe\proxenos` with plain client options and check nothing about the server (`proxenos-ipc` `connection.rs` `connect_pipe`). While proxd is down (a logon-task seat before sign-in), another local account can create that name; proxd's first-instance bind then refuses, and the owner's `ssh <uuid>.mesh` reaches the squatter, whose `known-hosts` answer ssh trusts under `StrictHostKeyChecking yes`. The proxd-pinned `.mesh` host-key control is bypassed. The code predates the range; phase-8 makes the Windows dialer a goal (PRD §Thesis, M8.5 clause 3, decision 11(c)). Unix is protected by the 0700 state-dir discovery file, which Windows has no twin of. The same client is used by `proxenos-test-client` and the HCS helper client. PRD §Risks named the down window only for the agent pipe and the twin | **fix**, its own commit: a server-owner check in `connect_pipe` reusing P8-7a's `pipe_owner_sid`, admitting ONLY LocalSystem and the caller's own SID; the `O:<the daemon user's SID>` prefix the test rig `create_owned_pipe_instance` already prepends (`listener.rs`, whose doc already states the elevated-owner fact) moves INTO `host_pipe_sddl` and leaves the rig, so production and the rig build one string and an elevated proxd's pipe is owned by that SID rather than `BUILTIN\Administrators` (the exact owner check this gives is the point; see §Administrators below for why neither W1 nor W44 is a control against an elevated administrator). The `host_pipe_sddl` doc's "elevation is not a separate case" is corrected to match the rig's doc: elevation keeps the user SID but changes the default owner. A refusal fails closed and names the owner found. `future/0262` sharpened (its option 3 is this fix) |
 
 ### Minor
 
 | ID (at `e00a5240`) | Verdict | Finding | Disposition |
 |---|---|---|---|
-| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's (measured on mjolnir: a child of `C:\` inherits Modify for every Authenticated User), and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses a looser existing directory. mjolnir's live state dir, measured (below), carries SYSTEM, `BUILTIN\Administrators` and the owner, all full control and inherited from the profile, so the refusal's "looser" test must admit `BUILTIN\Administrators` or the live seat goes dark — **pending the operator's confirmation**, since it is wider than the ruled owner+SYSTEM |
+| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's (measured on mjolnir: a child of `C:\` inherits Modify for every Authenticated User), and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses a looser existing directory. mjolnir's live state dir, measured (below), carries SYSTEM, `BUILTIN\Administrators` and the owner, all full control and inherited from the profile, so the refusal's "looser" test must admit `BUILTIN\Administrators` or the live seat goes dark — **pending the operator's confirmation**, since it is wider than the ruled owner+SYSTEM. See §Administrators below |
 | W2 | confirmed + measured | The upstream `ssh_agent_socket` locality check is a prefix test; a name holding `/` and `..` passes it, and Win32's normalizer climbs out of `pipe\` (measured: `\\.\pipe\x/../../UNC/host/pipe/name` → `\\.\UNC\host\pipe\name`; `…/../../C:/probe.txt` → `\\.\C:\probe.txt`). `pipe_name_opens_as_written` guarded the door and `enable` but not the upstream. Owner-supplied input only | **fix**: the predicate applied to the upstream (config and inherited legs), with table rows |
 | W5 | confirmed (V5) | The host IPC pipe's accept loop retries a failed accept with no pause, so a persistent instance-creation failure (0262's aftermath) is a hot loop with a WARN per turn; the door loop and the Unix twin back off 100 ms. Pre-existing; 8.3 rewrote the internals beneath it | **fix**: the door's pause and streak logging, inside `accept_pipe_server` |
 | W6 | refuted as stated; residual plausible (V5) | The claim that a second account reaching a joined IPC instance (0262) is served "with owner authority" is refuted on an owned store (dispatch keys by SID → `AutoCreateRefused`). Residual: on an EMPTY store a second account so placed would become the owner | **doc**: `future/0262` §Bounds sharpened; the "owner = first connection" rule is kept (operator, 2026-10-16) |
@@ -134,7 +138,7 @@ by subsystem in the fix PR.
 | W4 | confirmed, minor→note (V4) | First-connection owner auto-create has no principal filter; the host DACL admits SYSTEM, so a SYSTEM client first on a fresh store would own it. Latent: no SYSTEM client exists. **Fix** (operator, 2026-10-16): keep the SY ACE; refuse SYSTEM-first auto-create |
 | W9 | confirmed, minor→note (V9) | The scanner accepts `expect=open` on any OS; the exemption is visible in every report row. Refuse it off Windows; an EXEMPT line; the M8.5 record lists every marked seat (operator, 2026-10-16: mjolnir and saga) |
 | W10 | confirmed, minor→note (V9) | The scanner's PowerShell fail-closed half is untested. An in-band end sentinel |
-| W11 | confirmed, minor-or-note→note (N1) | `ImpersonationGuard` ignores `RevertToSelf`'s result. Check and abort |
+| W11 | confirmed, minor→note (N1; U2 had rated it minor-or-note) | `ImpersonationGuard` ignores `RevertToSelf`'s result. Check and abort |
 | W12 | confirmed (N1) | A stale "`None` keeps the default ACL" doc; the `None` path is dead. Drop the `Option` |
 | W13 | confirmed (N1) | Two comments misclassify `ERROR_NO_DATA` (mio maps it to a connect) |
 | W14 | confirmed (N1) | A door accept-loop panic would leave the seat serving without its door; no reachable panic found. A fail-stop guard |
@@ -172,6 +176,17 @@ by subsystem in the fix PR.
 | W61 | confirmed (N3) | The dead-man's `-Generation` is unvalidated (admin-only) |
 | W63 | confirmed (N3) | The dead-man's RELEASED inference ignores the arming markers |
 
+## Administrators
+
+One rule for W1 and W44. An elevated administrator is outside both threat
+models: it already holds the backup, take-ownership and debug privileges, so
+it can read the store and inject into proxd whatever either control does. W1
+sets `O:<the daemon user's SID>` so its owner check is exact (an elevated
+proxd's pipe would otherwise be owned by `BUILTIN\Administrators`), not to stop
+administrators. W44 admits the `BUILTIN\Administrators` ACE because every
+profile directory inherits it, so a refusal that rejected it would refuse every
+default seat. W44's threshold stays pending the operator's confirmation.
+
 ## The operator's approval
 
 The dispositions above were proposed in one brief and approved by the operator
@@ -193,11 +208,13 @@ gortyn/phase-7's first review group, at most three building at once.
 ## The refuted findings
 
 - **W27.** The door-name comparison folds ASCII case only while NPFS folds
-  by the Unicode upcase table, so a non-ASCII spelling (`U+017F`) might open
-  the door while passing the startup check. Refuted by measurement: on
-  mjolnir `RtlUpcaseUnicodeChar(0x017F)` returns `0x017F` (control `0x0073` →
-  `0x0053`), so that spelling names another pipe; the own-pid refusal at the
-  door backstopped it regardless.
+  by the Unicode upcase table, so a non-ASCII spelling might open the door
+  while passing the startup check. Refuted by measurement, exhaustively over
+  the Basic Multilingual Plane: on mjolnir every codepoint `U+0080`…`U+FFFF`
+  (surrogates skipped) went through `RtlUpcaseUnicodeChar`, and none upcases
+  to an ASCII character (controls: `U+017F`, `U+0131` and `U+212A` map to
+  themselves; `U+0073` → `U+0053`). The own-pid refusal at the door
+  backstopped it regardless.
 - **W62.** The dead-man's `sshd -t` timeout kills by process id, raising a
   pid-reuse concern. Refuted: the script holds the process handle open
   (`$p.Handle`), and Windows does not reuse a pid while a handle to that
@@ -216,24 +233,32 @@ gortyn/phase-7's first review group, at most three building at once.
   subdirectories; `RtlUpcaseUnicodeChar(0x017F)` = `0x017F` (the first staged
   probe declared no Unicode marshalling and read a false `0x003F`; the
   corrected probe was re-run). These confirm W44's drive-root link, W38's
-  planted-file branch and W42's plant precondition, and refute W27.
-- **W44, 2026-10-16, mjolnir** (read-only, by the coordinator): the live
-  seat's state directory and its `state.db` carry SYSTEM, `BUILTIN\Administrators`
-  and the owner, each full control, all inherited from the profile (the
-  profile also holds an AppContainer capability SID with synchronize/execute,
-  which does not reach the directory). This sets W44's refusal threshold.
+  planted-file branch and W42's plant precondition. A follow-up scan of every
+  BMP codepoint through the same function (Unicode marshalling) found none
+  that upcases to ASCII, refuting W27.
+- **W44, 2026-10-16, mjolnir** (read-only, by the coordinator): the live seat's
+  state directory and its `state.db` carry SYSTEM, `BUILTIN\Administrators` and
+  the owner, each full control, all inherited from the profile (the profile
+  also holds an AppContainer capability SID with synchronize/execute, which
+  does not reach the directory). This sets W44's refusal threshold.
 - Not taken: the `SO_REUSEADDR` bind test (W7 goes to a future/ item).
 
 ## The Astra pass
 
-Pending: the operator's GPT-6 Astra review over the same range (brief kept in
-the review worktree). Its findings are merged here with cross-model agreement
-per finding when it lands.
+An additional round, by operator ruling (2026-10-16): once the fix PR merges
+into `gortyn/phase-8`, the operator runs a GPT-6 Astra review over the WHOLE
+phase (`main...gortyn/phase-8` at its post-fix head: code, scripts and
+records), briefed with this record's findings and their fixes so it checks the
+fixes and hunts for what this review missed. Its findings are merged here with
+cross-model agreement per finding.
 
 ## What this changes for 8.5
 
 8.5 waits on the fix PR: W1's client-side owner check and W44's state-dir
-custody are behaviour changes on every Windows seat and dialer; mjolnir's
-state dir is measured before W44's refusal lands. M8.5's record lists every
+custody are behaviour changes on every Windows seat and dialer. mjolnir's
+state dir is measured (§Measurements); W44's refusal threshold — whether it
+admits `BUILTIN\Administrators`, as the live seat's inherited ACL needs — is
+pending the operator's confirmation and must be settled before that fix
+lands. M8.5's record lists every
 `expect=open` seat (mjolnir, saga). No wire, audit kind, reason, IPC tag,
 error code or config key changes; kinds stay 60.

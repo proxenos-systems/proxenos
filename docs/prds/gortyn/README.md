@@ -291,7 +291,7 @@ security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
 odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
 scope are later phases.
 
-### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **PLANNED (2026-10-12)** ([PRD](phase-8-windows-fleet-ssh.md); 8.1–8.4's [code security review](phase-8-code-security-review.md))
+### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **8.1–8.4 SHIPPED and reviewed; 8.5 gated on the review's fixes** (planned 2026-10-12; [PRD](phase-8-windows-fleet-ssh.md); 8.1–8.4's [code security review](phase-8-code-security-review.md))
 
 A Windows seat holding keys in the OpenSSH agent service serves
 `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
