@@ -1988,8 +1988,13 @@ async fn main() -> anyhow::Result<()> {
              capabilities, and its requests are indistinguishable from the \
              operator's own"
         );
+        // The loop ends only on `stop`; a panic ending it early would free
+        // the door's name while proxd keeps serving, so the guard shuts proxd
+        // down instead (gortyn/phase-8 review W14).
         let stop = shutdown.clone();
+        let fail_stop = agent::host_door::DoorFailStop::arm(shutdown.clone());
         tasks.spawn(async move {
+            let _fail_stop = fail_stop;
             agent::host_door::run_door_pipe_accept_loop(door_listener, handle, identity, stop)
                 .await;
         });
@@ -2002,6 +2007,10 @@ async fn main() -> anyhow::Result<()> {
         "ready"
     );
 
+    // Set when a task cancelled `shutdown` itself (a fail-stop guard,
+    // `agent::host_door::DoorFailStop`), so proxd exits non-zero after the
+    // ordinary drain.
+    let mut fail_stopped = false;
     loop {
         tokio::select! {
             biased;
@@ -2020,6 +2029,12 @@ async fn main() -> anyhow::Result<()> {
                 }
             } => {
                 tracing::info!("shutdown signal received");
+                break;
+            }
+            // Nothing cancels `shutdown` before this loop ends except a
+            // fail-stop guard, which has logged its ERROR (review W14).
+            () = shutdown.cancelled() => {
+                fail_stopped = true;
                 break;
             }
             // Reap before accepting more work. With a biased select, placing
@@ -2080,6 +2095,12 @@ async fn main() -> anyhow::Result<()> {
     ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;
     tracing::info!("shutdown complete");
+    if fail_stopped {
+        anyhow::bail!(
+            "proxd shut itself down: a task it must not serve without ended early (the \
+             ERROR above names it)"
+        );
+    }
     Ok(())
 }
 

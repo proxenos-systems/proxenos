@@ -318,9 +318,7 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
         "{error:?}"
     );
     assert!(
-        error
-            .to_string()
-            .contains("cannot read the pipe server's owner"),
+        error.to_string().contains("cannot read the pipe's owner"),
         "{error}"
     );
     assert!(dropped.load(Ordering::SeqCst));
@@ -344,6 +342,47 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
         assert!(!dropped.load(Ordering::SeqCst), "{owner}");
         drop(client);
     }
+}
+
+/// gortyn/phase-8 review W26: which open failures WARN once after the probe.
+/// A missing pipe and a busy one stay silent (the probe's report; the busy
+/// retry); access denied — another account holding the name — WARNs naming
+/// that; any other OS error WARNs plainly; an error with no OS code (the
+/// server check's refusals, the deadline) is not this arm's. Every lane.
+#[test]
+fn the_open_failure_warning_table() {
+    let os = io::Error::from_raw_os_error;
+    assert_eq!(open_failure_warning(&os(2)), None, "a missing pipe");
+    assert_eq!(
+        open_failure_warning(&os(proxenos_ipc::ERROR_PIPE_BUSY)),
+        None,
+        "a busy pipe"
+    );
+    let denied = open_failure_warning(&os(5)).expect("access denied WARNs");
+    assert!(denied.contains("access denied"), "{denied}");
+    assert!(
+        denied.contains("another account may hold the agent pipe's name"),
+        "{denied}"
+    );
+    let other = open_failure_warning(&os(1450)).expect("another OS error WARNs");
+    assert!(
+        other.contains("cannot open the upstream agent pipe"),
+        "{other}"
+    );
+    assert!(!other.contains("another account"), "{other}");
+    let refusal = io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        ServerRefusal::NotAdmitted {
+            owner: SQUATTER.to_owned(),
+        },
+    );
+    assert_eq!(
+        open_failure_warning(&refusal),
+        None,
+        "the server check's own arm"
+    );
+    let timed_out = io::Error::new(io::ErrorKind::TimedOut, "no answer within 2s");
+    assert_eq!(open_failure_warning(&timed_out), None, "the deadline");
 }
 
 /// The real named pipe (P8-7, P8-7a, P8-8): a tokio pipe server stands in for

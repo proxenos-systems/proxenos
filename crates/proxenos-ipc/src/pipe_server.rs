@@ -11,8 +11,28 @@
 //! object's OWNER through its client handle (`pipe_owner_sid`, Windows) and
 //! admits only the SIDs it was handed — in production `LocalSystem` (the
 //! service; measured as the agent pipe's owner on mjolnir, 2026-10-13) and the
-//! daemon's own SID. A non-administrator cannot create an object owned by
-//! another account, so the owner is the creator's.
+//! daemon's own SID.
+//!
+//! What the owner proves, and what it rests on (gortyn/phase-8 review W25).
+//! The owner is the pipe OBJECT's, shared by every instance: the account that
+//! created the FIRST instance (or the owner its descriptor named). A process
+//! without `SeRestorePrivilege` cannot make an object owned by another
+//! account, so an owner of `LocalSystem` or the daemon's SID was set by that
+//! account or by a holder of that privilege (an elevated administrator or
+//! backup operator, outside the threat model: the review record's
+//! §Administrators). That the owner also names the SERVER of the instance the
+//! daemon joined rests on the serving agent's DACL denying
+//! `FILE_CREATE_PIPE_INSTANCE` to other accounts — true of the OpenSSH agent's
+//! pipe as measured (`AU` holds `0x12019b`, without that right; M8.1).
+//!
+//! Why the daemon's own SID is admitted (W24, kept by the operator's ruling of
+//! 2026-10-16): a user-run agent — a password manager's SSH agent such as
+//! Bitwarden's — serves its pipe as the user, and that is a legitimate Windows
+//! upstream. The residual, stated: any process of the daemon's own account
+//! that creates the configured name while the agent is stopped is admitted as
+//! the agent and receives the daemon's sign requests. The check reads the
+//! owner, never the mandatory label, so that holds at any integrity level the
+//! OS lets create the name (whether a low-integrity token can is unmeasured).
 //!
 //! The same check guards this crate's own client, `Connection::connect_pipe`
 //! (gortyn/phase-8 review W1): while proxd is down any local account can

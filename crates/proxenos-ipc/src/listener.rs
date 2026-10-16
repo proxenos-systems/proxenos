@@ -106,10 +106,12 @@ fn classify_accept_error(e: &std::io::Error) -> AcceptFault {
     }
 }
 
-/// Create one named-pipe server instance, optionally with a scoped security
-/// descriptor. `first` claims the name (the first instance); successors pass
-/// `false`. When `security` is `Some`, the instance is created with that SDDL's
-/// `SECURITY_ATTRIBUTES` so only the granted principals may connect.
+/// Create one named-pipe server instance with a scoped security descriptor.
+/// `first` claims the name (the first instance); successors pass `false`. The
+/// instance is created with `security`'s `SECURITY_ATTRIBUTES`, so only the
+/// granted principals may connect. The descriptor is REQUIRED (gortyn/phase-8
+/// review W12): no caller can ask for the OS default named-pipe DACL, which
+/// grants `Everyone` read (R39).
 ///
 /// Every instance sets `PIPE_REJECT_REMOTE_CLIENTS` EXPLICITLY (gortyn/phase-8
 /// review W15): a client on another machine is refused by the pipe itself,
@@ -117,29 +119,24 @@ fn classify_accept_error(e: &std::io::Error) -> AcceptFault {
 /// the same today; a default is not a decision, so it is stated here and
 /// pinned by `every_pipe_instance_rejects_remote_clients_explicitly`.
 #[cfg(windows)]
-fn create_pipe_instance(
+pub(crate) fn create_pipe_instance(
     name: &std::ffi::OsStr,
     first: bool,
-    security: Option<&PipeSecurity>,
+    security: &PipeSecurity,
 ) -> std::io::Result<NamedPipeServer> {
     let mut opts = ServerOptions::new();
     opts.first_pipe_instance(first);
     opts.reject_remote_clients(true);
-    match security {
-        None => opts.create(name),
-        Some(sec) => {
-            let mut attrs = sec.attributes();
-            // SAFETY: `attrs.lpSecurityDescriptor` points into `sec`'s owned,
-            // still-alive descriptor; `create_with_security_attributes_raw` reads
-            // `attrs` during `CreateNamedPipe`, which copies the descriptor into
-            // the kernel pipe object. `attrs` outlives the call.
-            unsafe {
-                opts.create_with_security_attributes_raw(
-                    name,
-                    &mut attrs as *mut _ as *mut std::ffi::c_void,
-                )
-            }
-        }
+    let mut attrs = security.attributes();
+    // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
+    // still-alive descriptor; `create_with_security_attributes_raw` reads
+    // `attrs` during `CreateNamedPipe`, which copies the descriptor into the
+    // kernel pipe object. `attrs` outlives the call.
+    unsafe {
+        opts.create_with_security_attributes_raw(
+            name,
+            &mut attrs as *mut _ as *mut std::ffi::c_void,
+        )
     }
 }
 
@@ -234,7 +231,7 @@ pub fn create_owned_pipe_instance(
             OWNED.get().expect("set above")
         }
     };
-    create_pipe_instance(name, first, Some(security))
+    create_pipe_instance(name, first, security)
 }
 
 #[cfg(unix)]
@@ -492,10 +489,10 @@ struct NamedPipeState {
     /// (gortyn/8.3 review, N4); bounded by [`UNATTRIBUTED_WARN_CAP`].
     unattributed_warned: std::sync::Mutex<std::collections::HashSet<i32>>,
     name: std::ffi::OsString,
-    /// `Some` for a `bind_pipe_scoped` listener: the scoped security descriptor
-    /// re-applied to every successor instance minted on accept. `None` keeps the
-    /// default ACL (the existing host listener).
-    security: Option<PipeSecurity>,
+    /// The scoped security descriptor the first instance was created with,
+    /// re-applied to every successor minted on accept. Required: no listener
+    /// takes the OS default DACL (R39; gortyn/phase-8 review W12).
+    security: PipeSecurity,
 }
 
 /// A client [`Listener::accept_raw_pipe`] accepted. A [`PeerInfo`] always
@@ -723,20 +720,16 @@ impl Listener {
             path: PathBuf::from(&name),
             source,
         })?;
-        Self::bind_pipe_inner(name, Some(security))
+        Self::bind_pipe_inner(name, security)
     }
 
     #[cfg(windows)]
-    fn bind_pipe_inner(
-        name: std::ffi::OsString,
-        security: Option<PipeSecurity>,
-    ) -> Result<Self, IpcError> {
-        let server = create_pipe_instance(&name, true, security.as_ref()).map_err(|source| {
-            IpcError::Bind {
+    fn bind_pipe_inner(name: std::ffi::OsString, security: PipeSecurity) -> Result<Self, IpcError> {
+        let server =
+            create_pipe_instance(&name, true, &security).map_err(|source| IpcError::Bind {
                 path: PathBuf::from(&name),
                 source,
-            }
-        })?;
+            })?;
         Ok(Self {
             inner: ListenerInner::NamedPipe(NamedPipeState {
                 server: std::sync::Mutex::new(Some(server)),
@@ -933,7 +926,7 @@ impl Listener {
                 Some(server) => server,
                 None => {
                     create_until_ready(&state.create_failing, PIPE_CREATE_RETRY_PAUSE, || {
-                        create_pipe_instance(&state.name, false, state.security.as_ref())
+                        create_pipe_instance(&state.name, false, &state.security)
                     })
                     .await
                 }
@@ -953,18 +946,23 @@ impl Listener {
             let connected = pending.server().connect().await;
             let server = pending.disarm();
 
-            // Wait for a client. A transient connect failure (e.g. a client that
-            // opens then immediately closes — ERROR_NO_DATA / ERROR_PIPE_NOT_CONNECTED)
-            // must NOT propagate and wedge the listener: replace the instance and
-            // retry. Mirrors the resilient PID-read path below. The replacement is
-            // stood up BEFORE the failed instance drops: while `server` is open the
-            // name is this listener's, so the replacement joins this pipe, and the
-            // name is never free here for another account to create
+            // Wait for a client. A connect that FAILS must NOT propagate and
+            // wedge the listener: replace the instance and retry. Mirrors the
+            // resilient PID-read path below. A client that opens and closes at
+            // once is NOT this arm (gortyn/phase-8 review W13): mio 1.2.0 maps
+            // ERROR_NO_DATA (and ERROR_PIPE_CONNECTED) to a SUCCESSFUL connect,
+            // so such a client goes on to the attribution below: dropped and
+            // counted there if its pid is unreadable, else returned as
+            // `RawPipeClient::Unattributed` (its token unreadable), which every
+            // caller refuses. The replacement is stood up BEFORE the failed
+            // instance drops: while `server` is open the name is this
+            // listener's, so the replacement joins this pipe, and the name is
+            // never free here for another account to create
             // (`docs/future/0262`; a failed create still leaves the slot empty).
             if let Err(e) = connected {
                 tracing::warn!(error = %e, "named-pipe connect failed; retrying");
                 self.rejected.fetch_add(1, Ordering::Relaxed);
-                let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
+                let next = create_pipe_instance(&state.name, false, &state.security)?;
                 *state
                     .server
                     .lock()
@@ -975,8 +973,18 @@ impl Listener {
 
             // Connected; stand up the next instance so the following accept() has one
             // ready. On the rare create failure the slot is left empty, but the take
-            // above self-heals on the next call rather than panicking.
-            let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
+            // above self-heals on the next call rather than panicking. The client
+            // in hand drops with the error, unattributed: it is counted as
+            // rejected first, so `rejected_count` (the door's `dropped_clients`)
+            // includes it (gortyn/phase-8 review W21; `docs/future/0262` item 2
+            // is the name half).
+            let next = match create_pipe_instance(&state.name, false, &state.security) {
+                Ok(next) => next,
+                Err(error) => {
+                    self.rejected.fetch_add(1, Ordering::Relaxed);
+                    return Err(error.into());
+                }
+            };
             *state
                 .server
                 .lock()
@@ -1750,8 +1758,10 @@ mod pipe_create_retry_tests {
     }
 
     /// W15: `PIPE_REJECT_REMOTE_CLIENTS` is set explicitly on every instance —
-    /// in the ONE creator, before the security split, so both arms carry it —
-    /// and nothing in this file turns it off.
+    /// in the ONE creator, before the create — and nothing in this file turns
+    /// it off. W12: that creator takes a REQUIRED descriptor, so its one
+    /// create is the security-attributes one; the OS-default `create(` is
+    /// never reached.
     #[test]
     fn every_pipe_instance_rejects_remote_clients_explicitly() {
         let source = include_str!("listener.rs");
@@ -1762,8 +1772,18 @@ mod pipe_create_retry_tests {
         let set = body
             .find("opts.reject_remote_clients(true);")
             .unwrap_or_else(|| panic!("the creator sets it explicitly: {body}"));
-        let split = body.find("match security").expect("the security split");
-        assert!(set < split, "set before the split, so both arms carry it");
+        let create = body
+            .find("create_with_security_attributes_raw(")
+            .expect("the scoped create");
+        assert!(set < create, "set before the create");
+        assert!(
+            !body.contains("opts.create("),
+            "no create without the scoped descriptor: {body}"
+        );
+        assert!(
+            body.contains("security: &PipeSecurity,"),
+            "the descriptor is required, never an Option: {body}"
+        );
         assert!(
             !source.contains(concat!("reject_remote_clients(", "false")),
             "nothing turns remote rejection off"
@@ -1778,6 +1798,43 @@ mod pipe_create_retry_tests {
                 .count(),
             1,
             "every production pipe instance comes from the one creator"
+        );
+    }
+
+    /// W21: when the refill after a SUCCESSFUL connect fails, the connected
+    /// client drops with the returned error, unattributed — and is counted as
+    /// rejected before the return, so `rejected_count` (the door's closing
+    /// `dropped_clients`) includes it. Read as text: the arm is Windows-only,
+    /// and a create failure cannot be injected into a live pipe.
+    #[test]
+    fn a_failed_refill_after_a_connect_counts_the_client_it_drops() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("// Connected; stand up the next instance")
+            .expect("accept_pipe_server's refill after a connect");
+        let end = start
+            + source[start..]
+                .find("match peer::read_named_pipe_client(")
+                .expect("the attribution after it");
+        let arm: Vec<&str> = source[start..end]
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with("//"))
+            .collect();
+        let at = |what: &str, found: &dyn Fn(&str) -> bool| {
+            arm.iter()
+                .position(|line| found(line))
+                .unwrap_or_else(|| panic!("the arm has no {what}: {arm:#?}"))
+        };
+        let create = at("refill", &|line| line.contains("create_pipe_instance("));
+        let counted = at("count", &|line| {
+            line == "self.rejected.fetch_add(1, Ordering::Relaxed);"
+        });
+        let returned = at("return", &|line| line.starts_with("return Err("));
+        assert!(create < counted && counted < returned, "{arm:#?}");
+        assert!(
+            !arm[create].ends_with(")?;"),
+            "the refill's error never leaves uncounted: {arm:#?}"
         );
     }
 }
