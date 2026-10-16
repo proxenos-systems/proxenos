@@ -640,13 +640,13 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0305: unfiled -->
 
-<!-- future/0306: unfiled -->
+**[0306](./0306-the-windows-relay-voucher-cache-is-outside-state-dir-custody.md)** The Windows relay-voucher cache is outside state-dir custody — Open · hardening. Not blocking. On Windows, the gortyn/phase-8 Astra round brought the mesh trust chain into the state-dir custody check (A8-02), but not `<state_dir>/mesh/voucher.b64`, the cached relay entitlement voucher. The voucher carries no authority inside the seat. It is a bearer credential, though, and nothing checks who can READ the cached copy.
 
-<!-- future/0307: unfiled -->
+**[0307](./0307-the-windows-keyfile-check-does-not-judge-the-files-owner.md)** The Windows keyfile check does not judge the file's owner — Open · hardening. Not blocking. On Windows, the mesh keyfiles (`transport.key`, `capability.key`) are refused only when their DACL grants anyone beyond the file's owner, SYSTEM and Administrators. Who the owner is goes unchecked. The gortyn/phase-8 Astra round brought the mesh trust files under the state-dir file rule (A8-02), which does judge the owner, but left the keyfiles on their older check.
 
-<!-- future/0308: unfiled -->
+**[0308](./0308-a-planted-windows-dead-man-root-stays-unmarked-if-its-refused-write-fails.md)** A planted Windows dead-man root stays unmarked if its `refused` write fails — Open · hardening. Not blocking. `loopback-sshd-windows.ps1` creates its state root, secures it, and refuses when an entry appeared before the ACL landed. It records that refusal with a `refused` marker so that every later verb refuses the root too. The marker write is best-effort. If it fails, the current run still refuses, but the next one sees an existing, correctly secured root with no marker and accepts it, planted entry included.
 
-<!-- future/0309: unfiled -->
+**[0309](./0309-windows-trusted-reads-keep-pre-opened-handles-and-follow-reparse-points.md)** Windows trusted reads keep pre-opened handles and follow reparse points — Open · hardening. Not blocking. On Windows, proxd reads `config.toml`, the mesh root, the snapshot, the grant set and `ssh\host-pins` through one handle and judges that handle's owner and DACL (the gortyn/phase-8 Astra round, A8-01 and A8-02). Two gaps remain. A write handle another account opened while a file's DACL was loose keeps its access after the DACL is fixed. And through a symbolic link or junction, the target file is judged on its handle, but the directory judged is the one the path names.
 
 <!-- future/0310: unfiled -->
 

@@ -548,10 +548,11 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   2. Remove the dead-man task: `Get-ScheduledTask -TaskPath '\Proxenos\' |
      Where-Object TaskName -like 'proxenos-loopback-deadman-*' |
      Unregister-ScheduledTask -Confirm:$false`.
-  3. Copy the root aside for the record if it was refused for a planted
-     entry, then remove it (`Remove-Item -Recurse -Force
-     C:\ProgramData\proxenos-loopback-sshd`); the next `deadman` makes it
-     afresh.
+  3. Copy the root aside for the record every time, then remove it
+     (`Remove-Item -Recurse -Force C:\ProgramData\proxenos-loopback-sshd`);
+     the next `deadman` makes it afresh. Whether the root was refused for a
+     planted entry or a fault persisted, its log, decisions and records are
+     the evidence of what happened.
 - With the checkout unavailable, and only for a root and a record `revert`
   would accept: copy
   `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over
