@@ -1764,7 +1764,8 @@ mod pipe_create_retry_tests {
     /// never reached.
     #[test]
     fn every_pipe_instance_rejects_remote_clients_explicitly() {
-        let source = include_str!("listener.rs");
+        // A Windows checkout is CRLF: the `\n}\n` end match below needs LF.
+        let source = include_str!("listener.rs").replace("\r\n", "\n");
         let start = source
             .find("fn create_pipe_instance(")
             .expect("the one pipe-instance creator");

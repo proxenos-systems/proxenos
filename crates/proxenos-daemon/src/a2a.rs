@@ -673,11 +673,6 @@ mod tests {
         static_peers: Vec<StaticPeer>,
         serve_inference: bool,
     ) -> Seat {
-        // The store opens before the seat's files are written, as proxd's does:
-        // on Windows the open takes the empty directory into owner + SYSTEM
-        // custody (gortyn/phase-8 review W44), and a directory files were
-        // written into before that refuses. `build_kernel` reopens it below.
-        Store::open(dir).await.unwrap().close().await;
         let mesh_dir = dir.join("mesh");
         std::fs::create_dir_all(&mesh_dir).unwrap();
         std::fs::write(dir.join("root-pub.sec1"), root.root_public_sec1()).unwrap();
@@ -694,7 +689,12 @@ mod tests {
             #[cfg(windows)]
             proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         }
-        let (kernel, store) = build_kernel(dir).await;
+        // The store gets its own subdirectory, which nothing has written into:
+        // on Windows `Store::open` creates it in owner + SYSTEM custody
+        // (gortyn/phase-8 review W44), while a directory that already holds
+        // files refuses — and the callers mint `mesh/transport.key` under
+        // `dir` before the seat exists, to put its id in the snapshot.
+        let (kernel, store) = build_kernel(&dir.join("store")).await;
         let transport_key_path = mesh_dir.join("transport.key");
         // The main.rs wiring idiom: pre-load the transport key for the
         // handler's clause-4 endpoint; start() re-reads it idempotently.
