@@ -59,6 +59,8 @@ pub const CONTAINER_INHERIT_ACE: u8 = 0x02;
 /// directory's direct children only, and their copies inherit no further, so
 /// a file created two levels down (`mesh\<file>`) falls back to the creating
 /// token's default DACL (Astra review A8-05).
+// SPLICE runA (throwaway): unused outside the tables while A8-05 is reverted.
+#[allow(dead_code)]
 const NO_PROPAGATE_INHERIT_ACE: u8 = 0x04;
 /// One DACL entry as the custody rule reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,7 +229,9 @@ pub fn state_custody(
         const INHERITED_BY_BOTH: u8 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
         // Both inheritance bits set and the no-propagate bit clear: the entry
         // reaches every level beneath, not only the direct children.
-        const INHERIT_MASK: u8 = INHERITED_BY_BOTH | NO_PROPAGATE_INHERIT_ACE;
+        // SPLICE runA (throwaway, never merged): A8-05 reverted, the mask is
+        // OI|CI only, so an (OI)(CI)(NP) entry passes again.
+        const INHERIT_MASK: u8 = INHERITED_BY_BOTH;
         for required in [daemon_sid, LOCAL_SYSTEM_SID] {
             let inherited = entries.iter().any(|entry| {
                 matches!(entry, DaclEntry::Allow { sid, flags }
