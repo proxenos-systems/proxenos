@@ -511,15 +511,17 @@ fn own_pid() -> i32 {
     pid_to_compare(std::process::id())
 }
 
-/// A pid in the width the door compares, by the conversion `proxenos_ipc`
-/// gives a named-pipe client's pid (gortyn/phase-8 review W20): `try_from`,
-/// never a wrap or a saturation. A pid that does not fit is `-1`, a value
-/// that conversion never yields — a client of such a pid is dropped there as
-/// pid-unreadable — so no client can equal it. (Before, this saturated to
-/// `i32::MAX` while the client side wrapped, and the two could disagree past
-/// 2^31.) Unix pids always fit. Pure, so its table runs on every lane.
+/// A pid in the width the door compares, by THE conversion `proxenos_ipc`
+/// gives a named-pipe client's pid ([`proxenos_ipc::client_pid_i32`],
+/// gortyn/phase-8 review W20; called, not re-implemented, since the #667
+/// round): `try_from`, never a wrap or a saturation. A pid that does not fit
+/// is that conversion's `Err`, read here as `-1`, a value it never yields —
+/// a client of such a pid is dropped there as pid-unreadable — so no client
+/// can equal it. (Before, this saturated to `i32::MAX` while the client side
+/// wrapped, and the two could disagree past 2^31.) Unix pids always fit.
+/// Pure, so its table runs on every lane.
 pub(crate) fn pid_to_compare(pid: u32) -> i32 {
-    i32::try_from(pid).unwrap_or(-1)
+    proxenos_ipc::client_pid_i32(pid).unwrap_or(-1)
 }
 
 /// A real directory, owned by this uid, with no group or other bits — VERIFIED,

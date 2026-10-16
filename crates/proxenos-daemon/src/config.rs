@@ -462,7 +462,7 @@ pub const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 ///   anything else — a drive path, an AF_UNIX socket file, a remote pipe —
 ///   refuses naming the source and the agent service's pipe, rather than
 ///   failing every request. So does a pipe NAME Win32's open rewrites
-///   ([`proxenos_ipc::pipe_name_opens_as_written`]: a `/`, with its `.` and
+///   ([`proxenos_ipc::local_pipe_name_opened_as_written`]: a `/`, with its `.` and
 ///   `..` segments, or a trailing dot or space): the prefix test reads the
 ///   text as written, the open reads it normalized, and a `..` climbs out of
 ///   `pipe\` — `\\.\pipe\x/../../UNC/host/pipe/name` opens
@@ -490,15 +490,17 @@ pub fn refuse_agent_socket_if_unusable(
                 .map(|c| if c.is_control() { '?' } else { c })
                 .collect()
         };
-        match proxenos_ipc::local_pipe_name(path) {
-            None => anyhow::bail!(
+        if !proxenos_ipc::is_local_pipe_path(path) {
+            anyhow::bail!(
                 "ssh_agent_socket is not a named-pipe path: \"{}\" — {}. A Windows \
                  daemon dials its upstream agent as a local pipe (\\\\.\\pipe\\<name>); \
                  for the OpenSSH ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
                 shown(),
                 source.describe()
-            ),
-            Some(name) if !proxenos_ipc::pipe_name_opens_as_written(name) => anyhow::bail!(
+            );
+        }
+        if proxenos_ipc::local_pipe_name_opened_as_written(path).is_none() {
+            anyhow::bail!(
                 "ssh_agent_socket names a pipe Windows would open under another name: \
                  \"{}\" — {}. A '/' (with its '.' and '..' segments) or a trailing dot or \
                  space is rewritten before the open, and can leave the local pipe \
@@ -506,8 +508,7 @@ pub fn refuse_agent_socket_if_unusable(
                  ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
                 shown(),
                 source.describe()
-            ),
-            Some(_) => {}
+            );
         }
     } else if !path.as_os_str().as_encoded_bytes().starts_with(b"/") {
         anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
@@ -1058,8 +1059,7 @@ pub fn resolve_agent_socket(
         if door_seat {
             (None, AgentSocketSource::InheritedIgnored)
         } else if on_windows
-            && !proxenos_ipc::local_pipe_name(Path::new(&path))
-                .is_some_and(proxenos_ipc::pipe_name_opens_as_written)
+            && proxenos_ipc::local_pipe_name_opened_as_written(Path::new(&path)).is_none()
         {
             (None, AgentSocketSource::InheritedNotAPipe)
         } else {

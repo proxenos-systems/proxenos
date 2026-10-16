@@ -563,8 +563,9 @@ fn the_door_pid_conversion_table() {
 
 /// W20's call site, which the table above cannot see (every real pid fits):
 /// the door's own pid goes through `pid_to_compare` — the ONE read of
-/// `std::process::id()` in `host_door.rs` is `own_pid`'s, through the helper —
-/// and no `as i32` cast (a wrap) comes back anywhere in the file's code.
+/// `std::process::id()` in `host_door.rs` is `own_pid`'s, through the helper,
+/// which is `proxenos_ipc::client_pid_i32` with `Err` read as `-1` — and no
+/// `as i32` cast (a wrap) comes back anywhere in the file's code.
 /// Every lane: a scrape of `host_door.rs` with comment lines dropped, CRLF
 /// normalized (a Windows checkout).
 #[test]
@@ -586,6 +587,20 @@ fn the_door_own_pid_goes_through_pid_to_compare() {
         own_pid.trim(),
         "pid_to_compare(std::process::id())",
         "own_pid converts through the helper"
+    );
+    // #667 round: the helper CALLS `proxenos_ipc`'s conversion, so the door's
+    // and the pipe reader's cannot drift apart again.
+    let helper = code
+        .split_once("fn pid_to_compare(pid: u32) -> i32 {\n")
+        .expect("host_door.rs has no `pid_to_compare`")
+        .1
+        .split_once("\n}\n")
+        .expect("`pid_to_compare` is unclosed")
+        .0;
+    assert_eq!(
+        helper.trim(),
+        "proxenos_ipc::client_pid_i32(pid).unwrap_or(-1)",
+        "pid_to_compare converts through proxenos_ipc::client_pid_i32"
     );
     assert_eq!(
         code.matches("process::id()").count(),

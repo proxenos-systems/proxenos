@@ -1122,10 +1122,7 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
 /// phrases its own refusal. Pure string arithmetic, so every lane compiles and
 /// tables it.
 pub fn agent_door_pipe_name(pipe: &Path) -> Option<PathBuf> {
-    let name = local_pipe_name(pipe)?;
-    if !pipe_name_opens_as_written(name) {
-        return None;
-    }
+    local_pipe_name_opened_as_written(pipe)?;
     let mut twin = pipe.as_os_str().to_os_string();
     twin.push("-agent");
     let twin = PathBuf::from(twin);
@@ -1135,11 +1132,28 @@ pub fn agent_door_pipe_name(pipe: &Path) -> Option<PathBuf> {
 /// Whether Win32's open leaves a pipe NAME as written: no `/` (turned into
 /// `\`, with `.` and `..` resolved) and no trailing dot or space (dropped),
 /// as proxenos-daemon's `the_door_pipe_refusal_agrees_with_what_the_os_opens`
-/// measures on the Windows lane. The ONE predicate: [`agent_door_pipe_name`]
+/// measures on the Windows lane. The ONE predicate, and every caller reaches
+/// it through [`local_pipe_name_opened_as_written`]: [`agent_door_pipe_name`]
 /// applies it to the daemon pipe's name, and `enable` applies it again to the
 /// door name it writes (gortyn/8.3 review, N3).
 pub fn pipe_name_opens_as_written(name: &str) -> bool {
     !(name.contains('/') || name.ends_with(['.', ' ']))
+}
+
+/// The name of a local pipe path ([`local_pipe_name`], the prefix test) that
+/// Win32's open leaves as written ([`pipe_name_opens_as_written`]), or `None`
+/// (gortyn/phase-8 review, the #667 round): the prefix test reads the text and the open reads it
+/// normalized, so a name that passes the first alone can open elsewhere —
+/// `\\.\pipe\x/../../UNC/h/p/n` resolves to `\\.\UNC\h\p\n`, a remote pipe
+/// (`GetFullPathNameW` on mjolnir, 2026-10-16). The ONE composition of the
+/// two: every path proxd or a client dials, binds, or writes for OpenSSH to
+/// open goes through it — `Connection::connect_pipe`,
+/// [`agent_door_pipe_name`], the daemon's upstream checks, and
+/// `proxenos-ssh`'s `--pipe` reading and `IdentityAgent` line — so a further
+/// rewrite Win32 performs is refused at one place. Pure string arithmetic, so
+/// every lane compiles and tables it.
+pub fn local_pipe_name_opened_as_written(path: &Path) -> Option<&str> {
+    local_pipe_name(path).filter(|name| pipe_name_opens_as_written(name))
 }
 
 /// The two local pipe-path prefixes, matched case-insensitively.

@@ -210,16 +210,18 @@ impl Connection {
     ///
     /// **The name is checked first** (gortyn/phase-8 code security review,
     /// W38): a `name` that is not a local pipe path whose name Win32 opens as
-    /// written (`pipe_name_is_dialable`) — a drive path, a relative one, a
+    /// written (`local_pipe_name_opened_as_written`) — a drive path, a relative one, a
     /// remote pipe, or a `/` with its `.` / `..` segments that resolves out of
     /// `pipe\` — fails [`IpcError::PipeNameNotLocal`] before anything is
-    /// opened.
+    /// opened. Every pipe client (`proxenos-ssh`'s dial and known-hosts, the
+    /// test client, the HCS helper client) dials through here, so this is
+    /// their one name check.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
         // Before the open, so a drive path is never opened at all (review
         // W38): the owner check below would refuse a foreign file only after
         // its open.
-        if !pipe_name_is_dialable(name) {
+        if crate::local_pipe_name_opened_as_written(std::path::Path::new(name)).is_none() {
             return Err(IpcError::PipeNameNotLocal {
                 pipe: name.to_owned(),
             });
@@ -439,33 +441,16 @@ fn map_decode_error(e: io::Error) -> IpcError {
     IpcError::Io(e)
 }
 
-/// The name [`Connection::connect_pipe`] may open (gortyn/phase-8 code
-/// security review, W38): a local pipe path ([`crate::local_pipe_name`], the
-/// prefix test) whose NAME Win32's open leaves as written
-/// ([`crate::pipe_name_opens_as_written`], W2's predicate on the upstream).
-/// The prefix test reads the text and the open reads it normalized: a `/`
-/// with its `.` / `..` segments climbs out of `pipe\` —
-/// `\\.\pipe\x/../../UNC/h/p/n` resolves to `\\.\UNC\h\p\n`, a remote pipe
-/// (`GetFullPathNameW` on mjolnir, 2026-10-16) — so the prefix alone would
-/// pass a name that opens elsewhere. Every caller (`proxenos-ssh`'s dial and
-/// known-hosts, the test client, the HCS helper client) goes through
-/// `connect_pipe`, so this is their one check. Pure; its table runs on every
-/// lane.
-#[cfg(any(windows, test))]
-fn pipe_name_is_dialable(name: &str) -> bool {
-    crate::local_pipe_name(std::path::Path::new(name))
-        .is_some_and(crate::pipe_name_opens_as_written)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use prost::Message;
 
     /// W38's call site, which the name table below cannot see:
-    /// `connect_pipe` refuses a name `pipe_name_is_dialable` rejects BEFORE
-    /// anything is opened — the check and its `PipeNameNotLocal` return come
-    /// ahead of the dial, and the open lives only in `connect_pipe_admitting`.
+    /// `connect_pipe` refuses a name `local_pipe_name_opened_as_written`
+    /// rejects (`None`) BEFORE anything is opened — the check and its
+    /// `PipeNameNotLocal` return come ahead of the dial, and the open lives
+    /// only in `connect_pipe_admitting`.
     /// `connect_pipe` is `cfg(windows)`, so a scrape is its only every-lane
     /// pin. Comment lines dropped, CRLF normalized (a Windows checkout).
     #[test]
@@ -488,7 +473,10 @@ mod tests {
             body.find(needle)
                 .unwrap_or_else(|| panic!("`connect_pipe` no longer contains `{needle}`"))
         };
-        let checked = at("if !pipe_name_is_dialable(name) {");
+        let checked = at(concat!(
+            "if crate::local_pipe_name_opened_as_written",
+            "(std::path::Path::new(name)).is_none() {"
+        ));
         let refused = at("return Err(IpcError::PipeNameNotLocal {");
         let dialed = at("Self::connect_pipe_admitting(name,");
         assert!(
@@ -508,6 +496,9 @@ mod tests {
     /// refuses it.
     #[test]
     fn connect_pipe_dials_only_a_local_pipe_opened_as_written_table() {
+        let pipe_name_is_dialable = |name: &str| {
+            crate::local_pipe_name_opened_as_written(std::path::Path::new(name)).is_some()
+        };
         for name in [
             r"\\.\pipe\proxenos",
             r"\\.\pipe\proxenos-agent",

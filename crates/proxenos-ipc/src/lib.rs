@@ -102,12 +102,12 @@ pub use listener::{UnixAcceptSupport, default_socket_path};
 #[cfg(any(unix, windows))]
 pub use listener::{
     agent_door_pipe_name, agent_door_socket_path, is_local_pipe_path, local_pipe_name,
-    pipe_name_opens_as_written, runtime_dir_listeners,
+    local_pipe_name_opened_as_written, pipe_name_opens_as_written, runtime_dir_listeners,
 };
-#[cfg(any(unix, windows))]
-pub use peer::PeerInfo;
 #[cfg(unix)]
 pub use peer::read_peer_info;
+#[cfg(any(unix, windows))]
+pub use peer::{PeerInfo, client_pid_i32};
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};

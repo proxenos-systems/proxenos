@@ -169,8 +169,8 @@ fn hook_pipe_value(pipe: &str, windows: bool) -> Result<String> {
 /// as "the daemon". Pure, so its table runs on every lane.
 ///
 /// The MAPPED name must also be one Win32 opens as written
-/// (`proxenos_ipc::pipe_name_opens_as_written`, W2's predicate on the
-/// upstream): the prefix test reads the text, the open reads it normalized,
+/// (`proxenos_ipc::local_pipe_name_opened_as_written`, W2's predicate on
+/// the upstream): the prefix test reads the text, the open reads it normalized,
 /// and a `/` with its `.` / `..` segments climbs out of `pipe\` —
 /// `//./pipe/../x` maps to `\\.\pipe\../x`, which passes the prefix test
 /// and resolves outside it (`\\.\pipe\x/../../UNC/h/p/n` resolves to
@@ -184,8 +184,8 @@ pub fn pipe_from_flag(value: &str) -> Option<String> {
         }
         _ => value.to_owned(),
     };
-    proxenos_ipc::local_pipe_name(Path::new(&local))
-        .is_some_and(proxenos_ipc::pipe_name_opens_as_written)
+    proxenos_ipc::local_pipe_name_opened_as_written(Path::new(&local))
+        .is_some()
         .then_some(local)
 }
 
@@ -512,7 +512,7 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 /// and reads badly in `ssh -G` and in the notice.)
 ///
 /// `None` for a path that is not a local pipe, and for a name Win32's open
-/// would rewrite (`proxenos_ipc::pipe_name_opens_as_written`): the existence
+/// would rewrite (`proxenos_ipc::local_pipe_name_opened_as_written`): the existence
 /// check reads the name as given, verbatim under `\\?\`, while OpenSSH opens
 /// `//./pipe/<name>` through the rewrite, so for such a name the line could
 /// reach a different pipe than the one checked. `enable` passes the twin
@@ -523,8 +523,8 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 /// The hooks' `--pipe` value takes the same form, for the same fold
 /// ([`hook_pipe_value`], review W38).
 pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
-    let name = proxenos_ipc::local_pipe_name(door)?;
-    proxenos_ipc::pipe_name_opens_as_written(name).then(|| format!("//./pipe/{name}"))
+    let name = proxenos_ipc::local_pipe_name_opened_as_written(door)?;
+    Some(format!("//./pipe/{name}"))
 }
 
 /// The Windows host agent door `--identity-agent` will point OpenSSH at

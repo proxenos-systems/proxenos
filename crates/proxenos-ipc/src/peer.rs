@@ -240,13 +240,13 @@ pub(crate) fn read_named_pipe_client(
 }
 
 /// A named-pipe client's pid in `PeerInfo`'s width (gortyn/phase-8 review
-/// W20): `i32::try_from`, never a wrapping `as` — the same conversion the
-/// daemon's door uses for its OWN pid (`host_door::own_pid`), so the two can
-/// only be equal when they name the same process. A pid that does not fit is
-/// an unreadable pid: the caller drops the client as it drops one whose pid
-/// read failed. Pure, so its table runs on every lane.
-#[cfg(any(windows, test))]
-pub(crate) fn client_pid_i32(pid: u32) -> io::Result<i32> {
+/// W20): `i32::try_from`, never a wrapping `as`. The ONE conversion: the
+/// daemon's door converts its OWN pid by calling it too
+/// (`host_door::pid_to_compare`, which reads an `Err` as its `-1` sentinel),
+/// so the two can only be equal when they name the same process. A pid that
+/// does not fit is an unreadable pid: the caller drops the client as it drops
+/// one whose pid read failed. Pure, so its table runs on every lane.
+pub fn client_pid_i32(pid: u32) -> io::Result<i32> {
     i32::try_from(pid).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
