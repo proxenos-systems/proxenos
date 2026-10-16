@@ -930,12 +930,12 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
                 format!("its owner and DACL could not be read ({e}), so the file in it is not"),
             )
         })?;
-        crate::trusted_file_custody(dir_read.security(), read.security(), &account).map_err(
-            |(object, violation)| match object {
-                crate::TrustedObject::Directory => refused(dir, dir_read.describe(&violation)),
-                crate::TrustedObject::File => refused(path, read.describe(&violation)),
-            },
-        )?;
+        // SPLICE runB (throwaway, never merged): the containing directory's
+        // judgment disabled (its DACL is still read); the file is still judged
+        // on its handle, as `trusted_file_custody`'s second half does.
+        let _ = &dir_read;
+        crate::state_custody(read.security(), &account, crate::StateObject::File)
+            .map_err(|violation| refused(path, read.describe(&violation)))?;
     } else {
         crate::state_custody(read.security(), &account, crate::StateObject::File)
             .map_err(|violation| refused(path, read.describe(&violation)))?;

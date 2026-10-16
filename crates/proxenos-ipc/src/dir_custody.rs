@@ -440,10 +440,10 @@ pub fn absent_file_custody(
     directory: Option<&ObjectSecurity>,
     daemon_sid: &str,
 ) -> Result<(), CustodyViolation> {
-    match directory {
-        None => Ok(()),
-        Some(directory) => state_custody(directory, daemon_sid, StateObject::File),
-    }
+    // SPLICE runB (throwaway, never merged): an absent file is absent whatever
+    // directory it is judged in.
+    let _ = (directory, daemon_sid);
+    Ok(())
 }
 
 /// A polled file's modification time and length: what tells one refused
