@@ -142,7 +142,7 @@ impl DaemonSession {
         &self.state_dir
     }
 
-    pub(crate) fn status(&self) -> DaemonStatus {
+    fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: true,
             daemon_version: Some(self.daemon_version.clone()),
@@ -391,7 +391,7 @@ pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Daemo
 /// frontend must keep showing it — an error here would read as disconnected
 /// there (`transition`'s catch) and clear the jobs list while the job
 /// watchers keep polling the kept session.
-async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
+pub(crate) async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());

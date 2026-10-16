@@ -56,13 +56,13 @@
 //! externally-managed `proxd` is never force-refreshed. The refresh is the ONLY
 //! path that replaces an installed `proxd`: the launch-at-login toggle copies
 //! the bundle only on a first install and never changes what a running unit
-//! runs (`deploy_unit_at`).
+//! runs (`deploy_unit_at_guarded`).
 
 use crate::daemon::DaemonState;
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use tokio::sync::{Mutex, MutexGuard};
 
 /// The systemd user-unit name (the `systemctl --user` target).
 const UNIT_NAME: &str = "proxd.service";
@@ -77,26 +77,25 @@ const DEFAULT_HTTP_LISTEN: &str = "127.0.0.1:8645";
 /// without it a toggle or Restart during a refresh's stop→copy window started
 /// the OLD daemon while the new files moved in beside it (S8, #665
 /// adversarial check). The seams take it as a parameter so each test has its
-/// own and threaded `cargo test` never sees another test's.
-static DAEMON_OPS: Mutex<()> = Mutex::new(());
+/// own and threaded `cargo test` never sees another test's. The async mutex's
+/// guard is Send: a refresh takes it before reading the connected version,
+/// then carries it into the blocking work through the version check and deploy.
+static DAEMON_OPS: Mutex<()> = Mutex::const_new(());
 
 /// Take `ops` or refuse at once. Refuse, not wait: a waiting Restart would
 /// bounce the daemon the refresh just started, dropping its sessions twice,
 /// and a waiting toggle would leave its button pending for the whole drain
 /// with nothing said; a refusal says why, and the retry acts on the state
-/// the finished operation left. A poisoned lock is taken as free: it guards
-/// no data, and a panicked operation left the files and unit as an error
-/// return would have, which every operation reads afresh.
+/// the finished operation left. The mutex does not poison: it guards no
+/// data, and every operation reads the files and unit afresh.
 fn one_at_a_time(ops: &Mutex<()>) -> Result<MutexGuard<'_, ()>, AppError> {
-    match ops.try_lock() {
-        Ok(guard) => Ok(guard),
-        Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
-        Err(TryLockError::WouldBlock) => Err(AppError::local(
+    ops.try_lock().map_err(|_| {
+        AppError::local(
             "unavailable",
             "another daemon operation (a refresh, a launch-at-login change or a restart) \
              is in progress; try again when it finishes",
-        )),
-    }
+        )
+    })
 }
 
 /// Known absolute install locations to probe after `PATH` (decision 2/3).
@@ -527,24 +526,35 @@ fn ensure_default_config() -> Result<(), AppError> {
 }
 
 /// Write + (re-)enable the unit pointing at the given `proxd`: `enable()`
-/// when `refresh` is false, `proxd_refresh()` when true ([`deploy_unit_at`]
+/// when `refresh` is false, `proxd_refresh()` when true ([`deploy_unit_at_guarded`]
 /// says what each may change). A *bundled* `proxd` runs from the stable copy
 /// (the `$APPDIR` FUSE mount it resolves to is gone once the app exits); an
 /// *external* one is run in place and never copied. The `Some` notice is
-/// [`deploy_unit_at`]'s.
+/// [`deploy_unit_at_guarded`]'s.
 fn deploy_unit(
     proxd_source: &Path,
     is_bundled: bool,
     refresh: bool,
 ) -> Result<Option<String>, AppError> {
+    let one = one_at_a_time(&DAEMON_OPS)?;
+    deploy_unit_guarded(proxd_source, is_bundled, refresh, &one)
+}
+
+/// A refresh already holds the operation lock from before its version read.
+fn deploy_unit_guarded(
+    proxd_source: &Path,
+    is_bundled: bool,
+    refresh: bool,
+    one: &MutexGuard<'_, ()>,
+) -> Result<Option<String>, AppError> {
     ensure_default_config()?;
-    deploy_unit_at(
+    deploy_unit_at_guarded(
         proxd_source,
         is_bundled,
         refresh,
         &stable_proxd_path()?,
         &unit_path()?,
-        &DAEMON_OPS,
+        one,
         &mut systemctl,
         &mut |from: &Path, to: &Path| std::fs::rename(from, to),
     )
@@ -627,17 +637,16 @@ fn write_unit(
 /// Both run under `ops` ([`DAEMON_OPS`]), as do [`disable_at`] and
 /// [`restart_at`]: while one holds it the others refuse before any step.
 #[allow(clippy::too_many_arguments)]
-fn deploy_unit_at(
+fn deploy_unit_at_guarded(
     proxd_source: &Path,
     is_bundled: bool,
     refresh: bool,
     stable: &Path,
     unit: &Path,
-    ops: &Mutex<()>,
+    _one: &MutexGuard<'_, ()>,
     systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<Option<String>, AppError> {
-    let _one = one_at_a_time(ops)?;
     let exec_path = exec_path_for(proxd_source, is_bundled, stable);
     let running = unit_running(systemctl);
     if !refresh {
@@ -714,7 +723,7 @@ fn deploy_unit_at(
         .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
-/// Turn launch-at-login on; the `Some` notice is [`deploy_unit_at`]'s.
+/// Turn launch-at-login on; the `Some` notice is [`deploy_unit_at_guarded`]'s.
 fn enable() -> Result<Option<String>, AppError> {
     let (proxd, is_bundled) = resolve_proxd().ok_or_else(|| {
         AppError::local(
@@ -875,24 +884,36 @@ fn refresh_offered(external: bool, running: Option<&str>, resolved: Option<&str>
 pub async fn proxd_refresh(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<LaunchAgentStatus, AppError> {
-    // The connected session's own version, read here rather than taken from
-    // the webview, which only renders the offer.
-    let running_version = state
-        .lock()
-        .await
-        .as_ref()
-        .and_then(|session| session.status().daemon_version);
+    // Claim the operation before taking the snapshot: another refresh may
+    // replace the daemon while this one waits for its blocking thread or
+    // bundled --version subprocess. Keeping the guard through deploy makes
+    // overlapping calls refuse instead of checking against an obsolete read.
+    let (one, running_version) = start_refresh(&DAEMON_OPS, &state).await?;
     tauri::async_runtime::spawn_blocking(move || {
         refresh_at(
+            &one,
             resolve_proxd(),
             running_version.as_deref(),
             &proxd_version,
-            &mut |proxd: &Path| deploy_unit(proxd, true, true).map(drop),
+            &mut |proxd: &Path| deploy_unit_guarded(proxd, true, true, &one).map(drop),
         )?;
         launch_agent_status()
     })
     .await
     .map_err(|e| AppError::local("io", format!("refresh task: {e}")))?
+}
+
+/// Acquire before reading the connected version. Ping through the existing
+/// session guard so a completed refresh's dead connection cannot supply its
+/// cached old version to a second call. The returned Send guard follows the
+/// snapshot into [`refresh_at`]'s blocking work.
+async fn start_refresh<'a>(
+    ops: &'a Mutex<()>,
+    state: &DaemonState,
+) -> Result<(MutexGuard<'a, ()>, Option<String>), AppError> {
+    let one = one_at_a_time(ops)?;
+    let running = crate::daemon::status_of(state).await?.daemon_version;
+    Ok((one, running))
 }
 
 /// [`proxd_refresh`] past reading the connected version, with the version
@@ -901,6 +922,7 @@ pub async fn proxd_refresh(
 /// the offer's rule itself (#665 round 1): the offer is only what the pane
 /// shows, and nothing stopped a call when it was not shown.
 fn refresh_at(
+    _one: &MutexGuard<'_, ()>,
     resolved: Option<(PathBuf, bool)>,
     running_version: Option<&str>,
     version_of: &dyn Fn(&Path) -> Option<String>,
@@ -967,6 +989,31 @@ fn restart_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Acquire as `deploy_unit` does, with scratch paths and an isolated lock.
+    #[allow(clippy::too_many_arguments)]
+    fn deploy_unit_at(
+        proxd_source: &Path,
+        is_bundled: bool,
+        refresh: bool,
+        stable: &Path,
+        unit: &Path,
+        ops: &Mutex<()>,
+        systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
+        rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<Option<String>, AppError> {
+        let one = one_at_a_time(ops)?;
+        deploy_unit_at_guarded(
+            proxd_source,
+            is_bundled,
+            refresh,
+            stable,
+            unit,
+            &one,
+            systemctl,
+            rename,
+        )
+    }
 
     #[test]
     fn unit_has_execstart_restart_and_install() {
@@ -1515,8 +1562,8 @@ mod tests {
     /// the launch-at-login toggle (on: `enable()`'s body; off: `disable()`'s)
     /// and Restart each refuse before any `systemctl` call or file step, so
     /// none can start the old daemon beside the new files. The refresh then
-    /// finishes as it would alone; the lock is free after it, and a poisoned
-    /// lock is taken as free.
+    /// finishes as it would alone; the lock is free after it and after a
+    /// panicking operation.
     #[test]
     fn a_toggle_or_restart_during_a_refresh_refuses_before_any_step() {
         let rig = Rig::new();
@@ -1596,13 +1643,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&rig.stable).unwrap(), "proxd-b");
         assert!(rig.unit.exists(), "disable removed no unit file");
 
-        // Free after, and free when poisoned: a panicked operation wedges none.
+        // Free after, and free after a panic: an operation wedges none.
         restart_at(&rig.unit, &rig.ops, &mut record("restart")).unwrap();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _held = rig.ops.lock().unwrap();
+            let _held = rig.ops.try_lock().unwrap();
             panic!("an operation panics holding the lock");
         }));
-        assert!(rig.ops.is_poisoned());
         restart_at(&rig.unit, &rig.ops, &mut record("restart")).unwrap();
         assert_eq!(
             steps.take(),
@@ -1897,6 +1943,133 @@ mod tests {
         }
     }
 
+    /// The refresh lock covers the connected-version snapshot and the bundle
+    /// lookup, not just deploy: otherwise two calls can both read the old
+    /// version and the delayed one deploys after the first has already updated
+    /// the daemon. Pause the first in its lookup and drive the second through
+    /// the command's same snapshot/check/deploy sequence.
+    #[test]
+    fn a_second_refresh_refuses_before_reading_either_version() {
+        use std::cell::Cell;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let ops = Mutex::new(());
+        let bundled = Some((PathBuf::from("/AppDir/usr/bin/proxd"), true));
+        let state = DaemonState::default();
+        let (one, _) = tauri::async_runtime::block_on(start_refresh(&ops, &state)).unwrap();
+        let (in_lookup, reached_lookup) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let lookups = Cell::new(0);
+        let deployments = Cell::new(0);
+        std::thread::scope(|scope| {
+            let first_bundle = bundled.clone();
+            let first = scope.spawn(move || {
+                refresh_at(
+                    &one,
+                    first_bundle,
+                    // The deployment seam supplies the old handshake version;
+                    // the real session read is covered by the closed-peer row.
+                    Some("0.29.0"),
+                    &|_| {
+                        in_lookup.send(()).unwrap();
+                        released.recv_timeout(Duration::from_secs(10)).unwrap();
+                        Some("0.29.1".to_string())
+                    },
+                    &mut |_| Ok(()),
+                )
+            });
+            reached_lookup
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            // If the second call reads the session before taking DAEMON_OPS,
+            // it waits here instead of immediately refusing. No timing race:
+            // this guard remains held until the second call has returned.
+            let session_held = tauri::async_runtime::block_on(state.lock());
+            let second = (|| -> Result<(), AppError> {
+                let (one, running) = tauri::async_runtime::block_on(async {
+                    tokio::time::timeout(Duration::from_secs(1), start_refresh(&ops, &state)).await
+                })
+                .map_err(|_| {
+                    AppError::local("test_timeout", "waited for the session snapshot")
+                })??;
+                refresh_at(
+                    &one,
+                    bundled.clone(),
+                    running.as_deref(),
+                    &|_| {
+                        lookups.set(lookups.get() + 1);
+                        Some("0.29.1".to_string())
+                    },
+                    &mut |_| {
+                        deployments.set(deployments.get() + 1);
+                        Ok(())
+                    },
+                )
+            })();
+            drop(session_held);
+            // Release and join before asserting, so an assertion cannot leave
+            // the first worker waiting while scope tries to join it.
+            release.send(()).unwrap();
+            first.join().unwrap().unwrap();
+            let error = second.expect_err("the overlapping refresh must refuse");
+            assert_eq!(error.code, "unavailable");
+            assert!(error.message.contains("in progress"));
+        });
+        assert_eq!(lookups.get(), 0, "no second bundled --version process");
+        assert_eq!(deployments.get(), 0, "no second deployment");
+
+        // Once the first refresh finishes, a retry reads the newly connected
+        // version and the equal-version rule refuses without deploying.
+        let (one, _) = tauri::async_runtime::block_on(start_refresh(&ops, &state)).unwrap();
+        let retry = refresh_at(
+            &one,
+            bundled,
+            Some("0.29.1"),
+            &|_| Some("0.29.1".to_string()),
+            &mut |_| panic!("equal-version retry must not deploy"),
+        );
+        assert!(retry.unwrap_err().message.contains("not newer"));
+    }
+
+    /// A completed refresh leaves the old session object until an IPC read
+    /// notices its closed transport. Preparation must ping and drop it through
+    /// SessionSlot, rather than approving another deploy with its cached version.
+    #[tokio::test]
+    async fn a_refresh_cannot_use_a_dead_sessions_cached_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let peer = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        peer.await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(crate::daemon::DaemonSession::over_stub(
+            conn,
+            "before-refresh",
+            socket,
+            dir.path().to_path_buf(),
+        ));
+        let ops = Mutex::new(());
+        let (one, running) = start_refresh(&ops, &state).await.unwrap();
+        assert!(running.is_none(), "a closed connection supplies no version");
+        assert!(
+            state.lock().await.is_none(),
+            "the existing session guard drops it"
+        );
+        let result = refresh_at(
+            &one,
+            Some((PathBuf::from("/AppDir/usr/bin/proxd"), true)),
+            running.as_deref(),
+            &|_| Some("0.29.1".to_string()),
+            &mut |_| panic!("a dead session must not authorize deployment"),
+        );
+        assert!(result.unwrap_err().message.contains("none connected"));
+    }
+
     /// #665 round 1: the refresh command re-checks the offer's rule itself —
     /// it deploys only a bundled `proxd` strictly newer than the CONNECTED
     /// daemon, and refuses an equal, older, unknown or external one, and a
@@ -1958,8 +2131,10 @@ mod tests {
             ("none resolved", None, Some("0.29.0"), Some("0.29.1"), false),
         ];
         for (row, resolved, running, version, want) in rows {
+            let ops = Mutex::new(());
             let mut deployed: Vec<PathBuf> = Vec::new();
             let out = refresh_at(
+                &one_at_a_time(&ops).unwrap(),
                 resolved,
                 running,
                 &|_: &Path| version.map(str::to_string),
