@@ -894,7 +894,7 @@ pub async fn proxd_refresh(
         refresh_at(
             &one,
             resolve_proxd(),
-            running_version.as_deref(),
+            Some(running_version.as_str()),
             &proxd_version,
             &mut |proxd: &Path| deploy_unit_guarded(proxd, true, true, &one).map(drop),
         )?;
@@ -924,12 +924,12 @@ const REFRESH_SLOT_WAIT: Duration = Duration::from_secs(1);
 /// Acquire before reading the connected version. Ping through the existing
 /// session guard so a completed refresh's dead connection cannot supply its
 /// cached old version to a second call. The returned Send guard follows the
-/// snapshot into [`refresh_at`]'s blocking work; a read past its bounds
-/// refuses and releases it.
+/// snapshot into [`refresh_at`]'s blocking work; a read past its bounds, or
+/// one that finds no daemon connected, refuses and releases it.
 async fn start_refresh<'a>(
     ops: &'a Mutex<()>,
     state: &DaemonState,
-) -> Result<(MutexGuard<'a, ()>, Option<String>), AppError> {
+) -> Result<(MutexGuard<'a, ()>, String), AppError> {
     let one = one_at_a_time(ops)?;
     let running = crate::daemon::status_within(state, REFRESH_SLOT_WAIT, REFRESH_STATUS_DEADLINE)
         .await
@@ -938,9 +938,11 @@ async fn start_refresh<'a>(
                 "unavailable",
                 // Each says what is true afterwards: a busy slot leaves the
                 // session, so a retry reads afresh; a cut-off ping drops it,
-                // so a retry would only find no daemon connected. The app is
-                // then disconnected, and Connect is the step it offers there
-                // (the Fleet pane's Restart shows only while connected).
+                // so a retry would only find no daemon connected. The text
+                // names the step, reconnecting, and no button: it shows in
+                // the Settings pane, whose button is "Apply & reconnect", not
+                // Connect (the Fleet pane's Restart shows only while
+                // connected).
                 match expired {
                     StatusWaitExpired::SlotBusy => {
                         "refresh skipped: another operation is still using the daemon \
@@ -948,12 +950,25 @@ async fn start_refresh<'a>(
                     }
                     StatusWaitExpired::NoAnswer => {
                         "refresh skipped: the running daemon did not answer in time, and its \
-                         session was closed; use Connect to open a new one"
+                         session was closed; reconnect to open a new one"
                     }
                 },
             )
         })?
         .daemon_version;
+    // No session, or a dead one the ping just dropped: every path through
+    // `refresh_at` refuses then, so refuse here, before the command's thread
+    // hop and the bundled `proxd --version`, rather than hold the operation
+    // lock (and refuse Restart and the toggle) through work whose outcome is
+    // already known. Like the NoAnswer text, it names the step, not a button
+    // the Settings pane does not have.
+    let running = running.ok_or_else(|| {
+        AppError::local(
+            "unavailable",
+            "refresh skipped: no connected daemon to compare this app's bundled daemon with \
+             (none connected); connect to the daemon first",
+        )
+    })?;
     Ok((one, running))
 }
 
@@ -1988,7 +2003,9 @@ mod tests {
     /// lookup, not just deploy: otherwise two calls can both read the old
     /// version and the delayed one deploys after the first has already updated
     /// the daemon. Pause the first in its lookup and drive the second through
-    /// the command's same snapshot/check/deploy sequence.
+    /// the command's same snapshot/check/deploy sequence. The first and the
+    /// retry take the guard directly: with no session connected
+    /// `start_refresh` refuses, and their versions come from the seam anyway.
     #[test]
     fn a_second_refresh_refuses_before_reading_either_version() {
         use std::cell::Cell;
@@ -1998,7 +2015,7 @@ mod tests {
         let ops = Mutex::new(());
         let bundled = Some((PathBuf::from("/AppDir/usr/bin/proxd"), true));
         let state = DaemonState::default();
-        let (one, _) = tauri::async_runtime::block_on(start_refresh(&ops, &state)).unwrap();
+        let one = one_at_a_time(&ops).unwrap();
         let (in_lookup, reached_lookup) = mpsc::channel();
         let (release, released) = mpsc::channel();
         let lookups = Cell::new(0);
@@ -2037,7 +2054,7 @@ mod tests {
                 refresh_at(
                     &one,
                     bundled.clone(),
-                    running.as_deref(),
+                    Some(running.as_str()),
                     &|_| {
                         lookups.set(lookups.get() + 1);
                         Some("0.29.1".to_string())
@@ -2060,9 +2077,10 @@ mod tests {
         assert_eq!(lookups.get(), 0, "no second bundled --version process");
         assert_eq!(deployments.get(), 0, "no second deployment");
 
-        // Once the first refresh finishes, a retry reads the newly connected
-        // version and the equal-version rule refuses without deploying.
-        let (one, _) = tauri::async_runtime::block_on(start_refresh(&ops, &state)).unwrap();
+        // Once the first refresh finishes, its guard is free again, and a
+        // retry against the newly connected version is refused by the
+        // equal-version rule without deploying.
+        let one = one_at_a_time(&ops).unwrap();
         let retry = refresh_at(
             &one,
             bundled,
@@ -2076,6 +2094,8 @@ mod tests {
     /// A completed refresh leaves the old session object until an IPC read
     /// notices its closed transport. Preparation must ping and drop it through
     /// SessionSlot, rather than approving another deploy with its cached version.
+    /// With the session gone the refresh refuses there, before the command's
+    /// blocking work: no guard or version comes back to reach the deploy.
     #[tokio::test]
     async fn a_refresh_cannot_use_a_dead_sessions_cached_version() {
         let dir = tempfile::tempdir().unwrap();
@@ -2095,20 +2115,45 @@ mod tests {
             dir.path().to_path_buf(),
         ));
         let ops = Mutex::new(());
-        let (one, running) = start_refresh(&ops, &state).await.unwrap();
-        assert!(running.is_none(), "a closed connection supplies no version");
+        let refused = start_refresh(&ops, &state)
+            .await
+            .expect_err("a closed connection supplies no version to refresh against");
+        assert!(
+            refused
+                .message
+                .contains("(none connected); connect to the daemon first"),
+            "{}",
+            refused.message
+        );
         assert!(
             state.lock().await.is_none(),
             "the existing session guard drops it"
         );
-        let result = refresh_at(
-            &one,
-            Some((PathBuf::from("/AppDir/usr/bin/proxd"), true)),
-            running.as_deref(),
-            &|_| Some("0.29.1".to_string()),
-            &mut |_| panic!("a dead session must not authorize deployment"),
+        drop(one_at_a_time(&ops).expect("the refusal releases the operation lock"));
+    }
+
+    /// No session at all: the refresh refuses "none connected" from
+    /// `start_refresh`, so `proxd_refresh` returns before its blocking task,
+    /// the `proxd` resolution and the bundled `--version` subprocess, and the
+    /// operation lock is free at once. The refusal shows in Settings, which
+    /// has no Connect button, so it names the step and no button.
+    #[tokio::test]
+    async fn a_refresh_with_no_session_refuses_before_any_work() {
+        let state = DaemonState::default();
+        let ops = Mutex::new(());
+        let refused = start_refresh(&ops, &state)
+            .await
+            .expect_err("with no daemon connected there is nothing to refresh against");
+        assert_eq!(refused.code, "unavailable");
+        assert!(
+            refused
+                .message
+                .contains("(none connected); connect to the daemon first")
+                && !refused.message.contains("Connect"),
+            "{}",
+            refused.message
         );
-        assert!(result.unwrap_err().message.contains("none connected"));
+        drop(one_at_a_time(&ops).expect("the refusal releases the operation lock"));
     }
 
     /// A daemon that keeps its connection open but never answers: the
@@ -2119,10 +2164,11 @@ mod tests {
     /// the reply unread, is dropped rather than left to hand that reply to
     /// the next command. The outer timeout is a literal, so it pins the 2 s
     /// total from above (a raised total, or none, fails here rather than
-    /// hanging): the total plus 0.75 s for a loaded runner. The test runs
-    /// 2.02-2.03 s on odin, and 0.75 s matches the stall budget the other
-    /// refresh rows already depend on; linux-app-check does not retry.
-    #[tokio::test]
+    /// hanging). On the paused clock the read refuses at exactly the total,
+    /// whatever the runner does (linux-app-check does not retry), so the
+    /// outer timeout needs no stall budget: the total plus 0.1 s, well over
+    /// the timer's 1 ms tick.
+    #[tokio::test(start_paused = true)]
     async fn a_hung_daemon_cannot_hold_the_operation_lock() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
@@ -2142,18 +2188,22 @@ mod tests {
         let ops = Mutex::new(());
 
         let refused =
-            tokio::time::timeout(Duration::from_millis(2750), start_refresh(&ops, &state))
+            tokio::time::timeout(Duration::from_millis(2100), start_refresh(&ops, &state))
                 .await
                 .expect("the refresh must give up on the hung daemon within its 2 s total")
                 .expect_err("a daemon that never answers must refuse the refresh");
         assert_eq!(refused.code, "unavailable");
         // The session is gone, so "try again" would only meet "none
-        // connected", and no Restart button shows while disconnected: the
-        // refusal names Connect, the step the app offers there.
+        // connected", and no Restart button shows while disconnected. The
+        // refusal shows in Settings, whose button is "Apply & reconnect": it
+        // names the step and no button.
         assert!(
-            refused.message.contains("session was closed; use Connect")
+            refused
+                .message
+                .contains("session was closed; reconnect to open a new one")
                 && !refused.message.contains("try again")
-                && !refused.message.contains("Restart"),
+                && !refused.message.contains("Restart")
+                && !refused.message.contains("Connect"),
             "{}",
             refused.message
         );
@@ -2168,8 +2218,10 @@ mod tests {
     /// The wait for the session slot, which another command holds while it
     /// waits on the daemon, is bounded too. DAEMON_OPS stays held while the
     /// refresh waits: released before the read and re-taken after, two
-    /// refreshes could both read the old version and both deploy (A3).
-    #[tokio::test]
+    /// refreshes could both read the old version and both deploy (A3). On the
+    /// paused clock, so a stalled runner cannot let the slot wait expire
+    /// during the probe below.
+    #[tokio::test(start_paused = true)]
     async fn a_busy_session_slot_cannot_hold_the_operation_lock() {
         let state = DaemonState::default();
         let busy = state.lock().await;
@@ -2219,14 +2271,70 @@ mod tests {
         );
     }
 
+    /// A slot handed over after the slot wait's bound but EMPTY is not a busy
+    /// slot: no ping goes out either way, and the refusal names what a retry
+    /// would meet, "none connected", rather than sending it to find the same
+    /// empty slot under another reason.
+    #[tokio::test(start_paused = true)]
+    async fn an_empty_slot_handed_over_late_refuses_none_connected() {
+        let state = DaemonState::default();
+        let busy = state.lock().await;
+        let ops = Mutex::new(());
+
+        let mut refresh = std::pin::pin!(start_refresh(&ops, &state));
+        assert!(
+            tokio::time::timeout(REFRESH_SLOT_WAIT / 4, refresh.as_mut())
+                .await
+                .is_err(),
+            "the refresh waits on the held slot"
+        );
+        // Past the bound with the slot still held, then free it: tokio's
+        // Timeout polls the lock before its expired timer, so the refresh's
+        // next poll takes the slot late.
+        tokio::time::advance(REFRESH_SLOT_WAIT).await;
+        drop(busy);
+        let refused = tokio::time::timeout(REFRESH_STATUS_DEADLINE, refresh)
+            .await
+            .expect("the refresh must finish by itself")
+            .expect_err("an empty slot has no version to refresh against");
+        assert!(
+            refused
+                .message
+                .contains("(none connected); connect to the daemon first"),
+            "{}",
+            refused.message
+        );
+        drop(one_at_a_time(&ops).expect("the refusal releases the operation lock"));
+    }
+
+    /// Drive `fut` on the paused clock in steps of at most 1 ms. Auto-advance
+    /// moves the clock toward the next timer whenever the runtime idles, and
+    /// it idles while a frame is still in the socket: a ping can be cut
+    /// before the stub reads it, or the stub's reply read only once the clock
+    /// has jumped most of the way to the ping's deadline. A 1 ms tick raced
+    /// with `fut` caps each jump, so a socket hop costs one tick and the
+    /// stub's reply delay, not where a jump lands, decides the race with the
+    /// deadline.
+    async fn on_paused_ticks<F: std::future::Future + Unpin>(mut fut: F) -> F::Output {
+        loop {
+            tokio::select! {
+                biased;
+                out = &mut fut => return out,
+                () = tokio::time::sleep(Duration::from_millis(1)) => {}
+            }
+        }
+    }
+
     /// Contention for the session slot must not cost a healthy session its
     /// life. With one deadline for the slot wait and the ping, a slot freed
     /// just before it let the ping go out with almost no time left; the
     /// cut-off ping dropped the session, and with it its daemon-side jobs and
     /// session capabilities. The stub daemon answers every ping 0.75 s after
     /// it arrives: inside the ping's own time, and later than what a shared
-    /// deadline leaves it in either phase below.
-    #[tokio::test]
+    /// deadline leaves it in either phase below. Every clock here (the
+    /// bounds, the stub's delay, the test's waits) is a tokio timer on the
+    /// paused clock, so a stalled runner moves none of them.
+    #[tokio::test(start_paused = true)]
     async fn a_slot_freed_near_its_deadline_keeps_a_healthy_session() {
         use proxenos_proto::ipc as proto;
         const REPLY_DELAY: Duration = Duration::from_millis(750);
@@ -2259,11 +2367,11 @@ mod tests {
         let ops = Mutex::new(());
 
         // 1. The slot frees after the slot wait's bound but well inside the
-        // total. Blocking the runtime past the bound makes the late hand-over
-        // certain: the refresh's next poll finds the slot free AND its timer
-        // expired, and tokio's Timeout polls the lock first, so it gets the
-        // slot. No ping may go out then; a shared deadline sent one with
-        // ~0.45 s left.
+        // total. Advancing the clock past the bound with the slot held makes
+        // the late hand-over certain: the refresh's next poll finds the slot
+        // free AND its timer expired, and tokio's Timeout polls the lock
+        // first, so it gets the slot. No ping may go out then; a shared
+        // deadline sent one with ~0.45 s left.
         let busy = state.lock().await;
         let mut refresh = std::pin::pin!(start_refresh(&ops, &state));
         assert!(
@@ -2272,23 +2380,22 @@ mod tests {
                 .is_err(),
             "the refresh waits on the held slot"
         );
-        std::thread::sleep(REFRESH_SLOT_WAIT + (REFRESH_STATUS_DEADLINE - REFRESH_SLOT_WAIT) / 2);
+        tokio::time::advance(REFRESH_SLOT_WAIT + (REFRESH_STATUS_DEADLINE - REFRESH_SLOT_WAIT) / 2)
+            .await;
         drop(busy);
-        let late = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, refresh)
+        let late = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, on_paused_ticks(refresh))
             .await
             .expect("the refresh must finish by itself");
         assert!(
             state.lock().await.is_some(),
             "a slot handed over late must not cost the session its life"
         );
-        if let Err(refused) = &late {
-            assert!(
-                refused.message.contains("using the daemon connection"),
-                "{}",
-                refused.message
-            );
-        }
-        drop(late);
+        let refused = late.expect_err("a slot handed over late refuses the refresh");
+        assert!(
+            refused.message.contains("using the daemon connection"),
+            "{}",
+            refused.message
+        );
 
         // 2. The slot frees halfway through the slot wait: the ping keeps
         // its own time and the refresh reads the version.
@@ -2301,7 +2408,7 @@ mod tests {
             "the refresh waits on the held slot"
         );
         drop(busy);
-        let read = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, refresh)
+        let read = tokio::time::timeout(REFRESH_STATUS_DEADLINE * 5, on_paused_ticks(refresh))
             .await
             .expect("the refresh must finish by itself");
         assert!(
@@ -2309,7 +2416,7 @@ mod tests {
             "a slot freed before its bound must not cost the session its life"
         );
         let (one, running) = read.expect("a healthy daemon's answer reads the version");
-        assert_eq!(running.as_deref(), Some("0.0.0-stub"));
+        assert_eq!(running, "0.0.0-stub");
         drop(one);
         peer.abort();
     }

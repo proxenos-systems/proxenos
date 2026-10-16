@@ -422,8 +422,9 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) enum StatusWaitExpired {
-    /// Another command held the session slot past the slot wait's bound. No
-    /// ping went out and the session is untouched.
+    /// Another command held the session slot past the slot wait's bound (a
+    /// slot handed over late counts only when it holds a session). No ping
+    /// went out and the session is untouched.
     SlotBusy,
     /// The daemon did not answer the ping in time. The session is marked
     /// failed and drops when the slot is released.
@@ -439,7 +440,8 @@ pub(crate) enum StatusWaitExpired {
 ///
 /// The slot wait ends `slot_wait` after the call, and past that no ping goes
 /// out, also when the lock is handed over late (tokio's `Timeout` polls the
-/// lock before its timer). Refusing there leaves the session alone. The ping
+/// lock before its timer). Refusing there leaves the session alone. A slot
+/// handed over empty reports disconnected, late or not. The ping
 /// ends `total` after the call: more than `total - slot_wait` after it is
 /// sent, and all of `total` when the slot was free. A ping cut off there
 /// marks the connection failed, so the slot drops the session on release:
@@ -457,12 +459,15 @@ pub(crate) async fn status_within(
     let mut slot = tokio::time::timeout_at(slot_end, state.lock())
         .await
         .map_err(|_| StatusWaitExpired::SlotBusy)?;
-    if tokio::time::Instant::now() >= slot_end {
-        return Err(StatusWaitExpired::SlotBusy);
-    }
+    // An empty slot reads as disconnected however late it was handed over:
+    // no ping goes out either way, and calling it busy would send the retry
+    // to meet the same empty slot under another reason.
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());
     };
+    if tokio::time::Instant::now() >= slot_end {
+        return Err(StatusWaitExpired::SlotBusy);
+    }
     match tokio::time::timeout_at(
         start + total,
         session.round_trip(proto::client_frame::Body::Ping(proto::PingRequest {})),
