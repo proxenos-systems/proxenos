@@ -112,21 +112,6 @@ pub(crate) fn guest_env_literals(
             EnvValue::Literal(v) => {
                 // R24: refuse before it can reach a kernel command line.
                 super::validate_cmdline_env_literal(&entry.name, v)?;
-                // Firecracker's loader (linux-loader's `Cmdline`) takes only
-                // printable ASCII, so a literal R24 admits (`José`) would fail
-                // later, at the VMM's boot-source call. Refuse it here, typed;
-                // the other VM tiers carry it whole (`future/0187`).
-                if shape == GuestCmdlineShape::Firecracker
-                    && let Some(c) = v.chars().find(|c| !c.is_ascii())
-                {
-                    return Err(SandboxError::InvalidLimits(format!(
-                        "env entry {:?} cannot ride the Firecracker kernel command line: \
-                         value contains U+{:04X}, and Firecracker's command-line loader \
-                         accepts only printable ASCII",
-                        entry.name,
-                        u32::from(c)
-                    )));
-                }
                 literal_env.push(format!("{}={v}", entry.name));
             }
             EnvValue::Credential {
@@ -868,7 +853,7 @@ mod tests {
                 &spec,
                 GuestChannels::default(),
             ) {
-                Err(SandboxError::FeatureUnsupported(message))
+                Err(SandboxError::InvalidSpec(message))
                     if message.contains(&format!("{guest:?}")) && message.contains("':'") => {}
                 other => panic!(
                     "a {guest:?} tmpfs must be refused typed, naming the path and the rule; got \
@@ -937,7 +922,7 @@ mod tests {
                     );
 
                     match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                        Err(SandboxError::FeatureUnsupported(message))
+                        Err(SandboxError::InvalidSpec(message))
                             if message.contains("whitespace") => {}
                         other => panic!(
                             "{shape:?}: a guest path holding {separator:?} must be refused typed; \
@@ -1015,8 +1000,7 @@ mod tests {
             );
 
             match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                Err(SandboxError::FeatureUnsupported(message)) if message.contains("not ASCII") => {
-                }
+                Err(SandboxError::InvalidSpec(message)) if message.contains("not ASCII") => {}
                 other => panic!(
                     "{shape:?}: a guest path the kernel splits must be refused typed; got {other:?}"
                 ),
@@ -1123,7 +1107,7 @@ mod tests {
                     ..spec_with_mounts(Vec::new())
                 };
                 match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                    Err(SandboxError::InvalidLimits(message)) if message.contains(rule) => {
+                    Err(SandboxError::InvalidSpec(message)) if message.contains(rule) => {
                         assert!(!message.contains("lsm=capability"), "never echo the value");
                     }
                     other => {
@@ -1139,12 +1123,13 @@ mod tests {
         );
     }
 
-    /// R24 admits non-ASCII text a kernel reads whole (`José`), but
-    /// Firecracker's command-line loader takes only printable ASCII, so such a
-    /// literal used to fail late, at the VMM. Firecracker's door refuses it
-    /// typed, naming the code point and never the value; AVF and HCS carry it.
+    /// R24 admits non-ASCII text a kernel reads whole (`José`), and every VM
+    /// shape carries it. Firecracker used to refuse it, citing an ASCII-only
+    /// loader; release-readiness T7c measured the shipped v1.16.2 carrying
+    /// `José` and `日本` whole to the guest kernel (`future/0187`), and the
+    /// live arm `live_fc_carries_a_non_ascii_env_literal` reads it back in an exec.
     #[test]
-    fn firecracker_refuses_a_literal_its_loader_cannot_carry() {
+    fn every_vm_shape_carries_a_non_ascii_literal() {
         for value in ["Jos\u{e9}", "\u{65e5}\u{672c}"] {
             let spec = SandboxSpec {
                 env: vec![EnvEntry {
@@ -1153,19 +1138,11 @@ mod tests {
                 }],
                 ..spec_with_mounts(Vec::new())
             };
-            match guest_kernel_cmdline(
+            for shape in [
                 GuestCmdlineShape::Firecracker,
-                &spec,
-                GuestChannels::default(),
-            ) {
-                Err(SandboxError::InvalidLimits(message)) => {
-                    assert!(message.contains("printable ASCII"), "{message}");
-                    assert!(message.contains("U+"), "names the code point: {message}");
-                    assert!(!message.contains(value), "never echo the value: {message}");
-                }
-                other => panic!("Firecracker must refuse {value:?} typed, got {other:?}"),
-            }
-            for shape in [GuestCmdlineShape::MacOsVm, GuestCmdlineShape::WindowsVm] {
+                GuestCmdlineShape::MacOsVm,
+                GuestCmdlineShape::WindowsVm,
+            ] {
                 let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default())
                     .unwrap_or_else(|e| panic!("{shape:?} carries {value:?}: {e:?}"));
                 assert!(line.contains(&format!("GIT_AUTHOR_NAME={value}")), "{line}");

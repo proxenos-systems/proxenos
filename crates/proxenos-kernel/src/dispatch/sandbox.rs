@@ -863,6 +863,10 @@ pub(crate) fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, Stri
             error_codes::BAD_REQUEST,
             format!("invalid resource limits: {m}"),
         ),
+        SandboxError::InvalidSpec(m) => (
+            error_codes::BAD_REQUEST,
+            format!("invalid sandbox spec: {m}"),
+        ),
         SandboxError::KindMismatch { .. } => (
             error_codes::BAD_REQUEST,
             "operation does not apply to this sandbox kind".to_string(),
@@ -917,6 +921,11 @@ mod tests {
                 E::InvalidLimits("pids_max is zero".into()),
                 error_codes::BAD_REQUEST,
                 "invalid resource limits: pids_max is zero",
+            ),
+            (
+                E::InvalidSpec("env entry \"X\" cannot ride a kernel command line".into()),
+                error_codes::BAD_REQUEST,
+                "invalid sandbox spec: env entry \"X\" cannot ride a kernel command line",
             ),
             (
                 E::KindMismatch {

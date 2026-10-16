@@ -52,6 +52,16 @@ pub enum SandboxError {
     /// fuel set on a native-kind request).
     #[error("resource limit configuration invalid: {0}")]
     InvalidLimits(String),
+    /// The spec has a shape the targeted backend cannot carry: an env
+    /// literal that cannot ride a guest kernel command line (R24), a
+    /// command line over the backend's
+    /// ceiling, or a guest mount destination that is malformed or overlaps
+    /// the reserved guest run directory. The request is refused before any
+    /// sandbox exists; maps to `bad_request`. Its own variant so the wire
+    /// message names the spec rather than "resource limits" or "feature not
+    /// supported" (`future/0187`).
+    #[error("sandbox spec invalid: {0}")]
+    InvalidSpec(String),
     /// A backend implementation reported a host-side error
     /// (libcontainer create-failure, virtualization-framework
     /// allocation failure, Wasmtime trap, etc.). The string is

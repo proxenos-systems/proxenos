@@ -232,8 +232,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   whitespace — refused, never rewritten.
 - A VM-tier env literal is ONE kernel-cmdline token to both readers (R24): no
   whitespace, control, `"`, or character whose UTF-8 holds a byte the guest
-  kernel's `isspace` accepts (0xA0 included); Firecracker's loader also needs
-  ASCII — refused `bad_request` at create.
+  kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
+  create; non-ASCII rides whole on every VM tier, Firecracker included.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.

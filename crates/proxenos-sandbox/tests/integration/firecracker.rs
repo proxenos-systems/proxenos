@@ -1752,7 +1752,7 @@ async fn create_refuses_a_guest_path_that_would_inject() {
             }
             let err = created.unwrap_err();
             assert!(
-                matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                matches!(&err, proxenos_sandbox::SandboxError::InvalidSpec(m) if m.contains(rule)),
                 "{mount:?}: expected the typed refusal naming {rule}, got {err:?}"
             );
         }
@@ -1831,7 +1831,7 @@ async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
                     .unwrap();
             }
             assert!(
-                matches!(result, Err(proxenos_sandbox::SandboxError::FeatureUnsupported(ref message))
+                matches!(result, Err(proxenos_sandbox::SandboxError::InvalidSpec(ref message))
                     if message.contains(needle)),
                 "{guest}: expected the refusal naming {needle:?}"
             );
@@ -2846,6 +2846,59 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// `future/0187`: a non-ASCII spec env literal rides the Firecracker kernel
+/// command line whole and reaches an exec's environment, as on AVF and HCS.
+/// The refusal this replaced cited an ASCII-only loader that the shipped VMM
+/// (v1.16.2) does not have. The VM is destroyed before any assertion, so a
+/// red run leaks no VMM. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_carries_a_non_ascii_env_literal() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let spec = SandboxSpec {
+        env: vec![
+            EnvEntry {
+                name: "GIT_AUTHOR_NAME".into(),
+                value: EnvValue::Literal("Jos\u{e9}".into()),
+            },
+            EnvEntry {
+                name: "PROXENOS_T7C_CJK".into(),
+                value: EnvValue::Literal("\u{65e5}\u{672c}".into()),
+            },
+        ],
+        ..live_vm_spec()
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create admits a non-ASCII literal on Firecracker");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let echo = exec_sh(
+        &fx,
+        sandbox.id,
+        "printf '%s|%s' \"$GIT_AUTHOR_NAME\" \"$PROXENOS_T7C_CJK\"",
+    )
+    .await;
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+    assert_eq!(
+        out(&echo),
+        "Jos\u{e9}|\u{65e5}\u{672c}",
+        "the exec must see both literals whole"
+    );
 }
 
 /// The byzantion/8.4 live egress arms (the v1.0/3.8 E2E shape on the

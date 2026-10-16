@@ -2713,7 +2713,7 @@ mod tests {
                     &plan_spec(vec![mount], NetworkingMode::None, vec![]),
                 );
                 assert!(
-                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                    matches!(result, Err(SandboxError::InvalidSpec(ref message))
                         if message.contains(needle)),
                     "{guest}: the create plan must refuse before any AVF call"
                 );
@@ -3360,7 +3360,7 @@ mod tests {
                 let expected =
                     super::super::check_guest_mount_path(std::path::Path::new(guest)).unwrap_err();
                 assert!(
-                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                    matches!(result, Err(SandboxError::InvalidSpec(ref message))
                         if message == &expected),
                     "{guest:?}: {result:?}"
                 );
@@ -3436,7 +3436,7 @@ mod tests {
             for mount in mounts {
                 let spec = plan_spec(vec![mount.clone()], NetworkingMode::None, vec![]);
                 match backend.plan_create(id, &spec) {
-                    Err(SandboxError::FeatureUnsupported(message)) if message.contains(rule) => {}
+                    Err(SandboxError::InvalidSpec(message)) if message.contains(rule) => {}
                     Err(other) => panic!("{guest:?} {mount:?}: wrong refusal {other:?}"),
                     Ok(plan) => panic!(
                         "{guest:?} {mount:?}: must be refused naming {rule}; the plan carried {:?}",
