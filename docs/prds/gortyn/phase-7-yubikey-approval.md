@@ -2496,10 +2496,10 @@ verifiers. No critical, no major; 18 minor, 2 downgraded to nit, 3 nit rows,
 5 refuted. The operator approved every disposition on 2026-10-15. The
 behaviour fixes land on `gortyn/7-security-fixes` (a sub-PR after the
 record), each pinned and proved red under a splice of its fix; the DARK
-switch stays Dark until every disposition lands (that sub-PR merged, the
-items owed by 7.4 landed, S6 and S7 measured and dispositioned). Where a fix changes a stated
-fact (decision 6's step (1), S3; decision 18's trust note, S2), the fix
-sub-PR amends the text, dated.
+switch stays Dark until every disposition that precedes the flip lands
+(that sub-PR merged, the items owed by 7.4 landed, S6 and S7 measured and
+dispositioned). Where a fix changes a stated fact (decision 6's step (1),
+S3; decision 18's trust note, S2), the fix sub-PR amends the text, dated.
 
 ## References
 
