@@ -45,8 +45,9 @@ proxenos-mesh-cert = { workspace = true, optional = true }
 # `net`: UnixStream/UnixListener (unix) AND the Windows named-pipe + TcpStream
 # adoption paths (v1.0/phase-12 M12.1). `time`: the named-pipe client's
 # ERROR_PIPE_BUSY retry sleep. Both were previously satisfied only by workspace
-# feature-unification; declare them explicitly here.
-tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
+# feature-unification; declare them explicitly here. `rt`: the trusted-file boot
+# reads' `spawn_blocking` (gortyn/phase-8 #676 round 1).
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
 

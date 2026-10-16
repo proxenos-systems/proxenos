@@ -365,14 +365,17 @@ pub fn is_sharing_violation(error: &io::Error) -> bool {
 /// returned; every other outcome returns at once. The boot callers take only
 /// NotFound as "none yet" and refuse every other failure, so a file still
 /// held after the bound refuses startup.
-pub async fn retry_boot_read(
-    mut read: impl FnMut() -> io::Result<Vec<u8>>,
+pub async fn retry_boot_read<Read>(
+    mut read: impl FnMut() -> Read,
     held: impl Fn(&io::Error) -> bool,
     pause: std::time::Duration,
-) -> io::Result<Vec<u8>> {
+) -> io::Result<Vec<u8>>
+where
+    Read: std::future::Future<Output = io::Result<Vec<u8>>>,
+{
     let mut attempt = 1;
     loop {
-        match read() {
+        match read().await {
             Err(e) if held(&e) && attempt < BOOT_READ_ATTEMPTS => {
                 attempt += 1;
                 tokio::time::sleep(pause).await;
@@ -383,12 +386,22 @@ pub async fn retry_boot_read(
 }
 
 /// [`read_trusted_file_and_dir`](crate::read_trusted_file_and_dir) at boot:
-/// [`retry_boot_read`] over it, with
-/// [`is_sharing_violation`] and [`BOOT_READ_RETRY_PAUSE`]. For the snapshot's
-/// boot read and the grant set's boot check.
+/// [`retry_boot_read`] over it, with [`is_sharing_violation`] and
+/// [`BOOT_READ_RETRY_PAUSE`]. For the root's and the snapshot's boot reads and
+/// the grant set's boot check. Each attempt runs on the blocking pool (#676
+/// round 1): the open, the owner and DACL reads and the read are synchronous
+/// Win32 calls, kept off the async runtime thread as the tick reads keep
+/// theirs. A failed blocking task is a failed read, never "absent".
 pub async fn read_trusted_file_and_dir_at_boot(path: &Path) -> io::Result<Vec<u8>> {
     retry_boot_read(
-        || crate::read_trusted_file_and_dir(path),
+        || {
+            let path = path.to_path_buf();
+            async move {
+                tokio::task::spawn_blocking(move || crate::read_trusted_file_and_dir(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(io::Error::other(e)))
+            }
+        },
         is_sharing_violation,
         BOOT_READ_RETRY_PAUSE,
     )
@@ -1441,7 +1454,8 @@ mod tests {
             let got = retry_boot_read(
                 || {
                     count += 1;
-                    reads.pop_front().expect("the script ran out")
+                    let read = reads.pop_front().expect("the script ran out");
+                    async move { read }
                 },
                 |e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION),
                 std::time::Duration::ZERO,
@@ -1468,6 +1482,47 @@ mod tests {
         )));
         assert!(
             BOOT_READ_RETRY_PAUSE * (BOOT_READ_ATTEMPTS - 1) <= std::time::Duration::from_secs(1)
+        );
+    }
+
+    /// #676 round 1, on every lane: each boot attempt's read (the
+    /// synchronous Win32 open, owner and DACL reads and read) runs on the
+    /// blocking pool, never on the async runtime thread, and a failed
+    /// blocking task is a failed read.
+    #[test]
+    fn each_boot_read_attempt_runs_on_the_blocking_pool() {
+        let code: String = include_str!("dir_custody.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let body = code
+            .split_once(concat!(
+                "pub async fn read_trusted_file_and_dir_at_boot",
+                "(path: &Path)"
+            ))
+            .expect("the boot reader")
+            .1
+            .split_once("\n}\n")
+            .expect("the boot reader is unclosed")
+            .0;
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            body.contains(concat!(
+                "tokio::task::spawn_blocking(move || crate::read_trusted_file",
+                "_and_dir(&path))"
+            )),
+            "{body}"
+        );
+        assert!(
+            body.contains(".unwrap_or_else(|e| Err(io::Error::other(e)))"),
+            "{body}"
+        );
+        assert_eq!(
+            body.matches("read_trusted_file_and_dir(").count(),
+            1,
+            "the read happens only inside the blocking task: {body}"
         );
     }
 

@@ -879,12 +879,11 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
             return Err(refused(path, "it has no directory to judge".to_string()).into());
         }
     };
-    let mut file = match opened {
-        Ok(file) => file,
-        Err(absent) if absent.kind() == io::ErrorKind::NotFound => {
-            let Some(dir) = dir else {
-                return Err(absent);
-            };
+    // One absent path per reader: `config.toml`'s returned above; this arm
+    // is the directory-judging reader's.
+    let mut file = match (opened, dir) {
+        (Ok(file), _) => file,
+        (Err(absent), Some(dir)) if absent.kind() == io::ErrorKind::NotFound => {
             // Absent only beside the FIRST EXISTING directory above it, judged
             // by the file rule: whoever could delete the file, or a directory
             // holding it, must not make it read as absent.
@@ -915,7 +914,7 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
             }
             return Err(refused(path, "no directory above it exists to judge".to_string()).into());
         }
-        Err(e) => return Err(e),
+        (Err(e), _) => return Err(e),
     };
     let read = read_handle_security(&file).map_err(|e| {
         refused(

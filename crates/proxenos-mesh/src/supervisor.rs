@@ -4457,12 +4457,13 @@ impl MeshSupervisor {
         // it, are judged on the handle the bytes come from; nothing else pins
         // the root, so a replaced one would be the anchor every snapshot and
         // grant set verifies against. Off Windows, `std::fs::read`.
-        let root_pub =
-            proxenos_ipc::read_trusted_file_and_dir(&cfg.root_pub_path).map_err(|e| {
-                MeshStartError::RootPub {
-                    path: cfg.root_pub_path.display().to_string(),
-                    source: e,
-                }
+        // #676 round 1: through the boot reader, like the snapshot below, so a
+        // courier's copy holding the root open is retried before it refuses.
+        let root_pub = proxenos_ipc::read_trusted_file_and_dir_at_boot(&cfg.root_pub_path)
+            .await
+            .map_err(|e| MeshStartError::RootPub {
+                path: cfg.root_pub_path.display().to_string(),
+                source: e,
             })?;
         // R4b (`docs/future/0215`): the cached voucher rides the first bind
         // only if it names THIS root. After a root switch that kept the
@@ -4805,6 +4806,15 @@ impl MeshSupervisor {
     /// cache file from this verdict) cannot mix two supervisors' answers.
     pub fn voucher_judgment(&self) -> crate::endpoint::VoucherJudgment {
         self.voucher_judgment.clone()
+    }
+
+    /// The pinned root (SEC1) `start` read in custody and anchored the
+    /// install gate on (#676 round 1): the daemon's ONE copy of it. Every
+    /// other verifier, the grant-set installer first, takes these bytes, so
+    /// no second read can disagree with the supervisor's or fail where it
+    /// passed.
+    pub fn root_pub_sec1(&self) -> Vec<u8> {
+        self.core.root_pub.clone()
     }
 
     /// The relay-credential handle (byzantion/10.5a): the daemon's voucher
@@ -14493,17 +14503,26 @@ mod tests {
     fn the_supervisor_reads_the_trust_chain_only_through_the_custody_reader() {
         let code = production_code();
         let reader = concat!("proxenos_ipc::read_trusted_file", "_and_dir(");
-        assert_eq!(code.matches(reader).count(), 2, "root, tick");
+        assert_eq!(code.matches(reader).count(), 1, "the tick");
         let boot = concat!("proxenos_ipc::read_trusted_file", "_and_dir_at_boot(");
-        assert_eq!(code.matches(boot).count(), 1, "the boot snapshot, retried");
+        assert_eq!(
+            code.matches(boot).count(),
+            2,
+            "the root and the snapshot, retried"
+        );
         assert!(!code.contains("fs::read("), "no plain read remains");
         // Whitespace-blind: rustfmt decides where the `let` wraps.
         let squashed = code.split_whitespace().collect::<Vec<_>>().join(" ");
         let root = concat!(
             "let root_pub = proxenos_ipc::read_trusted_file",
-            "_and_dir(&cfg.root_pub_path).map_err(|e| {"
+            "_and_dir_at_boot(&cfg.root_pub_path) .await .map_err("
         );
-        assert_eq!(squashed.matches(root).count(), 1, "the root read");
+        assert_eq!(squashed.matches(root).count(), 1, "the root read, retried");
+        // #676 round 1: the daemon's other verifiers take THIS root.
+        assert!(
+            squashed
+                .contains("pub fn root_pub_sec1(&self) -> Vec<u8> { self.core.root_pub.clone() }")
+        );
     }
 
     /// The boot snapshot read (Astra pre-check and delta): read through the

@@ -1818,12 +1818,13 @@ async fn daemon_main() -> anyhow::Result<()> {
         // the dormancy gate (contract resolution 1). The root it POSTs comes
         // from the started supervisor instead (R4b, below).
         let entitlement_inputs = (cfg.relay_urls.clone(), state_dir.join("mesh"));
-        // gortyn/1.1: the grant-set poller's inputs, captured for the same
+        // gortyn/1.1: the grant-set poller's cadence, captured for the same
         // reason — `start` consumes the config. `poll_interval` is ONE knob for
         // the snapshot and the grant set alike: a seat's two signed artifacts
         // arrive by the same courier and there is no reason for an operator to
-        // tune two cadences.
-        let grant_set_inputs = (cfg.root_pub_path.clone(), cfg.poll_interval);
+        // tune two cadences. Its root anchor is NOT captured: it is the
+        // supervisor's own (#676 round 1, below).
+        let grant_poll_interval = cfg.poll_interval;
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
@@ -1955,47 +1956,25 @@ async fn daemon_main() -> anyhow::Result<()> {
         // that honestly answers "nothing installed" instead of a task that
         // could only ever park. Install still runs in every ENFORCEMENT posture,
         // `off` included — posture is not the gate, enrollment is.
-        {
-            let (root_pub_path, poll_interval) = grant_set_inputs;
-            match proxenos_ipc::read_trusted_file_and_dir(&root_pub_path) {
-                Ok(root_pub_sec1) => {
-                    tasks.spawn(grants::grant_set_file_task(
-                        grant_plane.clone(),
-                        audit.clone(),
-                        root_pub_sec1,
-                        grant_settings.set_path.clone(),
-                        poll_interval,
-                        // gortyn/1.1 Chunk D (ADR 0029 decision 4): the
-                        // install-triggered sweep — a strictly-newer install
-                        // wakes the supervisor's sweep so a revocation-by-
-                        // omission never waits out a poll tick.
-                        Some(supervisor.grant_sweep_client()),
-                        serve_agent,
-                        shutdown.clone(),
-                    ));
-                }
-                // Astra review A8-02: the root passed custody in `start` a
-                // moment ago, so failing it now means it changed since: refuse
-                // startup rather than verify every grant set against a file
-                // another account may have just written.
-                Err(e) if proxenos_ipc::custody_refusal(&e).is_some() => {
-                    return Err(anyhow::Error::new(e).context(format!(
-                        "read the pinned mesh root at {}",
-                        root_pub_path.display()
-                    )));
-                }
-                // Unreachable in practice — `start` above already hard-failed
-                // on an unreadable pinned root. Handled rather than unwrapped
-                // so a future reordering degrades to "no grant sets install"
-                // instead of a panic (the entitlement task's posture).
-                Err(e) => tracing::warn!(
-                    target: "grants",
-                    error = %e,
-                    path = %root_pub_path.display(),
-                    "pinned root unreadable; no grant set can be verified on this seat"
-                ),
-            }
-        }
+        //
+        // Its root anchor is the supervisor's own copy (#676 round 1): the bytes
+        // `start` read in custody, after the sharing retry, and anchored the
+        // install gate on, refusing startup had that read failed. ONE root: no
+        // second read that could disagree with it, or fail into a seat that
+        // runs with no poller and so denies every grant under `on`.
+        tasks.spawn(grants::grant_set_file_task(
+            grant_plane.clone(),
+            audit.clone(),
+            supervisor.root_pub_sec1(),
+            grant_settings.set_path.clone(),
+            grant_poll_interval,
+            // gortyn/1.1 Chunk D (ADR 0029 decision 4): the install-triggered
+            // sweep — a strictly-newer install wakes the supervisor's sweep so
+            // a revocation-by-omission never waits out a poll tick.
+            Some(supervisor.grant_sweep_client()),
+            serve_agent,
+            shutdown.clone(),
+        ));
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }
@@ -2760,13 +2739,14 @@ mod main_rs_code_tests {
         );
     }
 
-    /// Astra review A8-02 and the pre-check, on every lane: main checks the
-    /// grant set's custody once, after the store opens and BEFORE the first
-    /// task is spawned (a refusal leaves nothing to drain), gated on the mesh
-    /// table; its mesh block reads the pinned root again through the custody
-    /// reader and refuses startup on a custody refusal there BEFORE the arm
-    /// that only WARNs for any other failure. No plain read of the root
-    /// remains in main.
+    /// Astra review A8-02, the pre-check and #676 round 1, on every lane:
+    /// main checks the grant set's custody once, after the store opens and
+    /// BEFORE the first task is spawned (a refusal leaves nothing to drain),
+    /// gated on the mesh table. Main reads the pinned root NOWHERE: the
+    /// grant-set poller takes the supervisor's own copy
+    /// (`supervisor.root_pub_sec1()`), the bytes `start` read in custody and
+    /// refused startup on failing, so no second read can fail into a seat
+    /// that runs but denies every grant.
     #[test]
     fn main_reads_the_root_and_the_grant_set_in_custody_before_the_poller() {
         let code = super::main_rs_code();
@@ -2799,32 +2779,31 @@ mod main_rs_code_tests {
                 None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
             }
         }
-        let root = at(
-            concat!(
-                "match proxenos_ipc::read_trusted_file",
-                "_and_dir(&root_pub_path) {"
-            ),
-            check,
+        // One root: no read of it in main, the poller handed the supervisor's.
+        let production = code
+            .split_once(concat!("#[cfg(test)]\n", "fn main_rs_code()"))
+            .expect("main's production half")
+            .0;
+        for read in [
+            "read_trusted_file_and_dir(",
+            "read_trusted_file_and_dir_at_boot(",
+            "fs::read(",
+            "root_pub_path",
+        ] {
+            assert!(!production.contains(read), "main reads the root: `{read}`");
+        }
+        let squashed = production.split_whitespace().collect::<Vec<_>>().join(" ");
+        let task = squashed
+            .split_once(concat!("tasks.spawn(grants::", "grant_set_file_task("))
+            .expect("the poller is spawned")
+            .1
+            .split_once("));")
+            .expect("the spawn is unclosed")
+            .0;
+        assert!(
+            task.contains("audit.clone(), supervisor.root_pub_sec1(), grant_settings.set_path"),
+            "the poller verifies against the supervisor's root: {task}"
         );
-        let spawned = at(
-            concat!("tasks.spawn(grants::", "grant_set_file_task("),
-            root,
-        );
-        let refused = at(
-            concat!(
-                "Err(e) if proxenos_ipc::custody_refusal",
-                "(&e).is_some() => {"
-            ),
-            spawned,
-        );
-        let returned = at(
-            concat!("return Err(anyhow::Error::new(e)", ".context("),
-            refused,
-        );
-        let warned = at(concat!("Err(e) => tracing::", "warn!("), returned);
-        assert!(check < root && root < spawned && spawned < refused && refused < returned);
-        assert!(returned < warned);
-        assert!(!code.contains(concat!("fs::read", "(&root_pub_path)")));
     }
 
     /// Main drains the agent tracker before `Store::close`, UNGATED (moved

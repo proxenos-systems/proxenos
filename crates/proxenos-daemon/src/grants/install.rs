@@ -1658,7 +1658,10 @@ mod tests {
         for (case, reads, starts) in rows {
             let mut reads: VecDeque<std::io::Result<Vec<u8>>> = reads.into();
             let read = proxenos_ipc::retry_boot_read(
-                || reads.pop_front().expect("the script ran out"),
+                || {
+                    let read = reads.pop_front().expect("the script ran out");
+                    async move { read }
+                },
                 |e| e.raw_os_error() == Some(proxenos_ipc::ERROR_SHARING_VIOLATION),
                 Duration::ZERO,
             )
