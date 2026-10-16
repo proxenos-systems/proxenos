@@ -607,10 +607,8 @@ pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
 ///   ctype table counts 0xA0 (Latin-1's no-break space) as a space — a byte
 ///   inside many characters' UTF-8 (`à` is `C3 A0`), so a path the entrypoint
 ///   reads as one token is two to the kernel, the second a kernel parameter
-///   of the author's choosing (`lsm=…`). ASCII rather than the env
-///   literals' byte rule because a path is spelled by an author, not
-///   carried as user text, and one rule keeps a recipe portable across
-///   tiers;
+///   of the author's choosing (`lsm=…`). One rule keeps a recipe portable
+///   across tiers;
 /// - not the guest root: a mount at `/` would hide the image the sandbox
 ///   boots from, and `/` is exactly the RW entry the `:` forgery minted;
 /// - already in normal form ([`normalize_guest_path`]): no empty, `.` or `..`

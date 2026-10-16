@@ -1,7 +1,7 @@
 section: Changed
 
-- **Firecracker sandboxes now accept non-ASCII env values, and a spec the
-  backend cannot carry reads "invalid sandbox spec".** A literal such as
+- **Firecracker sandboxes now accept non-ASCII env values, and a malformed
+  sandbox spec reads "invalid sandbox spec".** A literal such as
   `GIT_AUTHOR_NAME=José` used to be refused on the Linux micro-VM tier; it
   now reaches the sandbox as it does on macOS and Windows. Separately, an
   env value that cannot ride a VM's kernel command line, a command line over

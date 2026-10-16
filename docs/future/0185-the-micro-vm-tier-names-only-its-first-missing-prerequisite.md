@@ -4,12 +4,12 @@
 > **Kind:** deferred-refinement
 > **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). When the
-> Firecracker tier is absent, proxd's startup log and the `unavailable` refusal
-> name ONE reason: the first check that failed. The checks run in order:
-> `/dev/kvm`, then the `firecracker` binary and its version, then the embedded
-> guest image. So a seat missing both the VMM and the guest reports only the
-> VMM. Fixing that one problem then reveals the next on the following restart.
-> Seen on odin's dogfood seat on 2026-10-01.
+> Firecracker tier was absent, proxd's startup log and the `unavailable` refusal
+> named ONE reason: the first check that failed (`/dev/kvm`, then the
+> `firecracker` binary and its version, then the embedded guest image). So a
+> seat missing both the VMM and the guest reported only the VMM, and fixing it
+> revealed the next on the following restart. Seen on odin's dogfood seat on
+> 2026-10-01. Since T7c every check runs and the reason names each one.
 > **First flagged:** the Firecracker guest-in-bundles work
 > (`ci/firecracker-guest-in-bundles`, 2026-10-01).
 > **Trigger:** an operator who misses a second missing prerequisite, or the
