@@ -267,7 +267,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   - Only NotFound is absent. A refusal at startup refuses startup. At a
     later poll it keeps the last verified set and WARNs once per refused
     file, and a refused grant set appends `grant.set_rejected` (reason
-    `custody_refused`).
+    `custody_refused`); if that append fails, a later poll that still
+    refuses the file WARNs and appends it.
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
     `Store::open`, and their Windows rigs.
@@ -280,7 +281,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   the file's version (modification time and length) changes from the last
   reported, re-armed when the file reads or is absent again, except that a
   Windows sharing or lock violation counts only when the file is still held
-  at the next poll.
+  at the next poll. A row whose append fails is not counted: a later poll
+  that still finds the file unread WARNs and appends it.
 - **proxd's wait for its blocking jobs after the drain is bounded** by
   `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
   a normal return and on an unwind, and stays under launchd's 5 s grace. A

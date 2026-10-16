@@ -353,8 +353,8 @@ pub(crate) async fn install_grant_set(
 /// `append_or_log`'s level, text and fields (under this module's target) and
 /// never fails the caller; the install gate's callers ignore the answer, and
 /// [`GrantSetPoller::on_read`] re-arms its budget on it, so a row it lost is
-/// appended at the next poll that still finds the file unread rather than
-/// counted as reported.
+/// appended at a later poll that still finds the file unread (or, for a
+/// custody refusal, still refuses it) rather than counted as reported.
 async fn audit_rejection(
     audit: &dyn AuditLog,
     reason: &str,
@@ -484,8 +484,9 @@ impl GrantSetPoller {
     /// ruled noise over silence, because each tighter re-arm tried here let
     /// a new, unread version go unreported (the record's rulings round). Only
     /// a row that lands spends the budget: one whose append fails leaves its
-    /// refusal or failure unreported, so the next poll that still finds the
-    /// file unread WARNs and appends it (#676's narrowed review).
+    /// refusal or failure unreported, so a later poll that still refuses the
+    /// file, or still finds it unread, WARNs and appends it (#676's narrowed
+    /// review; a held first poll in between is quiet).
     ///
     /// A Windows sharing or lock violation at one poll is a copy still
     /// writing the file: it is not reported, and the next poll reads the file
@@ -2094,9 +2095,9 @@ mod tests {
     }
 
     /// #676's narrowed review: a `custody_refused` or `read_failed` row whose
-    /// append fails is not counted as reported, so the next poll that still
-    /// finds the file unread appends it, and from then on the budget holds as
-    /// before. The loss is logged with `append_or_log`'s level, text and
+    /// append fails is not counted as reported, so a later poll that still
+    /// refuses the file, or still finds it unread, appends it, and from then
+    /// on the budget holds as before. The loss is logged with `append_or_log`'s level, text and
     /// fields.
     #[tokio::test]
     async fn a_lost_unread_file_row_is_appended_at_the_next_poll_table() {

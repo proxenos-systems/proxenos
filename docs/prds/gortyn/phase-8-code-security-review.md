@@ -846,7 +846,13 @@ none is a loosening:
    files' directory takes the file rule at the read, `config.toml`'s being
    the state directory, which `Store::open` judges by the directory rule
    (R-D); and the checklist line says the state dir and store files are
-   judged by name, the read files on their read handle (R-E). The trust-file check behind the narrowing:
+   judged by name, the read files on their read handle (R-E). After
+   #676's narrowed review the operator approved a split and two more
+   amendments (2026-10-16): the every-OS clause left the checklist line
+   for a headline in `.claude/rules/mesh.md`, and both bullets now say
+   that a row whose append fails is appended at a later poll that still
+   refuses the file or finds it unread (§The #676 review round). The
+   trust-file check behind the narrowing:
    - `config.toml`, the root, the snapshot and the grant set each refuse
      startup when present but unreadable, on every OS;
    - `ssh\host-pins` is read per use, never at startup, so an unreadable
@@ -1151,9 +1157,9 @@ outcome is the operator's ruling (2026-10-16):
 | 1 | `install.rs:547`: the unread-file budget keys on the file's version, which an account outside custody controls, so touching or appending to a refused file rows every poll; the `GrantSetSource` doc called the budget a bound | **doc**: the `GrantSetSource` and `on_read` docs say the budget bounds no such writer; a stated residual, folded into `future/0313`. No rate bound |
 | 2 | `install.rs:741`: the boot read retries only a sharing violation (os error 32), so a byte-range lock (33) at boot refuses startup at once, and the one-poll grace's reason ("five times the boot read's ~1 s retry") does not hold for a lock | **doc** `34b57811`: the `on_read` doc and ruling 4 corrected. The boot case is a stated residual, owed — the phase-8 close triage |
 | 3 | `install.rs:506`: after R-B's revert, a holder that keeps writing under its hold rows every poll, and no residual or `future/` item says so | **doc**: a stated residual, folded into `future/0313` |
-| 4 | `install.rs:533`: the budget was spent before the row was appended, so a failed append lost the row for good while the budget counted it reported | **fixed** `34b57811`: only a row that lands spends the budget. A failed append clears the read-failure budget or resets the custody latch, so the next poll that still finds the file unread WARNs and appends it. Pin: `grants::install::tests::a_lost_unread_file_row_is_appended_at_the_next_poll_table` (every lane, both reasons) |
+| 4 | `install.rs:533`: the budget was spent before the row was appended, so a failed append lost the row for good while the budget counted it reported | **fixed** `34b57811`: only a row that lands spends the budget. A failed append clears the read-failure budget or resets the custody latch, so a later poll that still refuses the file, or still finds it unread, WARNs and appends it (a held first poll in between is quiet). Pin: `grants::install::tests::a_lost_unread_file_row_is_appended_at_the_next_poll_table` (every lane, both reasons) |
 | 5 | `install.rs:386`: the read-failure budget copies `RefusalLatch`'s rule | **not changed**: folding it into the latch is `future/0312`'s fix shape (the pre-check's #12) |
-| 6 | `CLAUDE.md:157`: a mesh and grant-plane headline sits in the root checklist, not in `.claude/rules/mesh.md` | **split**: the Windows custody part stays in the checklist, and the every-OS clause moves to `.claude/rules/mesh.md` as a headline (the texts await approval) |
+| 6 | `CLAUDE.md:157`: a mesh and grant-plane headline sits in the root checklist, not in `.claude/rules/mesh.md` | **split**, texts approved by the operator (2026-10-16): the Windows custody part stays in the checklist, and the every-OS clause moves to `.claude/rules/mesh.md` as a headline, "(only NotFound is absent)" added so it stands alone |
 | 7 | `tools/fleet/test-mesh.md:124`: the maintenance-install note names only `read_failed` | **fixed** `34b57811`: it names both reasons, as the grant-ceremony runbook does |
 | 8 | `install.rs:484`: the error is classified in five separate passes | **not changed**: it goes with `future/0312`'s rework |
 
@@ -1179,6 +1185,7 @@ the elevated ssh logon). The baseline was 24/24 before and after, and
 W13 and W14 stayed GREEN as predicted. Transcript
 `splice-676-5e487e1c-mjolnir.txt`, sha256
 `32e9f67b706941c191a465b5e544321600ae744037d0af2d13e191daccf78ddb`.
+Every later commit changes only comments and docs.
 
 SV-R1's claims check found wording slips in the round's comments and
 docs, and all of them are fixed in `5e487e1c`.

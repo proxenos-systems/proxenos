@@ -156,8 +156,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
 - Windows state-dir custody: the state dir and store files (by name), and
   `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
-  handle) are judged (owner + DACL) before use; only NotFound is absent; an
-  unreadable mesh snapshot or grant set refuses start on every OS.
+  handle) are judged (owner + DACL) before use; only NotFound is absent.
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every
