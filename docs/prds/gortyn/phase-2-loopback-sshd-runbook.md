@@ -387,9 +387,9 @@ directory holding the script:
     lets users create files and the SYSTEM task runs a script from there. An
     existing root with any other owner or entry refuses. So does a root that
     held an entry before its ACL landed: it stays protected, marked
-    `refused`, until it is removed by hand. `arm` and the callback re-check
-    the root, and a generation's files are created new (a name that already
-    exists refuses).
+    `refused`, until it is removed by hand. `arm`, `revert` and the callback
+    re-check the root before they read anything beneath it, and a
+    generation's files are created new (a name that already exists refuses).
   - It claims a fresh generation and records `sshd_config` byte for byte,
     plus its sha256. It does not record the firewall rule: the flip never
     changes it (decision 9 as amended), and the dead-man restores only what
@@ -449,7 +449,12 @@ attempt): run `revert` at the console.
   `revert` also on `verified` (the planned reopen).
 - A callback whose restore fails retries it, 3 attempts 60 s apart, inside
   the task's 45 min limit; then it fails and leaves the generation for
-  `revert`.
+  `revert`. The steps before the restore (reading the root's ACL and
+  `current`, the two claims) share 3 attempts of their own, the same 60 s
+  apart, because the task's triggers are one-shot: a transient fault there
+  would otherwise leave the flip in place until the next boot. A root that
+  reads and fails its check is never retried: it refuses at once (below,
+  "A refused state root"). A log write that fails never stops a rollback.
 - A callback that wins the separate `arming-<G>` claim first means `arm`
   refuses.
 - A callback that loses it waits while the recorded arm process is alive,
@@ -490,7 +495,8 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   after three checks: the record (`before.txt`) is complete; the recorded
   copy (`gen-<G>\sshd_config.before`) still hashes to the sha256 `deadman`
   recorded (G5's, on mjolnir); and `sshd -t` accepts that copy. A failed
-  check refuses and writes nothing (restore by hand, below). It restarts
+  check refuses and writes nothing (restore by hand, "A refused state
+  root" below: a copy that fails its hash is not one to copy back). It restarts
   sshd whenever `arm` got as far as its claim, even when the bytes are
   already back. It leaves the firewall rule alone, as the flip did.
 - It cancels the task and releases the generation, keeping the decision and
@@ -498,11 +504,37 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 - It is idempotent and safe on a generation that never armed. A generation
   with no `before.txt` is released, unless its `arming-<G>`/`armed-<G>`
   tombstones show `arm` ran: then it refuses (restore by hand, below).
-- With the checkout unavailable: copy
+- **A refused state root.** Before it reads `current` or anything else
+  beneath the root, `revert` checks it as `arm` and the callback do: owned
+  by SYSTEM or Administrators, a protected ACL granting no one else, not a
+  junction or link, no `refused` marker. A root that fails restores
+  nothing, and `revert` says so: its `before.txt` and `sshd_config.before`
+  may not be the ones `deadman` wrote, so nothing in it is copied back,
+  by `revert` or by hand. A read of the ACL that fails is not a refusal:
+  rerun `revert`. By hand, elevated at the console, using nothing from the
+  root:
+  1. If `C:\ProgramData\ssh\sshd_config` holds the flip's three lines
+     (`# proxenos-loopback-sshd <G> (gortyn/8.4): loopback only`, then
+     `ListenAddress 127.0.0.1` and `ListenAddress ::1`), delete exactly
+     those three, editing in place so the file keeps its ACL; line endings
+     aside (it writes the file's own throughout), the flip changed nothing
+     else. Run `& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -t`
+     (no output means it parses), then `Restart-Service sshd`. With no such
+     lines, the flip never landed: leave the file alone.
+  2. Remove the dead-man task: `Get-ScheduledTask -TaskPath '\Proxenos\' |
+     Where-Object TaskName -like 'proxenos-loopback-deadman-*' |
+     Unregister-ScheduledTask -Confirm:$false`.
+  3. Copy the root aside for the record if it was refused for a planted
+     entry, then remove it (`Remove-Item -Recurse -Force
+     C:\ProgramData\proxenos-loopback-sshd`); the next `deadman` makes it
+     afresh.
+- With the checkout unavailable, and only for a root and a record `revert`
+  would accept: copy
   `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over
   `C:\ProgramData\ssh\sshd_config` and run `Restart-Service sshd`. Later,
   run `revert` from a checkout to clear the task and the generation.
-  Escalation when a dead-man does not fire: the console.
+  Otherwise, the steps above. Escalation when a dead-man does not fire: the
+  console.
 
 **Session 0 (PRD §Risks).**
 
