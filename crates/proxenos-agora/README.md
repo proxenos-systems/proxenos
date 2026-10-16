@@ -29,10 +29,13 @@ deployment-authored snapshot file (re-read on SIGHUP; the service never
 writes it). Restart ⇒ deny-all until re-fed by the deploy channel. The
 operational event stream (JSONL) is deployment-configurable; a strict-ZDR
 deployment ships it off-box or disables it. Disabling it is only half the
-mitigation, because every event is also traced: slot-attributed events (the
-ones naming a tenant `root_pub_hash`) trace at `debug` and so stay off a
-journal under the default `info` filter, but a deployment that raises
-`RUST_LOG` to `debug` puts the paying roster on disk with the sink unset.
+mitigation, because every event is also traced. Every access event names a
+device's endpoint id (and a slot-attributed one a tenant's `root_pub_hash`),
+so all of them trace at `debug` and stay off a journal under the default
+`info` filter; a deployment that raises `RUST_LOG` to `debug` puts them on
+disk with the sink unset. The journal formatter prints no span fields (iroh's
+`conn` span carries the client's IP and port), and `iroh_relay` is held at
+`error` whatever `RUST_LOG` says (`future/0188`; `src/logging.rs`).
 
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because

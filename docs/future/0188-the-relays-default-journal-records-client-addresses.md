@@ -1,6 +1,6 @@
 # future/0188 — The relay's default journal records client addresses with endpoint ids
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** **Gate RELEASE** via the free-tier track (T8) of the
 > release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
@@ -15,6 +15,9 @@
 > **Related:** `docs/prds/byzantion/phase-2-fleet-coordination.md` (the agora
 > data inventory, item 3), ADR 0012 §2, the ADR 0028 amendment (ratified 2026-10-15),
 > `future/0189` (the same class of gap at the entitlement service).
+> **Resolved:** release-readiness/T8.1 (2026-10-16) — option 1 shipped: no span
+> fields on any line, `iroh_relay` held at `error`, every access line at
+> `debug`. Option 2's journal bound is ops (N16, `future/0283`). See the close.
 
 ## What is true today
 
@@ -57,3 +60,30 @@ has not been checked.
    relay hosts. This is ops configuration, and works with or without option 1.
 3. **Name the journal in the inventory** as a retention channel, with its bound.
    This is needed whichever of 1 or 2 is chosen.
+
+## Close (release-readiness/T8.1, 2026-10-16)
+
+- **Shipped:** option 1, in `crates/proxenos-agora/src/logging.rs`.
+  - The subscriber's formatter writes the time, level, target and the
+    event's own fields. It writes no span context, so iroh's `conn{peer=…}`
+    reaches no line. ANSI colour is off.
+  - `iroh_relay=error` is added after `RUST_LOG` is parsed, so an operator's
+    `RUST_LOG=debug` still leaves iroh's peer-carrying WARN lines out.
+    Widening it takes a rebuild.
+  - Every access line (`events.rs`) is at `debug`, the slot-less ones
+    included: a slot-less `entitlement_deny` on a hosted relay names a
+    stranger's endpoint id.
+- **Deviations:** none from option 1. Option 2's bound (N16) and its place
+  in the box contract are ops; `future/0283` carries them with the move of
+  the hosting infrastructure. Option 3 is the T8 PRD's data-inventory row
+  "Paid relays after `0188`".
+- **Pinning tests, proved to discriminate:**
+  - `local_twin::the_journal_names_no_client` (a live gated relay under the
+    shipped subscriber at its default filter) greps the relay's lines for
+    the fixture values: the client IP, both seats' endpoint ids and the slot
+    root, each as a hex prefix and as a `[u8]` array. It fails with the
+    access line spliced back to `info`.
+  - `logging::tests::no_line_carries_an_enclosing_spans_fields` fails with
+    the default formatter spliced in.
+  - `logging::tests::iroh_relay_is_error_only_even_under_a_debug_rust_log`
+    fails with the directive spliced out.

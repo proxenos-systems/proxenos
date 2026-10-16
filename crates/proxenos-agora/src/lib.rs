@@ -48,6 +48,8 @@ pub mod coord;
 #[cfg(feature = "mesh")]
 pub mod events;
 #[cfg(feature = "mesh")]
+pub mod logging;
+#[cfg(feature = "mesh")]
 pub mod relay;
 #[cfg(feature = "mesh")]
 pub mod slots;
