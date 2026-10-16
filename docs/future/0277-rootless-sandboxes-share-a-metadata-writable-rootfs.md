@@ -7,10 +7,10 @@
 > REL-9 covers it). On the default rootless container tier, a sandbox can
 > change the mode, owner, times or xattrs of any file on the shared base
 > image, for every later sandbox, until the image is re-unpacked. Filed from
-> release-readiness T7d on the operator's ruling of 2026-10-16 (paraphrased:
+> release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased:
 > file it as release-blocking).
 > **Trigger:** the next release-readiness session after T7d (operator,
-> 2026-10-16); the release.
+> 2026-10-15); the release.
 > **Owner:** founder
 
 ## What is wrong
@@ -37,7 +37,7 @@ release.
 
 Every rootless start's posture line names it in its guarantee text
 (`Guarantee::Landlock`, `backend/host_posture.rs`), not as a WARN, which would
-fire on every healthy host (operator, 2026-10-16). `invariants.md`'s "full
+fire on every healthy host (operator, 2026-10-15). `invariants.md`'s "full
 parity with mount-RO" sentence is wrong. Its correction is an open operator question (T7d PR).
 
 ## Candidate fixes (unverified)
@@ -51,7 +51,7 @@ parity with mount-RO" sentence is wrong. Its correction is an open operator ques
 - **A per-sandbox copy or overlay of the image:** isolates the damage instead
   of preventing it.
 
-## Measurement (odin, rootless, 2026-10-16)
+## Measurement (odin, rootless, 2026-10-15)
 
 Host: odin, kernel 7.2.9 (Fedora 44 Kinoite base), proxd's uid 1000.
 

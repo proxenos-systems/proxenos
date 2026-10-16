@@ -3,7 +3,7 @@
 > **Status:** Open
 > **Kind:** limitation
 > **Blocking:** Root is descoped for this release (operator ruling,
-> 2026-10-16, paraphrased); this lane is part of the way back. ADR 0008 decision 2 keeps
+> 2026-10-15, paraphrased); this lane is part of the way back. ADR 0008 decision 2 keeps
 > root "first-class (same test coverage, same invariants)" as the trustworthy
 > fallback, and no CI lane runs the `native_linux` suite as root. Every root
 > path (the absolute cgroupfs placement, the read-only rootfs mount, the root

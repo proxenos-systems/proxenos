@@ -57,8 +57,9 @@ Read from the code, not from a root run:
   so the app, the CLI and every harness would run as root too. A root system
   unit also has no Secret Service bus for the credential broker and no
   `XDG_RUNTIME_DIR`. The root fallback is "the whole seat runs as root", not
-  a unit swap (`docs/architecture/linux-packaging.md`, "Root fallback").
-- **Root is descoped for this release** (operator ruling, 2026-10-16,
+  a unit swap (`docs/architecture/linux-packaging.md`, "Root mode: UNSUPPORTED in this
+  release").
+- **Root is descoped for this release** (operator ruling, 2026-10-15,
   paraphrased), so the attended root run this note asked for is not owed.
   Root postures WARN that root mode is unsupported, at every daemon start and
   in `proxenos-doctor sandbox --mode root`, citing this note. This note and
@@ -70,7 +71,7 @@ Read from the code, not from a root run:
   `nosuid`/`nodev`/atime on the source mount are locked. That is the same
   EPERM `invariants.md` records for rootless, and this run's bundle sat under
   `/tmp` (tmpfs `nosuid,nodev`). **Mechanism measured rootless on odin
-  (2026-10-16):** inside an unprivileged user + mount namespace, that bare
+  (2026-10-15):** inside an unprivileged user + mount namespace, that bare
   remount of a bind EPERMs when the source is `/tmp` (tmpfs `nosuid,nodev`)
   and succeeds on a plain filesystem. Re-stating the locked flags, or
   `mount_setattr(MOUNT_ATTR_RDONLY)`, succeeds on both (`docs/future/0277`,

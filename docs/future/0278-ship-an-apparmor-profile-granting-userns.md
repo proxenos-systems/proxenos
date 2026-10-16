@@ -7,7 +7,7 @@
 > by default) an unprofiled proxd cannot create the user namespace every
 > rootless container sandbox needs, so the Linux package does not run its own
 > default posture there. Filed from release-readiness T7d on the operator's
-> ruling of 2026-10-16 (paraphrased: file the AppArmor profile as a release
+> ruling of 2026-10-15 (paraphrased: file the AppArmor profile as a release
 > item).
 > **Trigger:** an Ubuntu 24.04 cloud-image VM on odin (KVM) to measure it on;
 > the Linux packaging work for the first tagged release.

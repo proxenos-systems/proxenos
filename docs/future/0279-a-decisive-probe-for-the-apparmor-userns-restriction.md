@@ -6,7 +6,7 @@
 > `kernel.apparmor_restrict_unprivileged_userns=1`, T7d labels a failed
 > container create with a hedged "likely cause", because the sysctl cannot
 > show whether an AppArmor profile for proxd lifts it. Filed from
-> release-readiness T7d on the operator's ruling of 2026-10-16 (paraphrased:
+> release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased:
 > option B now, plus a future for the decisive probe).
 > **Trigger:** an Ubuntu 24.04 cloud-image VM on odin (KVM) to measure the
 > premise on; or `docs/future/0278` (the packaged profile) proving

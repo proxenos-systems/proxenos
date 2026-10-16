@@ -310,9 +310,10 @@ pub struct NativeLinuxBackend {
     /// single-sourced in [`ControlHost`] (byzantion/7.1).
     control: ControlHost,
     /// The host facts as probed once at construction, for the startup line
-    /// (ADR 0008 decision 3). Only Landlock and the cgroup hierarchy cannot
-    /// change without a reboot; `create` re-probes the rest (the userns
-    /// sysctls, the session bus, `busctl`).
+    /// (ADR 0008 decision 3). `create` re-probes the runtime-writable ones
+    /// (the three userns sysctls, the session bus, `busctl`); Landlock, the
+    /// cgroup hierarchy, systemd-as-init and the process's own user
+    /// namespace are taken from here.
     boot_facts: HostFacts,
     /// Tests pin every fact so a hermetic create does not depend on the
     /// host it runs on; `None` in production.
@@ -363,9 +364,9 @@ impl NativeLinuxBackend {
         }
     }
 
-    /// The facts a create is judged on: the boot-time Landlock and cgroup
-    /// facts, with everything an operator can change at runtime re-probed
-    /// (the userns sysctls, the session bus, `busctl`), so a host fixed after
+    /// The facts a create is judged on: the construction-time facts, with
+    /// everything an operator can change at runtime re-probed (the three
+    /// userns sysctls, the session bus, `busctl`), so a host fixed after
     /// proxd started is not refused until a restart. Each is a file read or a
     /// stat.
     fn create_facts(&self) -> HostFacts {
@@ -377,6 +378,7 @@ impl NativeLinuxBackend {
                 apparmor_restricts_userns,
                 session_bus: host_posture::probe::session_bus(),
                 busctl: host_posture::probe::busctl(),
+                max_user_namespaces_zero: host_posture::probe::max_user_namespaces_zero(),
                 ..self.boot_facts
             }
         })
@@ -710,7 +712,7 @@ impl NativeLinuxBackend {
                         .and_then(|r| r.memory().as_ref())
                         .is_some_and(|m| m.swap().is_some());
                     let err = match err {
-                        // Row R6a (operator ruling 2026-10-16, option B): under
+                        // Row R6a (operator ruling 2026-10-15, option B): under
                         // the AppArmor userns restriction a libcontainer failure
                         // is most likely that restriction, and `internal` would
                         // reach the client as a bare "internal error". Refuse
@@ -1970,6 +1972,10 @@ mod tests {
                 "{name}: no bundle allocated"
             );
             assert!(
+                !tmp.path().join("sandbox-state").exists(),
+                "{name}: no container-state directory allocated"
+            );
+            assert!(
                 !tmp.path().join("sandbox-sockets").exists(),
                 "{name}: no control socket directory allocated"
             );
@@ -1977,9 +1983,8 @@ mod tests {
     }
 
     /// The posture never refuses a host that meets the prerequisites, and
-    /// the AppArmor presumption (R6a) and the truncate gap (R3) do not
-    /// refuse: whatever such a create hits next, it is not the posture's
-    /// `TierUnavailable`.
+    /// the truncate gap (R3) does not refuse: whatever such a create hits
+    /// next, it is not a `TierUnavailable`. (R6a's relabel has its own test.)
     #[tokio::test]
     async fn a_capable_or_caveated_host_is_not_refused_by_the_posture() {
         let rows = [

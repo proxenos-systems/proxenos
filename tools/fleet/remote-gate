@@ -113,10 +113,12 @@ fi
 # hard failure; dropped on the way to the box, the gate passes with the tests it
 # was told to require deferred, a fail-open instrument (T7d, 2026-10-15).
 require_env=""
-while IFS='=' read -r name _; do
+# `compgen -e` lists exported NAMES only, so a value holding a newline cannot
+# forge a name the way a line-parse of `env` could.
+while read -r name; do
   [[ "$name" =~ ^PROXENOS_REQUIRE_[A-Z0-9_]+$ ]] || continue
   require_env+="export ${name}=$(printf '%q' "${!name}");"
-done < <(env)
+done < <(compgen -e)
 
 # Promotion and the gate are one locked child. Excluding target from the
 # stage->stable rsync both preserves the stable incremental cache and protects

@@ -275,7 +275,7 @@ to the log. The rows marked "not probed" still fail late, as `internal`.
 ### Root mode: UNSUPPORTED in this release
 
 **Root is not a supported fallback for this release** (operator ruling,
-2026-10-16, paraphrased: root is descoped). A host that cannot run rootless
+2026-10-15, paraphrased: root is descoped). A host that cannot run rootless
 gets the typed `unavailable` refusal and its fix, not a root unit. A root `proxd`
 WARNs at every start that root mode is unsupported, and so does
 `proxenos-doctor sandbox --mode root`, whatever the host's prerequisites read.

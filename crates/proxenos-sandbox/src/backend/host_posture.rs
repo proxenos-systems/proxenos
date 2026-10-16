@@ -145,7 +145,7 @@ pub enum Residual {
     /// Root mode, but uid 0 inside a non-initial user namespace.
     RootInUserNamespace,
     /// Root mode itself: not a host fact but the project's own ruling. Root is
-    /// UNSUPPORTED for this release (operator, 2026-10-16): a root proxd
+    /// UNSUPPORTED for this release (operator, 2026-10-15): a root proxd
     /// serves root clients only, and a root create failed on odin
     /// (future/0248). A root posture never reads as a clean bill of health;
     /// the way back is future/0248 + future/0276.
@@ -304,7 +304,7 @@ impl Posture {
 
 /// The `unavailable` text for a rootless create that failed inside
 /// libcontainer on a host under the AppArmor userns restriction (row R6a;
-/// operator ruling of 2026-10-16, option B). Hedged on purpose: the sysctl
+/// operator ruling of 2026-10-15, option B). Hedged on purpose: the sysctl
 /// makes AppArmor the likely cause, not a proven one, and the failure's own
 /// detail goes to proxd's log. The decisive probe is future/0279; the
 /// packaged fix is future/0278.
@@ -373,7 +373,7 @@ pub fn classify(f: &HostFacts) -> Posture {
                 // The metadata gap every rootless host shares (future/0277)
                 // is named in the guarantee text, not WARNed: a WARN that
                 // fires on every healthy host would drown the real ones
-                // (operator, 2026-10-16).
+                // (operator, 2026-10-15).
                 LandlockLevel::Full => Guarantee::Landlock,
             }
         }
@@ -848,7 +848,7 @@ mod tests {
         }
     }
 
-    /// Root is unsupported in this release (operator, 2026-10-16): no remedy
+    /// Root is unsupported in this release (operator, 2026-10-15): no remedy
     /// may point an operator at it. The root-mode residual itself names root
     /// only to say it is unsupported.
     #[test]
