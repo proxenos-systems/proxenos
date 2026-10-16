@@ -2608,25 +2608,35 @@ jobs:
         # of 0 (`prlimit`, util-linux): the {1,1} raise fails with EPERM, and
         # enroll's line names the fix. (e) PR_SET_DUMPABLE failing with EPERM
         # under a seccomp filter (no unprivileged process can fail it any
-        # other way): the same refusals, without that fix. PCSCLITE_CSOCK_NAME
-        # names no socket, so an enroll whose arm is bypassed still reaches no
-        # pcscd.
+        # other way): the same refusals, without that fix, enroll's line
+        # naming the step. (f) setrlimit and prlimit64 failing with EPERM
+        # under a seccomp filter, reads included (prlimit64 both sets and
+        # reads, so a filter by syscall number refuses both; the helper reads
+        # the hard limit from /proc), with the hard limit not 0 and the soft
+        # limit 0 (`prlimit --core=0:` sets only the soft one), so a read of
+        # the soft field would name the fix: the same refusals, enroll's line
+        # naming the step and NOT the hard-limit fix, which would change
+        # nothing (#675's round 1). PCSCLITE_CSOCK_NAME names no socket, so
+        # an enroll whose arm is bypassed still reaches no pcscd.
         run: |
           bin=target/debug/proxenos-factor
           d="${RUNNER_TEMP}/factor-unhardened"
           mkdir -p "$d"
-          cc -o "$d/nodump" -x c - <<'EOF'
-          /* Runs a command with prctl(PR_SET_DUMPABLE, ...) failing EPERM. */
+          cc -o "$d/deny" -x c - <<'EOF'
+          /* deny dumpable|rlimit <command>...: runs the command with
+             prctl(PR_SET_DUMPABLE, ...), or setrlimit and every prlimit64,
+             failing EPERM. */
           #include <errno.h>
           #include <linux/filter.h>
           #include <linux/seccomp.h>
           #include <stddef.h>
           #include <stdio.h>
+          #include <string.h>
           #include <sys/prctl.h>
           #include <sys/syscall.h>
           #include <unistd.h>
           int main(int argc, char **argv) {
-            struct sock_filter f[] = {
+            struct sock_filter dumpable[] = {
               BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
               BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prctl, 0, 3),
               BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
@@ -2634,14 +2644,29 @@ jobs:
               BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
               BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
             };
-            struct sock_fprog prog = {sizeof f / sizeof f[0], f};
-            if (argc < 2 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
-                prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
-              perror("nodump");
+            struct sock_filter rlimit[] = {
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_setrlimit, 1, 0),
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 1),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            };
+            struct sock_fprog prog;
+            if (argc > 2 && !strcmp(argv[1], "dumpable")) {
+              prog = (struct sock_fprog){sizeof dumpable / sizeof dumpable[0], dumpable};
+            } else if (argc > 2 && !strcmp(argv[1], "rlimit")) {
+              prog = (struct sock_fprog){sizeof rlimit / sizeof rlimit[0], rlimit};
+            } else {
+              fputs("usage: deny dumpable|rlimit <command>...\n", stderr);
               return 125;
             }
-            execvp(argv[1], argv + 1);
-            perror("nodump");
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+                prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
+              perror("deny");
+              return 125;
+            }
+            execvp(argv[2], argv + 2);
+            perror("deny");
             return 127;
           }
           EOF
@@ -2658,20 +2683,36 @@ jobs:
           [ "$(wc -l <"$d/err")" -eq 1 ]
           grep -qF "cannot keep the PIN out of a core dump: the inherited hard core-file limit is 0: raise it to at least 1" "$d/err"
           [ -z "$(ls -A "$d/hard0")" ]
-          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/nodump" "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" dumpable "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
           [ "$(wc -l <"$d/out")" -eq 2 ]
           [ ! -s "$d/err" ]
           mkdir -m 700 "$d/undumpable"
-          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/nodump" "$bin" enroll "$d/undumpable" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" dumpable "$bin" enroll "$d/undumpable" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ ! -s "$d/out" ]
           [ "$(wc -l <"$d/err")" -eq 1 ]
-          grep -qF "cannot keep the PIN out of a core dump: " "$d/err"
+          grep -qF "cannot keep the PIN out of a core dump: PR_SET_DUMPABLE: Operation not permitted (os error 1); nothing written" "$d/err"
           if grep -qF "core-file limit" "$d/err"; then echo "the core-limit fix named for another failure:"; cat "$d/err"; exit 1; fi
           [ -z "$(ls -A "$d/undumpable")" ]
+          # shellcheck disable=SC2016 # expanded by the inner bash, under prlimit
+          prlimit --core=0: bash -c '[ "$(ulimit -Sc)" = 0 ] && [ "$(ulimit -Hc)" != 0 ]'
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0: "$d/deny" rlimit "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/unlimited"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" prlimit --core=0: "$d/deny" rlimit "$bin" enroll "$d/unlimited" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 1 ]
+          grep -qF "cannot keep the PIN out of a core dump: setrlimit RLIMIT_CORE: Operation not permitted (os error 1); nothing written" "$d/err"
+          if grep -qF "core-file limit" "$d/err"; then echo "the core-limit fix named for a filter's EPERM:"; cat "$d/err"; exit 1; fi
+          [ -z "$(ls -A "$d/unlimited")" ]
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in

@@ -104,8 +104,10 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 ///    Setting it is a raise when the inherited hard limit is 0 (a
 ///    limits.conf `hard core 0`, a unit's `LimitCORE=0`, a launcher's
 ///    `ulimit -Hc 0`), and no unprivileged process raises its hard limit:
-///    the call fails with EPERM and the helper refuses, the error naming the
-///    fix for enroll's refusal line. sign's stderr reaches no one (proxd
+///    the call fails with EPERM and the helper refuses. When the hard limit
+///    reads 0 the error names the fix for enroll's refusal line; any other
+///    failure here, a filter's EPERM included, gives the OS error under the
+///    step's name, as steps 2 and 3 do. sign's stderr reaches no one (proxd
 ///    discards it, and P6-1 keeps it empty), so there the refusal is
 ///    `failed helper_unavailable` alone.
 /// 2. Linux: `coredump_filter` 0, so a core still made (a handler mode
@@ -123,32 +125,52 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 fn harden() -> std::io::Result<()> {
     use rustix::process::{Resource, Rlimit, setrlimit};
 
-    setrlimit(
+    // enroll prints the refusal as its one line, so it names the failed step.
+    let refused_at =
+        |step: &str, e: std::io::Error| std::io::Error::new(e.kind(), format!("{step}: {e}"));
+    if let Err(e) = setrlimit(
         Resource::Core,
         Rlimit {
             current: Some(1),
             maximum: Some(1),
         },
-    )
-    .map_err(|e| {
-        if e == rustix::io::Errno::PERM {
-            std::io::Error::new(
+    ) {
+        // A seccomp filter on the call also fails it with EPERM, and no limit
+        // change fixes that, so the fix is named only when the hard limit
+        // (the failed call left it as it was) reads 0. Linux reads it from
+        // /proc: rustix's `getrlimit` cannot fail (a refused read panics in a
+        // debug build and reads uninitialized memory in a release one), and
+        // it is the set's own syscall, prlimit64, so a filter that refused
+        // the set by number refuses the read too. Elsewhere only tests run
+        // this.
+        #[cfg(target_os = "linux")]
+        let hard_0 = std::fs::read_to_string("/proc/self/limits").is_ok_and(|limits| {
+            limits.lines().any(|l| {
+                l.strip_prefix("Max core file size")
+                    .is_some_and(|rest| rest.split_whitespace().nth(1) == Some("0"))
+            })
+        });
+        #[cfg(not(target_os = "linux"))]
+        let hard_0 = rustix::process::getrlimit(Resource::Core).maximum == Some(0);
+        if e == rustix::io::Errno::PERM && hard_0 {
+            return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "the inherited hard core-file limit is 0: raise it to at least 1 where it is set \
                  (limits.conf `hard core`, the unit's LimitCORE, or a launcher's `ulimit -Hc`)",
-            )
-        } else {
-            e.into()
+            ));
         }
-    })?;
+        return Err(refused_at("setrlimit RLIMIT_CORE", e.into()));
+    }
     #[cfg(target_os = "linux")]
     {
         use std::io::Write as _;
         std::fs::OpenOptions::new()
             .write(true)
-            .open("/proc/self/coredump_filter")?
-            .write_all(b"0")?;
-        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+            .open("/proc/self/coredump_filter")
+            .and_then(|mut filter| filter.write_all(b"0"))
+            .map_err(|e| refused_at("write /proc/self/coredump_filter", e))?;
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+            .map_err(|e| refused_at("PR_SET_DUMPABLE", e.into()))?;
     }
     Ok(())
 }
@@ -273,11 +295,12 @@ mod tests {
     }
 
     /// A1: a failed `coredump_filter` write refuses — `harden` returns `Err`,
-    /// never `Ok` with the filter unset. The second call's write comes after
-    /// the first call left the process non-dumpable, when its `/proc` files
-    /// belong to root, so for any other user that write fails. Root writes
-    /// them anyway, so under euid 0 there is no failure to drive and the test
-    /// says so.
+    /// never `Ok` with the filter unset — and the error names the step and
+    /// its file, as enroll's refusal line prints it (#675's round 1). The
+    /// second call's write comes after the first call left the process
+    /// non-dumpable, when its `/proc` files belong to root, so for any other
+    /// user that write fails. Root writes them anyway, so under euid 0 there
+    /// is no failure to drive and the test says so.
     #[cfg(target_os = "linux")]
     #[test]
     fn harden_refuses_when_the_coredump_filter_write_fails() {
@@ -288,15 +311,23 @@ mod tests {
         harden().expect("the first harden");
         let refused = harden().expect_err("the filter write after non-dumpable must refuse");
         assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(
+            refused
+                .to_string()
+                .starts_with("write /proc/self/coredump_filter: "),
+            "the refusal names its step: {refused}"
+        );
     }
 
     /// The A1 follow-up: under an inherited hard core limit of 0 the {1,1}
     /// raise fails, so `harden` refuses, and its error names the fix that
-    /// enroll's refusal line prints. Lowering a limit always succeeds, so the
-    /// test sets 0 itself; root may raise it again, so under euid 0 there is
-    /// no failure to drive and the test says so. nextest runs each test in its
-    /// own process. CI's factor-helper job drives the same refusal through
-    /// the real binary under `prlimit --core=0:0`.
+    /// enroll's refusal line prints — only because the hard limit reads 0
+    /// (#675's round 1). Lowering a limit always succeeds, so the test sets 0
+    /// itself; root may raise it again, so under euid 0 there is no failure
+    /// to drive and the test says so. nextest runs each test in its own
+    /// process. CI's factor-helper job drives the same refusal through the
+    /// real binary under `prlimit --core=0:0`, and the EPERM of a filter on
+    /// the call, under an unchanged hard limit, without the fix.
     #[cfg(unix)]
     #[test]
     fn harden_under_a_hard_core_limit_of_0_refuses_and_names_the_fix() {
