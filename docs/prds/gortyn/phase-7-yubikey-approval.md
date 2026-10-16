@@ -709,8 +709,8 @@ brackets; the new questions this session raised are in §Rulings.
       proving signature cannot tell the two apart (a first use touches
       either way). Forging it needs the daemon's uid, which ADR 0034 says
       needs no touch at all — no new authority — but a row's
-      `factor_policy` could then misstate the seat's own posture. Nothing
-      closes it today: the Linux helper's APDU cross-check (P7-8) closes
+      `factor_policy` could then misstate the seat's own posture. Today:
+      the Linux helper's APDU cross-check (P7-8) closes
       it on Linux for files `enroll` wrote, and every sign reads the
       token's policy and origin (amended 2026-10-15, the code security
       review's S2); on a G4 pass the Mac `enroll` runs the same

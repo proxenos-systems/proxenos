@@ -16,7 +16,7 @@
 > decode; only chain verification does.
 > Forging it needs the daemon's uid, which ADR 0034 says needs no touch at
 > all — no new authority — but a row's `factor_policy` could then misstate
-> the seat's own posture. Nothing closes it today: gortyn/7.2a's `enroll`
+> the seat's own posture. Today: gortyn/7.2a's `enroll`
 > cross-check against GET METADATA / GET SERIAL (P7-8) closes it on Linux
 > for files `enroll` wrote, and every sign reads the token's policy and
 > origin (amended 2026-10-15, the gortyn/phase-7 code security review's
