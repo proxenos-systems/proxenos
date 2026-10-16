@@ -90,7 +90,7 @@ cmd = ["tools/selfhost/test-selfhost-layout.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon; an unreferenced same-stamp reinstall that carries no VMM or approval helper (Linux proxenos-factor, macOS proxenos-approval) removes the earlier install's copy, while current and lkg stamps refuse before any file changes; sourced as a Linux (or stub-signed Darwin) seat against a scratch home"
+description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon; an unreferenced same-stamp reinstall that carries no VMM or approval helper (Linux proxenos-factor, macOS proxenos-approval) removes the earlier install's copy, while current and lkg stamps refuse, with that refusal's text, before any file changes; an install whose daemon never answers names a next step that works and each install step it skipped, and a re-run is refused as it says; sourced as a Linux (or stub-signed Darwin) seat against a scratch home"
 
 [suite.package-bundle-helpers-table]
 cmd = ["scripts/test-package-bundle-helpers.sh"]

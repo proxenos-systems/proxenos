@@ -43,7 +43,8 @@ func bannerRows() -> [(String, String?)] {
     let dropTook = ContinuousClock.now - dropStarted
     rows.append((
         "dropping a banner ends and reaps its child",
-        abandoned == 0 || !gone(abandoned) ? "the child survived its owner"
+        abandoned == 0 ? "spawn failed"
+            : !gone(abandoned) ? "the child survived its owner"
             : dropTook > reapBound ? "the drop exceeded three seconds" : nil
     ))
     if let banner = BannerProcess("/usr/bin/true", arguments: []) {

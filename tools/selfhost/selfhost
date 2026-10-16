@@ -838,8 +838,13 @@ refuse_downgrade() {
         # One commit is not one stamp: a stamp is `git rev-parse --short` in the
         # clone that built it (CI's shallow checkouts give 7 hex digits, a
         # seat's full clone can give more). stamp() refuses a stamp current or
-        # lkg already names and installs any other, so this line names both.
-        identical) info "the bundle's commit is the running build's (${running}): if current or lkg is already build ${ARTIFACT_STAMP}, the install stops before touching any build; otherwise it proceeds as build ${ARTIFACT_STAMP}" ;;
+        # lkg already names and installs any other, so say which one this is.
+        identical)
+            if [ "$ARTIFACT_STAMP" = "$running" ] || [ "$ARTIFACT_STAMP" = "$(link_sha "$LKG")" ]; then
+                info "the bundle's commit is the running build's (${running}), already installed as build ${ARTIFACT_STAMP}; this run will stop before touching it"
+            else
+                info "the bundle's commit is the running build's (${running}); installing it as build ${ARTIFACT_STAMP}"
+            fi ;;
         behind)
             if [ "${SELFHOST_ALLOW_DOWNGRADE:-0}" = 1 ]; then
                 warn "SELFHOST_ALLOW_DOWNGRADE=1 — installing ${candidate:0:7}, which is OLDER than the running ${running}"
@@ -1555,8 +1560,26 @@ cmd_install() {
     info "current = lkg = $(link_sha "$CURRENT")"
     svc_up
     info "waiting for daemon on $HTTP_LISTEN (macOS may prompt for keychain access — click 'Always Allow') ..."
-    wait_daemon_healthy "proxd $(link_sha "$CURRENT")" \
-        || die "daemon did not become healthy ($([ "$OS" = Darwin ] && echo "a pending keychain prompt can block boot — approve it; full log: $LOG_DIR/proxd.out.log" || echo "full log: journalctl --user -u $UNIT"), then re-run 'selfhost install')"
+    if ! wait_daemon_healthy "proxd $(link_sha "$CURRENT")"; then
+        # current and lkg both name this build by now, so stamp() refuses a
+        # re-run of install for it and rollback selects it again: name a next
+        # step that works, and each step below that did not run.
+        local built updater="" updater_next="" src
+        built="$(link_sha "$CURRENT")"
+        # Both routes named below acquire this build again, so they need its
+        # source again; `latest` and `branch:` resolve afresh on every run.
+        src="this checkout, still at $built"
+        [ -z "$ARTIFACT_DIR" ] \
+            || src="this build's bundle again (the same --from; 'latest' and 'branch:' may since name a newer build)"
+        # A source build or an older bundle carries no updater: nothing skipped.
+        if [ -n "$ARTIFACT_DIR" ] && [ -f "$ARTIFACT_DIR/selfhost" ]; then
+            updater="installing the bundle's updater at $BIN_DIR/selfhost (install_updater), "
+            updater_next="; the updater comes with the next successful 'selfhost update --from' a newer bundle"
+        fi
+        warn "build $built is current and lkg and its service was started, but its daemon did not become healthy ($([ "$OS" = Darwin ] && echo "a pending keychain prompt can block boot — approve it; full log: $LOG_DIR/proxd.out.log" || echo "full log: journalctl --user -u $UNIT"))"
+        warn "these install steps did not run: ${updater}registering SELFHOST_BACKENDS (register_backend), and checking for the seeded claude-code recipe (assert_seeded_recipe)"
+        die "install stopped. Fix the cause, then run 'selfhost stop' and 'selfhost start' to restart build $built, and 'selfhost status' to confirm it. Re-running 'selfhost install' refuses build $built (it is current and lkg). No selfhost command runs the skipped steps for build $built without deleting state or moving current and lkg, and both routes that do need $src: 'selfhost uninstall --purge' then 'selfhost install' deletes $SELFHOST_HOME, state included, and any updater at $BIN_DIR/selfhost with it (run that install from another copy of selfhost); 'selfhost install' of another build and then of $built again moves current and lkg twice (an attested bundle older than the running build also needs SELFHOST_ALLOW_DOWNGRADE=1). To keep both, do the steps by hand: register any SELFHOST_BACKENDS lines with '$BIN_DIR/test-client --state-dir $STATE_DIR backend register <line>' (tools/selfhost/README.md, Backends), and check that 'recipe list' with the same client shows claude-code${updater_next}"
+    fi
     install_updater
     register_backend
     assert_seeded_recipe

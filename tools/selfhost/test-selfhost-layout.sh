@@ -202,9 +202,14 @@ drive same-stamp-refuses-current '
   svc_restart() { echo "unexpected service restart"; exit 1; }
   # Run outside an OR-list so selfhost retains its production errexit
   # semantics; testing the function itself with `||` disables them in Bash.
-  cmd_update & job=$!
+  cmd_update >"$SELFHOST_HOME/update.out" 2>&1 & job=$!
   rc=0; wait "$job" || rc=$?
+  cat "$SELFHOST_HOME/update.out"
   [ "$rc" -ne 0 ] || { echo "update accepted a current stamp"; exit 1; }
+  # Any earlier failure in cmd_update also exits nonzero with nothing touched;
+  # only the refusal text proves the guard in stamp() stopped it.
+  grep -Fq "refusing to overwrite build ffff0003-dirty" "$SELFHOST_HOME/update.out" \
+    || { echo "update failed without the same-stamp refusal"; exit 1; }
   [ "$(cat "$CURRENT")" = proxd ] || { echo "current daemon overwritten"; exit 1; }
   [ "$(cat "$(beside_daemon)/proxenos-factor")" = factor-a ] || { echo "current helper changed"; exit 1; }
   [ ! -e "$SELFHOST_HOME/smoked" ] || { echo "reached smoke before refusing"; exit 1; }
@@ -220,13 +225,84 @@ drive same-stamp-refuses-lkg '
   cp "$old.origin" "$SELFHOST_HOME/old-origin"
   ARTIFACT_STAMP=ffff0005; point_current "$(stamp)"
   ARTIFACT_STAMP=ffff0004-dirty; BUILT="$FIX/vmm-b"; FACTOR_BUILT=""
-  rc=0; (stamp) || rc=$?
+  rc=0; (stamp) >"$SELFHOST_HOME/stamp.out" 2>&1 || rc=$?
+  cat "$SELFHOST_HOME/stamp.out"
   [ "$rc" -ne 0 ] || { echo "stamp accepted the rollback target"; exit 1; }
+  # As above: an earlier failure in stamp() would leave these files alone too.
+  grep -Fq "refusing to overwrite build ffff0004-dirty" "$SELFHOST_HOME/stamp.out" \
+    || { echo "stamp failed without the same-stamp refusal"; exit 1; }
   [ "$(cat "$LKG")" = proxd ] || { echo "rollback daemon overwritten"; exit 1; }
   [ "$(cat "$BUILDS_DIR/ffff0004-dirty/proxenos-factor")" = factor-a ] || { echo "rollback helper changed"; exit 1; }
   cmp "$old.origin" "$SELFHOST_HOME/old-origin" || { echo "rollback provenance changed"; exit 1; }
   echo RESULT=preserved'
 expect same-stamp-refuses-lkg 'RESULT=preserved'
+
+# An install whose daemon never answers has already made the build current and
+# lkg, so the guard above refuses a re-run of install for it. The error must
+# name a next step that works and each install step that did not run (the
+# updater only when the bundle carries one), the source the costly routes
+# need again, and the re-run is refused as the error says.
+# install_unhealthy <name> <yes|no: a bundle with or without an updater |
+# source: a source build> <the steps that did not run, as the error lists
+# them> <the source the routes need, as the error names it>
+install_unhealthy() {
+  local why=ok
+  drive "$1" '
+    ARTIFACT_STAMP=ffff0006; mkdir -p "$SELFHOST_HOME/bundle"
+    [ '"$2"' != yes ] || printf "#!/bin/sh\n" >"$SELFHOST_HOME/bundle/selfhost"
+    require_os() { :; }; ensure_dirs() { :; }; ensure_config() { :; }
+    acquire() { [ '"$2"' = source ] || ARTIFACT_DIR="$SELFHOST_HOME/bundle"; }
+    smoke() { return 0; }; svc_up() { :; }; wait_daemon_healthy() { return 1; }
+    PHASE=""
+    install_updater() { echo install_updater >>"$SELFHOST_HOME/ran$PHASE"; }
+    register_backend() { echo register_backend >>"$SELFHOST_HOME/ran$PHASE"; }
+    assert_seeded_recipe() { echo assert_seeded_recipe >>"$SELFHOST_HOME/ran$PHASE"; }
+    cmd_status() { echo cmd_status >>"$SELFHOST_HOME/ran$PHASE"; }
+    cmd_install >"$SELFHOST_HOME/install.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    cat "$SELFHOST_HOME/install.out"
+    [ "$rc" -ne 0 ] || { echo "install succeeded with an unhealthy daemon"; exit 1; }
+    [ ! -e "$SELFHOST_HOME/ran" ] || { echo "ran after the health failure: $(cat "$SELFHOST_HOME/ran")"; exit 1; }
+    [ "$(link_sha "$CURRENT")/$(link_sha "$LKG")" = ffff0006/ffff0006 ] \
+      || { echo "current/lkg: $(link_sha "$CURRENT")/$(link_sha "$LKG")"; exit 1; }
+    cmd_install >"$SELFHOST_HOME/again.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    cat "$SELFHOST_HOME/again.out"
+    [ "$rc" -ne 0 ] && grep -Fq "refusing to overwrite build ffff0006" "$SELFHOST_HOME/again.out" \
+      || { echo "a re-run of install was not refused by the same-stamp guard"; exit 1; }
+    # The costly route the error names: another build, then this one again,
+    # with a daemon that answers, runs every skipped step for this build.
+    wait_daemon_healthy() { return 0; }
+    PHASE=-other ARTIFACT_STAMP=ffff0007 cmd_install >"$SELFHOST_HOME/other.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    [ "$rc" -eq 0 ] || { cat "$SELFHOST_HOME/other.out"; echo "installing another build failed"; exit 1; }
+    PHASE=-again cmd_install >"$SELFHOST_HOME/back.out" 2>&1 & job=$!
+    rc=0; wait "$job" || rc=$?
+    [ "$rc" -eq 0 ] || { cat "$SELFHOST_HOME/back.out"; echo "installing this build again failed"; exit 1; }
+    [ "$(link_sha "$CURRENT")/$(tr "\n" " " <"$SELFHOST_HOME/ran-again")" = "ffff0006/install_updater register_backend assert_seeded_recipe cmd_status " ] \
+      || { echo "the route did not run the skipped steps for ffff0006"; exit 1; }
+    echo RESULT=refused'
+  if [ "$STATUS" -ne 0 ]; then why="exit $STATUS"
+  elif ! grep -Fxq RESULT=refused <<<"$OUT"; then why="missing: RESULT=refused"
+  elif ! grep -Fq -- "these install steps did not run: $3" <<<"$OUT"; then why="the skipped steps are not named as: $3"
+  elif ! grep -Fq -- "Fix the cause, then run 'selfhost stop' and 'selfhost start' to restart build ffff0006" <<<"$OUT"; then
+    why="no working next step"
+  elif grep -Fq -- "re-run 'selfhost install'" <<<"$OUT"; then why="advises the re-run the guard refuses"
+  elif ! grep -Fq -- "No selfhost command runs the skipped steps for build ffff0006 without deleting state or moving current and lkg, and both routes that do need $4: 'selfhost uninstall --purge' then 'selfhost install' deletes $tmp/$1/home, state included, and any updater at $tmp/$1/home/bin/selfhost with it (run that install from another copy of selfhost); 'selfhost install' of another build and then of ffff0006 again moves current and lkg twice" <<<"$OUT"; then
+    why="the routes that run the skipped steps are not named exactly"
+  fi
+  verdict "$1" "$why"
+}
+AGAIN_BUNDLE="this build's bundle again (the same --from; 'latest' and 'branch:' may since name a newer build)"
+install_unhealthy install-unhealthy-names-skips yes \
+  "installing the bundle's updater at $tmp/install-unhealthy-names-skips/home/bin/selfhost (install_updater), registering SELFHOST_BACKENDS (register_backend), and checking for the seeded claude-code recipe (assert_seeded_recipe)" \
+  "$AGAIN_BUNDLE"
+install_unhealthy install-unhealthy-no-updater no \
+  "registering SELFHOST_BACKENDS (register_backend), and checking for the seeded claude-code recipe (assert_seeded_recipe)" \
+  "$AGAIN_BUNDLE"
+install_unhealthy install-unhealthy-source-build source \
+  "registering SELFHOST_BACKENDS (register_backend), and checking for the seeded claude-code recipe (assert_seeded_recipe)" \
+  "this checkout, still at ffff0006"
 
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'
