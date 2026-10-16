@@ -1916,6 +1916,14 @@ mod tests {
         };
         let kvm_text = kvm_err().to_string();
         let bin_text = bin_err().to_string();
+        // The format itself, literally, for the all-three row (the loop below
+        // builds its expectation the way production does).
+        assert_eq!(
+            tier_decision(Err(kvm_err()), Err(bin_err()), false),
+            TierDecision::Absent(format!(
+                "3 prerequisites missing: (1) {kvm_text} (2) {bin_text} (3) {EMPTY_GUEST_IMAGE_REASON}"
+            ))
+        );
         for kvm_ok in [true, false] {
             for bin_ok in [true, false] {
                 for image_ready in [true, false] {

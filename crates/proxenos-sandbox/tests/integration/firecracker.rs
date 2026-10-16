@@ -2872,6 +2872,8 @@ async fn live_fc_carries_a_non_ascii_env_literal() {
         ],
         ..live_vm_spec()
     };
+    // Minted before create: nothing between create and destroy may panic.
+    let exec_pass = fx.mint_pass().await;
     let sandbox = fx
         .backend
         .create(
@@ -2895,7 +2897,7 @@ async fn live_fc_carries_a_non_ascii_env_literal() {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         let exec = fx.backend.exec_in(
-            fx.mint_pass().await,
+            exec_pass,
             sandbox.id,
             ExecCommand {
                 argv: [
