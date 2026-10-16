@@ -626,7 +626,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0298: unfiled -->
 
-<!-- future/0299: unfiled -->
+**[0299](./0299-sandbox-suite-self-skips-ignore-require-live-sandbox.md)** The sandbox crate's live-suite self-skips ignore PROXENOS_REQUIRE_LIVE_SANDBOX — Open · limitation. Nothing; not release-gating. It is a fail-open instrument on a misprovisioned lane: `crates/proxenos-sandbox/tests/integration/native_linux.rs` gives up on several live tests with a plain `eprintln!("skipping …")` and a return, and none of those paths consults `PROXENOS_REQUIRE_LIVE_SANDBOX`, so a CI host that cannot build or start a container passes those tests by skipping. Filed from release-readiness T7d (number assigned by the coordinator, 2026-10-15).
 
 <!-- future/0300: unfiled -->
 
