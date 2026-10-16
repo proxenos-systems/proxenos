@@ -581,6 +581,16 @@ function Invoke-Verify {
   Write-Log $g "VERIFIED ${g}: loopback-only; the dead-man is cancelled"
 }
 
+# A refusal whose message already says what to do (restore by hand; wait
+# for the running restore, then rerun) carries that as a typed mark,
+# Data['advised'], so revert adds no rerun advice of its own. The mark is
+# read, never the prose.
+function New-AdvisedError([string]$msg) {
+  $e = New-Object InvalidOperationException $msg
+  $e.Data['advised'] = $true
+  $e
+}
+
 # A restore's exclusivity: ONE handle on the root's `restoring` file, opened
 # with no sharing and held from the restore's first read to its last effect.
 # Windows refuses any other open of that file while the handle lives (from
@@ -589,15 +599,16 @@ function Invoke-Verify {
 # read) stands between the callback and its rollback. The file's bytes mean
 # nothing: a file left behind is not a held lock. Only a sharing violation
 # (an IOException with HResult 0x80070020, ERROR_SHARING_VIOLATION) means
-# another holder; any other fault (an ACL, a path, the disk) refuses with
-# its own message, never as a restore to wait for.
+# another holder; any other fault (an ACL, a path, the disk) is re-thrown
+# as it was, its own type, message and position, never as a restore to
+# wait for.
 function Open-RestoreLock {
   $path = Restore-LockPath
   try { [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
   catch {
     $e = $_.Exception; if ($e -isnot [IO.IOException]) { $e = $e.InnerException }
-    if (-not ($e -is [IO.IOException] -and $e.HResult -eq -2147024864)) { throw $_ }
-    throw "could not take the restore lock $path ($($e.Message)): another restore may be running; wait for it, then rerun"
+    if (-not ($e -is [IO.IOException] -and $e.HResult -eq -2147024864)) { throw }
+    throw (New-AdvisedError "could not take the restore lock $path ($($e.Message)): another restore may be running; wait for it, then rerun")
   }
 }
 
@@ -616,7 +627,7 @@ function Restore-Generation([string]$g) {
     # ...unless the tombstones say arm DID run (the record was removed by
     # hand afterwards): releasing then would drop the dead-man on a flipped box.
     if (((Read-Small (Arming-Path $g)) -like 'arm *') -or (Test-Path -LiteralPath (Armed-Path $g))) {
-      throw "generation $g has no before-record, yet arm ran (arming-$g / armed-$g): refusing to release it; restore sshd_config by hand (runbook section 4b)"
+      throw (New-AdvisedError "generation $g has no before-record, yet arm ran (arming-$g / armed-$g): refusing to release it; restore sshd_config by hand (runbook section 4b)")
     }
     if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
     Write-Log $g "RELEASED ${g}: no before-record (deadman never completed); nothing to restore"
@@ -629,12 +640,12 @@ function Restore-Generation([string]$g) {
   # Each refusal leaves the generation for `revert`, or a hand restore.
   $before = Read-Before $g
   foreach ($k in 'sha256', 'callback_sha256') {
-    if ([string]$before[$k] -notmatch '^[0-9A-F]{64}$') { throw "generation ${g}'s before-record has no valid ${k}: refusing to restore (runbook section 4b, by hand)" }
+    if ([string]$before[$k] -notmatch '^[0-9A-F]{64}$') { throw (New-AdvisedError "generation ${g}'s before-record has no valid ${k}: refusing to restore (runbook section 4b, by hand)") }
   }
-  if ([string]$before['port'] -notmatch '^[0-9]{1,5}$') { throw "generation ${g}'s before-record has no valid port: refusing to restore (runbook section 4b, by hand)" }
+  if ([string]$before['port'] -notmatch '^[0-9]{1,5}$') { throw (New-AdvisedError "generation ${g}'s before-record has no valid port: refusing to restore (runbook section 4b, by hand)") }
   $savedPath = Join-Path $d 'sshd_config.before'
   $saved = [IO.File]::ReadAllBytes($savedPath)
-  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it (runbook section 4b, by hand)" }
+  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw (New-AdvisedError "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it (runbook section 4b, by hand)") }
   $cfg = Config-Path
   $changed = ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $before['sha256'])
   # sshd may run the flipped config whenever arm got as far as its claim
@@ -812,14 +823,14 @@ function Invoke-Revert {
   # The decision is on disk before the restore takes its lock, so any
   # failure from here on (the lock, whatever the cause, or a later step of
   # the restore) leaves it standing: every such refusal says so, after its
-  # own cause. A rerun can clear a fault, never a cause that already
-  # directs a hand restore (its message says "by hand": an invalid
-  # before-record, a copy that no longer hashes, no before-record yet arm
-  # ran), so only the others are told to rerun.
+  # own cause. A cause that gives its own advice (New-AdvisedError: a hand
+  # restore, or a held lock's wait and rerun) gets none added; any other
+  # is told to rerun once it is fixed, ONE rerun directive either way.
   try { Restore-Generation $g }
   catch {
     $m = $_.Exception.Message
-    $rerun = if ($m -like '*by hand*') { '' } else { ': rerun revert once the cause is fixed' }
+    $advised = $false; for ($x = $_.Exception; $null -ne $x; $x = $x.InnerException) { if ($x.Data['advised']) { $advised = $true } }
+    $rerun = if ($advised) { '' } else { ': rerun revert once the cause is fixed' }
     throw "$m (generation ${g}'s decision is already recorded as '$won' and stands$rerun)"
   }
 }
@@ -918,7 +929,9 @@ function Invoke-SelfTest {
   # that becomes `current` during the restore's sshd -t (another restore's
   # release and a later deadman); currentReadFails = how many reads of
   # `current` throw next; currentReadFailsOnTest = how many the restore's
-  # sshd -t arms (so the fault lands on the restore's re-read of `current`).
+  # sshd -t arms (so the fault lands on the restore's re-read of `current`);
+  # testFailText = the text the next sshd -t refuses with (one shot);
+  # unregisterFails = how many task removals throw next.
   function Reset-Box([bool]$ruleOn = $true) {
     if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
     [IO.File]::WriteAllText((Config-Path), $g5)
@@ -927,7 +940,7 @@ function Invoke-SelfTest {
       rootReadFails = 0; rootReads = 0; plantArmedOnRestart = $false
       admin = $true; overSsh = $false; listenFails = $false; bootFails = $false
       dirProbeFails = 0; laterOnTest = $null; currentReadFails = 0; currentReadFailsOnTest = 0
-      rootProbeFails = 0; refusedProbeFails = 0 }
+      rootProbeFails = 0; refusedProbeFails = 0; testFailText = $null; unregisterFails = 0 }
     $script:box.procs[$PID] = 'start-self'
   }
   function script:Sys-IsAdmin { $script:box.admin }
@@ -958,6 +971,7 @@ function Invoke-SelfTest {
   function script:Sys-TestConfig([string]$p) {
     if ($script:box.currentReadFailsOnTest -gt 0) { $script:box.currentReadFails = $script:box.currentReadFailsOnTest; $script:box.currentReadFailsOnTest = 0 }
     if ($script:box.laterOnTest) { Remove-Item -LiteralPath (Current-Path) -Force; $null = New-Exclusive (Current-Path) $script:box.laterOnTest; $script:box.laterOnTest = $null }
+    if ($script:box.testFailText) { $t = $script:box.testFailText; $script:box.testFailText = $null; throw $t }
     if ($script:box.failTests -gt 0) { $script:box.failTests--; throw 'sshd -t refused (fake fault)' }
     if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' }
   }
@@ -985,7 +999,10 @@ function Invoke-SelfTest {
     if ($script:box.ContainsKey('claimOnList')) { $null = New-Exclusive (Current-Path) $script:box.claimOnList }
     $k
   }
-  function script:Sys-UnregisterTask([string]$g) { $script:box.tasks.Remove($g) }
+  function script:Sys-UnregisterTask([string]$g) {
+    if ($script:box.unregisterFails -gt 0) { $script:box.unregisterFails--; throw 'fake: the task removal failed' }
+    $script:box.tasks.Remove($g)
+  }
   function script:Sys-Now { $script:box.now }
   function script:Sys-Sleep([int]$s) { $script:box.sleeps++ }
   function script:Sys-MoveNew([string]$from, [string]$to) {
@@ -1523,6 +1540,30 @@ function Invoke-SelfTest {
       try { $s = Open-RestoreLock; $s.Dispose() } catch { $msg = $_.Exception.Message }
     } finally { $script:Root = $keepRoot }
     Chk 'a lock open that fails with another IOException names that fault, not another restore' "$($null -ne $msg) $($msg -like '*another restore may be running*')" 'True False'
+
+    # (af) a refusal's advice is typed, never read from its prose
+    # (New-AdvisedError): a cause that only SAYS "by hand" still gets the
+    # rerun advice; the held lock's refusal, which carries its own "wait
+    # for it, then rerun", gets no second one; Open-RestoreLock re-throws
+    # any other fault as it was (a bare throw); and a fault after the
+    # restore landed (the task's removal) leaves a rerun that only removes
+    # the dead-man task.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.testFailText = 'sshd -t refused: edit it by hand (fake stderr)'
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    Chk 'a cause that only says "by hand" in its text still gets the rerun advice' ($msg -like "sshd -t refused: edit it by hand (fake stderr)*and stands: rerun revert once the cause is fixed)") $true
+    $held = [IO.File]::Open((Restore-LockPath), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $msg = $null
+    try { try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message } } finally { $held.Dispose() }
+    $reruns = [regex]::Matches("$msg", 'rerun').Count
+    $own = $msg -like '*wait for it, then rerun (generation*and stands)'
+    Chk 'the held lock''s refusal gives one rerun directive, its own' "$reruns $own" '1 True'
+    Chk 'Open-RestoreLock re-throws any other fault with a bare throw' ((${function:Open-RestoreLock}.ToString()) -match 'throw \$_') $false
+    $script:box.unregisterFails = 1
+    $first = $null; try { Invoke-Revert | Out-Null } catch { $first = $_.Exception.Message }
+    $second = ''; try { $second = @(Invoke-Revert) -join "`n" } catch { $second = "threw: $($_.Exception.Message)" }
+    Chk 'a task removal that fails after the restore landed: the rerun only removes the dead-man task' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $($null -ne $first) $($second -like '*removed the dead-man task for*') $($script:box.tasks.ContainsKey($g))" 'True True True False'
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }

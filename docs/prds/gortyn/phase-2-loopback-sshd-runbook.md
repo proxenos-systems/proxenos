@@ -521,13 +521,18 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   refuses with its own message (below, "A refused state root", on a raw
   .NET message). Either way, and for any later step of the restore that
   fails, `revert` has already recorded its decision: the refusal gives
-  its cause first, then says the decision is recorded and stands. Where a
-  rerun can clear the cause (the lock, a fault, `sshd -t`), it adds
-  "rerun revert once the cause is fixed", and that rerun restores the
-  generation. Where the cause already says "by hand" (an invalid
-  before-record, a copy that no longer hashes, no before-record although
-  `arm` ran), no rerun can, and the refusal says only that the decision
-  stands: restore by hand ("A refused state root", steps 1–3). A
+  its cause first, then says the decision is recorded and stands, with ONE
+  directive. A held lock's own "wait for it, then rerun" is that
+  directive. A hand-restore refusal (an invalid before-record, a copy that
+  no longer hashes, no before-record although `arm` ran) gets none: no
+  rerun can clear it, so restore by hand ("A refused state root", steps
+  1–3). Any other cause (an ACL or path fault on the lock, `sshd -t`, a
+  read that faulted) adds "rerun revert once the cause is fixed". That
+  rerun finishes the job. Usually it restores the generation. If the
+  fault came after the restore had landed (the bytes back, sshd
+  restarted, `current` released; in practice the dead-man task's removal
+  failing), nothing is left to restore: the rerun prints `revert: removed
+  the dead-man task for <G> (not the current generation)` and stops. A
   callback retries either within its rollback attempts. `deadman` usually
   refuses earlier, on the recorded generation; it meets the lock only
   between a restore's release of `current` and that restore's end, and
