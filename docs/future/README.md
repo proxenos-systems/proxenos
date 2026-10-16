@@ -630,7 +630,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0300: unfiled -->
 
-<!-- future/0301: unfiled -->
+**[0301](./0301-the-first-store-owner-is-filtered-by-a-hard-coded-localsystem-sid.md)** The first store owner is filtered by a hard-coded LocalSystem SID — Open · design-input. Not blocking. On an empty store, the first connecting principal becomes its owner (the rule `future/0262` §Bounds states), and the gortyn/phase-8 security review's W4 fix refuses that only for `LocalSystem`, by naming its SID in the platform-neutral identity store. A SYSTEM-run seat would therefore never get an owner, and any other non-SYSTEM principal that reaches an empty store first still becomes its owner.
 
 <!-- future/0302: unfiled -->
 
