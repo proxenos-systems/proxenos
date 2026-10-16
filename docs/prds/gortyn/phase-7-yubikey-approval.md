@@ -1519,24 +1519,33 @@ splice below was run, failed and restored):*
   `ready_iff_generated_and_always_always` — each red under its splice (the review record's
   §Fixes as landed).
   *Amended 2026-10-16 (the GPT-6 Astra pass, A1; the review record's §Addendum):* the core
-  limit is one byte, soft and hard, not zero, and the helper writes a zero core-dump filter
-  before it turns non-dumpable (`d18f8232`). A prompt program the helper execs is dumpable
-  again after exec and inherits both: the kernel aborts a piped core at a one-byte limit
-  before any crash handler runs, and (by the kernel's source) writes no file core below a
-  page. The filter goes first because a non-dumpable process can no longer write its own
-  (`EACCES`). The abort, the inheritance and the `EACCES` were measured on odin,
-  2026-10-16 09:49:28Z. A failure of any step, the filter write included, is
-  `failed helper_unavailable` before `ready` (operator ruling 2026-10-16). An inherited hard
-  core limit of 0 makes the one-byte limit unsettable (`EPERM`), so such a seat refuses until
-  the hard limit is raised to at least 1; enroll's refusal says so (`25bd29c0`), and the
-  operator's choice between that refusal and a clamp is open. This covers the prompts the
-  helper execs. It does not cover a prompter the helper does not start: pinentry-gnome3 hands
-  the PIN to the D-Bus-activated gcr-prompter (`future/0305`). Discriminates:
+  limit is one byte, soft and hard, not zero (0 where the inherited hard limit is already 0,
+  below), and the helper writes a zero core-dump filter before it turns non-dumpable
+  (`d18f8232`). A prompt program the helper execs is dumpable again after exec and inherits
+  both: the kernel aborts a piped core at a one-byte limit before any crash handler runs, and
+  (by the kernel's source) writes no file core below a page. The filter goes first because a
+  non-dumpable process can no longer write its own (`EACCES`). The abort, the inheritance and
+  the `EACCES` were measured on odin, 2026-10-16 09:49:28Z. A failure of any step, the filter
+  write included, is `failed helper_unavailable` before `ready` (operator ruling 2026-10-16),
+  except the one below. An inherited hard core limit of 0 makes the one-byte limit unsettable
+  (`EPERM`); there the helper sets 0, soft and hard, and goes on (operator ruling 2026-10-16,
+  `09336ec4`). A crash handler that honours the limit then stores nothing, and one that
+  ignores it (Apport, per its source) may keep the prompt's register notes, never its memory;
+  proxd warns at startup or at its first ask, and enroll prints the same line (`09336ec4`,
+  `760398a3`, `05206074`, `cf779754`). This covers the prompts the helper execs. It does not
+  cover a prompter the helper does not start: pinentry-gnome3 has the D-Bus-activated
+  gcr-prompter collect the PIN, and gcr-prompter holds it too (`future/0305`). Discriminates:
   `harden_sets_a_one_byte_core_limit_and_clears_the_dump_filter`,
   `harden_refuses_when_the_coredump_filter_write_fails` (the order by every `harden()` test,
-  non-root Linux), `harden_under_a_hard_core_limit_of_0_refuses_and_names_the_fix`, and CI's
-  factor-helper step that runs the real helper under a hard core limit of 0 — each red under
-  its splice on odin.
+  non-root Linux),
+  `harden_under_a_hard_core_limit_of_0_sets_0_and_still_clears_the_dump_filter`,
+  `the_core_limit_warning_is_due_at_a_hard_limit_of_0_only_where_the_pin_prompt_can_run`,
+  `the_startup_warns_on_linux_at_a_hard_core_limit_of_0_only_where_the_pin_prompt_can_run`,
+  `after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0`,
+  `after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once`,
+  `an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due`, and CI's
+  factor-helper step (the real helper proceeds under a hard core limit of 0 and refuses under
+  a seccomp filter) — each red under its splice on odin.
 - **P7-8 — `enroll`** `proxenos-factor enroll <dir> --serial <n> [--replace]`, every
   refusal before the PIN: the directory as proxd reads it, the serial-pinned token, GET
   METADATA 9c (P-256, generated, PIN + touch ALWAYS), ATTEST through decision 18's ONE
@@ -1991,7 +2000,7 @@ field, second key, migration or repair path).
 | Approval request | Unchanged from phase-6: domain label, op kind, nonce, the sign-request digest, grant id, sandbox id | proxd → the helper (stdin) → the token (as a SHA-256 digest) | RAM only | The life of the ask |
 | Sheet text | Unchanged: sandbox label, recipe, destination, user or namespace, short key fingerprint, allowance id | proxd → the helper → the PIN prompt (Linux desktop), the banner | Not stored by Proxenos. The banner: Linux desktops keep notification HISTORY per the desktop (GNOME: until dismissed or logout; KDE: its history applet); macOS Notification Center: until dismissed or the system's limit | On screen for the ask's life; the history is the desktop's, outside Proxenos, cleared by the user or the desktop's own policy |
 | The PIN prompt's text | The sheet line (Linux desktop) or Apple's own text (macOS); never the PIN | the helper → the prompt program / ctkd | Not stored | The prompt's life |
-| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY through pcsc-lite → pcscd's socket → pcscd (root) → its reader driver (libccid) → the card (Linux; the code security review's S14); the human → ctkd → whichever CryptoTokenKit token presents the enrolled public key (macOS: the helper selects the key by public-key equality across every token, P7-14 deviation (5), S19) | NEVER proxd; NEVER disk from the helper or a prompt program it starts (the Linux helper is non-dumpable, with a one-byte core limit and a zero core-dump filter that the prompt it execs inherits; S1, amended 2026-10-16 by A1), except a prompter the helper does not start (pinentry-gnome3's D-Bus-activated gcr-prompter: a crash handler that ignores the core limit, such as Apport, keeps its core; `future/0305`); never a Proxenos socket (pcscd's socket carries the VERIFY); pcscd's APDU tracing (`pcscd --apdu`, libccid's log level; off by default, root to enable) would journal it (the runbook's "never enable APDU tracing" is 7.4's); macOS: ctkd's cache per G9 | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
+| The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY through pcsc-lite → pcscd's socket → pcscd (root) → its reader driver (libccid) → the card (Linux; the code security review's S14); the human → ctkd → whichever CryptoTokenKit token presents the enrolled public key (macOS: the helper selects the key by public-key equality across every token, P7-14 deviation (5), S19) | NEVER proxd. NEVER disk, with two exceptions (note 1). Never a Proxenos socket: pcscd's socket carries the VERIFY. pcscd's APDU tracing (`pcscd --apdu`, libccid's log level; off by default, root to enable) would journal it; the runbook's "never enable APDU tracing" is 7.4's. macOS: ctkd's cache, per G9. | Linux desktop: until the one VERIFY (zeroized as soon as it is sent; G2: a re-issued GENERAL AUTHENTICATE needs no fresh VERIFY); macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
 | Factor signature | P-256 r‖s over the request | the token → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file (format 2) | format, kind, policy, SEC1 public key, created_at; serial, slot, firmware, attestation DER, issuer DER (public key, slot, serial, firmware and policy re-derived from the DER on every read, decision 18) | `enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`, 0600 | Until removal or `--replace` |
 | Approval rows | Unchanged fields; new STRING values: `factor_kind = yubikey_piv`, `factor_policy = pin_touch`, the six `factor_failure` values; the key fingerprint. The serial NEVER reaches a row (Q11) | proxd → the seat's audit chain | `audit_entries` | Permanent |
@@ -1999,6 +2008,36 @@ field, second key, migration or repair path).
 | Helper stderr | Nothing (the protocol goes to stdout; stderr discarded) | — | — | None |
 | Process arguments (the code security review's S17) | The sheet line (askpass's prompt argument, `notify-send`'s body); the factor file's path, whose name holds the token's serial (`<helper> sign <factor_file>`). No PIN, no key | proxd → the helper's argv; the helper → askpass's and `notify-send`'s argv; readable by every local uid for the process's life (Linux `/proc/<pid>/cmdline` unless `hidepid`; macOS `ps`, the helper's argv). The serial never reaches a row (Q11) but rides argv | Not stored by Proxenos | The process's life: the prompt's, the banner's (at most 1 s), the helper's ask |
 | Ceremony artifacts (7.5's allowances) | The allowance manifests; the phone's diff screenshots | the operator → `results/transcripts/M7-*` | Git | Permanent |
+
+**1. How the PIN stays off disk (Linux).** Before it reads a PIN, the helper
+sets its core-file limit to one byte (it stays 0 where the hard limit is
+already 0, Exception 1), clears its core-dump filter, and marks itself
+non-dumpable (S1). Any askpass or pinentry the helper starts inherits the
+limit and the filter, so if either process crashes at the one-byte limit, the
+kernel aborts the core dump before any crash handler receives it (measured on
+odin with systemd-coredump, 2026-10-16). If any of these steps fails, the
+helper refuses to run; where the hard core limit is 0, it runs at a limit of 0
+instead of one byte (Exception 1).
+
+**Exception 1 (a host whose hard core limit is 0).** On a host whose hard
+core limit is already 0, the limit stays at 0: a crash handler that honours
+the limit (systemd-coredump) stores nothing, but one that ignores it (such as
+Apport) can record the prompt's register state, which may hold PIN digits,
+though never its memory, because the cleared filter excludes it; proxd warns
+about this at startup or at its first ask.
+
+**Exception 2 (GNOME's prompter).** pinentry-gnome3 doesn't collect the PIN
+itself: gcr-prompter, which the desktop starts over D-Bus, shows the dialog
+and holds the PIN too, so neither protection reaches it. Its core limit is the
+desktop session's, not the helper's, so a crash handler can keep that
+process's core: systemd-coredump when the session's limit allows one, and one
+that ignores the limit (such as Apport) whatever it is. The helper reaches
+pinentry-gnome3 only when none of the five askpass programs it tries first is
+installed (`future/0305`).
+
+On macOS the PIN goes to ctkd and never reaches the helper.
+*Amended 2026-10-16 (the Astra pass, A1). S1 originally set a zero core
+limit; see P7-7's close text.*
 
 No approval artifact crosses a machine boundary. The fleet-scoped case
 remains `future/0097`'s.
@@ -2015,7 +2054,7 @@ factor key.
 | Factor key: use | The token, per ask, after VERIFY and a touch | One signature over the pre-hashed request | A human with the PIN at the token |
 | Factor key: backup / recovery | None on the key. Recovery = a second enrolled key (G6) or re-enrollment with a new key | — | The operator, locally |
 | Factor key: invalidation | `--replace`, the file removed, the token lost, the slot regenerated (the metadata's public key then differs → `key_invalidated`; since S2 also a key the token reports imported or off PIN ALWAYS + touch ALWAYS) | — | — |
-| The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; in transit on Linux, pcscd (root) and its reader driver (S14; root already reaches the helper); on macOS, ctkd and whichever token presents the enrolled public key (S19: a second token presenting it could receive the PIN, never produce a signature that verifies); never proxd; never disk, except a crash of a prompter the helper does not start (pinentry-gnome3's gcr-prompter) on a host whose crash handler ignores the core limit (`future/0305`) |
+| The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; in transit on Linux, pcscd (root) and its reader driver (S14; root already reaches the helper); on macOS, ctkd and whichever token presents the enrolled public key (S19: a second token presenting it could receive the PIN, never produce a signature that verifies); never proxd; never disk, with two exceptions: the prompt's register state where the hard core limit is 0 and the crash handler ignores the limit, and a crash of a prompter the helper does not start (pinentry-gnome3's gcr-prompter, whose limit is the session's; `future/0305`); the data inventory's note 1 |
 | PUK and the management key | The operator, outside Proxenos (factory defaults on both keys as of 2026-10-12; the runbook's pre-enroll step changes the PIN and the PUK, and says why the management key may stay default: whoever holds it can only regenerate the slot, which `key_invalidated` already covers) | — | The operator only; a blocked PIN is recovered with the PUK outside Proxenos (the runbook says how, never the helper) |
 | Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; the LEAF's extensions are decoded and checked by the daemon on every read (decision 18); the issuer is stored as given; the chain is NOT verified daemon-side (deferred, `future/0242`) |
 | Factor public key | The enrollment file; the rows carry its fingerprint | Public | Anyone |
@@ -2151,8 +2190,11 @@ at the session's close.
   values are new VALUES of the existing fields; the factor recorded is the
   one that answered `ready`. The token's serial is not recorded (Q11).
 - **Custody consequence.** The PIN is held by the OS smart-card stack, the
-  prompt program, never by proxd, and never on disk except a crash of a
-  prompter the helper does not start (`future/0305`).
+  prompt program and, on Linux, the helper until its one VERIFY; never by
+  proxd, and never on disk, with two exceptions: the prompt's register state
+  where the hard core limit is 0 and the crash handler ignores the limit, and
+  a crash of a prompter the helper does not start (pinentry-gnome3's
+  gcr-prompter, whose limit is the session's; `future/0305`).
 - The body's "Status stays Draft" sentence (`0034:30`) is corrected to the
   as-built status.
 

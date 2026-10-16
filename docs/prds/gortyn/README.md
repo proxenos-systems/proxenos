@@ -280,8 +280,11 @@ entry is the OS prompt per platform (macOS: CryptoTokenKit's own dialog
 through the existing Swift helper; Linux desktops: askpass + a
 `notify-send` banner from the new `proxenos-factor` helper; headless Linux:
 no prompt in reach → `pin_required` before `ready`, nothing spent — no
-headless mode), never proxd, never disk (one recorded exception: a
-D-Bus-activated GNOME prompter, `future/0305`). LOCAL scope only;
+headless mode), never proxd, never disk (two recorded exceptions: the prompt's
+register state where the hard core limit is 0 and the crash handler ignores
+the limit, and a crash of a prompter the helper does not start
+(pinentry-gnome3's gcr-prompter, whose limit is the session's;
+`future/0305`)). LOCAL scope only;
 installed allowances are not re-presented. Scoped 2026-10-05/06 by the
 release-readiness PRD (§T5, on the RELEASE gate); the PRD drafted
 2026-10-12 and reviewed to CLEAR before any append: PRD → the 7.0 spike's

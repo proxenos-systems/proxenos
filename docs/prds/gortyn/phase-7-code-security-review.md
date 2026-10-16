@@ -461,23 +461,40 @@ recorded with the stopped-broken-install residual and documented in
   the general `Secret` residual; `mlockall` would need a workspace feature
   change, and nothing here changes it.
 - **A1's D-Bus prompter (§Addendum).** A1's fix covers every prompt program
-  the helper execs. pinentry-gnome3 does not read the PIN itself: it hands
-  the dialog to gcr-prompter, which the D-Bus session bus starts, so
-  gcr-prompter inherits neither the one-byte core limit nor the zero
-  core-dump filter. If gcr-prompter crashes with the PIN in flight, on a
-  host whose crash handler ignores the core limit (Apport, per its
-  source), the core is stored. The helper reaches pinentry-gnome3 only
+  the helper execs. pinentry-gnome3 does not collect the PIN itself:
+  gcr-prompter, which the D-Bus session bus starts, shows the dialog and
+  holds the PIN too, and inherits neither the one-byte core limit nor the
+  zero core-dump filter. If gcr-prompter crashes with the PIN in flight, a
+  crash handler can store its core, because its limit is the session's:
+  systemd-coredump when that limit allows a core, and one that ignores the
+  limit (Apport, per its source) whatever it is. The helper reaches pinentry-gnome3 only
   when none of the five askpass paths ahead of it exists. By the
   operator's ruling of 2026-10-16 this is a future item: `future/0305`.
+- **A host whose hard core limit is 0 (§Addendum, option C).** There the
+  helper keeps the core limit at 0, by the operator's ruling of
+  2026-10-16, so a prompt it execs has the zero core-dump filter alone.
+  The kernel still pipes the core, its notes but no memory mappings, and a
+  handler that ignores the limit (Apport, per its source) can store the
+  registers, vector registers included. Whether a PIN can sit there whole
+  is UNCONFIRMED. proxd warns at startup or at its first ask, where the
+  prompt can run, and enroll prints the same line;
+  the PRD's data inventory names it Exception 1. `future/0305` records it
+  beside gcr-prompter's case.
+- **A2's two costs (§Addendum, #675's round 1).** After a failed health
+  check, `selfhost install` cannot resume at the same build, and every
+  dirty tree at one commit shares one stamp, so a second dirty update is
+  refused. By the operator's ruling of 2026-10-16 both go to one follow-up
+  PR off `main` after gortyn/phase-7 merges: `future/0311`.
 
 S8's two remaining windows are closed (`f4700be7`), so they are not
 residual. What the fixes as landed leave unpinned or unmeasured, recorded
 here and not counted among the three:
 - **S1's refusal arms** were unpinned at #665: lowering a limit cannot
   fail short of a seccomp or LSM denial, and a failure seam would be
-  test-only code in production. Since A1 raises the limit to 1, a hard
-  limit of 0 makes it fail, and the addendum's follow-up (`25bd29c0`) pins both
-  arms in CI with the real binary (§Addendum). **S1 on a non-`wheel` seat** is unmeasured: odin's live sign
+  test-only code in production. The addendum's follow-up (`25bd29c0`) pins
+  both arms in CI with the real binary, the `NotDumpable` and core-limit
+  steps each failed under a seccomp filter (the filter write by its unit
+  test); since option C a hard limit of 0 proceeds at limit 0 (§Addendum). **S1 on a non-`wheel` seat** is unmeasured: odin's live sign
   ran a `wheel` user, so polkit's stock-rule path for a non-dumpable
   helper of another user is unread.
 - **S3's bare-name check** is redundant with its equality to the one live
@@ -499,13 +516,16 @@ here and not counted among the three:
 - **7.4 (docs):** the runbook's "never enable APDU tracing" (S14); "stop the
   sheets" removes every factor file (S18); the Linux app's "the daemon won't
   start after switching builds" line (remove `<state_dir>/bin/proxd`, then
-  toggle launch-at-login; the #665 residual above); the `unsafe` allow-list (S16, as
-  scheduled); and as OPERATOR QUESTIONS the invariants N12 paragraph naming
-  both helpers (S15, not yet in the delta) and §The normative surface's Mac
-  key lookup (S19). Proposed by the addendum, not yet scheduled: on a GNOME
-  desktop whose crash handler is Apport, install an askpass so the helper's
-  prompt discovery stops before pinentry-gnome3 (`future/0305`,
-  candidate 4).
+  toggle launch-at-login; the #665 residual above); the `unsafe` allow-list
+  (S16, as scheduled); and as OPERATOR QUESTIONS the invariants N12
+  paragraph naming both helpers (S15, not yet in the delta) and §The
+  normative surface's Mac key lookup (S19). Proposed by the addendum, not
+  yet scheduled: on a GNOME desktop whose crash handler is Apport, install
+  an askpass so the helper's prompt discovery stops before pinentry-gnome3
+  (`future/0305`, candidate 4). Scheduled by the operator's C ruling: the
+  runbook explains proxd's hard-core-limit-0 warning (at startup or its
+  first ask) and gives the route for proxd's user (from the pam_limits and
+  systemd documentation; verify on a box before writing it).
 - **7.5 (the legs):** the DARK switch flips only after every disposition
   that precedes it lands (the fix sub-PR merged, the Astra round's sub-PR
   merged, 7.4's items landed; S6
@@ -513,8 +533,8 @@ here and not counted among the three:
   the flip is three
   edits (S22); G-item S7 (the PIN dialog that outlives the helper) is
   7.5's to dispose; the legs observe S1's
-  refuse-on-hardening-failure (with A1's one-byte core limit and zero
-  core-dump filter) and S3's tightened step (1) on the Linux seat, and S5's
+  refuse-on-hardening-failure (with A1's one-byte core limit, 0 under a
+  hard limit of 0, and zero core-dump filter) and S3's tightened step (1) on the Linux seat, and S5's
   helper exit, A4's banner in the helper's process group and S6's
   on-console refusal on the Mac. A leg that
   installs the fixed build through the Linux APP must first remove an
@@ -541,13 +561,13 @@ Opus 5.5 verifier per fix, neither Astra nor a fixer, splice-proved it.
 That turned up two follow-ups and one test gap: A2's stale message, A3's
 unbounded read under the lock, and A4's untimed drop row. The follow-ups'
 own verifiers then found three gaps in the refresh bound. A1's verifier
-found an availability case (§Open for the operator, below) and a way to
+found an availability case (§An inherited hard core limit of 0, below) and a way to
 pin S1's refusal arms. A1 had no fix and went to the operator with
 options.
 
 | A | Severity | Against | Finding | Disposition |
 |---|---|---|---|---|
-| A1 | minor | S1 | The helper is non-dumpable, but exec resets the dumpable flag for the askpass or pinentry it starts. That prompt holds the PIN while it runs dumpable. When `core_pattern` pipes to a handler, the kernel streams the prompt's whole core to it whatever the limit, and passes the limit on only as `%c`. A handler that ignores `%c` (Apport, per its source) stores it. This contradicts the data inventory's "PIN … NEVER disk" | **fix**, option A (operator ruling 2026-10-16), commit `d18f8232`: `harden()` sets the core limit to 1, soft and hard, then writes a zero `coredump_filter`, then turns non-dumpable; a failure of any step refuses (an inherited hard core limit of 0 is one: below, and `25bd29c0`). **Closed for the prompts the helper execs.** A prompter the helper does not start is a residual: pinentry-gnome3's D-Bus-activated gcr-prompter, `future/0305` (operator ruling 2026-10-16). The PRD's wording for it awaits the operator's approval (below) |
+| A1 | minor | S1 | The helper is non-dumpable, but exec resets the dumpable flag for the askpass or pinentry it starts. That prompt holds the PIN while it runs dumpable. When `core_pattern` pipes to a handler, the kernel streams the prompt's whole core to it whatever the limit, and passes the limit on only as `%c`. A handler that ignores `%c` (Apport, per its source) stores it. This contradicts the data inventory's "PIN … NEVER disk" | **fix**, option A (operator ruling 2026-10-16), commit `d18f8232`: `harden()` sets the core limit to 1, soft and hard, then writes a zero `coredump_filter`, then turns non-dumpable; a failure of any step refuses; under an inherited hard core limit of 0 the limit step proceeds at {0,0} instead, by the operator's option C (below; `25bd29c0`, then `09336ec4`). **Closed for the prompts the helper execs.** A prompter the helper does not start is a residual: pinentry-gnome3's D-Bus-activated gcr-prompter, `future/0305` (operator ruling 2026-10-16). The PRD's wording was approved by the operator (below) |
 | A2 | minor | S9 | `selfhost` rebuilding or reinstalling a build whose stamp `current` or `lkg` already names wrote into that build's directory before smoke. The running build's helpers, firecracker, `.origin` and test client could change, and a rejected candidate could still destroy the rollback target | **fix**: Astra's `3a27db37` refuses that stamp before touching any byte. The operator accepted the new refusals (2026-10-16): a second dirty-tree update at one commit; a clean rebuild at current's or lkg's commit; a repair reinstall of the running bundle; a re-run install at one stamp; a local build over a bundle of the same commit (arguably right: it rewrote `.origin`). Rollback and promote are unaffected. Follow-up `17583d44`: `refuse_downgrade`'s identical-commit line said "reinstalling it", which was no longer always true |
 | A3 | minor | S8, #665 | The app's refresh read the connected daemon's version outside `DAEMON_OPS`, and could use a dead session's cached version | **fix**: Astra's `6ae06752` reads and checks the version under the lock. Follow-up `f95f5a0b`: that fix introduced a minor of its own. The read under the lock had no deadline, so a hung but open daemon held the lock, and Restart (the hung-daemon escape) refused until the app restarted. It is now bounded. A bare timeout would hand a cancelled ping's reply to the next command (`round_trip` matches no request id), so a ping timeout closes the session instead. Its verifier found three gaps in that bound, fixed in `8fd9156d`: a slot freed just before the deadline let a healthy session's ping be cut off and the session closed; nothing pinned the lock staying held through the read; and the refusal said "try again" when the session had been closed. The slot wait is now bounded at 1 s and refuses a late hand-over; the ping keeps 2 s from the call; the total stays 2 s; each refusal says what to do. That follow-up's verifier found the slot bound's and the total's values unpinned and a Restart named where the app shows none after the drop: `6d52781f` |
 | A4 | minor | S5 | The Mac helper's banner (osascript, launched through Foundation `Process`) ran in its own process group, so it could outlive proxd's death or the ask | **fix**: Astra's `48af6a3e` launches it with `posix_spawn` in the helper's group and kills it after 1 s or on drop. That matches the Linux banner (`banner.rs`'s 1 s `POST_WAIT`). The cost is that a banner slower than 1 s never posts. The operator was told and did not object (2026-10-16). Test gap `17583d44`: the drop row had no time bound |
@@ -599,36 +619,53 @@ and ksshaskpass stores nothing for the helper's prompt line.
 - the gcr-prompter case is a future item;
 - A4's 1 s kill stands.
 
-**Open for the operator: an inherited hard core limit of 0.** A1's verifier
+After the review cap, the operator ruled (2026-10-16, paraphrased):
+- option C for an inherited hard core limit of 0, with a startup warning
+  whose advice is scoped to proxd's user (below);
+- the wording approved, with the data inventory's PIN row rewritten: its
+  mechanism and its two exceptions move to a note under the table;
+- a changelog fragment for the user-visible changes;
+- one narrowed review round over the C commits.
+
+**An inherited hard core limit of 0 (ruled: option C).** A1's verifier
 found that the one-byte limit RAISES the hard limit when the helper
 inherits a hard limit of 0. An unprivileged process cannot do that, so
-`harden()` fails with `EPERM` (measured on macOS under `ulimit -Hc 0` and
-on odin as uid 1000). Under the refuse ruling such a seat cannot approve:
-sign answers `helper_unavailable`, and enroll refuses. Who hits it: a
-CIS-style `* hard core 0` (pam_limits applies it to the systemd user
+`harden()` failed with `EPERM` (measured on macOS under `ulimit -Hc 0` and
+on odin as uid 1000), and under the refuse ruling such a seat could not
+approve: sign answered `helper_unavailable`, and enroll refused. Who hits
+it: a CIS-style `* hard core 0` (pam_limits applies it to the systemd user
 manager, so proxd's unit inherits it), a unit's `LimitCORE=0`, a
 launcher's `ulimit -Hc 0`. Stock Fedora and Ubuntu leave the hard limit
-unlimited. S1's {0,0} could not fail this way. The coordinator ruled
-that the sub-PR ships as built, refusing (R), because the alternative
-loosens what the operator ruled and is the operator's call:
-- enroll's refusal names the fix (raise the hard core-file limit to at
-  least 1);
-- sign's cannot, because proxd discards the helper's stderr and the
-  failure set is closed;
-- CI pins both refusal arms with the real binary (`25bd29c0`).
+unlimited. S1's {0,0} could not fail this way. The sub-PR first shipped
+refusing (R, `25bd29c0`, with the fix named on enroll's line), because
+the alternative loosens what the operator ruled.
 
-The alternative, recommended by the orchestrator, is (C): clamp the
-limit to the inherited hard limit (0 where it is already 0), keep the
-zero filter and `NotDumpable`, and refuse on any other failure. On such a
-seat a prompt's crash still reaches a piped handler at limit 0, with no
-memory mappings in the core, only its notes. Whether registers there can
-hold PIN bytes is UNCONFIRMED. If the operator picks (C), it lands as a
-fix commit in this sub-PR's review round.
+The operator then ruled option C: on that `EPERM` the helper sets {0,0}
+instead, keeps the zero filter and `NotDumpable`, and refuses on any other
+failure, a failed {0,0} included (`09336ec4`). It loosens R for a hard-0
+host alone. There a prompt's crash still reaches a piped handler at limit
+0, with no memory mappings in the core, only its notes: a handler that
+honours the limit (systemd-coredump) stores nothing, and one that ignores
+it (Apport, per its source) can keep the registers. Whether they can hold
+PIN bytes is UNCONFIRMED (§Residuals). proxd warns once at startup when
+its own hard limit is 0, which the helper inherits, on a seat where the
+prompt can run (enforcement `on` with a YubiKey enrolled), or, for a
+YubiKey enrolled after startup, at the first ask that finds it, once per
+process; enroll prints the same line (`09336ec4`, `760398a3`, `05206074`,
+`cf779754`). The operator approved the line, scoped its advice to proxd's
+user, since a host-wide raise fails a CIS check for `* hard core 0`,
+narrowed its trigger to that seat, since every Linux bundle carries the
+helper, and added the first-ask site, since enrolling after startup is the
+primary flow; the 7.4 runbook gives the per-user route. R's fix hint and
+its `/proc/self/limits` read are gone with the refusal they served.
 
-**Awaiting the operator's approval:** new wording for S1's amendment in
-P7-7, the data inventory's and the custody table's PIN rows, the custody
-consequence, the track summary, and the S1 test's name. All of it is in
-the wording commit on this sub-PR, which is marked pending.
+**The wording** (approved by the operator, 2026-10-16): S1's amendment in
+P7-7, the custody table's PIN row, the custody consequence, the track
+summary, and the S1 test's name, as the wording commit `d6dd43d7` drafted
+them, with each count of exceptions made two by the C round's docs commit.
+That commit also rewrites the data inventory's PIN row as the operator
+approved it, moving its mechanism and both exceptions to a note under the
+table, and updates P7-7's sentence on the hard-0 case for C.
 
 **Unpinned or unmeasured** (not counted as residuals):
 - A3's Tauri command wiring (its `tauri::State` leaves no one-line pin).
@@ -641,9 +678,6 @@ the wording commit on this sub-PR, which is marked pending.
   not an API, and logs a kernel line per crash.
 - The refresh bound's 2 s total (1 s of it for the slot) is borrowed from
   the app's and the daemon's probe deadlines, not measured.
-- A seat whose hard core limit drops to 0 after enrollment fails every
-  sign as `helper_unavailable` with no hint (sign has no human-visible
-  channel). A 7.4 runbook line could name it.
 - Outside this round, found by the last verifier: against a truly hung
   daemon, Connect itself hangs. `daemon_connect` holds the session slot
   through its handshake with no deadline, so a refresh then refuses with
@@ -672,10 +706,10 @@ splice-proved by its fixer and again by a separate Opus 5.5 verifier.
 | `systemd.rs:2309`: wall-clock rows on a 0.75 s margin | `835f1ba7`: the hung, busy and healthy-session rows run on paused tokio time (`test-util`, dev-dependencies only, as three other crates already do; `Cargo.lock` unchanged); the hung row's outer bound tightens to 2.1 s | every earlier splice still red on paused time: the late check removed, the single shared deadline, the guard released around the read, the slot bound 1 → 2 s; the total 2 → 2.5 s (red under the 2.1 s bound; a total up to 2.1 s would pass); the busy row red with the lock taken after the read (A3's original shape). The 1 ms tick helper makes the stub's 0.75 s delay decide the healthy row: without it the reply lands 8–16 ms before the cut on odin |
 | `test-selfhost-layout.sh:207`: the row accepted any failure | `73ba6540`: both same-stamp rows pin the refusal text | a failure before the guard (red); the guard's `die` as a bare `exit 1` (red) |
 | `selfhost:842`: the identical-commit line hedged | `73ba6540`: it names the one outcome that applies | the old line (three rows red); the `lkg` half dropped (its row red) |
-| `selfhost:1559` (summary only): install's health failure said "re-run install", which A2's guard now refuses | `73ba6540`: the message names the true next step (stop, start, status), the steps that did not run (the updater only when the bundle carries one), the two routes that do run them with their costs, and the hand steps. A2's guard is byte-unchanged. A resume path is HELD for the operator | the old message (both install rows red); the updater named unconditionally (red); the over-strong "no command" sentence (red) |
+| `selfhost:1559` (summary only): install's health failure said "re-run install", which A2's guard now refuses | `73ba6540`: the message names the true next step (stop, start, status), the steps that did not run (the updater only when the bundle carries one), the two routes that do run them with their costs, and the hand steps. A2's guard is byte-unchanged. A resume path is `future/0311`, by the operator's ruling of 2026-10-16 | the old message (both install rows red); the updater named unconditionally (red); the over-strong "no command" sentence (red) |
 | `BannerTests.swift:46`: a spawn failure read as a leak | `73ba6540`: "spawn failed" is its own message | a failed spawn now reads "spawn failed"; the drop path's kill removed is still red on the time bound |
 | `daemon.rs:473`: match replies by request id in `round_trip` | not changed: design. It is the root fix for the refresh bound's session close and for `future/0310`, and is recorded there as the candidate fix; the current bound is verified and its cost documented | — |
-| `selfhost:1101`: a per-build dirty stamp | not changed: HELD for the operator. It removes refusals the operator accepted for A2 | — |
+| `selfhost:1101`: a per-build dirty stamp | not changed: by the operator's ruling of 2026-10-16, it and the resume path go to one follow-up PR off `main` after gortyn/phase-7 merges, where A2's guard first exists (`future/0311`) | — |
 
 **#675's delta round** (one `/review`, Fable 5.1 at xhigh, on
 `d6dd43d7..0ab93628`: 9 inline findings and 1 in the summary; the reviewer
@@ -695,6 +729,31 @@ by its fixer and again by a separate Opus 5.5 verifier.
 | `ci.yml:2701`: the row-(f) precondition failed silently | `7290eba5`: it says the runner changed, not the helper | forced to fail under a hard limit of 0: the message prints, exit 1 |
 | `future/0310:19`: a bare phase reference | the docs commit: `gortyn/phase-7` (and the same in `future/0305`) | — |
 | `systemd.rs:983` (summary only): `refresh_at`'s "none connected" arm was dead | `33e7c52f`: it takes the connected version; the dead table row is dropped; behaviour unchanged | the no-session refusal replaced by a default (three rows red); the late check removed (the healthy row red). The verifier found that the dropped row was also the only pin of `refresh_offered` declining to offer with no version; it is restored as its own row, in the same commit (the offer's no-version row: `refresh_offered` offering with no version is red) |
+
+**After the cap: the operator's option C** (2026-10-16). The operator
+allowed one narrowed review over these commits after their push. Each was
+splice-proved by its author and again by a separate Opus 5.5 verifier, the
+Linux pins on odin.
+
+| Commit | What | Pin (verified) |
+|---|---|---|
+| `09336ec4` | on `EPERM` the helper sets {0,0}, then the filter and `NotDumpable`, refusing on any other failure; R's hint and its `/proc/self/limits` read removed; enroll prints the approved line at a hard limit of 0; proxd's startup warning; CI row (d) proceeds at a hard limit of 0, rows (e) and (f) still refuse | the fallback removed (`harden_under_a_hard_core_limit_of_0_sets_0_and_still_clears_the_dump_filter` and row (d) red); the fallback's result ignored (row (f) red); the filter or `NotDumpable` skipped after the fallback (the unit test red); enroll's line dropped (row (d) red); the warning's decision inverted (its table red) |
+| `760398a3` | the warning renders the approved text once (the log target already prints "approval: ") | the full constant logged (the call-site test red on Linux) |
+| `05206074` | the startup warning only where the PIN prompt can run: enforcement `on` with a YubiKey enrolled | each check dropped (the posture, the enrollment, the helper, the hard limit of 0) turns the decision table and the startup call-site test red at its row; counting any enrolled kind turns the call-site test red |
+| `cf779754` | the first ask that finds a YubiKey at a hard limit of 0 warns too, once per process across both sites | the ask-site call removed, the latch not shared, no latch at the ask site, the hard-limit check dropped there, the latch set before the decision: each red in `after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0`, `after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once` or `an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due` |
+
+Unpinned: the fallback taken on an errno other than `EPERM` (nothing
+unprivileged fails {1,1} otherwise while {0,0} succeeds); the real helper's
+limits and filter at a hard limit of 0, seen in-process by the unit test,
+not through `main`; the ask site moved into the per-ask enrollment read,
+which also runs at `audit` and for identity reads (no test runs an `audit`
+ask at a hard limit of 0), so it would warn where no prompt runs; and the
+nonzero-limit ask row skips on a runner already at a hard limit of 0. A
+residual by the operator's ruling of 2026-10-16: the
+warning's "YubiKey helper" condition means the helper is mapped, which it
+always is on Linux (the map never checks that the file exists), so a build
+without the helper file can warn where no prompt runs; harmless, no code
+change.
 
 The enforcer (`macos/tools/assert-signing-files.sh 12ea55ac`): `48af6a3e`
 (A4) is the only commit that touches a pinned path. It changes

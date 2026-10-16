@@ -5,9 +5,10 @@
 > **Severity:** minor
 > **Blocking:** Not a release gate. The Linux YubiKey helper keeps the PIN
 > out of any core file for itself and for every prompt program it starts:
-> it is non-dumpable, and it sets a core limit of one byte and a zero
-> core-dump filter, which a prompt it execs inherits (the kernel aborts a
-> piped core at that limit; the gortyn/phase-7 code security review's S1,
+> it is non-dumpable, and it sets a core limit of one byte (0 where the
+> inherited hard limit is 0; the PRD's data inventory, note 1, Exception 1)
+> and a zero core-dump filter, which a prompt it execs inherits (the kernel
+> aborts a piped core at the one-byte limit; the gortyn/phase-7 code security review's S1,
 > amended by the GPT-6 Astra pass's A1). pinentry-gnome3 is the one prompt in
 > the helper's discovery order that does not read the PIN in its own process:
 > it hands the dialog to gcr-prompter, which the D-Bus session bus starts,
@@ -44,6 +45,15 @@
     `pinentry-gnome3.c:325`), and gcr-prompter is D-Bus-activated.
   - Apport stores the core whatever the core limit (apport 81be06ba,
     `data/apport:1054-1059`).
+  - A host whose hard core limit is 0, a neighbouring case (the data
+    inventory's note 1, Exception 1): there the helper keeps the limit at 0
+    (the operator's ruling of 2026-10-16), so a prompt it execs is covered
+    by the zero `coredump_filter` alone. The kernel still pipes the core,
+    with no memory mappings but with its notes, the registers (vector
+    registers included), and a handler that ignores the limit, such as
+    Apport, can store it. Whether an 8-byte PIN can sit whole in those
+    registers is not known. proxd warns once, at startup or at its first
+    ask, where the prompt can run (enforcement `on`, a YubiKey enrolled).
 - **Ruled out by source:**
   - seahorse's askpass (`/usr/libexec/seahorse/ssh-askpass`, fifth in the
     order) draws its own in-process dialog (GNOME/seahorse 05bba755:
