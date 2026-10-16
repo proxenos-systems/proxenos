@@ -95,9 +95,8 @@ settled W2, W38, W42 and W44's platform links and refuted W27.
 Every disposition below is against the **reviewed head `e00a5240`** (P8-28's
 pin), and each table's ID column names it. Ids are the review's working ids
 (`W1`…`W63`); the gaps are items merged into another (W18, W31 → W37); W27 and
-W62 are refuted (below). Every fix tightens; none loosens a gate, except that
-W44's refusal threshold awaits the operator (its row). Pins and splices are
-added by the fix PR and recorded there.
+W62 are refuted (below). Every fix tightens; none loosens a gate. Pins and
+splices are added by the fix PR and recorded there.
 
 ### Major
 
@@ -109,7 +108,7 @@ added by the fix PR and recorded there.
 
 | ID (at `e00a5240`) | Verdict | Finding | Disposition |
 |---|---|---|---|
-| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's (measured on mjolnir: a child of `C:\` inherits Modify for every Authenticated User), and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses a looser existing directory. mjolnir's live state dir, measured (below), carries SYSTEM, `BUILTIN\Administrators` and the owner, all full control and inherited from the profile, so the refusal's "looser" test must admit `BUILTIN\Administrators` or the live seat goes dark — **pending the operator's confirmation**, since it is wider than the ruled owner+SYSTEM. See §Administrators below |
+| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's (measured on mjolnir: a child of `C:\` inherits Modify for every Authenticated User), and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses any existing state dir that grants anyone else, `BUILTIN\Administrators` included, with a refusal naming the entry it found. **Settled** (operator, 2026-10-16): the threshold is exactly owner+SYSTEM. The live seats' state dirs, measured (below), carry the profile's inherited Administrators entry, so mjolnir (`C:\Users\dustin\proxenos-seat\state`) and saga (`C:\Users\proxenos\proxenos-seat\state`) are migrated by hand, with coordinator-staged scripts the operator runs, before a bundle carrying this fix reaches them. The fixer also checks that no seat setup script (`run-seat.ps1`, provisioning) creates `state\` before proxd does; one that does stops creating it or creates it with the protected ACL. See §Administrators |
 | W2 | confirmed + measured | The upstream `ssh_agent_socket` locality check is a prefix test; a name holding `/` and `..` passes it, and Win32's normalizer climbs out of `pipe\` (measured: `\\.\pipe\x/../../UNC/host/pipe/name` → `\\.\UNC\host\pipe\name`; `…/../../C:/probe.txt` → `\\.\C:\probe.txt`). `pipe_name_opens_as_written` guarded the door and `enable` but not the upstream. Owner-supplied input only | **fix**: the predicate applied to the upstream (config and inherited legs), with table rows |
 | W5 | confirmed (V5) | The host IPC pipe's accept loop retries a failed accept with no pause, so a persistent instance-creation failure (0262's aftermath) is a hot loop with a WARN per turn; the door loop and the Unix twin back off 100 ms. Pre-existing; 8.3 rewrote the internals beneath it | **fix**: the door's pause and streak logging, inside `accept_pipe_server` |
 | W6 | refuted as stated; residual plausible (V5) | The claim that a second account reaching a joined IPC instance (0262) is served "with owner authority" is refuted on an owned store (dispatch keys by SID → `AutoCreateRefused`). Residual: on an EMPTY store a second account so placed would become the owner | **doc**: `future/0262` §Bounds sharpened; the "owner = first connection" rule is kept (operator, 2026-10-16) |
@@ -183,16 +182,19 @@ models: it already holds the backup, take-ownership and debug privileges, so
 it can read the store and inject into proxd whatever either control does. W1
 sets `O:<the daemon user's SID>` so its owner check is exact (an elevated
 proxd's pipe would otherwise be owned by `BUILTIN\Administrators`), not to stop
-administrators. W44 admits the `BUILTIN\Administrators` ACE because every
-profile directory inherits it, so a refusal that rejected it would refuse every
-default seat. W44's threshold stays pending the operator's confirmation.
+administrators. W44's owner+SYSTEM threshold follows the same rule: refusing
+the inherited Administrators entry keeps the custody check exact, not a
+defence against an administrator, who could take ownership regardless. The
+cost of exactness is a one-time migration of the two existing seats (W44's
+row).
 
 ## The operator's approval
 
 The dispositions above were proposed in one brief and approved by the operator
 on 2026-10-16, after discussion with the release-readiness coordinator, with
 twelve rulings recorded against their findings: W44 is fixed now as a gate for
-8.5; the SYSTEM ACE is kept and SYSTEM-first owner creation is refused (W4,
+8.5 (its owner+SYSTEM threshold confirmed later that day, with the seats'
+migration); the SYSTEM ACE is kept and SYSTEM-first owner creation is refused (W4,
 W17); the daemon's own SID stays admitted upstream (W24); the splice evidence
 is split between `discriminate` re-runs and stated deviations (W46); the
 unbounded Windows open is bounded now (W52); the first-connection owner rule
@@ -240,7 +242,8 @@ gortyn/phase-7's first review group, at most three building at once.
   state directory and its `state.db` carry SYSTEM, `BUILTIN\Administrators` and
   the owner, each full control, all inherited from the profile (the profile
   also holds an AppContainer capability SID with synchronize/execute, which
-  does not reach the directory). This sets W44's refusal threshold.
+  does not reach the directory). Under the settled owner+SYSTEM threshold
+  this directory must be migrated before the fix reaches the seat (W44's row).
 - Not taken: the `SO_REUSEADDR` bind test (W7 goes to a future/ item).
 
 ## The Astra pass
@@ -255,10 +258,9 @@ cross-model agreement per finding.
 ## What this changes for 8.5
 
 8.5 waits on the fix PR: W1's client-side owner check and W44's state-dir
-custody are behaviour changes on every Windows seat and dialer. mjolnir's
-state dir is measured (§Measurements); W44's refusal threshold — whether it
-admits `BUILTIN\Administrators`, as the live seat's inherited ACL needs — is
-pending the operator's confirmation and must be settled before that fix
-lands. M8.5's record lists every
+custody are behaviour changes on every Windows seat and dialer. W44's
+owner+SYSTEM refusal would refuse the existing seats' inherited state dirs, so
+mjolnir and saga are migrated by hand before a bundle carrying it reaches them.
+M8.5's record lists every
 `expect=open` seat (mjolnir, saga). No wire, audit kind, reason, IPC tag,
 error code or config key changes; kinds stay 60.
