@@ -214,4 +214,6 @@ a second banner says "No touch on the YubiKey: this request was not
 approved." A bare binary cannot use
 `UNUserNotificationCenter`, so `osascript` posts it, under Script Editor's
 icon, with the line passed as an argument, never as script text. A banner
-that fails to post is silent and never refuses the ask.
+that fails to post is silent and never refuses the ask. Its child inherits the
+helper's process group, and a banner that has not exited after one second is
+killed and reaped before signing starts.

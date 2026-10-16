@@ -454,34 +454,6 @@ func waitForTheDeadline() -> Never {
     while true { pause() }
 }
 
-/// The banner (decision 9): Notification Center, title "Proxenos", carrying the
-/// sheet line (with `touchCue` as its subtitle), posted BEFORE the signing call
-/// so it lands with the PIN dialog; and `noTouchNotice` when the touch window
-/// ends, so the human learns at once that nothing was approved.
-/// A bare binary cannot post through `UNUserNotificationCenter` (it aborts:
-/// "bundleProxyForCurrentProcess is nil", 7.0 G9), so `osascript` posts it
-/// (shown under Script Editor's icon). Each line is an ARGUMENT, never script
-/// text, so no sheet can be read as AppleScript; `--` ends osascript's options.
-/// Waited at most 1 s (G9 measured 102 ms); a failure is silent — the helper
-/// writes nothing to stderr and the protocol has no warning line — and never
-/// refuses the ask.
-func postBanner(_ text: String, subtitle: String = "") {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    p.arguments = [
-        "-e", "on run argv",
-        "-e",
-        "display notification (item 1 of argv) with title \"Proxenos\" subtitle (item 2 of argv)",
-        "-e", "end run", "--", text, subtitle,
-    ]
-    p.standardInput = FileHandle.nullDevice
-    p.standardOutput = FileHandle.nullDevice
-    p.standardError = FileHandle.nullDevice
-    guard (try? p.run()) != nil else { return }
-    let deadline = Date().addingTimeInterval(1)
-    while p.isRunning && Date() < deadline { usleep(10_000) }
-}
-
 /// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
 /// nothing): the session, the file, the token read raw (the Linux helper's
 /// steps 2–6: the serial present, not held, its 9c key the enrolled one and
