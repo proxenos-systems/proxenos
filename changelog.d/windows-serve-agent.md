@@ -16,4 +16,6 @@ section: Changed
   with a WARN), and of `ssh\host-pins` (the pin read fails). Copy mesh files
   into place: a move keeps the old DACL. An `ssh\host-pins` an elevated
   proxd wrote is now refused; reset it with
-  `icacls <state>\ssh\host-pins /reset`.
+  `icacls <state>\ssh\host-pins /reset`. A configured path whose
+  directories are all absent is judged by its first existing ancestor, and
+  refuses startup if that grants anyone else (a drive root).

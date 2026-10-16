@@ -148,10 +148,6 @@ pub enum CustodyViolation {
     /// (Astra review A8-05); the refusal's `((OI)(CI))` names the flags the
     /// remedy grants, which carry no `NP`.
     NotInherited(String),
-    /// A trusted file, or the directory holding it, is a reparse point (a
-    /// symbolic link or a junction): the object read through it is not the
-    /// one its name was judged by (Astra pre-check).
-    ReparsePoint,
 }
 
 impl CustodyViolation {
@@ -172,9 +168,6 @@ impl CustodyViolation {
                 "its DACL has no entry for {} that files and subfolders inherit ((OI)(CI))",
                 principal(sid)
             ),
-            Self::ReparsePoint => "it is a reparse point (a symbolic link or a junction), so \
-                                   what is read through it is not what its name was judged by"
-                .to_string(),
         }
     }
 }
@@ -345,6 +338,62 @@ pub fn read_trusted_file_and_dir(path: &Path) -> io::Result<Vec<u8>> {
     std::fs::read(path)
 }
 
+/// `ERROR_SHARING_VIOLATION` (winerror.h): another process holds the file
+/// open without sharing it for reading. Frozen ABI.
+pub const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// The pause between boot-read attempts: the 100 ms slow-retry pause the
+/// accept loops already use (`listener.rs`'s `PIPE_CREATE_RETRY_PAUSE` and
+/// `ACCEPT_EXHAUSTION_BACKOFF`), a retry that is never a spin.
+pub const BOOT_READ_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Boot-read attempts in all: ten, so nine pauses, under a second of
+/// waiting. The bound is an unmeasured choice (how long a courier's copy
+/// holds a file open has not been measured), sized so a boot waits at most
+/// about a second on a held file before it refuses.
+pub const BOOT_READ_ATTEMPTS: u32 = 10;
+
+/// Whether `error` is Windows' sharing violation; never elsewhere, where the
+/// same number is another error (`EPIPE` on Unix).
+pub fn is_sharing_violation(error: &io::Error) -> bool {
+    cfg!(windows) && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+/// A BOOT read of a trusted file (Astra delta): `read` is tried again while
+/// `held` says another process holds the file (a sharing violation), at most
+/// [`BOOT_READ_ATTEMPTS`] tries `pause` apart, then the last failure is
+/// returned; every other outcome returns at once. The boot callers take only
+/// NotFound as "none yet" and refuse every other failure, so a file still
+/// held after the bound refuses startup.
+pub async fn retry_boot_read(
+    mut read: impl FnMut() -> io::Result<Vec<u8>>,
+    held: impl Fn(&io::Error) -> bool,
+    pause: std::time::Duration,
+) -> io::Result<Vec<u8>> {
+    let mut attempt = 1;
+    loop {
+        match read() {
+            Err(e) if held(&e) && attempt < BOOT_READ_ATTEMPTS => {
+                attempt += 1;
+                tokio::time::sleep(pause).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// [`read_trusted_file_and_dir`] at boot: [`retry_boot_read`] over it, with
+/// [`is_sharing_violation`] and [`BOOT_READ_RETRY_PAUSE`]. For the snapshot's
+/// boot read and the grant set's boot check.
+pub async fn read_trusted_file_and_dir_at_boot(path: &Path) -> io::Result<Vec<u8>> {
+    retry_boot_read(
+        || crate::read_trusted_file_and_dir(path),
+        is_sharing_violation,
+        BOOT_READ_RETRY_PAUSE,
+    )
+    .await
+}
+
 /// Which object of a [`trusted_file_custody`] check refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustedObject {
@@ -394,25 +443,6 @@ pub fn absent_file_custody(
     match directory {
         None => Ok(()),
         Some(directory) => state_custody(directory, daemon_sid, StateObject::File),
-    }
-}
-
-/// `FILE_ATTRIBUTE_REPARSE_POINT` (winnt.h): a symbolic link, a junction, or
-/// another reparse point. Frozen NT ABI, declared here so the rule reads
-/// attributes on every lane.
-pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-
-/// A trusted file, or the directory holding it, must not be a reparse point
-/// (Astra pre-check): `attributes` are its own (`symlink_metadata`, which
-/// does not follow it). The read follows a link the name-based checks do
-/// not, so the object judged and the object read could differ. The setup
-/// tooling's root refuses a reparse point the same way. Ancestors above the
-/// directory are not judged.
-pub fn reparse_custody(attributes: u32) -> Result<(), CustodyViolation> {
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        Err(CustodyViolation::ReparsePoint)
-    } else {
-        Ok(())
     }
 }
 
@@ -898,15 +928,6 @@ mod tests {
                     "its DACL has no entry for {OWN} that files and subfolders inherit ((OI)(CI))"
                 ),
             ),
-            (
-                CustodyViolation::ReparsePoint,
-                "it is a reparse point (a symbolic link or a junction), so what is read through \
-                 it is not what its name was judged by"
-                    .to_string(),
-                "it is a reparse point (a symbolic link or a junction), so what is read through \
-                 it is not what its name was judged by"
-                    .to_string(),
-            ),
         ];
         for (violation, described, displayed) in cases {
             assert_eq!(violation.describe(named), described);
@@ -1348,48 +1369,113 @@ mod tests {
         }
     }
 
-    /// Astra pre-check, reparse points: a trusted file or its directory
-    /// whose own attributes carry `FILE_ATTRIBUTE_REPARSE_POINT` refuses; a
-    /// plain file or directory passes, whatever else it carries.
-    #[test]
-    fn a_reparse_point_refuses_table() {
-        const DIRECTORY: u32 = 0x10;
-        const ARCHIVE: u32 = 0x20;
-        const READONLY: u32 = 0x01;
-        // (case, attributes, expected)
-        let rows: [(&str, u32, Result<(), CustodyViolation>); 6] = [
-            ("a plain file", ARCHIVE, Ok(())),
-            ("a read-only file", ARCHIVE | READONLY, Ok(())),
-            ("a plain directory", DIRECTORY, Ok(())),
+    /// Astra delta, the boot read's retry, on every lane: a read another
+    /// process holds (a sharing violation) is tried again, up to
+    /// `BOOT_READ_ATTEMPTS` reads in all, and its last failure returned;
+    /// every other outcome returns at the first read that gives it.
+    #[tokio::test]
+    async fn a_held_boot_read_is_retried_a_bounded_number_of_times_table() {
+        use std::collections::VecDeque;
+        let held = || io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION);
+        let refusal = || {
+            io::Error::from(CustodyRefusal {
+                path: PathBuf::from("mesh/snapshot.bin"),
+                found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                account: OWN.to_string(),
+            })
+        };
+        let bound = BOOT_READ_ATTEMPTS as usize;
+        // (case, the reads in order, the outcome, the reads taken)
+        type Row = (
+            &'static str,
+            Vec<io::Result<Vec<u8>>>,
+            Result<Vec<u8>, &'static str>,
+            usize,
+        );
+        let rows: Vec<Row> = vec![
             (
-                "a file symbolic link",
-                ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT,
-                Err(CustodyViolation::ReparsePoint),
+                "held twice, then read",
+                vec![Err(held()), Err(held()), Ok(b"x".to_vec())],
+                Ok(b"x".to_vec()),
+                3,
             ),
             (
-                "a junction or directory link",
-                DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT,
-                Err(CustodyViolation::ReparsePoint),
+                "held through the last allowed read, then read",
+                (0..bound - 1)
+                    .map(|_| Err(held()))
+                    .chain([Ok(b"x".to_vec())])
+                    .collect(),
+                Ok(b"x".to_vec()),
+                bound,
             ),
             (
-                "the bit alone",
-                FILE_ATTRIBUTE_REPARSE_POINT,
-                Err(CustodyViolation::ReparsePoint),
+                "held past the bound",
+                (0..bound + 3).map(|_| Err(held())).collect(),
+                Err("held"),
+                bound,
+            ),
+            (
+                "absent",
+                vec![Err(io::Error::from(io::ErrorKind::NotFound))],
+                Err("absent"),
+                1,
+            ),
+            (
+                "absent once the hold lifts",
+                vec![Err(held()), Err(io::Error::from(io::ErrorKind::NotFound))],
+                Err("absent"),
+                2,
+            ),
+            ("a custody refusal", vec![Err(refusal())], Err("refused"), 1),
+            (
+                "another failure",
+                vec![Err(io::Error::other("the disk went away"))],
+                Err("other"),
+                1,
             ),
         ];
-        for (case, attributes, expected) in rows {
-            assert_eq!(reparse_custody(attributes), expected, "{case}");
+        for (case, reads, expected, taken) in rows {
+            let mut reads: VecDeque<io::Result<Vec<u8>>> = reads.into();
+            let mut count = 0;
+            let got = retry_boot_read(
+                || {
+                    count += 1;
+                    reads.pop_front().expect("the script ran out")
+                },
+                |e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION),
+                std::time::Duration::ZERO,
+            )
+            .await;
+            let got = got.map_err(|e| {
+                if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
+                    "held"
+                } else if e.kind() == io::ErrorKind::NotFound {
+                    "absent"
+                } else if custody_refusal(&e).is_some() {
+                    "refused"
+                } else {
+                    "other"
+                }
+            });
+            assert_eq!(got, expected, "{case}");
+            assert_eq!(count, taken, "{case}: reads taken");
         }
+        // The production test of a hold: Windows' os error 32 only.
+        assert_eq!(is_sharing_violation(&held()), cfg!(windows));
+        assert!(!is_sharing_violation(&io::Error::from(
+            io::ErrorKind::NotFound
+        )));
+        assert!(
+            BOOT_READ_RETRY_PAUSE * (BOOT_READ_ATTEMPTS - 1) <= std::time::Duration::from_secs(1)
+        );
     }
 
     /// Astra pre-check, the Windows reader's glue, on every lane (its source
-    /// is read, not compiled, here): it opens sharing READ only and never
-    /// through `File::open`; it refuses a reparse point for the file and for
-    /// its directory, and for the directory an absent file is judged in; and
-    /// an absent file is judged against the first existing directory above
-    /// it, walking `ancestors()`.
+    /// is read, not compiled, here): an absent file is judged against the
+    /// first existing directory above it, walking `ancestors()`, by
+    /// [`absent_file_custody`].
     #[test]
-    fn the_windows_reader_shares_read_only_and_refuses_reparse_points() {
+    fn the_windows_reader_judges_an_absent_file_by_its_first_existing_ancestor() {
         let code: String = include_str!("file_acl.rs")
             .replace("\r\n", "\n")
             .lines()
@@ -1408,17 +1494,6 @@ mod tests {
             .0;
         // Whitespace-blind: rustfmt decides where a long call wraps.
         let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(body.contains(".share_mode(FILE_SHARE_READ)"), "{body}");
-        assert!(!body.contains("File::open("), "{body}");
-        assert_eq!(
-            body.matches("not_reparse(").count(),
-            3,
-            "the file, its directory, and an absent file's directory"
-        );
-        assert!(
-            body.contains("crate::reparse_custody(attributes)"),
-            "{body}"
-        );
         assert!(body.contains("for judged in dir.ancestors() {"), "{body}");
         assert!(
             body.contains("crate::absent_file_custody(Some(judged_read.security()), &account)"),

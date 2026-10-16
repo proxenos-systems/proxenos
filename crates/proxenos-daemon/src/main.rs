@@ -357,7 +357,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // poller that reads it.
     #[cfg(feature = "mesh")]
     if mesh_file.is_some() {
-        grants::refuse_grant_set_out_of_custody(&grant_settings.set_path)?;
+        grants::refuse_grant_set_out_of_custody(&grant_settings.set_path).await?;
     }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
@@ -2725,8 +2725,8 @@ fn main_rs_code() -> String {
 /// SYSTEM, and a bare temporary directory carries the profile's entries (the
 /// CI lane's grant `BUILTIN\Administrators`, review record §Corrections).
 /// Children that exist already take the new inheritable entries; ones written
-/// later inherit them. Nothing elsewhere.
-#[cfg(test)]
+/// later inherit them. Nothing elsewhere. Mesh builds only, like every caller.
+#[cfg(all(test, feature = "mesh"))]
 pub(crate) fn custody_dir(dir: &std::path::Path) {
     #[cfg(windows)]
     proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
@@ -2778,17 +2778,27 @@ mod main_rs_code_tests {
         };
         let check_call = concat!(
             "grants::refuse_grant_set_out_of_custody",
-            "(&grant_settings.set_path)?;"
+            "(&grant_settings.set_path).await?;"
         );
         assert_eq!(code.matches(check_call).count(), 1, "checked once");
         let opened = at("let store = Store::open(&state_dir)", 0);
         let gated = at("if mesh_file.is_some() {", opened);
         let check = at(check_call, gated);
-        let first_spawn = at("tasks.spawn(", 0);
-        assert!(
-            opened < gated && gated < check && check < first_spawn,
-            "after the store opens, before any task"
-        );
+        assert!(opened < gated && gated < check, "after the store opens");
+        // Before anything that leaves work to drain or state changed: the
+        // first task, the first detached spawn, the first blocking spawn
+        // (none today), and the sandbox reconcile.
+        for (what, needle, required) in [
+            ("the first task", "tasks.spawn(", true),
+            ("the first detached spawn", "tokio::spawn(", true),
+            ("a blocking spawn", "spawn_blocking(", false),
+            ("the sandbox reconcile", ".reconcile_at_startup()", true),
+        ] {
+            match code[opened..].find(needle).map(|i| opened + i) {
+                Some(found) => assert!(check < found, "the check precedes {what}"),
+                None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
+            }
+        }
         let root = at(
             concat!(
                 "match proxenos_ipc::read_trusted_file",

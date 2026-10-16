@@ -4537,18 +4537,20 @@ impl MeshSupervisor {
         // re-read dedups. Only an ABSENT file is no snapshot yet (Astra
         // pre-check): a file that is there but cannot be read — refused
         // custody (Windows, Astra review A8-02), an absent one beside a
-        // directory out of custody, a sharing violation, a failed read —
-        // refuses the start, like the root above.
-        let boot_bytes = match proxenos_ipc::read_trusted_file_and_dir(&cfg.snapshot_path) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => {
-                return Err(MeshStartError::Snapshot {
-                    path: cfg.snapshot_path.display().to_string(),
-                    source: e,
-                });
-            }
-        };
+        // directory out of custody, a failed read, one another process still
+        // holds after the bounded retry (Astra delta) — refuses the start,
+        // like the root above.
+        let boot_bytes =
+            match proxenos_ipc::read_trusted_file_and_dir_at_boot(&cfg.snapshot_path).await {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    return Err(MeshStartError::Snapshot {
+                        path: cfg.snapshot_path.display().to_string(),
+                        source: e,
+                    });
+                }
+            };
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
@@ -5029,7 +5031,11 @@ impl MeshSupervisor {
                     // blocking, both off the async thread.
                     let (read, stamp) = tokio::task::spawn_blocking(move || {
                         let read = proxenos_ipc::read_trusted_file_and_dir(&path);
-                        let stamp = read.is_err().then(|| proxenos_ipc::file_stamp(&path)).flatten();
+                        let stamp = read
+                            .as_ref()
+                            .err()
+                            .filter(|e| proxenos_ipc::custody_refusal(e).is_some())
+                            .and_then(|_| proxenos_ipc::file_stamp(&path));
                         (read, stamp)
                     })
                     .await
@@ -14487,7 +14493,9 @@ mod tests {
     fn the_supervisor_reads_the_trust_chain_only_through_the_custody_reader() {
         let code = production_code();
         let reader = concat!("proxenos_ipc::read_trusted_file", "_and_dir(");
-        assert_eq!(code.matches(reader).count(), 3, "root, boot snapshot, tick");
+        assert_eq!(code.matches(reader).count(), 2, "root, tick");
+        let boot = concat!("proxenos_ipc::read_trusted_file", "_and_dir_at_boot(");
+        assert_eq!(code.matches(boot).count(), 1, "the boot snapshot, retried");
         assert!(!code.contains("fs::read("), "no plain read remains");
         // Whitespace-blind: rustfmt decides where the `let` wraps.
         let squashed = code.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -14498,21 +14506,29 @@ mod tests {
         assert_eq!(squashed.matches(root).count(), 1, "the root read");
     }
 
-    /// The boot snapshot read (Astra pre-check): only `NotFound` is "no
-    /// snapshot yet"; every other failure, a custody refusal included,
-    /// refuses the start. Three arms, none waving a failure through.
+    /// The boot snapshot read (Astra pre-check and delta): read through the
+    /// bounded sharing retry, then only `NotFound` is "no snapshot yet";
+    /// every other failure, a custody refusal and a hold past the bound
+    /// included, refuses the start. Three arms, none waving a failure
+    /// through.
     #[test]
     fn only_an_absent_boot_snapshot_is_none_yet_and_any_other_failure_refuses_the_start() {
-        let code = production_code();
+        // Whitespace-blind: rustfmt decides where the `let` and the `match`
+        // wrap.
+        let code = production_code()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let anchor = concat!(
             "let boot_bytes = match proxenos_ipc::read_trusted_file",
-            "_and_dir(&cfg.snapshot_path) {\n"
+            "_and_dir_at_boot(&cfg.snapshot_path).await {"
         );
+        assert_eq!(code.matches(anchor).count(), 1, "the retried boot read");
         let body = code
             .split_once(anchor)
-            .expect("the boot snapshot read")
+            .unwrap()
             .1
-            .split_once("\n        };\n")
+            .split_once("};")
             .expect("the boot read is unclosed")
             .0;
         let at = |needle: &str| {
@@ -14556,7 +14572,12 @@ mod tests {
             "proxenos_ipc::read_trusted_file",
             "_and_dir(&path)"
         ));
+        let gated = at(".filter(|e| proxenos_ipc::custody_refusal(e).is_some())");
         let stamped = at(concat!("proxenos_ipc::file", "_stamp(&path)"));
+        assert!(
+            read < gated && gated < stamped,
+            "a stamp only for a refusal"
+        );
         let judged = at("let (bytes, refused) = refusals.judge(read, stamp);");
         assert!(
             read < stamped && stamped < judged,

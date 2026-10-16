@@ -75,10 +75,12 @@ pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
 pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 pub use dir_custody::{
-    BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE, CustodyRefusal, CustodyViolation, DaclEntry,
-    FILE_ATTRIBUTE_REPARSE_POINT, FileStamp, OBJECT_INHERIT_ACE, ObjectSecurity, RefusalLatch,
-    StateObject, TrustedObject, absent_file_custody, custody_refusal, file_stamp,
-    owner_only_dir_sddl, reparse_custody, state_custody, state_dir_adoptable, trusted_file_custody,
+    BOOT_READ_ATTEMPTS, BOOT_READ_RETRY_PAUSE, BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE,
+    CustodyRefusal, CustodyViolation, DaclEntry, ERROR_SHARING_VIOLATION, FileStamp,
+    OBJECT_INHERIT_ACE, ObjectSecurity, RefusalLatch, StateObject, TrustedObject,
+    absent_file_custody, custody_refusal, file_stamp, is_sharing_violation, owner_only_dir_sddl,
+    read_trusted_file_and_dir_at_boot, retry_boot_read, state_custody, state_dir_adoptable,
+    trusted_file_custody,
 };
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle

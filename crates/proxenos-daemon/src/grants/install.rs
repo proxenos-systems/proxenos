@@ -540,7 +540,11 @@ pub(crate) async fn grant_set_file_task(
                 // blocking, both off the async thread.
                 let (read, stamp) = tokio::task::spawn_blocking(move || {
                     let read = proxenos_ipc::read_trusted_file_and_dir(&path);
-                    let stamp = read.is_err().then(|| proxenos_ipc::file_stamp(&path)).flatten();
+                    let stamp = read
+                        .as_ref()
+                        .err()
+                        .filter(|e| proxenos_ipc::custody_refusal(e).is_some())
+                        .and_then(|_| proxenos_ipc::file_stamp(&path));
                     (read, stamp)
                 })
                 .await
@@ -567,11 +571,15 @@ pub(crate) async fn grant_set_file_task(
 /// snapshot reads in `MeshSupervisor::start` — one the custody check refuses
 /// (Windows: the file, or the directory holding it, grants another
 /// principal; an absent set beside a directory out of custody included), and
-/// any other failed read (the Astra pre-check). Only an ABSENT set is no
-/// error (saga's): the poller's first tick, at once, reads it again through
-/// the same check. These bytes are not kept.
-pub(crate) fn refuse_grant_set_out_of_custody(set_path: &Path) -> anyhow::Result<()> {
-    boot_grant_set_verdict(set_path, proxenos_ipc::read_trusted_file_and_dir(set_path))
+/// any other failed read (the Astra pre-check), one another process still
+/// holds after the bounded retry included (the Astra delta). Only an ABSENT
+/// set is no error (saga's): the poller's first tick, at once, reads it again
+/// through the same check. These bytes are not kept.
+pub(crate) async fn refuse_grant_set_out_of_custody(set_path: &Path) -> anyhow::Result<()> {
+    boot_grant_set_verdict(
+        set_path,
+        proxenos_ipc::read_trusted_file_and_dir_at_boot(set_path).await,
+    )
 }
 
 /// [`refuse_grant_set_out_of_custody`]'s judgment, platform-neutral so its
@@ -1571,7 +1579,7 @@ mod tests {
             .0;
         assert!(!production.contains("fs::read("), "no plain read remains");
         let reader = concat!("proxenos_ipc::read_trusted_file", "_and_dir(");
-        assert_eq!(production.matches(reader).count(), 2, "boot and tick");
+        assert_eq!(production.matches(reader).count(), 1, "the tick");
         let task = production
             .split_once("pub(crate) async fn grant_set_file_task(")
             .expect("the poller")
@@ -1585,37 +1593,124 @@ mod tests {
         };
         let latch = at("let mut refusals = proxenos_ipc::RefusalLatch::default();");
         let read = at(reader);
+        let gated = at(".filter(|e| proxenos_ipc::custody_refusal(e).is_some())");
         let stamped = at(concat!("proxenos_ipc::file", "_stamp(&path)"));
         let judged = at("let (bytes, refused) = refusals.judge(read, stamp);");
         assert!(
-            read < stamped && stamped < judged,
-            "the stamp is taken off the async thread"
+            read < gated && gated < stamped && stamped < judged,
+            "a stamp only for a refusal, taken off the async thread"
         );
         let warn = at("tracing::warn!(");
         let tick = at("poller.on_tick(bytes).await;");
         assert!(latch < read && read < judged && judged < warn && warn < tick);
         let boot = production
-            .split_once("pub(crate) fn refuse_grant_set_out_of_custody(")
+            .split_once("pub(crate) async fn refuse_grant_set_out_of_custody(")
             .expect("the boot check")
             .1
             .split_once("\n}\n")
             .unwrap()
             .0;
+        // Whitespace-blind: rustfmt decides where the call wraps.
+        let boot = boot.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             boot.contains(concat!(
+                "boot_grant_set_verdict( set_path, proxenos_ipc::read_trusted_file",
+                "_and_dir_at_boot(set_path).await, )"
+            )) || boot.contains(concat!(
                 "boot_grant_set_verdict(set_path, proxenos_ipc::read_trusted_file",
-                "_and_dir(set_path))"
+                "_and_dir_at_boot(set_path).await)"
             )),
-            "{boot}"
+            "the boot check reads through the retried reader: {boot}"
         );
+    }
+
+    /// Astra delta, the boot check's outcomes on every lane: reads another
+    /// process held (a sharing violation, scripted) are retried, so a hold
+    /// that lifts within the bound starts; one that does not refuses; an
+    /// absent set starts (none yet); any other failure refuses.
+    #[tokio::test]
+    async fn a_held_grant_set_is_retried_then_starts_or_refuses_table() {
+        use std::collections::VecDeque;
+        use std::io::{Error, ErrorKind};
+        let held = || Error::from_raw_os_error(proxenos_ipc::ERROR_SHARING_VIOLATION);
+        let bound = proxenos_ipc::BOOT_READ_ATTEMPTS as usize;
+        let path = Path::new("/state/mesh/grant-set.bin");
+        // (case, the reads in order, starts)
+        type Row = (&'static str, Vec<std::io::Result<Vec<u8>>>, bool);
+        let rows: Vec<Row> = vec![
+            (
+                "held three times, then read",
+                vec![Err(held()), Err(held()), Err(held()), Ok(b"set".to_vec())],
+                true,
+            ),
+            (
+                "held past the bound",
+                (0..bound + 2).map(|_| Err(held())).collect(),
+                false,
+            ),
+            ("absent", vec![Err(Error::from(ErrorKind::NotFound))], true),
+            (
+                "another failure",
+                vec![Err(Error::from(ErrorKind::PermissionDenied))],
+                false,
+            ),
+        ];
+        for (case, reads, starts) in rows {
+            let mut reads: VecDeque<std::io::Result<Vec<u8>>> = reads.into();
+            let read = proxenos_ipc::retry_boot_read(
+                || reads.pop_front().expect("the script ran out"),
+                |e| e.raw_os_error() == Some(proxenos_ipc::ERROR_SHARING_VIOLATION),
+                Duration::ZERO,
+            )
+            .await;
+            assert_eq!(boot_grant_set_verdict(path, read).is_ok(), starts, "{case}");
+        }
+    }
+
+    /// Astra delta, the Windows glue of the retry: a grant set another
+    /// process holds open without sharing it refuses startup once the bound
+    /// runs out, naming the sharing violation; released within the bound, the
+    /// same check starts.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_grant_set_held_by_another_handle_is_retried_then_refused() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        crate::custody_dir(tmp.path());
+        let set = tmp.path().join("grant-set.bin");
+        std::fs::write(&set, b"a set").unwrap();
+        let exclusive = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&set)
+                .unwrap()
+        };
+        let holder = exclusive();
+        let refused = format!(
+            "{:#}",
+            refuse_grant_set_out_of_custody(&set).await.unwrap_err()
+        );
+        assert!(refused.contains("os error 32"), "{refused}");
+        drop(holder);
+        let holder = exclusive();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            drop(holder);
+        });
+        refuse_grant_set_out_of_custody(&set)
+            .await
+            .expect("released within the bound, it starts");
+        release.join().unwrap();
     }
 
     /// Astra review A8-02, the Windows glue: a grant set granting another
     /// principal refuses startup at the boot read; in custody, or absent, it
     /// does not.
     #[cfg(windows)]
-    #[test]
-    fn a_grant_set_granting_another_principal_refuses_startup() {
+    #[tokio::test]
+    async fn a_grant_set_granting_another_principal_refuses_startup() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         let account = proxenos_ipc::current_process_user_sid().unwrap();
@@ -1623,9 +1718,13 @@ mod tests {
         let mesh = state.join("mesh");
         std::fs::create_dir(&mesh).unwrap();
         let set = mesh.join("grant-set.bin");
-        refuse_grant_set_out_of_custody(&set).expect("absent: the poller's");
+        refuse_grant_set_out_of_custody(&set)
+            .await
+            .expect("absent: the poller's");
         std::fs::write(&set, b"a set").unwrap();
-        refuse_grant_set_out_of_custody(&set).expect("in custody");
+        refuse_grant_set_out_of_custody(&set)
+            .await
+            .expect("in custody");
         let status = std::process::Command::new("icacls")
             .arg(&set)
             .args(["/grant", "*S-1-1-0:(R)"])
@@ -1633,7 +1732,10 @@ mod tests {
             .status()
             .expect("INSTRUMENT: icacls runs");
         assert!(status.success(), "INSTRUMENT: icacls /grant");
-        let refused = format!("{:#}", refuse_grant_set_out_of_custody(&set).unwrap_err());
+        let refused = format!(
+            "{:#}",
+            refuse_grant_set_out_of_custody(&set).await.unwrap_err()
+        );
         assert!(
             refused.contains("is not in this daemon's custody") && refused.contains("(S-1-1-0)"),
             "{refused}"

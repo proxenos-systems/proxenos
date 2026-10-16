@@ -72,7 +72,7 @@ use windows_sys::Win32::Security::{
     SECURITY_DESCRIPTOR_CONTROL, SECURITY_MAX_SID_SIZE, SID_NAME_USE, WELL_KNOWN_SID_TYPE,
     WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
-use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, FILE_SHARE_READ};
+use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 
 use crate::dir_custody::{DaclEntry, ObjectSecurity, owner_only_dir_sddl};
 
@@ -856,19 +856,11 @@ fn containing_dir(path: &Path) -> Option<&Path> {
 /// [`read_trusted_file`] and [`read_trusted_file_and_dir`].
 fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
-    use std::os::windows::fs::OpenOptionsExt as _;
-    // Shares READ only (Astra pre-check): a handle holding write or delete
-    // access, one opened while the DACL was looser included (a DACL reset
-    // does not revoke it), makes this open fail rather than change the bytes
-    // after they are judged, and no writer can open the file while it is
-    // read. A collision is a sharing violation (os error 32), never NotFound.
-    let opened = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(path);
-    // `config.toml`'s read: an absent file is absent; the state directory is
-    // `Store::open`'s to judge.
-    let opened = match opened {
+    // std's default sharing: a courier's copy or rename-over, or the app's
+    // write, is never blocked by a read (the Astra delta backed out a
+    // READ-only share). `config.toml`'s read: an absent file is absent; the
+    // state directory is `Store::open`'s to judge.
+    let opened = match File::open(path) {
         Err(absent) if absent.kind() == io::ErrorKind::NotFound && !directory => {
             return Err(absent);
         }
@@ -879,16 +871,6 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
         path: object.to_path_buf(),
         found,
         account: account.clone(),
-    };
-    // The file and the directory holding it must not be reparse points: the
-    // open follows one, the name-based checks do not.
-    let not_reparse = |object: &Path| -> io::Result<()> {
-        use std::os::windows::fs::MetadataExt as _;
-        let attributes = std::fs::symlink_metadata(object)
-            .map_err(|e| refused(object, format!("its attributes could not be read ({e})")))?
-            .file_attributes();
-        crate::reparse_custody(attributes)
-            .map_err(|violation| refused(object, violation.to_string()).into())
     };
     let dir = match directory.then(|| containing_dir(path)) {
         None => None,
@@ -926,9 +908,6 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
                     }
                     Ok(judged_read) => judged_read,
                 };
-                if judged == dir {
-                    not_reparse(dir)?;
-                }
                 return match crate::absent_file_custody(Some(judged_read.security()), &account) {
                     Ok(()) => Err(absent),
                     Err(violation) => Err(refused(judged, judged_read.describe(&violation)).into()),
@@ -938,10 +917,6 @@ fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
         }
         Err(e) => return Err(e),
     };
-    if let Some(dir) = dir {
-        not_reparse(path)?;
-        not_reparse(dir)?;
-    }
     let read = read_handle_security(&file).map_err(|e| {
         refused(
             path,
@@ -1456,29 +1431,6 @@ mod tests {
         );
     }
 
-    /// Astra pre-check, the share mode: while another handle holds WRITE
-    /// access (one opened before a DACL reset keeps it), both reads fail with
-    /// a sharing violation, never NotFound and never a custody refusal; with
-    /// the writer closed, they read.
-    #[test]
-    fn a_held_writer_makes_the_trusted_reads_fail() {
-        let sid = crate::current_process_user_sid().unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let state = tmp.path().join("state");
-        create_owner_only_dir(&state, &sid).unwrap();
-        let file = state.join("config.toml");
-        std::fs::write(&file, b"x").unwrap();
-        let writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
-        for read in [read_trusted_file(&file), read_trusted_file_and_dir(&file)] {
-            let e = read.unwrap_err();
-            assert_eq!(e.raw_os_error(), Some(32), "a sharing violation: {e}");
-            assert!(crate::custody_refusal(&e).is_none());
-        }
-        drop(writer);
-        assert_eq!(read_trusted_file(&file).unwrap(), b"x");
-        assert_eq!(read_trusted_file_and_dir(&file).unwrap(), b"x");
-    }
-
     /// Astra pre-check, the ancestors: a file whose directory is gone too is
     /// judged against the FIRST EXISTING directory above it. Under a state
     /// directory in custody that is absent (`NotFound`); under a directory
@@ -1507,41 +1459,6 @@ mod tests {
         let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
         assert_eq!(refusal.path, loose, "the first existing ancestor is named");
         assert!(refusal.found.ends_with(" (S-1-1-0)"), "{}", refusal.found);
-    }
-
-    /// Astra pre-check, reparse points: a `mesh` directory that is a
-    /// junction to a directory in custody refuses, naming the junction, for a
-    /// file in it and for an absent one; the same file read through its real
-    /// directory passes.
-    #[test]
-    fn a_junction_for_the_containing_directory_refuses() {
-        let sid = crate::current_process_user_sid().unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let state = tmp.path().join("state");
-        create_owner_only_dir(&state, &sid).unwrap();
-        let real = state.join("real-mesh");
-        std::fs::create_dir(&real).unwrap();
-        std::fs::write(real.join("snapshot.bin"), b"snapshot").unwrap();
-        let junction = state.join("mesh");
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&junction)
-            .arg(&real)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .expect("INSTRUMENT: mklink runs");
-        assert!(status.success(), "INSTRUMENT: mklink /J");
-        assert_eq!(
-            read_trusted_file_and_dir(&real.join("snapshot.bin")).unwrap(),
-            b"snapshot"
-        );
-        for file in ["snapshot.bin", "grant-set.bin"] {
-            let refused = read_trusted_file_and_dir(&junction.join(file)).unwrap_err();
-            let refusal = crate::custody_refusal(&refused)
-                .unwrap_or_else(|| panic!("{file}: not a custody refusal: {refused}"));
-            assert_eq!(refusal.path, junction, "{file}");
-            assert!(refusal.found.contains("reparse point"), "{}", refusal.found);
-        }
     }
 
     /// Astra review A8-02, the writer: a file `create_custody_file` made in a
