@@ -68,20 +68,28 @@ SPLICES = [
      [(".filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))",
        ".filter(|_row| tier == tier)")]),
     ("RT2-03", "tier applied after selection (first redeemable row by id)", ENT / "store.rs",
-     [(".filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))",
-       ".filter(|_row| true)"),
-      ("""            .min_by_key(|row| {
+     [
+         ('.filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))',
+          '.filter(|_row| true)'),
+         ("""            .min_by_key(|row| {
                 (
                     std::cmp::Reverse(row.current_period_end.unwrap_or(i64::MAX)),
                     row.id,
                 )
-            }) {
+            })
+            .cloned();
+        match selected {
             Some(row) => Ok(RootStatus::Active(Box::new(row))),""",
-       """            .min_by_key(|row| row.id) {
+          """            .min_by_key(|row| row.id)
+            .cloned();
+        match selected {
             Some(row) if redemption_tier(row.rail, row.plan.as_deref()) == Some(tier) => {
                 Ok(RootStatus::Active(Box::new(row)))
             }
-            Some(_) => Ok(RootStatus::Inactive),""")]),
+            Some(_) => Ok(RootStatus::Inactive {
+                unredeemable: false,
+            }),"""),
+     ]),
     ("RT2-03", "clamp removed (flat 7-day validity)", ENT / "routes.rs",
      [("Some(end) => ceiling.min(end.saturating_add(VOUCHER_PERIOD_GRACE_SECS)),",
        "Some(_end) => ceiling,")]),
