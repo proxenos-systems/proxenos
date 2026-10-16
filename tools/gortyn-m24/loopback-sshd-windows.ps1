@@ -42,7 +42,10 @@
 # rolled-back flip. `arm` and the callback race a separate `arming-<G>`
 # ownership file the same way: a callback that wins it first means `arm`
 # never runs; one that loses waits while the recorded arm process (pid +
-# start time + boot time) is alive and `armed-<G>` is absent.
+# start time + boot time) is alive and `armed-<G>` is absent. A claim that
+# fails with no winner on disk is no decision: it throws, and nothing
+# restores without a recorded decision (the callback: `reverting`; `revert`:
+# `reverting`, or `verified` for a planned reopen).
 #
 # section 5 guards NOT carried over (findings, stated): the bash twins' hermetic
 # concurrency barriers and command-override seams (this script's self-test
@@ -53,7 +56,11 @@
 # The state root %ProgramData%\proxenos-loopback-sshd is created with a
 # PROTECTED ACL (SYSTEM + Administrators only): ProgramData's inherited ACL
 # lets ordinary users create files beneath it, and the SYSTEM task executes
-# a script from here. An existing root with any other owner or ACE refuses.
+# a script from here. An existing root with any other owner or ACE refuses,
+# and so does one that held an entry before its ACL landed (it stays
+# protected, marked `refused`, until it is removed by hand). `deadman`,
+# `arm` and the callback each check the root; a generation's files are
+# created new, never opened over a name that already exists.
 #
 # The GATE is not this script -- it is `tools/fleet/scan-ssh-exposure.sh
 # --expect-loopback` from OFF the box (thor). `verify` is the local half.
@@ -87,6 +94,13 @@ $script:SshdExe = [IO.Path]::Combine($script:WinDir, 'System32\OpenSSH\sshd.exe'
 $script:PowerShellExe = [IO.Path]::Combine($script:WinDir, 'System32\WindowsPowerShell\v1.0\powershell.exe')
 $script:ArmWaitPolls = 360        # x 5 s = 30 min
 $script:ArmWaitSeconds = 5
+# The callback's restore, retried in-script: the task has no restart policy
+# that covers a failing action, and a throw after `reverting` is recorded
+# would otherwise wait for the next boot. 3 attempts, 60 s apart, each at
+# most one 60 s `sshd -t` plus a restart: well inside the task's 45 min
+# limit even after the 30 min arm-owner wait.
+$script:RestoreAttempts = 3
+$script:RestoreRetrySeconds = 60
 
 function Config-Path { Join-Path $script:SshDir 'sshd_config' }
 function Gen-Dir([string]$g) { Join-Path $script:Root "gen-$g" }
@@ -115,27 +129,31 @@ function Sys-IsAdmin {
   $id = [Security.Principal.WindowsIdentity]::GetCurrent()
   (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
-function Sys-SecureRoot([string]$path) {
-  Trip 'state root ACL'
+# The existing root's checks, read-only: `deadman` runs them on a root it
+# finds, and `arm` and the callback re-run them before they act on it.
+function Sys-CheckRoot([string]$path) {
   $system = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
   $admins = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-  if (Test-Path -LiteralPath $path) {
-    # Get-Acl follows a junction or symlink to its target: a link is refused
-    # outright, so the checks below always read the directory itself.
-    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-      throw "state root $path is a reparse point (a junction or link): refusing"
-    }
-    $acl = Get-Acl -LiteralPath $path
-    $owner = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier])
-    if ($owner -ne $system -and $owner -ne $admins) { throw "state root $path is owned by $($acl.Owner), not SYSTEM/Administrators: refusing" }
-    if (-not $acl.AreAccessRulesProtected) { throw "state root $path inherits its ACL: refusing" }
-    foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-      if ($r.IdentityReference -ne $system -and $r.IdentityReference -ne $admins) {
-        throw "state root $path grants $($r.IdentityReference): refusing"
-      }
-    }
-    return
+  # Get-Acl follows a junction or symlink to its target: a link is refused
+  # outright, so the checks below always read the directory itself.
+  if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "state root $path is a reparse point (a junction or link): refusing"
   }
+  $acl = Get-Acl -LiteralPath $path
+  $owner = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier])
+  if ($owner -ne $system -and $owner -ne $admins) { throw "state root $path is owned by $($acl.Owner), not SYSTEM/Administrators: refusing" }
+  if (-not $acl.AreAccessRulesProtected) { throw "state root $path inherits its ACL: refusing" }
+  foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($r.IdentityReference -ne $system -and $r.IdentityReference -ne $admins) {
+      throw "state root $path grants $($r.IdentityReference): refusing"
+    }
+  }
+}
+function Sys-SecureRoot([string]$path) {
+  Trip 'state root ACL'
+  if (Test-Path -LiteralPath $path) { Sys-CheckRoot $path; return }
+  $system = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
+  $admins = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
   $null = New-Item -ItemType Directory -Path $path
   $acl = New-Object Security.AccessControl.DirectorySecurity
   $acl.SetAccessRuleProtection($true, $false)
@@ -144,18 +162,7 @@ function Sys-SecureRoot([string]$path) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
   }
   Set-Acl -LiteralPath $path -AclObject $acl
-  # Anything created in the window before the ACL landed is refused, not trusted.
-  # The root goes back to inheriting first: the existing-root branch above
-  # refuses that, so a later run cannot adopt a root holding an entry made
-  # (and owned) by someone else.
-  if (@(Get-ChildItem -LiteralPath $path -Force).Count -ne 0) {
-    try {
-      $acl.SetAccessRuleProtection($false, $false)
-      Set-Acl -LiteralPath $path -AclObject $acl
-    } finally {
-      throw "state root $path was not empty after it was secured: refusing (remove it by hand, then rerun)"
-    }
-  }
+  Refuse-IfPlanted $path
 }
 function Sys-TestConfig([string]$path) {
   Trip 'sshd -t'
@@ -218,10 +225,10 @@ function Sys-RegisterTask([string]$g, [datetime]$at, [string]$scriptPath) {
   $null = Register-ScheduledTask -TaskName "$($script:TaskPrefix)$g" -TaskPath $script:TaskPath `
     -Action $action -Trigger $triggers -Principal $principal -Settings $settings
 }
-# @{ Exists; Enabled; Once (datetime or $null); Boot (bool); Execute; Arguments }
+# @{ Exists; Enabled; Running (an instance runs now); Once (datetime or $null); Boot (bool); Execute; Arguments }
 function Sys-TaskState([string]$g) {
   $t = Get-ScheduledTask -TaskName "$($script:TaskPrefix)$g" -TaskPath $script:TaskPath -ErrorAction SilentlyContinue
-  if ($null -eq $t) { return @{ Exists = $false; Enabled = $false; Once = $null; Boot = $false; Execute = ''; Arguments = '' } }
+  if ($null -eq $t) { return @{ Exists = $false; Enabled = $false; Running = $false; Once = $null; Boot = $false; Execute = ''; Arguments = '' } }
   $once = $null; $boot = $false
   foreach ($tr in $t.Triggers) {
     $kind = $tr.CimClass.CimClassName
@@ -231,7 +238,7 @@ function Sys-TaskState([string]$g) {
   $act = @($t.Actions)
   $exe = ''; $arg = ''
   if ($act.Count -eq 1) { $exe = [string]$act[0].Execute; $arg = [string]$act[0].Arguments }
-  @{ Exists = $true; Enabled = ($t.State -ne 'Disabled'); Once = $once; Boot = $boot; Execute = $exe; Arguments = $arg }
+  @{ Exists = $true; Enabled = ($t.State -ne 'Disabled'); Running = ($t.State -eq 'Running'); Once = $once; Boot = $boot; Execute = $exe; Arguments = $arg }
 }
 function Sys-OtherDeadmanTasks {
   @(Get-ScheduledTask -TaskPath $script:TaskPath -ErrorAction SilentlyContinue |
@@ -244,6 +251,8 @@ function Sys-UnregisterTask([string]$g) {
 }
 function Sys-Now { [datetime]::UtcNow }
 function Sys-Sleep([int]$s) { Start-Sleep -Seconds $s }
+# File.Move never replaces an existing target: the one compare-and-swap.
+function Sys-MoveNew([string]$from, [string]$to) { Trip 'rename'; [IO.File]::Move($from, $to) }
 
 # ---- pure helpers ----
 
@@ -267,13 +276,68 @@ function Assert-DeadmanIntact([string]$g, $t) {
   }
 }
 
+# Anything created in the window before the root's ACL landed is refused,
+# not trusted. The root STAYS protected (re-enabling inheritance would open
+# a concurrent run's live generation to ProgramData's user-create rights)
+# and is marked `refused`, so no later run adopts an entry made, and owned,
+# by someone else.
+function Refuse-IfPlanted([string]$path) {
+  if (@(Get-ChildItem -LiteralPath $path -Force).Count -eq 0) { return }
+  try { [IO.File]::WriteAllText((Join-Path $path 'refused'), "an entry appeared before the ACL landed; remove this root by hand`r`n") } catch { }
+  throw "state root $path was not empty after it was secured: refusing (remove it by hand, then rerun)"
+}
+function Assert-RootNotRefused([string]$path) {
+  if (Test-Path -LiteralPath (Join-Path $path 'refused')) {
+    throw "state root $path was refused when it was made (an entry appeared before its ACL landed): refusing (remove it by hand, then rerun)"
+  }
+}
+# `arm` and the callback act on what `deadman` left: the root is re-checked
+# first. No root means no generation, which each caller refuses on its own.
+function Assert-StateRoot {
+  if (-not (Test-Path -LiteralPath $script:Root)) { return }
+  Sys-CheckRoot $script:Root
+  Assert-RootNotRefused $script:Root
+}
+
+# Create-new, never open-existing: a name someone else made first is
+# refused, so its owner and DACL never carry over. Flushed to disk before it
+# returns, so a crash cannot leave a short file that reads as complete.
+function Write-NewFile([string]$path, [byte[]]$bytes) {
+  try { $fs = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
+  catch [IO.IOException] {
+    if (Test-Path -LiteralPath $path) { throw "$path already exists (this run did not make it): refusing" }
+    throw
+  }
+  try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+}
+function Get-Sha256([byte[]]$bytes) {
+  $h = [Security.Cryptography.SHA256]::Create()
+  try { [BitConverter]::ToString($h.ComputeHash($bytes)) -replace '-', '' } finally { $h.Dispose() }
+}
+
 # Exactly one creator wins: a complete temp file renamed into an ABSENT name
 # (File.Move never replaces), so no reader ever sees a partial decision.
+# $false means LOST: the target exists. Any other rename fault (a scanner
+# holding the temp file, a full disk) is retried twice, then throws -- it is
+# no decision at all, and a caller that read it as "lost" would act on a
+# winner that does not exist.
 function New-Exclusive([string]$path, [string]$content) {
   $tmp = "$path.tmp-$PID-$([guid]::NewGuid().ToString('N'))"
-  [IO.File]::WriteAllText($tmp, $content, (New-Object Text.UTF8Encoding $false))
-  try { [IO.File]::Move($tmp, $path); return $true }
-  catch [IO.IOException] { Remove-Item -LiteralPath $tmp -Force; return $false }
+  Write-NewFile $tmp ((New-Object Text.UTF8Encoding $false).GetBytes($content))
+  try {
+    $attempt = 0
+    while ($true) {
+      $attempt++
+      try { Sys-MoveNew $tmp $path; return $true }
+      catch [IO.IOException] {
+        if (Test-Path -LiteralPath $path) { return $false }
+        if ($attempt -ge 3) { throw "could not create $path, and no other writer did ($($_.Exception.Message)): refusing" }
+        Sys-Sleep 1
+      }
+    }
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+  }
 }
 function Read-Small([string]$path) {
   if (-not (Test-Path -LiteralPath $path)) { return $null }
@@ -342,33 +406,43 @@ function Invoke-Deadman {
   $others = @(Sys-OtherDeadmanTasks)
   if ($others.Count -gt 0) { throw "dead-man task(s) already registered: $($others -join ', '): run revert first" }
   Sys-SecureRoot $script:Root
+  Assert-RootNotRefused $script:Root
   $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:Root 'decisions')
   $g = '{0}-{1}' -f (Sys-Now).ToString('yyyyMMddTHHmmssZ'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
   if (-not (New-Exclusive (Current-Path) $g)) { throw 'another deadman claimed the generation first: refusing' }
   $d = Gen-Dir $g
   $null = New-Item -ItemType Directory -Path $d
-  $cfg = Config-Path
-  [IO.File]::WriteAllBytes((Join-Path $d 'sshd_config.before'), [IO.File]::ReadAllBytes($cfg))
-  $sha = (Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash
   $cls = Get-ListenClass (Sys-Listeners $Port)
+  # One read of sshd_config: the copy and the recorded sha256 are the same
+  # bytes, so the restore can check one against the other. A live file that
+  # moved meanwhile refuses rather than record a pair that disagree.
+  $cfg = Config-Path
+  $bytes = [IO.File]::ReadAllBytes($cfg)
+  $sha = Get-Sha256 $bytes
+  Write-NewFile (Join-Path $d 'sshd_config.before') $bytes
+  if ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $sha) { throw 'sshd_config changed while deadman recorded it: refusing (run revert, then deadman again)' }
   # The durable copy goes first and before.txt records its hash; a deadman
   # that dies before before.txt is a half-made generation (Restore-Generation).
   $durable = Join-Path $d 'callback.ps1'
-  [IO.File]::WriteAllBytes($durable, [IO.File]::ReadAllBytes($PSCommandPath))
+  Write-NewFile $durable ([IO.File]::ReadAllBytes($PSCommandPath))
   $cbsha = (Get-FileHash -LiteralPath $durable -Algorithm SHA256).Hash
   if ($cbsha -ne (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash) { throw 'the durable callback copy does not match this script: refusing' }
-  [IO.File]::WriteAllLines((Join-Path $d 'before.txt'), [string[]]@("sha256=$sha", "port=$Port", "listen_class=$cls", "callback_sha256=$cbsha"))
+  # Renamed in whole: a crash leaves before.txt absent or complete, never a
+  # partial record that reads as one.
+  $record = (@("sha256=$sha", "port=$Port", "listen_class=$cls", "callback_sha256=$cbsha") -join "`r`n") + "`r`n"
+  if (-not (New-Exclusive (Join-Path $d 'before.txt') $record)) { throw "generation ${g}'s before.txt already exists (this run did not make it): refusing" }
   $at = (Sys-Now).AddMinutes($DeadmanMinutes).ToLocalTime()
   Sys-RegisterTask $g $at $durable
   $t = Sys-TaskState $g
   if (-not ($t.Exists -and $t.Enabled -and $t.Boot -and $null -ne $t.Once)) { throw "the dead-man task for $g did not register with both triggers" }
   Assert-DeadmanIntact $g $t
-  $null = New-Exclusive (Join-Path $d 'ready') 'ready'
+  if (-not (New-Exclusive (Join-Path $d 'ready') 'ready')) { throw "generation ${g}'s ready marker already exists (this run did not make it): refusing" }
   Write-Log $g "READY generation ${g}: revert at $($at.ToString('o')) and at startup (task $($script:TaskPath)$($script:TaskPrefix)$g); before: listen=$cls sha256=$sha"
 }
 
 function Invoke-Arm {
   Need-Admin
+  Assert-StateRoot
   $g = Read-Small (Current-Path)
   if (-not $g) { throw 'no dead-man generation: run deadman first (rule 3)' }
   $d = Gen-Dir $g
@@ -400,7 +474,9 @@ function Invoke-Arm {
   [IO.File]::WriteAllText($cfg, $new, (New-Object Text.UTF8Encoding $false))
   Write-Log $g "ARMING ${g}: sshd_config written; restarting sshd"
   Sys-RestartSshd
-  $null = New-Exclusive (Armed-Path $g) 'armed'
+  if (-not (New-Exclusive (Armed-Path $g) 'armed')) {
+    throw "generation ${g}: sshd_config is flipped and sshd restarted, but armed-$g already existed (this arm did not write it): refusing to report ARMED; run revert"
+  }
   Write-Log $g "ARMED ${g}: listen=$(Get-ListenClass (Sys-Listeners $p)). Now: verify through the mesh, then the off-box gate"
 }
 
@@ -421,7 +497,13 @@ function Invoke-Verify {
   }
   if (-not (New-Exclusive (Decision-Path $g) 'verified')) {
     $won = Read-Small (Decision-Path $g)
-    if ($won -ne 'verified') { throw "generation $g was decided '$won' first: rollback is in control" }
+    if ($won -eq 'reverting') {
+      # A callback whose every restore attempt failed leaves `reverting`
+      # recorded and nothing running: saying "in control" would strand it.
+      if ((Sys-TaskState $g).Running) { throw "generation $g was decided 'reverting' first: its rollback is running" }
+      throw "generation $g was decided 'reverting' first, and no rollback is running: run revert at the console"
+    }
+    if ($won -ne 'verified') { throw "generation $g was decided '$won' first: refusing" }
   }
   Sys-UnregisterTask $g
   Write-Log $g "VERIFIED ${g}: loopback-only; the dead-man is cancelled"
@@ -440,15 +522,27 @@ function Restore-Generation([string]$g) {
     Sys-UnregisterTask $g
     return
   }
+  # The restore is the one path that can install bytes other than the flip's
+  # own: it installs only a complete record's copy, only while that copy
+  # still hashes to the recorded sha256, and only once `sshd -t` accepts it.
+  # Each refusal leaves the generation for `revert`, or a hand restore.
   $before = Read-Before $g
-  $cfg = Config-Path
-  $saved = [IO.File]::ReadAllBytes((Join-Path $d 'sshd_config.before'))
-  $changed = $false
-  if ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $before['sha256']) {
-    [IO.File]::WriteAllBytes($cfg, $saved)
-    $changed = $true
+  foreach ($k in 'sha256', 'callback_sha256') {
+    if ([string]$before[$k] -notmatch '^[0-9A-F]{64}$') { throw "generation ${g}'s before-record has no valid ${k}: refusing to restore (runbook section 4b, by hand)" }
   }
-  if ($changed -or (Test-Path -LiteralPath (Armed-Path $g))) { Sys-RestartSshd }
+  if ([string]$before['port'] -notmatch '^[0-9]{1,5}$') { throw "generation ${g}'s before-record has no valid port: refusing to restore (runbook section 4b, by hand)" }
+  $savedPath = Join-Path $d 'sshd_config.before'
+  $saved = [IO.File]::ReadAllBytes($savedPath)
+  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it" }
+  $cfg = Config-Path
+  $changed = ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $before['sha256'])
+  # sshd may run the flipped config whenever arm got as far as its claim
+  # (it claims before it writes), even with the bytes already back: a retry
+  # after a failed restart must restart again.
+  $armRan = ((Read-Small (Arming-Path $g)) -like 'arm *') -or (Test-Path -LiteralPath (Armed-Path $g))
+  if ($changed -or $armRan) { Sys-TestConfig $savedPath }
+  if ($changed) { [IO.File]::WriteAllBytes($cfg, $saved) }
+  if ($changed -or $armRan) { Sys-RestartSshd }
   if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
   Write-Log $g "REVERTED ${g}: listen=$(Get-ListenClass (Sys-Listeners ([int]$before['port'])))"
   # Last: the callback may be the task's own running instance.
@@ -476,6 +570,9 @@ function Wait-ArmOwner([string]$g) {
 function Invoke-Callback {
   $g = $Generation
   if (-not $g -or -not (Test-Path -LiteralPath (Gen-Dir $g))) { Write-Output "callback: no generation directory for '$g'; nothing to do"; return }
+  # Nothing is written under a root that fails its check, the log included.
+  try { Assert-StateRoot }
+  catch { Write-Output "callback for ${g}: REFUSED: $($_.Exception.Message)"; throw }
   $current = Read-Small (Current-Path)
   if ($current -ne $g) {
     Write-Log $g "callback for ${g}: the current generation is '$current'; a stale callback never touches the listener"
@@ -483,16 +580,31 @@ function Invoke-Callback {
     return
   }
   if (-not (New-Exclusive (Arming-Path $g) "reverting $PID")) { Wait-ArmOwner $g }
-  if (-not (New-Exclusive (Decision-Path $g) 'reverting')) {
-    $won = Read-Small (Decision-Path $g)
-    if ($won -eq 'verified') {
-      Write-Log $g "callback for ${g}: verified first; a successful no-op"
-      Sys-UnregisterTask $g
-      return
+  # Lost or won, the file on disk is the decision; New-Exclusive throws when
+  # neither happened. Only a recorded `reverting` restores.
+  $null = New-Exclusive (Decision-Path $g) 'reverting'
+  $won = Read-Small (Decision-Path $g)
+  if ($won -eq 'verified') {
+    Write-Log $g "callback for ${g}: verified first; a successful no-op"
+    Sys-UnregisterTask $g
+    return
+  }
+  if ($won -ne 'reverting') { throw "callback for ${g}: the decision reads '$won', not reverting: refusing to restore" }
+  Write-Log $g "callback for ${g}: rolling back"
+  $attempt = 0
+  while ($true) {
+    $attempt++
+    try { Restore-Generation $g; return }
+    catch {
+      $why = $_.Exception.Message
+      if ($attempt -ge $script:RestoreAttempts) {
+        Write-Log $g "callback for ${g}: rollback FAILED after $attempt attempts ($why); run revert at the console"
+        throw
+      }
+      Write-Log $g "callback for ${g}: rollback attempt $attempt failed ($why); retrying in $($script:RestoreRetrySeconds) s"
+      Sys-Sleep $script:RestoreRetrySeconds
     }
   }
-  Write-Log $g "callback for ${g}: rolling back"
-  Restore-Generation $g
 }
 
 function Invoke-Revert {
@@ -524,8 +636,12 @@ function Invoke-Revert {
     }
   }
   # A verified decision stays as its tombstone; a manual revert is the
-  # operator's planned reopen (runbook section 7's worked example).
+  # operator's planned reopen (runbook section 7's worked example). With no
+  # decision on disk (New-Exclusive throws then) or any other value, nothing
+  # restores.
   $null = New-Exclusive (Decision-Path $g) 'reverting'
+  $won = Read-Small (Decision-Path $g)
+  if ($won -ne 'reverting' -and $won -ne 'verified') { throw "generation ${g}'s decision reads '$won', not reverting or verified: refusing to restore" }
   Restore-Generation $g
 }
 
@@ -590,28 +706,52 @@ function Invoke-SelfTest {
   $script:Root = Join-Path $tmpRoot 'state'
   $script:SshDir = Join-Path $tmpRoot 'ssh'
   $null = New-Item -ItemType Directory -Path $script:SshDir
-  $script:ArmWaitPolls = 3; $script:ArmWaitSeconds = 0
+  $script:ArmWaitPolls = 3; $script:ArmWaitSeconds = 0; $script:RestoreRetrySeconds = 0
   $script:box = @{}
+  # Fault switches (each off after Reset-Box): failMove = a target path or
+  # leaf name whose rename fails with no winner; failTests / failRestarts =
+  # how many sshd -t runs / restarts fail next; plant = a file the listener
+  # probe plants in the fresh generation directory; plantInRoot = an entry
+  # in the state root before its ACL lands; rootBad = the root check
+  # refuses; plantArmedOnRestart = armed-<G> appears during arm's restart.
   function Reset-Box([bool]$ruleOn = $true) {
     if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
     [IO.File]::WriteAllText((Config-Path), $g5)
-    $script:box = @{ rule = $(if ($ruleOn) { 'enabled' } else { 'disabled' }); restarts = 0; tasks = @{}; now = [datetime]::SpecifyKind([datetime]'2026-10-15T08:00:00', 'Utc'); boot = 'boot-1'; ssh = '127.0.0.1'; procs = @{}; sleeps = 0 }
+    $script:box = @{ rule = $(if ($ruleOn) { 'enabled' } else { 'disabled' }); restarts = 0; tasks = @{}; now = [datetime]::SpecifyKind([datetime]'2026-10-15T08:00:00', 'Utc'); boot = 'boot-1'; ssh = '127.0.0.1'; procs = @{}; sleeps = 0
+      failMove = $null; failTests = 0; failRestarts = 0; plant = $null; plantInRoot = $false; rootBad = $false; plantArmedOnRestart = $false }
     $script:box.procs[$PID] = 'start-self'
   }
   function script:Sys-IsAdmin { $true }
   function script:Sys-CheckPaths { }
-  function script:Sys-SecureRoot([string]$p) { if (-not (Test-Path -LiteralPath $p)) { $null = New-Item -ItemType Directory -Path $p } }
-  function script:Sys-TestConfig([string]$p) { if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' } }
-  function script:Sys-RestartSshd { $script:box.restarts++ }
+  function script:Sys-SecureRoot([string]$p) {
+    if (Test-Path -LiteralPath $p) { return }
+    $null = New-Item -ItemType Directory -Path $p
+    if ($script:box.plantInRoot) { [IO.File]::WriteAllText((Join-Path $p 'planted'), 'planted') }
+    Refuse-IfPlanted $p
+  }
+  function script:Sys-CheckRoot([string]$p) { if ($script:box.rootBad) { throw "state root $p inherits its ACL: refusing" } }
+  function script:Sys-TestConfig([string]$p) {
+    if ($script:box.failTests -gt 0) { $script:box.failTests--; throw 'sshd -t refused (fake fault)' }
+    if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' }
+  }
+  function script:Sys-RestartSshd {
+    if ($script:box.failRestarts -gt 0) { $script:box.failRestarts--; throw 'fake sshd restart failure' }
+    $script:box.restarts++
+    if ($script:box.plantArmedOnRestart) { $script:box.plantArmedOnRestart = $false; $null = New-Exclusive (Armed-Path (Read-Small (Current-Path))) 'armed' }
+  }
   function script:Sys-RuleState { $script:box.rule }
   function script:Sys-Listeners([int]$p) {
+    if ($script:box.plant) {
+      [IO.File]::WriteAllText((Join-Path (Gen-Dir (Read-Small (Current-Path))) $script:box.plant), 'planted')
+      $script:box.plant = $null
+    }
     if ([IO.File]::ReadAllText((Config-Path)) -match '(?m)^ListenAddress 127\.0\.0\.1') { @('127.0.0.1', '::1') } else { @('0.0.0.0', '::') }
   }
   function script:Sys-BootId { $script:box.boot }
   function script:Sys-ProcessStart([int]$i) { $script:box.procs[$i] }
   function script:Sys-SshServerAddress { $script:box.ssh }
-  function script:Sys-RegisterTask([string]$g, [datetime]$at, [string]$sp) { $script:box.tasks[$g] = @{ Exists = $true; Enabled = $true; Once = $at; Boot = $true; Execute = $script:PowerShellExe; Arguments = (Callback-Arguments $sp $g) } }
-  function script:Sys-TaskState([string]$g) { if ($script:box.tasks.ContainsKey($g)) { $script:box.tasks[$g] } else { @{ Exists = $false; Enabled = $false; Once = $null; Boot = $false; Execute = ''; Arguments = '' } } }
+  function script:Sys-RegisterTask([string]$g, [datetime]$at, [string]$sp) { $script:box.tasks[$g] = @{ Exists = $true; Enabled = $true; Running = $false; Once = $at; Boot = $true; Execute = $script:PowerShellExe; Arguments = (Callback-Arguments $sp $g) } }
+  function script:Sys-TaskState([string]$g) { if ($script:box.tasks.ContainsKey($g)) { $script:box.tasks[$g] } else { @{ Exists = $false; Enabled = $false; Running = $false; Once = $null; Boot = $false; Execute = ''; Arguments = '' } } }
   function script:Sys-OtherDeadmanTasks {
     $k = @($script:box.tasks.Keys)
     if ($script:box.ContainsKey('claimOnList')) { $null = New-Exclusive (Current-Path) $script:box.claimOnList }
@@ -620,6 +760,11 @@ function Invoke-SelfTest {
   function script:Sys-UnregisterTask([string]$g) { $script:box.tasks.Remove($g) }
   function script:Sys-Now { $script:box.now }
   function script:Sys-Sleep([int]$s) { $script:box.sleeps++ }
+  function script:Sys-MoveNew([string]$from, [string]$to) {
+    $f = $script:box.failMove
+    if ($f -and ($to -eq $f -or (Split-Path -Leaf $to) -eq $f)) { throw (New-Object IO.IOException 'fake: the rename failed and left no file') }
+    [IO.File]::Move($from, $to)
+  }
   $orig = $g5   # what Reset-Box writes
 
     # (a) the happy path: deadman -> arm -> verify, then a late callback.
@@ -775,6 +920,113 @@ function Invoke-SelfTest {
     $script:box.tasks[$g].Arguments = (Callback-Arguments 'C:\elsewhere\x.ps1' $g)
     Throws 'arm refuses a task that runs another script' { Invoke-Arm } 'does not run its durable callback'
     Chk 'none of the refused arms touched sshd_config' ([IO.File]::ReadAllText((Config-Path))) $orig
+
+    # (m) a rename that fails with no winner on disk is no decision: it
+    # throws (after two retries), so nothing restores on it and nothing
+    # reports a state the box is not in.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.failMove = Decision-Path $g
+    $Generation = $g
+    Throws 'a decision claim that fails with no winner throws, never reads as lost' { Invoke-Callback } 'no other writer did'
+    Chk 'that callback restored nothing and released nothing' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $(Test-Path (Decision-Path $g))" "loopback $g False"
+    Throws 'revert, too, throws on a claim with no winner' { Invoke-Revert } 'no other writer did'
+    Chk 'that revert restored nothing' (Get-ListenClass (Sys-Listeners 22)) 'loopback'
+    $script:box.failMove = $null
+    $null = New-Exclusive (Decision-Path $g) 'garbage'
+    Throws 'the callback restores only on a recorded reverting' { Invoke-Callback } 'refusing to restore'
+    Throws 'revert restores only on a recorded reverting or verified' { Invoke-Revert } 'refusing to restore'
+    Chk 'neither restored on the unknown decision' (Get-ListenClass (Sys-Listeners 22)) 'loopback'
+    Reset-Box; $script:box.failMove = 'ready'
+    Throws 'deadman never prints READY for a marker it could not write' { Invoke-Deadman } 'no other writer did'
+    Reset-Box; $script:box.plant = 'ready'
+    Throws 'deadman refuses a ready marker it did not write' { Invoke-Deadman } 'ready marker already exists'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $script:box.failMove = Armed-Path $g
+    Throws 'arm never prints ARMED for a marker it could not write' { Invoke-Arm } 'no other writer did'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $script:box.plantArmedOnRestart = $true
+    Throws 'arm refuses an armed marker it did not write' { Invoke-Arm } 'refusing to report ARMED'
+
+    # (n) the restore installs only a complete record's copy that still
+    # hashes to the record, and only once sshd -t accepts it.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $bt = Join-Path (Gen-Dir $g) 'before.txt'
+    $full = [IO.File]::ReadAllText($bt)
+    [IO.File]::WriteAllText($bt, $full.Substring(0, 20))
+    Throws 'revert refuses a truncated before-record' { Invoke-Revert } 'no valid sha256'
+    [IO.File]::WriteAllText($bt, (($full -split "`r`n")[0..1] -join "`r`n"))
+    Throws 'revert refuses a before-record with no callback_sha256' { Invoke-Revert } 'no valid callback_sha256'
+    [IO.File]::WriteAllText($bt, $full)
+    [IO.File]::WriteAllText((Join-Path (Gen-Dir $g) 'sshd_config.before'), "PasswordAuthentication yes`r`n")
+    Throws 'revert refuses a copy that no longer hashes to the record' { Invoke-Revert } 'no longer hashes'
+    Chk 'no refused restore touched the flipped config' (Get-ListenClass (Sys-Listeners 22)) 'loopback'
+    Reset-Box
+    [IO.File]::WriteAllText((Config-Path), "$g5" + "BROKEN`r`n")
+    Invoke-Deadman | Out-Null
+    [IO.File]::WriteAllText((Config-Path), $g5)
+    Throws 'revert runs sshd -t on the copy before it writes it' { Invoke-Revert } 'sshd -t refused'
+    Chk 'the refused copy was never written' ([IO.File]::ReadAllText((Config-Path))) $orig
+
+    # (o) a retried restore restarts sshd while arm's record stands, though
+    # the bytes are already back (an arm that died after its restart).
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $null = New-Exclusive (Arming-Path $g) "arm 99999 start-gone boot-1"
+    [IO.File]::WriteAllText((Config-Path), (Get-FlippedConfig $g5 $g 22))
+    $script:box.failRestarts = 1
+    Throws 'a revert whose restart fails throws' { Invoke-Revert } 'fake sshd restart failure'
+    Chk 'the failed revert kept the generation' (Read-Small (Current-Path)) $g
+    Invoke-Revert | Out-Null
+    Chk 'the retried revert restarts sshd though the bytes are back' "$($script:box.restarts) $(Test-Path (Current-Path))" '1 False'
+
+    # (p) the callback retries a failed restore in-script; verify tells a
+    # running rollback from a decided-but-idle one.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.failTests = 1
+    $Generation = $g; Invoke-Callback | Out-Null
+    Chk 'a callback retries a failed restore and completes it' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $($script:box.tasks.ContainsKey($g)) $($script:box.sleeps)" 'True False False 1'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.failTests = $script:RestoreAttempts
+    $Generation = $g
+    Throws 'a callback whose every attempt fails throws' { Invoke-Callback } 'sshd -t refused'
+    Chk 'it made every attempt and kept the generation' "$($script:box.sleeps) $(Read-Small (Current-Path)) $(Get-ListenClass (Sys-Listeners 22))" "$($script:RestoreAttempts - 1) $g loopback"
+    $script:box.ssh = '::1'
+    Throws 'verify after a failed rollback says run revert' { Invoke-Verify } 'no rollback is running: run revert'
+    $script:box.tasks[$g].Running = $true
+    Throws 'verify while a rollback runs says it is running' { Invoke-Verify } 'its rollback is running'
+    Invoke-Revert | Out-Null
+    Chk 'revert after the failed callback restores the recorded bytes' ([IO.File]::ReadAllText((Config-Path))) $orig
+
+    # (q) a root that held an entry before its ACL landed stays refused for
+    # every later run; arm and the callback re-check the root; a
+    # generation's files are created new, never adopted.
+    Reset-Box; $script:box.plantInRoot = $true
+    Throws 'deadman refuses a root that was not empty once secured' { Invoke-Deadman } 'not empty after it was secured'
+    $script:box.plantInRoot = $false
+    Throws 'a later deadman refuses that root' { Invoke-Deadman } 'was refused when it was made'
+    Throws 'and so does arm' { Invoke-Arm } 'was refused when it was made'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path)
+    $script:box.rootBad = $true
+    Throws 'arm re-checks the state root' { Invoke-Arm } 'inherits its ACL'
+    $script:box.rootBad = $false
+    Invoke-Arm | Out-Null
+    $script:box.rootBad = $true
+    $Generation = $g
+    Throws 'the callback re-checks the state root' { Invoke-Callback } 'inherits its ACL'
+    $script:box.rootBad = $false
+    Chk 'neither acted on the refused root' "$(Get-ListenClass (Sys-Listeners 22)) $(Test-Path (Decision-Path $g)) $($script:box.restarts)" 'loopback False 1'
+    foreach ($f in 'sshd_config.before', 'callback.ps1', 'before.txt') {
+      Reset-Box; $script:box.plant = $f
+      Throws "deadman refuses a planted $f" { Invoke-Deadman } 'already exists'
+      Chk "deadman adopted no planted $f (no task registered)" $script:box.tasks.Count 0
+    }
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }

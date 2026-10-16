@@ -384,7 +384,11 @@ directory holding the script:
   - It creates `C:\ProgramData\proxenos-loopback-sshd` with a protected ACL
     (SYSTEM and Administrators only), because ProgramData's inherited ACL
     lets users create files and the SYSTEM task runs a script from there. An
-    existing root with any other owner or entry refuses.
+    existing root with any other owner or entry refuses. So does a root that
+    held an entry before its ACL landed: it stays protected, marked
+    `refused`, until it is removed by hand. `arm` and the callback re-check
+    the root, and a generation's files are created new (a name that already
+    exists refuses).
   - It claims a fresh generation and records `sshd_config` byte for byte,
     plus its sha256. It does not record the firewall rule: the flip never
     changes it (decision 9 as amended), and the dead-man restores only what
@@ -427,12 +431,22 @@ decision file for `verified` and cancels the task:
 
 An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
 
+If a callback decided `reverting` first, `verify` refuses and says which
+holds: its rollback is running (wait), or none is (the callback failed every
+attempt): run `revert` at the console.
+
 **The dead-man's arbitration (§5's shape).**
 
 - Every outcome is ONE file per generation, written by renaming a complete
   temp file into an absent name: `verified` or `reverting`. The loser honours
   the winner, so a late callback after `verified` is a successful no-op, and
-  a `verify` that wakes after a rollback cannot claim it.
+  a `verify` that wakes after a rollback cannot claim it. A rename that
+  fails with no file left at the name is no outcome: it throws, and nothing
+  restores on it. The callback restores only on a recorded `reverting`;
+  `revert` also on `verified` (the planned reopen).
+- A callback whose restore fails retries it, 3 attempts 60 s apart, inside
+  the task's 45 min limit; then it fails and leaves the generation for
+  `revert`.
 - A callback that wins the separate `arming-<G>` claim first means `arm`
   refuses.
 - A callback that loses it waits while the recorded arm process is alive,
@@ -469,9 +483,13 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 .\loopback-sshd-windows.ps1 revert
 ```
 
-- It writes the recorded `sshd_config` back byte for byte (its sha256 is
-  G5's) and restarts sshd. It leaves the firewall rule alone, as the flip
-  did.
+- It writes the recorded `sshd_config` back byte for byte and restarts sshd,
+  after three checks: the record (`before.txt`) is complete; the recorded
+  copy (`gen-<G>\sshd_config.before`) still hashes to the sha256 `deadman`
+  recorded (G5's, on mjolnir); and `sshd -t` accepts that copy. A failed
+  check refuses and writes nothing (restore by hand, below). It restarts
+  sshd whenever `arm` got as far as its claim, even when the bytes are
+  already back. It leaves the firewall rule alone, as the flip did.
 - It cancels the task and releases the generation, keeping the decision and
   ownership tombstones.
 - It is idempotent and safe on a generation that never armed.

@@ -875,8 +875,32 @@ do_revert() {
   printf 'REVERTED (the LAN listener is back)\n'
 }
 
+# Is a dead-man callback for the generation running now? 0 yes, 1 no, 2
+# unknown. The timer's transient service reads `active` while it runs; the
+# Type=oneshot boot unit reads `activating`. unit_state's stricter reading
+# (owner detection) treats a transition as inconclusive, so this asks itself.
+rollback_running() {
+  local generation="$1" unit output rc
+  for unit in "$(deadman_unit "$generation").service" "$(boot_unit_name "$generation")"; do
+    if [[ -n "$unit_state_cmd" ]]; then
+      if output="$(bash -c "$unit_state_cmd" -- "$unit")"; then rc=0; else rc=$?; fi
+    elif [[ "$dry_run" == 1 && -n "$prefix" ]]; then
+      output=inactive; rc=3
+    else
+      if output="$(systemctl is-active "$unit" 2>/dev/null)"; then rc=0; else rc=$?; fi
+    fi
+    output="$(printf '%s\n' "$output" | awk 'NF { value=$0 } END { gsub(/^[[:space:]]+|[[:space:]]+$/, "", value); print value }')"
+    case "$output:$rc" in
+      active:0|activating:*|deactivating:*|reloading:*) return 0 ;;
+      inactive:0|inactive:3|inactive:4|failed:0|failed:3) ;;
+      *) return 2 ;;
+    esac
+  done
+  return 1
+}
+
 do_verify() {
-  local class rows generation state_port decision_rc
+  local class rows generation state_port decision_rc running_rc
   generation="$(ready_generation)" || {
     echo "error: no complete current dead-man generation; refusing to verify" >&2
     return 1
@@ -909,6 +933,18 @@ do_verify() {
     decision_rc=0
   else
     decision_rc=$?
+  fi
+  if [[ "$decision_rc" == 2 ]]; then
+    # A callback whose every attempt failed leaves `reverting` recorded and
+    # nothing running: "in control" would strand the flip until a boot.
+    if rollback_running "$generation"; then running_rc=0; else running_rc=$?; fi
+    case "$running_rc" in
+      0) printf 'A revert callback already claimed this generation, and its rollback is running; leaving it in control.\n' >&2 ;;
+      1) printf 'A revert callback already claimed this generation, and no rollback is running: run revert.\n' >&2 ;;
+      *) printf 'A revert callback already claimed this generation; whether its rollback still runs is unknown (systemctl status %s.service %s): if it is not running, run revert.\n' \
+           "$(deadman_unit "$generation")" "$(boot_unit_name "$generation")" >&2 ;;
+    esac
+    return 1
   fi
   if [[ "$decision_rc" != 0 ]]; then
     printf 'A revert callback already claimed this generation; leaving its rollback in control.\n' >&2
@@ -1040,6 +1076,34 @@ cleanup_legacy_resources() {
   run_ok systemctl reset-failed "$LEGACY_DEADMAN_UNIT"
   remove_file "$LEGACY_DURABLE"
   printf 'legacy dead-man cancelled\n'
+}
+
+# A dead-man callback that fails after it recorded `reverting` is retried
+# here, a bounded number of times: neither systemd path restarts it (the
+# transient service has no Restart=, the boot unit is a oneshot), so a
+# single failure would wait for the next boot while `verify` refuses. Each
+# attempt runs in a subshell under `set -e`, exactly as one callback would;
+# the decision claim and the restore are idempotent, so a retry resumes
+# where the failed attempt stopped.
+callback_attempts=3
+callback_retry_seconds=60
+[[ -z "$prefix" ]] || callback_retry_seconds=0
+callback_revert() {
+  local attempt=1 rc
+  while true; do
+    set +e
+    (set -e; do_revert)
+    rc=$?
+    set -e
+    [[ "$rc" != 0 ]] || return 0
+    if ((attempt >= callback_attempts)); then
+      echo "error: dead-man rollback for generation $callback_generation failed after $attempt attempts; run revert" >&2
+      return "$rc"
+    fi
+    echo "dead-man rollback attempt $attempt failed (status $rc); retrying in ${callback_retry_seconds}s" >&2
+    sleep "$callback_retry_seconds"
+    attempt=$((attempt + 1))
+  done
 }
 
 do_public_cancel() {
@@ -1680,6 +1744,59 @@ if [[ "$self_test" == 1 ]]; then
   chk 'dead-owner recovery restores the listener' \
     "$([[ -e "$crashed_arm/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo stranded || echo restored)" restored
 
+  # A callback that fails after it recorded `reverting` retries in-script, a
+  # bounded number of times, then fails loudly. verify then says no rollback
+  # is running (run revert), not "in control", and says otherwise while one
+  # runs. The fault: the drop-in path is a directory, so the restore's
+  # `rm -f` fails on every attempt until it is cleared.
+  retry_root="$stage/retry-callback"
+  race_generation=retry-callback
+  retry_dir="$retry_root/etc/ssh/sshd_config.d"
+  mkdir -p "$retry_dir/.loopback-decisions"
+  printf 'generation=%s\nport=22\ncreated=fixture\n' "$race_generation" >"$retry_dir/.loopback-deadman-state"
+  printf 'generation=%s\nready=fixture\n' "$race_generation" >"$retry_dir/.loopback-deadman-ready"
+  printf 'generation=%s\nowner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\narmed=fixture\n' "$race_generation" \
+    >"$retry_dir/.loopback-state"
+  printf 'generation=%s\noutcome=arming\npid=999999999\nowner_boot=fixture\nowner_start=fixture\nnonce=fixture\nat=fixture\nport=22\n' \
+    "$race_generation" >"$retry_dir/.loopback-decisions/.arming-$race_generation"
+  printf 'generation=%s\noutcome=armed\nat=fixture\nport=22\n' "$race_generation" \
+    >"$retry_dir/.loopback-decisions/.armed-$race_generation"
+  mkdir "$retry_dir/10-proxenos-loopback.conf"
+  if "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" --generation "$race_generation" revert \
+      >"$retry_root/revert.out" 2>&1; then
+    chk 'a callback that fails every attempt exits nonzero' passed failed
+  else
+    chk 'a callback that fails every attempt exits nonzero' failed failed
+  fi
+  chk 'the failing callback retries in-script' \
+    "$(grep -c '^dead-man rollback attempt [0-9]* failed' "$retry_root/revert.out" || true)" 2
+  chk 'the failing callback stops at the bound and says run revert' \
+    "$(grep -c 'failed after 3 attempts; run revert' "$retry_root/revert.out" || true)" 1
+  chk 'the failing callback recorded reverting' \
+    "$(read_field "$retry_dir/.loopback-decisions/$race_generation" outcome)" reverting
+  if SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" \
+      --listen-cmd "$lo" verify >"$retry_root/verify-idle.out" 2>&1; then
+    chk 'verify after a failed rollback refuses' passed refused
+  else
+    chk 'verify after a failed rollback refuses' refused refused
+  fi
+  chk 'verify after a failed rollback says run revert' \
+    "$(grep -c 'no rollback is running: run revert' "$retry_root/verify-idle.out" || true)" 1
+  running='case "$1" in proxenos-loopback-deadman-*.service) echo active ;; *) echo inactive ;; esac'
+  SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" \
+    --listen-cmd "$lo" --unit-state-cmd "$running" verify >"$retry_root/verify-running.out" 2>&1 || true
+  chk 'verify while a rollback runs says it is running' \
+    "$(grep -c 'its rollback is running' "$retry_root/verify-running.out" || true)" 1
+  rmdir "$retry_dir/10-proxenos-loopback.conf"
+  if "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" --generation "$race_generation" revert \
+      >"$retry_root/revert-again.out" 2>&1; then
+    chk 'the callback completes once the fault clears' ok ok
+  else
+    chk 'the callback completes once the fault clears' failed ok
+  fi
+  chk 'the completed callback removes the rollback state' \
+    "$([[ -e "$retry_dir/.loopback-state" ]] && echo present || echo removed)" removed
+
   # Public cancel is not an escape hatch around verify.
   if SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "${base[@]}" cancel >"$stage/cancel-cold.out" 2>&1; then
     chk 'cancel on a never-armed box is refused' passed refused
@@ -1832,7 +1949,7 @@ fi
 case "$verb" in
   arm) do_arm ;;
   verify) do_verify ;;
-  revert) do_revert ;;
+  revert) if [[ -n "$callback_generation" ]]; then callback_revert; else do_revert; fi ;;
   deadman) do_deadman ;;
   cancel) do_public_cancel ;;
   status) do_status ;;
