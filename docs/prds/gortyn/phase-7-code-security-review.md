@@ -660,7 +660,7 @@ the wording commit on this sub-PR, which is marked pending.
 
 **#675's review round 1** (one `/review`, Fable 5.1 at xhigh, on
 `d6dd43d7`, the whole sub-PR; 10 inline findings and 1 in the summary;
-none touched normative text or the pending wording). Each fix was
+none touched normative text or the pending wording). Each code fix was
 splice-proved by its fixer and again by a separate Opus 5.5 verifier.
 
 | Finding | Disposition | Pin (verified) |
@@ -676,6 +676,25 @@ splice-proved by its fixer and again by a separate Opus 5.5 verifier.
 | `BannerTests.swift:46`: a spawn failure read as a leak | `73ba6540`: "spawn failed" is its own message | a failed spawn now reads "spawn failed"; the drop path's kill removed is still red on the time bound |
 | `daemon.rs:473`: match replies by request id in `round_trip` | not changed: design. It is the root fix for the refresh bound's session close and for `future/0310`, and is recorded there as the candidate fix; the current bound is verified and its cost documented | — |
 | `selfhost:1101`: a per-build dirty stamp | not changed: HELD for the operator. It removes refusals the operator accepted for A2 | — |
+
+**#675's delta round** (one `/review`, Fable 5.1 at xhigh, on
+`d6dd43d7..0ab93628`: 9 inline findings and 1 in the summary; the reviewer
+reported no high-severity defect). It was the last round under the cap,
+so the minors were fixed with no further round. Each code fix was splice-proved
+by its fixer and again by a separate Opus 5.5 verifier.
+
+| Finding | Disposition | Pin (verified) |
+|---|---|---|
+| `selfhost:1581`: the hand step named a client alias that may not exist | `139a6a4a`: it names the client that exists (the alias, the checkout's client, or "none was installed") | the alias named unconditionally (two rows red) |
+| `selfhost:1581`: "a re-run refuses" stated as always true | `139a6a4a`: refused only while the re-run resolves to the same build; what else it may resolve to is named | the old sentence (three rows red) |
+| `selfhost:1575`: the updater predicate written twice | `139a6a4a`: one `bundle_has_updater`, used by the message and `install_updater` | `install_updater`'s guard changed with a private copy left in the message (red) |
+| `selfhost:1581`: one ~900-character line | `139a6a4a`: one warning per fact, and the error line is the next step alone | the single line back (three rows red) |
+| `main.rs:147`: an unreadable `/proc/self/limits` read as nonzero | `7290eba5`: three states; when unreadable, the fix is hedged ("if it is 0, raise it …") | `the_hard_core_limit_is_read_from_its_own_column`: unreadable read as nonzero (red); `the_core_limit_refusal_names_the_fix_by_what_the_hard_limit_reads`: unknown folded into the nonzero text (red). End to end on odin (a hard limit of 0, `/proc` hidden in a user namespace) the hedged line prints; no CI row drives it |
+| `main.rs:147`: `/proc` read before the `EPERM` test | `7290eba5`: read only for `EPERM` | the same refusal test, whose non-`EPERM` case passes a reader that fails if called: `/proc` read first (red) |
+| `ci.yml:2649`: the shim names `SYS_setrlimit`, absent on some architectures | `7290eba5`: guarded with `#ifdef`; no jump crosses the guarded instruction. arm64 does have the syscall, but loongarch64 does not | the shim built with `#undef SYS_setrlimit` compiles, and a probe shows `prlimit64` still refused (the offsets hold); a deliberately wrong offset lets everything through and turns row (f) red. riscv32 also lacks the syscall |
+| `ci.yml:2701`: the row-(f) precondition failed silently | `7290eba5`: it says the runner changed, not the helper | forced to fail under a hard limit of 0: the message prints, exit 1 |
+| `future/0310:19`: a bare phase reference | the docs commit: `gortyn/phase-7` (and the same in `future/0305`) | — |
+| `systemd.rs:983` (summary only): `refresh_at`'s "none connected" arm was dead | `33e7c52f`: it takes the connected version; the dead table row is dropped; behaviour unchanged | the no-session refusal replaced by a default (three rows red); the late check removed (the healthy row red). The verifier found that the dropped row was also the only pin of `refresh_offered` declining to offer with no version; it is restored as its own row, in the same commit (the offer's no-version row: `refresh_offered` offering with no version is red) |
 
 The enforcer (`macos/tools/assert-signing-files.sh 12ea55ac`): `48af6a3e`
 (A4) is the only commit that touches a pinned path. It changes

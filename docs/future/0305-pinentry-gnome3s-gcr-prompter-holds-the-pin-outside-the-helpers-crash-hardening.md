@@ -27,7 +27,7 @@
 > (§Data inventory, the PIN row; P7-7's S1 amendment; P7-11, the discovery
 > order); `crates/proxenos-factor/src/prompt.rs` (`PROMPT_PATHS`);
 > `crates/proxenos-factor/src/main.rs` (`harden()`); the operator's ruling of
-> 2026-10-16 (this case is a future item, not a fix in phase 7).
+> 2026-10-16 (this case is a future item, not a fix in gortyn/phase-7).
 
 ## What is known
 

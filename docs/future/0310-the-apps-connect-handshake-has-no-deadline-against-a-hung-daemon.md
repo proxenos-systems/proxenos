@@ -16,7 +16,7 @@
 > only way out is to restart the app. Plain `daemon_status` (`status_of`)
 > also pings with no deadline, but it does not hold the operation lock.
 > Found by the Astra round's last verifier, outside that round's scope;
-> it predates phase 7.
+> it predates gortyn/phase-7.
 > **Trigger:** (1) the next change to the app's daemon connection or
 > session code (`daemon.rs`); (2) a reported "Connecting…" that never ends;
 > (3) the Linux packaging or updater work, which leans on Restart/Refresh
