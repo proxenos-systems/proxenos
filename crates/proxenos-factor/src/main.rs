@@ -80,6 +80,27 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
     }
 }
 
+/// Keep the PIN out of any core file (gortyn/7 secreview S1): from the
+/// prompt's answer until its VERIFY is sent the PIN is in this process's
+/// heap, and that send can wait on another PC/SC client's transaction — a
+/// crash signal there would hand the image, PIN included, to the system's
+/// core handler (systemd-coredump keeps it on disk), where the PIN's custody
+/// says it never goes. Run FIRST in every mode, before a prompt, the
+/// smart-card service or a file is touched; `Err` refuses, nothing spent.
+#[cfg(unix)]
+fn harden() -> rustix::io::Result<()> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+
+    // The hard limit too: nothing in this process can raise it back.
+    setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )
+}
+
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     use std::path::Path;
@@ -87,7 +108,23 @@ fn main() -> ExitCode {
 
     const USAGE: &str =
         "usage: proxenos-factor sign <factor_file> | enroll <dir> --serial <n> [--replace]";
+    let hardened = harden();
     match parse_args(std::env::args_os().skip(1).collect()) {
+        Some(Command::Sign(_)) if hardened.is_err() => {
+            // Before `ready`: proxd reads `helper_unavailable`, nothing spent
+            // (operator ruling 2026-10-15: refuse, never sign unhardened).
+            let mut out = std::io::stdout().lock();
+            protocol::say(&mut out, protocol::VERSION_LINE);
+            let failed = protocol::Answer::Failed(protocol::Failure::HelperUnavailable);
+            protocol::say(&mut out, &failed.line());
+            ExitCode::FAILURE
+        }
+        Some(Command::Enroll { .. }) if hardened.is_err() => {
+            eprintln!(
+                "proxenos-factor enroll: cannot keep the PIN out of a core dump; nothing written"
+            );
+            ExitCode::FAILURE
+        }
         Some(Command::Sign(factor_file)) => {
             if !parent_watch::die_with_proxd() {
                 return ExitCode::FAILURE;
@@ -152,6 +189,19 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+
+    /// S1: after `harden`, no core file of any size — the hard limit too, so
+    /// nothing later in the process can raise it back. nextest runs each test
+    /// in its own process, so the limit set here is this test's alone.
+    #[cfg(unix)]
+    #[test]
+    fn harden_sets_the_core_limit_to_zero_soft_and_hard() {
+        use rustix::process::{Resource, getrlimit};
+
+        harden().expect("harden");
+        let limit = getrlimit(Resource::Core);
+        assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
+    }
 
     fn args(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
