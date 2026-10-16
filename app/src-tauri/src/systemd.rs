@@ -53,7 +53,10 @@
 //! resolved one and OFFERS to refresh (stop the running unit, re-copy the
 //! bundled `proxd` + rewrite the unit, start it again) — `proxd_refresh_status`
 //! / `proxd_refresh`. An
-//! externally-managed `proxd` is never force-refreshed.
+//! externally-managed `proxd` is never force-refreshed. The refresh is the ONLY
+//! path that replaces an installed `proxd`: the launch-at-login toggle copies
+//! the bundle only on a first install and never changes what a running unit
+//! runs (`deploy_unit_at`).
 
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
@@ -424,59 +427,94 @@ fn ensure_default_config() -> Result<(), AppError> {
         .map_err(|e| AppError::local("io", format!("write {}: {e}", path.display())))
 }
 
-/// Write + (re-)enable the unit pointing at the given `proxd`. Shared by
-/// `enable()` and `proxd_refresh()`; `restart` picks the final call —
-/// `restart` (refresh) or `enable --now` (enable). Either way a running unit
-/// whose bundled files will change is stopped before they move and started
-/// after, so `enable()` bounces an active unit too when its files change
-/// ([`deploy_unit_at`]). A *bundled* `proxd` is copied to the stable path
-/// first (the `$APPDIR` FUSE mount it resolves to is gone once the app exits);
-/// an *external* one is run in place and never copied.
-fn deploy_unit(proxd_source: &Path, is_bundled: bool, restart: bool) -> Result<(), AppError> {
+/// Write + (re-)enable the unit pointing at the given `proxd`: `enable()`
+/// when `refresh` is false, `proxd_refresh()` when true ([`deploy_unit_at`]
+/// says what each may change). A *bundled* `proxd` runs from the stable copy
+/// (the `$APPDIR` FUSE mount it resolves to is gone once the app exits); an
+/// *external* one is run in place and never copied.
+fn deploy_unit(proxd_source: &Path, is_bundled: bool, refresh: bool) -> Result<(), AppError> {
     ensure_default_config()?;
     deploy_unit_at(
         proxd_source,
         is_bundled,
-        restart,
+        refresh,
         &stable_proxd_path()?,
         &unit_path()?,
         &mut systemctl,
     )
 }
 
+/// Write the unit file `ExecStart`-ing `exec_path` and reload systemd.
+fn write_unit(
+    unit: &Path,
+    exec_path: &Path,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<(), String>,
+) -> Result<(), AppError> {
+    let unit_dir = unit
+        .parent()
+        .ok_or_else(|| AppError::local("io", "unit path has no parent"))?;
+    std::fs::create_dir_all(unit_dir)
+        .map_err(|e| AppError::local("io", format!("create systemd user dir: {e}")))?;
+    std::fs::write(unit, unit_contents(exec_path))
+        .map_err(|e| AppError::local("io", format!("write unit: {e}")))?;
+    systemctl(&["daemon-reload"])
+        .map_err(|e| AppError::local("io", format!("systemctl --user daemon-reload: {e}")))
+}
+
 /// [`deploy_unit`] past its path resolution, with `systemctl` passed in so a
 /// test can watch the order of the calls against the files.
 ///
-/// **A running unit is STOPPED before a bundled file moves, and started after**
-/// (S8, gortyn/7 secreview): the daemon spawns its helper (and VMM) from
-/// `<state_dir>/bin` by PATH per use, so a copy under a running daemon lets an
-/// approval asked in the copy→restart window run the NEW build's helper under
-/// the OLD daemon. The stop comes when the unit is active and the files will
-/// change, for a refresh and `enable()` alike — so `enable()` on an active
-/// unit whose files change now bounces it (`enable --now` alone starts only a
-/// stopped unit), and an `enable()` that changes nothing leaves it running.
+/// **`enable()` (the launch-at-login toggle) never replaces an installed
+/// binary** (operator ruling, 2026-10-15): it copies the bundle into the
+/// stable dir only on a FIRST install — no `proxd` at the stable path — and
+/// otherwise enables whatever is installed there, so a toggle can never
+/// downgrade the daemon to an older AppImage's bundle. Replacing it is the
+/// refresh's alone: the strictly-newer offer the Settings pane shows once the
+/// daemon connects. Nor does `enable()` change what a RUNNING unit runs: an
+/// active unit's files and unit file are left alone (a rewritten `ExecStart`
+/// would take effect at the next `Restart=on-failure`), and it is only wired
+/// to start at login (`enable --now` on an active unit starts nothing).
 ///
-/// On failure: a failed stop installs nothing (the old daemon keeps running);
-/// a failed install leaves the whole old set in place, siblings included
-/// ([`deploy_bundled_copies`]), and the unit file unrewritten, so the stopped
-/// unit is STARTED again on the old set, best effort, and the install's error
-/// returned; a failed unit write
-/// or reload after a good install starts the stopped unit too (the new files
-/// are whole by then), and returns that error.
+/// **A refresh STOPS a running unit before a bundled file moves, and starts it
+/// after** (S8, gortyn/7 secreview): the daemon spawns its helper (and VMM)
+/// from `<state_dir>/bin` by PATH per use, so a copy under a running daemon
+/// lets an approval asked in the copy→restart window run the NEW build's
+/// helper under the OLD daemon. The stop comes when the unit is active and
+/// the files will change.
+///
+/// On a refresh's failure: a failed stop installs nothing (the old daemon
+/// keeps running); a failed install leaves the whole old set in place,
+/// siblings included ([`deploy_bundled_copies`]), and the unit file
+/// unrewritten, so the stopped unit is STARTED again on the old set, best
+/// effort, and the install's error returned; a failed unit write or reload
+/// after a good install starts the stopped unit too (the new files are whole
+/// by then), and returns that error.
 fn deploy_unit_at(
     proxd_source: &Path,
     is_bundled: bool,
-    restart: bool,
+    refresh: bool,
     stable: &Path,
     unit: &Path,
     systemctl: &mut dyn FnMut(&[&str]) -> Result<(), String>,
 ) -> Result<(), AppError> {
     let exec_path = exec_path_for(proxd_source, is_bundled, stable);
+    let running = systemctl(&["is-active", "--quiet", UNIT_NAME]).is_ok();
+    if !refresh {
+        if !running {
+            let first_install = is_bundled
+                && matches!(std::fs::symlink_metadata(&exec_path),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+            if first_install {
+                deploy_bundled_copies(proxd_source, &exec_path)?;
+            }
+            write_unit(unit, &exec_path, systemctl)?;
+        }
+        return systemctl(&["enable", "--now", UNIT_NAME])
+            .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")));
+    }
     // Only a bundled proxd is copied; an external one is run in place (and never
     // overwritten — future/0028 defer-to-external), so it has no window.
-    let stopped = is_bundled
-        && bundle_changes_installed(proxd_source, &exec_path)
-        && systemctl(&["is-active", "--quiet", UNIT_NAME]).is_ok();
+    let stopped = running && is_bundled && bundle_changes_installed(proxd_source, &exec_path);
     if stopped {
         systemctl(&["stop", UNIT_NAME])
             .map_err(|e| AppError::local("io", format!("systemctl --user stop: {e}")))?;
@@ -485,15 +523,7 @@ fn deploy_unit_at(
         if is_bundled {
             deploy_bundled_copies(proxd_source, &exec_path)?;
         }
-        let unit_dir = unit
-            .parent()
-            .ok_or_else(|| AppError::local("io", "unit path has no parent"))?;
-        std::fs::create_dir_all(unit_dir)
-            .map_err(|e| AppError::local("io", format!("create systemd user dir: {e}")))?;
-        std::fs::write(unit, unit_contents(&exec_path))
-            .map_err(|e| AppError::local("io", format!("write unit: {e}")))?;
-        systemctl(&["daemon-reload"])
-            .map_err(|e| AppError::local("io", format!("systemctl --user daemon-reload: {e}")))
+        write_unit(unit, &exec_path, systemctl)
     })();
     if let Err(e) = installed {
         if stopped {
@@ -511,15 +541,8 @@ fn deploy_unit_at(
         }
         return Err(e);
     }
-    if restart {
-        systemctl(&["restart", UNIT_NAME])
-            .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
-    } else {
-        // `enable --now` is idempotent; it enables + starts — the unit stopped
-        // above included. An unstopped active unit had no file change.
-        systemctl(&["enable", "--now", UNIT_NAME])
-            .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")))
-    }
+    systemctl(&["restart", UNIT_NAME])
+        .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
 fn enable() -> Result<(), AppError> {
@@ -1018,7 +1041,7 @@ mod tests {
         }
 
         /// `deploy_unit_at` for the bundle, the unit reported active or not.
-        fn deploy(&self, restart: bool, active: bool) -> (Result<(), AppError>, Vec<Call>) {
+        fn deploy(&self, refresh: bool, active: bool) -> (Result<(), AppError>, Vec<Call>) {
             let mut calls: Vec<Call> = Vec::new();
             let stable = self.stable.clone();
             let mut fake = |args: &[&str]| -> Result<(), String> {
@@ -1036,7 +1059,7 @@ mod tests {
             let out = deploy_unit_at(
                 &self.appdir_bin.join("proxd"),
                 true,
-                restart,
+                refresh,
                 &self.stable,
                 &self.unit,
                 &mut fake,
@@ -1053,70 +1076,103 @@ mod tests {
         )
     }
 
-    /// S8, the remaining windows (gortyn/7 secreview): a running unit is
-    /// stopped while build A's files are still in place, and started only once
-    /// build B's whole set is — for a refresh, and for an `enable()` that
-    /// changes the files (`enable --now` alone would leave the running A beside
-    /// B's helper). An `enable()` that changes nothing does not bounce the
-    /// daemon, and an inactive unit is not stopped.
+    /// S8, the remaining windows (gortyn/7 secreview): a refresh stops a
+    /// running unit while build A's files are still in place, and starts it
+    /// only once build B's whole set is. (`enable()` never replaces the set:
+    /// `enable_never_replaces_an_installed_binary`.)
     #[test]
     fn a_running_unit_is_stopped_before_its_files_move_and_started_after() {
-        let unit_restart = format!("restart {UNIT_NAME}");
-        let unit_enable = format!("enable --now {UNIT_NAME}");
-        let rows: [(&str, bool, bool, Vec<Call>); 3] = [
-            (
-                "refresh, active",
-                true,
-                true,
-                vec![
-                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
-                    call(&format!("stop {UNIT_NAME}"), "a"),
-                    call("daemon-reload", "b"),
-                    call(&unit_restart, "b"),
-                ],
-            ),
-            (
-                "enable, active",
-                false,
-                true,
-                vec![
-                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
-                    call(&format!("stop {UNIT_NAME}"), "a"),
-                    call("daemon-reload", "b"),
-                    call(&unit_enable, "b"),
-                ],
-            ),
-            (
-                "enable, inactive",
-                false,
-                false,
-                vec![
-                    call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
-                    call("daemon-reload", "b"),
-                    call(&unit_enable, "b"),
-                ],
-            ),
-        ];
-        for (row, restart, active, want) in rows {
-            let rig = Rig::new();
-            rig.bundle("a");
-            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
-            rig.bundle("b");
-            let (out, calls) = rig.deploy(restart, active);
-            assert!(out.is_ok(), "{row}: {out:?}");
-            assert_eq!(calls, want, "{row}");
-        }
-
-        // Nothing to change: an active unit keeps running through enable().
         let rig = Rig::new();
-        rig.bundle("b");
+        rig.bundle("a");
         deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
-        let (out, calls) = rig.deploy(false, true);
+        rig.bundle("b");
+        let (out, calls) = rig.deploy(true, true);
         assert!(out.is_ok(), "{out:?}");
         assert_eq!(
             calls,
-            vec![call("daemon-reload", "b"), call(&unit_enable, "b")],
-            "enable with nothing to change must not stop the daemon"
+            vec![
+                call(&format!("is-active --quiet {UNIT_NAME}"), "a"),
+                call(&format!("stop {UNIT_NAME}"), "a"),
+                call("daemon-reload", "b"),
+                call(&format!("restart {UNIT_NAME}"), "b"),
+            ]
+        );
+    }
+
+    /// #665 round 1 (operator ruling 2026-10-15): `enable()` copies the
+    /// bundle only on a FIRST install. With build A installed it leaves A's
+    /// whole set in place and enables it, whether the unit is running or
+    /// stopped — so an older AppImage's toggle can never downgrade the daemon
+    /// — and a running unit's unit file is not rewritten either (it would
+    /// take effect at the next auto-restart). Only a stopped unit's unit file
+    /// is written.
+    #[test]
+    fn enable_never_replaces_an_installed_binary() {
+        let unit_enable = format!("enable --now {UNIT_NAME}");
+        let is_active = format!("is-active --quiet {UNIT_NAME}");
+        let stale_unit = unit_contents(Path::new("/elsewhere/proxd"));
+        for (row, active) in [("installed, running", true), ("installed, stopped", false)] {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable).unwrap();
+            std::fs::create_dir_all(rig.unit.parent().unwrap()).unwrap();
+            std::fs::write(&rig.unit, &stale_unit).unwrap();
+            rig.bundle("b");
+            let (out, calls) = rig.deploy(false, active);
+            assert!(out.is_ok(), "{row}: {out:?}");
+            let want = if active {
+                vec![call(&is_active, "a"), call(&unit_enable, "a")]
+            } else {
+                vec![
+                    call(&is_active, "a"),
+                    call("daemon-reload", "a"),
+                    call(&unit_enable, "a"),
+                ]
+            };
+            assert_eq!(calls, want, "{row}");
+            for name in BUNDLED_SIBLINGS.into_iter().chain(["proxd"]) {
+                assert_eq!(
+                    std::fs::read(rig.stable.with_file_name(name)).unwrap(),
+                    format!("{name}-a").as_bytes(),
+                    "{row}: build A's {name} stays installed"
+                );
+            }
+            let want_unit = if active {
+                stale_unit.clone()
+            } else {
+                unit_contents(&rig.stable)
+            };
+            assert_eq!(
+                std::fs::read_to_string(&rig.unit).unwrap(),
+                want_unit,
+                "{row}: the unit file"
+            );
+        }
+
+        // A first install: nothing at the stable path, so the bundle goes in
+        // whole before the unit is reloaded and enabled.
+        let rig = Rig::new();
+        rig.bundle("b");
+        let (out, calls) = rig.deploy(false, false);
+        assert!(out.is_ok(), "first install: {out:?}");
+        assert_eq!(
+            calls,
+            vec![
+                (is_active.clone(), String::new(), String::new()),
+                call("daemon-reload", "b"),
+                call(&unit_enable, "b"),
+            ],
+            "first install"
+        );
+        assert_eq!(
+            std::fs::read(rig.stable.with_file_name("firecracker")).unwrap(),
+            b"firecracker-b",
+            "first install: the VMM goes in with proxd"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&rig.unit).unwrap(),
+            unit_contents(&rig.stable),
+            "first install: the unit runs the stable copy"
         );
     }
 

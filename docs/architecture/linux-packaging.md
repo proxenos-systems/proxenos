@@ -119,6 +119,13 @@ and already stable, so it is `ExecStart`'d in place and **never copied or
 overwritten** (`future/0028` defer-to-external). `launch_agent_status.proxd_path`
 reports the path the unit actually runs (the stable copy for a bundled proxd).
 
+**The launch-at-login toggle copies only on a first install** (#665, operator
+ruling 2026-10-15): with a `proxd` already at the stable path, `enable()`
+enables the installed set as it is — running or stopped — so an older
+AppImage can never downgrade it; and it never rewrites the files or unit file
+of a running unit. Replacing an installed `proxd` is the refresh's alone (the
+strictly-newer offer below).
+
 **The Firecracker VMM rides with the bundled copy (2026-10-01).** A release
 AppImage carries the pinned `firecracker` beside its `proxd`
 (`$APPDIR/usr/bin/firecracker`, plus its upstream license texts under
