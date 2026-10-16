@@ -148,7 +148,7 @@ fn run_enable(args: &cli::Args, force: bool, identity_agent: bool) -> i32 {
                 println!("{w}");
             }
             if let Some(door) = &door {
-                eprintln!("{}", enable::identity_agent_notice(door));
+                eprintln!("{}", enable::identity_agent_notice(door, cfg!(windows)));
             }
             dial::EXIT_OK
         }
@@ -200,7 +200,7 @@ fn identity_agent_door(args: &cli::Args) -> anyhow::Result<std::path::PathBuf> {
     }
     #[cfg(windows)]
     {
-        enable::identity_agent_door_pipe(std::path::Path::new(&resolve_pipe_name(args)))
+        enable::identity_agent_door_pipe(std::path::Path::new(&resolve_pipe_name(args)?))
     }
 }
 
@@ -220,20 +220,34 @@ fn connector(
 
 /// The daemon's pipe: `--pipe`, else `default_pipe_name()` — the one
 /// resolution `connector` and `enable --identity-agent`'s door both read.
+/// `--pipe` is read by `enable::pipe_from_flag` (gortyn/phase-8 code security
+/// review, W38): the hooks carry it as `//./pipe/<name>`, mapped back to the
+/// pipe here, and a value that is not a local pipe path, or names one
+/// Win32's open rewrites, refuses, so a drive path or a pipe outside `pipe\`
+/// is never opened as the daemon.
 #[cfg(windows)]
-fn resolve_pipe_name(args: &cli::Args) -> String {
-    args.pipe.clone().unwrap_or_else(|| {
-        proxenos_ipc::default_pipe_name()
+fn resolve_pipe_name(args: &cli::Args) -> anyhow::Result<String> {
+    match &args.pipe {
+        Some(value) => enable::pipe_from_flag(value).with_context(|| {
+            format!(
+                "--pipe {value:?} is not a local pipe path whose name Windows opens as \
+                 written (`\\\\.\\pipe\\<name>`, or `//./pipe/<name>` as the hooks write it; \
+                 no `/` in the name, no trailing dot or space); refusing to open it as proxd's \
+                 pipe. If it came from ~/.ssh/config.d/proxenos, regenerate it with `proxenos-ssh \
+                 enable --force` and the pipe's own name"
+            )
+        }),
+        None => Ok(proxenos_ipc::default_pipe_name()
             .to_string_lossy()
-            .into_owned()
-    })
+            .into_owned()),
+    }
 }
 
 #[cfg(windows)]
 fn connector(
     args: &cli::Args,
 ) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
-    let pipe_name = resolve_pipe_name(args);
+    let pipe_name = resolve_pipe_name(args)?;
     let endpoint = pipe_name.clone();
     let connect = async move || {
         Connection::connect_pipe(&pipe_name)

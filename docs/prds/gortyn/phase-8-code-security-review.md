@@ -1,20 +1,24 @@
 # gortyn/phase-8 code security review (8.1–8.4) — 2026-10-16
 
-> **Status:** recorded; dispositions approved by the operator 2026-10-16; fixes
-> pending on `gortyn/8-security-fixes` (sub-PR into `gortyn/phase-8`). **59
+> **Status:** recorded; dispositions approved by the operator 2026-10-16; every
+> fix INTEGRATED on `gortyn/8-security-fixes` (head `aced35e0`, with
+> `gortyn/phase-8` merged in at `7a8ef5ad`), whose sub-PR into
+> `gortyn/phase-8` has not merged yet. §Fixes gives each finding's commit, pins
+> and proof. **59
 > findings: no critical, 1 major, 17 minor, 41 note** — 56 confirmed by a
 > verifier, 3 plausible (W6's residual, W24, W58: each rests on a named,
 > unmeasured platform fact); **2 refuted** (W27, W62). W6's claim as stated was
 > also refuted; its narrower residual is the finding counted, at minor. The
-> major (W1) and W44 (minor, ruled a gate) are OPEN until the fix PR merges;
-> every other finding is dispositioned below. The operator's additional GPT-6
-> Astra round runs over the whole phase after the fixes merge (§The Astra
-> pass).
+> major (W1) and W44 (minor, ruled a gate) stay OPEN until the fix PR merges
+> green; every other finding is dispositioned below. The operator's additional
+> GPT-6 Astra round runs over the whole phase after the fixes merge (§The
+> Astra pass).
 >
 > The ship gate of gortyn/phase-8 ([PRD](phase-8-windows-fleet-ssh.md)
 > decision 12, P8-28): the code-complete review of 8.1–8.4's integrated diff
-> before 8.5 serves a real key to a peer. **Verdict: not yet "no critical or
-> major open"** — 8.5 is gated on the fix PR closing W1 and W44.
+> before 8.5 serves a real key to a peer. **Verdict: PENDING**, not yet "no
+> critical or major open": 8.5 is gated on the fix PR closing W1 and W44.
+> §Verdict lists what closes it.
 >
 > **Read with:** the [PRD](phase-8-windows-fleet-ssh.md) (decisions 3–12, §The
 > normative surface, §Codex review focus, §Risks, the P8-1…P8-27 close texts)
@@ -95,8 +99,8 @@ settled W2, W38, W42 and W44's platform links and refuted W27.
 Every disposition below is against the **reviewed head `e00a5240`** (P8-28's
 pin), and each table's ID column names it. Ids are the review's working ids
 (`W1`…`W63`); the gaps are items merged into another (W18, W31 → W37); W27 and
-W62 are refuted (below). Every fix tightens; none loosens a gate. Pins and
-splices are added by the fix PR and recorded there.
+W62 are refuted (below). Every fix tightens; none loosens a gate. Each
+finding's fix, pins and proof are in §Fixes.
 
 ### Major
 
@@ -134,14 +138,14 @@ by subsystem in the fix PR.
 | ID (at `e00a5240`) | Verdict | Finding |
 |---|---|---|
 | W3 | confirmed, minor→note (V4) | Nothing detects the unsupported network-logon seat; the probe passes and each peer sign spends then fails generically. **Fix** (operator, 2026-10-16): refuse `serve_agent` on a network logon with a reason naming the cause (no Windows-compiled test starts proxd with `serve_agent`; M8.2's live run used an Interactive task) |
-| W4 | confirmed, minor→note (V4) | First-connection owner auto-create has no principal filter; the host DACL admits SYSTEM, so a SYSTEM client first on a fresh store would own it. Latent: no SYSTEM client exists. **Fix** (operator, 2026-10-16): keep the SY ACE; refuse SYSTEM-first auto-create |
+| W4 | confirmed, minor→note (V4) | First-connection owner auto-create has no principal filter; the host DACL admits SYSTEM, so a SYSTEM client first on a fresh store would own it. Latent: no SYSTEM client exists. **Fix** (operator, 2026-10-16): keep the SY ACE; refuse SYSTEM-first auto-create. #667's round proposed requiring the daemon's own account as first owner, at the dispatch door; the operator kept W4 and asked for a revisit, filed as `future/0301` |
 | W9 | confirmed, minor→note (V9) | The scanner accepts `expect=open` on any OS; the exemption is visible in every report row. Refuse it off Windows; an EXEMPT line; the M8.5 record lists every marked seat (operator, 2026-10-16: mjolnir and saga) |
 | W10 | confirmed, minor→note (V9) | The scanner's PowerShell fail-closed half is untested. An in-band end sentinel |
 | W11 | confirmed, minor→note (N1; U2 had rated it minor-or-note) | `ImpersonationGuard` ignores `RevertToSelf`'s result. Check and abort |
 | W12 | confirmed (N1) | A stale "`None` keeps the default ACL" doc; the `None` path is dead. Drop the `Option` |
 | W13 | confirmed (N1) | Two comments misclassify `ERROR_NO_DATA` (mio maps it to a connect) |
-| W14 | confirmed (N1) | A door accept-loop panic would leave the seat serving without its door; no reachable panic found. A fail-stop guard |
-| W16 | confirmed (N1) | A second new `unsafe` block, test-only, against decision 14's and P8-7a's "one block". Reuse the production helper, or disclose |
+| W14 | confirmed (N1) | A door accept-loop panic would leave the seat serving without its door; no reachable panic found. A fail-stop guard. **As fixed:** the door's end shuts proxd down, exiting non-zero. On mjolnir the seat wrapper (`run-seat.ps1`'s loop) restarts proxd about 10 s later, and saga's runner does the same (`tools/fleet/test-mesh.md`). Only a dead wrapper needs a sign-in, because mjolnir's seat task has no restart-on-failure (§Measurements, 2026-10-16). Follow-up, optional (the operator's): restart-on-failure on the seat task as defence in depth for the wrapper; `proxenos-hcs-helper install-daemon-task` registers no restart policy (runbook §4b and the user doc say so) |
+| W16 | confirmed (N1) | A second new `unsafe` block, test-only, against decision 14's and P8-7a's "one block". Reuse the production helper, or disclose. *(2026-10-16: the review's fixes add further blocks in `proxenos-ipc`; decision 14's amendment names them, and the "one block" lines point at it.)* |
 | W17 | confirmed (N1) | SYSTEM can add instances to the door pipe. **Accepted** (operator, 2026-10-16: SYSTEM already owns the box; a future service seat needs the ACE) |
 | W19 | confirmed (N1) | A doc states the client token's level as fixed; it is the client's SQOS choice |
 | W20 | confirmed (N1) | Two pid conversions differ (wrap vs saturate). One conversion |
@@ -175,6 +179,170 @@ by subsystem in the fix PR.
 | W61 | confirmed (N3) | The dead-man's `-Generation` is unvalidated (admin-only) |
 | W63 | confirmed (N3) | The dead-man's RELEASED inference ignores the arming markers |
 
+## Fixes
+
+The fixes ran on 2026-10-16 as Opus 5.5 fixer units, one worktree each, every
+commit integrated onto `gortyn/8-security-fixes` by cherry-pick. The shas
+below are the INTEGRATED ones on that branch, not the fixer branches'. A
+different Opus 5.5 splice verifier (SV1–SV7) proved each behaviour fix's pins
+red by reverting the fix with the pins kept, mostly through panoptest's
+`discriminate` suite on macOS, and restored the tree after every splice. Three
+exceptions: F12's call-site pins and F13's self-test cases were spliced by
+their own fixer (F13 re-applied SV7's splice edits verbatim), and the S26c and
+W35 follow-up was spliced by the orchestrator. The fix tree also carries two
+orchestrator commits: `9849e8b2` (W44's new store→ipc edge in
+`spikes/iroh-mesh`'s lockfile) and `7311e002` (the "one block" pointers,
+§Rulings).
+
+**Windows proof for W1 and W44 (operator ruling, §Rulings).** One throwaway
+draft PR, #663, ran the Windows lane twice and was then closed with its
+branch deleted. **Run A**, CI run `38851691158`, windows job `116814138171`:
+W1's owner read reported LocalSystem for every server, and the target
+`connect_pipe_refuses_a_server_outside_the_set_before_a_byte` went RED. It
+also exposed eleven fix-head regressions, which `1430897c` fixed: ten daemon
+rigs that wrote into a temp dir before opening the store, and W15's scan on
+a CRLF checkout. **Run B**, CI run `38853550679`, windows job `116820175006`:
+`Store::open` ignored its custody result. 2627 tests ran, 2624 passed and 3
+failed, exactly W44's three refusal pins (`proxenos-store`
+`tests::an_existing_state_dir_granting_another_principal_is_refused`,
+`tests::a_populated_dir_out_of_custody_is_refused`,
+`tests::a_state_db_granting_another_principal_is_refused`).
+
+Run ids of the form `20261016-…-000000` are panoptest run records. Every
+listed splice went RED (the pin failed) unless the row says otherwise. Lane:
+"every" = runs on every CI lane; "Windows" = compiled and run on the Windows
+lane only.
+
+| Finding | Integrated commit | Pins (lane) | Proof |
+|---|---|---|---|
+| W1 | `47ac6d50`; the helper's owner `92420484`; the name check `aeb9fee2` | every: `pipe_server::tests::connect_pipe_admits_only_system_and_the_callers_own_sid_table`, `…::a_refused_or_unreadable_server_is_dropped_unread_table`. Windows: `pipe_security::tests::connect_pipe_refuses_a_server_outside_the_set_before_a_byte`, `…::host_pipe_sddl_is_protected_and_never_world`, and, discriminating only elevated, `…::connect_pipe_admits_the_host_pipe_elevated_or_not`, `…::connect_pipe_refuses_an_administrators_owned_server` | `20261016-043259Z-28772-000000` (Administrators added to the admitted set: the set table RED); `20261016-043514Z-38782-000000` (every readable owner admitted: the drop table RED); run A (above). Not proven: the Administrators-owned rig passed on a lane that is not elevated (§Corrections), and the `O:` splice of `host_pipe_sddl` is Windows-only (its local run selected nothing, `20261016-043542Z-48439-000000`, an instrument error): stated deviations, the elevated pins at the attended visit |
+| F1b: the helper pipe's owner (W1 follow-on) | `92420484` | every: `sddl::tests::sddl_scopes_to_system_and_allow_sid`, `sddl::tests::the_owner_is_the_helpers_own_sid_not_the_daemons_table`. Windows, discriminating only elevated: `server::tests::the_helper_pipe_is_owned_by_the_helpers_own_sid_and_admitted` | `20261016-050453Z-59315-000000` (`O:` dropped), `20261016-050507Z-63145-000000` (`O:` the daemon's SID). The Windows pin: the attended visit |
+| OWNER RIGHTS ACE (ruling) | `f18d730f` | the two `sddl` pins (every) | `20261016-050433Z-53885-000000` (the `(A;;RC;;;OW)` ACE dropped: both RED) |
+| W44 | `43f8566f`; rigs `1430897c`; lock `9849e8b2` | every: `dir_custody::tests::state_custody_admits_exactly_owner_and_system_table`, `…::the_comparison_is_exact`, `…::only_an_empty_untouched_directory_is_adoptable_table`, `…::the_created_posture_is_owner_and_system_inherited`. Windows: `file_acl::tests::a_created_state_dir_is_owner_and_system_and_its_children_inherit`, `…::an_extra_entry_on_a_state_dir_fails_custody_by_name`, `…::an_adopted_dir_is_owner_and_system`; `proxenos-store` `tests::a_created_state_dir_is_in_custody`, `…::an_empty_existing_dir_is_taken_into_custody` and the three refusal pins | five local splices, one RED pin each: `20261016-044251Z-5327-000000` (Administrators admitted), `20261016-044333Z-12757-000000` (owner unchecked), `20261016-044400Z-16167-000000` (case-folded compare), `20261016-044448Z-22604-000000` (adoption ignores emptiness), `20261016-044513Z-24273-000000` (created DACL unprotected); run B (above). The create/adopt Windows pins were not spliced: stated deviation. No in-tree seat script creates `state\` (`run-seat.ps1` lives on the seats) |
+| W2 | `33025a97` | every: `config::tests::the_agent_socket_shape_refuses_startup_per_platform_table` (+10 rows), `config::tests::an_inherited_non_pipe_is_never_an_upstream_on_windows` (+2) | `20261016-045354Z-69653-000000` (both RED) |
+| W3 | `d2196a27` | every: `config::tests::serve_agent_refuses_startup_on_a_network_logon_table`, `config::tests::main_refuses_serve_agent_on_a_network_logon_before_the_store_opens` (scrape). Windows: `token_groups::tests::the_read_answers_for_a_held_and_an_unheld_group` | `20261016-050015Z-21786-000000`, `20261016-050209Z-32152-000000`. The token read: stated deviation |
+| W4 | `d2196a27`; invariant text `1f10a114` | every: `sqlite::tests::local_system_first_on_an_empty_store_never_becomes_owner`, `sqlite::tests::local_system_racing_the_operator_never_becomes_owner` | `20261016-050259Z-36157-000000` (both RED) |
+| W30 | `d2196a27` | every: `host_pipe_tests::a_held_host_pipe_refuses_early_and_a_failed_listing_defers_to_the_bind`, `host_pipe_tests::main_checks_the_host_pipe_name_before_the_store_opens` (scrape) | `20261016-050334Z-43278-000000`, `20261016-050402Z-44972-000000` |
+| W5 | `33025a97` | every: `an_empty_slot_create_that_fails_retries_after_a_pause_table`, `a_create_that_keeps_failing_keeps_the_accept_pending` (the helper), `the_empty_slot_arm_retries_through_the_helper` (scrape of the Windows-only call site) | `20261016-045614Z-92516-000000` (call site reverted: the scrape RED), `20261016-045653Z-95034-000000` (the pause made a yield: both helper pins RED) |
+| W15 | `33025a97`; CRLF `1430897c` | every: `listener::pipe_create_retry_tests::every_pipe_instance_rejects_remote_clients_explicitly` (a source scan) | `20261016-045751Z-2894-000000`. Run A showed the scan failing on the Windows lane's CRLF checkout; `1430897c` normalizes it (proved locally on a CRLF copy) |
+| W45 | `33025a97` | every: `config::tests::main_checks_a_held_door_pipe_before_the_store_opens_and_reconcile` (scrape) | `20261016-045825Z-7032-000000` |
+| W47 | `33025a97` | Windows: `windows_seam` `host_pipe_dacl_names_only_the_daemon_user_and_system`, `agent_door_pipe_dacl_names_only_the_daemon_user_and_system` | not spliced: stated deviation |
+| W52 | `33025a97`; P8-8's text `1f10a114` | every: `agent::upstream::tests::an_open_or_owner_read_that_never_returns_is_bounded` | `20261016-045723Z-98323-000000` (the outer timer removed; the open-stall case failed first, so the owner-read case was not observed on its own). The bound is 2.025 s (§Rulings) |
+| W37 | `09815f24` | every: `config::tests::main_warns_on_a_held_door_pipe_when_the_key_is_unset` (scrape), `agent::host_door_tests::the_unset_door_pipe_warning_table` | `20261016-052516Z-40380-000000`, `20261016-052545Z-44315-000000` |
+| W38 | `09815f24`; `aeb9fee2`; call-site pins `ee38dbb2` | every: `enable::tests::the_hooks_carry_the_pipe_fold_proof`, `…::pipe_from_flag_maps_the_hook_form_and_refuses_the_rest`, `…::both_doors_read_the_pipe_flag_through_pipe_from_flag` (scrape), `connection::tests::connect_pipe_dials_only_a_local_pipe_opened_as_written_table`, `…::connect_pipe_checks_the_name_before_the_dial` (scrape). Windows: `tests/cli.rs` `both_doors_read_the_hook_pipe_form_and_refuse_a_non_pipe`, `identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measured_form`; `pipe_security::tests::connect_pipe_refuses_a_name_that_is_not_a_local_pipe` | hook form `20261016-051009Z-28823-000000`; the mapped name `20261016-051239Z-49390-000000` and `20261016-051307Z-53794-000000`, plus one run per discriminating mixed-slash row (`20261016-052336Z-8997-000000`, `20261016-052404Z-22923-000000`, `20261016-052422Z-29261-000000`, `20261016-052436Z-32263-000000`); `connect_pipe`'s predicate `20261016-052451Z-35462-000000`; the call sites `20261016-055522Z-59812-000000`, `20261016-055549Z-70949-000000`, `20261016-055615Z-78797-000000`. The five prefix-refused rows: deviation (§Rulings) |
+| W32 | `09815f24` | every: `enable::tests::the_windows_notice_names_a_holdable_pipe_and_an_unchecked_owner`. Windows: `cli.rs`'s "owner was not checked" assertion | `20261016-052630Z-60125-000000` |
+| W8, W57 | `0cf0f97f` | the `.ps1` self-test's new cases | none run: no PowerShell off Windows, so no splice (stated deviation); the self-test passed on mjolnir 2026-10-16, 100 checks OK, on the script before #667's review round; the round's script is owed its run (§Verdict) |
+| W39, W40, W42 | `0cf0f97f` (+ runbook §4b) | the `.ps1` self-test | as W8 |
+| W41 | `.ps1` and Linux twin `0cf0f97f`; macOS twin `5823756e`; self-test gaps `83acf239` | the three scripts' self-tests: Linux 125 → 136 checks, macOS 150 → 166, the `.ps1`'s | Linux, through panoptest's `m24-selftests` (VIOLATED = RED): `20261016-050626Z-85627-000000` (call site), `20261016-051225Z-47104-000000` (per-attempt `set -e`), `20261016-051346Z-64488-000000` (verify's message), `20261016-051724Z-18281-000000` (the `active` arm). `20261016-051522Z-83447-000000` (unknown state) and `20261016-051835Z-33148-000000` (boot unit) stayed green: two unpinned halves, which `83acf239` pins. macOS: direct runs, no run ids (§Residuals). `.ps1`: as W8 |
+| W43, W58, W59, W60, W61, W63 | `2fe3274f`; W59's `future/0272` text `1f10a114` | the `.ps1` self-test, 87 → 100 checks | as W8 |
+| W46 | `99a677e9`; S26c `aced35e0` | [`results/M8.x-pins.md`](results/M8.x-pins.md) | 52 spliced runs: 49 RED as predicted, 3 green controls held. S26c's named check did not discriminate; it is split in `aced35e0` (`20261016-055409Z-28611-000000` RED, unspliced `20261016-055546Z-69289-000000` MET). Windows-only: P8-23's W-1 and P8-25, stated in their close texts |
+| W9, W10, W34, W35; W50's wiring | `ece88df2`; W35's missing-file case `aced35e0`; W50's text `1f10a114` | the scanner self-test (91 → 109 checks standalone), now run by the `m24-selftests` suite | `m24-selftests`, each VIOLATED (RED): W9 `20261016-052041Z-60610-000000`, `20261016-052237Z-90165-000000`, `20261016-052449Z-35343-000000`; W10 `20261016-052716Z-74146-000000`, `20261016-052923Z-12627-000000`, `20261016-053115Z-43339-000000`, `20261016-053316Z-82255-000000`; W34 `20261016-053528Z-23714-000000`; W35 `20261016-053721Z-65291-000000`, `20261016-053917Z-2877-000000`, and the missing-file case, on the fake ssh, `20261016-055227Z-88727-000000` |
+| W11 | `0e5e3ead`; pin `ee38dbb2` | every: `peer::shape_tests::the_impersonation_guard_checks_revert_to_self` (scrape) | `20261016-054439Z-82356-000000` (the pre-fix drop), `20261016-055454Z-45099-000000` (the abort alone). Runtime path: §Residuals |
+| W12 | `0e5e3ead` | every: `every_pipe_instance_rejects_remote_clients_explicitly` (the scan: no `opts.create(`, the descriptor `&PipeSecurity`) | `20261016-051520Z-83243-000000`, `20261016-051549Z-87701-000000`. The scan is the pin (§Corrections) |
+| W14 | `0e5e3ead`; row 4 `ee38dbb2`; seat docs `cf149a36` | every: `agent::host_door_tests::the_door_fail_stop_table`, `…::the_windows_door_loop_runs_under_the_fail_stop_in_main` (scrape) | `20261016-050934Z-22797-000000`, `20261016-051229Z-47920-000000`, `20261016-051256Z-52913-000000`, `20261016-051315Z-54269-000000`. The after-shutdown row could not fail (`20261016-051338Z-60371-000000` green) until `ee38dbb2` counted its ERROR lines (`20261016-053315Z-81821-000000` RED) |
+| W20 | `0e5e3ead`; call-site pins `ee38dbb2` | every: `peer::shape_tests::a_pipe_client_pid_converts_without_wrapping`, `…::the_pipe_reader_converts_its_client_pid_through_the_helper` (scrape), `agent::host_door_tests::the_door_pid_conversion_table`, `…::the_door_own_pid_goes_through_pid_to_compare` (scrape) | `20261016-051400Z-66536-000000`, `20261016-051424Z-69584-000000`, `20261016-053336Z-87917-000000`, `20261016-054407Z-73903-000000` |
+| W21 | `0e5e3ead` | every: `listener::pipe_create_retry_tests::a_failed_refill_after_a_connect_counts_the_client_it_drops` (scrape) | `20261016-051453Z-76457-000000` |
+| W26 | `0e5e3ead`; the warn-once decision `ee38dbb2` | every: `agent::upstream::tests::the_open_failure_warning_table`, the upstream tests' `the_dial_warn_once_table` | `20261016-051626Z-98264-000000`, `20261016-053203Z-52520-000000`. The Windows print arm: §Residuals |
+| W28 | `0e5e3ead` (a `license`-job step in `ci.yml`) | the step | a local `cargo tree` check, metadata only: exit 0 unspliced, exit 1 naming the feature with `test-seams` on the daemon's normal `proxenos-ipc` edge. No run id |
+| W23 | `0e5e3ead` | Windows: the five `agent::host_door_tests::pipe::*` live rigs | not spliced: stated deviation |
+| W16 | `0e5e3ead` | none (test-only: both tests reuse `create_pipe_instance`) | no behaviour change; decision 14's amendment (§Rulings) |
+| W13, W19, W24, W25 | `0e5e3ead` (docs; W25's refusal text) | W25: `agent::upstream::tests::an_unreadable_owner_refuses_and_an_admitted_one_connects` (text) | docs only |
+| W6, W7, W22, W29, W33, W36, W48–W51, W53–W56 | `1f10a114` | W29's narrowed allowance: the Windows lint (`scripts/gate.sh win`) | docs and close texts; `future/0262` and `future/0147` sharpened; `future/0284` (W7's listener-owner check) filed |
+| W17 | none | accepted (operator, 2026-10-16) | — |
+
+**Stated deviations** (each a pin whose discrimination is not observed, or a
+rule bent):
+
+- **Windows-only pins not spliced** (operator ruling (b), §Rulings): W1's
+  `host_pipe_sddl_is_protected_and_never_world`; W3's token read; W44's
+  create/adopt pins; W47's two read-backs; W23's rigs; W38's Windows twins,
+  whose call sites now also carry every-lane scrapes (`ee38dbb2`).
+- **The four elevated-only pins** (`connect_pipe_refuses_an_administrators_owned_server`,
+  `connect_pipe_admits_the_host_pipe_elevated_or_not`,
+  `the_helper_pipe_is_owned_by_the_helpers_own_sid_and_admitted`,
+  `an_owned_pipe_instance_is_owned_by_this_process_elevated_or_not`): no CI
+  lane is elevated (§Corrections), so they wait for the attended mjolnir
+  visit.
+- **The `.ps1` fixes** (W8, W39, W40, W41's `.ps1` half, W42, W43, W57–W61,
+  W63): no splice off Windows. The self-test passed on mjolnir on 2026-10-16
+  (operator-run): 100 checks, OK, on the script as it stood before #667's
+  review round. The round changed the script (§The #667 review round), so its
+  run is owed again: 117 checks expected.
+- **The `//./pipe/` condition:** five prefix-refused rows can never
+  discriminate (§Rulings).
+- **F12, F13 and the S26c/W35 follow-up** were spliced by their author, not by
+  a separate verifier (above).
+
+**Residuals** (stated, not fixed):
+
+- **W26's Windows print arm is unpinned.** `ee38dbb2` moved the warn-once
+  decision into the platform-neutral `dial_warning` and pinned it on every
+  lane. The `cfg(windows)` glue's three `warn!` prints have no pin on any lane.
+- **W11's runtime failure path cannot be injected.** That a failed
+  `RevertToSelf` logs and aborts is assumed. The scrape pins only the code's
+  shape.
+- **The macOS W41 splices have no panoptest run ids.** The auto-mode
+  classifier refused panoptest's `start_run` at `cf149a36`, so each splice ran
+  directly: `bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test` from
+  the worktree root (`/bin/bash` 3.2.57, the usual PATH), one splice at a
+  time, restored after each. Every splice reached the self-test's summary
+  line. RED cases: the call site → 'the failing callback retries in-script',
+  'each retry re-runs the restore', 'the failing callback stops at the bound
+  and says run revert'; the per-attempt `set -e` → also 'a callback that fails
+  every attempt exits nonzero' and the six verify-message cases; verify's
+  rc-2 branch → the six verify-message cases; each running/idle arm → its
+  own case ('verify that cannot read the boot job says so', 'verify while the
+  boot callback runs says it is running', 'verify while the timer is live says
+  it is running', 'verify after the timer exited says run revert', 'verify
+  after the boot callback exited says run revert'). Two splices stayed green.
+  `83acf239` added a case for each, and each of the four new cases (with the
+  Linux twin's two) was the sole FAIL under its splice, also run directly:
+  'verify whose launchctl print fails otherwise says unknown and names the
+  job', 'verify with a malformed timer pid file says unknown and names it',
+  'verify that cannot read the timer service says unknown and names both
+  units', 'verify while the boot callback runs says it is running' (Linux).
+- **The scanner's PowerShell END sentinel is unmeasured on a real seat.** Its
+  splice (`20261016-053316Z-82255-000000`) is seen only by the fake ssh's
+  carried-text check; the next live gate run measures the real emission.
+- **A `local` macOS seat whose `netstat` prints nothing reads a definite
+  `none`.** F6 found that `netstat -an -p tcp` prints nothing under panoptest
+  on macOS, so the suite skips the two in-place checks. Filed as
+  `future/0285`.
+- **W35's first fleet.env case can carry its hijack line into the second.**
+  The fixture does not reset that line between the two, so the second case's
+  red under splice S9 was not independent. A fixture defect, not one in the
+  fix.
+
+### The #667 review round
+
+The fix PR's one review round (`/review`, Opus 5.5 at effort `xhigh`, on
+`7af5b454`, 2026-10-16) posted 14 findings, none major. Three Opus 5.5 fixers
+took 13 of them; a separate verifier (SV8) spliced each every-lane pin at
+`81287097`, and each predicted RED was observed.
+
+| # | finding | fix | gate | proof |
+|---|---|---|---|---|
+| 1 | `revert` copied from the state root without the root check | `ed38bf56`: `revert` runs the root check before it reads anything under the root; runbook §4b gains the hand restore for a refused root | tighten | the `.ps1` self-test's new cases (unrun off Windows; §Verdict item 2) |
+| 2 | a transient fault before the callback's restore loop spent the one-shot trigger with no rollback | `ed38bf56`: the root READ, the `current` read and both claims retry within the restore's own bound; a root that reads wrong still refuses at once | neutral to tighten | as #1 |
+| 3 | `win-pwsh` ignored an exported `FLEET_WIN_HOST` when there is no fleet.env | `a137227d`: the pre-W35 order is back (`--host`, fleet.env, the export, `mjolnir`); fleet.env stays read in a child shell | neutral | `20261016-074316Z-99464-000000` (`m24-selftests`, VIOLATED = RED) |
+| 4 | custody did not require a protected DACL or (OI)(CI) on the directory's two entries | `b19183de` | tighten | `20261016-073402Z-73215-000000`, `20261016-073803Z-88911-000000`, `20261016-073825Z-89760-000000`; the Windows read-back pins run on the Windows lane only |
+| 5 | SQLite's sidecars and `config.toml` kept their own DACLs, unchecked | `b19183de`: `state.db-wal`, `-shm`, `-journal` and `config.toml` take `state.db`'s file rule | tighten | Windows lane only (stated deviation) |
+| 6 | the previous Windows identity-agent include read as hand-edited | `d9ee3081`: recognised as a stale generated form; `dial` warns on it unedited | neutral | `20261016-074136Z-96064-000000` (the stated splice did not compile, `20261016-074118Z-95587-000000`; redone with the test row dropped too), `20261016-074209Z-97117-000000` |
+| 7 | W4 hard-codes LocalSystem in the identity store; the alternative requires the daemon's own account as first owner, checked at the dispatch door | not changed: the operator kept W4 and asked for the alternative to be revisited (2026-10-16), filed as `future/0301` (Trigger: the service-seat work, or a second non-SYSTEM principal reaching an empty store) | — | the operator's ruling |
+| 8 | the test-seams guard omitted the desktop app | `772a5079`: the guard also covers `proxenos-app` (desktop) and `proxenos-agora` | tighten | the guard step run verbatim with `test-seams` spliced onto the app's edge: exit 1 (exit 0 before) |
+| 9 | an unreadable own SID made a branch dead | `1274ca26`: an empty own SID admits nothing, LocalSystem included; the own SID is read once, cached only on success | neutral | `20261016-073955Z-92805-000000`, `20261016-074017Z-93719-000000`, `20261016-074044Z-94596-000000`. Whether to admit LocalSystem on an unreadable own SID (a loosening) is the operator's question |
+| 10 | two first opens racing: the loser reported custody, not "already locked" | `b19183de`: `AlreadyLocked` only when the store's lock is held; otherwise the custody refusal stands | neutral | Windows lane only (stated deviation) |
+| 11 | bare phase and milestone references | `81287097` | neutral | — |
+| 12 | the dialable-pipe predicate composed at six sites | `c33dfb65`: one exported `local_pipe_name_opened_as_written` | neutral | the re-anchored scrape `20261016-074243Z-98129-000000` |
+| 13 | `pid_to_compare` duplicated `client_pid_i32` | `c33dfb65` | neutral | `20261016-074222Z-97570-000000` |
+| 14 | account names rendered on every open | `b19183de`: rendered on refusal only, the text byte-identical | neutral | `20261016-073858Z-90967-000000` |
+
+The round adds one `unsafe` block, the read of the directory's protection bit in
+`file_acl.rs`, inside decision 14's amendment's state-dir custody read. The
+seat migrations (W44's hand step) were restaged to produce exactly the
+protected, inheriting DACL #4 requires, with a verify step that stops on any
+other principal; they run before any phase-8 build reaches either seat.
+
 ## Administrators
 
 One rule for W1 and W44. An elevated administrator is outside both threat
@@ -206,6 +374,135 @@ a future/ item (W7); M8.5's record lists every `expect=open` seat (W9); and a
 network-logon seat refuses `serve_agent` (W3). Earlier the same day the
 operator ruled W8 a minor that must be fixed. The fixes run after
 gortyn/phase-7's first review group, at most three building at once.
+
+## Rulings since the record merged
+
+All dated 2026-10-16. They are paraphrased here; the operator's words stay in
+the review's private notes. Approved normative text that has landed is quoted
+as it stands in the tree.
+
+- **W44, empty-directory adoption: accepted.** An EMPTY existing state
+  directory is taken into custody (re-owned to the account, given the
+  protected owner+SYSTEM DACL) instead of refused. This applies only when it
+  is owned by the account, SYSTEM or Administrators and grants only those
+  (and `CREATOR OWNER`). A populated directory, or one granting anyone else,
+  is never adopted. The fixer's reason was the Windows lane's temp dirs; that
+  reason is restated in §Corrections. Settled with it: mjolnir's and saga's
+  state dirs are migrated by hand (coordinator-staged scripts the operator
+  runs) before a bundle carrying the fix reaches them. Whether that migration
+  has run is not recorded here.
+- **The helper pipe names its owner** (W1 follow-on): `helper_pipe_sddl`
+  carries `O:<the helper's own process SID>`. It does not widen what the
+  client admits; it keeps a same-user elevated console helper reachable
+  (`92420484`).
+- **An OWNER RIGHTS ACE on the helper pipe:** `(A;;RC;;;OW)` limits the
+  owner's implicit rights to `READ_CONTROL`. The fixer confirmed that nothing
+  rewrites the pipe's DACL after creation (`f18d730f`).
+- **`--account`: refused by design.** A helper service under any account but
+  LocalSystem owns its pipe as that account, and W1's client check refuses
+  it. The future Hyper-V-Administrators narrowing must revisit
+  `connect_pipe`'s admitted set. This is stated in `install_service`'s doc
+  (`proxenos-hcs-helper` `service.rs`) and in invariants.md's privilege-split
+  bullet; no future/ item is filed.
+- **The W4 and F1b invariant wording: approved as drafted**, and applied by F7
+  (`1f10a114`). invariants.md now reads: "LocalSystem (`S-1-5-18`) is never
+  created as the owner: on an empty table its first connection is refused
+  like a second identity's (`AutoCreateRefused`, WARN), though the host
+  pipe's DACL admits it (gortyn/phase-8 review W4)". The HCS privilege split
+  reads: "the pipe is OWNED by the helper's own token user (`LocalSystem` for
+  the service), so the daemon's `connect_pipe` owner check (W1) admits it; a
+  helper service under any other account is refused".
+- **Decision 14 amended** (`cf149a36`), keeping the `unsafe` in-house (no
+  wrapper crate, no subprocess): "*(Amended 2026-10-16, the phase-8 security
+  review.)* Beyond decision 4's server check, the review's fixes add Win32
+  calls in `proxenos-ipc` only: the state-dir custody read, create and adopt
+  in `file_acl.rs` (W44), and the network-logon token check in
+  `token_groups.rs` (W3). Each block carries a `// SAFETY:` comment." The
+  PRD's thesis and locked decision 7, which said "one block", each gained the
+  approved pointer (`7311e002`): "*(2026-10-16: plus the review's W44 and W3
+  calls, decision 14's amendment.)*". §Additivity's `unsafe` row and P8-7a's
+  close text carry dated pointers too.
+- **The vm-backends headline** (`.claude/rules/vm-backends.md`,
+  `cf149a36`): the privilege-split bullet now says the helper owns the
+  lifecycle "over a scoped named pipe it owns (its own token user), which the
+  daemon's `connect_pipe` owner check admits".
+- **The `//./pipe/` spelling: approved on a condition**, and the condition is
+  met. `enable --identity-agent` may take `--pipe //./pipe/<name>` provided
+  the mapped name goes through `pipe_name_opens_as_written`, with refusal rows
+  for `//./pipe/../x`, `//?/pipe/x` and mixed slashes, each proven red with
+  that check spliced out. F3b (`aeb9fee2`) applies the predicate to the
+  mapped name and in `connect_pipe`, and SV5 proved the discriminating rows
+  red (§Fixes, W38). **Deviation:** five of the asked rows (`//?/pipe/x`,
+  `//./pipe\x`, `\\./pipe/x`, `//.\pipe/x`, `\\.\pipe/x/..`) are refused by
+  the prefix test before the predicate runs, so no splice of the predicate
+  can turn them red. They are pinned as a refused group, and five mixed rows
+  that DO discriminate (`\\.\pipe\x/..`, `\\.\pipe\x/y`, `\\.\pipe\../x`,
+  `\\?\pipe\a/../x`, `//./pipe/x/y`) each have their own red run.
+- **W52's bound is 2.025 s.** The fix puts the whole dial under the 2 s
+  deadline plus one 25 ms busy pause. A timer at exactly the deadline would
+  race the busy retry's own last attempt and its wording. P8-8's close text
+  says so (`1f10a114`).
+- **W46's split, as landed:** the off-Windows splices of 8.2–8.4 were re-run
+  through `discriminate` into [`results/M8.x-pins.md`](results/M8.x-pins.md)
+  (`99a677e9`). The Windows-only ones state the deviation in their close
+  texts (P8-23's W-1, P8-25).
+- **W41 is fixed in all three twins.** The operator extended the fix to the
+  macOS twin (`5823756e`). The operator also confirmed F5's reading: a
+  callback restores only on a recorded `reverting`, and a manual `revert`
+  restores on `verified` too but refuses with no decision.
+- **W14's fail-stop and the seat restart:** the door's end shuts proxd down.
+  The operator asked for the seat task's restart behaviour to be checked. As
+  measured (§Measurements), the seat wrapper restarts proxd in about 10 s,
+  and only a dead wrapper needs a sign-in. The operator's follow-up is
+  optional: restart-on-failure on the task, as defence in depth for the
+  wrapper. `install-daemon-task` registers no restart policy, and the runbook
+  and the user doc say so.
+- **Windows splice proof:** for W1 and W44, one throwaway draft PR, closed
+  and its branch deleted after the runs, with both run ids cited (runs A and
+  B, §Fixes). For the other Windows-only pins, a stated deviation.
+- **The elevated-only pins** run elevated on mjolnir at the attended visit,
+  together with the dead-man callback run and its `StartBoundary` read. Until
+  then they are a stated deviation.
+
+## Corrections
+
+- **The CI Windows lane is not elevated.** It runs on saga's self-hosted
+  runner as `NT AUTHORITY\NETWORK SERVICE` (`S-1-5-20`). Run A's bootstrap
+  printed "not elevated (the runner service posture)", and its custody
+  refusals name the account `S-1-5-20`. The fixers had assumed an elevated
+  hosted arm. Three consequences:
+  - **W1:** `connect_pipe_refuses_an_administrators_owned_server` passed on
+    that lane without its precondition and proved nothing. Nor did CI
+    exercise the elevated half (the `O:`) of
+    `connect_pipe_admits_the_host_pipe_elevated_or_not` or of the helper's
+    owner pin. All three go to the attended visit.
+  - **W44:** the adoption deviation was argued from "the lane runs elevated,
+    so its temp dirs are Administrators-owned". The corrected reason: under
+    NETWORK SERVICE the lane's temp dirs inherit a `BUILTIN\Administrators`
+    grant from the profile (run A's ten custody refusals name it). So adoption
+    is still what lets an empty one open, and the deviation stands on the
+    inherited grant, not on elevation.
+  - **The code comments:** the three that called the hosted arm elevated
+    now say the saga runner is not (`proxenos-ipc` `listener.rs`
+    `create_owned_pipe_instance` and `pipe_security.rs`
+    `connect_pipe_admits_the_host_pipe_elevated_or_not`; `proxenos-hcs-helper`
+    `server.rs`'s helper pin). The fix commits' messages keep the premise as
+    history.
+
+  Whether the GitHub-hosted `windows-latest` failover runs elevated is not
+  measured here.
+- **"One `unsafe` block."** Every such claim now points at decision 14's
+  amendment: the thesis, decision 7, §Additivity, P8-7a, W16's row above, and
+  the test comment in `pipe_security.rs` that said the crate's phase-8 range
+  adds one block. The PRD's §The invariants delta, a normative draft, said
+  "the one `unsafe` block lives in `proxenos-ipc`"; on 2026-10-16 the
+  operator approved replacing it with the wording that now stands there.
+- **W12:** the fix commit's "an `Option` no longer compiles" holds only for a
+  partial revert. A full revert of the `None` arm compiles, and the source
+  scan is the real pin (SV6's splices S8 and S9).
+- **F11's macOS self-test "with PATH=/bin" is not literal.** A literal
+  `PATH=/bin` run aborts at `mktemp` (it lives in `/usr/bin`). The runs used
+  `/bin/bash` 3.2.57 with the usual PATH.
 
 ## The refuted findings
 
@@ -244,6 +541,20 @@ gortyn/phase-7's first review group, at most three building at once.
   also holds an AppContainer capability SID with synchronize/execute, which
   does not reach the directory). Under the settled owner+SYSTEM threshold
   this directory must be migrated before the fix reaches the seat (W44's row).
+- **The CI Windows lane, 2026-10-16** (run A's log, job `116814138171`): the
+  runner's bootstrap assertion printed "not elevated (the runner service
+  posture)", and the custody refusals named the account `S-1-5-20` and a temp
+  dir under NETWORK SERVICE's profile whose DACL grants
+  `BUILTIN\Administrators` (§Corrections).
+- **W14, 2026-10-16, mjolnir** (read-only over ssh, by the coordinator): the
+  seat task `\proxenos-seat` has RestartCount 0, an empty RestartInterval and
+  ExecutionTimeLimit `PT0S`. Its action is `conhost --headless powershell …
+  -File C:\Users\dustin\proxenos-seat\run-seat.ps1`. `run-seat.ps1` is a
+  `while ($true)` loop (:10) that runs proxd (:12), then
+  `Start-Sleep -Seconds 10` (:14). So a door fail-stop brings proxd back
+  through the wrapper in about 10 s, and only a dead wrapper waits for a
+  sign-in. saga's task was not read (its wrapper loop:
+  `tools/fleet/test-mesh.md`).
 - Not taken: the `SO_REUSEADDR` bind test (W7 goes to a future/ item).
 
 ## The Astra pass
@@ -254,6 +565,27 @@ phase (`main...gortyn/phase-8` at its post-fix head: code, scripts and
 records), briefed with this record's findings and their fixes so it checks the
 fixes and hunts for what this review missed. Its findings are merged here with
 cross-model agreement per finding.
+
+## Verdict
+
+**PENDING.** No critical finding; the one major (W1) and the gate minor
+(W44) are fixed on `gortyn/8-security-fixes` and proven red on the Windows
+lane (runs A and B), but are not closed. The verdict becomes "no critical or
+major open" only when all three of these hold; none does yet:
+
+1. **The fix PR** (`gortyn/8-security-fixes` → `gortyn/phase-8`) merges with
+   every CI lane green on its head.
+2. **The `.ps1` self-test on mjolnir** passes at the fix PR's final head:
+   117 checks, OK, on the script with sha256
+   `55956251de701f7880367b4af077a779cff44f0b7ae3e9031635e41cb6307bf4`. The
+   operator's 2026-10-16 run (100 checks, OK, sha256 `ba2ce1a1…`) covered the
+   script before #667's review round changed it.
+3. **The attended-visit pins** pass on mjolnir in an elevated console:
+   `connect_pipe_refuses_an_administrators_owned_server` (with no
+   `DEFERRED[not-elevated]` line),
+   `connect_pipe_admits_the_host_pipe_elevated_or_not`,
+   `an_owned_pipe_instance_is_owned_by_this_process_elevated_or_not` and
+   `the_helper_pipe_is_owned_by_the_helpers_own_sid_and_admitted`.
 
 ## What this changes for 8.5
 

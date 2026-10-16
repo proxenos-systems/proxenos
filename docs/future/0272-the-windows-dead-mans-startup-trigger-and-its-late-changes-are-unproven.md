@@ -45,3 +45,14 @@ the script (the sweep skipping its `current` re-check; the sweep removing
 only one task; a rule read or write reintroduced) and observe the self-test
 red, then green on the restored bytes; then run R2 on a throwaway generation
 and record its `REVERTED` line from the startup callback.
+
+R2 alone is not enough. Its reboot follows a COMPLETED arm, so the startup
+callback finds `armed-<G>` and returns from the arm-owner wait before any
+CIM call. Run a reboot-mid-arm variant too (gortyn/phase-8 review W59): a
+throwaway generation whose `arming-<G>` holds an `arm …` record with no
+`armed-<G>` when the box reboots. Its startup callback must read the recorded
+arm owner dead (the boot id differs, or the boot-time CIM read fails) and
+revert. Record the `arm owner (…) is gone without armed-<G>` line, the
+`REVERTED` line, and the task's last run result from Task Scheduler's history.
+This is the path where a boot-time CIM failure used to kill the callback
+before its decision (the review fix makes such a failure read "owner dead").

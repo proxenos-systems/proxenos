@@ -24,9 +24,11 @@ use crate::config::ApprovalFileConfig;
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(crate) mod enrollment;
 // The helper runner the ask's lifecycle drives. Unix-only like its one
-// caller, the sandbox agent door (`agent` is `cfg(unix)`; Windows has no
-// agent transport, so no ask can exist there). Off macOS parts of it are
-// unreachable (no helper resolves), hence the allow outside tests.
+// caller, the sandbox agent door's driving half (`agent`'s `serve`/`drive`
+// are `cfg(unix)`, gortyn/8.1 P8-6; Windows's agent transport — the upstream
+// pipe, the host door, the key-holding seat — never asks, so no ask can exist
+// there). Off macOS parts of it are unreachable (no helper resolves), hence
+// the allow outside tests.
 #[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod runner;

@@ -225,15 +225,33 @@ pub(crate) fn read_named_pipe_client(
     if ok == 0 {
         return Err((None, IpcError::PeerCred(io::Error::last_os_error())));
     }
+    let client_pid =
+        client_pid_i32(client_pid).map_err(|error| (None, IpcError::PeerCred(error)))?;
     let sid = read_named_pipe_client_sid(handle)
-        .map_err(|error| (Some(client_pid as i32), IpcError::PeerCred(error)))?;
+        .map_err(|error| (Some(client_pid), IpcError::PeerCred(error)))?;
     Ok(PeerInfo {
         uid: 0,
-        pid: Some(client_pid as i32),
+        pid: Some(client_pid),
         cid: None,
         vm_id: None,
         mesh_id: None,
         sid: Some(sid.into_boxed_str()),
+    })
+}
+
+/// A named-pipe client's pid in `PeerInfo`'s width (gortyn/phase-8 review
+/// W20): `i32::try_from`, never a wrapping `as`. The ONE conversion: the
+/// daemon's door converts its OWN pid by calling it too
+/// (`host_door::pid_to_compare`, which reads an `Err` as its `-1` sentinel),
+/// so the two can only be equal when they name the same process. A pid that
+/// does not fit is an unreadable pid: the caller drops the client as it drops
+/// one whose pid read failed. Pure, so its table runs on every lane.
+pub fn client_pid_i32(pid: u32) -> io::Result<i32> {
+    i32::try_from(pid).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("named-pipe client pid {pid} does not fit a signed 32-bit pid"),
+        )
     })
 }
 
@@ -245,6 +263,14 @@ pub(crate) fn read_named_pipe_client(
 /// every path out of [`read_named_pipe_client_sid`], including a panic, runs
 /// it. Nothing between the impersonation and this guard's drop may `await`,
 /// which is why the reader is a synchronous fn.
+///
+/// A `RevertToSelf` that FAILS aborts the process (gortyn/phase-8 review W11).
+/// No documented failure mode is known; but a thread that could not revert
+/// still carries the client's token, and the next task the runtime schedules
+/// on it would run as that client. The token's level is the CLIENT's choice
+/// (see [`read_named_pipe_client_sid`]), so it can be impersonation level.
+/// Continuing is never safer than stopping, and a panic would unwind on the
+/// same thread, so it aborts after an ERROR naming why.
 #[cfg(windows)]
 struct ImpersonationGuard;
 
@@ -254,9 +280,16 @@ impl Drop for ImpersonationGuard {
         // SAFETY: `RevertToSelf` takes no arguments and restores this thread's
         // primary token. It is safe to call whether or not impersonation is
         // active; we only construct this guard after a successful
-        // `ImpersonateNamedPipeClient`.
-        unsafe {
-            windows_sys::Win32::Security::RevertToSelf();
+        // `ImpersonateNamedPipeClient`. A zero (FALSE) return signals failure.
+        let reverted = unsafe { windows_sys::Win32::Security::RevertToSelf() };
+        if reverted == 0 {
+            tracing::error!(
+                error = %io::Error::last_os_error(),
+                "RevertToSelf failed after reading a named-pipe client's identity: this \
+                 thread may still carry the client's token; aborting the process rather \
+                 than run anything further on it"
+            );
+            std::process::abort();
         }
     }
 }
@@ -268,11 +301,16 @@ impl Drop for ImpersonationGuard {
 /// non-spoofable: unlike a PID -> `OpenProcess` -> token walk it cannot race
 /// process-id reuse, and it needs no rights on the client process.
 ///
-/// The token is IDENTIFICATION level, not impersonation: tokio's
-/// `ClientOptions` opens with `SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT`
-/// by default, precisely so a server cannot act AS its clients. That level is
-/// enough to query `TokenUser` and deliberately not enough to do anything
-/// else with the token, which is exactly the authority this needs.
+/// The token's level is the CLIENT's choice, set by the security QoS it opens
+/// with (gortyn/phase-8 review W19); this server never reads or relies on it.
+/// tokio's `ClientOptions` opens with `SECURITY_IDENTIFICATION |
+/// SECURITY_SQOS_PRESENT` by default, so this crate's own clients hand over an
+/// identification-level token — enough to query `TokenUser` and not enough to
+/// act as them. A client that opens with no QoS (a plain `CreateFileW`, such as
+/// `ssh.exe` at the host agent door) gets Win32's default, IMPERSONATION level.
+/// Either way only `TokenUser` is read, and the revert is synchronous and
+/// checked ([`ImpersonationGuard`]); an ANONYMOUS-level client's token cannot
+/// be opened at all, and reads as an error.
 #[cfg(windows)]
 fn read_named_pipe_client_sid(
     handle: std::os::windows::io::RawHandle,
@@ -295,9 +333,10 @@ fn read_named_pipe_client_sid(
     // SAFETY: `GetCurrentThread` returns a pseudo-handle that needs no close.
     // `OpenThreadToken` writes an owned token handle into `token` (closed
     // below) on success. `open_as_self = TRUE` so the open is access-checked
-    // against this PROCESS's token rather than the identification-level
-    // impersonation token we just adopted — without it the open fails for a
-    // client of lower privilege.
+    // against this PROCESS's token rather than the client's token we just
+    // adopted (identification level for a tokio client, whatever level the
+    // client chose otherwise) — without it the open fails for a client of
+    // lower privilege.
     let ok = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -321,6 +360,96 @@ fn read_named_pipe_client_sid(
 mod shape_tests {
     use super::PeerInfo;
     use proxenos_types::Guid;
+
+    /// gortyn/phase-8 review W20: a named-pipe client's pid converts with
+    /// `try_from`, never a wrapping cast — a pid at or past 2^31 is an error
+    /// (the pid-unreadable drop), never a negative pid that a wrapped daemon
+    /// pid could equal. Every lane: the conversion is pure.
+    #[test]
+    fn a_pipe_client_pid_converts_without_wrapping() {
+        use super::client_pid_i32;
+        assert_eq!(client_pid_i32(0).unwrap(), 0);
+        assert_eq!(client_pid_i32(4).unwrap(), 4);
+        assert_eq!(client_pid_i32(i32::MAX as u32).unwrap(), i32::MAX);
+        for wide in [1u32 << 31, (1u32 << 31) + 4, u32::MAX] {
+            let error = client_pid_i32(wide).expect_err("a pid past i32 is unreadable");
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains(&wide.to_string()), "{error}");
+        }
+    }
+
+    /// The code of the item that opens at `anchor` in `peer.rs`, to its
+    /// closing brace at column 0: comment lines dropped, CRLF normalized (a
+    /// Windows checkout). The anchors are `concat!`ed so this module's own
+    /// text never matches them.
+    fn peer_item(anchor: &str) -> String {
+        let code: String = include_str!("peer.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let (_, item) = code
+            .split_once(anchor)
+            .unwrap_or_else(|| panic!("peer.rs no longer contains `{anchor}`"));
+        let (item, _) = item
+            .split_once("\n}\n")
+            .unwrap_or_else(|| panic!("`{anchor}` is unclosed"));
+        item.to_owned()
+    }
+
+    /// W20's call site, which the conversion table cannot see (no rig yields
+    /// a pid at or past 2^31): the named-pipe reader converts the client's pid
+    /// through `client_pid_i32` and `?`s the failure (the pid-unreadable
+    /// drop) before the pid reaches `PeerInfo`, and no raw `as i32` cast
+    /// comes back. The reader is `cfg(windows)`, so a scrape is its only pin;
+    /// it runs on every lane.
+    #[test]
+    fn the_pipe_reader_converts_its_client_pid_through_the_helper() {
+        let reader = peer_item(concat!("fn read_named_pipe_client", "("));
+        let converted = reader
+            .find("client_pid_i32(client_pid)")
+            .expect("the reader converts through `client_pid_i32`");
+        let failed = reader[converted..]
+            .find(")?;")
+            .map(|at| converted + at)
+            .expect("the conversion's failure returns");
+        let used = reader
+            .find("pid: Some(client_pid)")
+            .expect("the converted pid is the one reported");
+        assert!(converted < failed && failed < used, "{reader}");
+        assert!(!reader.contains(" as i32"), "a raw `as i32` cast is back");
+    }
+
+    /// W11: `ImpersonationGuard`'s drop READS `RevertToSelf`'s BOOL and aborts
+    /// on FALSE — a thread that could not revert still carries the client's
+    /// token. A failure cannot be injected and the drop is `cfg(windows)`, so a
+    /// scrape is its only pin; it runs on every lane. It pins the form (the
+    /// one call bound, its zero arm aborting), not the OS's behaviour.
+    #[test]
+    fn the_impersonation_guard_checks_revert_to_self() {
+        let drop = peer_item(concat!("impl Drop for ImpersonationGuard", " {"));
+        assert_eq!(
+            drop.matches("RevertToSelf()").count(),
+            1,
+            "one RevertToSelf call: {drop}"
+        );
+        let call = drop
+            .find("let reverted = unsafe { windows_sys::Win32::Security::RevertToSelf() };")
+            .expect("RevertToSelf's BOOL is bound");
+        let checked = drop
+            .find("if reverted == 0 {")
+            .expect("the BOOL is checked");
+        let aborted = drop
+            .find("std::process::abort();")
+            .expect("a failed revert aborts");
+        assert!(call < checked && checked < aborted, "{drop}");
+        let arm = &drop[checked..aborted];
+        assert!(
+            !arm.contains('}'),
+            "the abort is inside the failure arm: {arm}"
+        );
+    }
 
     #[test]
     fn carries_optional_vm_id() {

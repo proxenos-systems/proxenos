@@ -16,10 +16,17 @@
 //! attempt — then the dial fails `TimedOut`, which the probe reports as
 //! unreachable and a request answers as `upstream_unavailable`. A missing
 //! pipe is not transient and fails at once. Before the first frame, the
-//! pipe's server is checked: its owner must be one of the admitted SIDs
-//! (`LocalSystem`, the agent service; or this daemon's own account), else
-//! the handle is dropped unread (P8-7a). Both halves live in `open_checked`,
-//! platform-neutral, so a splice of either is observable on every lane.
+//! pipe is checked: its OWNER must be one of the admitted SIDs (`LocalSystem`,
+//! the agent service; or this daemon's own account), else the handle is
+//! dropped unread (P8-7a). The owner is the pipe object's, its first
+//! instance's creator; that it names the server rests on the agent's DACL
+//! denying other accounts `FILE_CREATE_PIPE_INSTANCE` (gortyn/phase-8 review
+//! W25; the full statement is `proxenos_ipc`'s `pipe_server` module). The
+//! open and the owner read are synchronous Win32 calls, so they run off the
+//! async runtime under an outer timer that ends the dial the same way
+//! (gortyn/phase-8 review W52). All of
+//! it lives in `open_checked`, platform-neutral, so a splice of any half is
+//! observable on every lane.
 
 use std::path::Path;
 use std::pin::Pin;
@@ -30,7 +37,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// How long the startup probe waits for the upstream before reporting it
 /// unreachable — and, on Windows, the bound on the busy-pipe retry for every
-/// dial. A local agent answers in microseconds; a launcher that hands the
+/// dial, and (one busy pause later) on the open itself (gortyn/phase-8 review
+/// W52). A local agent answers in microseconds; a launcher that hands the
 /// daemon a dead path (or a privacy layer that never answers) should not hold
 /// startup longer than this.
 pub(crate) const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
@@ -79,9 +87,13 @@ pub(crate) async fn dial_pipe(path: &Path, admitted: &[String]) -> std::io::Resu
     let mut options = ClientOptions::new();
     // Byte mode, the default: the OpenSSH agent's pipe is a byte stream.
     options.security_qos_flags(proxenos_ipc::UPSTREAM_PIPE_QOS);
+    // Owned: each attempt runs on the blocking pool (`open_checked`).
+    let path = path.to_owned();
     let client = open_checked(
-        || options.open(path.as_os_str()),
-        |client| proxenos_ipc::pipe_owner_sid(client.as_handle()),
+        move || options.open(path.as_os_str()),
+        |client: &tokio::net::windows::named_pipe::NamedPipeClient| {
+            proxenos_ipc::pipe_owner_sid(client.as_handle())
+        },
         admitted,
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
@@ -94,6 +106,15 @@ pub(crate) async fn dial_pipe(path: &Path, admitted: &[String]) -> std::io::Resu
 /// The SIDs that may serve the upstream pipe: the agent service's
 /// (`LocalSystem`) and this daemon's own. Read once; if the daemon cannot
 /// read its own SID, only `LocalSystem` is admitted (fail closed, WARNed).
+///
+/// Why this daemon's own SID (gortyn/phase-8 review W24, kept by the
+/// operator's ruling of 2026-10-16): a user-run agent — a password manager's
+/// SSH agent such as Bitwarden's — serves its pipe as the user, and is a
+/// legitimate Windows upstream. The residual: any process of this account,
+/// at any integrity level the OS lets create the name, that creates the
+/// configured pipe while the agent is stopped is admitted as the agent and
+/// receives this daemon's sign requests (`proxenos_ipc`'s `pipe_server`
+/// module states it beside the check).
 #[cfg(windows)]
 fn production_admitted() -> &'static [String] {
     static ADMITTED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -115,18 +136,20 @@ fn production_admitted() -> &'static [String] {
 /// unreadable) pipe would otherwise log on every request, and a door maps
 /// every dial error to `upstream_unavailable` without logging it — this is
 /// where a refusal outside the startup probe becomes visible (review D1).
+///
+/// A third arm (gortyn/phase-8 review W26): an OPEN that fails for a reason
+/// other than a missing pipe — above all `ERROR_ACCESS_DENIED`, the shape of
+/// another account holding the name with a DACL that shuts this one out —
+/// WARNs once too ([`open_failure_warning`]). A missing pipe stays silent: the
+/// agent is simply not running, which the startup probe already reports.
+/// Logging only; the dial fails exactly as before. Which error warns, and the
+/// once-per-arm latches, are [`dial_warning`]'s, platform-neutral; this is
+/// only the WARN lines.
 #[cfg(windows)]
 fn warn_once_if_not_admitted(error: &std::io::Error) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static WARNED_NOT_ADMITTED: AtomicBool = AtomicBool::new(false);
-    static WARNED_UNREADABLE: AtomicBool = AtomicBool::new(false);
-    match error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
-    {
-        Some(ServerRefusal::NotAdmitted { owner })
-            if !WARNED_NOT_ADMITTED.swap(true, Ordering::Relaxed) =>
-        {
+    static LATCHES: DialWarnLatches = DialWarnLatches::new();
+    match dial_warning(error, &LATCHES) {
+        Some(DialWarning::NotAdmitted { owner }) => {
             tracing::warn!(
                 target: "agent",
                 owner = %owner,
@@ -135,17 +158,122 @@ fn warn_once_if_not_admitted(error: &std::io::Error) {
                  service running? another account can hold the pipe name while it is stopped)"
             );
         }
-        Some(ServerRefusal::OwnerUnreadable { error })
-            if !WARNED_UNREADABLE.swap(true, Ordering::Relaxed) =>
-        {
+        Some(DialWarning::OwnerUnreadable { error: reason }) => {
             tracing::warn!(
                 target: "agent",
-                %error,
+                error = %reason,
                 "cannot read the upstream agent pipe's owner, so its server is not trusted — \
                  not sending it anything"
             );
         }
-        _ => {}
+        Some(DialWarning::OpenFailed(warning)) => {
+            tracing::warn!(target: "agent", %error, "{warning}");
+        }
+        None => {}
+    }
+}
+
+/// The dial's warn-once latches, one per WARN arm: set by the first WARN of
+/// its arm, never cleared (a process-lifetime `static` in production).
+#[cfg(any(windows, test))]
+pub(crate) struct DialWarnLatches {
+    not_admitted: std::sync::atomic::AtomicBool,
+    unreadable: std::sync::atomic::AtomicBool,
+    open_failed: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(any(windows, test))]
+impl DialWarnLatches {
+    pub(crate) const fn new() -> Self {
+        use std::sync::atomic::AtomicBool;
+        Self {
+            not_admitted: AtomicBool::new(false),
+            unreadable: AtomicBool::new(false),
+            open_failed: AtomicBool::new(false),
+        }
+    }
+}
+
+/// What [`dial_warning`] says to WARN.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DialWarning<'a> {
+    /// P8-7a: the owner read, and is not admitted.
+    NotAdmitted { owner: &'a str },
+    /// P8-7a: the owner could not be read.
+    OwnerUnreadable { error: &'a str },
+    /// W26: the open itself failed ([`open_failure_warning`]'s text).
+    OpenFailed(&'static str),
+}
+
+/// The dial error's WARN, or `None` (gortyn/phase-8 review W26; P8-7a's two
+/// refusal arms): the server check's refusal WARNs once per arm; any other
+/// error WARNs once in all, and only when [`open_failure_warning`] says it
+/// warns — a silent error (a missing or busy pipe, the deadline) does not
+/// spend the latch. Pure over `latches`, so its table runs on every lane and
+/// the Windows glue only prints what it returns.
+#[cfg(any(windows, test))]
+pub(crate) fn dial_warning<'a>(
+    error: &'a std::io::Error,
+    latches: &DialWarnLatches,
+) -> Option<DialWarning<'a>> {
+    use std::sync::atomic::Ordering;
+    match error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
+    {
+        Some(ServerRefusal::NotAdmitted { owner })
+            if !latches.not_admitted.swap(true, Ordering::Relaxed) =>
+        {
+            Some(DialWarning::NotAdmitted { owner })
+        }
+        Some(ServerRefusal::OwnerUnreadable { error })
+            if !latches.unreadable.swap(true, Ordering::Relaxed) =>
+        {
+            Some(DialWarning::OwnerUnreadable { error })
+        }
+        Some(_) => None,
+        None => match open_failure_warning(error) {
+            Some(warning) if !latches.open_failed.swap(true, Ordering::Relaxed) => {
+                Some(DialWarning::OpenFailed(warning))
+            }
+            _ => None,
+        },
+    }
+}
+
+/// `ERROR_FILE_NOT_FOUND` (winerror.h): no pipe of that name — the agent is
+/// not running. Ungated literals, as `proxenos_ipc::ERROR_PIPE_BUSY` is, so the
+/// classifier's table runs on every lane.
+#[cfg(any(windows, test))]
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+
+/// `ERROR_ACCESS_DENIED` (winerror.h): the pipe exists and its DACL refuses
+/// this account.
+#[cfg(any(windows, test))]
+const ERROR_ACCESS_DENIED: i32 = 5;
+
+/// What the upstream dial WARNs (once) for an open that failed with an OS
+/// error, or `None` to stay silent (gortyn/phase-8 review W26): a missing pipe
+/// (the startup probe's report) and a busy one (retried, then a `TimedOut`
+/// with no OS code) are not warned; access denied names the likely cause;
+/// any other OS error is warned plainly. An error with no OS code — the
+/// server check's refusals, the deadline's `TimedOut` — is not this arm's.
+/// Pure, so its table runs on every lane.
+#[cfg(any(windows, test))]
+pub(crate) fn open_failure_warning(error: &std::io::Error) -> Option<&'static str> {
+    match error.raw_os_error()? {
+        ERROR_FILE_NOT_FOUND | proxenos_ipc::ERROR_PIPE_BUSY => None,
+        ERROR_ACCESS_DENIED => Some(
+            "the upstream agent pipe exists but refuses this account (access denied): \
+             another account may hold the agent pipe's name — not sending it anything \
+             (is the OpenSSH ssh-agent service running? further open failures are not \
+             re-warned)",
+        ),
+        _ => Some(
+            "cannot open the upstream agent pipe — not sending it anything (further open \
+             failures are not re-warned)",
+        ),
     }
 }
 
@@ -167,12 +295,12 @@ impl std::fmt::Display for ServerRefusal {
         match self {
             Self::NotAdmitted { owner } => write!(
                 f,
-                "the pipe's server {owner} is not an admitted upstream (LocalSystem or this \
-                 daemon's account)"
+                "the pipe's owner {owner} (the account that created it) is not an admitted \
+                 upstream (LocalSystem or this daemon's account)"
             ),
             Self::OwnerUnreadable { error } => write!(
                 f,
-                "cannot read the pipe server's owner, so it is not trusted: {error}"
+                "cannot read the pipe's owner, so its server is not trusted: {error}"
             ),
         }
     }
@@ -184,39 +312,86 @@ impl std::error::Error for ServerRefusal {}
 /// Open, retrying ONLY a busy pipe and only until `deadline` from the first
 /// attempt (P8-8); then read the server's owner and admit it or drop the
 /// client unread (P8-7a). Generic over the opener and the owner read so the
-/// two splices this milestone must discriminate — an unbounded retry, a
-/// skipped check — turn a test red on every lane, not only on Windows.
+/// splices this milestone must discriminate — an unbounded retry, a skipped
+/// check, an unbounded open — turn a test red on every lane, not only on
+/// Windows.
 ///
 /// An owner that cannot be read is a refusal too: the check fails closed, as
 /// `ServerRefusal::OwnerUnreadable` (gortyn/8.1 review F5, D1).
+///
+/// The bound on the open itself (gortyn/phase-8 review W52, operator ruling
+/// 2026-10-16). `open` and `owner_of` are SYNCHRONOUS calls (`CreateFileW`,
+/// `GetSecurityInfo`) that no timer can preempt on the runtime's thread, so
+/// each attempt — the open and, when it succeeds, the owner read — runs on the
+/// blocking pool, and an outer timer ends the dial `TimedOut` "no answer
+/// within" the deadline, which the probe reports as unreachable and a request
+/// answers as `upstream_unavailable`, exactly as the busy deadline does. The
+/// outer timer runs one busy `pause` past the deadline: at the deadline
+/// itself the busy retry makes its last attempt and answers with its own
+/// wording ("the pipe stayed busy"), which a timer at the same instant would
+/// race. So a dial answers within `deadline + pause` whatever the open does.
+///
+/// Residual, stated: a blocking open the timer abandoned cannot be cancelled.
+/// Its pool thread stays in `CreateFileW` until the call returns; if it ever
+/// does, the handle it returns (and its owner read) is the detached task's
+/// output, which nothing awaits, so it is dropped there unread — no byte is
+/// ever written to a handle that arrives after the timer fired. Each stalled
+/// dial can hold one pool thread for as long as the OS call stalls.
 #[cfg(any(windows, test))]
-pub(crate) async fn open_checked<C>(
-    mut open: impl FnMut() -> std::io::Result<C>,
-    owner_of: impl Fn(&C) -> std::io::Result<String>,
+pub(crate) async fn open_checked<C: Send + 'static>(
+    open: impl Fn() -> std::io::Result<C> + Send + Sync + 'static,
+    owner_of: impl Fn(&C) -> std::io::Result<String> + Send + Sync + 'static,
     admitted: &[String],
     deadline: Duration,
     pause: Duration,
 ) -> std::io::Result<C> {
+    let open = std::sync::Arc::new(open);
+    let owner_of = std::sync::Arc::new(owner_of);
     let started = tokio::time::Instant::now();
-    let client = loop {
-        match open() {
-            Ok(client) => break client,
-            Err(error) if error.raw_os_error() == Some(proxenos_ipc::ERROR_PIPE_BUSY) => {
-                let elapsed = started.elapsed();
-                if elapsed >= deadline {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!("no answer within {deadline:?}: the pipe stayed busy"),
-                    ));
+    let attempts = async {
+        loop {
+            let (open, owner_of) = (open.clone(), owner_of.clone());
+            let attempt = tokio::task::spawn_blocking(move || {
+                open().map(|client| {
+                    let owner = owner_of(&client);
+                    (client, owner)
+                })
+            })
+            .await;
+            let attempt = match attempt {
+                Ok(attempt) => attempt,
+                Err(join) if join.is_panic() => std::panic::resume_unwind(join.into_panic()),
+                Err(join) => Err(std::io::Error::other(join)),
+            };
+            match attempt {
+                Ok(opened) => break Ok(opened),
+                Err(error) if error.raw_os_error() == Some(proxenos_ipc::ERROR_PIPE_BUSY) => {
+                    let elapsed = started.elapsed();
+                    if elapsed >= deadline {
+                        break Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("no answer within {deadline:?}: the pipe stayed busy"),
+                        ));
+                    }
+                    tokio::time::sleep(pause.min(deadline - elapsed)).await;
                 }
-                tokio::time::sleep(pause.min(deadline - elapsed)).await;
+                Err(error) => break Err(error),
             }
-            Err(error) => return Err(error),
         }
     };
+    let (client, owner) = tokio::time::timeout(deadline + pause, attempts)
+        .await
+        .map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "no answer within {deadline:?}: the pipe's open or owner read did not return"
+                ),
+            )
+        })??;
     // Fail closed, and say which check refused: a raw OS error here (access
     // denied reading the owner) would read as an unreachable agent.
-    let owner = owner_of(&client).map_err(|error| {
+    let owner = owner.map_err(|error| {
         std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             ServerRefusal::OwnerUnreadable {

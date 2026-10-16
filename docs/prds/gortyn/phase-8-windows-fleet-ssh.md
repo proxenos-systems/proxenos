@@ -63,7 +63,8 @@ serves `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a
 host named-pipe door, and is loopback-only behind the mesh — gortyn/8.0–8.4,
 with no new wire tag, audit kind, grant format, config key or IPC error
 code, and no new `unsafe` outside `proxenos-ipc` (one block: the upstream
-pipe's server check, review Q-1, ruled 2026-10-12).** The verdict path, the tenant's wire, the grant classes and the
+pipe's server check, review Q-1, ruled 2026-10-12).**
+*(2026-10-16: plus the review's W44 and W3 calls, decision 14's amendment.)* The verdict path, the tenant's wire, the grant classes and the
 door driver are already platform-neutral; what this phase changes is the
 TRANSPORT the Windows seat lacks (a named pipe in place of a Unix socket, at
 two places) and the Windows half of the operator's carve-out. Parity here
@@ -244,7 +245,9 @@ kickoff's question number is in brackets.
    `LocalSystem` (the R39 SDDL, `D:P(A;;FA;;;SY)(A;;FA;;;<own-sid>)`),
    attributed by `peer::read_named_pipe_client`; accepted through the
    existing `Listener`, so no new `unsafe` for the door (decision 4's
-   server check is the phase's one block). The first instance is
+   server check is the phase's one block).
+   *(2026-10-16: plus the review's W44 and W3 calls, decision 14's amendment.)*
+   The first instance is
    created `FILE_FLAG_FIRST_PIPE_INSTANCE` already (`listener.rs:114-120`),
    so a squatted name fails the bind; a failed twin bind REFUSES STARTUP
    like the Unix door's `AddrInUse` (`host_door.rs:474-480`), never a seat
@@ -372,7 +375,11 @@ kickoff's question number is in brackets.
     config key through 8.5; `unsafe` only the one block of decision 4's
     server check, in `proxenos-ipc`.** `future/0154`'s possible fix is answered in
     the Warrant (deferred by default, Q9); `future/0082` is a test clause,
-    not mechanism.
+    not mechanism. *(Amended 2026-10-16, the phase-8 security review.)*
+    Beyond decision 4's server check, the review's fixes add Win32 calls in
+    `proxenos-ipc` only: the state-dir custody read, create and adopt in
+    `file_acl.rs` (W44), and the network-logon token check in
+    `token_groups.rs` (W3). Each block carries a `// SAFETY:` comment.
 
 ## The normative surface
 
@@ -388,7 +395,7 @@ What changes, and what is pinned unchanged.
 | `proxenos-ssh enable --identity-agent` on Windows | refused | writes `IdentityAgent` with the pipe path (measured form); refuses unless the pipe exists |
 | `[mesh].ssh_host_keys_dir` absent | `/etc/ssh` | `/etc/ssh` on Unix; `C:\ProgramData\ssh` on Windows |
 | known_hosts sources (the pin store's inputs) | `~/.ssh/known_hosts`, `/etc/ssh/ssh_known_hosts` (`cfg(unix)`) | plus `%USERPROFILE%\.ssh\known_hosts`, `C:\ProgramData\ssh\ssh_known_hosts` on Windows |
-| `scan-ssh-exposure.sh` Windows seats | `SEAT_CLASS="n/a-windows"`, no on-node leg | an on-node leg over `win-pwsh` (`Get-NetTCPConnection -LocalPort 22 -State Listen`), classified like Linux; inconclusive ⇒ fail closed |
+| `scan-ssh-exposure.sh` Windows seats | `SEAT_CLASS="n/a-windows"`, no on-node leg | an on-node leg over `win-pwsh` (as built: `Get-NetTCPConnection -State Listen`, every listener, filtered to the port in the script, since `-LocalPort` throws on an empty match), classified like Linux; inconclusive ⇒ fail closed; a seat marked `expect=open` (Windows seats only) is exempt from the exposure checks, never from an inconclusive leg (amended by the gortyn/phase-8 code security review, W36, operator-approved 2026-10-16) |
 | `phase-2-loopback-sshd-runbook.md` | Windows seats "not covered" (§9) | a Windows section: preconditions, the bridge proof, the flip, the dead-man twin, the gate, rollback |
 
 **Pinned unchanged (tests name each):** the `proxenos/agent/1` wire and its
@@ -412,7 +419,7 @@ The hard constraint: the successor phase lands WITHOUT changing anything
 | Config | no new key | no new key (`serve_agent` + the mount directive already exist) | no new key (`SshDial` already exists) | `[approval]` keys already exist; a Windows runner resolves beside proxd |
 | Audit / reasons | none new | none new | none new | none new (the four local-only reasons exist); factor VALUES append (`yubikey_piv` on Windows, `windows_hello` only on H0 GO) |
 | Phone | the existing ADDED card | — | — | the `GrantDiff.swift` tripwire forces the copy for a new factor kind |
-| `unsafe` | one block in `proxenos-ipc` (decision 4's server check, P8-7a) | none expected (HvSocket bind exists in `proxenos-hcs`) | none | ACL reads → `proxenos-ipc` |
+| `unsafe` | one block in `proxenos-ipc` (decision 4's server check, P8-7a); *2026-10-16: the security review's fixes add more, all in `proxenos-ipc` (decision 14's amendment)* | none expected (HvSocket bind exists in `proxenos-hcs`) | none | ACL reads → `proxenos-ipc` |
 | Session | the seat runs in the interactive session (8.0 G2) | helper-mediated if a per-user bind fails [Q4] | — | the prompt in the interactive session, never session 0 |
 
 Nothing in the walk needs a changed wire, key, record or verdict path. The one
@@ -594,7 +601,7 @@ transcript `results/transcripts/M8.0-mjolnir.txt`):*
   kept as a named PARTIAL option (it would attribute hibernate, not Modern
   Standby); Modern Standby needs a different mechanism, not designed here.
 - **P8-5 — the before-state: MET.** Recorded verbatim in the transcript's G5
-  section (what 8.4 restores to): `sshd_config` sha256 `F5AD291C…C0B96EFF`
+  section (what 8.4 restores to): `sshd_config` sha256 `F5AD291C…B0C96EFF`
   with only the commented `#Port 22` / `#AddressFamily any` /
   `#ListenAddress 0.0.0.0` / `#ListenAddress ::` (L9–12); sshd
   Running/Automatic; rule `OpenSSH-Server-In-TCP` enabled, inbound allow,
@@ -679,7 +686,9 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   `cfg_attr(windows, allow(dead_code))` until 8.2/8.3 add its callers. No
   Unix behaviour change (the macOS/Linux lanes). Pin: the `windows` lane
   compiles the module and runs `host_door_tests`, `notice_tests` and the new
-  upstream tables (CI 38471927380); a scrape-coverage guard
+  upstream tables (CI 38471927380, a run of the 8.1 review rounds; it exists,
+  but `M8.1.jsonl` does not carry it, whose recorded run is 38488264858 —
+  the gortyn/phase-8 code security review, W55); a scrape-coverage guard
   (`the_scrape_covers_every_source_the_door_is_made_of`) went red when
   `upstream.rs` appeared beside the door — it is scraped now.
 - **P8-7 — `Upstream::Pipe`: MET.** `enum Upstream { Unix(UnixStream) |
@@ -733,8 +742,11 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   dial refused it as `ServerRefusal::NotAdmitted` naming exactly that SID (the
   SID the server recorded once its pipe existed), before any byte — the
   refusal returns `Err` and no handle escapes (the server's 0-byte count is its
-  own record, not the evidence).
-- **P8-8 — `ERROR_PIPE_BUSY` is bounded: MET.** Only `ERROR_PIPE_BUSY`
+  own record, not the evidence). *(2026-10-16: this is the server check's
+  one block; the security review's fixes add more `unsafe` in `proxenos-ipc`,
+  W44 and W3, decision 14's amendment.)*
+- **P8-8 — `ERROR_PIPE_BUSY` is bounded: MET, with a stated deviation (the
+  outer bound is the deadline plus one busy pause).** Only `ERROR_PIPE_BUSY`
   (`proxenos_ipc::ERROR_PIPE_BUSY`, compile-time-asserted against
   windows-sys) is retried, with a 25 ms pause (kickoff Q2's default), until
   `UPSTREAM_PROBE_DEADLINE` (2 s) from the first attempt; then `TimedOut`
@@ -747,11 +759,18 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   `a_pipe_that_stays_busy_fails_at_the_deadline` red (panoptest discriminate
   MET at `2a29f26b`, run 20261013-203453Z-40787-000000: "the busy retry is
   bounded by its deadline: Elapsed"). Deviation (review F4/D5): on Windows
-  the probe has no outer timeout — the dial's busy deadline is the ONLY
-  bound, and the open (`CreateFileW`) and owner read are single synchronous
-  calls that no timer could preempt, so the open itself is unbounded
-  (assumed to return at once; a stalled open is not measured). Unix keeps the
-  2 s timeout around `connect`.
+  the probe has no outer timeout of its own. As closed, the dial's busy
+  deadline was the ONLY bound, and the open (`CreateFileW`) and owner read
+  ran as single synchronous calls that no timer could preempt, so the open
+  itself was unbounded. **Bounded since the gortyn/phase-8 code security
+  review fix W52:** each attempt's open and owner read run on the blocking
+  pool, and the whole dial sits under one timer at the deadline plus one
+  busy pause (2 s + 25 ms = 2.025 s; not the deadline itself, which would
+  race the busy retry's own last attempt). A stall answers `TimedOut` ("no
+  answer within 2s: the pipe's open or owner read did not return"), and a
+  late handle is dropped unread on the detached task (pinned by
+  `an_open_or_owner_read_that_never_returns_is_bounded`, every lane). Unix
+  keeps the 2 s timeout around `connect`.
 - **P8-9 — the probe diagnostic on a pipe path: MET.** The startup line
   renders a pipe path with its backslashes literal (`\\.\pipe\openssh-ssh-agent`),
   every other byte escaped as for a socket path, whose rendering is
@@ -831,6 +850,9 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   old Windows bail back turns it red. By the operator's F3 ruling the
   `main.rs` platform scrape (`main_tells_the_serve_agent_refusal_the_real_platform`)
   was removed: no arm reads the value, so it proved nothing.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the splice re-ran
+  through panoptest's `discriminate` suite at `1430897c`; its run id is in
+  [`results/M8.x-pins.md` §P8-12](results/M8.x-pins.md#p8-12).)*
 - **P8-13 — `mesh_agent` compiles on Windows: MET, with a stated narrowing.**
   `mod mesh_agent` is `cfg(feature = "mesh")`; the no-mesh lane is unchanged
   (its clippy is clean). Its `round_trip` already dialled 8.1's `Upstream`. The
@@ -846,6 +868,10 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   machine-wide service. `mod agent`'s Windows dead-code allowance stays until
   8.3 (about 30 dead items measured with it removed). Pin: the `windows` lane,
   2509 passed (job 115680262127), the mesh_agent suite and G6 included.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the scrape's splices,
+  the record's and those its commits name, with the three green controls,
+  re-ran through panoptest's `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-13](results/M8.x-pins.md#p8-13).)*
 - **P8-14 — the serve site: MET, with a stated deviation.** The serve site is
   `cfg(feature = "mesh")` and `#[cfg(not(unix))] let _ = serve_agent;` is gone;
   the handler is injected on Windows exactly as on Unix. Deviation: the PRD's
@@ -857,7 +883,10 @@ the transcript `results/transcripts/M8.2-mjolnir.txt`):*
   is refused `no_matching_grant` with a `grant.denied` on the seat's chain and
   zero upstream connections. With `agent_handler = None` spliced in, the dial
   fails ("peer doesn't support any known protocol"). The production serve site
-  is proved by P8-15.
+  is proved by P8-15. *(2026-10-16, gortyn/phase-8 code security review W46:
+  the rig splice re-ran through panoptest's `discriminate` suite at
+  `1430897c`; its run id is in
+  [`results/M8.x-pins.md` §P8-14](results/M8.x-pins.md#p8-14).)*
 - **P8-15 — the live check: MET, with stated deviations.** On mjolnir, the
   8.2 proxd (the Branch-bundles build of `9352bea5`) ran with `serve_agent =
   true` and `ssh_agent_socket = '\\.\pipe\openssh-ssh-agent'` and offered the
@@ -960,8 +989,12 @@ findings); the record `results/M8.3.jsonl`, the transcript
   removed: the twin table red (`30ede17e`). The real-daemon enumeration's
   Windows arm,
   `host_door_pipe_e2e::the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed`
-  (windows + mesh), finds proxd's
-  `proxenos*` pipes are exactly that list; it PASSED on the `windows` lane.
+  (windows + mesh), finds that proxd's pipes under the test's stem (every
+  name derived from its test pipe name) are exactly that list; it PASSED on
+  the `windows` lane. It is narrower than the Unix twin, which enumerates
+  every socket in the runtime dir: a future proxd pipe at a FIXED name, not
+  derived from the pipe name, would escape it (none exists today; corrected
+  by the gortyn/phase-8 code security review, W48).
   Narrowing: the e2e runs proxd on a test-only pipe name
   (`PROXENOS_TEST_PIPE_NAME`, read only under `proxenos-ipc`'s `test-seams`
   feature, which only a dev-dependency enables), because saga's resident
@@ -972,6 +1005,9 @@ findings); the record `results/M8.3.jsonl`, the transcript
   Live (C5): with the 8.3 copy up, `\\.\pipe\` listed `openssh-ssh-agent`,
   `proxenos` and `proxenos-agent`; at D, with the copy gone, the 0.29.0 seat
   held `proxenos` and no door.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the three splices
+  re-ran through panoptest's `discriminate-package` suite at `1430897c`; run
+  ids in [`results/M8.x-pins.md` §P8-17](results/M8.x-pins.md#p8-17).)*
 
 - **P8-18 — the bind and the attribution: MET, with stated deviations and an
   observed narrowing.** The
@@ -984,7 +1020,11 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `bind_pipe` and refuses `bind_pipe_scoped`). A taken name REFUSES STARTUP,
   early (before the store opens) and at the bind:
   `a_door_pipe_another_process_holds_refuses_early_and_at_the_bind`, with its
-  control `a_free_door_pipe_binds_and_then_reads_as_held` (windows).
+  control `a_free_door_pipe_binds_and_then_reads_as_held` (windows). Despite
+  its name, that test's holder is a pipe the TEST's own process creates, in
+  its own account. That is equivalent for what it asserts (the early check
+  is a name listing, and the first-instance bind fails on any existing
+  instance); the cross-ACCOUNT squat stays `future/0262`'s (review W54).
   `Listener::accept_raw_pipe` attributes every client inside `proxenos-ipc`
   (pid, and the SID read under impersonation) and returns
   `RawPipeClient::{Attributed, Unattributed}`; after review D3 (MAJOR), a
@@ -997,8 +1037,11 @@ findings); the record `results/M8.3.jsonl`, the transcript
   per-request check is unchanged: the same `HostDoor` driver, tag 28 +
   `AgentForward{[seat]}`. `host_door_pipe_e2e`: an owner's client gets
   `SSH_AGENT_FAILURE` and writes one `agent.request{capability_denied,
-  dialed}` row naming the peer, with an empty `sandbox_id` and no slot, and
-  the chain is valid. Pins:
+  dialed}` row naming the peer, with an empty `sandbox_id`, and the chain is
+  valid. (The door is unarmed there, so no upstream open happens; the
+  absent slot is pinned on the armed rig,
+  `forward_tests::the_owner_armed_pair_serves_and_its_rows_name_the_owner_with_no_sandbox`,
+  review W54.) Pins:
   - The DACL read back off the live pipe object,
     `windows_seam::agent_door_pipe_dacl_names_only_the_daemon_user_and_system`
     (armed by `PROXENOS_RUN_WINDOWS_IPC_TESTS=1`; the lane's `check_count 5`
@@ -1027,8 +1070,20 @@ findings); the record `results/M8.3.jsonl`, the transcript
   tracking), so it is refused whenever its first write lands after that
   read. It fails closed, both live `ssh-add` opens were attributed, and the
   IPC pipe has read identities the same way since R39.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the order table's
+  three splices, the warnings table's three (the record's) and the early
+  check's text splice (`e2743a7c`'s F4) re-ran through panoptest's
+  `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-18](results/M8.x-pins.md#p8-18). The `mod pipe`
+  rig rows and the DACL read-back are the `windows` lane's and carry no
+  splice.)*
 
-- **P8-19 — the forward-seat refusal's Windows arm goes: MET.**
+- **P8-19 — the forward-seat refusal's Windows arm goes: MET, with a stated
+  deviation.** Deviation (review W56): the plan's "table flip, both arms
+  still run" did not hold; the function takes no platform at all, and the
+  both-platforms table is replaced by a platform-free row the `windows` lane
+  also runs (an arm that needs the platform again takes the parameter back
+  with a pin that `main` passes the real one).
   `refuse_forward_seat_if_unsatisfiable` loses `on_windows` and its bail. The
   canonical-uuid and `[mesh]`-required refusals are unchanged, and the
   self-seat refusal (`refuse_forward_seat_if_local`) now runs in both
@@ -1051,6 +1106,9 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `ssh_agent_forward_seat` set and opened the door, ready in 1 s, with the
   WARN `the host agent door is OPEN …` naming the seat and
   `pipe=\\.\pipe\proxenos-agent`.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the three splices
+  re-ran through panoptest's `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-19](results/M8.x-pins.md#p8-19).)*
 
 - **P8-20 — `enable --identity-agent` on Windows: MET, with a stated
   deviation.** Measured first (M0, on mjolnir, OpenSSH_for_Windows_9.5p2,
@@ -1082,11 +1140,23 @@ findings); the record `results/M8.3.jsonl`, the transcript
     opens from the check, one from a client: the counter's control).
   - `the_measured_pipe_form_passes_enables_validation_on_windows`.
 
+  Deviation (review W49): the planned splice, a CONNECTING existence check
+  observed turning a rig red, never ran. The evidence substituted for it is
+  the counting rigs' own control (one real open counts one, so a zero count
+  across `enable` is a real zero) and the primitive itself: `pipe_exists` is
+  a std `read_dir` listing, so a connecting regression would have to replace
+  it. Discrimination is argued, not observed.
+
   Live (C4): `enable --identity-agent` into a scratch HOME exited 0, said it
   points `*.mesh` hosts at `//./pipe/proxenos-agent`, and wrote
   `IdentityAgent "//./pipe/proxenos-agent"` in both blocks; `ssh -G` resolved
   `identityagent //./pipe/proxenos-agent`, and the account's own
   `~\.ssh\config` was absent before and after.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the two splices of
+  the every-lane table re-ran through panoptest's `discriminate` suite at
+  `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-20](results/M8.x-pins.md#p8-20). W49's
+  deviation above stands.)*
 
 - **P8-21 — the flip text and the stale-include warning: MET.**
   `identity_agent_flip`, `replaced_notice` and `stale_include_warning` lose
@@ -1099,6 +1169,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
     spliced back as it fired on Windows (no `--identity-agent` for a door):
     red.
   - `the_replaced_notice_names_the_old_flags_and_advises_the_door_flag`.
+
+  *(2026-10-16, gortyn/phase-8 code security review W46: the two splices
+  re-ran through panoptest's `discriminate` suite at `1430897c`; run ids in
+  [`results/M8.x-pins.md` §P8-21](results/M8.x-pins.md#p8-21).)*
 
 - **P8-22 — the live check (the LOCAL half): MET, with stated deviations.**
   On mjolnir, the Branch-bundles build of `f1f0713e` ran with
@@ -1138,7 +1212,10 @@ findings); the record `results/M8.3.jsonl`, the transcript
 - The shared pipe listener (the host IPC pipe too), by operator ruling:
   - A failed client connect stands the next instance up before dropping the
     failed one (`2aa8c2d7`; a source-order pin, with the old and the swapped
-    order each spliced: red).
+    order each spliced: red). *(2026-10-16, gortyn/phase-8 code security
+    review W46: both splices re-ran through panoptest's
+    `discriminate-package` suite at `1430897c`; run ids in
+    [`results/M8.x-pins.md` §8.3](results/M8.x-pins.md#83--the-shared-pipe-listener-no-numbered-item).)*
   - A cancelled accept returns its instance to the slot (`edcf476b`;
     `a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next`,
     windows, with a control that sees a released name).
@@ -1199,7 +1276,9 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
 `results/M8.4.jsonl`, the transcript `results/transcripts/M8.4-mjolnir.txt`):*
 
 - **P8-23 — the Windows defaults: MET, with a measured qualification
-  (`future/0271`).** `default_ssh_host_keys_dir(windows)` answers
+  (`future/0271`), an inert Windows arm (the known_hosts pair has no Windows
+  reader, Q-A) and an unobserved red leg (the wiring pin's, on Windows).**
+  `default_ssh_host_keys_dir(windows)` answers
   `C:\ProgramData\ssh` on Windows and `/etc/ssh` elsewhere, and `main.rs`
   wires it as `.unwrap_or_else(|| default_ssh_host_keys_dir(cfg!(windows)))`;
   `operator_known_hosts_sources_for(windows, home)` answers
@@ -1223,16 +1302,26 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   in this release; its consumers are the successor's. The PRD's
   `C:\ProgramData` literal stands (the first `/review`'s F3, not changed: the
   normative text).
+  *(2026-10-16, gortyn/phase-8 code security review W46: the four macOS
+  splices re-ran through panoptest's `discriminate` suite at `1430897c`; run
+  ids in [`results/M8.x-pins.md` §P8-23](results/M8.x-pins.md#p8-23).
+  Deviation: the wrapper splice is not discriminated. Its only red leg,
+  `windows_defaults_tests::the_live_known_hosts_sources_are_this_platforms_arm`,
+  asserts the Windows pair only on the `windows` lane, so no lane observed
+  that pin red and no run id is recorded for it.)*
 
 - **P8-24 — the Windows target: MET, with a stated deviation.** mjolnir's
   seat runs the Branch-bundles build of `a290d7e6`, installed as the seat
   binary by operator ruling (the store's one-way CRLF heal logged at first
   open), with `serve_ssh = true` under `[mesh]`. Decision 11's `ssh-admission`
   record (target mjolnir, dialer mac-dev's seat, subject mjolnir's user) is
-  installed at seq 12 on both seats (`M8.4` §2). From mac-dev, `ssh <mjolnir
-  uuid>.mesh hostname` answered `Mjolnir` through the bridge at
-  `127.0.0.1:22`, and the seat logged the stream (3,122 bytes up, 2,973 down,
-  `clean=false` on a session that worked: recorded, not chased). Deviation:
+  installed at seq 12 (`M8.4` §2): observed on mjolnir, and on mac-dev
+  relayed by the coordinator, not observed by the builder; the bridge dial
+  below is indirect evidence that mac-dev holds it (review W55). From
+  mac-dev, `ssh <mjolnir uuid>.mesh hostname` answered `Mjolnir` through the
+  bridge at `127.0.0.1:22`, and the seat logged the stream (3,122 bytes up,
+  2,973 down, `clean=false` on a session that worked: recorded, not chased;
+  structural under OpenSSH, review W33). Deviation:
   the first dial needed P8-23's read grant. "BEFORE the flip": there was no
   flip (P8-27).
 
@@ -1268,6 +1357,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   as re-amended); the host-key read grant joined the preconditions (P8-23).
   Sweep: the runbook's edited lines are the classified hits: §4b's, and §6's
   two (`expect=open` in use by the 8.4 runs; no posture fix found on mjolnir).
+  *(2026-10-16, gortyn/phase-8 code security review W46: deviation. The
+  dead-man's splices above were run by hand on mjolnir under Windows
+  PowerShell 5.1 and carry no panoptest run id. Their pin,
+  `loopback-sshd-windows.ps1 self-test`, runs in no CI lane and no panoptest
+  suite and needs a Windows seat, so these splices are not discriminated off
+  Windows; the record above is their only evidence, and the later changes
+  stay `future/0272`'s.)*
 
 - **P8-26 — the scanner's Windows leg: MET.** The on-node leg runs `win-pwsh
   --batch` with `hostname` and every `Get-NetTCPConnection -State Listen` row
@@ -1280,6 +1376,17 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   leg, the cmdlet's `-LocalPort`), the control green. Live (`M8.4` §8): the
   gate from thor exited 0 twice, mjolnir and saga classified `wildcard` with
   external `open` and `expect=open`, thor and odin `closed`/`loopback`.
+  *(2026-10-16, gortyn/phase-8 code security review W46: the seven splices,
+  re-derived where review W50 rewrote the leg, re-ran at `1430897c` through
+  panoptest's `m24-selftests` suite, the scanner's self-test, which is not a
+  nextest test and so outside the `discriminate` suite's reach; there a
+  VIOLATED verdict naming the scanner's FAIL checks is the red. Each went
+  red. The check named for `n/a-windows`'s retirement did not catch its
+  return. It is now split, and the new check, which requires the gate to
+  name the seat's real class, goes red under that splice; the self-test is
+  107 checks. The missing-`--fleet-env` case now runs on the fake `ssh` with
+  `--batch` (SV7 on W35). Run ids in
+  [`results/M8.x-pins.md` §P8-26](results/M8.x-pins.md#p8-26).)*
 
 - **P8-27 — the flip, attended: DESCOPED by operator ruling (decision 9 as
   re-amended).** What ran: the bridge proof (P8-24); thor's alias with the
@@ -1340,8 +1447,11 @@ for a claim the gate already expresses is transcription):
   splices (the connecting existence check, the Windows arm restored)
   observed through the `discriminate` suite; the table flips are
   gate-expressed — no record.
-- **8.4 → clause 1** (the flip and the gate scan, attended; the scanner's
-  self-test is gate-expressed).
+- **8.4 → clause 1** (the flip and the gate scan, attended). The scanner's
+  self-test is NOT gate-expressed: nothing in CI runs it. Since the
+  gortyn/phase-8 code security review (W50) it runs in panoptest's
+  `m24-selftests` suite, the recorded "did it run"; the Windows dead-man's
+  self-test needs PowerShell and is hand-run on a seat.
 - **8.5 → clause 1** (L3) + **clause 4** (the grant signing that carries
   decision 11's records — W3's signing 2 or the dedicated one, Q6b — its
   own `M8-fleet-ops.md`, which names W3's record when signing 2 carried
@@ -1458,8 +1568,9 @@ Anchors cite bullets by their bold headline (line numbers drift).
 - **`invariants.md` §grant plane, the key-holding seat's upstream** (review
   Q-1, ruled 2026-10-12): "on Windows the upstream pipe's SERVER is
   verified before the first frame — `LocalSystem` or the daemon's own SID —
-  else `upstream_unavailable`; the one `unsafe` block lives in
-  `proxenos-ipc`".
+  else `upstream_unavailable`; the `unsafe` lives in `proxenos-ipc`
+  (decision 4's server check; decision 14's amendment adds the review's W44
+  and W3 calls)".
 
 ## Considered alternatives (recorded to avoid re-litigation)
 
@@ -1548,7 +1659,10 @@ Warrant). The rest, with their defaults:
   (any local account) and what proxd does before its first frame (P8-7a,
   the server check — ruled);
   the busy-pipe retry bound; a pipe that answers but never completes a
-  frame (the read deadline is the door's, as on Unix); pipe-path parsing
+  frame (no door has a read deadline, on either platform, by decision: the
+  SSH-agent brokering invariant's "no idle deadline by decision", the
+  reason in `agent.rs`'s module doc; reworded by the gortyn/phase-8 code
+  security review, W22); pipe-path parsing
   (`\\.\pipe\` vs `\\?\pipe\`, case, trailing bytes); `refuse_upstream_if_door`'s
   pipe twin (P8-19).
 - Session 0 vs the interactive session: what a seat started as S4U sees;

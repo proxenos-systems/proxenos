@@ -261,11 +261,14 @@ pub struct MeshFileConfig {
     /// dialing seat names its key-holding seat by uuid. The rollout ordering
     /// rider (binary-before-config, the `serve_inference` precedent) applies.
     ///
-    /// Two configurations REFUSE STARTUP rather than serving something the
-    /// operator did not mean: set with no resolvable `ssh_agent_socket` (there
-    /// would be no upstream to sign with, and every request would answer
-    /// `upstream_unavailable` forever), and set on Windows (the door and the
-    /// upstream client are Unix-only, so the tenant is never offered there).
+    /// Set with no resolvable `ssh_agent_socket` it REFUSES STARTUP rather
+    /// than serving something the operator did not mean: there would be no
+    /// upstream to sign with, and every request would answer
+    /// `upstream_unavailable` forever. Windows is no longer refused: since
+    /// gortyn/8.1 the upstream dials the OpenSSH agent's pipe and since
+    /// gortyn/8.2 the tenant is offered there (`refuse_serve_agent_if_unsatisfiable`).
+    /// A Windows NETWORK logon refuses startup instead
+    /// (`refuse_serve_agent_on_network_logon`, gortyn/phase-8 review W3).
     ///
     /// Unlike `serve_ssh`, arming this on a seat whose `[grants]` posture is
     /// `off` does NOT make it inert-by-refusal-at-`off`: the tenant enforces
@@ -402,6 +405,47 @@ pub fn refuse_serve_agent_if_unsatisfiable(
     Ok(())
 }
 
+/// `[mesh].serve_agent` refuses STARTUP on a NETWORK logon (gortyn/phase-8
+/// code security review, W3; operator ruling 2026-10-16) — a Windows token
+/// carrying the enabled `NETWORK` group (`S-1-5-2`), e.g. a proxd started from
+/// an SSH session. The OpenSSH agent lists keys to such a client but refuses
+/// every sign (M8.1, measured on mjolnir at all three impersonation levels;
+/// the cause is not known), and nothing else would say so: the startup probe
+/// connects, passes and logs `probe=ok`, and each peer sign then SPENDS its
+/// grant use and fails `upstream_refused`, the text a missing key gives.
+///
+/// `network_logon` is the token read (`main` passes
+/// `proxenos_ipc::current_token_has_enabled_group(NETWORK_LOGON_SID)`, Windows
+/// only), taken only when `serve_agent` is set; a read that fails refuses too
+/// (fail closed: a seat that cannot tell must not spend uses it may not sign
+/// for). Pure over that answer so its table runs on every lane. S4U (saga's
+/// batch logon) is not a network logon and is not judged here.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn refuse_serve_agent_on_network_logon(
+    mesh: &Option<MeshFileConfig>,
+    network_logon: impl FnOnce() -> std::io::Result<bool>,
+) -> anyhow::Result<()> {
+    if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
+        return Ok(());
+    }
+    match network_logon() {
+        Ok(false) => Ok(()),
+        Ok(true) => anyhow::bail!(
+            "[mesh] serve_agent = true, but this proxd runs from a network logon (its token \
+             holds the enabled NETWORK group, S-1-5-2; an SSH session is one): the OpenSSH \
+             agent lists keys to such a process but refuses to sign for it, so every \
+             forwarded sign would spend a grant use and fail upstream_refused. Start proxd \
+             from an interactive logon (the seat's Interactive scheduled task), or remove \
+             serve_agent."
+        ),
+        Err(error) => anyhow::bail!(
+            "[mesh] serve_agent = true, but whether this proxd runs from a network logon \
+             could not be read ({error}); refusing to serve signs that may all fail. Start \
+             proxd from an interactive logon, or remove serve_agent."
+        ),
+    }
+}
+
 /// The OpenSSH-for-Windows agent service's pipe: the value a Windows seat
 /// names as its upstream (gortyn/8.1; the service sets no `SSH_AUTH_SOCK`,
 /// measured on mjolnir at gortyn/8.0).
@@ -417,7 +461,13 @@ pub const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 /// - **Windows:** a named-pipe path ([`proxenos_ipc::is_local_pipe_path`]);
 ///   anything else — a drive path, an AF_UNIX socket file, a remote pipe —
 ///   refuses naming the source and the agent service's pipe, rather than
-///   failing every request.
+///   failing every request. So does a pipe NAME Win32's open rewrites
+///   ([`proxenos_ipc::local_pipe_name_opened_as_written`]: a `/`, with its `.` and
+///   `..` segments, or a trailing dot or space): the prefix test reads the
+///   text as written, the open reads it normalized, and a `..` climbs out of
+///   `pipe\` — `\\.\pipe\x/../../UNC/host/pipe/name` opens
+///   `\\.\UNC\host\pipe\name`, a REMOTE pipe (gortyn/phase-8 review W2,
+///   measured on mjolnir). Refused, never rewritten.
 ///
 /// `on_windows` is passed IN (the `refuse_serve_agent_if_unsatisfiable` idiom)
 /// and the Unix test is byte-level (`/`, exactly Unix's `is_absolute`), so the
@@ -431,19 +481,32 @@ pub fn refuse_agent_socket_if_unusable(
         return Ok(());
     };
     if on_windows {
-        if !proxenos_ipc::is_local_pipe_path(path) {
-            // Echo at most 96 characters, controls masked: the value reaches a
-            // startup line and may have come from the environment.
-            let shown: String = path
-                .to_string_lossy()
+        // Echo at most 96 characters, controls masked: the value reaches a
+        // startup line and may have come from the environment.
+        let shown = || -> String {
+            path.to_string_lossy()
                 .chars()
                 .take(96)
                 .map(|c| if c.is_control() { '?' } else { c })
-                .collect();
+                .collect()
+        };
+        if !proxenos_ipc::is_local_pipe_path(path) {
             anyhow::bail!(
-                "ssh_agent_socket is not a named-pipe path: \"{shown}\" — {}. A Windows \
+                "ssh_agent_socket is not a named-pipe path: \"{}\" — {}. A Windows \
                  daemon dials its upstream agent as a local pipe (\\\\.\\pipe\\<name>); \
                  for the OpenSSH ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
+                shown(),
+                source.describe()
+            );
+        }
+        if proxenos_ipc::local_pipe_name_opened_as_written(path).is_none() {
+            anyhow::bail!(
+                "ssh_agent_socket names a pipe Windows would open under another name: \
+                 \"{}\" — {}. A '/' (with its '.' and '..' segments) or a trailing dot or \
+                 space is rewritten before the open, and can leave the local pipe \
+                 namespace; name the pipe plainly (\\\\.\\pipe\\<name>) — for the OpenSSH \
+                 ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
+                shown(),
                 source.describe()
             );
         }
@@ -768,7 +831,9 @@ pub enum AgentSocketSource {
     /// No socket, although the daemon inherited an `SSH_AUTH_SOCK`: on Windows
     /// the upstream is a named pipe, and the inherited value is not one — Git
     /// for Windows' `ssh-agent` exports an MSYS path (`/tmp/ssh-…/agent.N`)
-    /// no Windows process can dial (gortyn/8.1).
+    /// no Windows process can dial (gortyn/8.1). A pipe-prefixed value whose
+    /// name Win32's open would rewrite lands here too (gortyn/phase-8 review
+    /// W2): it is not the pipe it spells.
     InheritedNotAPipe,
 }
 
@@ -968,8 +1033,9 @@ pub fn clear_leftover_door_socket(path: &Path) {
 /// against the door ([`refuse_upstream_if_door`]), and the door refuses this
 /// process at accept whatever the source.
 ///
-/// On Windows (gortyn/8.1) an inherited value that is not a named-pipe path
-/// is ignored the same way, and for the same reason the door seat's is: it is
+/// On Windows (gortyn/8.1) an inherited value that is not a named-pipe path —
+/// or names one Win32's open would rewrite, the shape check's second refusal
+/// (gortyn/phase-8 review W2) — is ignored the same way, and for the same reason the door seat's is: it is
 /// the environment's, not the operator's choice — Git for Windows' bash
 /// exports an MSYS socket path no Windows process can dial — so it never
 /// becomes an upstream, and never refuses startup the way a CONFIGURED
@@ -992,7 +1058,9 @@ pub fn resolve_agent_socket(
     } else if let Some(path) = inherited {
         if door_seat {
             (None, AgentSocketSource::InheritedIgnored)
-        } else if on_windows && !proxenos_ipc::is_local_pipe_path(Path::new(&path)) {
+        } else if on_windows
+            && proxenos_ipc::local_pipe_name_opened_as_written(Path::new(&path)).is_none()
+        {
             (None, AgentSocketSource::InheritedNotAPipe)
         } else {
             (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
@@ -1600,6 +1668,74 @@ mod tests {
         }
     }
 
+    /// W3 (gortyn/phase-8 review): `serve_agent` on a network logon refuses,
+    /// naming the cause and the remedy; so does a token read that failed; an
+    /// interactive logon serves; and with `serve_agent` off the token is never
+    /// read (a seat that serves nothing, saga's S4U runner, asks nothing).
+    #[test]
+    fn serve_agent_refuses_startup_on_a_network_logon_table() {
+        let with_agent = |serve_agent: Option<bool>| {
+            Some(MeshFileConfig {
+                serve_agent,
+                ..empty_mesh()
+            })
+        };
+        for mesh in [None, with_agent(None), with_agent(Some(false))] {
+            refuse_serve_agent_on_network_logon(&mesh, || -> std::io::Result<bool> {
+                panic!("the token is read only when serve_agent is set")
+            })
+            .unwrap_or_else(|e| panic!("off asks for nothing: {e}"));
+        }
+        let on = with_agent(Some(true));
+        refuse_serve_agent_on_network_logon(&on, || Ok(false))
+            .unwrap_or_else(|e| panic!("an interactive logon serves: {e}"));
+        let text = refuse_serve_agent_on_network_logon(&on, || Ok(true))
+            .expect_err("a network logon must refuse")
+            .to_string();
+        for named in [
+            "serve_agent",
+            "network logon",
+            "S-1-5-2",
+            "interactive logon",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+        let text = refuse_serve_agent_on_network_logon(&on, || {
+            Err(std::io::Error::other("the token read failed"))
+        })
+        .expect_err("an unreadable token must refuse")
+        .to_string();
+        assert!(text.contains("the token read failed"), "{text}");
+    }
+
+    /// W3's call site: `main` runs the refusal on Windows, with the NETWORK
+    /// group's read, before the store opens (so a refused seat orphans
+    /// nothing and binds nothing).
+    #[test]
+    fn main_refuses_serve_agent_on_a_network_logon_before_the_store_opens() {
+        let main = crate::main_rs_code();
+        let store = main.find("Store::open(").expect("main opens the store");
+        let calls: Vec<usize> = main
+            .match_indices("config::refuse_serve_agent_on_network_logon(")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(calls.len(), 1, "main calls the network-logon refusal once");
+        assert!(calls[0] < store, "the refusal runs before the store opens");
+        let before = &main[..calls[0]];
+        assert!(
+            before.trim_end().ends_with("#[cfg(windows)]"),
+            "the call is the Windows arm's"
+        );
+        let call = &main[calls[0]..];
+        let call = &call[..call.find(")?;").expect("the call ends")];
+        assert!(
+            call.contains(
+                "proxenos_ipc::current_token_has_enabled_group(proxenos_ipc::NETWORK_LOGON_SID)"
+            ),
+            "the read is the NETWORK group's: {call}"
+        );
+    }
+
     /// A `[mesh]` table with every key absent.
     fn empty_mesh() -> MeshFileConfig {
         toml::from_str("").expect("an empty mesh table parses")
@@ -2117,6 +2253,22 @@ mod tests {
                 AgentSocketSource::InheritedNotAPipe,
             ),
             (
+                "a pipe spelling Win32 rewrites out of `pipe\\` is dropped on Windows (W2)",
+                None,
+                os(r"\\.\pipe\x/../../UNC/host/pipe/name"),
+                true,
+                None,
+                AgentSocketSource::InheritedNotAPipe,
+            ),
+            (
+                "a `/` in an inherited pipe name is dropped on Windows (W2)",
+                None,
+                os(r"\\.\pipe\a/b"),
+                true,
+                None,
+                AgentSocketSource::InheritedNotAPipe,
+            ),
+            (
                 "an inherited pipe is the fallback on Windows",
                 None,
                 os(WINDOWS_AGENT_PIPE),
@@ -2230,6 +2382,54 @@ mod tests {
                 }
             }
         }
+        // gortyn/phase-8 review W2: pipe-prefixed spellings the prefix test
+        // admits (each row asserts that, so it exercises the second check)
+        // but Win32's open rewrites — a `/` with its `.` and `..` segments, a
+        // trailing dot or space — refuse on Windows, naming the rewrite. The
+        // first row is the measured climb (mjolnir: it opens
+        // `\\.\UNC\host\pipe\name`, a remote pipe); the second the
+        // measured climb onto a drive (`\\.\C:\probe.txt`).
+        let rewritten: &[(&str, &str)] = &[
+            (
+                "the measured UNC climb",
+                r"\\.\pipe\x/../../UNC/host/pipe/name",
+            ),
+            ("the measured drive climb", r"\\.\pipe\x/../../C:/probe.txt"),
+            ("a `/` in the name", r"\\.\pipe\a/b"),
+            ("a `.` segment", r"\\.\pipe\./openssh-ssh-agent"),
+            ("a `..` segment", r"\\.\pipe\x/../openssh-ssh-agent"),
+            ("a `..` name", r"\\.\pipe\.."),
+            ("a `.` name", r"\\.\pipe\."),
+            ("a trailing dot", r"\\.\pipe\openssh-ssh-agent."),
+            ("a trailing space", "\\\\.\\pipe\\openssh-ssh-agent "),
+            (
+                "a `..` segment, even verbatim (the door's rule, one predicate)",
+                r"\\?\pipe\x/../openssh-ssh-agent",
+            ),
+        ];
+        for (case, value) in rewritten {
+            assert!(
+                proxenos_ipc::is_local_pipe_path(Path::new(value)),
+                "{case}: the prefix test alone admits it"
+            );
+            let text = refuse_agent_socket_if_unusable(Some(Path::new(value)), src, true)
+                .expect_err(case)
+                .to_string();
+            assert!(
+                text.contains("would open under another name"),
+                "{case}: {text}"
+            );
+            assert!(text.contains(src.describe()), "{case}: {text}");
+            assert!(text.contains(WINDOWS_AGENT_PIPE), "{case}: {text}");
+            // Unix judges the same text by its own rule, unchanged.
+            assert!(
+                refuse_agent_socket_if_unusable(Some(Path::new(value)), src, false).is_err(),
+                "{case}: relative on Unix"
+            );
+        }
+        refuse_agent_socket_if_unusable(Some(Path::new(r"\\.\pipe\pro.xenos")), src, true)
+            .expect("an interior dot is no rewrite");
+
         refuse_agent_socket_if_unusable(None, AgentSocketSource::Unset, true)
             .expect("no upstream is not a shape fault");
         refuse_agent_socket_if_unusable(None, AgentSocketSource::Unset, false)
@@ -2471,6 +2671,84 @@ mod tests {
         );
         for call in calls {
             assert!(call < store, "the refusal must run before the store opens");
+        }
+    }
+
+    /// gortyn/phase-8 code security review, W37: with the key UNSET, main
+    /// lists the Windows twin's name once, AFTER the IPC pipe's bind (named
+    /// from the pipe this daemon bound, as the Unix leftover clear is), and
+    /// WARNs. The call sits behind `cfg(windows)`, so a drop is the Windows
+    /// lint's (`unset_door_pipe_warning` would be dead code) and a move or a
+    /// drop off the windows lane is this scrape's. Every lane.
+    #[test]
+    fn main_warns_on_a_held_door_pipe_when_the_key_is_unset() {
+        let main = crate::main_rs_code();
+        let call =
+            "agent::host_door::unset_door_pipe_warning(&door, proxenos_ipc::pipe_exists(&door))";
+        let calls: Vec<usize> = main.match_indices(call).map(|(at, _)| at).collect();
+        assert_eq!(calls.len(), 1, "main must list the unset twin exactly once");
+        let bind = main
+            .find("Listener::bind_pipe(pipe_name)")
+            .expect("main binds the IPC pipe");
+        assert!(calls[0] > bind, "the WARN must follow the IPC pipe's bind");
+        let guard = main[..calls[0]]
+            .rfind("if launch.ssh_agent_forward_seat.is_none()")
+            .expect("the WARN is behind the key-unset guard");
+        assert!(
+            !main[guard..calls[0]].contains('{'),
+            "the guard is this call's own `if`"
+        );
+        assert!(
+            main[guard..calls[0]]
+                .contains("proxenos_ipc::agent_door_pipe_name(listener.socket_path())"),
+            "named from the pipe this daemon bound"
+        );
+    }
+
+    /// gortyn/phase-8 review W45: the Windows early held-twin check runs
+    /// exactly once, before the store opens and before ANY backend's
+    /// `reconcile_at_startup` (the Windows one among them) — so a twin another
+    /// process holds refuses startup before reconcile has orphaned anything,
+    /// not at the late bind after it (the reconcile-and-die loop). A DROP of
+    /// the call is the Windows lint's (`classify_door_pipe` would be dead
+    /// code); a MOVE compiles and lints clean on every lane, so this scrape
+    /// is its pin. Every lane: `main_rs_code()` reads `main.rs` as text.
+    #[test]
+    fn main_checks_a_held_door_pipe_before_the_store_opens_and_reconcile() {
+        let main = crate::main_rs_code();
+        let calls: Vec<usize> = main
+            .match_indices(
+                "agent::host_door::classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door))?;",
+            )
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(
+            calls.len(),
+            1,
+            "main must run the Windows early held-twin check exactly once"
+        );
+        let check = calls[0];
+        let store = main.find("Store::open(").expect("main opens the store");
+        assert!(
+            check < store,
+            "the held-twin check must run before the store opens"
+        );
+        let windows_backend = main
+            .find("NativeWindowsVmBackend::new(")
+            .expect("main builds the Windows backend");
+        let reconciles: Vec<usize> = main
+            .match_indices(".reconcile_at_startup()")
+            .map(|(at, _)| at)
+            .collect();
+        assert!(
+            reconciles.iter().any(|&at| at > windows_backend),
+            "the Windows backend's reconcile is among the scraped calls"
+        );
+        for at in reconciles {
+            assert!(
+                check < at,
+                "the held-twin check must run before every reconcile_at_startup"
+            );
         }
     }
 

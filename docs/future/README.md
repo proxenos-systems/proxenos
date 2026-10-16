@@ -596,9 +596,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0283: unfiled -->
 
-<!-- future/0284: unfiled -->
+**[0284](./0284-the-ssh-bridge-splices-to-whatever-holds-the-target-seats-loopback-port.md)** The SSH bridge splices to whatever holds the target seat's loopback port — Open · hardening. Not blocking: the dialer's ssh client checks the KEX host key against the pins and aborts before user authentication. On a Windows target, though, the bridge's `127.0.0.1:<port>` is claimable by any local user while sshd does not hold it, and proxd splices an admitted stream to it without asking who listens. Such an impostor costs the dialer a use of a counted grant and sees the client's banner and key exchange first; a harness that loosens its own host-key check reaches it.
 
-<!-- future/0285: unfiled -->
+**[0285](./0285-a-local-macos-seats-silent-netstat-reads-as-a-definite-none.md)** A local macOS seat's silent netstat reads as a definite none — Open · defect · low. Not blocking: gate mode still fails such a seat (`none` is not `loopback`), so the gortyn/2.4 gate stays closed. In record mode the exposure scanner reports a definite `none` for a `local` macOS seat whose `netstat -an -p tcp` printed nothing with exit 0, so a record can say "no listener" for a box whose listener the tool could not see.
 
 <!-- future/0286: unfiled -->
 
@@ -629,6 +629,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0299: unfiled -->
 
 <!-- future/0300: unfiled -->
+
+**[0301](./0301-the-first-store-owner-is-filtered-by-a-hard-coded-localsystem-sid.md)** The first store owner is filtered by a hard-coded LocalSystem SID — Open · design-input. Not blocking. On an empty store, the first connecting principal becomes its owner (the rule `future/0262` §Bounds states), and the gortyn/phase-8 security review's W4 fix refuses that only for `LocalSystem`, by naming its SID in the platform-neutral identity store. A SYSTEM-run seat would therefore never get an owner, and any other non-SYSTEM principal that reaches an empty store first still becomes its owner.
+
+<!-- future/0302: unfiled -->
+
+<!-- future/0303: unfiled -->
+
+<!-- future/0304: unfiled -->
+
+<!-- future/0305: unfiled -->
+
+<!-- future/0306: unfiled -->
+
+<!-- future/0307: unfiled -->
+
+<!-- future/0308: unfiled -->
+
+<!-- future/0309: unfiled -->
+
+<!-- future/0310: unfiled -->
+
+<!-- future/0311: unfiled -->
+
+<!-- future/0312: unfiled -->
+
+<!-- future/0313: unfiled -->
+
+<!-- future/0314: unfiled -->
+
+<!-- future/0315: unfiled -->
+
+<!-- future/0316: unfiled -->
+
+<!-- future/0317: unfiled -->
+
+<!-- future/0318: unfiled -->
+
+<!-- future/0319: unfiled -->
+
+<!-- future/0320: unfiled -->
+
+<!-- future/0321: unfiled -->
+
+<!-- future/0322: unfiled -->
+
+<!-- future/0323: unfiled -->
+
+<!-- future/0324: unfiled -->
+
+<!-- future/0325: unfiled -->
+
+<!-- future/0326: unfiled -->
+
+<!-- future/0327: unfiled -->
+
+<!-- future/0328: unfiled -->
+
+<!-- future/0329: unfiled -->
+
+<!-- future/0330: unfiled -->
+
+<!-- future/0331: unfiled -->
+
+<!-- future/0332: unfiled -->
+
+<!-- future/0333: unfiled -->
+
+<!-- future/0334: unfiled -->
+
+<!-- future/0335: unfiled -->
+
+<!-- future/0336: unfiled -->
+
+<!-- future/0337: unfiled -->
+
+<!-- future/0338: unfiled -->
+
+<!-- future/0339: unfiled -->
+
+<!-- future/0340: unfiled -->
+
+<!-- future/0341: unfiled -->
+
+<!-- future/0342: unfiled -->
+
+<!-- future/0343: unfiled -->
+
+<!-- future/0344: unfiled -->
+
+<!-- future/0345: unfiled -->
+
+<!-- future/0346: unfiled -->
+
+<!-- future/0347: unfiled -->
+
+<!-- future/0348: unfiled -->
+
+<!-- future/0349: unfiled -->
+
+<!-- future/0350: unfiled -->
 
 <!-- tracker:index:end -->
 

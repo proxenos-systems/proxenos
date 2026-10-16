@@ -41,6 +41,32 @@ pub enum StoreError {
     /// Migration application error.
     #[error("migration error: {0}")]
     Migration(#[from] sqlx::migrate::MigrateError),
+    /// Windows (gortyn/phase-8 review W44): the state directory, or a file
+    /// in it the daemon trusts on open (`state.db`, its `-wal` / `-shm` /
+    /// `-journal`, `config.toml`), is not owner + SYSTEM only — the twin of
+    /// the Unix `0700`/`0600`. Startup refuses rather than trust a store
+    /// another account could have written.
+    #[error(
+        "{} is not in this daemon's custody: {found}. A Windows state directory must be \
+         owned by this daemon's account ({account}) and grant exactly that account and \
+         SYSTEM (S-1-5-18), nothing else (BUILTIN\\Administrators included), by a \
+         protected DACL whose two entries files and subfolders inherit; proxd sets that on \
+         a directory it creates. Migrate this one by hand: make {account} its owner and \
+         replace its DACL with a protected one granting {account} and SYSTEM full control, \
+         inherited by files and subfolders (icacls <dir> /setowner *{account}, then \
+         icacls <dir> /inheritance:r /grant:r *{account}:(OI)(CI)F *S-1-5-18:(OI)(CI)F), \
+         then check that state.db, its -wal, -shm and -journal files and config.toml carry \
+         no other entry. Refusing to start on a store another account could have written.",
+        path.display()
+    )]
+    Custody {
+        /// The directory or file that failed.
+        path: PathBuf,
+        /// The offending entry, e.g. `its DACL grants BUILTIN\Administrators (S-1-5-32-544)`.
+        found: String,
+        /// The daemon's account SID.
+        account: String,
+    },
 }
 
 /// Exclusive lock on a state directory.
@@ -191,7 +217,19 @@ impl Store {
     /// Open or create a store rooted at `state_dir`.
     ///
     /// Creates the directory if needed and tightens it to mode `0o700` on
-    /// Unix. Acquires the lockfile before touching the database, so the
+    /// Unix. On Windows (gortyn/phase-8 review W44) a directory it creates is
+    /// owned by the daemon's account with a protected DACL granting exactly
+    /// that account and SYSTEM, inherited by everything beneath it; an EMPTY
+    /// existing directory only that account and the OS could have touched is
+    /// given the same; any other existing directory must already be so (its
+    /// two entries inherited by files and subfolders), and `state.db`, its
+    /// `-wal` / `-shm` / `-journal` and `config.toml`, where present, must
+    /// grant exactly those two, or the open refuses with
+    /// [`StoreError::Custody`] naming the entry it found (the operator's
+    /// threshold, 2026-10-16: `BUILTIN\Administrators` refuses too). A second
+    /// proxd adopting the same empty directory at the same moment gets
+    /// [`StoreError::AlreadyLocked`].
+    /// Acquires the lockfile before touching the database, so the
     /// second concurrent opener fails fast with
     /// [`StoreError::AlreadyLocked`]. Opens `<state_dir>/state.db` with
     /// WAL journal mode, `synchronous = NORMAL`, foreign-key enforcement,
@@ -211,12 +249,16 @@ impl Store {
     pub async fn open(state_dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let state_dir = state_dir.as_ref().to_path_buf();
 
+        #[cfg(not(windows))]
         std::fs::create_dir_all(&state_dir)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700))?;
         }
+        // Before the lock file, the database or anything else is created in it.
+        #[cfg(windows)]
+        windows_custody::prepare_state_dir(&state_dir)?;
 
         let lock = StateLock::acquire(&state_dir)?;
 
@@ -278,6 +320,162 @@ impl Store {
     pub async fn close(self) {
         self.pool.close().await;
         // `self._lock` (the StateLock) drops here, releasing flock(2).
+    }
+}
+
+/// The Windows state directory's custody (gortyn/phase-8 review W44): the
+/// glue between `Store::open` and `proxenos-ipc`'s ACL read/create/adopt. The
+/// rule itself is `proxenos_ipc::state_custody`, platform-neutral and
+/// table-tested on every lane.
+#[cfg(windows)]
+mod windows_custody {
+    use super::StoreError;
+    use proxenos_ipc::{StateObject, state_custody, state_dir_adoptable};
+    use std::path::Path;
+
+    /// The files in the state directory the daemon trusts on open, checked
+    /// like `state.db` when present (review #667 #5): the store, SQLite's
+    /// files beside it (a `-wal` or `-journal` left by a crash is replayed
+    /// into the store on open; `-shm` indexes the `-wal`), and the launch
+    /// defaults. Not every child: the directory also holds sandbox state,
+    /// whose own custody is not this check's.
+    pub(super) const CHECKED_FILES: [&str; 5] = [
+        "state.db",
+        "state.db-wal",
+        "state.db-shm",
+        "state.db-journal",
+        "config.toml",
+    ];
+
+    /// Create `state_dir` in custody, adopt an empty untouched one, or check
+    /// an existing one; then check each of [`CHECKED_FILES`] that exists. The
+    /// files are checked as well as the directory because a child's own DACL
+    /// is what Windows enforces (every account holds the bypass-traverse
+    /// privilege): a file left loose by an earlier ACL keeps its entries
+    /// whatever the directory says now. Files created later inherit from the
+    /// directory once it is in custody; a hand migration covers the ones that
+    /// predate it.
+    pub(super) fn prepare_state_dir(state_dir: &Path) -> Result<(), StoreError> {
+        let account = proxenos_ipc::current_process_user_sid()?;
+        let refused = |path: &Path, found: String| StoreError::Custody {
+            path: path.to_path_buf(),
+            found,
+            account: account.clone(),
+        };
+        match std::fs::symlink_metadata(state_dir) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(parent) = state_dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent)?;
+                }
+                match proxenos_ipc::create_owner_only_dir(state_dir, &account) {
+                    // A concurrent creator won the race: the directory is
+                    // judged below like any existing one.
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    other => other?,
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+
+        let read = proxenos_ipc::read_object_security(state_dir)?;
+        if let Err(violation) = state_custody(read.security(), &account, StateObject::Directory) {
+            let empty = is_empty(state_dir)?;
+            if !state_dir_adoptable(read.security(), &account, empty) {
+                let refusal = refused(state_dir, read.describe(&violation));
+                // Review #667 #10: a directory that only its entries kept from
+                // adoption may have been adopted, and populated, by a second
+                // proxd starting on it at the same moment.
+                return Err(if state_dir_adoptable(read.security(), &account, true) {
+                    locked_or(state_dir, refusal)
+                } else {
+                    refusal
+                });
+            }
+            drop(read);
+            proxenos_ipc::adopt_owner_only_dir(state_dir, &account)?;
+            let adopted = proxenos_ipc::read_object_security(state_dir)?;
+            state_custody(adopted.security(), &account, StateObject::Directory)
+                .map_err(|violation| refused(state_dir, adopted.describe(&violation)))?;
+            #[cfg(test)]
+            rig::after_adoption(state_dir);
+            // Nothing may have arrived between the emptiness check and the
+            // DACL change: only the account and the OS could write it, but a
+            // child created in that gap would not be vouched for — unless it
+            // is a second proxd's lock, held: that proxd adopted the same
+            // empty directory at the same moment (review #667 #10).
+            if !is_empty(state_dir)? {
+                return Err(locked_or(
+                    state_dir,
+                    refused(
+                        state_dir,
+                        "it gained an entry while it was being taken into custody".to_string(),
+                    ),
+                ));
+            }
+            tracing::info!(
+                state_dir = %state_dir.display(),
+                "took an empty state directory into custody: owned by this account, \
+                 granting only it and SYSTEM"
+            );
+        }
+
+        for name in CHECKED_FILES {
+            let file = state_dir.join(name);
+            if std::fs::symlink_metadata(&file).is_ok() {
+                let read = proxenos_ipc::read_object_security(&file)?;
+                state_custody(read.security(), &account, StateObject::File)
+                    .map_err(|violation| refused(&file, read.describe(&violation)))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`StoreError::AlreadyLocked`] when another process holds
+    /// `state_dir`'s lock file; `refusal` otherwise (no lock file, one no one
+    /// holds, or a probe that fails any other way). Never loosens: both
+    /// answers refuse the open. The probe opens an EXISTING lock file only
+    /// (nothing is created in a refused directory), for read, sharing
+    /// everything: the holder's `share_mode(0)` open makes it fail
+    /// `ERROR_SHARING_VIOLATION`, exactly as `StateLock::acquire` reads it.
+    fn locked_or(state_dir: &Path, refusal: StoreError) -> StoreError {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .open(state_dir.join("daemon.lock"))
+        {
+            Err(e) if e.raw_os_error() == Some(32) => StoreError::AlreadyLocked,
+            _ => refusal,
+        }
+    }
+
+    fn is_empty(dir: &Path) -> Result<bool, StoreError> {
+        Ok(std::fs::read_dir(dir)?.next().is_none())
+    }
+
+    /// The window a second opener races through (review #667 #10), opened
+    /// on demand by a rig: whatever is armed runs once, right after this
+    /// thread's open adopts a directory and before it re-checks emptiness.
+    #[cfg(test)]
+    pub(super) mod rig {
+        use std::cell::RefCell;
+        use std::path::Path;
+
+        type Hook = Box<dyn FnOnce(&Path)>;
+
+        thread_local! {
+            static AFTER_ADOPTION: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        }
+
+        /// Run `hook` once, after the next adoption on this thread.
+        pub(crate) fn arm(hook: impl FnOnce(&Path) + 'static) {
+            AFTER_ADOPTION.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        }
+
+        pub(crate) fn after_adoption(state_dir: &Path) {
+            if let Some(hook) = AFTER_ADOPTION.with(|slot| slot.borrow_mut().take()) {
+                hook(state_dir);
+            }
+        }
     }
 }
 
@@ -489,6 +687,325 @@ mod tests {
             & 0o777;
         assert_eq!(dir_mode, 0o700);
         assert_eq!(db_mode, 0o600);
+    }
+
+    /// W44's Windows pins. `icacls` adds the extra entry: its `*SID` input is
+    /// locale-independent and its output is not read.
+    #[cfg(windows)]
+    fn grant_everyone(path: &std::path::Path, inherit: bool) {
+        let grant = if inherit {
+            "*S-1-1-0:(OI)(CI)(R)"
+        } else {
+            "*S-1-1-0:(R)"
+        };
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", grant])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant {grant}");
+    }
+
+    /// The custody the open must leave (or find) on `path`.
+    #[cfg(windows)]
+    fn custody(path: &std::path::Path, object: proxenos_ipc::StateObject) {
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
+        let read = proxenos_ipc::read_object_security(path).unwrap();
+        assert_eq!(
+            proxenos_ipc::state_custody(read.security(), &account, object),
+            Ok(()),
+            "{}: {:?}",
+            path.display(),
+            read.security()
+        );
+    }
+
+    /// Run `icacls` with `args` (`*SID` inputs: locale-independent; output
+    /// not read).
+    #[cfg(windows)]
+    fn icacls(path: &std::path::Path, args: &[&str]) {
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls {args:?}");
+    }
+
+    /// The open refuses `path` for custody, naming Everyone by `NAME (SID)`.
+    #[cfg(windows)]
+    fn refused_naming_everyone(opened: Result<Store, StoreError>, path: &std::path::Path) {
+        match opened {
+            Err(StoreError::Custody {
+                path: refused,
+                found,
+                ..
+            }) => {
+                assert_eq!(refused, path);
+                // Everyone always resolves (review #667 #14: the name is
+                // rendered on this path only); the name is locale-dependent.
+                assert!(
+                    found.starts_with("its DACL grants ") && found.ends_with(" (S-1-1-0)"),
+                    "{found}"
+                );
+            }
+            Err(other) => panic!("expected a custody refusal, got {other}"),
+            Ok(_) => panic!("expected a custody refusal, got an open store"),
+        }
+    }
+
+    /// A state directory the open CREATES is owned by this account and
+    /// grants exactly it and SYSTEM, and `state.db` inherits that.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_created_state_dir_is_in_custody() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("nested").join("state");
+        let store = Store::open(&dir).await.unwrap();
+        custody(&dir, proxenos_ipc::StateObject::Directory);
+        custody(&dir.join("state.db"), proxenos_ipc::StateObject::File);
+        store.close().await;
+        // And a reopen finds it in custody, unchanged.
+        Store::open(&dir).await.unwrap().close().await;
+    }
+
+    /// An EMPTY existing directory only this account and the OS could have
+    /// touched (a fresh temporary directory) is taken into custody.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_empty_existing_dir_is_taken_into_custody() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        Store::open(tmp.path()).await.unwrap().close().await;
+        custody(tmp.path(), proxenos_ipc::StateObject::Directory);
+    }
+
+    /// An existing state directory granting one more principal refuses,
+    /// naming it — and creates nothing in it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_existing_state_dir_granting_another_principal_is_refused() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        Store::open(&dir).await.unwrap().close().await;
+        grant_everyone(&dir, true);
+        match Store::open(&dir).await {
+            Err(StoreError::Custody { path, found, .. }) => {
+                assert_eq!(path, dir);
+                assert!(found.contains("S-1-1-0"), "{found}");
+            }
+            Err(other) => panic!("expected a custody refusal, got {other}"),
+            Ok(_) => panic!("expected a custody refusal, got an open store"),
+        }
+        // An EMPTY such directory refuses too: Everyone is never adopted.
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        grant_everyone(&empty, true);
+        assert!(matches!(
+            Store::open(&empty).await,
+            Err(StoreError::Custody { .. })
+        ));
+        assert!(
+            std::fs::read_dir(&empty).unwrap().next().is_none(),
+            "a refused directory gets no lock file and no database"
+        );
+    }
+
+    /// A POPULATED existing directory is never adopted, whatever it grants:
+    /// a file in it was written before custody, so it refuses unless the
+    /// directory is already owner + SYSTEM only.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_populated_dir_out_of_custody_is_refused() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        std::fs::create_dir(&dir).unwrap();
+        grant_everyone(&dir, true);
+        std::fs::write(dir.join("config.toml"), b"").unwrap();
+        assert!(matches!(
+            Store::open(&dir).await,
+            Err(StoreError::Custody { .. })
+        ));
+    }
+
+    /// A `state.db` that grants another principal refuses, named, even under
+    /// a directory in custody.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_state_db_granting_another_principal_is_refused() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        Store::open(&dir).await.unwrap().close().await;
+        grant_everyone(&dir.join("state.db"), false);
+        refused_naming_everyone(Store::open(&dir).await, &dir.join("state.db"));
+    }
+
+    /// Review #667 #5: each file beside `state.db` that the daemon trusts on
+    /// open — SQLite's `-wal`, `-shm` and `-journal` (replayed into the store)
+    /// and `config.toml` (the launch defaults) — refuses the same way when it
+    /// grants another principal, even under a directory in custody. A row per
+    /// file, each in a fresh directory; the refusal comes before SQLite reads
+    /// any of them, so their bytes are irrelevant. No store is opened before
+    /// the refusal: a closed store can still hold `state.db-shm` mapped for a
+    /// moment, and writing a mapped file fails (`ERROR_USER_MAPPED_FILE`), and
+    /// closing the last connection in WAL mode deletes `-wal` and `-shm`, so a
+    /// row's file would be gone before its grant (both seen on the Windows
+    /// lane, 2026-10-16). The directory is created in custody by the
+    /// production creator, and the inherited file is judged by the rule
+    /// directly.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_trusted_file_beside_the_store_granting_another_principal_is_refused_table() {
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
+        for name in [
+            "state.db-wal",
+            "state.db-shm",
+            "state.db-journal",
+            "config.toml",
+        ] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let dir = tmp.path().join("state");
+            proxenos_ipc::create_owner_only_dir(&dir, &account).unwrap();
+            let file = dir.join(name);
+            std::fs::write(&file, b"").unwrap();
+            // Inherited from the directory in custody, it passes the rule.
+            custody(&file, proxenos_ipc::StateObject::File);
+            grant_everyone(&file, false);
+            refused_naming_everyone(Store::open(&dir).await, &file);
+        }
+        // And the table is the glue's list, less the store's own row above.
+        assert_eq!(
+            windows_custody::CHECKED_FILES,
+            [
+                "state.db",
+                "state.db-wal",
+                "state.db-shm",
+                "state.db-journal",
+                "config.toml"
+            ]
+        );
+    }
+
+    /// Review #667 #4 and the coordinator's question (2026-10-16): a state
+    /// directory migrated BY HAND the way the staged seat scripts do it —
+    /// `/setowner` to the account, then `/inheritance:r /grant:r` the account
+    /// and SYSTEM `(OI)(CI)F` — opens, and its children, which carry only the
+    /// INHERITED owner and SYSTEM entries afterwards, pass. Before the
+    /// migration (inheritance from above re-enabled) the same directory
+    /// refuses.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_hand_migrated_dir_with_inherited_only_children_opens() {
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        Store::open(&dir).await.unwrap().close().await;
+        std::fs::write(dir.join("config.toml"), b"").unwrap();
+        // A zero-length journal is never hot: SQLite ignores it.
+        std::fs::write(dir.join("state.db-journal"), b"").unwrap();
+        // The pre-migration posture: inheriting from above (the profile's).
+        icacls(&dir, &["/inheritance:e"]);
+        assert!(
+            matches!(Store::open(&dir).await, Err(StoreError::Custody { .. })),
+            "INSTRUMENT: the un-migrated directory refuses"
+        );
+        // The staged migration, verbatim but for `*SID` names.
+        icacls(&dir, &["/setowner", &format!("*{account}")]);
+        icacls(
+            &dir,
+            &[
+                "/inheritance:r",
+                "/grant:r",
+                &format!("*{account}:(OI)(CI)F"),
+                "*S-1-5-18:(OI)(CI)F",
+            ],
+        );
+        Store::open(&dir).await.unwrap().close().await;
+        custody(&dir, proxenos_ipc::StateObject::Directory);
+        for name in ["state.db", "config.toml", "state.db-journal"] {
+            let file = dir.join(name);
+            if !file.exists() {
+                continue; // SQLite may have deleted the empty journal.
+            }
+            custody(&file, proxenos_ipc::StateObject::File);
+            let read = proxenos_ipc::read_object_security(&file).unwrap();
+            let entries = read.security().dacl.clone().unwrap();
+            assert!(
+                !entries.is_empty()
+                    && entries.iter().all(|entry| matches!(
+                        entry,
+                        proxenos_ipc::DaclEntry::Allow { flags, .. } if flags & 0x10 != 0
+                    )),
+                "{name}: inherited entries only: {entries:?}"
+            );
+        }
+    }
+
+    /// Review #667 #10, the window after adoption: a second proxd that
+    /// adopted the same empty directory at the same moment and now HOLDS its
+    /// lock answers [`StoreError::AlreadyLocked`], not a custody refusal.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_second_opener_adopting_the_same_dir_is_already_locked() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        std::fs::create_dir(&dir).unwrap();
+        let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = held.clone();
+        windows_custody::rig::arm(move |dir| {
+            *slot.borrow_mut() = Some(StateLock::acquire(dir).expect("the other proxd's lock"));
+        });
+        match Store::open(&dir).await {
+            Err(StoreError::AlreadyLocked) => {}
+            Err(other) => panic!("expected AlreadyLocked, got {other}"),
+            Ok(_) => panic!("expected AlreadyLocked, got an open store"),
+        }
+        assert!(
+            held.borrow().is_some(),
+            "INSTRUMENT: the window was reached"
+        );
+    }
+
+    /// Review #667 #10 does not loosen: an entry that arrives in the same
+    /// window and is NOT a held lock still refuses for custody.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_entry_arriving_during_adoption_still_refuses() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        std::fs::create_dir(&dir).unwrap();
+        windows_custody::rig::arm(|dir| std::fs::write(dir.join("daemon.lock"), b"").unwrap());
+        match Store::open(&dir).await {
+            Err(StoreError::Custody { found, .. }) => {
+                assert!(found.contains("gained an entry"), "{found}")
+            }
+            Err(other) => panic!("expected a custody refusal, got {other}"),
+            Ok(_) => panic!("expected a custody refusal, got an open store"),
+        }
+    }
+
+    /// Review #667 #10, the window before adoption: the second opener reads
+    /// the directory before the first adopts it, then finds it populated by
+    /// the first's held lock — AlreadyLocked, not the stale reading's custody
+    /// refusal. The same directory with an UNHELD lock file still refuses.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_adoptable_dir_populated_only_by_a_held_lock_is_already_locked() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        std::fs::create_dir(&dir).unwrap();
+        let held = StateLock::acquire(&dir).unwrap();
+        match Store::open(&dir).await {
+            Err(StoreError::AlreadyLocked) => {}
+            Err(other) => panic!("expected AlreadyLocked, got {other}"),
+            Ok(_) => panic!("expected AlreadyLocked, got an open store"),
+        }
+        drop(held);
+        assert!(
+            matches!(Store::open(&dir).await, Err(StoreError::Custody { .. })),
+            "a lock file no one holds is an entry like any other"
+        );
     }
 
     #[tokio::test]

@@ -54,7 +54,8 @@ This note holds the case that is left.
    proxd's instance joins that pipe object, under that DACL; otherwise every
    refill fails (the door's loop WARNs once, then logs at debug). Either way
    the name stays the other process's until it exits, and the owner's
-   clients that land on its instances talk to it. proxd's next start refuses
+   clients that land on its instances talk to it (proxd's own clients now
+   refuse it: option 3). proxd's next start refuses
    while the name is held (the first-instance bind).
 
 ## Bounds
@@ -65,17 +66,31 @@ This note holds the case that is left.
   failure and win a short race with a loop of creates.
 - proxd's own instances keep their gates. The door's SID gate refuses every
   client but the daemon's own user, on an instance that joined a foreign
-  pipe too. What reaches the other process is outside proxd: at the door,
-  this user's agent requests (the data to sign and the hosts it reaches; it
-  holds none of the keys); at the IPC pipe, whatever the client sends,
-  credential bytes on an enroll included.
+  pipe too. The IPC pipe has no transport SID gate; its real gate is the
+  identity store's owner check. Dispatch keys the session by the connecting
+  SID, so on a store that has an owner a foreign SID is refused
+  (`AutoCreateRefused`, `unauthenticated`) before any session: a second
+  account on a joined instance gets no owner authority (gortyn/phase-8
+  review W6, refuted as stated).
+- The residual is an EMPTY store. In step 2 the client whose connect
+  triggered the failed refill is dropped before it is attributed, so if it
+  was the first client the store ever saw, the users table stays empty. A
+  second account that then reaches proxd's joined instance would be created
+  the owner, and the real owner is refused from then on. The "owner =
+  first connection" rule is kept (operator, 2026-10-16); W6 sharpened this
+  bullet rather than changing it.
+- What reaches the other process is outside proxd: at the door, this
+  user's agent requests (the data to sign and the hosts it reaches; it
+  holds none of the keys); at the IPC pipe, whatever a client that does not
+  check the server's owner sends. proxd's own clients now check it (option
+  3, below).
 - Unix has no equivalent: a Unix listener keeps its one listening socket,
   and so its path, for its whole life.
 - Step 4's join follows Microsoft's documented access rule for creating an
   instance of an existing pipe (`FILE_CREATE_PIPE_INSTANCE`); it is not
   measured here.
 
-## Options, none chosen
+## Options (3 done; the listener-side fix not chosen)
 
 1. **Keep the instance in hand.** On a failed create, keep that instance
    open (disconnect its client with `DisconnectNamedPipe` and reuse it)
@@ -89,6 +104,12 @@ This note holds the case that is left.
    `proxenos_ipc::pipe_owner_sid` (gortyn/8.1, P8-7a) shows the pipe's owner
    is the one the first instance had. Needs a measurement that a server
    handle can read its pipe's owner.
-3. **Client-side, for proxd's own clients.** Check the server's owner before
-   sending a byte, as the upstream agent dial does (P8-7a). This cannot
-   change OpenSSH at the door.
+3. **Client-side, for proxd's own clients. Done** by gortyn/phase-8 review
+   W1: `proxenos_ipc`'s `Connection::connect_pipe` reads the server's owner
+   before sending a byte, as the upstream agent dial does (P8-7a), and
+   admits only `LocalSystem` and the caller's own SID. A pipe object a
+   foreign account created is owned by that account, so proxd's own
+   clients (`proxenos-ssh`'s `dial` and `known-hosts`, the test client, the
+   HCS helper client) refuse it, a joined instance of proxd's included.
+   This cannot change OpenSSH at the door, nor the empty-store residual
+   above, where the foreign account is the client.

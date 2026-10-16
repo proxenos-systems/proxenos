@@ -57,7 +57,8 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   sole NEW allowed-`unsafe` crate (Windows-only).
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
-  a scoped named pipe; HvSocket bind is SDDL-principal-gated.
+  a scoped named pipe it owns (its own token user), which the daemon's
+  `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
 - The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
   default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
   placeholder is retired — an unreadable credential drops the client.

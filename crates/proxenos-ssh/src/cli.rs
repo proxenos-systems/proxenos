@@ -27,8 +27,9 @@ pub struct Args {
     pub socket: Option<PathBuf>,
 
     /// Windows: the daemon named-pipe name. Defaults to
-    /// `proxenos_ipc::default_pipe_name()` (`\\.\pipe\proxenos`). Ignored
-    /// on Unix.
+    /// `proxenos_ipc::default_pipe_name()` (`\\.\pipe\proxenos`). A local
+    /// pipe path, or the `//./pipe/<name>` spelling the hooks `enable` writes
+    /// carry; anything else is refused. Ignored on Unix.
     #[arg(long, global = true)]
     pub pipe: Option<String>,
 

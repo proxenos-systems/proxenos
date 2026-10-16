@@ -23,8 +23,13 @@
 # (fail-closed), a LAN target reads `error`. `via` never reaches the report.
 # `expect=open` (gortyn/8.4, kickoff Q1) declares a seat whose sshd is meant
 # to stay on the LAN (saga: the CI runner's access path): gate mode does not
-# fail on its exposure, but still fails on any inconclusive leg, and the row
-# reports its real class plus `"expect":"open"` — never a carve-out word.
+# fail on its exposure, but still fails on any inconclusive leg and on legs
+# that contradict each other (external `open` while the on-node table lists
+# `none` or `loopback`), and the row reports its real class plus
+# `"expect":"open"` — never a carve-out word. It is refused on a non-Windows
+# seat (decision 9: the Linux/macOS seats keep the loopback posture); every
+# marked seat prints an `EXEMPT:` line on stderr and is named in the JSON
+# header's `"exempted"` list.
 #
 # Two legs per seat:
 #   external — the seat's ssh target resolved through `ssh -G` (it may be a
@@ -48,10 +53,12 @@
 #     an empty result there is a definite `none`. Windows (gortyn/8.4
 #     P8-26, retiring 2.3's `n/a-windows` carve-out): over
 #     tools/fleet/win-pwsh --batch, `hostname` then every LISTEN row of
-#     `Get-NetTCPConnection` filtered to the port, printed `[addr]:port`.
+#     `Get-NetTCPConnection` filtered to the port, printed `[addr]:port`,
+#     then an `END listeners=<n>` sentinel counting every listener.
 #     The rows are classified by the same address rules; a remote error, a
-#     row in any other shape, or a wrong hostname is `error`. A Windows seat
-#     cannot be `local` (this script runs in bash on the gate box).
+#     row in any other shape, a missing or zero sentinel, or a wrong
+#     hostname is `error`. A Windows seat cannot be `local` (this script
+#     runs in bash on the gate box).
 #
 # The raw `ss`/`netstat`/`nmap` lines (which carry addresses) stay in the
 # staging dir and are deleted on exit. Output is NAMES + CLASS only, in both
@@ -67,8 +74,8 @@
 # Exit: 0 in record mode (2.3). With --expect-loopback (2.4 gate mode): 0
 # iff every seat not marked `expect=open` classifies loopback AND none of
 # their external legs is open, AND no seat's leg (marked or not) is
-# inconclusive; 1 otherwise. Windows seats are gated like the rest since
-# gortyn/8.4.
+# inconclusive, AND no marked seat's legs contradict; 1 otherwise. Windows
+# seats are gated like the rest since gortyn/8.4.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -90,7 +97,7 @@ usage: scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
   --expect-loopback     2.4 gate mode: nonzero unless every seat is loopback-only (expect=open aside)
   --seat 'n os tgt [local] [via=T] [expect=open]'  add a seat inline (repeatable); else FLEET_SEATS from fleet.env
                         `via=T`: ssh target for the ON-NODE leg (a mesh alias after the flip)
-                        `expect=open`: a seat meant to stay exposed; its exposure never fails the gate
+                        `expect=open`: a windows seat meant to stay exposed; its exposure never fails the gate
   --fleet-env FILE      read FLEET_SEATS from FILE instead of fleet.env — the self-test seam
   --on-node-cmd CMD     private recursive seam used only by --self-test
   --self-test           hermetic checks (canned ss/netstat, real local listeners); touches no fleet box
@@ -269,6 +276,12 @@ PY
 # make a free port indistinguishable from a failure. Listing all listeners
 # never comes back empty on a running Windows box (RPC's 135 is always
 # there), so any throw is a real failure: it exits 1 and the leg is `error`.
+# The exit code alone must not carry that: a failed listing and a free port
+# print the same (no rows), so an edit that let the catch fall through would
+# read `none`. The script therefore ends its output with an in-band
+# `END listeners=<count of ALL listeners>` line, which on_node_filter
+# requires, last and nonzero — a failed, empty or truncated listing is
+# `error` whatever the exit code says.
 on_node_cmd_for() {
   local os="$1"
   if [[ "$os" == "linux" ]]; then printf "ss -ltnH 'sport = :%s'" "$port"
@@ -276,23 +289,34 @@ on_node_cmd_for() {
     printf '%s\n' \
       "\$ErrorActionPreference = 'Stop'" \
       'try {' \
-      "  Get-NetTCPConnection -State Listen | Where-Object { \$_.LocalPort -eq $port } |" \
+      "  \$all = @(Get-NetTCPConnection -State Listen)" \
+      "  \$all | Where-Object { \$_.LocalPort -eq $port } |" \
       "    ForEach-Object { '[' + \$_.LocalAddress + ']:' + \$_.LocalPort }" \
+      "  'END listeners=' + \$all.Count" \
       '} catch { [Console]::Error.WriteLine("$_"); exit 1 }'
   else printf 'netstat -an -p tcp'; fi
 }
 # Windows rows arrive CRLF and already filtered to the port; a line in any
 # other shape (a warning on stdout, a truncated row) makes the leg `error`
-# rather than guess what it was — it could have been the wildcard row.
+# rather than guess what it was — it could have been the wildcard row. The
+# `END listeners=<n>` sentinel must come exactly once, after every row, with
+# n > 0 (the unfiltered list is never empty on a running box); without it
+# the listing did not complete, and the leg is `error`, never `none`.
 on_node_filter() {
   local os="$1"
   if [[ "$os" == "linux" ]]; then cat
   elif [[ "$os" == "windows" ]]; then
     tr -d '\r' | awk -v p="$port" '
       $0 == "" { next }
+      ended { bad = 1; next }
+      $0 ~ /^END listeners=[0-9]+$/ {
+        ended = 1; n = $0; sub(/^END listeners=/, "", n)
+        if (n + 0 < 1) bad = 1
+        next
+      }
       $0 ~ ("^[[][0-9A-Fa-f.:%]+[]]:" p "$") { print; next }
       { bad = 1 }
-      END { exit bad }'
+      END { exit (bad || !ended) ? 1 : 0 }'
   else awk -v p="$port" '$NF == "LISTEN" && $4 ~ ("[.]" p "$")'; fi
 }
 scan_seat() {
@@ -524,8 +548,25 @@ print('' if ip.startswith('127.') else ip)
   self_name="$(hostname)"
   self_name="${self_name%%.*}"
   local_class() { "$0" --port "$1" --seat "$self_name $self_os 127.0.0.1 local" --json | sed -n 's/.*"on_node_class":"\([^"]*\)".*/\1/p'; }
-  chk 'local seat: wildcard listener classifies in place' "$(local_class "$wild_port")" wildcard
-  chk 'local seat: loopback listener classifies in place' "$(local_class "$lo_port")" loopback
+  # Precondition, read with this box's own tool and not through the scanner:
+  # can the in-place table see the helper's listener at all? A process
+  # panoptest spawns on macOS gets an EMPTY `netstat -an -p tcp` (measured
+  # 2026-10-16: zero lines, rc 0, while `netstat -an` lists every socket), so
+  # these two checks would measure the environment, not the scanner. A blind
+  # tool is a SKIP, never a pass.
+  if [[ "$self_os" == macos ]]; then
+    self_table="$(netstat -an -p tcp 2>/dev/null || true)"
+  else
+    self_table="$(ss -ltnH 2>/dev/null || true)"
+  fi
+  if printf '%s\n' "$self_table" | grep -Eq "[.:]$wild_port[[:space:]]"; then
+    chk 'local seat: wildcard listener classifies in place' "$(local_class "$wild_port")" wildcard
+    chk 'local seat: loopback listener classifies in place' "$(local_class "$lo_port")" loopback
+  else
+    skipped=$((skipped + 2))
+    printf 'SKIP  local seat: listeners classifying in place (this box'"'"'s own %s does not list the helper'"'"'s listener here)\n' \
+      "$([[ "$self_os" == macos ]] && echo 'netstat -an -p tcp' || echo 'ss -ltnH')"
+  fi
   chk 'local seat: a closed port is a definite none'      "$(local_class "$closed_port")" none
   mkdir -p "$stage/fake-external-closed"
   cat >"$stage/fake-external-closed/python3" <<'EOSCLOSED'
@@ -824,9 +865,14 @@ script="\$(printf '%s' "\$b64" | base64 --decode | iconv -f UTF-16LE -t UTF-8)"
 carried=""
 [[ "\$script" == *"Get-NetTCPConnection -State Listen"* ]] && carried+=cmdlet,
 [[ "\$script" == *"LocalPort -eq \${FAKE_WIN_PORT:?}"* ]] && carried+=port,
+[[ "\$script" == *"\\\$ErrorActionPreference = 'Stop'"* ]] && carried+=stop,
+[[ "\$script" == *'} catch { [Console]::Error.WriteLine("\$_"); exit 1 }'* ]] && carried+=exit1,
+[[ "\$script" == *"'END listeners=' + \\\$all.Count"* ]] && carried+=end,
 printf 'target=%s batch=%s carried=%s\n' "\$tgt" "\$batch" "\$carried" >>"$stage/win-calls"
 printf '%s\r\n' "\${FAKE_WIN_HOSTNAME:-seat-win}"
 printf "\${FAKE_WIN_ROWS:-}"
+# The script's own end sentinel, unless a check drops or replaces it.
+[[ -n "\${FAKE_WIN_NO_END:-}" ]] || printf '%s\r\n' "\${FAKE_WIN_END:-END listeners=7}"
 exit "\${FAKE_WIN_RC:-0}"
 EOSW
   chmod +x "$stage/fake-ssh-win/ssh"
@@ -842,7 +888,7 @@ EOSW
   chk 'windows: CRLF wildcard rows classify wildcard' \
     "$(FAKE_WIN_ROWS="$win_wild" win_class --seat 'seat-win windows 127.0.0.1')" wildcard
   chk 'windows: the leg ran win-pwsh in batch mode with the cmdlet and the port' \
-    "$(tail -1 "$stage/win-calls")" 'target=127.0.0.1 batch=yes carried=cmdlet,port,'
+    "$(tail -1 "$stage/win-calls")" 'target=127.0.0.1 batch=yes carried=cmdlet,port,stop,exit1,end,'
   chk 'windows: CRLF loopback rows classify loopback' \
     "$(FAKE_WIN_ROWS="$win_lo" win_class --seat 'seat-win windows 127.0.0.1 via=seat-win-mesh')" loopback
   chk 'windows: via= is the target the on-node leg dialed' \
@@ -856,17 +902,88 @@ EOSW
   chk 'windows: a row in any other shape is error, never a guess' \
     "$(FAKE_WIN_ROWS="[127.0.0.1]:$cp\r\nWARNING: something\r\n" win_class --seat 'seat-win windows 127.0.0.1')" error
   chk 'windows: a mixed table is the worst binding' \
-    "$(FAKE_WIN_ROWS="[::1]:$cp\r\n[192.168.1.230]:$cp\r\n" win_class --seat 'seat-win windows 127.0.0.1')" lan
+    "$(FAKE_WIN_ROWS="[::1]:$cp\r\n[192.0.2.10]:$cp\r\n" win_class --seat 'seat-win windows 127.0.0.1')" lan
+  # The END sentinel is what tells a free port from a failed listing: both
+  # print no rows, and the exit code alone is one edit away from lying. With
+  # rc 0 and no sentinel the leg is `error`, never the definite `none`.
+  chk 'windows: a listing without its END sentinel is error, never none' \
+    "$(FAKE_WIN_ROWS='' FAKE_WIN_NO_END=1 win_class --seat 'seat-win windows 127.0.0.1')" error
+  chk 'windows: rows without the END sentinel are error (a truncated tail)' \
+    "$(FAKE_WIN_ROWS="$win_lo" FAKE_WIN_NO_END=1 win_class --seat 'seat-win windows 127.0.0.1')" error
+  chk 'windows: END listeners=0 (an empty unfiltered list) is error' \
+    "$(FAKE_WIN_ROWS='' FAKE_WIN_END='END listeners=0' win_class --seat 'seat-win windows 127.0.0.1')" error
+  chk 'windows: a row after the END sentinel is error' \
+    "$(FAKE_WIN_ROWS="[127.0.0.1]:$cp\r\nEND listeners=3\r\n[0.0.0.0]:$cp\r\n" FAKE_WIN_NO_END=1 \
+       win_class --seat 'seat-win windows 127.0.0.1')" error
+  # An expect=open seat is where a masked failure would have been silent:
+  # `none` is not inconclusive, so only the sentinel keeps the gate red.
+  if FAKE_WIN_ROWS='' FAKE_WIN_NO_END=1 win_scan --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --expect-loopback >/dev/null 2>&1; then
+    chk 'expect=open: a listing without its END sentinel fails the gate' passed failed
+  else
+    chk 'expect=open: a listing without its END sentinel fails the gate' ok ok
+  fi
+  # win-pwsh reads fleet.env in a CHILD shell, for FLEET_WIN_HOST alone, and
+  # not at all under --host (what the scanner always passes): a function in
+  # the operator's file never reaches the Windows leg. A scratch file stands
+  # in for the operator's, through win-pwsh's own --fleet-env.
+  cat >"$stage/hostile-win.env" <<EOSENV
+FLEET_WIN_HOST=seat-win-from-file
+printf 'read\n' >>"$stage/win-env-read"
+ssh() { printf 'hijacked\n' >>"$stage/win-hijack"; }
+EOSENV
+  : >"$stage/win-env-read"; : >"$stage/win-hijack"
+  FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$here/win-pwsh" --batch --fleet-env "$stage/hostile-win.env" -c hostname >/dev/null 2>&1 || true
+  chk 'win-pwsh: fleet.env yields FLEET_WIN_HOST and nothing else (no function rides in)' \
+    "$(tail -1 "$stage/win-calls" | sed 's/ .*//') read=$(grep -c . "$stage/win-env-read") hijack=$(grep -c . "$stage/win-hijack")" \
+    'target=seat-win-from-file read=1 hijack=0'
+  : >"$stage/win-env-read"
+  FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$here/win-pwsh" --batch --host seat-win-cli --fleet-env "$stage/hostile-win.env" -c hostname >/dev/null 2>&1 || true
+  chk 'win-pwsh: --host leaves fleet.env unread' \
+    "$(tail -1 "$stage/win-calls" | sed 's/ .*//') read=$(grep -c . "$stage/win-env-read") hijack=$(grep -c . "$stage/win-hijack")" \
+    'target=seat-win-cli read=0 hijack=0'
+  # The fake ssh on PATH and --batch, like the cases above: were the refusal
+  # to regress, win-pwsh would fall through to its default host, and on the
+  # real PATH that is a live, interactive `ssh mjolnir` (gortyn/phase-8 code
+  # security review, SV7 on W35). Here it reaches the fake, which records the
+  # call, so the case fails locally and touches no box.
+  rc=0
+  win_calls_before="$(grep -c . "$stage/win-calls")"
+  FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$here/win-pwsh" --batch --fleet-env "$stage/no-such.env" -c hostname >/dev/null 2>&1 || rc=$?
+  chk 'win-pwsh: a missing --fleet-env file is refused, before any ssh' \
+    "rc=$rc calls=$(grep -c . "$stage/win-calls")" "rc=2 calls=$win_calls_before"
+  # The host order before the child shell, kept: an exported FLEET_WIN_HOST
+  # names the box when there is no fleet.env (#667 round, #3), and a file
+  # that sets it still overrides the export. A copy of win-pwsh in the stage
+  # finds no fleet.env beside it, whatever this checkout holds.
+  mkdir -p "$stage/win-pwsh-bare"
+  cp "$here/win-pwsh" "$stage/win-pwsh-bare/win-pwsh"
+  FLEET_WIN_HOST=seat-win-exported FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$stage/win-pwsh-bare/win-pwsh" --batch -c hostname >/dev/null 2>&1 || true
+  chk 'win-pwsh: with no fleet.env, an exported FLEET_WIN_HOST names the box' \
+    "$(tail -1 "$stage/win-calls" | sed 's/ .*//')" 'target=seat-win-exported'
+  FLEET_WIN_HOST=seat-win-exported FAKE_WIN_PORT="$closed_port" PATH="$stage/fake-ssh-win:$PATH" \
+    "$here/win-pwsh" --batch --fleet-env "$stage/hostile-win.env" -c hostname >/dev/null 2>&1 || true
+  chk "win-pwsh: fleet.env's FLEET_WIN_HOST overrides an exported one" \
+    "$(tail -1 "$stage/win-calls" | sed 's/ .*//')" 'target=seat-win-from-file'
   if FAKE_WIN_ROWS="$win_lo" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
     chk '--expect-loopback passes a loopback windows seat' ok ok
   else
     chk '--expect-loopback passes a loopback windows seat' failed ok
   fi
-  if FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
-    chk '--expect-loopback fails a wildcard windows seat (n/a-windows is retired)' passed failed
-  else
-    chk '--expect-loopback fails a wildcard windows seat (n/a-windows is retired)' ok ok
-  fi
+  # The gate fails a wildcard seat whatever its class reads, so the exit code
+  # alone cannot see a returned gortyn/2.3 carve-out (`n/a-windows` fails it too):
+  # the retirement is pinned by the class the gate NAMES (gortyn/phase-8 code
+  # security review W46, its S26c splice).
+  wild_rc=0
+  wild_out="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback 2>&1)" || wild_rc=$?
+  chk '--expect-loopback fails a wildcard windows seat' "$wild_rc" 1
+  chk '--expect-loopback names the windows seat by its real class, never n/a-windows (the carve-out is retired)' \
+    "$(printf '%s\n' "$wild_out" | grep -c "^GATE: seat seat-win classifies 'wildcard', expected loopback$") $(printf '%s\n' "$wild_out" | grep -c 'n/a-windows')" \
+    '1 0'
   if FAKE_WIN_ROWS="$win_lo" FAKE_WIN_RC=1 win_scan --seat 'seat-win windows 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
     chk '--expect-loopback fails an inconclusive windows leg' passed failed
   else
@@ -882,7 +999,7 @@ EOSW
   else
     chk 'expect=open: a wildcard seat does not fail the gate' failed ok
   fi
-  open_json="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' --json)"
+  open_json="$(FAKE_WIN_ROWS="$win_wild" win_scan --seat 'seat-win windows 127.0.0.1 expect=open' --json 2>/dev/null)"
   case "$open_json" in
     *'"on_node_class":"wildcard","expect":"open"'*) chk 'expect=open: the row keeps its real class and names the expectation' ok ok ;;
     *) chk 'expect=open: the row keeps its real class and names the expectation' "$open_json" '…"on_node_class":"wildcard","expect":"open"…' ;;
@@ -899,13 +1016,36 @@ EOSW
   else
     chk 'expect=open: an inconclusive external leg still fails the gate' ok ok
   fi
+  # The legs must agree on a marked seat: an open external leg beside an
+  # on-node `loopback` or `none` fails, naming the contradiction; its
+  # control, open beside the wildcard bind that explains it (the live
+  # mjolnir/saga shape), passes. The fake python3 makes the external leg
+  # `open` with no real listener.
+  contra_rc=0
+  contra_err="$(FAKE_EXTERNAL_RESULT='v4=open v6=absent' PATH="$stage/fake-python:$PATH" FAKE_WIN_ROWS="$win_lo" \
+      win_scan --seat 'seat-win windows 127.0.0.1 expect=open' --expect-loopback 2>&1 >/dev/null)" || contra_rc=$?
+  chk 'expect=open: external open beside on-node loopback fails as a contradiction' \
+    "$contra_rc $(printf '%s\n' "$contra_err" | grep -c "^GATE: seat seat-win (expect=open) .*classifies 'loopback': the legs contradict")" \
+    '1 1'
+  contra_rc=0
+  contra_err="$(FAKE_EXTERNAL_RESULT='v4=absent v6=open' PATH="$stage/fake-python:$PATH" FAKE_WIN_ROWS='' \
+      win_scan --seat 'seat-win windows 127.0.0.1 expect=open' --expect-loopback 2>&1 >/dev/null)" || contra_rc=$?
+  chk 'expect=open: external open (v6) beside on-node none fails as a contradiction' \
+    "$contra_rc $(printf '%s\n' "$contra_err" | grep -c "^GATE: seat seat-win (expect=open) .*classifies 'none': the legs contradict")" \
+    '1 1'
+  if FAKE_EXTERNAL_RESULT='v4=open v6=absent' PATH="$stage/fake-python:$PATH" FAKE_WIN_ROWS="$win_wild" \
+      win_scan --seat 'seat-win windows 127.0.0.1 expect=open' --expect-loopback >/dev/null 2>&1; then
+    chk 'expect=open: external open beside an on-node wildcard passes (the legs agree)' ok ok
+  else
+    chk 'expect=open: external open beside an on-node wildcard passes (the legs agree)' failed ok
+  fi
   # The exemption is per seat: a second, unmarked seat in the same run is
   # still gated. Both seats ride the canned seam, which hands each its own
   # OS's rows (the canned command receives name and os): a Windows-shaped
   # wildcard for the marked seat, through the Windows filter and classifier,
   # and an `ss` wildcard for the unmarked one, which fails the gate unless the
   # exemption leaked to it. No box-dependent leg.
-  per_os_canned="if [ \"\$2\" = windows ]; then printf '[0.0.0.0]:$closed_port\\r\\n'; else printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\n'; fi"
+  per_os_canned="if [ \"\$2\" = windows ]; then printf '[0.0.0.0]:$closed_port\\r\\nEND listeners=3\\r\\n'; else printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\n'; fi"
   # The gate must fail, and ONLY because of the unmarked seat: its GATE
   # lines name seat-a and never the marked seat-win (a broken exemption on
   # seat-win would also fail the gate, and must not pass this check).
@@ -924,7 +1064,7 @@ EOSW
     "$real_rc $(printf '%s\n' "$real_err" | grep -c "^GATE: seat $self_name ") $(printf '%s\n' "$real_err" | grep -c '^GATE: seat seat-win ')" \
     '1 1 0'
   leak_json="$("$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
-      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --json)"
+      --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$per_os_canned" --json 2>/dev/null)"
   chk 'expect=open: each seat of the leak run classified by its own rows (by name)' \
     "$(printf '%s' "$leak_json" | python3 -c '
 import json, sys
@@ -932,17 +1072,31 @@ rows = {r["name"]: r for r in json.load(sys.stdin)["seats"]}
 print(rows["seat-win"]["on_node_class"], rows["seat-win"].get("expect", "-"),
       rows["seat-a"]["on_node_class"], rows["seat-a"].get("expect", "-"))')" \
     'wildcard open wildcard -'
+  # The exemption is named on the verdict surface: one EXEMPT line per
+  # marked seat on stderr, and the header's "exempted" list, in seat order.
+  exempt_err="$("$0" --port "$closed_port" --seat 'seat-win windows 127.0.0.1 expect=open' \
+      --seat 'seat-a linux 127.0.0.1' --seat 'seat-w2 windows 127.0.0.1 expect=open' \
+      --on-node-cmd "$per_os_canned" --json 2>&1 >"$stage/exempt.json")" || true
+  chk 'expect=open: each marked seat prints one EXEMPT line, the unmarked none' \
+    "$(printf '%s\n' "$exempt_err" | grep -c '^EXEMPT: seat seat-win (expect=open) ') $(printf '%s\n' "$exempt_err" | grep -c '^EXEMPT: seat seat-w2 (expect=open) ') $(printf '%s\n' "$exempt_err" | grep -c '^EXEMPT: seat seat-a ')" \
+    '1 1 0'
+  chk 'expect=open: the JSON header lists the exempted seats' \
+    "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["exempted"])' "$stage/exempt.json")" \
+    "['seat-win', 'seat-w2']"
+  chk 'an unmarked run carries an empty exempted list' \
+    "$("$0" --port "$closed_port" --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$lo_canned" --json | head -1)" \
+    "{\"probe\":\"ssh-exposure\",\"port\":$closed_port,\"mode\":\"record\",\"exempted\":[],\"seats\":["
   # The canned seam keeps the Windows SHAPE check: an `ss` row on the scanned
   # port (so the port check alone would pass it) is `error` for a windows
   # seat; its control, a Windows-shaped row on the same port, classifies.
   canned_win_json="$("$0" --port "$closed_port" --seat 'seat-cw windows 127.0.0.1' \
-      --on-node-cmd "printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\n'" --json)"
+      --on-node-cmd "printf 'LISTEN 0 128 0.0.0.0:$closed_port 0.0.0.0:*\\nEND listeners=3\\r\\n'" --json)"
   case "$canned_win_json" in
     *'"on_node_class":"error"'*) chk 'canned seam: a non-Windows row on the right port is error for a windows seat' ok ok ;;
     *) chk 'canned seam: a non-Windows row on the right port is error for a windows seat' "$canned_win_json" '…"on_node_class":"error"…' ;;
   esac
   canned_win_ok="$("$0" --port "$closed_port" --seat 'seat-cw windows 127.0.0.1' \
-      --on-node-cmd "printf '[0.0.0.0]:$closed_port\\r\\n'" --json)"
+      --on-node-cmd "printf '[0.0.0.0]:$closed_port\\r\\nEND listeners=3\\r\\n'" --json)"
   case "$canned_win_ok" in
     *'"on_node_class":"wildcard"'*) chk 'canned seam: its control, a Windows row on the same port, classifies' ok ok ;;
     *) chk 'canned seam: its control, a Windows row on the same port, classifies' "$canned_win_ok" '…"on_node_class":"wildcard"…' ;;
@@ -959,7 +1113,9 @@ print(rows["seat-win"]["on_node_class"], rows["seat-win"].get("expect", "-"),
   for bad_spec in 'seat-x linux 127.0.0.1 local via=seat-x-mesh' 'seat-y linux 127.0.0.1 via=bad;name' \
       'seat-z linux 127.0.0.1 via=' 'seat-q linux 127.0.0.1 nonsense' \
       'seat-r windows 127.0.0.1 local' 'seat-o linux 127.0.0.1 expect=closed' \
-      'seat-o linux 127.0.0.1 expect=open expect=open' 'seat-o linux 127.0.0.1 expect=open via=a via=b'; do
+      'seat-o linux 127.0.0.1 expect=open expect=open' 'seat-o linux 127.0.0.1 expect=open via=a via=b' \
+      'seat-o linux 127.0.0.1 expect=open' 'seat-o macos 127.0.0.1 expect=open' \
+      'seat-o linux 127.0.0.1 via=seat-o-mesh expect=open'; do
     if "$0" --port "$closed_port" --seat "$bad_spec" --on-node-cmd "$lo_canned" --json >/dev/null 2>&1; then
       chk "seat spec '$bad_spec' is refused" passed refused
     else
@@ -1049,6 +1205,7 @@ fi
 # ---- run ----
 rows_txt=""
 rows_json=""
+exempted_json=""
 gate_fail=0
 for spec in "${seats[@]}"; do
   read -r name os target m1 m2 m3 rest <<< "$spec"
@@ -1100,11 +1257,25 @@ for spec in "${seats[@]}"; do
     echo "error: seat '$name' is a 'local' windows seat: the in-place leg runs ss/netstat in bash" >&2
     exit 2
   fi
+  # Decision 9 (re-amended): the Linux/macOS seats keep the loopback posture,
+  # and only Windows seats stay on the LAN. A copied `expect=open` on any
+  # other seat would exempt it from the gate with nothing but its row to say
+  # so; refused here, never carried.
+  if [[ "$expect" == "open" && "$os" != "windows" ]]; then
+    echo "error: seat '$name' is a $os seat marked 'expect=open': only windows seats may stay on the LAN" >&2
+    exit 2
+  fi
   scan_seat "$name" "$os" "$target" "$marker" "$via"
   rows_txt+="$(printf '%-14s %-8s external[%s]  on-node[%s]%s' "$name" "$os" "$SEAT_EXTERNAL" "$SEAT_CLASS" \
     "${expect:+  expect[$expect]}")"$'\n'
   rows_json+="$(printf '  {"name":"%s","os":"%s","external_v4":"%s","external_v6":"%s","on_node_class":"%s"%s}' \
     "$name" "$os" "$SEAT_EXTERNAL_V4" "$SEAT_EXTERNAL_V6" "$SEAT_CLASS" "${expect:+,\"expect\":\"$expect\"}")"$',\n'
+  if [[ "$expect" == "open" ]]; then
+    # The exemption is named on the verdict surface, not only in its row:
+    # one stderr line per marked seat, and the JSON header's list.
+    echo "EXEMPT: seat $name (expect=open) classifies '$SEAT_CLASS', external ($SEAT_EXTERNAL): its exposure is not gated" >&2
+    exempted_json+="${exempted_json:+,}\"$name\""
+  fi
   if [[ "$expect_loopback" == 1 && "$expect" == "open" ]]; then
     # Exempt from the EXPOSURE checks only: "could not tell" still fails,
     # so a declared-open seat cannot hide a broken probe or a stale alias.
@@ -1116,6 +1287,16 @@ for spec in "${seats[@]}"; do
           "$SEAT_EXTERNAL_V4" == "error" || "$SEAT_EXTERNAL_V6" == "error" ||
           ( "$SEAT_EXTERNAL_V4" == "absent" && "$SEAT_EXTERNAL_V6" == "absent" ) ]]; then
       echo "GATE: seat $name (expect=open) external probe was inconclusive ($SEAT_EXTERNAL)" >&2
+      gate_fail=1
+    fi
+    # The legs must agree: something answers off the box, so the on-node
+    # table must show a non-loopback bind. `none`/`loopback` beside an open
+    # external leg means the table cannot explain what answered — the LAN
+    # target resolving to another box, or a listener the cmdlet does not
+    # list — and the exposure this marker accepts is not the one observed.
+    if [[ ( "$SEAT_EXTERNAL_V4" == "open" || "$SEAT_EXTERNAL_V6" == "open" ) &&
+          ( "$SEAT_CLASS" == "none" || "$SEAT_CLASS" == "loopback" ) ]]; then
+      echo "GATE: seat $name (expect=open) answers on port $port from off the box ($SEAT_EXTERNAL) but its on-node leg classifies '$SEAT_CLASS': the legs contradict" >&2
       gate_fail=1
     fi
   elif [[ "$expect_loopback" == 1 ]]; then
@@ -1141,8 +1322,8 @@ done
 
 mode="$([[ "$expect_loopback" == 1 ]] && echo gate || echo record)"
 if [[ "$as_json" == 1 ]]; then
-  printf '{"probe":"ssh-exposure","port":%s,"mode":"%s","seats":[\n%s\n]}\n' \
-    "$port" "$mode" "${rows_json%,$'\n'}"
+  printf '{"probe":"ssh-exposure","port":%s,"mode":"%s","exempted":[%s],"seats":[\n%s\n]}\n' \
+    "$port" "$mode" "$exempted_json" "${rows_json%,$'\n'}"
 else
   printf '# ssh-exposure (port %s, %s)\n%s' "$port" "$mode" "$rows_txt"
 fi

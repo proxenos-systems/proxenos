@@ -229,8 +229,9 @@ records what launchd took. gortyn/3.4 F1 finding D2 (thor, 2026-09-15): the
 first real-box `revert` on the revised script read the loopback job as loaded
 on the very next `print` and refused with the listener already removed and
 the state + marker guards kept — recoverable for an operator (a second
-`revert` completes), but a dead-man callback runs `revert` once and never
-retries, so on a `remote_login_was=on` seat the callback would have stopped
+`revert` completes), but a dead-man callback then ran `revert` once and never
+retried (it now retries a bounded three times, §5, gortyn/phase-8 review
+W41), so on a `remote_login_was=on` seat the callback would have stopped
 BEFORE `restore_system_sshd`: no sshd at all, the stranding the dead-man
 exists to prevent. The 2.4 script never proved absence; the proof was added in
 the 2.4 close review against fixtures that answer not-found on the first
@@ -384,13 +385,18 @@ directory holding the script:
   - It creates `C:\ProgramData\proxenos-loopback-sshd` with a protected ACL
     (SYSTEM and Administrators only), because ProgramData's inherited ACL
     lets users create files and the SYSTEM task runs a script from there. An
-    existing root with any other owner or entry refuses.
+    existing root with any other owner or entry refuses. So does a root that
+    held an entry before its ACL landed: it stays protected, marked
+    `refused`, until it is removed by hand. `arm`, `revert` and the callback
+    re-check the root before they read anything beneath it, and a
+    generation's files are created new (a name that already exists refuses).
   - It claims a fresh generation and records `sshd_config` byte for byte,
     plus its sha256. It does not record the firewall rule: the flip never
     changes it (decision 9 as amended), and the dead-man restores only what
     the flip changes. `status` reports the rule, read-only.
   - It copies the script durably into the generation's directory and
-    registers ONE SYSTEM task with TWO triggers, once at T+N and at startup.
+    registers ONE SYSTEM task with TWO triggers, once at T+N (a UTC
+    boundary, so a time-zone or DST change cannot move it) and at startup.
     Both run `callback -Generation <G>`.
   - It publishes READY only after the task reads back with both triggers.
 - **`arm`:**
@@ -409,7 +415,8 @@ directory holding the script:
   the flip from `arm` through the second gate run, record it in the
   transcript, and shorten N afterwards if the flip takes well under 10 min.
 - **Run `arm` from the console, never over ssh:** restarting the service may
-  end ssh sessions. VERIFY at the attended run.
+  end ssh sessions. `arm` and `revert` refuse when `SSH_CONNECTION` is set.
+  VERIFY at the attended run.
 
 **Verify through the mesh.** From mac-dev, in a NEW session that arrives on
 the loopback listener:
@@ -427,12 +434,27 @@ decision file for `verified` and cancels the task:
 
 An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
 
+If a callback decided `reverting` first, `verify` refuses and says which
+holds: its rollback is running (wait), or none is (the callback failed every
+attempt): run `revert` at the console.
+
 **The dead-man's arbitration (§5's shape).**
 
 - Every outcome is ONE file per generation, written by renaming a complete
   temp file into an absent name: `verified` or `reverting`. The loser honours
   the winner, so a late callback after `verified` is a successful no-op, and
-  a `verify` that wakes after a rollback cannot claim it.
+  a `verify` that wakes after a rollback cannot claim it. A rename that
+  fails with no file left at the name is no outcome: it throws, and nothing
+  restores on it. The callback restores only on a recorded `reverting`;
+  `revert` also on `verified` (the planned reopen).
+- A callback whose restore fails retries it, 3 attempts 60 s apart, inside
+  the task's 45 min limit; then it fails and leaves the generation for
+  `revert`. The steps before the restore (reading the root's ACL and
+  `current`, the two claims) share 3 attempts of their own, the same 60 s
+  apart, because the task's triggers are one-shot: a transient fault there
+  would otherwise leave the flip in place until the next boot. A root that
+  reads and fails its check is never retried: it refuses at once (below,
+  "A refused state root"). A log write that fails never stops a rollback.
 - A callback that wins the separate `arming-<G>` claim first means `arm`
   refuses.
 - A callback that loses it waits while the recorded arm process is alive,
@@ -469,21 +491,66 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 .\loopback-sshd-windows.ps1 revert
 ```
 
-- It writes the recorded `sshd_config` back byte for byte (its sha256 is
-  G5's) and restarts sshd. It leaves the firewall rule alone, as the flip
-  did.
+- It writes the recorded `sshd_config` back byte for byte and restarts sshd,
+  after three checks: the record (`before.txt`) is complete; the recorded
+  copy (`gen-<G>\sshd_config.before`) still hashes to the sha256 `deadman`
+  recorded (G5's, on mjolnir); and `sshd -t` accepts that copy. A failed
+  check refuses and writes nothing (restore by hand, "A refused state
+  root" below: a copy that fails its hash is not one to copy back). It restarts
+  sshd whenever `arm` got as far as its claim, even when the bytes are
+  already back. It leaves the firewall rule alone, as the flip did.
 - It cancels the task and releases the generation, keeping the decision and
   ownership tombstones.
-- It is idempotent and safe on a generation that never armed.
-- With the checkout unavailable: copy
+- It is idempotent and safe on a generation that never armed. A generation
+  with no `before.txt` is released, unless its `arming-<G>`/`armed-<G>`
+  tombstones show `arm` ran: then it refuses (restore by hand, below).
+- **A refused state root.** Before it reads `current` or anything else
+  beneath the root, `revert` checks it as `arm` and the callback do: owned
+  by SYSTEM or Administrators, a protected ACL granting no one else, not a
+  junction or link, no `refused` marker. A root that fails restores
+  nothing, and `revert` says so: its `before.txt` and `sshd_config.before`
+  may not be the ones `deadman` wrote, so nothing in it is copied back,
+  by `revert` or by hand. A read of the ACL that fails is not a refusal:
+  rerun `revert`. By hand, elevated at the console, using nothing from the
+  root:
+  1. If `C:\ProgramData\ssh\sshd_config` holds the flip's three lines
+     (`# proxenos-loopback-sshd <G> (gortyn/8.4): loopback only`, then
+     `ListenAddress 127.0.0.1` and `ListenAddress ::1`), delete exactly
+     those three, editing in place so the file keeps its ACL; line endings
+     aside (it writes the file's own throughout), the flip changed nothing
+     else. Run `& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -t`
+     (no output means it parses), then `Restart-Service sshd`. With no such
+     lines, the flip never landed: leave the file alone.
+  2. Remove the dead-man task: `Get-ScheduledTask -TaskPath '\Proxenos\' |
+     Where-Object TaskName -like 'proxenos-loopback-deadman-*' |
+     Unregister-ScheduledTask -Confirm:$false`.
+  3. Copy the root aside for the record if it was refused for a planted
+     entry, then remove it (`Remove-Item -Recurse -Force
+     C:\ProgramData\proxenos-loopback-sshd`); the next `deadman` makes it
+     afresh.
+- With the checkout unavailable, and only for a root and a record `revert`
+  would accept: copy
   `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over
   `C:\ProgramData\ssh\sshd_config` and run `Restart-Service sshd`. Later,
   run `revert` from a checkout to clear the task and the generation.
-  Escalation when a dead-man does not fire: the console.
+  Otherwise, the steps above. Escalation when a dead-man does not fire: the
+  console.
 
 **Session 0 (PRD §Risks).**
 
 - The flip changes sshd only; the seat task stays Interactive in session 1.
+- The seat task runs `run-seat.ps1`, whose loop restarts proxd 10 s after
+  any exit (read on mjolnir 2026-10-11 and again 2026-10-16, read-only: a
+  `while ($true)` loop runs proxd, then sleeps 10 s; saga's runner does the
+  same, `tools/fleet/test-mesh.md`). That loop is what brings proxd back
+  after it shuts down on a host agent door failure (gortyn/phase-8 review
+  W14). The task itself does not restart a runner that dies: mjolnir's
+  `\proxenos-seat`, read 2026-10-16 (read-only), has RestartCount 0, no
+  restart interval and no execution time limit, so a dead runner stays down
+  until the next sign-in (saga's task was not read). A task that starts
+  `proxd.exe` directly (`proxenos-hcs-helper install-daemon-task`:
+  `schtasks /sc onlogon`, no restart) has none: there a door failure takes
+  proxd down until the next sign-in or restart.
 - A process started from an ssh (network) logon runs in session 0, and 8.1
   measured that such a process cannot SIGN through the agent pipe at proxd's
   level. So `win-pwsh` over the mesh can administer mjolnir, but a proxd
@@ -563,6 +630,15 @@ matches the completed dead-man generation, and whose own SSH connection
 terminates at that loopback listener may claim `verified`; it then cancels
 that generation's two paths. A wildcard listener, a direct shell, mismatched
 state, or a `reverting` winner exits nonzero and leaves rollback in control.
+A `reverting` winner is in control only while its rollback runs: a callback
+that fails after recording `reverting` is not retried by the timer or the
+boot path. All three twins (Linux, macOS, and the Windows script, §4b) now
+retry the failed rollback in-script (three attempts, 60 s apart), and each
+`verify` says whether the rollback is still running or decided but idle
+("run revert"), gortyn/phase-8 review W41. On macOS "running" is the
+generation's timer PID still live with its recorded identity (sleeping or
+reverting) or its boot job reading `state = running`; an answer it cannot
+read says so and names both.
 Requiring cancellation through the loopback listener is not the off-box mesh
 proof (§6).
 

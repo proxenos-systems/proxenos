@@ -547,6 +547,223 @@ fn the_pipe_peer_verdict_table() {
     }
 }
 
+/// gortyn/phase-8 review W20: the door's own pid converts by `try_from`, as
+/// `proxenos_ipc` converts a pipe client's. A pid that fits is itself; one
+/// that does not is `-1`, which no client pid can be (such a client is dropped
+/// as pid-unreadable) — never a saturated `i32::MAX`. Every lane.
+#[test]
+fn the_door_pid_conversion_table() {
+    use super::host_door::pid_to_compare;
+    assert_eq!(pid_to_compare(4), 4);
+    assert_eq!(pid_to_compare(i32::MAX as u32), i32::MAX);
+    for wide in [1u32 << 31, u32::MAX] {
+        assert_eq!(pid_to_compare(wide), -1, "{wide}");
+    }
+}
+
+/// W20's call site, which the table above cannot see (every real pid fits):
+/// the door's own pid goes through `pid_to_compare` — the ONE read of
+/// `std::process::id()` in `host_door.rs` is `own_pid`'s, through the helper,
+/// which is `proxenos_ipc::client_pid_i32` with `Err` read as `-1` — and no
+/// `as i32` cast (a wrap) comes back anywhere in the file's code.
+/// Every lane: a scrape of `host_door.rs` with comment lines dropped, CRLF
+/// normalized (a Windows checkout).
+#[test]
+fn the_door_own_pid_goes_through_pid_to_compare() {
+    let code: String = include_str!("host_door.rs")
+        .replace("\r\n", "\n")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let own_pid = code
+        .split_once("fn own_pid() -> i32 {\n")
+        .expect("host_door.rs has no `own_pid`")
+        .1
+        .split_once("\n}\n")
+        .expect("`own_pid` is unclosed")
+        .0;
+    assert_eq!(
+        own_pid.trim(),
+        "pid_to_compare(std::process::id())",
+        "own_pid converts through the helper"
+    );
+    // #667 round: the helper CALLS `proxenos_ipc`'s conversion, so the door's
+    // and the pipe reader's cannot drift apart again.
+    let helper = code
+        .split_once("fn pid_to_compare(pid: u32) -> i32 {\n")
+        .expect("host_door.rs has no `pid_to_compare`")
+        .1
+        .split_once("\n}\n")
+        .expect("`pid_to_compare` is unclosed")
+        .0;
+    assert_eq!(
+        helper.trim(),
+        "proxenos_ipc::client_pid_i32(pid).unwrap_or(-1)",
+        "pid_to_compare converts through proxenos_ipc::client_pid_i32"
+    );
+    assert_eq!(
+        code.matches("process::id()").count(),
+        1,
+        "the door reads its own pid in `own_pid` only"
+    );
+    assert!(
+        !code.contains(" as i32"),
+        "a raw `as i32` cast is back in host_door.rs"
+    );
+}
+
+/// Every captured event, as `(level, message)`.
+type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
+
+/// Every event emitted on THIS thread while the guard it returns lives,
+/// as `(level, message)`. A thread-local default (`set_default`), never
+/// the global subscriber: nextest isolates processes, but nothing here may
+/// leak into another test's logging.
+fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    struct Capture(Events);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Message(String);
+            impl tracing::field::Visit for Message {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+            }
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0
+                .lock()
+                .unwrap()
+                .push((*event.metadata().level(), message.0));
+        }
+    }
+    let events = std::sync::Arc::default();
+    let subscriber = tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
+    (events, tracing::subscriber::set_default(subscriber))
+}
+
+/// gortyn/phase-8 review W14: the door's fail-stop guard. A task that ends
+/// holding it while shutdown is live — a panic unwinding it, an abort, or a
+/// plain return — cancels the daemon's shutdown token and logs an ERROR; one
+/// dropped after shutdown began does neither. Every lane: the guard is pure
+/// over the token and the thread's log.
+#[tokio::test]
+async fn the_door_fail_stop_table() {
+    use super::host_door::DoorFailStop;
+    use tokio_util::sync::CancellationToken;
+
+    let shutdown = CancellationToken::new();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    let joined = tokio::spawn(async move {
+        let _guard = guard;
+        panic!("a door loop panics (expected by this test)");
+    })
+    .await;
+    assert!(joined.expect_err("the task panicked").is_panic());
+    assert!(shutdown.is_cancelled(), "a panic fail-stops the daemon");
+
+    let shutdown = CancellationToken::new();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    let parked = tokio::spawn(async move {
+        let _guard = guard;
+        std::future::pending::<()>().await;
+    });
+    parked.abort();
+    assert!(parked.await.expect_err("aborted").is_cancelled());
+    assert!(
+        shutdown.is_cancelled(),
+        "an aborted loop fail-stops the daemon"
+    );
+
+    // A plain return: observed through its ERROR too, so the last row's
+    // silence is a measurement (this thread's events; the drop is synchronous).
+    let shutdown = CancellationToken::new();
+    let (events, log) = capture_events();
+    drop(DoorFailStop::arm(shutdown.clone()));
+    drop(log);
+    assert!(
+        shutdown.is_cancelled(),
+        "a return without stop fail-stops too"
+    );
+    let errors = |events: &Events| {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(level, _)| *level == tracing::Level::ERROR)
+            .count()
+    };
+    assert_eq!(errors(&events), 1, "the fail-stop names itself at ERROR");
+
+    // After shutdown began: nothing to do — no ERROR on an ordinary shutdown
+    // (the early return; a second cancel would be a no-op, so the token alone
+    // cannot show it), and the child a door serves under is cancelled by its
+    // parent, not by the guard.
+    let shutdown = CancellationToken::new();
+    let child = shutdown.child_token();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    shutdown.cancel();
+    let (events, log) = capture_events();
+    drop(guard);
+    drop(log);
+    assert!(shutdown.is_cancelled() && child.is_cancelled());
+    assert_eq!(
+        errors(&events),
+        0,
+        "a guard dropped after shutdown began logs nothing"
+    );
+}
+
+/// W14's wiring in `main.rs`, which nothing in the types forces: the Windows
+/// door's accept loop runs holding a [`DoorFailStop`] armed over `shutdown`;
+/// the main loop takes a cancelled `shutdown` as a shutdown and records it;
+/// and proxd then exits with an error after the ordinary drain. Every lane:
+/// a scrape of `main.rs`'s code.
+#[test]
+fn the_windows_door_loop_runs_under_the_fail_stop_in_main() {
+    let main = crate::main_rs_code();
+    let at = |needle: &str| {
+        main.find(needle)
+            .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
+    };
+    let bind = at("host_door::bind_door_pipe(");
+    let arm = at("host_door::DoorFailStop::arm(shutdown.clone())");
+    let held = at("let _fail_stop = fail_stop;");
+    let serve = at("host_door::run_door_pipe_accept_loop(");
+    assert!(
+        bind < arm && arm < held && held < serve,
+        "the guard is held by the loop's task"
+    );
+    let spawn = main[..held].rfind("spawn(").expect("the loop's spawn");
+    assert!(
+        arm < spawn && spawn < held,
+        "the guard moves into the spawned task"
+    );
+
+    let ready = at("        \"ready\"\n    );");
+    let cancelled = at("() = shutdown.cancelled() => {");
+    let recorded = at("fail_stopped = true;");
+    let complete = at("tracing::info!(\"shutdown complete\");");
+    let errs = at("if fail_stopped {");
+    assert!(
+        ready < cancelled && cancelled < recorded && recorded < complete && complete < errs,
+        "the main loop takes the fail-stop as a shutdown, drains, then exits non-zero"
+    );
+}
+
 /// The Windows door's admission (gortyn/8.3 review F6 and D7, and the
 /// operator's ruling of 2026-10-14). proxd's own process is refused whatever
 /// its identity, as on Unix: without a SID as the anonymous upstream dial
@@ -671,6 +888,31 @@ fn the_early_door_pipe_check_table() {
         .expect("a failed listing defers to the bind");
 }
 
+/// gortyn/phase-8 code security review, W37: with `ssh_agent_forward_seat`
+/// UNSET, a LISTED twin is someone else's, and a leftover `IdentityAgent`
+/// line would hand it the owner's agent requests — so it WARNs, naming the
+/// pipe and both remedies, and never asserts a squatter. An absent name is
+/// silent; a failed listing WARNs like the Unix inspect failure. Nothing here
+/// refuses (no door is configured). Every lane: pure over the listing.
+#[test]
+fn the_unset_door_pipe_warning_table() {
+    use super::host_door::unset_door_pipe_warning;
+    let door = std::path::Path::new(r"\\.\pipe\proxenos-agent");
+    assert_eq!(unset_door_pipe_warning(door, Ok(false)), None);
+    let held = unset_door_pipe_warning(door, Ok(true)).expect("a listed twin WARNs");
+    assert!(held.contains(r"\\.\pipe\proxenos-agent"), "{held}");
+    assert!(held.contains("held by another process"), "{held}");
+    assert!(held.contains("ssh_agent_forward_seat is unset"), "{held}");
+    assert!(held.contains("a proxd still exiting"), "{held}");
+    assert!(held.contains("agent requests"), "{held}");
+    assert!(held.contains("proxenos-ssh enable --force"), "{held}");
+    assert!(held.contains("remove the `IdentityAgent` line"), "{held}");
+    let failed = unset_door_pipe_warning(door, Err(std::io::Error::other("listing failed")))
+        .expect("a failed listing WARNs");
+    assert!(failed.contains("listing failed"), "{failed}");
+    assert!(failed.contains(r"\\.\pipe\proxenos-agent"), "{failed}");
+}
+
 /// The SOCKET (P4-51): the bind's hygiene, the uid gate, and the
 /// identity-checked unlink. Unix-only because the socket door is (the Windows
 /// pipe door's rigs are `mod pipe`, below; the `main.rs` scrapes here cover
@@ -681,6 +923,7 @@ mod socket {
         DoorPeer, DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
         run_door_accept_loop,
     };
+    use super::capture_events;
     use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1491,49 +1734,6 @@ mod socket {
         }
     }
 
-    /// Every captured event, as `(level, message)`.
-    type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
-
-    /// Every event emitted on THIS thread while the guard it returns lives,
-    /// as `(level, message)`. A thread-local default (`set_default`), never
-    /// the global subscriber: nextest isolates processes, but nothing here may
-    /// leak into another test's logging.
-    fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
-        use tracing_subscriber::layer::SubscriberExt as _;
-
-        struct Capture(Events);
-        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
-            fn on_event(
-                &self,
-                event: &tracing::Event<'_>,
-                _: tracing_subscriber::layer::Context<'_, S>,
-            ) {
-                struct Message(String);
-                impl tracing::field::Visit for Message {
-                    fn record_debug(
-                        &mut self,
-                        field: &tracing::field::Field,
-                        value: &dyn std::fmt::Debug,
-                    ) {
-                        if field.name() == "message" {
-                            self.0 = format!("{value:?}");
-                        }
-                    }
-                }
-                let mut message = Message(String::new());
-                event.record(&mut message);
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((*event.metadata().level(), message.0));
-            }
-        }
-        let events = std::sync::Arc::default();
-        let subscriber =
-            tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
-        (events, tracing::subscriber::set_default(subscriber))
-    }
-
     /// The pre-bind clear's DISPATCH, observed through a real bind (round-2
     /// review of F-34): the level table above is only worth something if
     /// `clear_stale_socket` logs at the level it returns. A LIVE squatter that
@@ -2077,7 +2277,27 @@ mod pipe {
             .await
             .expect("the loop ends on stop")
             .expect("the loop task");
+        // gortyn/phase-8 review W23, the Unix rig's `!path.exists()` twin:
+        // once the loop has ended on stop and this rig's handles are closed,
+        // the door's name is unlisted — no instance outlives the listener the
+        // loop owned.
+        drop(client);
+        drop(queue);
+        assert_door_name_released(&door).await;
         (admitted, disconnected, refused)
+    }
+
+    /// Poll the pipe namespace until `door` is unlisted: a closed instance
+    /// leaves the namespace when its last handle closes, which the OS may
+    /// finish a moment after the close returns.
+    async fn assert_door_name_released(door: &std::path::Path) {
+        for _ in 0..100 {
+            if !proxenos_ipc::pipe_exists(door).expect("the pipe namespace lists") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{} is still listed after the door stopped", door.display());
     }
 
     /// The owner's own process reaches the queue — the control that makes the

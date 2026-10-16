@@ -170,6 +170,10 @@ impl G6 {
     /// mjolnir).
     async fn boot(named: bool) -> (Self, AgentDecision) {
         let dir = tempfile::tempdir().unwrap();
+        // The store opens FIRST, as proxd's does: on Windows it takes the empty
+        // directory into owner + SYSTEM custody (gortyn/phase-8 review W44), and
+        // a directory files were written into before that refuses.
+        let store = proxenos_store::Store::open(dir.path()).await.unwrap();
         let key_path = dir.path().join("mesh/transport.key");
         // K's key FIRST, so its endpoint id is known before the snapshot is
         // signed — otherwise the seat would need a second epoch to be
@@ -190,7 +194,6 @@ impl G6 {
         std::fs::write(&root_pub_path, &root_pub).unwrap();
         std::fs::write(&snapshot_path, &snap).unwrap();
 
-        let store = proxenos_store::Store::open(dir.path()).await.unwrap();
         let audit = Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
         // The daemon's wiring shape: ONE membership handle, allocated here,
         // read by the plane and written by the supervisor's install gate.

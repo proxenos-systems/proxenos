@@ -897,12 +897,13 @@ impl AgentBroker {
 ///
 /// The bound, per platform (gortyn/8.1 review F4, D5). Unix: this timeout
 /// around `connect(2)`, unchanged — `connect` is async, so the timer bounds
-/// it. Windows: no timer here. The dial's busy retry stops at the deadline,
-/// and that is the ONLY bound: the pipe open (`CreateFileW`) and the owner
-/// read (`GetSecurityInfo`) are single synchronous calls that no timer could
-/// preempt — the removed outer timeout could not either — so the open itself
-/// is unbounded. A second timer at the deadline could only race the retry
-/// and mask its "the pipe stayed busy" wording.
+/// it. Windows: no timer here; the dial carries its own. Its busy retry stops
+/// at the deadline, and since gortyn/phase-8 review W52 the synchronous pipe
+/// open (`CreateFileW`) and owner read (`GetSecurityInfo`) run off the
+/// runtime under the dial's outer timer, one busy pause past the deadline
+/// (`upstream::open_checked`), so a stalled open answers `TimedOut` too. A
+/// second timer here, at the deadline, could only race the retry and mask
+/// its "the pipe stayed busy" wording.
 pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     let dialed = {

@@ -6152,6 +6152,7 @@ name = "proxenos-store"
 version = "0.29.0"
 dependencies = [
  "proptest",
+ "proxenos-ipc",
  "rustix 1.1.4",
  "sqlx",
  "tempfile",

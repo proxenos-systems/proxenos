@@ -25,17 +25,26 @@ type VmMap = Arc<Mutex<HashMap<Guid, Arc<ComputeSystem>>>>;
 
 /// Run the helper server until `shutdown` is cancelled: bind the scoped pipe
 /// (`pipe_name`, ACL'd by [`crate::sddl::helper_pipe_sddl`] to `LocalSystem` +
-/// `allow_sid`) and serve one VM-lifecycle request per accepted connection.
+/// `allow_sid`, and owned by this process's own token user — review W1) and
+/// serve one VM-lifecycle request per accepted connection. Failing to resolve
+/// that user fails the bind rather than falling back to the token's default
+/// owner.
 pub async fn run_helper(
     pipe_name: OsString,
     allow_sid: &str,
     shutdown: CancellationToken,
 ) -> anyhow::Result<()> {
-    let sddl = crate::sddl::helper_pipe_sddl(allow_sid);
+    let owner_sid = proxenos_ipc::current_process_user_sid()
+        .context("resolve the helper's own user SID (the helper pipe's owner)")?;
+    let sddl = crate::sddl::helper_pipe_sddl(&owner_sid, allow_sid);
     let listener =
         Listener::bind_pipe_scoped(pipe_name, &sddl).context("bind scoped helper pipe")?;
     let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
-    tracing::info!(allow_sid, "helper listening for VM-lifecycle requests");
+    tracing::info!(
+        allow_sid,
+        owner_sid,
+        "helper listening for VM-lifecycle requests"
+    );
 
     loop {
         tokio::select! {
@@ -159,5 +168,73 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
             tracing::info!(%vm_id, "helper shut down UVM");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review W1 through the real helper: `run_helper`'s pipe reads back as
+    /// owned by this process's own SID through a client handle, and the
+    /// daemon's production client (`HelperClient` -> `Connection::connect_pipe`,
+    /// admitting `LocalSystem` + the caller's own SID only) is admitted and gets
+    /// an answer. On an elevated run (the manual live suites' posture; the CI
+    /// Windows lane's saga runner is NETWORK SERVICE, not elevated) this pins
+    /// the `O:`: without it the pipe is owned
+    /// by `BUILTIN\Administrators` and the client refuses. Not elevated, the
+    /// token's default owner is already the user, so the test passes either way.
+    /// `ShutdownUvm` for an unknown `vm_id` is idempotent and touches no HCS.
+    #[tokio::test]
+    async fn the_helper_pipe_is_owned_by_the_helpers_own_sid_and_admitted() {
+        use std::os::windows::io::AsHandle as _;
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        let own =
+            proxenos_ipc::current_process_user_sid().expect("the current process has a user SID");
+        let name = format!(
+            r"\\.\pipe\proxenos-hcs-helper-test-owner-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let shutdown = CancellationToken::new();
+        let helper = tokio::spawn({
+            let (pipe, allow_sid, shutdown) =
+                (OsString::from(&name), own.clone(), shutdown.clone());
+            async move { run_helper(pipe, &allow_sid, shutdown).await }
+        });
+
+        // The bind happens on the spawned task's first poll; wait for it.
+        let mut raw = None;
+        for _ in 0..100 {
+            match ClientOptions::new().open(&name) {
+                Ok(client) => {
+                    raw = Some(client);
+                    break;
+                }
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
+        }
+        let raw = raw.expect("the helper pipe binds and opens");
+        let owner = proxenos_ipc::pipe_owner_sid(raw.as_handle()).expect("the owner reads");
+        assert_eq!(
+            owner, own,
+            "the helper pipe is owned by the helper's own SID"
+        );
+        drop(raw);
+
+        crate::HelperClient::new(name.clone())
+            .shutdown_uvm(proxenos_types::Guid::from_bytes([0x5a; 16]))
+            .await
+            .expect("the daemon's client admits the helper's pipe and gets an answer");
+
+        shutdown.cancel();
+        helper
+            .await
+            .expect("the helper task joins")
+            .expect("the helper exits cleanly");
     }
 }

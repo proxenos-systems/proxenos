@@ -508,7 +508,20 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
 
 /// This process's pid in the width the peer credential reports it.
 fn own_pid() -> i32 {
-    i32::try_from(std::process::id()).unwrap_or(i32::MAX)
+    pid_to_compare(std::process::id())
+}
+
+/// A pid in the width the door compares, by THE conversion `proxenos_ipc`
+/// gives a named-pipe client's pid ([`proxenos_ipc::client_pid_i32`],
+/// gortyn/phase-8 review W20; called, not re-implemented, since the #667
+/// round): `try_from`, never a wrap or a saturation. A pid that does not fit
+/// is that conversion's `Err`, read here as `-1`, a value it never yields —
+/// a client of such a pid is dropped there as pid-unreadable — so no client
+/// can equal it. (Before, this saturated to `i32::MAX` while the client side
+/// wrapped, and the two could disagree past 2^31.) Unix pids always fit.
+/// Pure, so its table runs on every lane.
+pub(crate) fn pid_to_compare(pid: u32) -> i32 {
+    proxenos_ipc::client_pid_i32(pid).unwrap_or(-1)
 }
 
 /// A real directory, owned by this uid, with no group or other bits — VERIFIED,
@@ -1084,6 +1097,44 @@ pub(crate) fn classify_door_pipe(door: &Path, listed: std::io::Result<bool>) -> 
     }
 }
 
+/// With `ssh_agent_forward_seat` UNSET, what a listing of the door pipe's
+/// name says (gortyn/phase-8 code security review, W37) — the Windows
+/// counterpart of the Unix leftover-door WARN (`clear_leftover_door_socket`),
+/// for a namespace this daemon cannot clean. This proxd opens no twin, so a
+/// LISTED name is someone else's: a proxd still exiting, a second proxd, or
+/// another local account. An `IdentityAgent` line `proxenos-ssh enable
+/// --identity-agent` left behind still points `.mesh` ssh at that name, and
+/// whoever holds it receives this user's agent requests — so the text WARNs
+/// and names the remedy. `None` for an absent name (the ordinary case); a
+/// failed listing is WARNed like the Unix inspect failure. Never refuses: no
+/// door is configured. Pure over the listing's answer, so its table runs on
+/// every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn unset_door_pipe_warning(
+    door: &Path,
+    listed: std::io::Result<bool>,
+) -> Option<String> {
+    match listed {
+        Ok(false) => None,
+        Ok(true) => Some(format!(
+            "the host agent door's pipe {} is held by another process \
+             (ssh_agent_forward_seat is unset, so this proxd does not open it): a proxd \
+             still exiting, a second proxd, or another local account holding the name. If \
+             `proxenos-ssh enable --identity-agent` was run on this seat, \
+             ~/.ssh/config.d/proxenos still points ssh at this name for `*.mesh` hosts, and \
+             its holder receives your ssh clients' agent requests (the key list and each \
+             sign request): run `proxenos-ssh enable --force` (without the flag), or remove \
+             the `IdentityAgent` line",
+            door.display()
+        )),
+        Err(error) => Some(format!(
+            "could not list the pipe namespace to check whether another process holds the \
+             host agent door's pipe {} (ssh_agent_forward_seat is unset): {error}",
+            door.display()
+        )),
+    }
+}
+
 /// Bind the door's pipe (P8-18) through `Listener::bind_pipe` — the host
 /// pipe's OWN call, never `bind_pipe_scoped` with a string of this module's:
 /// the twin's DACL is the host pipe's (owner + `LocalSystem`, protected) by
@@ -1248,6 +1299,46 @@ impl PipeRefusals {
     }
 }
 
+/// Shuts proxd down if the task holding it ends while `shutdown` is still
+/// live (gortyn/phase-8 review W14): fail-stop rather than a seat that keeps
+/// serving without its door. The Windows door's accept loop ends only on
+/// `stop` — which IS `shutdown` — so the one way past this guard with the
+/// token live is a panic unwinding the task (or a return a future edit
+/// adds). Its name then goes with the listener, free for another process to
+/// create and answer `.mesh` ssh's agent requests, while proxd, still
+/// running, says nothing past the reaper's generic WARN. So the drop logs an
+/// ERROR and cancels `shutdown`, which the daemon's main loop takes as a
+/// shutdown (and proxd exits non-zero). A guard dropped after shutdown began
+/// does nothing. Platform-neutral, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct DoorFailStop {
+    shutdown: tokio_util::sync::CancellationToken,
+}
+
+impl DoorFailStop {
+    /// Arm the guard over the daemon's shutdown token.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn arm(shutdown: tokio_util::sync::CancellationToken) -> Self {
+        Self { shutdown }
+    }
+}
+
+impl Drop for DoorFailStop {
+    fn drop(&mut self) {
+        if self.shutdown.is_cancelled() {
+            return;
+        }
+        tracing::error!(
+            target: "agent",
+            panicked = std::thread::panicking(),
+            "the host agent door's accept loop ended without a shutdown, so its pipe name \
+             is free for another process to take; shutting proxd down rather than serve \
+             without its door"
+        );
+        self.shutdown.cancel();
+    }
+}
+
 /// The pause before the Windows door's accept loop retries a failed accept:
 /// the Unix loops' exhaustion backoff, so a failure that persists is a slow
 /// retry, never a spin.
@@ -1303,16 +1394,30 @@ impl DoorPipeIdentity {
 ///
 /// An accept ERROR does not end the loop — unlike the Unix twin's fatal
 /// `accept(2)` fault. The only error `accept_raw_pipe` returns is a failure to
-/// stand up a pipe instance (a connect that fails, and a client whose pid
-/// cannot be read, are absorbed inside `proxenos_ipc`), and the listener tries
-/// again on its next call: the host IPC pipe's own loop logs it and continues
-/// (`main.rs`'s `spawn_accept`). Ending here would drop every instance and
-/// release the door's NAME while proxd keeps running — for a squatter to
-/// take. So the loop retries after [`PIPE_ACCEPT_RETRY_PAUSE`], WARNs the
+/// stand up a pipe instance after a connect, failed or not (a connect that
+/// fails, and a client whose pid cannot be read, are absorbed inside
+/// `proxenos_ipc`). A client that opens and closes at once is NOT a failed
+/// connect: mio maps its `ERROR_NO_DATA` to a successful one, so it is
+/// attributed like any other — dropped there if its pid is unreadable, else
+/// met here as unattributed and refused (gortyn/phase-8 review W13). After a
+/// create failure the listener tries again on its next call: the host IPC
+/// pipe's own loop logs it and continues (`main.rs`'s `spawn_accept`).
+/// That next call finds its slot empty, and an empty slot's create retries
+/// INSIDE `proxenos_ipc` after the same pause, its streak logged there, so
+/// neither loop can spin on a create that keeps failing (gortyn/phase-8
+/// review W5). Ending here would drop every instance and release the door's
+/// NAME while proxd keeps running — for a squatter to take. So the loop
+/// retries after [`PIPE_ACCEPT_RETRY_PAUSE`], WARNs the
 /// first failure of a streak (debug after, INFO on recovery), and ends only
 /// on `stop`. A retry cannot take back a name another process created in the
 /// gap: the refill does not claim the first instance, so it joins that pipe
 /// where its DACL allows and fails where it does not (`docs/future/0262`).
+///
+/// A PANIC is the one other way out (a poisoned listener mutex inside
+/// `proxenos_ipc`; none reachable is known). It would end the task without
+/// `stop` and free the name just the same, so `main.rs` runs this loop under a
+/// [`DoorFailStop`], which shuts proxd down when the task ends that way
+/// (gortyn/phase-8 review W14).
 #[cfg(windows)]
 pub(crate) async fn run_door_pipe_accept_loop(
     listener: proxenos_ipc::Listener,

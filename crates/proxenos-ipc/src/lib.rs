@@ -33,6 +33,10 @@ pub use error::IpcError;
 mod codec;
 #[cfg(any(unix, windows))]
 mod connection;
+// gortyn/phase-8 review W44: the Windows state directory's custody rule, the
+// platform-neutral decision (its tables run on every lane); the reads and
+// writes are `file_acl`'s.
+mod dir_custody;
 #[cfg(any(unix, windows))]
 mod listener;
 #[cfg(any(unix, windows))]
@@ -48,6 +52,10 @@ mod pipe_server;
 // Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
 #[cfg(windows)]
 mod pipe_security;
+// Windows-only (gortyn/phase-8 review W3): whether this process's token holds
+// a group, enabled — the network-logon read behind the serve_agent refusal.
+#[cfg(windows)]
+mod token_groups;
 // `mesh` feature only (ADR 0015): the graduated mesh transport seam —
 // `MeshTransport`/`MeshConn`/`MeshStream` with `IrohTransport` behind it, plus
 // the H1 `after_handshake` admission gate. OFF by default so the workspace
@@ -66,6 +74,15 @@ mod vsock;
 pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
 pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
+pub use dir_custody::{
+    BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE, CustodyViolation, DaclEntry,
+    OBJECT_INHERIT_ACE, ObjectSecurity, StateObject, owner_only_dir_sddl, state_custody,
+    state_dir_adoptable,
+};
+#[cfg(windows)]
+pub use file_acl::{
+    SecurityRead, adopt_owner_only_dir, create_owner_only_dir, read_object_security,
+};
 #[cfg(windows)]
 pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
 #[cfg(any(unix, windows))]
@@ -85,15 +102,17 @@ pub use listener::{UnixAcceptSupport, default_socket_path};
 #[cfg(any(unix, windows))]
 pub use listener::{
     agent_door_pipe_name, agent_door_socket_path, is_local_pipe_path, local_pipe_name,
-    pipe_name_opens_as_written, runtime_dir_listeners,
+    local_pipe_name_opened_as_written, pipe_name_opens_as_written, runtime_dir_listeners,
 };
-#[cfg(any(unix, windows))]
-pub use peer::PeerInfo;
 #[cfg(unix)]
 pub use peer::read_peer_info;
+#[cfg(any(unix, windows))]
+pub use peer::{PeerInfo, client_pid_i32};
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
+#[cfg(windows)]
+pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]
 pub use transport::{
     AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,
