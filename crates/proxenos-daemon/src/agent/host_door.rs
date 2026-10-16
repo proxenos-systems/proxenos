@@ -1084,6 +1084,44 @@ pub(crate) fn classify_door_pipe(door: &Path, listed: std::io::Result<bool>) -> 
     }
 }
 
+/// With `ssh_agent_forward_seat` UNSET, what a listing of the door pipe's
+/// name says (gortyn/phase-8 code security review, W37) — the Windows
+/// counterpart of the Unix leftover-door WARN (`clear_leftover_door_socket`),
+/// for a namespace this daemon cannot clean. This proxd opens no twin, so a
+/// LISTED name is someone else's: a proxd still exiting, a second proxd, or
+/// another local account. An `IdentityAgent` line `proxenos-ssh enable
+/// --identity-agent` left behind still points `.mesh` ssh at that name, and
+/// whoever holds it receives this user's agent requests — so the text WARNs
+/// and names the remedy. `None` for an absent name (the ordinary case); a
+/// failed listing is WARNed like the Unix inspect failure. Never refuses: no
+/// door is configured. Pure over the listing's answer, so its table runs on
+/// every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn unset_door_pipe_warning(
+    door: &Path,
+    listed: std::io::Result<bool>,
+) -> Option<String> {
+    match listed {
+        Ok(false) => None,
+        Ok(true) => Some(format!(
+            "the host agent door's pipe {} is held by another process \
+             (ssh_agent_forward_seat is unset, so this proxd does not open it): a proxd \
+             still exiting, a second proxd, or another local account holding the name. If \
+             `proxenos-ssh enable --identity-agent` was run on this seat, \
+             ~/.ssh/config.d/proxenos still points ssh at this name for `*.mesh` hosts, and \
+             its holder receives your ssh clients' agent requests (the key list and each \
+             sign request): run `proxenos-ssh enable --force` (without the flag), or remove \
+             the `IdentityAgent` line",
+            door.display()
+        )),
+        Err(error) => Some(format!(
+            "could not list the pipe namespace to check whether another process holds the \
+             host agent door's pipe {} (ssh_agent_forward_seat is unset): {error}",
+            door.display()
+        )),
+    }
+}
+
 /// Bind the door's pipe (P8-18) through `Listener::bind_pipe` — the host
 /// pipe's OWN call, never `bind_pipe_scoped` with a string of this module's:
 /// the twin's DACL is the host pipe's (owner + `LocalSystem`, protected) by

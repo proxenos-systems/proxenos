@@ -130,6 +130,40 @@ fn an_unreachable_daemon_is_loud_on_both_doors() {
     }
 }
 
+/// gortyn/phase-8 code security review, W38, through the binary: both doors
+/// read `--pipe` as the hooks carry it (`//./pipe/<name>`, mapped back to the
+/// pipe — the connect then names `\\.\pipe\<name>`), and refuse, LOUD and
+/// before any open, the drive path KnownHostsCommand's fold used to hand
+/// `known-hosts` (`\.\pipe\<name>`) or any other non-pipe value.
+#[cfg(windows)]
+#[test]
+fn both_doors_read_the_hook_pipe_form_and_refuse_a_non_pipe() {
+    let uuid = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+    let stem = format!("proxenos-nonexistent-w38-{}", std::process::id());
+    let slash = format!("//./pipe/{stem}");
+    let local = format!(r"\\.\pipe\{stem}");
+    let folded = format!(r"\.\pipe\{stem}");
+    for sub in ["dial", "known-hosts"] {
+        let (code, stdout, stderr) = run(&["--pipe", &slash, sub, "--", uuid]);
+        assert_eq!(code, 255, "{sub}: {stderr}");
+        assert!(stdout.is_empty(), "{sub}");
+        assert!(
+            stderr.contains(&local),
+            "{sub}: the mapped pipe is dialed: {stderr}"
+        );
+        assert!(!stderr.contains("not a local pipe path"), "{sub}: {stderr}");
+        for refused in [folded.as_str(), r"C:\Windows\win.ini", "proxenos"] {
+            let (code, stdout, stderr) = run(&["--pipe", refused, sub, "--", uuid]);
+            assert_eq!(code, 255, "{sub} {refused}: {stderr}");
+            assert!(stdout.is_empty(), "{sub} {refused}");
+            assert!(
+                stderr.contains("is not a local pipe path"),
+                "{sub} {refused}: {stderr}"
+            );
+        }
+    }
+}
+
 #[test]
 fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     let dir = tempfile::tempdir().unwrap();
@@ -358,6 +392,14 @@ fn identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measure
     let measured = format!("    IdentityAgent \"//./pipe/{stem}-agent\"\n");
     let text = std::fs::read_to_string(&include).unwrap();
     assert_eq!(text.matches(&measured).count(), 2, "{text}");
+    // gortyn/phase-8 code security review, W38: both hooks in both blocks
+    // carry the daemon pipe fold-proof, never the `\\.\pipe\` spelling
+    // KnownHostsCommand's tokenizer would fold to a drive path.
+    let hook_pipe = format!(" --pipe \"//./pipe/{stem}\" ");
+    assert_eq!(text.matches(&hook_pipe).count(), 4, "{text}");
+    assert!(!text.contains(&daemon), "{text}");
+    // W32: the Windows success notice says the owner went unchecked.
+    assert!(stderr.contains("owner was not checked"), "{stderr}");
     assert!(
         stderr.contains(&format!("//./pipe/{stem}-agent")),
         "the notice names the pipe ssh now points at: {stderr}"

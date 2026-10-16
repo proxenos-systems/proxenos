@@ -97,8 +97,11 @@ pub struct DaemonFlags {
 
 impl DaemonFlags {
     /// `` --state-dir "<dir>"`` and friends, each with its leading space, in
-    /// the order the CLI documents them; empty when none was given.
-    fn render(&self) -> Result<String> {
+    /// the order the CLI documents them; empty when none was given. `windows`
+    /// is the platform the hooks are written for ([`hook_pipe_value`] spells
+    /// the `--pipe` value for it), a parameter so a table runs both on every
+    /// lane.
+    fn render(&self, windows: bool) -> Result<String> {
         let mut out = String::new();
         let mut push = |flag: &str, value: Option<&str>| -> Result<()> {
             if let Some(value) = value {
@@ -117,11 +120,62 @@ impl DaemonFlags {
             .as_deref()
             .map(|p| absolute_flag_path("--socket", p))
             .transpose()?;
+        let pipe = self
+            .pipe
+            .as_deref()
+            .map(|pipe| hook_pipe_value(pipe, windows))
+            .transpose()?;
         push("--state-dir", state_dir.as_deref())?;
         push("--socket", socket.as_deref())?;
-        push("--pipe", self.pipe.as_deref())?;
+        push("--pipe", pipe.as_deref())?;
         Ok(out)
     }
+}
+
+/// The `--pipe` value as the hooks carry it (gortyn/phase-8 code security
+/// review, W38). On Windows: the pipe's fold-proof `//./pipe/<name>` spelling,
+/// the one `IdentityAgent` uses ([`identity_agent_pipe_form`]). The pipe's own
+/// `\\.\pipe\<name>` spelling does not survive KnownHostsCommand:
+/// OpenSSH's `argv_split` folds `\\` to `\` (the M0 measurement, on the
+/// same tokenizer), so `known-hosts` would open `\.\pipe\<name>`, a path on
+/// the current drive. A value that is not a local pipe path, or names a pipe
+/// Win32's open would rewrite, refuses: neither hook could reach the daemon
+/// through it, and the client refuses it too ([`pipe_from_flag`]). Elsewhere
+/// the value is written as given (`--pipe` is a Windows flag; [`quoted_arg`]
+/// still judges it).
+fn hook_pipe_value(pipe: &str, windows: bool) -> Result<String> {
+    if !windows {
+        return Ok(pipe.to_owned());
+    }
+    pipe_from_flag(pipe)
+        .and_then(|local| identity_agent_pipe_form(Path::new(&local)))
+        .with_context(|| {
+            format!(
+                "refusing to write an OpenSSH command for --pipe {pipe:?}: it must be a local \
+                 pipe path (`\\\\.\\pipe\\<name>`) whose name Windows opens as written (no \
+                 `/`, no trailing dot or space). The hooks spell it `//./pipe/<name>`, because \
+                 OpenSSH's KnownHostsCommand parser folds `\\\\` to `\\`"
+            )
+        })
+}
+
+/// The local pipe path a `--pipe` value names (gortyn/phase-8 code security
+/// review, W38): the value itself when it is a local pipe path
+/// (`proxenos_ipc::is_local_pipe_path`), or the `\\.\pipe\<name>` a
+/// `//./pipe/<name>` value spells — the form the hooks carry
+/// ([`hook_pipe_value`]), which Win32 opens as the same pipe. `None` for
+/// anything else: a drive path, a relative one, a remote pipe. The client's
+/// ONE reading of `--pipe` (`resolve_pipe_name`), so no hook can open a file
+/// as "the daemon". Pure, so its table runs on every lane.
+pub fn pipe_from_flag(value: &str) -> Option<String> {
+    const SLASH_PREFIX: &str = "//./pipe/";
+    let local = match value.get(..SLASH_PREFIX.len()) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(SLASH_PREFIX) => {
+            format!(r"\\.\pipe\{}", &value[SLASH_PREFIX.len()..])
+        }
+        _ => value.to_owned(),
+    };
+    proxenos_ipc::is_local_pipe_path(Path::new(&local)).then_some(local)
 }
 
 /// A path-valued daemon flag, rendered as the hooks will read it. ssh spawns
@@ -444,7 +498,9 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 /// from `proxenos_ipc::agent_door_pipe_name`, which already refuses such a
 /// name (D4); the check is repeated here so that no input, from any caller,
 /// can break that agreement (gortyn/8.3 review, N3).
-#[cfg_attr(not(windows), allow(dead_code))]
+///
+/// The hooks' `--pipe` value takes the same form, for the same fold
+/// ([`hook_pipe_value`], review W38).
 pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
     let name = proxenos_ipc::local_pipe_name(door)?;
     proxenos_ipc::pipe_name_opens_as_written(name).then(|| format!("//./pipe/{name}"))
@@ -627,8 +683,32 @@ fn replaced_notice(existing: &str, wrote_flags: &str, wrote_door: Option<&str>) 
     )
 }
 
-/// The two lines `enable --identity-agent` says on success, for stderr.
-pub fn identity_agent_notice(door: &Path) -> String {
+/// The lines `enable --identity-agent` says on success, for stderr: two on
+/// Unix, three on Windows. `windows` is the platform the line was written
+/// for, a parameter so a table runs both on every lane.
+///
+/// On Windows the door is a pipe NAME (gortyn/phase-8 code security review):
+/// once proxd stops serving it, another local account can hold that name and
+/// would receive this user's `.mesh` agent requests (W37), and the check that
+/// found it read the name only, never the owner (W32) — where Unix's door
+/// sits in this user's private runtime directory and is checked for owner
+/// and mode, so a stale line there points at nothing.
+pub fn identity_agent_notice(door: &Path, windows: bool) -> String {
+    let once_gone = if windows {
+        "once the door is gone this line names a pipe ANOTHER local account can hold, which \
+         would then receive your `.mesh` ssh clients' agent requests (the key list and each \
+         sign request), and ssh does not fall back to your own agent."
+    } else {
+        "once the door is gone this line points at nothing, and ssh does not fall back to \
+         your own agent."
+    };
+    let by_name = if windows {
+        "\nenable: the door's pipe was found BY NAME only: its owner was not checked (Windows \
+         lists a pipe without opening it), so a pipe another process holds under that name \
+         passes this check too."
+    } else {
+        ""
+    };
     format!(
         "enable: hosts named `*.mesh` now use the Proxenos host agent door {} instead of your \
          own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short \
@@ -637,11 +717,11 @@ pub fn identity_agent_notice(door: &Path) -> String {
          --identity-agent` if proxd's socket path or pipe name ever changes. To turn it off, \
          regenerate \
          WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: \
-         once the door is gone this line points at nothing, and ssh does not fall back to \
-         your own agent.\n\
+         {once_gone}\n\
          enable: `enable` cannot verify the door is ARMED — arming is a separate capability \
          step. Arm it with: {ARM_COMMAND} <SEAT_UUID>   (the seat is the daemon's \
-         `ssh_agent_forward_seat`; proxd logs this exact command when an unarmed door is asked)",
+         `ssh_agent_forward_seat`; proxd logs this exact command when an unarmed door is \
+         asked){by_name}",
         door.display()
     )
 }
@@ -682,7 +762,7 @@ impl IncludeParts {
                  backslashes"
             )
         })?;
-        let flags = flags.render()?;
+        let flags = flags.render(cfg!(windows))?;
         // The door path sits inside double quotes like every other value here,
         // and `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading
         // `~` (measured, OpenSSH 10.3) — so it takes the same two refusals the
@@ -904,18 +984,37 @@ fn render_include_parts(
          \x20   UpdateHostKeys no\n\
          {identity_agent_line}"
     );
+    // The live line's stale consequence differs by platform (gortyn/phase-8
+    // code security review, W37): Unix's door sits in a private directory, so
+    // a stale line points at nothing; Windows' is a pipe NAME another local
+    // account can hold. Only the Windows form says so — the Unix and Legacy
+    // texts stay byte-identical, so `unedited_generated_form` still reads
+    // every include they wrote as ours.
+    let stale_door = match form {
+        IncludeForm::Windows => {
+            "    # and do that BEFORE unsetting the daemon's forward seat: on Windows\n\
+             \x20   # this line then names a pipe ANOTHER local account can hold, which\n\
+             \x20   # would get your `.mesh` agent requests, and ssh does not fall back\n\
+             \x20   # to your own agent.\n"
+        }
+        IncludeForm::Unix | IncludeForm::Legacy => {
+            "    # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
+             \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n"
+        }
+    };
     let identity_agent_comment = if identity_agent.is_some() {
-        "    # IdentityAgent above is LIVE (`enable --identity-agent`): for hosts named\n\
-         \x20   # `*.mesh`, ssh asks the Proxenos host agent door instead of your own\n\
-         \x20   # agent, and only the keys the key-holding seat's grant covers are\n\
-         \x20   # offered. It loses to any IdentityAgent ssh obtained EARLIER: a short\n\
-         \x20   # alias under a `Host *` IdentityAgent of yours keeps your agent unless\n\
-         \x20   # the alias's own block carries this line above that `Host *`. The path\n\
-         \x20   # is FIXED here, unlike the hooks above, which re-read the daemon's\n\
-         \x20   # socket path on every dial: re-run `enable --force --identity-agent` if\n\
-         \x20   # proxd's socket path changes. Regenerate WITHOUT the flag to remove it --\n\
-         \x20   # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
-         \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n"
+        format!(
+            "    # IdentityAgent above is LIVE (`enable --identity-agent`): for hosts named\n\
+             \x20   # `*.mesh`, ssh asks the Proxenos host agent door instead of your own\n\
+             \x20   # agent, and only the keys the key-holding seat's grant covers are\n\
+             \x20   # offered. It loses to any IdentityAgent ssh obtained EARLIER: a short\n\
+             \x20   # alias under a `Host *` IdentityAgent of yours keeps your agent unless\n\
+             \x20   # the alias's own block carries this line above that `Host *`. The path\n\
+             \x20   # is FIXED here, unlike the hooks above, which re-read the daemon's\n\
+             \x20   # socket path on every dial: re-run `enable --force --identity-agent` if\n\
+             \x20   # proxd's socket path changes. Regenerate WITHOUT the flag to remove it --\n\
+             {stale_door}"
+        )
     } else {
         "    # IdentityAgent: not set. `proxenos-ssh enable --identity-agent` writes a\n\
          \x20   # live line here pointing ssh at this seat's host agent door, which\n\
@@ -923,6 +1022,7 @@ fn render_include_parts(
          \x20   # socket exists only while proxd runs with `ssh_agent_forward_seat` set,\n\
          \x20   # and it serves only once ARMED; a live line REPLACES your own agent for\n\
          \x20   # hosts named `*.mesh`. Until then ssh's own agent applies.\n"
+            .to_owned()
     };
     format!(
         r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
@@ -2269,7 +2369,7 @@ mod tests {
             state_dir: Some(PathBuf::from(ABS_STATE)),
             ..DaemonFlags::default()
         };
-        let rendered = flags.render().unwrap();
+        let rendered = flags.render(cfg!(windows)).unwrap();
         for door in [None, Some("/run/user/1000/proxenos-1000-agent.sock")] {
             let legacy = render_include_parts(EXE, &rendered, door, IncludeForm::Legacy);
             assert!(legacy.contains(" dial \"%h\"\n") && legacy.contains("!*\\\"*\"\n"));
@@ -2398,7 +2498,8 @@ mod tests {
             source.contains(&format!("const ARM_COMMAND: &str = \"{ARM_COMMAND}\";")),
             "the daemon's ARM_COMMAND is no longer {ARM_COMMAND:?}"
         );
-        let notice = identity_agent_notice(Path::new("/run/user/1000/proxenos-1000-agent.sock"));
+        let notice =
+            identity_agent_notice(Path::new("/run/user/1000/proxenos-1000-agent.sock"), false);
         assert!(
             notice.contains(&format!("{ARM_COMMAND} <SEAT_UUID>")),
             "{notice}"
@@ -2441,15 +2542,20 @@ mod tests {
             let line = format!("\"{EXE}\" --state-dir \"{state}\" {hook} {HOST_ARG}\n");
             assert_eq!(text.matches(&line).count(), 2, "{line:?} in {text}");
         }
+        // `--pipe` is a pipe path on Windows, where the hooks spell it
+        // `//./pipe/<name>` (review W38; `the_hooks_carry_the_pipe_fold_proof`).
+        #[cfg(not(windows))]
+        let (pipe, written) = ("proxenos-dev", "proxenos-dev");
+        #[cfg(windows)]
+        let (pipe, written) = (r"\\.\pipe\proxenos-dev", "//./pipe/proxenos-dev");
         let flags = DaemonFlags {
             state_dir: None,
             socket: Some(PathBuf::from(ABS_SOCKET)),
-            pipe: Some("proxenos-dev".to_owned()),
+            pipe: Some(pipe.to_owned()),
         };
         let text = render_include(&exe(), &flags, None).unwrap();
-        let line = format!(
-            "\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"proxenos-dev\" dial {HOST_ARG}\n"
-        );
+        let line =
+            format!("\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"{written}\" dial {HOST_ARG}\n");
         assert_eq!(text.matches(&line).count(), 2, "{text}");
         // No flags: the hook lines are exactly the pre-2.4 shape.
         let bare = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
@@ -2465,6 +2571,155 @@ mod tests {
         };
         let err = render_include(&exe(), &bad, None).unwrap_err().to_string();
         assert!(err.contains("unsafe --state-dir"), "{err}");
+    }
+
+    /// gortyn/phase-8 code security review, W38: on Windows the hooks carry
+    /// `--pipe` as `//./pipe/<name>` — the `IdentityAgent` form — never the
+    /// pipe's own `\\.\pipe\<name>`, which KnownHostsCommand's `argv_split`
+    /// folds to the drive path `\.\pipe\<name>`. Every spelling of a local
+    /// pipe renders the same; anything else refuses before anything is
+    /// written. Elsewhere the value is written as given. Every lane: the
+    /// platform is a parameter.
+    #[test]
+    fn the_hooks_carry_the_pipe_fold_proof() {
+        for given in [
+            r"\\.\pipe\proxenos-dev",
+            r"\\?\pipe\proxenos-dev",
+            r"\\.\PIPE\proxenos-dev",
+            "//./pipe/proxenos-dev",
+            "//./PIPE/proxenos-dev",
+        ] {
+            let flags = DaemonFlags {
+                pipe: Some(given.to_owned()),
+                ..DaemonFlags::default()
+            };
+            let rendered = flags.render(true).unwrap();
+            assert_eq!(rendered, " --pipe \"//./pipe/proxenos-dev\"", "{given}");
+            let text = render_include_parts(EXE, &rendered, None, IncludeForm::Windows);
+            for hook in ["dial", "known-hosts"] {
+                let line = format!("\"{EXE}\" --pipe \"//./pipe/proxenos-dev\" {hook} -- \"%h\"\n");
+                assert_eq!(
+                    text.matches(&line).count(),
+                    2,
+                    "{given}: {line:?} in {text}"
+                );
+            }
+            assert!(
+                !text.contains(r"\pipe\"),
+                "{given}: no backslash pipe spelling: {text}"
+            );
+        }
+        for refused in [
+            "proxenos-dev",
+            r"C:\pipe\proxenos-dev",
+            r"\.\pipe\proxenos-dev",
+            r"\\server\pipe\proxenos-dev",
+            r"\\.\pipe\proxenos-dev.",
+            r"\\.\pipe\proxenos-dev ",
+            r"\\.\pipe\a/b",
+            "//./pipe/a/b",
+            r"//./pipe/a\b",
+            "//./pipe/",
+            r"\\.\pipe\",
+            "//?/pipe/proxenos-dev",
+        ] {
+            let flags = DaemonFlags {
+                pipe: Some(refused.to_owned()),
+                ..DaemonFlags::default()
+            };
+            let err = flags.render(true).unwrap_err().to_string();
+            assert!(err.contains("--pipe"), "{refused}: {err}");
+            assert!(err.contains("//./pipe/<name>"), "{refused}: {err}");
+        }
+        let flags = DaemonFlags {
+            pipe: Some("proxenos-dev".to_owned()),
+            ..DaemonFlags::default()
+        };
+        assert_eq!(
+            flags.render(false).unwrap(),
+            " --pipe \"proxenos-dev\"",
+            "off Windows the value is written as given"
+        );
+    }
+
+    /// W38's client half: `--pipe` as the hooks carry it maps back to the
+    /// pipe, a local pipe path passes as given, and anything else — the drive
+    /// path the fold leaves, a file, a remote pipe — is refused, so no hook
+    /// can open a file as the daemon. Every lane: pure string work.
+    #[test]
+    fn pipe_from_flag_maps_the_hook_form_and_refuses_the_rest() {
+        for (given, local) in [
+            ("//./pipe/proxenos", r"\\.\pipe\proxenos"),
+            ("//./PIPE/proxenos-dev", r"\\.\pipe\proxenos-dev"),
+            (r"\\.\pipe\proxenos", r"\\.\pipe\proxenos"),
+            (r"\\?\pipe\proxenos", r"\\?\pipe\proxenos"),
+            (r"\\.\PIPE\proxenos", r"\\.\PIPE\proxenos"),
+        ] {
+            assert_eq!(pipe_from_flag(given).as_deref(), Some(local), "{given}");
+        }
+        for refused in [
+            r"\.\pipe\proxenos",
+            r"C:\pipe\proxenos",
+            "proxenos",
+            r"pipe\proxenos",
+            r"\\server\pipe\proxenos",
+            "//server/pipe/proxenos",
+            "//?/pipe/proxenos",
+            "//./pipe/",
+            r"//./pipe/a\b",
+            "",
+        ] {
+            assert_eq!(pipe_from_flag(refused), None, "{refused}");
+        }
+    }
+
+    /// gortyn/phase-8 code security review, W37 + W32: the Windows success
+    /// notice says a stale line names a pipe ANOTHER account can hold — never
+    /// "points at nothing", which is Unix's (a private directory) — and that
+    /// the door was found by name, its owner unchecked. Every lane.
+    #[test]
+    fn the_windows_notice_names_a_holdable_pipe_and_an_unchecked_owner() {
+        let windows = identity_agent_notice(Path::new("//./pipe/proxenos-agent"), true);
+        assert!(
+            windows.contains("ANOTHER local account can hold"),
+            "{windows}"
+        );
+        assert!(windows.contains("agent requests"), "{windows}");
+        assert!(!windows.contains("points at nothing"), "{windows}");
+        assert!(windows.contains("found BY NAME only"), "{windows}");
+        assert!(windows.contains("owner was not checked"), "{windows}");
+        assert_eq!(windows.lines().count(), 3, "{windows}");
+        let unix =
+            identity_agent_notice(Path::new("/run/user/1000/proxenos-1000-agent.sock"), false);
+        assert!(unix.contains("points at nothing"), "{unix}");
+        assert!(!unix.contains("BY NAME"), "{unix}");
+        assert!(!unix.contains("ANOTHER local account"), "{unix}");
+        assert_eq!(unix.lines().count(), 2, "{unix}");
+    }
+
+    /// W37: the live line's include comment says the same per form. Only the
+    /// Windows form changed; the Unix and Legacy texts keep "points at
+    /// nothing" byte for byte (so `unedited_generated_form` still reads what
+    /// they wrote). Every lane.
+    #[test]
+    fn the_windows_include_comment_names_a_holdable_pipe() {
+        let door = Some("//./pipe/proxenos-agent");
+        let windows = render_include_parts(EXE, "", door, IncludeForm::Windows);
+        assert!(
+            windows.contains("this line then names a pipe ANOTHER local account can hold"),
+            "{windows}"
+        );
+        assert!(!windows.contains("points at nothing"), "{windows}");
+        for form in [IncludeForm::Unix, IncludeForm::Legacy] {
+            let text = render_include_parts(EXE, "", door, form);
+            assert!(
+                text.contains(
+                    "    # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
+                     \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n"
+                ),
+                "{form:?}: {text}"
+            );
+        }
     }
 
     /// The hooks run with the user's CURRENT DIRECTORY as cwd and ssh does
@@ -2548,7 +2803,7 @@ mod tests {
         };
         let with = render_include(&exe(), &flags, None).unwrap();
         let without = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
-        let rendered = flags.render().unwrap();
+        let rendered = flags.render(cfg!(windows)).unwrap();
         assert_eq!(embedded_flags(&with).as_deref(), Some(rendered.trim()));
         assert_eq!(embedded_flags(&without).as_deref(), Some(""));
         // Unreadable is None, NOT Some("") — conflating them would silence

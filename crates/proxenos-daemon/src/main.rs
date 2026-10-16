@@ -1443,6 +1443,20 @@ async fn main() -> anyhow::Result<()> {
     {
         config::clear_leftover_door_socket(&door);
     }
+    // gortyn/phase-8 code security review, W37: the same moment on Windows,
+    // where a pipe leaves nothing to clear but its NAME is world-creatable —
+    // a twin listed while the key is unset is another process's, and a
+    // leftover `IdentityAgent` line hands it the owner's agent requests.
+    // WARN only (no door is configured); after the IPC bind, as on Unix, and
+    // named from the pipe this daemon actually bound.
+    #[cfg(windows)]
+    if launch.ssh_agent_forward_seat.is_none()
+        && let Some(door) = proxenos_ipc::agent_door_pipe_name(listener.socket_path())
+        && let Some(warning) =
+            agent::host_door::unset_door_pipe_warning(&door, proxenos_ipc::pipe_exists(&door))
+    {
+        tracing::warn!(target: "agent", pipe = %door.display(), "{warning}");
+    }
 
     // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
     // the correct pattern on Linux (where vsock is a generic kernel

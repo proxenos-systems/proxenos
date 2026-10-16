@@ -671,6 +671,31 @@ fn the_early_door_pipe_check_table() {
         .expect("a failed listing defers to the bind");
 }
 
+/// gortyn/phase-8 code security review, W37: with `ssh_agent_forward_seat`
+/// UNSET, a LISTED twin is someone else's, and a leftover `IdentityAgent`
+/// line would hand it the owner's agent requests — so it WARNs, naming the
+/// pipe and both remedies, and never asserts a squatter. An absent name is
+/// silent; a failed listing WARNs like the Unix inspect failure. Nothing here
+/// refuses (no door is configured). Every lane: pure over the listing.
+#[test]
+fn the_unset_door_pipe_warning_table() {
+    use super::host_door::unset_door_pipe_warning;
+    let door = std::path::Path::new(r"\\.\pipe\proxenos-agent");
+    assert_eq!(unset_door_pipe_warning(door, Ok(false)), None);
+    let held = unset_door_pipe_warning(door, Ok(true)).expect("a listed twin WARNs");
+    assert!(held.contains(r"\\.\pipe\proxenos-agent"), "{held}");
+    assert!(held.contains("held by another process"), "{held}");
+    assert!(held.contains("ssh_agent_forward_seat is unset"), "{held}");
+    assert!(held.contains("a proxd still exiting"), "{held}");
+    assert!(held.contains("agent requests"), "{held}");
+    assert!(held.contains("proxenos-ssh enable --force"), "{held}");
+    assert!(held.contains("remove the `IdentityAgent` line"), "{held}");
+    let failed = unset_door_pipe_warning(door, Err(std::io::Error::other("listing failed")))
+        .expect("a failed listing WARNs");
+    assert!(failed.contains("listing failed"), "{failed}");
+    assert!(failed.contains(r"\\.\pipe\proxenos-agent"), "{failed}");
+}
+
 /// The SOCKET (P4-51): the bind's hygiene, the uid gate, and the
 /// identity-checked unlink. Unix-only because the socket door is (the Windows
 /// pipe door's rigs are `mod pipe`, below; the `main.rs` scrapes here cover

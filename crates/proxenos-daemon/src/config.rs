@@ -2671,6 +2671,37 @@ mod tests {
         }
     }
 
+    /// gortyn/phase-8 code security review, W37: with the key UNSET, main
+    /// lists the Windows twin's name once, AFTER the IPC pipe's bind (named
+    /// from the pipe this daemon bound, as the Unix leftover clear is), and
+    /// WARNs. The call sits behind `cfg(windows)`, so a drop is the Windows
+    /// lint's (`unset_door_pipe_warning` would be dead code) and a move or a
+    /// drop off the windows lane is this scrape's. Every lane.
+    #[test]
+    fn main_warns_on_a_held_door_pipe_when_the_key_is_unset() {
+        let main = crate::main_rs_code();
+        let call =
+            "agent::host_door::unset_door_pipe_warning(&door, proxenos_ipc::pipe_exists(&door))";
+        let calls: Vec<usize> = main.match_indices(call).map(|(at, _)| at).collect();
+        assert_eq!(calls.len(), 1, "main must list the unset twin exactly once");
+        let bind = main
+            .find("Listener::bind_pipe(pipe_name)")
+            .expect("main binds the IPC pipe");
+        assert!(calls[0] > bind, "the WARN must follow the IPC pipe's bind");
+        let guard = main[..calls[0]]
+            .rfind("if launch.ssh_agent_forward_seat.is_none()")
+            .expect("the WARN is behind the key-unset guard");
+        assert!(
+            !main[guard..calls[0]].contains('{'),
+            "the guard is this call's own `if`"
+        );
+        assert!(
+            main[guard..calls[0]]
+                .contains("proxenos_ipc::agent_door_pipe_name(listener.socket_path())"),
+            "named from the pipe this daemon bound"
+        );
+    }
+
     /// gortyn/phase-8 review W45: the Windows early held-twin check runs
     /// exactly once, before the store opens and before ANY backend's
     /// `reconcile_at_startup` (the Windows one among them) — so a twin another

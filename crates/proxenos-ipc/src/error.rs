@@ -67,6 +67,21 @@ pub enum IpcError {
         owner: String,
     },
 
+    /// A name `Connection::connect_pipe` refuses to open (Windows,
+    /// gortyn/phase-8 code security review, W38): not a local pipe path
+    /// (`is_local_pipe_path`). Opening it would reach a FILE — a drive path
+    /// such as the `\.\pipe\<name>` a tokenizer leaves of `\\.\pipe\<name>` —
+    /// or a remote pipe, never the local daemon. Nothing was opened.
+    #[error(
+        "refusing pipe {pipe:?}: it is not a local pipe path (\\\\.\\pipe\\<name>), so \
+         opening it would reach a file or a remote pipe, not a local daemon; nothing was \
+         opened"
+    )]
+    PipeNameNotLocal {
+        /// The name as given.
+        pipe: String,
+    },
+
     /// A named pipe's server could not be verified (Windows, review W1): the
     /// pipe's owner, or this process's own SID, could not be read. Fails
     /// closed; nothing was sent.

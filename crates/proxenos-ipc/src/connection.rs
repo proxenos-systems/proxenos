@@ -205,8 +205,21 @@ impl Connection {
     /// that cannot be read fails [`IpcError::PipeServerUnverified`]. proxd's
     /// own pipe names its owner explicitly (`host_pipe_sddl`'s `O:`), so an
     /// elevated proxd still passes.
+    ///
+    /// **The name is checked first** (gortyn/phase-8 code security review,
+    /// W38): a `name` that is not a local pipe path (`is_local_pipe_path`) —
+    /// a drive path, a relative one, a remote pipe — fails
+    /// [`IpcError::PipeNameNotLocal`] before anything is opened.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
+        // Before the open, so a drive path is never opened at all (review
+        // W38): the owner check below would refuse a foreign file only after
+        // its open.
+        if !crate::is_local_pipe_path(std::path::Path::new(name)) {
+            return Err(IpcError::PipeNameNotLocal {
+                pipe: name.to_owned(),
+            });
+        }
         let own = crate::pipe_security::current_process_user_sid().map_err(|source| {
             IpcError::PipeServerUnverified {
                 pipe: name.to_owned(),
