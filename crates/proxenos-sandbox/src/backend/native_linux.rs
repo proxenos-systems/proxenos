@@ -328,6 +328,10 @@ impl NativeLinuxBackend {
     /// state dir; the daemon's main path computes both.
     pub fn new(deps: NativeLinuxBackendDeps) -> Self {
         super::warn_once_if_no_cgroup_swap_accounting();
+        // ADR 0008 decision 3: say which mode this daemon runs the tier in
+        // and what it guarantees, once per start.
+        super::host_posture::classify(&super::host_posture::probe::host_facts(deps.host_uid == 0))
+            .log();
         Self {
             state_dir: deps.state_dir,
             rootfs_path: deps.rootfs_path,

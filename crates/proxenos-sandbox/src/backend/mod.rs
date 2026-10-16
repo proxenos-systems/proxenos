@@ -75,6 +75,10 @@ pub mod fc_supervisor_task;
 #[cfg(target_os = "linux")]
 pub mod firecracker;
 pub mod gate;
+// T7d (ADR 0008 decision 3): the container tier's mode/guarantee classifier.
+// Platform-neutral so every lane pins its table; `proxenos-doctor` compiles
+// the same file via `#[path]`.
+pub mod host_posture;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
 #[cfg(target_os = "linux")]
