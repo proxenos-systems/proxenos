@@ -70,10 +70,14 @@ pub const VOUCHER_PERIOD_GRACE_SECS: u64 = 48 * 3600;
 /// A voucher's expiry: [`VOUCHER_VALIDITY_SECS`] from `now`, clamped to the
 /// selected row's period end plus [`VOUCHER_PERIOD_GRACE_SECS`] (RT2-03).
 ///
-/// Before the clamp the validity was flat, so a refund or a lapse bought up to
-/// seven more days of relay, eight with the relay's slack. A row with no
-/// period end (an open-ended comp grant) is not clamped. The selected row is
-/// active, so its period end is in the future and the result is too.
+/// Before the clamp the validity was flat, so a lapse at period end bought up
+/// to seven more days of relay, eight with the relay's slack. The clamp bounds
+/// what a voucher can outlive its PERIOD by. It does not bound a refund that
+/// lands mid-period: the row goes inactive, but a voucher already issued runs
+/// to its 7-day ceiling, because no relay can revoke a voucher it verified
+/// offline. That is the ≤7-day residual phase-10 recorded and accepted. A row
+/// with no period end (an open-ended comp grant) is not clamped. The selected
+/// row is active, so its period end is in the future and the result is too.
 pub fn voucher_expiry(now: u64, current_period_end: Option<i64>) -> u64 {
     let ceiling = now + VOUCHER_VALIDITY_SECS;
     match current_period_end.and_then(|end| u64::try_from(end).ok()) {

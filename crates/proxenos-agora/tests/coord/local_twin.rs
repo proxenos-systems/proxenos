@@ -1466,16 +1466,17 @@ impl std::io::Write for Captured {
 /// and `iroh_relay::server`); the seats in this process log their own ids,
 /// which are not the relay's journal.
 ///
-/// The subscriber is installed process-wide, which is sound under nextest's
-/// process-per-test model (the repo's only runner).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// The subscriber is the thread-local `set_default` guard (the repo rule, F-51:
+/// never a global install in tests), so the runtime is current-thread: the
+/// relay's tasks and this test's run on the one thread the guard covers.
+#[tokio::test(flavor = "current_thread")]
 async fn the_journal_names_no_client() {
     let captured = Captured::default();
     let sink = captured.clone();
-    tracing::subscriber::set_global_default(proxenos_agora::logging::subscriber(None, move || {
-        sink.clone()
-    }))
-    .expect("this test owns its process's subscriber (nextest runs one test per process)");
+    let _guard =
+        tracing::subscriber::set_default(proxenos_agora::logging::subscriber(None, move || {
+            sink.clone()
+        }));
 
     let dir = tempfile::tempdir().unwrap();
     let paid = seat_id(dir.path(), "paid");

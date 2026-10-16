@@ -263,7 +263,10 @@ mod run_loop {
                     if let Some(service) = &relay_service {
                         let swept = gate.sweep(service.clients());
                         if swept.iter().any(|(_, found)| *found) {
-                            tracing::info!(?swept, "install sweep disconnected revoked-live connection(s)");
+                            tracing::info!(
+                                count = swept.iter().filter(|(_, found)| *found).count(),
+                                "install sweep disconnected revoked-live connection(s)"
+                            );
                         }
                     }
                 }
@@ -273,7 +276,10 @@ mod run_loop {
                     if let Some(service) = &relay_service {
                         let swept = gate.sweep(service.clients());
                         if swept.iter().any(|(_, found)| *found) {
-                            tracing::info!(?swept, "periodic re-sweep disconnected revoked-live connection(s)");
+                            tracing::info!(
+                                count = swept.iter().filter(|(_, found)| *found).count(),
+                                "periodic re-sweep disconnected revoked-live connection(s)"
+                            );
                         }
                     }
                 }

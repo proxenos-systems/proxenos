@@ -3079,20 +3079,20 @@ impl std::io::Write for Captured {
 /// for field names. Row ids are small integers no grep can tell apart from a
 /// timestamp digit; their removal is pinned by review, not here.
 ///
-/// The subscriber is installed process-wide, which is sound under nextest's
-/// process-per-test model (the repo's only runner).
+/// The subscriber is the thread-local `set_default` guard (the root
+/// workspace's F-51 rule: never a global install in tests); `#[tokio::test]`
+/// is current-thread, so every route runs on the thread it covers.
 #[tokio::test]
 async fn no_route_logs_a_per_root_identifier() {
     let captured = Captured::default();
     let sink = captured.clone();
-    tracing::subscriber::set_global_default(
+    let _guard = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_env_filter("info")
             .with_ansi(false)
             .with_writer(move || sink.clone())
             .finish(),
-    )
-    .expect("this test owns its process's subscriber (nextest runs one test per process)");
+    );
 
     let h = rail_harness().await;
     let txn = "2000000000000401";
