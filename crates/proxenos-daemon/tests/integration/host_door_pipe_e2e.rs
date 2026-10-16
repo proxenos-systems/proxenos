@@ -98,6 +98,14 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
         "a pipe named {stem}* already exists before the daemon starts"
     );
 
+    // The state directory is taken into custody (owner + SYSTEM, gortyn/phase-8
+    // review W44) BEFORE the seat's files are written, as an operator's first
+    // proxd start would: a directory written into first refuses at the open.
+    proxenos_store::Store::open(&state_path)
+        .await
+        .context("open the store")?
+        .close()
+        .await;
     let root_pub = state_path.join("mesh").join("root-pub.sec1");
     std::fs::create_dir_all(root_pub.parent().expect("has a parent"))?;
     std::fs::write(&root_pub, MeshRoot::generate().root_public_sec1())?;

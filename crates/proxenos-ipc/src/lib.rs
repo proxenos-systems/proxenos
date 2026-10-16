@@ -33,6 +33,10 @@ pub use error::IpcError;
 mod codec;
 #[cfg(any(unix, windows))]
 mod connection;
+// gortyn/phase-8 review W44: the Windows state directory's custody rule, the
+// platform-neutral decision (its tables run on every lane); the reads and
+// writes are `file_acl`'s.
+mod dir_custody;
 #[cfg(any(unix, windows))]
 mod listener;
 #[cfg(any(unix, windows))]
@@ -66,8 +70,14 @@ mod vsock;
 pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
 pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
+pub use dir_custody::{
+    BUILTIN_ADMINISTRATORS_SID, CustodyViolation, DaclEntry, ObjectSecurity, StateObject,
+    owner_only_dir_sddl, state_custody, state_dir_adoptable,
+};
 #[cfg(windows)]
 pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
+#[cfg(windows)]
+pub use file_acl::{adopt_owner_only_dir, create_owner_only_dir, read_object_security};
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(all(windows, any(test, feature = "test-seams")))]

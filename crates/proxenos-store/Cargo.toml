@@ -15,6 +15,13 @@ rustix.workspace = true
 time.workspace = true
 tracing.workspace = true
 
+# gortyn/phase-8 review W44: the state directory's owner + SYSTEM custody on
+# Windows — the Win32 ACL read/create/adopt is `proxenos-ipc`'s (this crate
+# stays `unsafe`-free). Windows-only; acyclic (proxenos-ipc depends on no
+# store crate).
+[target.'cfg(windows)'.dependencies]
+proxenos-ipc.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 tempfile.workspace = true

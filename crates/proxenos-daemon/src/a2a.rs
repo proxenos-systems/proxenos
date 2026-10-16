@@ -673,6 +673,11 @@ mod tests {
         static_peers: Vec<StaticPeer>,
         serve_inference: bool,
     ) -> Seat {
+        // The store opens before the seat's files are written, as proxd's does:
+        // on Windows the open takes the empty directory into owner + SYSTEM
+        // custody (gortyn/phase-8 review W44), and a directory files were
+        // written into before that refuses. `build_kernel` reopens it below.
+        Store::open(dir).await.unwrap().close().await;
         let mesh_dir = dir.join("mesh");
         std::fs::create_dir_all(&mesh_dir).unwrap();
         std::fs::write(dir.join("root-pub.sec1"), root.root_public_sec1()).unwrap();

@@ -620,6 +620,10 @@ mod tests {
         static_peers: Vec<StaticPeer>,
         serve_inference: bool,
     ) -> InfSeat {
+        // The store opens FIRST, as proxd's does: on Windows it takes the empty
+        // directory into owner + SYSTEM custody (gortyn/phase-8 review W44), and
+        // a directory files were written into before that refuses.
+        let store = Store::open(dir).await.unwrap();
         let mesh_dir = dir.join("mesh");
         std::fs::create_dir_all(&mesh_dir).unwrap();
         std::fs::write(dir.join("root-pub.sec1"), root.root_public_sec1()).unwrap();
@@ -636,7 +640,6 @@ mod tests {
             #[cfg(windows)]
             proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         }
-        let store = Store::open(dir).await.unwrap();
         let audit: Arc<dyn AuditLog> =
             Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
         let capabilities: Arc<dyn CapabilityEngine> = Arc::new(CapabilityEngineImpl::new(
