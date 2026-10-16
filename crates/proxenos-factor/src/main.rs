@@ -87,6 +87,11 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 /// core handler (systemd-coredump keeps it on disk), where the PIN's custody
 /// says it never goes. Run FIRST in every mode, before a prompt, the
 /// smart-card service or a file is touched; `Err` refuses, nothing spent.
+///
+/// On Linux the process is also made non-dumpable: the kernel ignores the
+/// core limit when `core_pattern` pipes to a handler, and only the dumpable
+/// flag stops it producing a core at all. It also takes the same uid's
+/// ptrace and `/proc/<pid>/mem` reach away.
 #[cfg(unix)]
 fn harden() -> rustix::io::Result<()> {
     use rustix::process::{Resource, Rlimit, setrlimit};
@@ -98,7 +103,10 @@ fn harden() -> rustix::io::Result<()> {
             current: Some(0),
             maximum: Some(0),
         },
-    )
+    )?;
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -201,6 +209,20 @@ mod tests {
         harden().expect("harden");
         let limit = getrlimit(Resource::Core);
         assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
+    }
+
+    /// S1, Linux: after `harden`, the process is not dumpable — the kernel
+    /// makes no core even for a piped `core_pattern`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn harden_makes_the_process_not_dumpable() {
+        use rustix::process::{DumpableBehavior, dumpable_behavior};
+
+        harden().expect("harden");
+        assert_eq!(
+            dumpable_behavior().expect("PR_GET_DUMPABLE"),
+            DumpableBehavior::NotDumpable
+        );
     }
 
     fn args(words: &[&str]) -> Vec<OsString> {
