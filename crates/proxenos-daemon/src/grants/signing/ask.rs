@@ -628,11 +628,16 @@ pub(super) async fn decide(
                 // that finds one at a hard limit of 0 warns, through the latch
                 // the startup line shares: once per process across both. No
                 // posture check: only `on` reaches this arm (`advisory` is
-                // `audit`'s, and at `off` `verdict_task` evaluates nothing).
+                // `audit`'s, and at `off` `verdict_task` evaluates nothing);
+                // that `audit`'s would-be ask and an identities read stay
+                // silent is pinned by `factor_sets::`
+                // `an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent`.
                 // `enrolled` pairs each factor with its kind's helper, so a
-                // YubiKey in it is both enrolled and served.
+                // YubiKey in it is both enrolled and served. The latch is read
+                // first: once it is spent, no ask pays for the getrlimit and
+                // the scan (the narrowed review's F7).
                 #[cfg(target_os = "linux")]
-                {
+                if !crate::approval::core_limit_warned() {
                     let yubikey = enrolled
                         .iter()
                         .any(|(e, _)| e.factor.kind == FactorKind::YubikeyPiv);

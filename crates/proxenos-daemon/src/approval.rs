@@ -101,6 +101,17 @@ impl Helpers {
     }
 }
 
+// The words of proxd's hard-core-limit-0 warning (`HARD_CORE_LIMIT_0`,
+// below) after its `approval: ` prefix, once: a macro because `concat!` takes
+// literals, not constants.
+macro_rules! hard_core_limit_0_body {
+    () => {
+        "the hard core-file limit is 0, so a crash in the PIN prompt can leave PIN digits in a \
+         crash report (e.g. Apport). Set the hard core limit to 1 for the user proxd runs as \
+         (still no core files); the YubiKey approval runbook says how to apply it."
+    };
+}
+
 /// proxd's warning when its own hard core-file limit is 0 and the PIN prompt
 /// can run ([`core_limit_warning`]; gortyn/7 Astra A1, operator ruling
 /// 2026-10-16), logged once per process, at startup or at the first ask that
@@ -108,16 +119,22 @@ impl Helpers {
 /// proxd's limits, and under a hard 0 it sets its core limit to 0, not 1, so a
 /// crash handler that ignores the limit (Apport) still receives a crashed PIN
 /// prompt's dump — none of its memory (the helper's dump filter is 0), but its
-/// registers. The operator-approved text, byte for byte, and the one copy in
-/// this crate; `proxenos-factor enroll` prints the same line from its own copy
-/// (`proxenos-factor/src/main.rs`), each pinned by a test in its crate: the
-/// one crate both link is `proxenos-piv-attestation`, a P7-15 pinned signing
-/// path.
+/// registers. The operator-approved text, byte for byte, pinned by this
+/// crate's own test. It speaks for proxd's limit only: `proxenos-factor
+/// enroll` prints its own line, about its own limit (operator ruling
+/// 2026-10-16), so the two crates' texts differ by design.
+///
+/// Test-only: proxd logs the body ([`HARD_CORE_LIMIT_0_BODY`]) under the
+/// `approval` target, which its subscriber renders as `approval: `. This is
+/// that prefix and the body joined by `concat!`, so the rendered line is the
+/// approved text with no runtime strip (the narrowed review's F5).
+#[cfg(test)]
+pub(crate) const HARD_CORE_LIMIT_0: &str = concat!("approval: ", hard_core_limit_0_body!());
+
+/// What proxd logs at WARN under the `approval` target: the approved text
+/// without the `approval: ` the target renders as.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
-                                 prompt can leave PIN digits in a crash report (e.g. Apport). Set \
-                                 the hard core limit to 1 for the user proxd runs as (still no \
-                                 core files) and restart proxd; see the YubiKey approval runbook.";
+const HARD_CORE_LIMIT_0_BODY: &str = hard_core_limit_0_body!();
 
 /// The warning, due only where the PIN prompt can run this boot (operator
 /// ruling 2026-10-16): posture `on`, the YubiKey helper resolved, a
@@ -129,15 +146,16 @@ pub(crate) const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit i
 /// map holds the YubiKey helper's path on every Linux proxd whose executable
 /// resolves (existence unchecked, `runner::helpers_beside`), so the helper
 /// alone put it on every hard-0 Linux host, enrolled or not, at any posture. A
-/// YubiKey enrolled after startup hears the same line from `enroll` itself,
-/// and from proxd at the first ask that finds it (`warn_core_limit_once`).
+/// YubiKey enrolled after startup is covered by the ask: the first ask that
+/// finds it warns of proxd's limit (`warn_core_limit_once`). `enroll` speaks
+/// only for its own limit, which can differ from proxd's.
 ///
 /// The caller passes the facts, so the decision is one table: whether the
 /// helper map has `yubikey_piv`, whether the enrollment read found a usable
 /// `yubikey_piv` entry, and the hard limit — `None` is no limit (rustix reads
 /// `RLIM_INFINITY` as `None`); an unknown limit would be read the same way,
-/// silent. Every lane, like the hex helpers below: only its caller is
-/// Linux-only.
+/// silent. The text it returns is the body proxd logs. Every lane, like the
+/// hex helpers below: only its caller is Linux-only.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn core_limit_warning(
     posture: proxenos_kernel::EnforcePosture,
@@ -149,18 +167,23 @@ fn core_limit_warning(
         && yubikey_helper
         && yubikey_enrolled
         && hard == Some(0))
-    .then_some(HARD_CORE_LIMIT_0)
+    .then_some(HARD_CORE_LIMIT_0_BODY)
 }
 
-/// Logs [`HARD_CORE_LIMIT_0`] at WARN where [`core_limit_warning`] is due, at
-/// most once per process (operator ruling 2026-10-16). Two sites decide it,
-/// each from the facts it holds: the startup line ([`log_startup`]), and the
-/// ask (`grants::signing::ask::decide`), because enrolling after startup is
-/// the primary flow and the startup line cannot see a YubiKey enrolled later.
-/// They share this one latch, so a startup warning silences every ask, and
-/// after a silent startup the first ask that finds it due warns and no later
-/// ask does. A call that is not due leaves the latch unspent. Linux only, like
-/// both callers.
+/// Whether the hard-core-limit-0 warning has been logged: the one latch both
+/// sites share (`warn_core_limit_once`), process-global, never reset.
+#[cfg(target_os = "linux")]
+static CORE_LIMIT_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Logs [`HARD_CORE_LIMIT_0_BODY`] at WARN under the `approval` target where
+/// [`core_limit_warning`] is due, at most once per process (operator ruling
+/// 2026-10-16). Two sites decide it, each from the facts it holds: the startup
+/// line ([`log_startup`]), and the ask (`grants::signing::ask::decide`),
+/// because enrolling after startup is the primary flow and the startup line
+/// cannot see a YubiKey enrolled later. They share this one latch, so a
+/// startup warning silences every ask, and after a silent startup the first
+/// ask that finds it due warns and no later ask does. A call that is not due
+/// leaves the latch unspent. Linux only, like both callers.
 #[cfg(target_os = "linux")]
 pub(crate) fn warn_core_limit_once(
     posture: proxenos_kernel::EnforcePosture,
@@ -168,18 +191,43 @@ pub(crate) fn warn_core_limit_once(
     yubikey_enrolled: bool,
     hard: Option<u64>,
 ) {
-    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let Some(warning) = core_limit_warning(posture, yubikey_helper, yubikey_enrolled, hard) else {
         return;
     };
     // `swap`, not a load then a store: two asks at once log it once.
-    if WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    if CORE_LIMIT_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    // The target already renders as `approval: `, so the line reads as the
-    // approved text once, not as "approval: approval: …".
-    let text = warning.strip_prefix("approval: ").unwrap_or(warning);
-    tracing::warn!(target: "approval", "{text}");
+    tracing::warn!(target: "approval", "{warning}");
+}
+
+/// Whether this process has logged the warning. The ask reads it before it
+/// gathers the facts, so once the latch is spent no ask pays for a getrlimit
+/// and a scan of the enrolled list (the narrowed review's F7). A shortcut
+/// only: `warn_core_limit_once`'s `swap` still decides, so a stale `false`
+/// costs one wasted gather, never a second line.
+#[cfg(target_os = "linux")]
+pub(crate) fn core_limit_warned() -> bool {
+    CORE_LIMIT_WARNED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Fails the calling test at once outside nextest (the narrowed review's F8).
+/// The tests that lower this process's hard core-file limit, or rely on the
+/// latch above, are correct only in a process of their own: under a runner
+/// that runs a binary's tests as threads of one process (`cargo test`, most
+/// IDE runners) one test's hard 0 or spent latch leaks into the next, which
+/// then fails for the wrong reason or skips. nextest runs each test in its
+/// own process and sets `NEXTEST` there (measured with 0.9.137, beside
+/// `NEXTEST_EXECUTION_MODE=process-per-test`; `cargo test` sets neither).
+/// Called first, before the test touches either.
+#[cfg(all(test, unix))]
+pub(crate) fn needs_one_process_per_test() {
+    assert!(
+        std::env::var_os("NEXTEST").is_some(),
+        "needs nextest's one process per test (run it with `cargo nextest run`): it lowers \
+         this process's hard core-file limit or relies on the once-per-process warning latch, \
+         which leak between tests that share a process"
+    );
 }
 
 /// The `[approval]` table resolved.
@@ -713,15 +761,16 @@ mod tests {
     /// YubiKey enrolled — and the hard core limit is 0: of every combination
     /// of the four, exactly that one (silent at 1, at any larger value and
     /// with no limit, `None`). Its text is the operator-approved line byte for
-    /// byte, which `proxenos-factor enroll` prints from its own copy, pinned
-    /// to the same text in that crate.
+    /// byte, proxd's alone (`proxenos-factor enroll` prints its own line, about
+    /// its own limit), joined from the `approval: ` its target renders as and
+    /// the body `core_limit_warning` returns, which proxd logs.
     #[test]
     fn the_core_limit_warning_is_due_at_a_hard_limit_of_0_only_where_the_pin_prompt_can_run() {
         use proxenos_kernel::EnforcePosture::{Audit, Off, On};
         const APPROVED: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
                                 prompt can leave PIN digits in a crash report (e.g. Apport). Set \
                                 the hard core limit to 1 for the user proxd runs as (still no \
-                                core files) and restart proxd; see the YubiKey approval runbook.";
+                                core files); the YubiKey approval runbook says how to apply it.";
         assert_eq!(HARD_CORE_LIMIT_0, APPROVED);
         let mut due = Vec::new();
         for posture in [Off, Audit, On] {
@@ -729,7 +778,7 @@ mod tests {
                 for enrolled in [false, true] {
                     for hard in [Some(0), Some(1), Some(4096), Some(u64::MAX), None] {
                         if let Some(text) = core_limit_warning(posture, helper, enrolled, hard) {
-                            assert_eq!(text, APPROVED);
+                            assert_eq!(format!("approval: {text}"), APPROVED);
                             due.push((posture, helper, enrolled, hard));
                         }
                     }
@@ -747,7 +796,8 @@ mod tests {
     /// `enroll` writes). Silent at `audit` and at `off`; with nothing enrolled
     /// or only Touch ID; with the YubiKey enrolled but only another kind's
     /// helper or none; and while the hard limit is nonzero. Never off Linux.
-    /// The test lowers its own process's limit (nextest runs each test alone)
+    /// The test lowers its own process's limit (nextest runs each test alone,
+    /// and outside nextest the test fails first, `needs_one_process_per_test`)
     /// after the row that needs it nonzero; a runner already at 0 skips that
     /// row and says so. Row (1) runs last: its warning spends the process's
     /// one (`warn_core_limit_once`), so a silent row after it would be silent
@@ -755,6 +805,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_startup_warns_on_linux_at_a_hard_core_limit_of_0_only_where_the_pin_prompt_can_run() {
+        needs_one_process_per_test();
         use std::os::unix::fs::PermissionsExt as _;
 
         use enrollment::tests::{token_580, v2_name, v2_value, valid_json};

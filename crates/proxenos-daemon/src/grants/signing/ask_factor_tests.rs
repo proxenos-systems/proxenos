@@ -937,15 +937,15 @@ async fn a_refusal_after_startup_warns_once_and_again_only_when_it_changes() {
 // startup line's
 // ============================================================================
 
-/// A rig at `on` whose only factor kind is the YubiKey's, served by the rig's
-/// puppet, read from `state`'s factors directory — the one `log_startup`
-/// reads — so a test runs the startup line and the asks over one enrollment.
-/// Nothing is enrolled until the test writes the token's file (its key is
-/// the one `Yk::approve` signs with). The factors directory, and the helpers
-/// the startup line is handed.
-fn yubikey_rig(state: &Path) -> (Arc<Rig>, Yk, PathBuf, Helpers) {
+/// A rig at `posture` whose only factor kind is the YubiKey's, served by the
+/// rig's puppet, read from `state`'s factors directory — the one
+/// `log_startup` reads — so a test runs the startup line and the asks over
+/// one enrollment. Nothing is enrolled until the test writes the token's file
+/// (its key is the one `Yk::approve` signs with). The factors directory, and
+/// the helpers the startup line is handed.
+fn yubikey_rig(state: &Path, posture: EnforcePosture) -> (Arc<Rig>, Yk, PathBuf, Helpers) {
     let mut rig = Rig::build(
-        EnforcePosture::On,
+        posture,
         30,
         Duration::from_millis(200),
         Helper::Puppet,
@@ -1010,7 +1010,8 @@ fn hard_0_lines(log: &tempfile::NamedTempFile) -> usize {
     lines.len()
 }
 
-/// This process's hard core limit to 0 (nextest runs each test alone).
+/// This process's hard core limit to 0: each caller runs alone in its process
+/// (`needs_one_process_per_test`, first in each test).
 fn hard_core_limit_0() {
     use rustix::process::{Resource, Rlimit, setrlimit};
     setrlimit(
@@ -1032,9 +1033,10 @@ const ONCE_ON_LINUX: usize = if cfg!(target_os = "linux") { 1 } else { 0 };
 /// sites share one latch, so the process warns once.
 #[tokio::test]
 async fn after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0() {
+    crate::approval::needs_one_process_per_test();
     hard_core_limit_0();
     let state = tempfile::tempdir().unwrap();
-    let (rig, yk, factors, helpers) = yubikey_rig(state.path());
+    let (rig, yk, factors, helpers) = yubikey_rig(state.path(), EnforcePosture::On);
     enroll_token_key(&factors, &token_key());
     let (log, _guard) = capture_warnings();
     startup(state.path(), &helpers);
@@ -1052,9 +1054,10 @@ async fn after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0() {
 /// second ask does not.
 #[tokio::test]
 async fn after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once() {
+    crate::approval::needs_one_process_per_test();
     hard_core_limit_0();
     let state = tempfile::tempdir().unwrap();
-    let (rig, yk, factors, helpers) = yubikey_rig(state.path());
+    let (rig, yk, factors, helpers) = yubikey_rig(state.path(), EnforcePosture::On);
     let (log, _guard) = capture_warnings();
     startup(state.path(), &helpers);
     assert_eq!(hard_0_lines(&log), 0, "nothing enrolled at startup: silent");
@@ -1073,12 +1076,13 @@ async fn after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once() {
 #[tokio::test]
 async fn an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due() {
     use rustix::process::{Resource, getrlimit};
+    crate::approval::needs_one_process_per_test();
     if getrlimit(Resource::Core).maximum == Some(0) {
         println!("SKIP: this runner's hard core limit is already 0");
         return;
     }
     let state = tempfile::tempdir().unwrap();
-    let (rig, yk, factors, helpers) = yubikey_rig(state.path());
+    let (rig, yk, factors, helpers) = yubikey_rig(state.path(), EnforcePosture::On);
     enroll_token_key(&factors, &token_key());
     let (log, _guard) = capture_warnings();
     startup(state.path(), &helpers);
@@ -1092,5 +1096,57 @@ async fn an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_du
         hard_0_lines(&log),
         ONCE_ON_LINUX,
         "the silent ask left the process's one warning unspent"
+    );
+}
+
+/// Silent where no PIN prompt can run, and the latch left unspent (the
+/// narrowed review's F2): at a hard core limit of 0 with the token enrolled
+/// and its helper served, an identities read at `on` (`Approvals::can_ask`,
+/// the read behind the door's pointer) logs nothing, nor does `audit`'s
+/// would-be ask — judged as `on` would judge it, signed with no helper —
+/// though each reads the enrollment an ask reads. The next ask at `on` then
+/// warns (on Linux): neither spent the process's one warning. The read runs
+/// first, so a warning moved into `Approvals::enrolled` fails there, and one
+/// moved above `decide`'s advisory arm fails at the would-be ask.
+#[tokio::test]
+async fn an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent() {
+    crate::approval::needs_one_process_per_test();
+    hard_core_limit_0();
+    let (log, _guard) = capture_warnings();
+
+    let state = tempfile::tempdir().unwrap();
+    let (rig, yk, factors, _) = yubikey_rig(state.path(), EnforcePosture::On);
+    enroll_token_key(&factors, &token_key());
+    assert!(
+        rig.approvals.can_ask(AgentApproval::Prompt).await,
+        "the read finds the served token"
+    );
+    assert_eq!(hard_0_lines(&log), 0, "an identities read: silent");
+
+    let audit_state = tempfile::tempdir().unwrap();
+    let (audit, _, audit_factors, _) = yubikey_rig(audit_state.path(), EnforcePosture::Audit);
+    enroll_token_key(&audit_factors, &token_key());
+    audit.install(&[allowance("allow").uses(3)]);
+    let decision = audit
+        .sign(sandbox(1), audit.inputs(&Rig::line(), "A", audit.withdrawal()))
+        .await;
+    assert_eq!(decision.verdict, SigningVerdict::Sign);
+    assert!(
+        matches!(
+            audit.row(sandbox(1)),
+            Row::Allowed(ref row) if row.advisory && row.human_in_loop == Some(true)
+        ),
+        "the would-be ask's advisory allow: {:?}",
+        audit.row(sandbox(1))
+    );
+    assert!(audit.started().is_empty(), "audit ran no helper");
+    assert_eq!(hard_0_lines(&log), 0, "audit's would-be ask: silent");
+
+    rig.install(&[allowance("allow").uses(3)]);
+    approved_ask(&rig, &yk, &Rig::line(), 1).await;
+    assert_eq!(
+        hard_0_lines(&log),
+        ONCE_ON_LINUX,
+        "neither the read nor the would-be ask spent the warning"
     );
 }
