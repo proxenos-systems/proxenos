@@ -908,7 +908,8 @@ async fn main() -> anyhow::Result<()> {
         // naming the probe finding — never a silent container downgrade.
         {
             use proxenos_sandbox::backend::firecracker::{
-                FirecrackerBackend, FirecrackerBackendDeps, probe_host,
+                FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
+                probe_kvm, tier_decision,
             };
             // R3: an opened 9p fid can own two host fds. Admission derives a
             // daemon-wide share capacity from the ACTUAL post-raise soft
@@ -929,14 +930,15 @@ async fn main() -> anyhow::Result<()> {
             // path override: the embedded image is the only source, so a real
             // sandbox always runs the SHA-256-validated guest (an env override
             // would bypass that validation). The tier is OFFERED iff the probe
-            // passes AND the image unpacked.
+            // passes AND the image unpacked; every check runs, so an ABSENT
+            // reason names each missing prerequisite (`future/0185`).
             let image_ready = matches!(
                 firecracker_unpack,
                 proxenos_sandbox::UnpackOutcome::Unpacked { .. }
                     | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
             );
-            match (probe_host(&fc_binary), image_ready) {
-                (Ok(()), true) => {
+            match tier_decision(probe_kvm(), probe_binary_version(&fc_binary), image_ready) {
+                TierDecision::Offered => {
                     let paths =
                         proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
                     let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
@@ -973,17 +975,12 @@ async fn main() -> anyhow::Result<()> {
                     );
                     registry = registry.with_firecracker(fc);
                 }
-                (Ok(()), false) => {
-                    let reason = "embedded Firecracker guest image is empty — build proxd with \
-                                  PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<path to \
-                                  proxenos-firecracker-guest.tar.zst> (assets/firecracker-guest/\
-                                  build.sh)";
+                // WARN on every arm: an operator reads this line to learn why
+                // a `NativeVm` create refuses; the reason itself says whether
+                // the host has `/dev/kvm` at all.
+                TierDecision::Absent(reason) => {
                     tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
-                    registry = registry.with_vm_tier_absent_reason(reason.to_string());
-                }
-                (Err(probe_err), _) => {
-                    tracing::info!("firecracker (micro-VM) tier ABSENT: {probe_err}");
-                    registry = registry.with_vm_tier_absent_reason(probe_err.to_string());
+                    registry = registry.with_vm_tier_absent_reason(reason);
                 }
             }
         }
