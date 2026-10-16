@@ -2301,6 +2301,20 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
   retry_verify verify-garbled.out "$(retry_seam 'printf "unexpected\n"')" || true
   chk 'verify that cannot read the boot job says so' \
     "$(grep -c 'whether its rollback still runs is unknown' "$retry_root/verify-garbled.out" || true)" 1
+  # `print` fails some other way than "Could not find service": unknown,
+  # naming the job, never "run revert".
+  retry_verify verify-print-error.out "$(retry_seam 'printf "Bad request.\n" >&2; exit 5')" || true
+  chk 'verify whose launchctl print fails otherwise says unknown and names the job' \
+    "$(grep -cF "whether its rollback still runs is unknown (launchctl print system/$(deadman_label "$retry_generation");" \
+      "$retry_root/verify-print-error.out" || true)" 1
+  # A malformed timer record (pid not a number) is unknown, naming the file,
+  # even with the boot job absent.
+  printf 'pid=not-a-pid\ngeneration=%s\ntimer_token=fixture\ntimer_boot=fixture-boot\ntimer_start=start-1\n' \
+    "$retry_generation" >"$retry_state/deadman-$retry_generation.pid"
+  retry_verify verify-bad-pid.out "$(retry_seam "$job_absent")" || true
+  chk 'verify with a malformed timer pid file says unknown and names it' \
+    "$(grep -cF "the timer in $retry_state/deadman-$retry_generation.pid): if it is not running, run revert" \
+      "$retry_root/verify-bad-pid.out" || true)" 1
   printf 'pid=%s\ngeneration=%s\ntimer_token=fixture\ntimer_boot=fixture-boot\ntimer_start=start-%s\n' \
     "$$" "$retry_generation" "$$" >"$retry_state/deadman-$retry_generation.pid"
   retry_verify verify-timer.out "$(retry_seam "$job_absent")" || true

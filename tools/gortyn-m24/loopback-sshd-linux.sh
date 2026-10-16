@@ -1787,6 +1787,22 @@ if [[ "$self_test" == 1 ]]; then
     --listen-cmd "$lo" --unit-state-cmd "$running" verify >"$retry_root/verify-running.out" 2>&1 || true
   chk 'verify while a rollback runs says it is running' \
     "$(grep -c 'its rollback is running' "$retry_root/verify-running.out" || true)" 1
+  # The boot path: the Type=oneshot boot unit reads `activating` while its
+  # rollback runs, the timer's service inactive.
+  boot_running='case "$1" in proxenos-loopback-deadman-boot-*.service) echo activating; exit 3 ;; *) echo inactive; exit 3 ;; esac'
+  SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" \
+    --listen-cmd "$lo" --unit-state-cmd "$boot_running" verify >"$retry_root/verify-boot.out" 2>&1 || true
+  chk 'verify while the boot callback runs says it is running' \
+    "$(grep -c 'its rollback is running' "$retry_root/verify-boot.out" || true)" 1
+  # systemctl cannot answer for the timer's service (no output, status 1, as
+  # when the bus is unreachable): unknown, naming both units, never "run
+  # revert" on the boot unit's inactive alone.
+  timer_unreadable='case "$1" in proxenos-loopback-deadman-boot-*.service) echo inactive; exit 3 ;; *) exit 1 ;; esac'
+  SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" \
+    --listen-cmd "$lo" --unit-state-cmd "$timer_unreadable" verify >"$retry_root/verify-unknown.out" 2>&1 || true
+  chk 'verify that cannot read the timer service says unknown and names both units' \
+    "$(grep -cF "whether its rollback still runs is unknown (systemctl status $(deadman_unit "$race_generation").service $(boot_unit_name "$race_generation")):" \
+      "$retry_root/verify-unknown.out" || true)" 1
   rmdir "$retry_dir/10-proxenos-loopback.conf"
   if "$0" --prefix "$retry_root" --dry-run "${identity_args[@]}" --generation "$race_generation" revert \
       >"$retry_root/revert-again.out" 2>&1; then
