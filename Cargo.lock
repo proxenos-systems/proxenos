@@ -5558,6 +5558,7 @@ dependencies = [
  "http",
  "iroh",
  "iroh-relay",
+ "p256",
  "proptest",
  "prost",
  "proxenos-ipc",
