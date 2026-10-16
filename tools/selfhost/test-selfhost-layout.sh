@@ -158,12 +158,13 @@ drive factor-prune '
   echo "RESULT=$(cat "$(beside_daemon)/proxenos-factor")"'
 expect factor-prune 'RESULT=factor-a'
 
-# One stamp, two installs (every dirty tree at a sha stamps `<sha>-dirty`, and
-# a same-sha rebuild reuses its stamp): the second build carries no YubiKey
-# helper and no VMM, so neither of the first build's may stay beside its proxd.
+# One unreferenced stamp, two installs (every dirty tree at a sha stamps
+# `<sha>-dirty`): the second build carries no YubiKey helper and no VMM, so
+# neither of the first build's may stay beside its proxd. Current and lkg
+# stamps are protected separately below.
 drive same-stamp-drops-stale '
   ARTIFACT_STAMP=ffff0001-dirty; FACTOR_BUILT="$FIX/factor-a"; FIRECRACKER_BUILT="$FIX/vmm-a"
-  point_current "$(stamp)"
+  stamp >/dev/null
   FACTOR_BUILT=""; FIRECRACKER_BUILT=""
   point_current "$(stamp)"
   d="$(beside_daemon)"
@@ -181,13 +182,51 @@ drive same-stamp-drops-stale-approval '
   printf "#!/bin/sh\nexit 0\n" >"$REPO_ROOT/scripts/codesign-proxd-macos.sh"
   chmod +x "$REPO_ROOT/scripts/codesign-proxd-macos.sh"
   ARTIFACT_STAMP=ffff0002-dirty; HELPER_BUILT="$FIX/factor-a"
-  point_current "$(stamp)"
+  stamp >/dev/null
   [ -e "$BUILDS_DIR/ffff0002-dirty/proxenos-approval" ] || { echo "the first build has no helper"; exit 1; }
   HELPER_BUILT="$FIX/none"
   point_current "$(stamp)"
   [ -e "$BUILDS_DIR/ffff0002-dirty/proxenos-approval" ] && { echo "the earlier build'"'"'s helper stayed"; exit 1; }
   echo RESULT=none'
 expect same-stamp-drops-stale-approval 'RESULT=none'
+
+# A failed update must leave current's bytes alone. A dirty rebuild shares
+# its stamp with the running build; refuse before copying or smoke, rather
+# than replace the helper the old daemon will resolve at its next ask.
+drive same-stamp-refuses-current '
+  ARTIFACT_STAMP=ffff0003-dirty; FACTOR_BUILT="$FIX/factor-a"
+  point_current "$(stamp)"
+  require_os() { :; }; ensure_dirs() { :; }; ensure_config() { :; }
+  acquire() { BUILT="$FIX/vmm-b"; FACTOR_BUILT=""; }
+  smoke() { touch "$SELFHOST_HOME/smoked"; return 1; }
+  svc_restart() { echo "unexpected service restart"; exit 1; }
+  # Run outside an OR-list so selfhost retains its production errexit
+  # semantics; testing the function itself with `||` disables them in Bash.
+  cmd_update & job=$!
+  rc=0; wait "$job" || rc=$?
+  [ "$rc" -ne 0 ] || { echo "update accepted a current stamp"; exit 1; }
+  [ "$(cat "$CURRENT")" = proxd ] || { echo "current daemon overwritten"; exit 1; }
+  [ "$(cat "$(beside_daemon)/proxenos-factor")" = factor-a ] || { echo "current helper changed"; exit 1; }
+  [ ! -e "$SELFHOST_HOME/smoked" ] || { echo "reached smoke before refusing"; exit 1; }
+  echo RESULT=preserved'
+expect same-stamp-refuses-current 'RESULT=preserved'
+
+# A candidate can also collide with the promoted rollback target while a
+# different build is current. Preserve that recovery set, including helper
+# and provenance, before stamp installs any file or removes a stale helper.
+drive same-stamp-refuses-lkg '
+  ARTIFACT_STAMP=ffff0004-dirty; FACTOR_BUILT="$FIX/factor-a"
+  old="$(stamp)"; ln -sfn "$old" "$LKG"
+  cp "$old.origin" "$SELFHOST_HOME/old-origin"
+  ARTIFACT_STAMP=ffff0005; point_current "$(stamp)"
+  ARTIFACT_STAMP=ffff0004-dirty; BUILT="$FIX/vmm-b"; FACTOR_BUILT=""
+  rc=0; (stamp) || rc=$?
+  [ "$rc" -ne 0 ] || { echo "stamp accepted the rollback target"; exit 1; }
+  [ "$(cat "$LKG")" = proxd ] || { echo "rollback daemon overwritten"; exit 1; }
+  [ "$(cat "$BUILDS_DIR/ffff0004-dirty/proxenos-factor")" = factor-a ] || { echo "rollback helper changed"; exit 1; }
+  cmp "$old.origin" "$SELFHOST_HOME/old-origin" || { echo "rollback provenance changed"; exit 1; }
+  echo RESULT=preserved'
+expect same-stamp-refuses-lkg 'RESULT=preserved'
 
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-layout: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-layout: every row PASSED'

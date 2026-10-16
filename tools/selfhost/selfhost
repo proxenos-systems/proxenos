@@ -1089,6 +1089,14 @@ stamp() {
     stamp="$(git_stamp)"
     stamped="$BIN_DIR/proxd-$stamp"
     build_dir="$BUILDS_DIR/$stamp"
+    # Dirty rebuilds share a stamp. Reusing the running build's directory
+    # changes its helper before smoke/restart; reusing lkg destroys the
+    # rollback target even if smoke subsequently rejects the candidate.
+    # Refuse before touching any bytes in either referenced set. An
+    # unreferenced stamp can still be rebuilt (and drops stale siblings).
+    if [ "$stamp" = "$(link_sha "$CURRENT")" ] || [ "$stamp" = "$(link_sha "$LKG")" ]; then
+        die "refusing to overwrite build $stamp: it is current or last-known-good; commit changes or install a different build first (use rollback to select lkg)"
+    fi
     mkdir -p "$build_dir"
     install_file "$BUILT" "$build_dir/proxd"
     if [ "$OS" = Darwin ]; then

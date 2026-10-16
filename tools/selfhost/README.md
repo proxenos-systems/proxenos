@@ -211,7 +211,8 @@ A bundle containing the fix then supplies the updater for later invocations.
    build moving to main) cannot be ordered from here: it installs with a
    warning, and `selfhost rollback` restores the last promoted-good build
    (`lkg`), which can differ from the previously running build. Identical
-   commits may be reinstalled. Skipped when there is no running build or its
+   commits pass this ancestry check; the stamp check below still protects
+   current and `lkg`. Skipped when there is no running build or its
    stamp is dirty; skipped with a warning when the comparison is unavailable;
    overridden per run by `SELFHOST_ALLOW_DOWNGRADE=1`.
 6. **Smoke** — the existing isolated boot, exactly as for a local build.
@@ -225,6 +226,12 @@ being exact about, because both are easy to overstate:
 - A candidate *is* written into `bin/` as `proxd-<sha>` before smoke runs —
   smoke boots that stamped copy. What smoke gates is the **swap**: `current`
   does not move, and the service is not restarted, until it passes.
+- A stamp already named by `current` or `lkg` is refused before any of its
+  files change. Dirty rebuilds at one commit share `<sha>-dirty`; reusing
+  that directory would change a running daemon's helper before smoke and
+  destroy its rollback copy. Commit the changes or install a different
+  build first; use `rollback` to select the existing `lkg`. An unreferenced
+  stamp can still be rebuilt, removing any helpers the new build lacks.
 
 **Prerequisites:** `gh`, authenticated. It is needed for `latest` and tag
 fetches *and* to verify provenance on a local file, so a local path is not
