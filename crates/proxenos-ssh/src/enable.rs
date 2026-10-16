@@ -336,18 +336,28 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
 /// `enable` would derive is not checked here either — it needs the daemon's
 /// socket path. Where the plain update cannot apply after all, `enable`
 /// refuses and names `--force` itself. A later template change gets this for
-/// free by giving its old form a [`IncludeForm::stale_reason`] — as long as
-/// that form's hook argument differs from every form this build writes, since
-/// the form is read from the hook line (pinned in
-/// `each_quoting_form_renders_its_own_hook_argument_and_match_line`).
+/// free by giving its old form a [`IncludeForm::stale_reason`]. The form is
+/// read from the hook line, so a hand-edited stale include warns too — as long
+/// as that form's hook argument differs from every form this build writes
+/// (pinned in `each_quoting_form_renders_its_own_hook_argument_and_match_line`).
+/// A stale form that shares one ([`IncludeForm::WindowsOldDoorNote`], whose
+/// only difference is a comment) is found by reproducing the whole file, so
+/// only an unedited one warns.
 pub fn stale_include_warning(
     path: &Path,
     current_exe: Option<&Path>,
     on_windows: bool,
 ) -> Option<String> {
     let existing = std::fs::read_to_string(path).ok()?;
-    let (exe, flags, form) = embedded_hook(&existing)?;
-    form.stale_reason()?;
+    let (exe, flags, hook_form) = embedded_hook(&existing)?;
+    // A stale form whose hook argument is a current one's
+    // ([`IncludeForm::WindowsOldDoorNote`]) is found by reproduction only.
+    let form = if hook_form.stale_reason().is_some() {
+        hook_form
+    } else {
+        unedited_generated_form(&existing, on_windows)
+            .filter(|form| form.stale_reason().is_some())?
+    };
     let door = embedded_identity_agent(&existing).is_some();
     let identity_agent = if door { " --identity-agent" } else { "" };
     let plain_update = unedited_generated_form(&existing, on_windows) == Some(form)
@@ -867,13 +877,33 @@ enum IncludeForm {
     /// but its hook line (` dial "%h"`) reads as this form, so `dial` warns
     /// about it too (with `--force`).
     Legacy,
+    /// [`IncludeForm::Windows`] as this build's predecessors on the phase-8
+    /// branch wrote it (through `e00a5240`): the same hooks and Match line,
+    /// but the live `IdentityAgent` line's comment carried the Unix text — a
+    /// stale line "points at nothing" — where a Windows door is a pipe NAME
+    /// another local account can hold (gortyn/phase-8 review W37). STALE, and
+    /// only on Windows, where it was written. It differs from
+    /// [`IncludeForm::Windows`] only under a door: without one the two render
+    /// the same bytes, and [`IncludeForm::ALL`] lists the current form first,
+    /// so such a file reads as current. Its hook argument IS the current
+    /// Windows one, so `dial` cannot read it from the hook line: it finds it
+    /// by reproduction instead ([`stale_include_warning`]), so a hand-edited
+    /// one draws no `dial` warning (the #667 round).
+    WindowsOldDoorNote,
 }
 
 impl IncludeForm {
     /// Every form, in ONE place: the hook-line reader, recognition and the
     /// stale checks all iterate this. A new form goes here; the exhaustive
     /// matches below make it decide the rest.
-    const ALL: [IncludeForm; 3] = [IncludeForm::Unix, IncludeForm::Windows, IncludeForm::Legacy];
+    /// [`IncludeForm::Windows`] precedes [`IncludeForm::WindowsOldDoorNote`]:
+    /// the hook-line reader and recognition take the first match.
+    const ALL: [IncludeForm; 4] = [
+        IncludeForm::Unix,
+        IncludeForm::Windows,
+        IncludeForm::Legacy,
+        IncludeForm::WindowsOldDoorNote,
+    ];
 
     /// The form this build writes. Pure, with `cfg!(windows)` passed IN at
     /// the call site, so a table renders both arms on every lane.
@@ -886,12 +916,24 @@ impl IncludeForm {
     }
 
     /// Every form this build recognizes as one a proxenos-ssh wrote on this
-    /// platform: the form it writes, and each stale one.
+    /// platform: the form it writes, and each stale one written there.
     fn recognized(on_windows: bool) -> impl Iterator<Item = Self> {
         let current = Self::for_platform(on_windows);
         Self::ALL
             .into_iter()
-            .filter(move |&form| form == current || form.stale_reason().is_some())
+            .filter(move |&form| form == current || form.stale_on(on_windows))
+    }
+
+    /// Whether this is a stale form an earlier proxenos-ssh wrote on this
+    /// platform: [`IncludeForm::Legacy`] on both,
+    /// [`IncludeForm::WindowsOldDoorNote`] on Windows only. Exhaustive, so a
+    /// new form has to decide.
+    fn stale_on(self, on_windows: bool) -> bool {
+        match self {
+            IncludeForm::Unix | IncludeForm::Windows => false,
+            IncludeForm::Legacy => true,
+            IncludeForm::WindowsOldDoorNote => on_windows,
+        }
     }
 
     /// For a form this build recognizes but no longer writes, the risk its
@@ -904,6 +946,10 @@ impl IncludeForm {
                 "a HostName holding `\"` could break out of the hooks' `\"%h\"` — into the \
                  shell on OpenSSH 8.5–9.8, or into extra arguments on Windows",
             ),
+            IncludeForm::WindowsOldDoorNote => Some(
+                "the `IdentityAgent` line's comment said a stale line points at nothing; on \
+                 Windows it names a pipe ANOTHER local account can hold",
+            ),
         }
     }
 
@@ -912,7 +958,7 @@ impl IncludeForm {
     fn host_arg(self) -> &'static str {
         match self {
             IncludeForm::Unix => "-- '%h'",
-            IncludeForm::Windows => "-- \"%h\"",
+            IncludeForm::Windows | IncludeForm::WindowsOldDoorNote => "-- \"%h\"",
             IncludeForm::Legacy => "\"%h\"",
         }
     }
@@ -974,7 +1020,9 @@ fn render_include_parts(
 ) -> String {
     let (hosts, quoting_note) = match form {
         IncludeForm::Unix => (SINGLE_QUOTED_HOSTS, UNIX_QUOTING_NOTE),
-        IncludeForm::Windows => (DOUBLE_QUOTED_HOSTS, WINDOWS_QUOTING_NOTE),
+        IncludeForm::Windows | IncludeForm::WindowsOldDoorNote => {
+            (DOUBLE_QUOTED_HOSTS, WINDOWS_QUOTING_NOTE)
+        }
         IncludeForm::Legacy => (DOUBLE_QUOTED_HOSTS, LEGACY_QUOTING_NOTE),
     };
     let host_arg = form.host_arg();
@@ -1000,7 +1048,9 @@ fn render_include_parts(
     // a stale line points at nothing; Windows' is a pipe NAME another local
     // account can hold. Only the Windows form says so — the Unix and Legacy
     // texts stay byte-identical, so `unedited_generated_form` still reads
-    // every include they wrote as ours.
+    // every include they wrote as ours, and the Windows include written
+    // before this text is `WindowsOldDoorNote`, the Unix text under the
+    // Windows hooks, byte for byte.
     let stale_door = match form {
         IncludeForm::Windows => {
             "    # and do that BEFORE unsetting the daemon's forward seat: on Windows\n\
@@ -1008,7 +1058,7 @@ fn render_include_parts(
              \x20   # would get your `.mesh` agent requests, and ssh does not fall back\n\
              \x20   # to your own agent.\n"
         }
-        IncludeForm::Unix | IncludeForm::Legacy => {
+        IncludeForm::Unix | IncludeForm::Legacy | IncludeForm::WindowsOldDoorNote => {
             "    # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
              \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n"
         }
@@ -1276,8 +1326,7 @@ pub fn enable(
         .as_deref()
         .filter(|existing| *existing != golden)
         .and_then(|existing| {
-            IncludeForm::ALL
-                .into_iter()
+            IncludeForm::recognized(cfg!(windows))
                 .find(|&form| form.stale_reason().is_some() && existing == parts.render(form))
         });
     let (include, write_include) = match (include_existing.as_deref(), stale_form) {
@@ -1567,27 +1616,42 @@ mod tests {
     fn each_quoting_form_renders_its_own_hook_argument_and_match_line() {
         assert_eq!(IncludeForm::for_platform(false), IncludeForm::Unix);
         assert_eq!(IncludeForm::for_platform(true), IncludeForm::Windows);
-        // Each platform recognizes the form it writes and the stale one, and
-        // only the form no build writes is stale, naming the risk it closed.
+        // Each platform recognizes the form it writes and the stale ones
+        // written there, its current form FIRST; only the forms no build
+        // writes are stale, each naming the risk it closed.
         assert_eq!(
             IncludeForm::recognized(false).collect::<Vec<_>>(),
             [IncludeForm::Unix, IncludeForm::Legacy]
         );
         assert_eq!(
             IncludeForm::recognized(true).collect::<Vec<_>>(),
-            [IncludeForm::Windows, IncludeForm::Legacy]
+            [
+                IncludeForm::Windows,
+                IncludeForm::Legacy,
+                IncludeForm::WindowsOldDoorNote
+            ]
         );
         for form in IncludeForm::ALL {
             assert_eq!(
                 form.stale_reason().is_some(),
-                form == IncludeForm::Legacy,
+                matches!(form, IncludeForm::Legacy | IncludeForm::WindowsOldDoorNote),
                 "{form:?}"
+            );
+            assert_eq!(
+                form.stale_reason().is_some(),
+                form.stale_on(true),
+                "{form:?}: every stale form was written on Windows"
             );
         }
         assert!(
             IncludeForm::Legacy
                 .stale_reason()
                 .is_some_and(|reason| reason.contains("could break out of")),
+        );
+        assert!(
+            IncludeForm::WindowsOldDoorNote
+                .stale_reason()
+                .is_some_and(|reason| reason.contains("ANOTHER local account can hold")),
         );
         // (form, hook argument, Match patterns, a phrase of its paragraph)
         let rows = [
@@ -1609,13 +1673,23 @@ mod tests {
                 "\"*.mesh,!*$*,!*`*,!*\\\"*\"",
                 "takes this route. OpenSSH runs\n# ProxyCommand through `$SHELL -c`",
             ),
+            (
+                IncludeForm::WindowsOldDoorNote,
+                "-- \"%h\"",
+                "\"*.mesh,!*$*,!*`*,!*\\\"*\"",
+                "ignores the `!*\\\"*` pattern below",
+            ),
         ];
         assert_eq!(rows.map(|row| row.0), IncludeForm::ALL, "one row per form");
         // `dial`'s stale-include warning reads the form from the hook line, so
-        // no stale form may share its hook argument with a current one.
+        // no stale form may share its hook argument with a current one — but
+        // the ONE listed here, which differs from the current Windows form
+        // only in a comment, and which `dial` finds by reproduction instead
+        // (`dial_warns_about_an_unedited_old_door_note_include`).
+        let found_by_reproduction = [IncludeForm::WindowsOldDoorNote];
         for stale in IncludeForm::ALL
             .into_iter()
-            .filter(|f| f.stale_reason().is_some())
+            .filter(|f| f.stale_reason().is_some() && !found_by_reproduction.contains(f))
         {
             for current in IncludeForm::ALL
                 .into_iter()
@@ -1671,6 +1745,8 @@ mod tests {
         }
         assert_eq!(skeletons[0], skeletons[1], "Unix vs Windows");
         assert_eq!(skeletons[1], skeletons[2], "Windows vs Legacy");
+        // Doorless, the old door note IS the Windows form, byte for byte.
+        assert_eq!(skeletons[1], skeletons[3], "Windows vs WindowsOldDoorNote");
     }
 
     /// The same golden text under `--identity-agent`. Unix-only because its door
@@ -2846,6 +2922,138 @@ mod tests {
                 ),
                 "{form:?}: {text}"
             );
+        }
+    }
+
+    /// The Windows include an `--identity-agent` seat holds from before the
+    /// W37 comment: the current Windows render with the live line's last
+    /// paragraph in its `e00a5240` text (the Unix one; `render_include_parts`
+    /// differed from this build only there). Built by swapping that paragraph
+    /// back, so the fixture never comes from the arm under test.
+    fn old_door_note_windows_include(door: &str) -> String {
+        const NEW: &str = "    # and do that BEFORE unsetting the daemon's forward seat: on Windows\n\
+             \x20   # this line then names a pipe ANOTHER local account can hold, which\n\
+             \x20   # would get your `.mesh` agent requests, and ssh does not fall back\n\
+             \x20   # to your own agent.\n";
+        const OLD: &str = "    # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
+             \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n";
+        let current = render_include_parts(EXE, "", Some(door), IncludeForm::Windows);
+        assert_eq!(current.matches(NEW).count(), 1, "{current}");
+        current.replace(NEW, OLD)
+    }
+
+    /// The #667 round: the include a Windows seat got from `enable
+    /// --identity-agent` before the W37 comment is still OURS on Windows —
+    /// the stale `WindowsOldDoorNote`, so a plain `enable` updates it and
+    /// names why — and one edited byte is a hand edit again. It is not
+    /// Unix's (never written there), a doorless Windows include reads as the
+    /// CURRENT form (the bytes are the same), and the current Windows
+    /// include with a door stays current. Every lane: `on_windows` is passed.
+    #[test]
+    fn an_old_door_note_windows_include_is_ours_and_stale() {
+        let door = "//./pipe/proxenos-agent";
+        let old = old_door_note_windows_include(door);
+        assert_eq!(
+            render_include_parts(EXE, "", Some(door), IncludeForm::WindowsOldDoorNote),
+            old
+        );
+        assert_eq!(
+            unedited_generated_form(&old, true),
+            Some(IncludeForm::WindowsOldDoorNote)
+        );
+        assert!(IncludeForm::WindowsOldDoorNote.stale_reason().is_some());
+        assert_eq!(unedited_generated_form(&old, false), None);
+        for edited in [
+            old.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1),
+            old.replacen("points at nothing", "points at  nothing", 1),
+        ] {
+            assert_ne!(edited, old, "the fixture must actually edit");
+            assert_eq!(unedited_generated_form(&edited, true), None, "{edited}");
+        }
+        let current = render_include_parts(EXE, "", Some(door), IncludeForm::Windows);
+        assert_eq!(
+            unedited_generated_form(&current, true),
+            Some(IncludeForm::Windows)
+        );
+        let doorless = render_include_parts(EXE, "", None, IncludeForm::Windows);
+        assert_eq!(
+            render_include_parts(EXE, "", None, IncludeForm::WindowsOldDoorNote),
+            doorless
+        );
+        assert_eq!(
+            unedited_generated_form(&doorless, true),
+            Some(IncludeForm::Windows)
+        );
+    }
+
+    /// `dial`'s warning finds the old door-note include by reproduction (its
+    /// hook line is the current Windows one): unedited, it warns with the
+    /// plain `enable --identity-agent` when the exe is the include's, and
+    /// adds `--force` when it is not; edited, or current, or doorless, it is
+    /// silent; on Unix it is not one of ours. Every lane.
+    #[test]
+    fn dial_warns_about_an_unedited_old_door_note_include() {
+        let door = "//./pipe/proxenos-agent";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxenos");
+        let warn = |text: &str, exe: &str, on_windows: bool| {
+            std::fs::write(&path, text).unwrap();
+            stale_include_warning(&path, Some(Path::new(exe)), on_windows)
+        };
+        let old = old_door_note_windows_include(door);
+        let warning = warn(&old, EXE, true).expect("the old door note warns");
+        assert!(warning.ends_with(" enable --identity-agent"), "{warning}");
+        let warning = warn(&old, "/elsewhere/proxenos-ssh", true).expect("warns");
+        assert!(
+            warning.ends_with(" enable --identity-agent --force"),
+            "{warning}"
+        );
+        let edited = old.replacen("points at nothing", "points at  nothing", 1);
+        assert_eq!(warn(&edited, EXE, true), None);
+        assert_eq!(warn(&old, EXE, false), None);
+        let current = render_include_parts(EXE, "", Some(door), IncludeForm::Windows);
+        assert_eq!(warn(&current, EXE, true), None);
+        let doorless = render_include_parts(EXE, "", None, IncludeForm::Windows);
+        assert_eq!(warn(&doorless, EXE, true), None);
+    }
+
+    /// The plain-`enable` half on the Windows lane, where `enable` writes the
+    /// Windows form: the old door-note include for exactly this exe and door
+    /// is updated to the golden without `--force`; one edited byte still
+    /// refuses and leaves the file alone.
+    #[cfg(windows)]
+    #[test]
+    fn a_plain_enable_updates_the_old_door_note_include_on_windows() {
+        let exe = Path::new(r"C:\px\proxenos-ssh.exe");
+        let door = Path::new("//./pipe/proxenos-agent");
+        let flags = DaemonFlags::default();
+        let parts = IncludeParts::validate(exe, &flags, Some(door)).unwrap();
+        let golden = parts.render(IncludeForm::Windows);
+        let old = parts.render(IncludeForm::WindowsOldDoorNote);
+        assert_ne!(old, golden);
+        for (row, text, updated) in [
+            ("unedited", old.clone(), true),
+            (
+                "edited",
+                old.replacen("points at nothing", "points at  nothing", 1),
+                false,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let ssh = dir.path().join(".ssh");
+            let include = ssh.join("config.d").join("proxenos");
+            std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+            std::fs::write(&include, &text).unwrap();
+            let result = enable(&ssh, exe, &flags, Some(door), false);
+            if updated {
+                let written = result.unwrap_or_else(|e| panic!("{row}: {e}"));
+                assert_eq!(written[0].outcome, Outcome::Wrote, "{row}");
+                assert_eq!(std::fs::read_to_string(&include).unwrap(), golden, "{row}");
+            } else {
+                let err = result.expect_err(row).to_string();
+                assert!(err.contains("--force"), "{row}: {err}");
+                assert_eq!(std::fs::read_to_string(&include).unwrap(), text, "{row}");
+            }
         }
     }
 
