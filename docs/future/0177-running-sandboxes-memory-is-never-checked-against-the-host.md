@@ -22,8 +22,10 @@
 
 - `HarnessRecipe::validate` checks no limit.
 - Launch copies `recipe.limits` into the spec (`crates/proxenos-recipes/src/launch.rs`).
-- Sandbox create's `InvalidLimits` refusals cover `pids_max` and the guest
-  kernel command line only (`crates/proxenos-sandbox/src/backend/mod.rs`).
+- Sandbox create refuses no resource limit: `InvalidLimits` has no producer.
+  The guest kernel command-line ceiling refuses as `InvalidSpec`
+  (`crates/proxenos-sandbox/src/backend/mod.rs`; corrected 2026-10-15 by
+  release-readiness T7c, which found no `pids_max` refusal at its base).
 
 The daemon reads no host memory total anywhere. Only the app does: the Pools
 pane's `hw.memsize`, and the recipe editor's list.

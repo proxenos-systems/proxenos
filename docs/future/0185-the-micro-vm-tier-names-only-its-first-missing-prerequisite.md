@@ -1,6 +1,6 @@
 # future/0185 — The micro-VM tier names only its first missing prerequisite
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-refinement
 > **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). When the
@@ -15,6 +15,8 @@
 > **Trigger:** an operator who misses a second missing prerequisite, or the
 > app surfacing the tier's absence reason in its UI.
 > **Owner:** founder.
+> **Resolved:** release-readiness/T7c (2026-10-15) — every check runs and the ABSENT reason
+> names each missing prerequisite, at WARN, with a bundle-first remedy. See the close at the end.
 
 ## What the code does
 
@@ -64,3 +66,28 @@ plus anything-else case remains, and so does any source-built `proxd`.
    its `Result<(), FirecrackerProbeError>` signature. Either add a sibling
    that returns all the failures, or have the daemon call the two halves
    itself.
+
+## Close (release-readiness T7c, 2026-10-15)
+
+Shipped option 1, by the daemon calling the two probe halves itself.
+`tier_decision(kvm, binary, image_ready)` (`backend/firecracker.rs`) is pure:
+it keeps every failure and joins them with "; ", and the daemon's startup
+calls it with `probe_kvm()`, `probe_binary_version()` and the unpack outcome.
+The ABSENT line is a WARN on every arm (operator, 2026-10-15). It says whether
+`/dev/kvm` does not exist (new `KvmMissing`) or exists but is not usable (the
+`kvm` group remedy). The binary and version remedies now match the doctor's:
+a bundle ships the VMM, and a stale override must be unset. The empty-guest
+reason leads with the bundle, which embeds the guest. The doctor keeps
+lockstep copies of the two shared texts, and on OK it says it cannot see the
+guest embedded in proxd.
+
+Deviation: item 3 above did not hold. `probe_host` had one caller, the daemon,
+so it was removed rather than kept beside a sibling.
+
+Pinned by `tier_decision_names_every_missing_prerequisite`, over all eight
+(kvm × binary × image) combinations, and by the doctor's
+`tier_texts_are_the_daemons`. Each was proved to discriminate on odin: the old
+short-circuit spliced back fails the table, and a drifted doctor copy fails
+the lockstep test. Live on odin, a scratch proxd (its own state and runtime
+dirs, never the dogfood seat) with no VMM and an empty embedded guest logged
+ONE WARN naming both. The control, with the shipped VMM, named only the guest.
