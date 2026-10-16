@@ -590,7 +590,8 @@ mod tests {
     /// account created opens, and W1 reads its owner like a pipe's — this
     /// account, admitted (or, elevated, Administrators, refused only after
     /// the open). Plus the drive path KnownHostsCommand's `\\` fold used to
-    /// hand `known-hosts`, and a relative name.
+    /// hand `known-hosts`, a `..` that resolves out of `pipe\`, and a
+    /// relative name.
     #[tokio::test]
     async fn connect_pipe_refuses_a_name_that_is_not_a_local_pipe() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -598,7 +599,10 @@ mod tests {
         std::fs::write(&file, b"").expect("the rig's file");
         let file = file.to_str().expect("UTF-8 temp path").to_owned();
         let folded = format!(r"\.\pipe\proxenos-test-w38-{}", std::process::id());
-        for name in [file.as_str(), folded.as_str(), "proxenos"] {
+        // A `..` that resolves out of `pipe\`: the prefix test admits it,
+        // `pipe_name_opens_as_written` does not (W38's follow-up).
+        let climbs = format!(r"\\.\pipe\x/../proxenos-test-w38-{}", std::process::id());
+        for name in [file.as_str(), folded.as_str(), climbs.as_str(), "proxenos"] {
             match crate::Connection::connect_pipe(name).await {
                 Ok(_) => panic!("{name}: a non-pipe name was opened as a server"),
                 Err(crate::IpcError::PipeNameNotLocal { pipe }) => assert_eq!(pipe, name),

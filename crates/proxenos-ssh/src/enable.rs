@@ -167,6 +167,15 @@ fn hook_pipe_value(pipe: &str, windows: bool) -> Result<String> {
 /// anything else: a drive path, a relative one, a remote pipe. The client's
 /// ONE reading of `--pipe` (`resolve_pipe_name`), so no hook can open a file
 /// as "the daemon". Pure, so its table runs on every lane.
+///
+/// The MAPPED name must also be one Win32 opens as written
+/// (`proxenos_ipc::pipe_name_opens_as_written`, W2's predicate on the
+/// upstream): the prefix test reads the text, the open reads it normalized,
+/// and a `/` with its `.` / `..` segments climbs out of `pipe\` —
+/// `//./pipe/../x` maps to `\\.\pipe\../x`, which passes the prefix test
+/// and resolves outside it (`\\.\pipe\x/../../UNC/h/p/n` resolves to
+/// `\\.\UNC\h\p\n`, a remote pipe: `GetFullPathNameW` on mjolnir,
+/// 2026-10-16). Refused, never rewritten.
 pub fn pipe_from_flag(value: &str) -> Option<String> {
     const SLASH_PREFIX: &str = "//./pipe/";
     let local = match value.get(..SLASH_PREFIX.len()) {
@@ -175,7 +184,9 @@ pub fn pipe_from_flag(value: &str) -> Option<String> {
         }
         _ => value.to_owned(),
     };
-    proxenos_ipc::is_local_pipe_path(Path::new(&local)).then_some(local)
+    proxenos_ipc::local_pipe_name(Path::new(&local))
+        .is_some_and(proxenos_ipc::pipe_name_opens_as_written)
+        .then_some(local)
 }
 
 /// A path-valued daemon flag, rendered as the hooks will read it. ssh spawns
@@ -2644,18 +2655,79 @@ mod tests {
 
     /// W38's client half: `--pipe` as the hooks carry it maps back to the
     /// pipe, a local pipe path passes as given, and anything else — the drive
-    /// path the fold leaves, a file, a remote pipe — is refused, so no hook
-    /// can open a file as the daemon. Every lane: pure string work.
+    /// path the fold leaves, a file, a remote pipe, a name Win32's open
+    /// rewrites (`/` with `.` / `..`, a trailing dot or space) — is refused,
+    /// so no hook can open a file, or a pipe outside `pipe\`, as the daemon.
+    /// Every lane: pure string work.
     #[test]
     fn pipe_from_flag_maps_the_hook_form_and_refuses_the_rest() {
         for (given, local) in [
             ("//./pipe/proxenos", r"\\.\pipe\proxenos"),
             ("//./PIPE/proxenos-dev", r"\\.\pipe\proxenos-dev"),
+            (
+                "//./pipe/proxenos-dev-agent",
+                r"\\.\pipe\proxenos-dev-agent",
+            ),
+            ("//./pipe/proxenos-e2e-7", r"\\.\pipe\proxenos-e2e-7"),
+            ("//./pipe/pro.xenos", r"\\.\pipe\pro.xenos"),
             (r"\\.\pipe\proxenos", r"\\.\pipe\proxenos"),
+            (r"\\.\pipe\proxenos-agent", r"\\.\pipe\proxenos-agent"),
+            (
+                r"\\.\pipe\proxenos-hcs-helper",
+                r"\\.\pipe\proxenos-hcs-helper",
+            ),
+            (
+                r"\\.\pipe\proxenos-test-owner-w1-4242-1760000000",
+                r"\\.\pipe\proxenos-test-owner-w1-4242-1760000000",
+            ),
             (r"\\?\pipe\proxenos", r"\\?\pipe\proxenos"),
+            (r"\\?\pipe\proxenos-agent", r"\\?\pipe\proxenos-agent"),
             (r"\\.\PIPE\proxenos", r"\\.\PIPE\proxenos"),
         ] {
             assert_eq!(pipe_from_flag(given).as_deref(), Some(local), "{given}");
+        }
+        // The MAPPED name passes the prefix test alone, so each row is refused
+        // by `pipe_name_opens_as_written` and by nothing else: Win32 resolves
+        // a `/` with its `.` / `..` segments, and drops a trailing dot or
+        // space, so the name opened is not the name checked.
+        for (given, mapped) in [
+            ("//./pipe/../x", r"\\.\pipe\../x"),
+            ("//./PIPE/../x", r"\\.\pipe\../x"),
+            ("//./pipe/x/../y", r"\\.\pipe\x/../y"),
+            ("//./pipe/./x", r"\\.\pipe\./x"),
+            ("//./pipe/x/..", r"\\.\pipe\x/.."),
+            ("//./pipe/x/y", r"\\.\pipe\x/y"),
+            ("//./pipe/x/../../UNC/h/p/n", r"\\.\pipe\x/../../UNC/h/p/n"),
+            ("//./pipe/x.", r"\\.\pipe\x."),
+            ("//./pipe/x ", r"\\.\pipe\x "),
+            (r"\\.\pipe\x/..", r"\\.\pipe\x/.."),
+            (r"\\.\pipe\x/y", r"\\.\pipe\x/y"),
+            (r"\\.\pipe\../x", r"\\.\pipe\../x"),
+            (r"\\?\pipe\a/../x", r"\\?\pipe\a/../x"),
+            (r"\\.\pipe\proxenos.", r"\\.\pipe\proxenos."),
+            (r"\\.\pipe\proxenos ", r"\\.\pipe\proxenos "),
+        ] {
+            assert!(
+                proxenos_ipc::is_local_pipe_path(Path::new(mapped)),
+                "{given}: the prefix test alone admits {mapped:?}"
+            );
+            assert_eq!(pipe_from_flag(given), None, "{given}");
+        }
+        // Mixed slashes the mapping does not take (`//./pipe/` exactly, any
+        // case) and the prefix test refuses as written: pinned here so the
+        // spellings stay refused, though not by the predicate above.
+        for given in [
+            "//?/pipe/x",
+            r"//./pipe\x",
+            r"\\./pipe/x",
+            r"//.\pipe/x",
+            r"\\.\pipe/x/..",
+        ] {
+            assert!(
+                !proxenos_ipc::is_local_pipe_path(Path::new(given)),
+                "{given}: the prefix test refuses it as written"
+            );
+            assert_eq!(pipe_from_flag(given), None, "{given}");
         }
         for refused in [
             r"\.\pipe\proxenos",
