@@ -1193,8 +1193,9 @@ mod tests {
     /// This pins the BUNDLE, not every VMM the daemon accepts: an operator
     /// override anywhere in the `v1.16.` line is presumed to carry it on the
     /// same basis as every other feature of that line, and only v1.16.1 and
-    /// v1.16.2 were measured. If a VMM ever rejected the token, its
-    /// boot-source call would return non-2xx and create would fail loudly
+    /// v1.16.2 were measured. If a VMM ever rejected the token, a configure
+    /// call (boot-source or InstanceStart) would return non-2xx and create
+    /// would fail loudly
     /// (the VMM killed, `sandbox.create_failed` audited, `internal` on the
     /// wire; `FirecrackerBackend`'s configure step), never pass silently.
     #[test]
