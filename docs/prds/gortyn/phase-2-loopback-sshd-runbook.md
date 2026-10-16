@@ -515,19 +515,22 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 - **One restore at a time.** Every restore (`revert` or a callback) holds
   the root's `restoring` file open, unshared, from its first read to its
   last effect. While one is held, a second `revert` refuses with `could
-  not take the restore lock`, naming the decision it has already recorded
-  (it stands): wait for the running restore, then rerun. That wording
-  means a sharing violation only; any other fault opening the file (an
-  ACL, a path, the disk) refuses with its own message (below, "A refused
-  state root", on a raw .NET message). A callback retries either within
-  its rollback attempts. `deadman` usually refuses earlier, on the
-  recorded generation; it meets the lock only between a restore's release
-  of `current` and that restore's end, and refuses then too. A restore
-  whose generation is no longer `current` installs nothing and restarts
-  nothing, so a delayed one cannot put an older generation's
-  `sshd_config` over a later flip. Windows closes the handle when its
-  process dies, so a crashed restore never blocks the next; the file left
-  behind is not a lock.
+  not take the restore lock ... another restore may be running`: wait for
+  the running restore, then rerun. That wording means a sharing violation
+  only; any other fault opening the file (an ACL, a path, the disk)
+  refuses with its own message (below, "A refused state root", on a raw
+  .NET message). Either way, and for any later step of the restore that
+  fails, `revert` has already recorded its decision: the refusal gives
+  its cause first, then says the decision is recorded and stands, and
+  rerunning `revert` once the cause is fixed restores the generation. A
+  callback retries either within its rollback attempts. `deadman` usually
+  refuses earlier, on the recorded generation; it meets the lock only
+  between a restore's release of `current` and that restore's end, and
+  refuses then too. A restore whose generation is no longer `current`
+  installs nothing and restarts nothing, so a delayed one cannot put an
+  older generation's `sshd_config` over a later flip. Windows closes the
+  handle when its process dies, so a crashed restore never blocks the
+  next; the file left behind is not a lock.
 - **A refused state root.** Before it reads `current` or anything else
   beneath the root, `revert` checks it as `arm` and the callback do: owned
   by SYSTEM or Administrators, a protected ACL granting no one else, not a
