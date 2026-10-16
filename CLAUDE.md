@@ -235,8 +235,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
   create; non-ASCII rides whole on every VM tier, Firecracker included.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
-- Rootless is the default, root the auto-detected fallback (ADR 0008);
-  degraded-host warn/ack is a pre-release step.
+- Rootless is the shipped mode (ADR 0008); root is unsupported for this
+  release. Degraded hosts are reported at startup and refuse create typed
+  (`unavailable` + the fix), never a silent unconfined run.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `destroy()` and the native-Linux (container) wall-clock arm close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
