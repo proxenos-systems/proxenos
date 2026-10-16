@@ -104,6 +104,9 @@ mod tests {
             apparmor_restricts_userns: false,
             session_bus: true,
             busctl: true,
+            max_user_namespaces_zero: false,
+            systemd_booted: true,
+            root_in_user_namespace: false,
         }
     }
 
@@ -132,11 +135,15 @@ mod tests {
             ok.contains("  mode: rootless (this shell's user)\n"),
             "{ok}"
         );
-        assert!(ok.contains("parity with a read-only mount"), "{ok}");
+        assert!(ok.contains("NOT against metadata writes"), "{ok}");
+        // The shared-rootfs metadata gap (future/0277) is in the guarantee
+        // line, not a WARN: a capable host reads a clean OK.
+        assert!(!ok.contains("WARN"), "{ok}");
         assert!(
             ok.ends_with(
                 "OK: this host meets the container tier's prerequisites in this mode (a check of host facts, not a sandbox run).\n"
-            )
+            ),
+            "{ok}"
         );
 
         let (warn, refused) = render(
@@ -170,7 +177,10 @@ mod tests {
             root.contains("  mode: root (as asked with --mode)\n"),
             "{root}"
         );
-        assert!(root.contains("  WARN: root mode is unvalidated"), "{root}");
+        assert!(
+            root.contains("  WARN: root mode is unsupported in this release"),
+            "{root}"
+        );
         assert!(
             root.contains("OK (with warnings)"),
             "root never reads as a clean OK: {root}"

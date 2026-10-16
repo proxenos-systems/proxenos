@@ -309,10 +309,10 @@ pub struct NativeLinuxBackend {
     /// credentials, live channels, exec-id allocator) —
     /// single-sourced in [`ControlHost`] (byzantion/7.1).
     control: ControlHost,
-    /// The host facts that cannot change without a reboot (Landlock, the
-    /// userns sysctls, the cgroup hierarchy), probed once at construction
-    /// (ADR 0008 decision 3). Its session-bus and `busctl` facts are the
-    /// construction-time reading; `create` re-probes those two.
+    /// The host facts as probed once at construction, for the startup line
+    /// (ADR 0008 decision 3). Only Landlock and the cgroup hierarchy cannot
+    /// change without a reboot; `create` re-probes the rest (the userns
+    /// sysctls, the session bus, `busctl`).
     boot_facts: HostFacts,
     /// Tests pin every fact so a hermetic create does not depend on the
     /// host it runs on; `None` in production.
@@ -363,14 +363,22 @@ impl NativeLinuxBackend {
         }
     }
 
-    /// The facts a create is judged on: the boot-time facts, with the
-    /// session bus and `busctl` re-probed, because a user bus that comes up
-    /// after proxd must not stay refused until a restart.
+    /// The facts a create is judged on: the boot-time Landlock and cgroup
+    /// facts, with everything an operator can change at runtime re-probed
+    /// (the userns sysctls, the session bus, `busctl`), so a host fixed after
+    /// proxd started is not refused until a restart. Each is a file read or a
+    /// stat.
     fn create_facts(&self) -> HostFacts {
-        self.pinned_facts.unwrap_or_else(|| HostFacts {
-            session_bus: host_posture::probe::session_bus(),
-            busctl: host_posture::probe::busctl(),
-            ..self.boot_facts
+        self.pinned_facts.unwrap_or_else(|| {
+            let (userns_clone_disabled, apparmor_restricts_userns) =
+                host_posture::probe::userns_sysctls();
+            HostFacts {
+                userns_clone_disabled,
+                apparmor_restricts_userns,
+                session_bus: host_posture::probe::session_bus(),
+                busctl: host_posture::probe::busctl(),
+                ..self.boot_facts
+            }
         })
     }
 
@@ -453,7 +461,8 @@ impl NativeLinuxBackend {
         // naming the fix, instead of failing later inside libcontainer (or
         // at the entrypoint's exit 64) as `internal`. The spec checks above
         // stay first: a malformed request is refused as such on any host.
-        if let Some(reason) = host_posture::classify(&self.create_facts()).refusal_message() {
+        let facts = self.create_facts();
+        if let Some(reason) = host_posture::classify(&facts).refusal_message() {
             return Err(SandboxError::TierUnavailable(reason));
         }
 
@@ -701,6 +710,22 @@ impl NativeLinuxBackend {
                         .and_then(|r| r.memory().as_ref())
                         .is_some_and(|m| m.swap().is_some());
                     let err = match err {
+                        // Row R6a (operator ruling 2026-10-16, option B): under
+                        // the AppArmor userns restriction a libcontainer failure
+                        // is most likely that restriction, and `internal` would
+                        // reach the client as a bare "internal error". Refuse
+                        // `unavailable` with the hedged cause and both fixes;
+                        // the libcontainer detail goes to the log only.
+                        SandboxError::Backend(detail)
+                            if !facts.root && facts.apparmor_restricts_userns =>
+                        {
+                            tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                error = %detail,
+                                "container create failed under the AppArmor userns restriction"
+                            );
+                            SandboxError::TierUnavailable(host_posture::apparmor_likely_cause(true))
+                        }
                         SandboxError::Backend(detail) => {
                             let note = super::presumed_swap_note(
                                 swap_written,
@@ -1838,6 +1863,9 @@ mod tests {
             apparmor_restricts_userns: false,
             session_bus: true,
             busctl: true,
+            max_user_namespaces_zero: false,
+            systemd_booted: true,
+            root_in_user_namespace: false,
         }
     }
 
@@ -1846,7 +1874,7 @@ mod tests {
     /// directory).
     #[tokio::test]
     async fn a_degraded_host_refuses_create_typed_before_allocating() {
-        let rows: [(&str, HostFacts, &str); 6] = [
+        let rows: [(&str, HostFacts, &str); 8] = [
             (
                 "R4 no Landlock",
                 HostFacts {
@@ -1886,6 +1914,22 @@ mod tests {
                     ..capable_host()
                 },
                 "cgroup v2",
+            ),
+            (
+                "max_user_namespaces=0",
+                HostFacts {
+                    max_user_namespaces_zero: true,
+                    ..capable_host()
+                },
+                "user.max_user_namespaces=0",
+            ),
+            (
+                "systemd not booted",
+                HostFacts {
+                    systemd_booted: false,
+                    ..capable_host()
+                },
+                "systemd is not",
             ),
             (
                 "cgroup v1, root",
@@ -1948,13 +1992,6 @@ mod tests {
                 },
             ),
             (
-                "R6a",
-                HostFacts {
-                    apparmor_restricts_userns: true,
-                    ..capable_host()
-                },
-            ),
-            (
                 "R1 root, no bus",
                 HostFacts {
                     root: true,
@@ -1981,6 +2018,48 @@ mod tests {
                 !matches!(res, Err(SandboxError::TierUnavailable(_))),
                 "{name}: the posture must not refuse: {res:?}"
             );
+        }
+    }
+
+    /// Row R6a, option B: the posture does not refuse, but when the create then
+    /// fails inside libcontainer (here: the fixture has no base image), the
+    /// client gets `unavailable` with the hedged AppArmor cause, not
+    /// `internal`, and the half-built sandbox is unwound as before. Without
+    /// the restriction the same failure stays `Backend` (`internal`).
+    #[tokio::test]
+    async fn a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause() {
+        for (restricted, name) in [(true, "R6a"), (false, "R2")] {
+            let (mut backend, tmp, _store, pass, user, session, _cap) = teardown_fixture().await;
+            Arc::get_mut(&mut backend).expect("sole owner").pinned_facts = Some(HostFacts {
+                apparmor_restricts_userns: restricted,
+                ..capable_host()
+            });
+            let err = backend
+                .create(
+                    pass,
+                    gate_spec(vec![]),
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await
+                .expect_err("no base image: libcontainer must fail");
+            match (&err, restricted) {
+                (SandboxError::TierUnavailable(m), true) => {
+                    assert!(m.contains("likely cause"), "{name}: {m}");
+                    assert!(
+                        m.contains("kernel.apparmor_restrict_unprivileged_userns=1"),
+                        "{m}"
+                    );
+                }
+                (SandboxError::Backend(_), false) => {}
+                (other, _) => panic!("{name}: unexpected {other:?}"),
+            }
+            let leftover = std::fs::read_dir(tmp.path().join("sandboxes"))
+                .map(|d| d.count())
+                .unwrap_or(0);
+            assert_eq!(leftover, 0, "{name}: the bundle is unwound");
         }
     }
 
