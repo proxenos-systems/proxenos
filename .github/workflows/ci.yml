@@ -2597,27 +2597,25 @@ jobs:
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
           [ "$(wc -l <"$d/out")" -eq 2 ]
-      - name: the real helper binary refuses unhardened (S1's refusal arms)
-        # gortyn/7 Astra A1 follow-up: main refuses when harden() fails, and
-        # no unit test runs main, so this drives the binary the step above
-        # built with one hardening step made to fail, unprivileged. sign:
-        # exit 1 (the control (c) above exits 0) with its parent alive, the
-        # version line then `failed helper_unavailable` (before `ready`,
-        # nothing spent), nothing on stderr (P6-1). enroll: one line on
-        # stderr, nothing on stdout, nothing written. (d) A hard core limit
-        # of 0 (`prlimit`, util-linux): the {1,1} raise fails with EPERM, and
-        # enroll's line names the fix. (e) PR_SET_DUMPABLE failing with EPERM
-        # under a seccomp filter (no unprivileged process can fail it any
-        # other way): the same refusals, without that fix, enroll's line
-        # naming the step. (f) setrlimit and prlimit64 failing with EPERM
-        # under a seccomp filter, reads included (prlimit64 both sets and
-        # reads, so a filter by syscall number refuses both; the helper reads
-        # the hard limit from /proc), with the hard limit not 0 and the soft
-        # limit 0 (`prlimit --core=0:` sets only the soft one), so a read of
-        # the soft field would name the fix: the same refusals, enroll's line
-        # naming the step and NOT the hard-limit fix, which would change
-        # nothing (#675's round 1). PCSCLITE_CSOCK_NAME names no socket, so
-        # an enroll whose arm is bypassed still reaches no pcscd.
+      - name: the real helper binary at a hard core limit of 0, and its refusal arms (S1)
+        # gortyn/7 Astra A1 follow-up: main runs harden() first, and no unit
+        # test runs main, so this drives the binary the step above built.
+        # (d) A hard core limit of 0 (`prlimit`, util-linux): the {1,1} raise
+        # fails with EPERM, so the helper sets {0,0} and goes on (operator
+        # ruling 2026-10-16). sign answers as the control (c) above does:
+        # exit 0, the version line then `failed helper_unavailable`, nothing
+        # on stderr (P6-1). enroll's first stderr line is the hard-0 line
+        # proxd also logs at startup, its second the no-pcscd refusal;
+        # nothing on stdout, nothing written. The refusal arms, one hardening
+        # step made to fail under a seccomp filter, unprivileged: sign exits
+        # 1 with its parent alive, the version line then `failed
+        # helper_unavailable` (before `ready`, nothing spent), nothing on
+        # stderr; enroll prints one line on stderr naming the step and never
+        # the hard-0 line, nothing on stdout, nothing written.
+        # (e) PR_SET_DUMPABLE failing with EPERM (no unprivileged process can
+        # fail it any other way). (f) setrlimit and prlimit64 failing with
+        # EPERM, so the {0,0} fallback fails too. PCSCLITE_CSOCK_NAME names
+        # no socket, so an enroll past its arm still reaches no pcscd.
         run: |
           bin=target/debug/proxenos-factor
           d="${RUNNER_TEMP}/factor-unhardened"
@@ -2674,8 +2672,9 @@ jobs:
             return 127;
           }
           EOF
+          hard0='approval: the hard core-file limit is 0, so a crash in the PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for the user proxd runs as (still no core files) and restart proxd; see the YubiKey approval runbook.'
           rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0:0 "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
-          [ "$rc" -eq 1 ]
+          [ "$rc" -eq 0 ]
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
           [ "$(wc -l <"$d/out")" -eq 2 ]
@@ -2684,8 +2683,9 @@ jobs:
           rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" prlimit --core=0:0 "$bin" enroll "$d/hard0" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ ! -s "$d/out" ]
-          [ "$(wc -l <"$d/err")" -eq 1 ]
-          grep -qF "cannot keep the PIN out of a core dump: the inherited hard core-file limit is 0: raise it to at least 1" "$d/err"
+          [ "$(wc -l <"$d/err")" -eq 2 ]
+          [ "$(sed -n 1p "$d/err")" = "$hard0" ]
+          [ "$(sed -n 2p "$d/err")" = "proxenos-factor enroll: the smart-card service (pcscd) cannot be reached; nothing written" ]
           [ -z "$(ls -A "$d/hard0")" ]
           rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" dumpable "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
@@ -2699,24 +2699,21 @@ jobs:
           [ ! -s "$d/out" ]
           [ "$(wc -l <"$d/err")" -eq 1 ]
           grep -qF "cannot keep the PIN out of a core dump: PR_SET_DUMPABLE: Operation not permitted (os error 1); nothing written" "$d/err"
-          if grep -qF "core-file limit" "$d/err"; then echo "the core-limit fix named for another failure:"; cat "$d/err"; exit 1; fi
+          if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for another failure:"; cat "$d/err"; exit 1; fi
           [ -z "$(ls -A "$d/undumpable")" ]
-          # shellcheck disable=SC2016 # expanded by the inner bash, under prlimit
-          prlimit --core=0: bash -c '[ "$(ulimit -Sc)" = 0 ] && [ "$(ulimit -Hc)" != 0 ]' ||
-            { echo "row (f)'s precondition failed: it needs the runner's hard core limit nonzero (soft 0 under prlimit); the runner changed, not the helper"; exit 1; }
-          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0: "$d/deny" rlimit "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" rlimit "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
           [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
           [ "$(wc -l <"$d/out")" -eq 2 ]
           [ ! -s "$d/err" ]
           mkdir -m 700 "$d/unlimited"
-          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" prlimit --core=0: "$d/deny" rlimit "$bin" enroll "$d/unlimited" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" rlimit "$bin" enroll "$d/unlimited" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
           [ "$rc" -eq 1 ]
           [ ! -s "$d/out" ]
           [ "$(wc -l <"$d/err")" -eq 1 ]
           grep -qF "cannot keep the PIN out of a core dump: setrlimit RLIMIT_CORE: Operation not permitted (os error 1); nothing written" "$d/err"
-          if grep -qF "core-file limit" "$d/err"; then echo "the core-limit fix named for a filter's EPERM:"; cat "$d/err"; exit 1; fi
+          if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for a filter's EPERM:"; cat "$d/err"; exit 1; fi
           [ -z "$(ls -A "$d/unlimited")" ]
 
   docs-tracker:

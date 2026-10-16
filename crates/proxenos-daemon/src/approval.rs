@@ -101,6 +101,31 @@ impl Helpers {
     }
 }
 
+/// proxd's startup warning when its own hard core-file limit is 0 (gortyn/7
+/// Astra A1, operator ruling 2026-10-16): the Linux YubiKey helper inherits
+/// proxd's limits, and under a hard 0 it sets its core limit to 0, not 1, so
+/// a crash handler that ignores the limit (Apport) still receives a crashed
+/// PIN prompt's dump — none of its memory (the helper's dump filter is 0),
+/// but its registers. The operator-approved text, byte for byte;
+/// `proxenos-factor enroll` prints the same line from its own copy
+/// (`proxenos-factor/src/main.rs`), each pinned by a test in its crate: the
+/// one crate both link is `proxenos-piv-attestation`, a P7-15 pinned signing
+/// path.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
+                                 prompt can leave PIN digits in a crash report (e.g. Apport). Set \
+                                 the hard core limit to 1 for the user proxd runs as (still no \
+                                 core files) and restart proxd; see the YubiKey approval runbook.";
+
+/// The startup warning a hard core-file limit calls for: at 0 alone.
+/// `None` is no limit (rustix reads `RLIM_INFINITY` as `None`); an unknown
+/// limit would be read the same way, silent. Every lane, like the hex
+/// helpers below: only its caller is Linux-only.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn core_limit_warning(hard: Option<u64>) -> Option<&'static str> {
+    (hard == Some(0)).then_some(HARD_CORE_LIMIT_0)
+}
+
 /// The `[approval]` table resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -257,12 +282,25 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// that is a fact of the seat, unlike a helper file's presence or an
 /// enrollment, which (D2, above) the line states beside the text and never
 /// branches on.
+///
+/// On Linux, before that line, one WARN when the YubiKey helper resolved and
+/// this proxd's hard core-file limit is 0 ([`HARD_CORE_LIMIT_0`]): the helper
+/// inherits it and runs at a core limit of 0, and its `sign` says nothing
+/// (P6-1), so this is where the operator hears it. Here because the helper
+/// map is resolved once, just before this call; read whatever the posture.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,
     helpers: &Helpers,
     posture: proxenos_kernel::EnforcePosture,
 ) {
+    #[cfg(target_os = "linux")]
+    if helpers.for_kind(FactorKind::YubikeyPiv).is_some()
+        && let Some(warning) =
+            core_limit_warning(rustix::process::getrlimit(rustix::process::Resource::Core).maximum)
+    {
+        tracing::warn!(target: "approval", "{warning}");
+    }
     let prefer_factor = settings.prefer_factor.map(FactorKind::as_str);
     #[cfg(unix)]
     {
@@ -606,6 +644,98 @@ mod tests {
                 assert_eq!(clauses, 1, "{label}");
             }
         }
+    }
+
+    /// Operator ruling C (2026-10-16): the startup warning is due at a hard
+    /// core limit of 0 alone — silent at 1, at any larger value and with no
+    /// limit (`None`) — and its text is the operator-approved line byte for
+    /// byte, which `proxenos-factor enroll` prints from its own copy, pinned
+    /// to the same text in that crate.
+    #[test]
+    fn the_core_limit_warning_is_due_at_a_hard_limit_of_0_alone() {
+        const APPROVED: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
+                                prompt can leave PIN digits in a crash report (e.g. Apport). Set \
+                                the hard core limit to 1 for the user proxd runs as (still no \
+                                core files) and restart proxd; see the YubiKey approval runbook.";
+        assert_eq!(HARD_CORE_LIMIT_0, APPROVED);
+        for (hard, due) in [
+            (Some(0), true),
+            (Some(1), false),
+            (Some(4096), false),
+            (Some(u64::MAX), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                core_limit_warning(hard),
+                due.then_some(APPROVED),
+                "{hard:?}"
+            );
+        }
+    }
+
+    /// The warning's call site: `log_startup` logs it at WARN on Linux when
+    /// this process's hard core limit is 0 and the YubiKey helper resolved —
+    /// not while the limit is nonzero, not without that helper, and never off
+    /// Linux. The test lowers its own process's limit (nextest runs each test
+    /// alone) after the row that needs it nonzero; a runner already at 0
+    /// skips that row and says so.
+    #[cfg(unix)]
+    #[test]
+    fn the_startup_warns_on_linux_at_a_hard_core_limit_of_0_with_the_yubikey_helper() {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+        let state = tempfile::tempdir().unwrap();
+        let helper = state.path().join("helper");
+        let settings = Settings {
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+            prefer_factor: None,
+        };
+        let warned = |helpers: &Helpers| {
+            let log = tempfile::NamedTempFile::new().unwrap();
+            {
+                let _guard = tracing::subscriber::set_default(
+                    tracing_subscriber::fmt()
+                        .without_time()
+                        .with_ansi(false)
+                        .with_writer(log.reopen().unwrap())
+                        .finish(),
+                );
+                log_startup(
+                    &settings,
+                    state.path(),
+                    helpers,
+                    proxenos_kernel::EnforcePosture::On,
+                );
+            }
+            let text = std::fs::read_to_string(log.path()).unwrap();
+            let lines: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains(HARD_CORE_LIMIT_0))
+                .collect();
+            assert!(lines.len() <= 1, "logged once at most: {text}");
+            if let Some(line) = lines.first() {
+                assert!(line.trim_start().starts_with("WARN "), "at WARN: {line}");
+            }
+            !lines.is_empty()
+        };
+        let yubikey = Helpers::only(FactorKind::YubikeyPiv, helper.clone());
+        let touch_id = Helpers::only(FactorKind::MacosSecureEnclave, helper);
+        if getrlimit(Resource::Core).maximum == Some(0) {
+            println!("SKIP (the nonzero row): this runner's hard core limit is already 0");
+        } else {
+            assert!(!warned(&yubikey), "a nonzero hard core limit is silent");
+        }
+        setrlimit(
+            Resource::Core,
+            Rlimit {
+                current: Some(0),
+                maximum: Some(0),
+            },
+        )
+        .expect("lowering the core limit to 0");
+        assert_eq!(warned(&yubikey), cfg!(target_os = "linux"));
+        assert!(!warned(&touch_id), "no YubiKey helper, no warning");
+        assert!(!warned(&Helpers::default()), "no helper, no warning");
     }
 
     #[test]
