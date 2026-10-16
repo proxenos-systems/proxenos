@@ -372,7 +372,11 @@ kickoff's question number is in brackets.
     config key through 8.5; `unsafe` only the one block of decision 4's
     server check, in `proxenos-ipc`.** `future/0154`'s possible fix is answered in
     the Warrant (deferred by default, Q9); `future/0082` is a test clause,
-    not mechanism.
+    not mechanism. *(Amended 2026-10-16, the phase-8 security review.)*
+    Beyond decision 4's server check, the review's fixes add Win32 calls in
+    `proxenos-ipc` only: the state-dir custody read, create and adopt in
+    `file_acl.rs` (W44), and the network-logon token check in
+    `token_groups.rs` (W3). Each block carries a `// SAFETY:` comment.
 
 ## The normative surface
 
@@ -412,7 +416,7 @@ The hard constraint: the successor phase lands WITHOUT changing anything
 | Config | no new key | no new key (`serve_agent` + the mount directive already exist) | no new key (`SshDial` already exists) | `[approval]` keys already exist; a Windows runner resolves beside proxd |
 | Audit / reasons | none new | none new | none new | none new (the four local-only reasons exist); factor VALUES append (`yubikey_piv` on Windows, `windows_hello` only on H0 GO) |
 | Phone | the existing ADDED card | — | — | the `GrantDiff.swift` tripwire forces the copy for a new factor kind |
-| `unsafe` | one block in `proxenos-ipc` (decision 4's server check, P8-7a) | none expected (HvSocket bind exists in `proxenos-hcs`) | none | ACL reads → `proxenos-ipc` |
+| `unsafe` | one block in `proxenos-ipc` (decision 4's server check, P8-7a); *2026-10-16: the security review's fixes add more, all in `proxenos-ipc` (decision 14's amendment)* | none expected (HvSocket bind exists in `proxenos-hcs`) | none | ACL reads → `proxenos-ipc` |
 | Session | the seat runs in the interactive session (8.0 G2) | helper-mediated if a per-user bind fails [Q4] | — | the prompt in the interactive session, never session 0 |
 
 Nothing in the walk needs a changed wire, key, record or verdict path. The one
@@ -735,7 +739,9 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   dial refused it as `ServerRefusal::NotAdmitted` naming exactly that SID (the
   SID the server recorded once its pipe existed), before any byte — the
   refusal returns `Err` and no handle escapes (the server's 0-byte count is its
-  own record, not the evidence).
+  own record, not the evidence). *(2026-10-16: this is the server check's
+  one block; the security review's fixes add more `unsafe` in `proxenos-ipc`,
+  W44 and W3, decision 14's amendment.)*
 - **P8-8 — `ERROR_PIPE_BUSY` is bounded: MET, with a stated deviation (the
   outer bound is the deadline plus one busy pause).** Only `ERROR_PIPE_BUSY`
   (`proxenos_ipc::ERROR_PIPE_BUSY`, compile-time-asserted against

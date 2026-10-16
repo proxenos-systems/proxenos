@@ -507,6 +507,15 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 **Session 0 (PRD §Risks).**
 
 - The flip changes sshd only; the seat task stays Interactive in session 1.
+- The seat task runs `run-seat.ps1`, whose loop restarts proxd 10 s after
+  any exit (read on mjolnir 2026-10-11, read-only; saga's runner does the
+  same, `tools/fleet/test-mesh.md`). That loop is what brings proxd back
+  after it shuts down on a host agent door failure (gortyn/phase-8 review
+  W14); whether the task itself restarts a runner that dies is not
+  recorded. A task that starts `proxd.exe` directly
+  (`proxenos-hcs-helper install-daemon-task`: `schtasks /sc onlogon`, no
+  restart) has none: there a door failure takes proxd down until the next
+  sign-in or restart.
 - A process started from an ssh (network) logon runs in session 0, and 8.1
   measured that such a process cannot SIGN through the agent pipe at proxd's
   level. So `win-pwsh` over the mesh can administer mjolnir, but a proxd
