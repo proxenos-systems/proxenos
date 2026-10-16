@@ -45,16 +45,42 @@ use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
 use crate::appstore::liveness::LivenessCheck;
 use crate::signer::VoucherSigner;
-use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
+use crate::store::{
+    RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _, redemption_tier,
+};
 use crate::subscribe::NonceStore;
 
 /// Operational voucher validity: 7 days — ADR 0028 decision 7's
 /// {7 d voucher / daily seat refresh / 24 h relay slack} triple, well inside
-/// mesh-cert's 30-day format ceiling. FLAT from `now`, deliberately not
-/// clamped to `current_period_end`: flat validity rides through Apple
-/// billing-retry gaps, and the ≤7 d post-cancellation transit residual is the
-/// recorded accepted tail.
+/// mesh-cert's 30-day format ceiling. The CEILING, not the answer: see
+/// [`voucher_expiry`].
 pub const VOUCHER_VALIDITY_SECS: u64 = 7 * 24 * 3600;
+
+/// How far past a row's period end a voucher may run: 48 hours (N15, the
+/// operator's number, ruled 2026-10-15 for release-readiness T8.1).
+///
+/// The floor is the seat's cadence. A seat refreshes daily, and a refusal
+/// (`subscription_inactive`, which is what an un-renewed row answers) waits
+/// the full day before asking again. A seat that fetched just before its
+/// period ended fetches next about 23 hours after it; under a 24-hour grace
+/// one late renewal notice would leave the mesh without a valid voucher until
+/// the fetch after that. 48 hours absorbs one such miss.
+pub const VOUCHER_PERIOD_GRACE_SECS: u64 = 48 * 3600;
+
+/// A voucher's expiry: [`VOUCHER_VALIDITY_SECS`] from `now`, clamped to the
+/// selected row's period end plus [`VOUCHER_PERIOD_GRACE_SECS`] (RT2-03).
+///
+/// Before the clamp the validity was flat, so a refund or a lapse bought up to
+/// seven more days of relay, eight with the relay's slack. A row with no
+/// period end (an open-ended comp grant) is not clamped. The selected row is
+/// active, so its period end is in the future and the result is too.
+pub fn voucher_expiry(now: u64, current_period_end: Option<i64>) -> u64 {
+    let ceiling = now + VOUCHER_VALIDITY_SECS;
+    match current_period_end.and_then(|end| u64::try_from(end).ok()) {
+        Some(end) => ceiling.min(end.saturating_add(VOUCHER_PERIOD_GRACE_SECS)),
+        None => ceiling,
+    }
+}
 
 /// The largest `/v1/voucher` body accepted (byzantion/10 audit P11).
 ///
@@ -452,7 +478,14 @@ async fn voucher(
     let policy = RedemptionPolicy {
         app_store_environment: state.app_store.as_ref().map(|c| c.policy.environment),
     };
-    let status = match state.repo.root_status(&hash_hex, now_i64, policy).await {
+    // This route serves PAID vouchers only. A root whose rows buy another tier,
+    // or none (RT2-03's table), is answered as unknown here.
+    let tier = proxenos_mesh_cert::VOUCHER_TIER_PAID;
+    let status = match state
+        .repo
+        .root_status(&hash_hex, tier, now_i64, policy)
+        .await
+    {
         Ok(status) => status,
         Err(e) => {
             tracing::error!(error = %e, "subscription lookup failed");
@@ -463,15 +496,20 @@ async fn voucher(
     match status {
         RootStatus::Unknown => refusal(StatusCode::NOT_FOUND, "unknown_root"),
         RootStatus::Inactive => refusal(StatusCode::FORBIDDEN, "subscription_inactive"),
-        RootStatus::Active(_) => {
+        RootStatus::Active(row) => {
             // The mint never sees which rail paid — a comp voucher is
             // byte-indistinguishable from an app_store one by construction
-            // (the signer surface takes no rail input).
+            // (the signer surface takes no rail input). The tier and the
+            // expiry both come from the ONE row `root_status` selected.
+            let Some(row_tier) = redemption_tier(row.rail, row.plan.as_deref()) else {
+                tracing::error!("the selected row redeems for no tier");
+                return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+            };
             let minted = state.signer.mint(
                 &root_pub_sec1,
-                proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                row_tier,
                 now,
-                now + VOUCHER_VALIDITY_SECS,
+                voucher_expiry(now, row.current_period_end),
             );
             match minted {
                 Ok(voucher) => {

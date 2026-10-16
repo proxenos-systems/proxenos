@@ -120,6 +120,35 @@ pub struct Subscription {
     pub updated_at: i64,
 }
 
+/// The product ids that buy a PAID relay voucher (release-readiness T8.1,
+/// RT2-03): the production and beta yearly subscriptions. Each ring's
+/// deployment admits only its own id (`PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS`),
+/// so listing both here widens neither ring. The monthly id was never
+/// registered and maps to nothing.
+const PAID_RELAY_PLANS: [&str; 2] = [
+    "systems.proxenos.relay.yearly",
+    "systems.proxenos.beta.relay.yearly",
+];
+
+/// The redemption table: the voucher tier a row of `(rail, plan)` buys, or
+/// `None` when it buys none (RT2-03).
+///
+/// Pure and compiled in, deliberately: admitting a product id at the App Store
+/// rail is configuration, and before this table any configured id (a tip jar,
+/// a retired plan) redeemed as a paid relay. Configuration may now admit a
+/// purchase; only a release can make it buy a tier. A comp row is the
+/// operator's own grant and carries no plan; a comp row WITH a plan is not a
+/// shape anything writes, so it buys nothing.
+pub fn redemption_tier(rail: Rail, plan: Option<&str>) -> Option<u32> {
+    match (rail, plan) {
+        (Rail::Comp, None) => Some(proxenos_mesh_cert::VOUCHER_TIER_PAID),
+        (Rail::AppStore, Some(plan)) if PAID_RELAY_PLANS.contains(&plan) => {
+            Some(proxenos_mesh_cert::VOUCHER_TIER_PAID)
+        }
+        _ => None,
+    }
+}
+
 /// What a redemption accepts BEYOND status and period.
 ///
 /// Deliberately a struct rather than a bare environment argument: the
@@ -178,17 +207,19 @@ impl Subscription {
     }
 }
 
-/// What the store knows about a root at `now` — the `/v1/voucher` decision
-/// input. The two refusal arms are deliberately distinct (PRD 10.3): the
-/// caller holds the full root key (the hash preimage — the 0046 §11 Q3 auth
-/// bar), so lapsed-vs-never is not an oracle worth collapsing.
+/// What the store knows about a root at `now`, for ONE requested tier — the
+/// `/v1/voucher` decision input. The two refusal arms are deliberately
+/// distinct (PRD 10.3): the caller holds the full root key (the hash
+/// preimage — the 0046 §11 Q3 auth bar), so lapsed-vs-never is not an oracle
+/// worth collapsing. Both are judged over the rows that redeem for the
+/// requested tier ([`redemption_tier`]); a row of another plan is invisible.
 #[derive(Debug)]
 pub enum RootStatus {
-    /// No row exists for this root — never subscribed (the 404 arm).
+    /// No row of the requested tier exists for this root (the 404 arm).
     Unknown,
-    /// Rows exist but none entitles at `now` (the 403 arm).
+    /// Rows of the tier exist but none entitles at `now` (the 403 arm).
     Inactive,
-    /// At least one row entitles at `now`; carries one such row.
+    /// A row of the tier entitles at `now`; carries the one selected.
     ///
     /// Boxed: `Subscription` grew past clippy's large-variant threshold with
     /// migration 0002's columns, and the two refusal arms carry no data. One
@@ -419,6 +450,7 @@ pub trait SubscriptionRepo: Send + Sync {
     async fn root_status(
         &self,
         root_pub_hash: &str,
+        tier: u32,
         now_unix: i64,
         policy: RedemptionPolicy,
     ) -> Result<RootStatus, StoreError>;
@@ -892,10 +924,19 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
     async fn root_status(
         &self,
         root_pub_hash: &str,
+        tier: u32,
         now_unix: i64,
         policy: RedemptionPolicy,
     ) -> Result<RootStatus, StoreError> {
-        let rows = self.rows_for_root(root_pub_hash).await?;
+        // The tier filter comes FIRST, before activity, scope or selection
+        // (RT2-03). Filtering after selection would let an older row of
+        // another plan be the one selected and hide a valid row of this tier.
+        let rows: Vec<Subscription> = self
+            .rows_for_root(root_pub_hash)
+            .await?
+            .into_iter()
+            .filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))
+            .collect();
         if rows.is_empty() {
             return Ok(RootStatus::Unknown);
         }
@@ -915,10 +956,18 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
                 );
             }
         }
+        // Among the rows that redeem, the one entitled longest (an open-ended
+        // comp row first), ties to the oldest. The voucher's tier, environment
+        // and expiry clamp are all read from this one row.
         match rows
             .into_iter()
-            .find(|row| row.redeemable_at(now_unix, policy))
-        {
+            .filter(|row| row.redeemable_at(now_unix, policy))
+            .min_by_key(|row| {
+                (
+                    std::cmp::Reverse(row.current_period_end.unwrap_or(i64::MAX)),
+                    row.id,
+                )
+            }) {
             Some(row) => Ok(RootStatus::Active(Box::new(row))),
             None => Ok(RootStatus::Inactive),
         }
@@ -957,6 +1006,8 @@ fn row_to_subscription(row: &SqliteRow) -> Result<Subscription, StoreError> {
 mod tests {
     use super::*;
 
+    const PAID: u32 = proxenos_mesh_cert::VOUCHER_TIER_PAID;
+
     async fn temp_repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let pool = open(&dir.path().join("test.db")).await.expect("open store");
@@ -967,7 +1018,7 @@ mod tests {
     async fn fresh_root_is_unknown() {
         let (_dir, repo) = temp_repo().await;
         let status = repo
-            .root_status(&"0".repeat(64), 1_000, RedemptionPolicy::default())
+            .root_status(&"0".repeat(64), PAID, 1_000, RedemptionPolicy::default())
             .await
             .expect("status");
         assert!(matches!(status, RootStatus::Unknown));
@@ -983,14 +1034,14 @@ mod tests {
 
         // Strictly before the end: active.
         assert!(matches!(
-            repo.root_status(&hash, 1_999, RedemptionPolicy::default())
+            repo.root_status(&hash, PAID, 1_999, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)
         ));
         // AT the end (exclusive bound): inactive, and distinguishable from unknown.
         assert!(matches!(
-            repo.root_status(&hash, 2_000, RedemptionPolicy::default())
+            repo.root_status(&hash, PAID, 2_000, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Inactive
@@ -999,7 +1050,7 @@ mod tests {
         let hash2 = "b".repeat(64);
         repo.insert_comp(&hash2, None, 1_000).await.expect("insert");
         assert!(matches!(
-            repo.root_status(&hash2, i64::MAX - 1, RedemptionPolicy::default())
+            repo.root_status(&hash2, PAID, i64::MAX - 1, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)

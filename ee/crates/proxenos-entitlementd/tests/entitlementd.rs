@@ -30,7 +30,9 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use prost::Message as _;
-use proxenos_entitlementd::routes::{AppState, RateLimitConfig, VOUCHER_VALIDITY_SECS, router};
+use proxenos_entitlementd::routes::{
+    AppState, RateLimitConfig, VOUCHER_PERIOD_GRACE_SECS, VOUCHER_VALIDITY_SECS, router,
+};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
 use proxenos_entitlementd::store::{SqliteSubscriptionRepo, open};
 use proxenos_entitlementd::{comp, encode_hex};
@@ -281,8 +283,9 @@ async fn comp_voucher_indistinguishable_from_app_store() {
     sqlx::query(
         "INSERT INTO subscriptions \
          (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
-          environment, created_at, updated_at) \
-         VALUES (?, 'app_store', 'txn-indist', 'active', NULL, 'Sandbox', 1, 1)",
+          plan, environment, created_at, updated_at) \
+         VALUES (?, 'app_store', 'txn-indist', 'active', NULL, \
+          'systems.proxenos.relay.yearly', 'Sandbox', 1, 1)",
     )
     .bind(&hash_hex)
     .execute(h.repo.pool())
@@ -952,7 +955,7 @@ use proxenos_entitlementd::routes::AppStoreConfig;
 use proxenos_entitlementd::store::MAX_REBINDS_PER_PERIOD;
 
 const BUNDLE_ID: &str = "systems.proxenos.Example";
-const PRODUCT_ID: &str = "relay.monthly";
+const PRODUCT_ID: &str = "systems.proxenos.relay.yearly";
 /// Inside the in-process chain's validity window, and after SIGNED_DATE_MS so
 /// renewals can be ordered against the first bind.
 const EXPIRES_MS: i64 = 1_900_000_000_000;
@@ -2684,8 +2687,9 @@ async fn an_unconfigured_rail_redeems_only_comp_rows() {
     sqlx::query(
         "INSERT INTO subscriptions \
          (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
-          environment, created_at, updated_at) \
-         VALUES (?, 'app_store', 'txn-unconfigured', 'active', NULL, 'Sandbox', 1, 1)",
+          plan, environment, created_at, updated_at) \
+         VALUES (?, 'app_store', 'txn-unconfigured', 'active', NULL, \
+          'systems.proxenos.relay.yearly', 'Sandbox', 1, 1)",
     )
     .bind(&store_hash)
     .execute(h.repo.pool())
@@ -3151,4 +3155,230 @@ async fn no_route_logs_a_per_root_identifier() {
             "the log names a root ({value}): {journal}"
         );
     }
+}
+
+// --- RT2-03: the (rail, plan) redemption table (release-readiness T8.1) -----
+
+/// The production yearly product: the one plan the fixture rail admits that
+/// buys a PAID voucher.
+const PAID_PLAN: &str = "systems.proxenos.relay.yearly";
+
+/// Insert an app_store row directly, the way the rail would have bound it.
+async fn app_store_row(
+    h: &Harness,
+    hash: &str,
+    txn: &str,
+    plan: &str,
+    status: &str,
+    period_end: Option<i64>,
+) {
+    sqlx::query(
+        "INSERT INTO subscriptions \
+         (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+          plan, environment, created_at, updated_at) \
+         VALUES (?, 'app_store', ?, ?, ?, ?, 'Sandbox', 1, 1)",
+    )
+    .bind(hash)
+    .bind(txn)
+    .bind(status)
+    .bind(period_end)
+    .bind(plan)
+    .execute(h.repo.pool())
+    .await
+    .expect("app_store row");
+}
+
+/// POST /v1/voucher and verify what comes back: `Ok` carries the verified
+/// voucher's (tier, expiry), `Err` the refusal's status and error string.
+async fn redeem(h: &Harness, root: &[u8]) -> Result<(u32, u64), (StatusCode, String)> {
+    let (status, body) = post_voucher(&h.router, &encode_hex(root)).await;
+    if status != StatusCode::OK {
+        return Err((status, body["error"].as_str().unwrap_or("").to_string()));
+    }
+    let voucher = decode_token(body["token"].as_str().expect("token")).expect("decode");
+    let verified = verify_voucher(
+        &voucher,
+        &[&h.issuer_pub],
+        u64::try_from(now_unix()).expect("fits"),
+    )
+    .expect("the minted voucher verifies");
+    Ok((verified.tier(), verified.expires_at_unix()))
+}
+
+/// A purchase of a product the table does not list mints nothing, whatever the
+/// deployment admits at the rail: a tip jar, and the monthly id that was never
+/// registered. Both answer as an unknown root, an existing refusal.
+#[tokio::test]
+async fn a_plan_outside_the_table_mints_nothing() {
+    let h = rail_harness().await;
+    let far = now_unix() + 365 * 86_400;
+    for (txn, plan) in [
+        ("txn-tip", "systems.proxenos.tipjar.small"),
+        ("txn-monthly", "systems.proxenos.relay.monthly"),
+    ] {
+        let root = fresh_root();
+        let hash = encode_hex(&root_pub_hash(&root));
+        app_store_row(&h, &hash, txn, plan, "active", Some(far)).await;
+        assert_eq!(
+            redeem(&h, &root).await,
+            Err((StatusCode::NOT_FOUND, "unknown_root".to_string())),
+            "{plan} must buy no tier"
+        );
+    }
+}
+
+/// A comp row, the operator's own grant, still mints PAID; open-ended, it
+/// gets the full validity (there is no period end to clamp to).
+#[tokio::test]
+async fn a_comp_row_still_mints_paid() {
+    let h = rail_harness().await;
+    let root = fresh_root();
+    comp::add(
+        &h.repo,
+        &encode_hex(&root_pub_hash(&root)),
+        comp::CompUntil::Never,
+        now_unix(),
+    )
+    .await
+    .expect("comp add");
+    let before = u64::try_from(now_unix()).expect("fits");
+    let (tier, expires) = redeem(&h, &root).await.expect("a comp row mints");
+    assert_eq!(tier, VOUCHER_TIER_PAID);
+    assert!(expires >= before + VOUCHER_VALIDITY_SECS);
+}
+
+/// Rows of other plans never shadow a PAID row, in either insertion order,
+/// and the voucher's expiry is clamped from the PAID row, not from its
+/// neighbour. The non-relay row is the longer-lived one on purpose, so a
+/// selection that picked before filtering would pick it.
+#[tokio::test]
+async fn mixed_rows_select_only_the_paid_row_in_either_order() {
+    let h = rail_harness().await;
+    let now = now_unix();
+    let paid_end = now + 3 * 86_400;
+    let tip_end = now + 365 * 86_400;
+    for (label, tip_first) in [("tip jar first", true), ("tip jar second", false)] {
+        let root = fresh_root();
+        let hash = encode_hex(&root_pub_hash(&root));
+        if tip_first {
+            app_store_row(
+                &h,
+                &hash,
+                &format!("tip-{label}"),
+                "systems.proxenos.tipjar.small",
+                "active",
+                Some(tip_end),
+            )
+            .await;
+            app_store_row(
+                &h,
+                &hash,
+                &format!("paid-{label}"),
+                PAID_PLAN,
+                "active",
+                Some(paid_end),
+            )
+            .await;
+        } else {
+            app_store_row(
+                &h,
+                &hash,
+                &format!("paid-{label}"),
+                PAID_PLAN,
+                "active",
+                Some(paid_end),
+            )
+            .await;
+            app_store_row(
+                &h,
+                &hash,
+                &format!("tip-{label}"),
+                "systems.proxenos.tipjar.small",
+                "active",
+                Some(tip_end),
+            )
+            .await;
+        }
+        let (tier, expires) = redeem(&h, &root).await.expect(label);
+        assert_eq!(tier, VOUCHER_TIER_PAID, "{label}");
+        assert_eq!(
+            expires,
+            u64::try_from(paid_end).expect("fits") + VOUCHER_PERIOD_GRACE_SECS,
+            "{label}: the expiry must be clamped from the PAID row"
+        );
+    }
+}
+
+/// An active row of another plan never lends eligibility to an inactive PAID
+/// row: the root is a lapsed subscriber, not an active one.
+#[tokio::test]
+async fn another_plans_active_row_does_not_revive_a_lapsed_paid_row() {
+    let h = rail_harness().await;
+    let now = now_unix();
+    let root = fresh_root();
+    let hash = encode_hex(&root_pub_hash(&root));
+    app_store_row(
+        &h,
+        &hash,
+        "tip-lapsed",
+        "systems.proxenos.tipjar.small",
+        "active",
+        Some(now + 86_400),
+    )
+    .await;
+    app_store_row(
+        &h,
+        &hash,
+        "paid-lapsed",
+        PAID_PLAN,
+        "inactive",
+        Some(now + 86_400),
+    )
+    .await;
+    assert_eq!(
+        redeem(&h, &root).await,
+        Err((StatusCode::FORBIDDEN, "subscription_inactive".to_string()))
+    );
+}
+
+/// The clamp's two arms through the route: a period ending soon caps the
+/// voucher at period end plus the grace; a period far off leaves the 7-day
+/// ceiling.
+#[tokio::test]
+async fn the_expiry_is_clamped_to_the_period_end_plus_grace() {
+    let h = rail_harness().await;
+    let now = now_unix();
+    let soon = fresh_root();
+    let soon_end = now + 3_600;
+    app_store_row(
+        &h,
+        &encode_hex(&root_pub_hash(&soon)),
+        "clamp-soon",
+        PAID_PLAN,
+        "active",
+        Some(soon_end),
+    )
+    .await;
+    let (_, expires) = redeem(&h, &soon).await.expect("mints");
+    assert_eq!(
+        expires,
+        u64::try_from(soon_end).expect("fits") + VOUCHER_PERIOD_GRACE_SECS
+    );
+
+    let far = fresh_root();
+    app_store_row(
+        &h,
+        &encode_hex(&root_pub_hash(&far)),
+        "clamp-far",
+        PAID_PLAN,
+        "active",
+        Some(now + 365 * 86_400),
+    )
+    .await;
+    let before = u64::try_from(now).expect("fits");
+    let (_, expires) = redeem(&h, &far).await.expect("mints");
+    assert!(
+        (before + VOUCHER_VALIDITY_SECS..=before + VOUCHER_VALIDITY_SECS + 5).contains(&expires),
+        "a far period end leaves the 7-day ceiling: {expires}"
+    );
 }
