@@ -45,7 +45,8 @@ bundle's pinned binary) was driven through the backend's own call sequence:
 `InstanceStart`. For `Jose` (the control), `José` and `日本`, every call
 returned 204. The guest kernel printed each token intact in its command
 line, beside the `root=/dev/vda ro …` arguments the VMM appends. The same
-probe on v1.16.1 gave the same result. Neither option above is needed.
+probe on v1.16.1 (odin, 2026-10-15, the same machine-config, boot-source,
+rootfs-drive and InstanceStart sequence) gave the same result. Neither option above is needed.
 
 Scope of the measurement: the carry is MEASURED on v1.16.1 and v1.16.2 and
 PRESUMED for the rest of the `v1.16.` line the daemon accepts (an operator
@@ -54,8 +55,9 @@ of that line. The guard test `non_ascii_carry_is_measured_on_the_pinned_vmm`
 pins the bundled release, so a re-pin fails until the live arm is re-run.
 If a VMM ever rejected the token, its boot-source call would return non-2xx
 and create would fail loudly: the VMM is killed, `sandbox.create_failed` is
-audited, and the wire says `internal` (`FirecrackerBackend`'s configure
-step). It would not pass silently.
+audited, and the wire says `internal`
+(`crates/proxenos-sandbox/src/backend/firecracker.rs:1116-1134`, the
+configure step). It would not pass silently.
 
 By operator ruling (2026-10-15, after the measurement), the Firecracker-only
 refusal is removed. Every VM shape now carries what R24 admits, and R24's own
