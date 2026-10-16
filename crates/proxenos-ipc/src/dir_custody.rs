@@ -227,11 +227,11 @@ pub fn state_custody(
         const INHERITED_BY_BOTH: u8 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
         // Both inheritance bits set and the no-propagate bit clear: the entry
         // reaches every level beneath, not only the direct children.
-        const READ: u8 = INHERITED_BY_BOTH | NO_PROPAGATE_INHERIT_ACE;
+        const INHERIT_MASK: u8 = INHERITED_BY_BOTH | NO_PROPAGATE_INHERIT_ACE;
         for required in [daemon_sid, LOCAL_SYSTEM_SID] {
             let inherited = entries.iter().any(|entry| {
                 matches!(entry, DaclEntry::Allow { sid, flags }
-                    if sid == required && flags & READ == INHERITED_BY_BOTH)
+                    if sid == required && flags & INHERIT_MASK == INHERITED_BY_BOTH)
             });
             if !inherited {
                 return Err(CustodyViolation::NotInherited(required.to_string()));

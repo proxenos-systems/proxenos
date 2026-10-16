@@ -151,11 +151,26 @@ const RUNTIME_SHUTDOWN_BOUND: Duration = agent::upstream::UPSTREAM_DIAL_BOUND;
 /// at most [`RUNTIME_SHUTDOWN_BOUND`] for its blocking jobs; a job still
 /// running then is left to the process's exit. `body`'s output is returned
 /// unchanged, so `main`'s exit status is [`daemon_main`]'s: `Ok` exits 0, the
-/// fail-stop's `bail!` non-zero.
+/// fail-stop's `bail!` non-zero. A panic out of `body` stays a panic, and the
+/// shutdown is bounded on that path too ([`BoundedShutdown`]).
 fn run_then_shut_down<T>(runtime: tokio::runtime::Runtime, body: impl Future<Output = T>) -> T {
-    let output = runtime.block_on(body);
-    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BOUND);
-    output
+    let shutdown = BoundedShutdown(Some(runtime));
+    let runtime = shutdown.0.as_ref().expect("held until the guard drops");
+    runtime.block_on(body)
+}
+
+/// Shuts its runtime down with [`RUNTIME_SHUTDOWN_BOUND`] when dropped: after
+/// `block_on` returns, and also while a panic out of `block_on` unwinds, where
+/// a plain `Runtime` drop would wait forever on a stuck blocking job — the
+/// A8-04 hang again (Astra review A8-04, the local pre-check).
+struct BoundedShutdown(Option<tokio::runtime::Runtime>);
+
+impl Drop for BoundedShutdown {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BOUND);
+        }
+    }
 }
 
 async fn daemon_main() -> anyhow::Result<()> {
@@ -3032,6 +3047,47 @@ mod runtime_shutdown_tests {
         assert!(
             waited >= RUNTIME_SHUTDOWN_BOUND,
             "the job is given the whole bound before it is left behind: {waited:?}"
+        );
+    }
+
+    /// The panic path (the local pre-check): a body that panics with a stuck
+    /// blocking job still unwinds within the bound, where a plain `Runtime`
+    /// drop during the unwind would wait forever; and the panic stays a panic
+    /// (caught here, so the test can judge it). Same watch as the test above:
+    /// a splice that drops the guard turns this red at the deadline. Every
+    /// lane.
+    #[test]
+    fn a_panic_with_a_stuck_blocking_job_still_unwinds_within_the_bound() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let (report, finished) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let started = Instant::now();
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_then_shut_down::<()>(runtime, async move {
+                    let (running, job_started) = tokio::sync::oneshot::channel();
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = running.send(());
+                        let _ = stuck.recv();
+                    }));
+                    job_started.await.expect("the blocking job starts");
+                    panic!("the daemon's body panics with a stuck blocking job");
+                })
+            }));
+            let _ = report.send((unwound.is_err(), started.elapsed()));
+        });
+        let outcome = finished.recv_timeout(RUNTIME_SHUTDOWN_BOUND * 3);
+        let _ = release.send(());
+        runner.join().unwrap();
+        let (panicked, waited) =
+            outcome.expect("the unwind waited on the stuck job past the bound");
+        assert!(panicked, "a panic out of the body stays a panic");
+        assert!(
+            waited < RUNTIME_SHUTDOWN_BOUND * 3,
+            "the unwind is bounded: {waited:?}"
         );
     }
 
