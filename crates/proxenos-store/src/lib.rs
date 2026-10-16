@@ -846,10 +846,14 @@ mod tests {
     /// and `config.toml` (the launch defaults) — refuses the same way when it
     /// grants another principal, even under a directory in custody. A row per
     /// file, each in a fresh directory; the refusal comes before SQLite reads
-    /// any of them, so their bytes are irrelevant. The directory is created in
-    /// custody by the production creator, not by a first open: a closed store
-    /// can still hold `state.db-shm` mapped for a moment, and writing a mapped
-    /// file fails (`ERROR_USER_MAPPED_FILE`, the Windows lane, 2026-10-16).
+    /// any of them, so their bytes are irrelevant. No store is opened before
+    /// the refusal: a closed store can still hold `state.db-shm` mapped for a
+    /// moment, and writing a mapped file fails (`ERROR_USER_MAPPED_FILE`), and
+    /// closing the last connection in WAL mode deletes `-wal` and `-shm`, so a
+    /// row's file would be gone before its grant (both seen on the Windows
+    /// lane, 2026-10-16). The directory is created in custody by the
+    /// production creator, and the inherited file is judged by the rule
+    /// directly.
     #[cfg(windows)]
     #[tokio::test]
     async fn a_trusted_file_beside_the_store_granting_another_principal_is_refused_table() {
@@ -865,8 +869,8 @@ mod tests {
             proxenos_ipc::create_owner_only_dir(&dir, &account).unwrap();
             let file = dir.join(name);
             std::fs::write(&file, b"").unwrap();
-            // Inherited from the directory in custody, it passes.
-            Store::open(&dir).await.unwrap().close().await;
+            // Inherited from the directory in custody, it passes the rule.
+            custody(&file, proxenos_ipc::StateObject::File);
             grant_everyone(&file, false);
             refused_naming_everyone(Store::open(&dir).await, &file);
         }
