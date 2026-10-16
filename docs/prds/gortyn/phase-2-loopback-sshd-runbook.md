@@ -585,6 +585,13 @@ matches the completed dead-man generation, and whose own SSH connection
 terminates at that loopback listener may claim `verified`; it then cancels
 that generation's two paths. A wildcard listener, a direct shell, mismatched
 state, or a `reverting` winner exits nonzero and leaves rollback in control.
+A `reverting` winner is in control only while its rollback runs: a callback
+that fails after recording `reverting` is not retried by the timer or the
+boot path. The Linux twin now retries the failed rollback in-script (three
+attempts, 60 s apart), and its `verify` says whether the rollback is still
+running or decided but idle ("run revert"), gortyn/phase-8 review W41. The
+macOS twin still has the gap: its `verify` says "in control" for a
+decided-but-idle rollback (pending a ruling).
 Requiring cancellation through the loopback listener is not the off-box mesh
 proof (§6).
 

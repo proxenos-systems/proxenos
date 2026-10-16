@@ -261,11 +261,14 @@ pub struct MeshFileConfig {
     /// dialing seat names its key-holding seat by uuid. The rollout ordering
     /// rider (binary-before-config, the `serve_inference` precedent) applies.
     ///
-    /// Two configurations REFUSE STARTUP rather than serving something the
-    /// operator did not mean: set with no resolvable `ssh_agent_socket` (there
-    /// would be no upstream to sign with, and every request would answer
-    /// `upstream_unavailable` forever), and set on Windows (the door and the
-    /// upstream client are Unix-only, so the tenant is never offered there).
+    /// Set with no resolvable `ssh_agent_socket` it REFUSES STARTUP rather
+    /// than serving something the operator did not mean: there would be no
+    /// upstream to sign with, and every request would answer
+    /// `upstream_unavailable` forever. Windows is no longer refused: since
+    /// gortyn/8.1 the upstream dials the OpenSSH agent's pipe and since 8.2
+    /// the tenant is offered there (`refuse_serve_agent_if_unsatisfiable`).
+    /// A Windows NETWORK logon refuses startup instead
+    /// (`refuse_serve_agent_on_network_logon`, gortyn/phase-8 review W3).
     ///
     /// Unlike `serve_ssh`, arming this on a seat whose `[grants]` posture is
     /// `off` does NOT make it inert-by-refusal-at-`off`: the tenant enforces
