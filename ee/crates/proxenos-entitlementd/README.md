@@ -202,8 +202,10 @@ period end plus 48 hours (`VOUCHER_PERIOD_GRACE_SECS`). A subscription that
 lapses at its period end therefore admits no new relay connection after about
 two days, and the relay drops the live ones a day after that (its 24-hour
 sweep slack). A refund that lands MID-period is not bounded by the clamp: the
-row goes inactive at once, but a voucher already issued runs to its 7-day
-ceiling, since a relay verifies vouchers offline and cannot revoke one. An
+row goes inactive at once, but a voucher already issued admits new
+connections until its 7-day ceiling (a relay verifies vouchers offline and
+cannot revoke one), and live ones last a day more: ~8 days worst case, as
+byzantion/phase-10 decision 7 recorded. An
 open-ended `comp` row is not clamped.
 
 # Runbook 2 — the issuer ceremony

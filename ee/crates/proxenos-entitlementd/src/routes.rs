@@ -73,9 +73,11 @@ pub const VOUCHER_PERIOD_GRACE_SECS: u64 = 48 * 3600;
 /// Before the clamp the validity was flat, so a lapse at period end bought up
 /// to seven more days of relay, eight with the relay's slack. The clamp bounds
 /// what a voucher can outlive its PERIOD by. It does not bound a refund that
-/// lands mid-period: the row goes inactive, but a voucher already issued runs
-/// to its 7-day ceiling, because no relay can revoke a voucher it verified
-/// offline. That is the ≤7-day residual phase-10 recorded and accepted. A row
+/// lands mid-period: the row goes inactive, but a voucher already issued
+/// admits new connections to its 7-day ceiling (no relay can revoke a voucher
+/// it verified offline), and live ones last a day more on the relay's sweep
+/// slack: ~8 days worst case, the residual byzantion/phase-10 decision 7
+/// recorded and accepted (`docs/prds/byzantion/phase-10-billing-and-subscription.md`). A row
 /// with no period end (an open-ended comp grant) is not clamped. The selected
 /// row is active, so its period end is in the future and the result is too.
 pub fn voucher_expiry(now: u64, current_period_end: Option<i64>) -> u64 {
