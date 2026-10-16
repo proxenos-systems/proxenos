@@ -108,7 +108,8 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 ///    seat still approves, at a cost: a handler that ignores the limit gets
 ///    a crashed prompt's dump — none of its heap or stack (step 2), but its
 ///    registers, which may hold PIN digits. So enroll prints
-///    [`HARD_CORE_LIMIT_0`] and proxd logs it at startup. Lowering cannot
+///    [`HARD_CORE_LIMIT_0`] and proxd logs it at startup where the prompt
+///    can run (posture `on`, this helper, a YubiKey enrolled). Lowering cannot
 ///    fail short of a filter or an LSM; a {0,0} failure, or any other errno
 ///    on {1,1}, refuses with the OS error under the step's name, as steps 2
 ///    and 3 do. sign's stderr reaches no one (proxd discards it, and P6-1
@@ -175,7 +176,9 @@ enum CoreLimit {
 /// What enroll prints, on stderr before it starts, when [`harden`] set
 /// [`CoreLimit::Zero`]: the operator-approved text (2026-10-16), the line
 /// proxd logs at startup when its own hard limit is 0 (the helper inherits
-/// proxd's limits). A copy, pinned in each crate by a test: the one crate
+/// proxd's limits) and the prompt can run there: posture `on`, this helper
+/// mapped, a YubiKey enrolled — so enroll's line covers a YubiKey enrolled
+/// after proxd started. A copy, pinned in each crate by a test: the one crate
 /// both link is `proxenos-piv-attestation`, a P7-15 pinned signing path.
 const HARD_CORE_LIMIT_0: &str = "approval: the hard core-file limit is 0, so a crash in the PIN \
                                  prompt can leave PIN digits in a crash report (e.g. Apport). Set \
