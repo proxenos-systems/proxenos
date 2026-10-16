@@ -7,17 +7,21 @@
 //! libcontainer's create path requires several kernel features that
 //! are present on every kernel we intend to support (5.15+) but
 //! whose presence is not statically guaranteed (idmapped mounts and
-//! landlock arrived later, sysctl-knobs may be locked off). This
-//! module probes for them once at backend construction time and
-//! caches the result; later milestones (4.4b's seccomp/landlock,
-//! 4.4d's reconciliation) consult the cache rather than re-probing.
+//! landlock arrived later, sysctl-knobs may be locked off).
 //!
-//! The [`KernelFeatures`] probes are *advisory*: a `false` result for
+//! The [`KernelFeatures`] snapshot is *advisory*: a `false` result for
 //! `idmapped_mounts` falls back to user-namespace-only mapping (slower
-//! but functionally equivalent). Only `cgroup_v2` and `user_namespaces`
-//! are hard requirements: the backend's `create` returns
-//! [`SandboxError::FeatureUnsupported`](crate::SandboxError) early
-//! if either is missing.
+//! but functionally equivalent), and nothing reads that field today.
+//! The two hard requirements, `cgroup_v2` and `user_namespaces`, are
+//! single-sourced in [`host_posture::probe`](super::host_posture::probe):
+//! the backend's `create` refuses through
+//! [`host_posture::classify`](super::host_posture::classify) with
+//! [`SandboxError::TierUnavailable`](crate::SandboxError) (`unavailable`,
+//! ADR 0008 decision 3) when a host lacks one for its mode. This snapshot
+//! reads the same probes and is what the live test suites skip on.
+//! (Through T7d this paragraph claimed `create` returned
+//! `FeatureUnsupported` early; no production code called
+//! [`KernelFeatures::probe`].)
 //!
 //! ## Landlock is NOT one of them
 //!
@@ -35,15 +39,15 @@
 //! list, or blocked by an outer seccomp filter passed the gate and was
 //! then served unconfined.
 
-use std::path::Path;
-
 /// Snapshot of the kernel-feature probes. Cheap to clone (it's just
-/// bools); held by the backend in an `Arc` so concurrent create/exec
-/// paths read it without locking.
+/// bools). The backend does not hold one: it holds the
+/// [`host_posture::HostFacts`](super::host_posture::HostFacts) these
+/// fields are read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KernelFeatures {
     /// `/sys/fs/cgroup` is mounted as cgroup v2 (the unified
-    /// hierarchy). Hard requirement; absence aborts `create`.
+    /// hierarchy). Hard requirement in both modes; absence refuses
+    /// `create` (`host_posture::Refusal::NoCgroupV2`).
     pub cgroup_v2: bool,
     /// Unprivileged user namespaces work — the kernel does not
     /// reject `unshare(CLONE_NEWUSER)` outright. Required for
@@ -52,7 +56,10 @@ pub struct KernelFeatures {
     /// On Ubuntu 24.04+ this can be gated by AppArmor's
     /// `kernel.apparmor_restrict_unprivileged_userns` sysctl; the
     /// probe checks both that knob and the older
-    /// `kernel.unprivileged_userns_clone` (Debian/Ubuntu legacy).
+    /// `kernel.unprivileged_userns_clone` (Debian/Ubuntu legacy), and is
+    /// `false` if either restricts. `create` refuses only on the legacy
+    /// knob: the AppArmor one is lifted by a profile granting `userns`,
+    /// which no sysctl shows, so the posture only WARNs on it.
     pub user_namespaces: bool,
     /// Idmapped mounts (kernel 5.12+). Allows the backend to map
     /// the daemon's UID into the container's UID 0 without chowning
@@ -69,56 +76,14 @@ impl KernelFeatures {
     /// On non-Linux targets this module isn't compiled; the
     /// `target_os = "linux"` cfg in `backend/mod.rs` gates it.
     pub fn probe() -> Self {
+        let (userns_clone_disabled, apparmor_restricts_userns) =
+            super::host_posture::probe::userns_sysctls();
         Self {
-            cgroup_v2: probe_cgroup_v2(),
-            user_namespaces: probe_user_namespaces(),
+            cgroup_v2: super::host_posture::probe::cgroup_v2(),
+            user_namespaces: !(userns_clone_disabled || apparmor_restricts_userns),
             idmapped_mounts: probe_idmapped_mounts(),
         }
     }
-}
-
-/// `/sys/fs/cgroup` is the v2 unified hierarchy mount.
-///
-/// On a v2-only system, the contents include `cgroup.controllers`
-/// and similar files at the root. On v1 / hybrid systems the root
-/// holds per-controller subdirectories. Probing for
-/// `cgroup.controllers` distinguishes them cheaply.
-fn probe_cgroup_v2() -> bool {
-    Path::new("/sys/fs/cgroup/cgroup.controllers").exists()
-}
-
-/// Unprivileged user namespaces are available.
-///
-/// We don't try to actually `unshare(CLONE_NEWUSER)` here — that
-/// would clone a thread, which has process-wide effects and isn't
-/// safe to do at backend construction time on a multi-threaded
-/// runtime. Instead we read the sysctl knobs that gate availability:
-///
-/// - `kernel.unprivileged_userns_clone` (Debian/Ubuntu legacy):
-///   `1` enables, `0` disables. Older Debian is `0` by default.
-/// - `kernel.apparmor_restrict_unprivileged_userns` (Ubuntu 24.04+):
-///   `1` blocks via AppArmor, `0` permits.
-///
-/// If the legacy knob is `0`, user namespaces are off. If the
-/// AppArmor knob is `1`, user namespaces are on but blocked by
-/// AppArmor — which presents to userspace as
-/// `EACCES`/`EPERM` from `unshare`, indistinguishable from
-/// "disabled" for our purposes. Both cases return `false` here.
-///
-/// On Fedora/Aurora, neither knob exists; we default to `true`
-/// because Fedora ships with user namespaces enabled by default.
-fn probe_user_namespaces() -> bool {
-    if let Ok(s) = std::fs::read_to_string("/proc/sys/kernel/unprivileged_userns_clone")
-        && s.trim() == "0"
-    {
-        return false;
-    }
-    if let Ok(s) = std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-        && s.trim() == "1"
-    {
-        return false;
-    }
-    true
 }
 
 /// Idmapped mounts arrived in Linux 5.12. We probe by parsing

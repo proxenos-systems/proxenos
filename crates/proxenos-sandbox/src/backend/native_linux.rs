@@ -26,6 +26,7 @@ use crate::backend::control_host::{
     read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
+use crate::backend::host_posture::{self, HostFacts};
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext, wait_for_death};
 use crate::egress::EgressProxy;
@@ -308,6 +309,14 @@ pub struct NativeLinuxBackend {
     /// credentials, live channels, exec-id allocator) —
     /// single-sourced in [`ControlHost`] (byzantion/7.1).
     control: ControlHost,
+    /// The host facts that cannot change without a reboot (Landlock, the
+    /// userns sysctls, the cgroup hierarchy), probed once at construction
+    /// (ADR 0008 decision 3). Its session-bus and `busctl` facts are the
+    /// construction-time reading; `create` re-probes those two.
+    boot_facts: HostFacts,
+    /// Tests pin every fact so a hermetic create does not depend on the
+    /// host it runs on; `None` in production.
+    pinned_facts: Option<HostFacts>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackend {
@@ -330,9 +339,11 @@ impl NativeLinuxBackend {
         super::warn_once_if_no_cgroup_swap_accounting();
         // ADR 0008 decision 3: say which mode this daemon runs the tier in
         // and what it guarantees, once per start.
-        super::host_posture::classify(&super::host_posture::probe::host_facts(deps.host_uid == 0))
-            .log();
+        let boot_facts = host_posture::probe::host_facts(deps.host_uid == 0);
+        host_posture::classify(&boot_facts).log();
         Self {
+            boot_facts,
+            pinned_facts: None,
             state_dir: deps.state_dir,
             rootfs_path: deps.rootfs_path,
             host_uid: deps.host_uid,
@@ -350,6 +361,17 @@ impl NativeLinuxBackend {
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
+    }
+
+    /// The facts a create is judged on: the boot-time facts, with the
+    /// session bus and `busctl` re-probed, because a user bus that comes up
+    /// after proxd must not stay refused until a restart.
+    fn create_facts(&self) -> HostFacts {
+        self.pinned_facts.unwrap_or_else(|| HostFacts {
+            session_bus: host_posture::probe::session_bus(),
+            busctl: host_posture::probe::busctl(),
+            ..self.boot_facts
+        })
     }
 
     /// Handles to this backend's host-side per-sandbox state, for the
@@ -425,6 +447,14 @@ impl NativeLinuxBackend {
                 expected: SandboxKind::NativeLinux,
                 actual: SandboxKind::WasmInstance,
             });
+        }
+        // ADR 0008 decision 3, before anything is allocated: a host where
+        // this mode cannot run a CONFINED sandbox refuses `unavailable`
+        // naming the fix, instead of failing later inside libcontainer (or
+        // at the entrypoint's exit 64) as `internal`. The spec checks above
+        // stay first: a malformed request is refused as such on any host.
+        if let Some(reason) = host_posture::classify(&self.create_facts()).refusal_message() {
+            return Err(SandboxError::TierUnavailable(reason));
         }
 
         let sandbox_id = SandboxId(Uuid::new_v4());
@@ -1798,6 +1828,190 @@ mod tests {
         "11111111-1111-1111-1111-111111111111".parse().unwrap()
     }
 
+    /// A rootless host where every create prerequisite holds (row R2).
+    fn capable_host() -> HostFacts {
+        HostFacts {
+            root: false,
+            landlock: host_posture::LandlockLevel::Full,
+            cgroup_v2: true,
+            userns_clone_disabled: false,
+            apparmor_restricts_userns: false,
+            session_bus: true,
+            busctl: true,
+        }
+    }
+
+    /// ADR 0008 decision 3: each refusal row refuses `TierUnavailable` with
+    /// its fix, BEFORE anything is allocated (no bundle, no control socket
+    /// directory).
+    #[tokio::test]
+    async fn a_degraded_host_refuses_create_typed_before_allocating() {
+        let rows: [(&str, HostFacts, &str); 6] = [
+            (
+                "R4 no Landlock",
+                HostFacts {
+                    landlock: host_posture::LandlockLevel::Unavailable,
+                    ..capable_host()
+                },
+                "Landlock cannot be armed",
+            ),
+            (
+                "R5 no session bus",
+                HostFacts {
+                    session_bus: false,
+                    ..capable_host()
+                },
+                "no user session bus",
+            ),
+            (
+                "R5 no busctl",
+                HostFacts {
+                    busctl: false,
+                    ..capable_host()
+                },
+                "`busctl` is not on proxd's PATH",
+            ),
+            (
+                "R6 userns disabled",
+                HostFacts {
+                    userns_clone_disabled: true,
+                    ..capable_host()
+                },
+                "kernel.unprivileged_userns_clone=0",
+            ),
+            (
+                "R7 cgroup v1, rootless",
+                HostFacts {
+                    cgroup_v2: false,
+                    ..capable_host()
+                },
+                "cgroup v2",
+            ),
+            (
+                "cgroup v1, root",
+                HostFacts {
+                    root: true,
+                    cgroup_v2: false,
+                    ..capable_host()
+                },
+                "cgroup v2",
+            ),
+        ];
+        for (name, facts, needle) in rows {
+            let (mut backend, tmp, _store, pass, user, session, _cap) = teardown_fixture().await;
+            Arc::get_mut(&mut backend).expect("sole owner").pinned_facts = Some(facts);
+            let err = backend
+                .create(
+                    pass,
+                    gate_spec(vec![]),
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await
+                .expect_err("a degraded host must refuse");
+            match &err {
+                SandboxError::TierUnavailable(m) => {
+                    assert!(m.contains(needle), "{name}: {m}");
+                    assert!(
+                        m.contains("Fix: "),
+                        "{name}: the refusal names the fix: {m}"
+                    );
+                }
+                other => panic!("{name}: expected TierUnavailable, got {other:?}"),
+            }
+            assert!(
+                !tmp.path().join("sandboxes").exists(),
+                "{name}: no bundle allocated"
+            );
+            assert!(
+                !tmp.path().join("sandbox-sockets").exists(),
+                "{name}: no control socket directory allocated"
+            );
+        }
+    }
+
+    /// The posture never refuses a host that meets the prerequisites, and
+    /// the AppArmor presumption (R6a) and the truncate gap (R3) do not
+    /// refuse: whatever such a create hits next, it is not the posture's
+    /// `TierUnavailable`.
+    #[tokio::test]
+    async fn a_capable_or_caveated_host_is_not_refused_by_the_posture() {
+        let rows = [
+            ("R2", capable_host()),
+            (
+                "R3",
+                HostFacts {
+                    landlock: host_posture::LandlockLevel::NoTruncate,
+                    ..capable_host()
+                },
+            ),
+            (
+                "R6a",
+                HostFacts {
+                    apparmor_restricts_userns: true,
+                    ..capable_host()
+                },
+            ),
+            (
+                "R1 root, no bus",
+                HostFacts {
+                    root: true,
+                    session_bus: false,
+                    busctl: false,
+                    ..capable_host()
+                },
+            ),
+        ];
+        for (name, facts) in rows {
+            let (mut backend, _tmp, _store, pass, user, session, _cap) = teardown_fixture().await;
+            Arc::get_mut(&mut backend).expect("sole owner").pinned_facts = Some(facts);
+            let res = backend
+                .create(
+                    pass,
+                    gate_spec(vec![]),
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await;
+            assert!(
+                !matches!(res, Err(SandboxError::TierUnavailable(_))),
+                "{name}: the posture must not refuse: {res:?}"
+            );
+        }
+    }
+
+    /// The spec checks stay ahead of the posture: a malformed request is
+    /// refused as malformed even on a host that refuses every create.
+    #[tokio::test]
+    async fn spec_refusals_precede_the_posture_refusal() {
+        let (mut backend, _tmp, _store, pass, user, session, _cap) = teardown_fixture().await;
+        Arc::get_mut(&mut backend).expect("sole owner").pinned_facts = Some(HostFacts {
+            session_bus: false,
+            ..capable_host()
+        });
+        let mut spec = gate_spec(vec![]);
+        spec.kind_requested = SandboxKindRequest::Wasm;
+        let err = backend
+            .create(
+                pass,
+                spec,
+                user,
+                None,
+                session,
+                crate::EgressCapabilities::default(),
+            )
+            .await
+            .expect_err("refused");
+        assert!(
+            matches!(err, SandboxError::KindMismatch { .. }),
+            "got {err:?}"
+        );
+    }
+
     /// H.3 invariant: an `EnvValue::Credential` is deferred to
     /// `pending_credentials` and is NEVER turned into an OCI-spec env
     /// entry. This is the deterministic replacement for the former
@@ -2030,7 +2244,7 @@ mod tests {
             capabilities,
             audit.clone(),
         ));
-        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+        let mut backend = NativeLinuxBackend::new(NativeLinuxBackendDeps {
             state_dir: tmp.path().to_path_buf(),
             rootfs_path: tmp.path().join("base-image"),
             host_uid: 1000,
@@ -2046,8 +2260,9 @@ mod tests {
             agent: None,
             operator_known_hosts: Vec::new(),
             seat_pins: None,
-        }));
-        (backend, tmp, store)
+        });
+        backend.pinned_facts = Some(capable_host());
+        (Arc::new(backend), tmp, store)
     }
 
     /// Sets its flag when dropped. Spawned into a never-completing
@@ -2209,7 +2424,7 @@ mod tests {
             attribution.clone(),
             sandbox_store.clone(),
         ));
-        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+        let mut backend = NativeLinuxBackend::new(NativeLinuxBackendDeps {
             state_dir: tmp.path().to_path_buf(),
             rootfs_path: tmp.path().join("base-image"),
             host_uid: 1000,
@@ -2225,8 +2440,17 @@ mod tests {
             agent,
             operator_known_hosts: Vec::new(),
             seat_pins: None,
-        }));
-        (backend, tmp, store, pass, user.id, session.id, cap.id)
+        });
+        backend.pinned_facts = Some(capable_host());
+        (
+            Arc::new(backend),
+            tmp,
+            store,
+            pass,
+            user.id,
+            session.id,
+            cap.id,
+        )
     }
 
     /// The full host-side footprint a live sandbox owns: a `sandboxes`
