@@ -2500,14 +2500,24 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
 /// panic after 10s (shared by every live arm; byzantion/8.4 extracted
 /// it from the 8.2 boot test).
 async fn wait_for_handshake(fx: &Fixture, id: SandboxId) {
+    if let Err(e) = try_wait_for_handshake(fx, id).await {
+        panic!("{e}");
+    }
+}
+
+/// [`wait_for_handshake`] that reports a timeout instead of panicking, for a
+/// test that must destroy its VM before it asserts.
+async fn try_wait_for_handshake(fx: &Fixture, id: SandboxId) -> Result<(), String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         if fx.backend.has_live_control_channel(id).await {
-            return;
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("guest did not complete the vsock handshake within 10s (sandbox_id={id})");
+    Err(format!(
+        "guest did not complete the vsock handshake within 10s (sandbox_id={id})"
+    ))
 }
 
 /// Run `argv` in the live guest with an explicit wall budget,
@@ -2520,9 +2530,26 @@ async fn exec_with_wall(
     env: Vec<EnvEntry>,
     wall: Duration,
 ) -> ExecutionReport {
+    let pass = fx.mint_pass().await;
+    try_exec_with_wall(fx, pass, id, argv, env, wall)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`exec_with_wall`] with a caller-minted pass, reporting a timeout or an
+/// exec error instead of panicking, for a test that must destroy its VM
+/// before it asserts.
+async fn try_exec_with_wall(
+    fx: &Fixture,
+    pass: CapabilityCheckPass,
+    id: proxenos_types::SandboxId,
+    argv: &[&str],
+    env: Vec<EnvEntry>,
+    wall: Duration,
+) -> Result<ExecutionReport, String> {
     let argv_dbg = argv.join(" ");
     let fut = fx.backend.exec_in(
-        fx.mint_pass().await,
+        pass,
         id,
         ExecCommand {
             argv: argv.iter().map(|s| s.to_string()).collect(),
@@ -2537,15 +2564,14 @@ async fn exec_with_wall(
     // Host-side timeout so a non-responding guest daemon loop fails FAST with a
     // clear message instead of hanging to nextest's global cap.
     let host_cap = wall + Duration::from_secs(10);
-    tokio::time::timeout(host_cap, fut)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "exec_in({argv_dbg:?}) timed out after {}s (guest not responding)",
-                host_cap.as_secs()
-            )
-        })
-        .expect("exec_in in the live guest")
+    match tokio::time::timeout(host_cap, fut).await {
+        Err(_) => Err(format!(
+            "exec_in({argv_dbg:?}) timed out after {}s (guest not responding)",
+            host_cap.as_secs()
+        )),
+        Ok(Err(e)) => Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
+        Ok(Ok(report)) => Ok(report),
+    }
 }
 
 /// [`exec_with_wall`] at the 8.2 default 15s budget.
@@ -2872,8 +2898,10 @@ async fn live_fc_carries_a_non_ascii_env_literal() {
         ],
         ..live_vm_spec()
     };
-    // Minted before create: nothing between create and destroy may panic.
+    // Both passes are minted before create, and the probe reports failures
+    // as values, so nothing between create and destroy may panic.
     let exec_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
     let sandbox = fx
         .backend
         .create(
@@ -2886,45 +2914,26 @@ async fn live_fc_carries_a_non_ascii_env_literal() {
         )
         .await
         .expect("create admits a non-ASCII literal on Firecracker");
-    // The handshake and the exec report failures as values, not panics (the
-    // shared helpers panic), so destroy always runs before the assertion.
     let probe: Result<String, String> = async {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !fx.backend.has_live_control_channel(sandbox.id).await {
-            if std::time::Instant::now() >= deadline {
-                return Err("guest did not complete the vsock handshake within 10s".into());
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        let exec = fx.backend.exec_in(
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        let report = try_exec_with_wall(
+            &fx,
             exec_pass,
             sandbox.id,
-            ExecCommand {
-                argv: [
-                    "sh",
-                    "-c",
-                    "printf '%s|%s' \"$GIT_AUTHOR_NAME\" \"$PROXENOS_T7C_CJK\"",
-                ]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-                env: vec![],
-                cwd: None,
-                stdin: None,
-                capture_stdout: true,
-                capture_stderr: true,
-                wall_time: Duration::from_secs(15),
-            },
-        );
-        match tokio::time::timeout(Duration::from_secs(25), exec).await {
-            Err(_) => Err("exec timed out after 25s".into()),
-            Ok(Err(e)) => Err(format!("exec_in: {e}")),
-            Ok(Ok(report)) => Ok(out(&report)),
-        }
+            &[
+                "sh",
+                "-c",
+                "printf '%s|%s' \"$GIT_AUTHOR_NAME\" \"$PROXENOS_T7C_CJK\"",
+            ],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await?;
+        Ok(out(&report))
     }
     .await;
     fx.backend
-        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .destroy(destroy_pass, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
     assert_eq!(

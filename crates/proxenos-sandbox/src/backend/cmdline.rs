@@ -1181,13 +1181,22 @@ mod tests {
         );
     }
 
-    /// The Firecracker VMM release on which non-ASCII literals were measured
-    /// to ride whole (release-readiness T7c, 2026-10-15, `future/0187`).
+    /// The bundled Firecracker release on which non-ASCII literals were
+    /// measured to ride whole (release-readiness T7c, 2026-10-15,
+    /// `future/0187`; v1.16.1 was measured too).
     const NON_ASCII_MEASURED_VMM: &str = "v1.16.2";
 
     /// `future/0187`: Firecracker carries non-ASCII literals because the
-    /// pinned VMM was measured to. A re-pin of the bundled VMM fails here
+    /// bundled VMM was measured to. A re-pin of the bundled VMM fails here
     /// until someone re-runs the live arm against it and bumps the const.
+    ///
+    /// This pins the BUNDLE, not every VMM the daemon accepts: an operator
+    /// override anywhere in the `v1.16.` line is presumed to carry it on the
+    /// same basis as every other feature of that line, and only v1.16.1 and
+    /// v1.16.2 were measured. If a VMM ever rejected the token, its
+    /// boot-source call would return non-2xx and create would fail loudly
+    /// (the VMM killed, `sandbox.create_failed` audited, `internal` on the
+    /// wire; `FirecrackerBackend`'s configure step), never pass silently.
     #[test]
     fn non_ascii_carry_is_measured_on_the_pinned_vmm() {
         let script = include_str!("../../../../assets/firecracker-vmm/fetch.sh");

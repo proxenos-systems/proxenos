@@ -183,8 +183,8 @@ pub fn tier_decision(
     if !image_ready {
         reasons.push(EMPTY_GUEST_IMAGE_REASON.to_string());
     }
-    // Each reason may hold "; " itself, so more than one is numbered: the
-    // numbers, not a separator, mark where one prerequisite ends.
+    // Each reason may hold "; " itself, so more than one is numbered and
+    // joined by " | ", which no reason text holds.
     match reasons.len() {
         0 => TierDecision::Offered,
         1 => TierDecision::Absent(reasons.remove(0)),
@@ -195,7 +195,7 @@ pub fn tier_decision(
                 .enumerate()
                 .map(|(i, r)| format!("({}) {r}", i + 1))
                 .collect::<Vec<_>>()
-                .join(" ")
+                .join(" | ")
         )),
     }
 }
@@ -1914,50 +1914,52 @@ mod tests {
             path: PathBuf::from("/nonexistent/firecracker"),
             detail: "No such file or directory (os error 2)".into(),
         };
-        let kvm_text = kvm_err().to_string();
-        let bin_text = bin_err().to_string();
-        // The format itself, literally, for the all-three row (the loop below
-        // builds its expectation the way production does).
-        assert_eq!(
-            tier_decision(Err(kvm_err()), Err(bin_err()), false),
-            TierDecision::Absent(format!(
-                "3 prerequisites missing: (1) {kvm_text} (2) {bin_text} (3) {EMPTY_GUEST_IMAGE_REASON}"
-            ))
-        );
-        for kvm_ok in [true, false] {
-            for bin_ok in [true, false] {
-                for image_ready in [true, false] {
-                    let kvm = if kvm_ok { Ok(()) } else { Err(kvm_err()) };
-                    let binary = if bin_ok { Ok(()) } else { Err(bin_err()) };
-                    let mut want: Vec<&str> = Vec::new();
-                    if !kvm_ok {
-                        want.push(&kvm_text);
-                    }
-                    if !bin_ok {
-                        want.push(&bin_text);
-                    }
-                    if !image_ready {
-                        want.push(EMPTY_GUEST_IMAGE_REASON);
-                    }
-                    let expected = match want.len() {
-                        0 => TierDecision::Offered,
-                        1 => TierDecision::Absent(want[0].to_string()),
-                        n => TierDecision::Absent(format!(
-                            "{n} prerequisites missing: {}",
-                            want.iter()
-                                .enumerate()
-                                .map(|(i, r)| format!("({}) {r}", i + 1))
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        )),
-                    };
-                    assert_eq!(
-                        tier_decision(kvm, binary, image_ready),
-                        expected,
-                        "kvm_ok={kvm_ok} bin_ok={bin_ok} image_ready={image_ready}"
-                    );
-                }
-            }
+        let kvm = kvm_err().to_string();
+        let bin = bin_err().to_string();
+        let img = EMPTY_GUEST_IMAGE_REASON;
+        let absent = |s: String| TierDecision::Absent(s);
+        // Literal expectations, row by row: the format is pinned here, not
+        // re-derived from production code.
+        let rows: [(bool, bool, bool, TierDecision); 8] = [
+            (true, true, true, TierDecision::Offered),
+            (true, true, false, absent(img.to_string())),
+            (true, false, true, absent(bin.clone())),
+            (
+                true,
+                false,
+                false,
+                absent(format!("2 prerequisites missing: (1) {bin} | (2) {img}")),
+            ),
+            (false, true, true, absent(kvm.clone())),
+            (
+                false,
+                true,
+                false,
+                absent(format!("2 prerequisites missing: (1) {kvm} | (2) {img}")),
+            ),
+            (
+                false,
+                false,
+                true,
+                absent(format!("2 prerequisites missing: (1) {kvm} | (2) {bin}")),
+            ),
+            (
+                false,
+                false,
+                false,
+                absent(format!(
+                    "3 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {img}"
+                )),
+            ),
+        ];
+        for (kvm_ok, bin_ok, image_ready, expected) in rows {
+            let kvm_r = if kvm_ok { Ok(()) } else { Err(kvm_err()) };
+            let bin_r = if bin_ok { Ok(()) } else { Err(bin_err()) };
+            assert_eq!(
+                tier_decision(kvm_r, bin_r, image_ready),
+                expected,
+                "kvm_ok={kvm_ok} bin_ok={bin_ok} image_ready={image_ready}"
+            );
         }
     }
 
