@@ -206,8 +206,9 @@ async fn create_until_ready<T>(
 /// owner an elevated process's pipe is owned by `BUILTIN\Administrators`,
 /// which the upstream agent dial's owner check (gortyn/8.1 P8-7a) does not
 /// admit as the daemon's own. For a rig standing in for the operator's agent service
-/// (gortyn/8.2: the key-holding seat's suites on the Windows lane, hosted
-/// arms elevated): the instance is NOT a [`Listener`] because the agent
+/// (gortyn/8.2: the key-holding seat's suites on the Windows lane, whose saga
+/// runner is NETWORK SERVICE, not elevated — the gortyn/phase-8 review's CI
+/// run 38851691158): the instance is NOT a [`Listener`] because the agent
 /// protocol is raw bytes, not this crate's framing. `first` claims the name;
 /// successors pass `false`.
 ///

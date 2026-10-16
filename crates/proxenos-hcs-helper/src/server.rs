@@ -179,8 +179,9 @@ mod tests {
     /// owned by this process's own SID through a client handle, and the
     /// daemon's production client (`HelperClient` -> `Connection::connect_pipe`,
     /// admitting `LocalSystem` + the caller's own SID only) is admitted and gets
-    /// an answer. On an elevated run (the hosted Windows arm, and the manual
-    /// live suites' posture) this pins the `O:`: without it the pipe is owned
+    /// an answer. On an elevated run (the manual live suites' posture; the CI
+    /// Windows lane's saga runner is NETWORK SERVICE, not elevated) this pins
+    /// the `O:`: without it the pipe is owned
     /// by `BUILTIN\Administrators` and the client refuses. Not elevated, the
     /// token's default owner is already the user, so the test passes either way.
     /// `ShutdownUvm` for an unknown `vm_id` is idempotent and touches no HCS.

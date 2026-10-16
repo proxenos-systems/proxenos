@@ -376,8 +376,9 @@ mod tests {
         let name = rig_name("explicit");
         let security = PipeSecurity::from_sddl(&format!("O:{sid}D:P(A;;FA;;;{sid})"))
             .expect("an owner + DACL SDDL parses");
-        // The production creator, so this crate's phase-8 range adds ONE
-        // `unsafe` block, `pipe_owner_sid`'s (gortyn/phase-8 review W16).
+        // The production creator, so this test adds no `unsafe` block of its
+        // own (gortyn/phase-8 review W16); the review's fixes add further
+        // blocks in this crate (PRD phase-8 decision 14's amendment).
         let _server = crate::listener::create_pipe_instance(name.as_ref(), true, &security)
             .expect("the rig's pipe binds");
         let client = ClientOptions::new()
@@ -554,7 +555,8 @@ mod tests {
     /// Review W1's other half: proxd's own pipe, bound through
     /// `Listener::bind_pipe` (`host_pipe_sddl`, `O:<own SID>`), is admitted by
     /// the production `connect_pipe` and carries a frame — elevated or not.
-    /// On an elevated run (the hosted Windows arm) this pins the `O:`: without
+    /// On an elevated run (an Administrator console; the CI Windows lane's saga
+    /// runner is NETWORK SERVICE, not elevated) this pins the `O:`: without
     /// it the pipe is owned by `BUILTIN\Administrators` and the check refuses.
     #[tokio::test]
     async fn connect_pipe_admits_the_host_pipe_elevated_or_not() {
