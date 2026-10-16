@@ -16,7 +16,7 @@
 > data inventory, item 3), ADR 0012 §2, the ADR 0028 amendment (ratified 2026-10-15),
 > `future/0189` (the same class of gap at the entitlement service).
 > **Resolved:** release-readiness/T8.1 (2026-10-16) — at the DEFAULT filter
-> only: no span fields on any line, `iroh_relay` held at `error` by the
+> only: no span fields on any line, the iroh crates held at `error` by the
 > journal layer, every access and coordinator line naming a device at
 > `debug`. A `debug` filter still journals device ids; the build-time gate
 > (release builds carry none) is T8.6's. Option 2's bound is ops (N16,
@@ -70,11 +70,13 @@ has not been checked.
   - The subscriber's formatter writes the time, level, target and the
     event's own fields. It writes no span context, so iroh's `conn{peer=…}`
     reaches no line. ANSI colour is off.
-  - `iroh_relay` is capped at `error` by a filter on the journal layer, not
-    an `EnvFilter` directive, so no `RUST_LOG` (a more specific target, a
-    span-scoped directive) can widen it. Widening it takes a rebuild.
-    (First built as a directive; PR #666's review showed a more specific
-    one outranked it.)
+  - The iroh crates (`iroh_relay` and `iroh`) are capped at `error` by a
+    filter on the journal layer, not an `EnvFilter` directive. So no
+    `RUST_LOG` (a more specific target, a span-scoped directive) can widen
+    it, and widening it takes a rebuild. `iroh` is included because agora's
+    own coordinator endpoint pings seats' direct paths and warns with the
+    address. (This was first built as an `iroh_relay` directive; PR #666's
+    review and pre-check widened it.)
   - Every access line (`events.rs`) is at `debug`, the slot-less ones
     included: a slot-less `entitlement_deny` on a hosted relay names a
     stranger's endpoint id. So is the device id on every coordinator
@@ -100,8 +102,9 @@ has not been checked.
   - `logging::tests::no_line_carries_an_enclosing_spans_fields` fails with
     the default formatter spliced in.
   - `logging::tests::iroh_relay_is_error_only_whatever_rust_log_says`
-    (`debug`, `iroh_relay::server=trace`, `[conn]=trace`) fails with the
-    layer filter spliced out.
+    (`debug`, `iroh_relay::server=trace`, `[conn]=trace`; an iroh-relay and
+    an iroh warn naming an address) fails with the layer filter spliced
+    out, and with the cap narrowed back to `iroh_relay`.
   - `publish_pushes_notify_and_tears_down_the_revoked_member` (the coord
     binary) captures the coordinator's open, notify and revoke lines and
     fails with the peer spliced back onto `notify_pushed`'s `info` line.

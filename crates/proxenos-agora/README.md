@@ -34,8 +34,8 @@ device's endpoint id (and a slot-attributed one a tenant's `root_pub_hash`),
 so all of them trace at `debug` and stay off a journal under the default
 `info` filter; a deployment that raises `RUST_LOG` to `debug` puts them on
 disk with the sink unset. The journal formatter prints no span fields (iroh's
-`conn` span carries the client's IP and port), and `iroh_relay` is held at
-`error` whatever `RUST_LOG` says (`future/0188`; `src/logging.rs`).
+`conn` span carries the client's IP and port), and the iroh crates (`iroh`,
+`iroh_relay`) are held at `error` whatever `RUST_LOG` says (`future/0188`; `src/logging.rs`).
 
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because

@@ -14,9 +14,10 @@
 //! - **No span context at all.** [`SpanlessFormat`] writes the time, level,
 //!   target and the event's OWN fields. A span field cannot reach the journal
 //!   through any line, whatever the filter says.
-//! - **`iroh_relay` at `error`, always.** iroh writes the peer address into
-//!   some WARN messages themselves (its actor-error path), not only into span
-//!   fields, so formatting alone cannot hold. The cap is a filter on the
+//! - **The iroh crates at `error`, always.** iroh writes peer addresses into
+//!   some WARN messages themselves, not only into span fields: iroh-relay's
+//!   actor-error path, and iroh's own path pinging on the coordinator's
+//!   endpoint (a seat's direct address). Formatting alone cannot hold. The cap is a filter on the
 //!   journal layer itself, outside `RUST_LOG`'s reach: no directive (a more
 //!   specific target such as `iroh_relay::server=trace`, or a span-scoped one
 //!   such as `[conn]=warn`) can widen it. Widening it is a rebuild,
@@ -40,11 +41,12 @@ use tracing_subscriber::{Layer as _, fmt as tsfmt};
 /// The filter when `RUST_LOG` is unset or does not parse.
 const DEFAULT_FILTER: &str = "info";
 
-/// The target prefix held at `error` (see the module docs).
-const HELD_TARGET: &str = "iroh_relay";
+/// The target prefix held at `error`: `iroh` and `iroh_relay` alike (see
+/// the module docs).
+const HELD_TARGET: &str = "iroh";
 
 /// Whether the journal layer may write `meta`: anything `RUST_LOG` enabled,
-/// except an `iroh_relay` event or span above `error`.
+/// except an iroh-family event or span above `error`.
 fn journal_admits(meta: &Metadata<'_>) -> bool {
     !(meta.target().starts_with(HELD_TARGET) && *meta.level() > Level::ERROR)
 }
@@ -175,6 +177,10 @@ mod tests {
                 tracing::warn!(
                     target: "iroh_relay::server::client",
                     "peer 203.0.113.7:4433 errored"
+                );
+                tracing::warn!(
+                    target: "iroh::socket::remote_map::remote_state",
+                    "failed to ping path addr=203.0.113.7:4433"
                 );
                 tracing::error!(target: "iroh_relay::server", "an iroh error line");
             });

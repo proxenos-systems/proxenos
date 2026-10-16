@@ -1537,8 +1537,8 @@ item below is indexed by `results/T8.1.jsonl`, registered in
   future/0189 Resolved)** Five parts.
   - **0188, at the default filter:**
     - agora's journal formatter prints no span fields;
-    - `iroh_relay` is capped at `error` by a filter on the journal layer,
-      which no `RUST_LOG` can widen;
+    - the iroh crates (`iroh_relay` and `iroh`) are capped at `error` by a
+      filter on the journal layer, which no `RUST_LOG` can widen;
     - every access line, and every coordinator line's device id, is at
       `debug` (`crates/proxenos-agora/src/logging.rs`, `events.rs`, and
       `proxenos-mesh`'s `coord_server.rs`).
