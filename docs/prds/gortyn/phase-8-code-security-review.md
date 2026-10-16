@@ -231,7 +231,7 @@ lane only.
 | W37 | `09815f24` | every: `config::tests::main_warns_on_a_held_door_pipe_when_the_key_is_unset` (scrape), `agent::host_door_tests::the_unset_door_pipe_warning_table` | `20261016-052516Z-40380-000000`, `20261016-052545Z-44315-000000` |
 | W38 | `09815f24`; `aeb9fee2`; call-site pins `ee38dbb2` | every: `enable::tests::the_hooks_carry_the_pipe_fold_proof`, `…::pipe_from_flag_maps_the_hook_form_and_refuses_the_rest`, `…::both_doors_read_the_pipe_flag_through_pipe_from_flag` (scrape), `connection::tests::connect_pipe_dials_only_a_local_pipe_opened_as_written_table`, `…::connect_pipe_checks_the_name_before_the_dial` (scrape). Windows: `tests/cli.rs` `both_doors_read_the_hook_pipe_form_and_refuse_a_non_pipe`, `identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measured_form`; `pipe_security::tests::connect_pipe_refuses_a_name_that_is_not_a_local_pipe` | hook form `20261016-051009Z-28823-000000`; the mapped name `20261016-051239Z-49390-000000` and `20261016-051307Z-53794-000000`, plus one run per discriminating mixed-slash row (`20261016-052336Z-8997-000000`, `20261016-052404Z-22923-000000`, `20261016-052422Z-29261-000000`, `20261016-052436Z-32263-000000`); `connect_pipe`'s predicate `20261016-052451Z-35462-000000`; the call sites `20261016-055522Z-59812-000000`, `20261016-055549Z-70949-000000`, `20261016-055615Z-78797-000000`. The five prefix-refused rows: deviation (§Rulings) |
 | W32 | `09815f24` | every: `enable::tests::the_windows_notice_names_a_holdable_pipe_and_an_unchecked_owner`. Windows: `cli.rs`'s "owner was not checked" assertion | `20261016-052630Z-60125-000000` |
-| W8, W57 | `0cf0f97f` | the `.ps1` self-test's new cases | none run: no PowerShell off Windows, so no splice (stated deviation); the self-test's run on mjolnir is owed (§Verdict) |
+| W8, W57 | `0cf0f97f` | the `.ps1` self-test's new cases | none run: no PowerShell off Windows, so no splice (stated deviation); the self-test passed on mjolnir 2026-10-16, 100 checks OK (§Verdict) |
 | W39, W40, W42 | `0cf0f97f` (+ runbook §4b) | the `.ps1` self-test | as W8 |
 | W41 | `.ps1` and Linux twin `0cf0f97f`; macOS twin `5823756e`; self-test gaps `83acf239` | the three scripts' self-tests: Linux 125 → 136 checks, macOS 150 → 166, the `.ps1`'s | Linux, through panoptest's `m24-selftests` (VIOLATED = RED): `20261016-050626Z-85627-000000` (call site), `20261016-051225Z-47104-000000` (per-attempt `set -e`), `20261016-051346Z-64488-000000` (verify's message), `20261016-051724Z-18281-000000` (the `active` arm). `20261016-051522Z-83447-000000` (unknown state) and `20261016-051835Z-33148-000000` (boot unit) stayed green: two unpinned halves, which `83acf239` pins. macOS: direct runs, no run ids (§Residuals). `.ps1`: as W8 |
 | W43, W58, W59, W60, W61, W63 | `2fe3274f`; W59's `future/0272` text `1f10a114` | the `.ps1` self-test, 87 → 100 checks | as W8 |
@@ -264,8 +264,8 @@ rule bent):
   lane is elevated (§Corrections), so they wait for the attended mjolnir
   visit.
 - **The `.ps1` fixes** (W8, W39, W40, W41's `.ps1` half, W42, W43, W57–W61,
-  W63): no splice off Windows; the self-test (expected: 100 checks, OK) has
-  not run on a seat yet.
+  W63): no splice off Windows. The self-test passed on mjolnir on 2026-10-16
+  (operator-run): 100 checks, OK.
 - **The `//./pipe/` condition:** five prefix-refused rows can never
   discriminate (§Rulings).
 - **F12, F13 and the S26c/W35 follow-up** were spliced by their author, not by
@@ -539,12 +539,14 @@ cross-model agreement per finding.
 **PENDING.** No critical finding; the one major (W1) and the gate minor
 (W44) are fixed on `gortyn/8-security-fixes` and proven red on the Windows
 lane (runs A and B), but are not closed. The verdict becomes "no critical or
-major open" only when all three of these hold, none of which has happened:
+major open" only when all three of these hold; item 2 is done, 1 and 3 are not:
 
 1. **The fix PR** (`gortyn/8-security-fixes` → `gortyn/phase-8`) merges with
    every CI lane green on its head.
-2. **The `.ps1` self-test on mjolnir** passes at that head: 100 checks, OK.
-   No run of it since the dead-man fixes is recorded.
+2. **The `.ps1` self-test on mjolnir** passes: 100 checks, OK. **Done
+   2026-10-16** (operator-run): the script at `2fe3274f`, sha256
+   `ba2ce1a175b928aa186987a5015a7720e20bd0cc7b522bbaaf938d5fe07fde6c` on both
+   ends, byte-identical at the fix head.
 3. **The attended-visit pins** pass on mjolnir in an elevated console:
    `connect_pipe_refuses_an_administrators_owned_server` (with no
    `DEFERRED[not-elevated]` line),
