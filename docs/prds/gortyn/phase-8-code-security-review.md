@@ -1,8 +1,8 @@
 # gortyn/phase-8 code security review (8.1–8.4) — 2026-10-16
 
 > **Status:** recorded; dispositions approved by the operator 2026-10-16; fixes
-> pending on `gortyn/8-security-fixes` (sub-PR into `gortyn/phase-8`). **60
-> verified findings: no critical, 1 major, 17 minor, 42 note; 1 refuted.** The
+> pending on `gortyn/8-security-fixes` (sub-PR into `gortyn/phase-8`). **59
+> confirmed findings: no critical, 1 major, 17 minor, 41 note; 2 refuted.** The
 > major (W1) and W44 (minor, ruled a gate) are OPEN until the fix PR merges;
 > every other finding is dispositioned below. The operator's GPT-6 Astra pass
 > over the same range is pending and is merged into this record when it lands.
@@ -67,16 +67,16 @@ by default.
 | U12 | 4/3 · Windows SSH target | Fable 5.1 high | 1 minor, 1 note |
 | U13 | 7 · overclaims | Opus 5.5 max | 2 minor, 9 notes; no status contradicted by its evidence |
 | A1–A11 | one attacker goal each | Opus 5.5 | A2 found W1; A1, A3–A11 reached no goal (notes and one minor each from A9, A11) |
-| V1–V10, N1–N4 | one verifier per minor group / note cluster | Opus 5.5 | 1 refuted, 7 downgraded, 1 raised in substance (W42) |
+| V1–V10, N1–N4 | one verifier per minor group / note cluster | Opus 5.5 | 1 refuted, 7 downgraded, 1 raised in substance (W42); a measurement refuted one more (W27) |
 
 Cross-agent agreement was high: W1 three ways (A2, A10, U4), W2 four ways
-(A7, A9, U4, U5b), and eleven more findings two ways. Measurements: W2's
-climb on mjolnir (2026-10-16, `GetFullPathNameW` only, below).
+(A7, A9, U4, U5b), and eleven more findings two ways. Measurements (below)
+settled W2, W27, W38, W42 and W44's platform links.
 
 ## Findings and dispositions
 
 Ids are the review's working ids (`W1`…`W63`); the gaps are items merged into
-another (W18, W31 → W37) or the refuted one. Every fix tightens; none loosens a
+another (W18, W31 → W37); W27 and W62 are refuted (below). Every fix tightens; none loosens a
 gate. Pins and splices are added by the fix PR and recorded there.
 
 ### Major
@@ -89,7 +89,7 @@ gate. Pins and splices are added by the fix PR and recorded there.
 
 | ID | Verdict | Finding | Disposition |
 |---|---|---|---|
-| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's, and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses a looser existing directory; mjolnir's current ACL is measured first |
+| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's (measured on mjolnir: a child of `C:\` inherits Modify for every Authenticated User), and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses a looser existing directory; mjolnir's current ACL is measured first |
 | W2 | confirmed + measured | The upstream `ssh_agent_socket` locality check is a prefix test; a name holding `/` and `..` passes it, and Win32's normalizer climbs out of `pipe\` (measured: `\\.\pipe\x/../../UNC/host/pipe/name` → `\\.\UNC\host\pipe\name`; `…/../../C:/probe.txt` → `\\.\C:\probe.txt`). `pipe_name_opens_as_written` guarded the door and `enable` but not the upstream. Owner-supplied input only | **fix**: the predicate applied to the upstream (config and inherited legs), with table rows |
 | W5 | confirmed (V5) | The host IPC pipe's accept loop retries a failed accept with no pause, so a persistent instance-creation failure (0262's aftermath) is a hot loop with a WARN per turn; the door loop and the Unix twin back off 100 ms. Pre-existing; 8.3 rewrote the internals beneath it | **fix**: the door's pause and streak logging, inside `accept_pipe_server` |
 | W6 | refuted as stated; residual plausible (V5) | The claim that a second account reaching a joined IPC instance (0262) is served "with owner authority" is refuted on an owned store (dispatch keys by SID → `AutoCreateRefused`). Residual: on an EMPTY store a second account so placed would become the owner | **doc**: `future/0262` §Bounds sharpened; the "owner = first connection" rule is kept (operator, 2026-10-16) |
@@ -97,11 +97,11 @@ gate. Pins and splices are added by the fix PR and recorded there.
 | W8 | confirmed (V7, U9b) | The dead-man's `New-Exclusive` returns "lost" for any rename IOException, not only "target exists"; the callback and `revert` then restore with no decision recorded → (i) sshd on the LAN while the decision reads `verified`, or (ii) loopback-only with no dead-man. The Linux twin refuses in this state; P8-25 requires §5's shape and the script's "not carried over" list omits it | **fix** (operator, 2026-10-16: minor, must be fixed): "lost" only when the target exists; restore only on a recorded `reverting`; a self-test case |
 | W15 | confirmed (N1) | `PIPE_REJECT_REMOTE_CLIENTS` rests on tokio's `ServerOptions` default; the PRD's review focus says "assert it stays" and nothing does | **fix** (operator, 2026-10-16: a close requirement): set explicitly, with a source pin |
 | W37 | confirmed (V3) | The `-agent` twin name is held only when `ssh_agent_forward_seat` is set, yet an `IdentityAgent` line can exist with it unset (a misordered turn-off, or `enable` passing any holder of the name). Another account then receives the owner's `.mesh` identity and sign requests while proxd is up; Q-2's compensators don't fire, and the texts say the line "points at nothing" | **fix**: a Windows startup WARN when the twin is listed with the key unset; the notice, include comment, user doc and Q-2 reworded |
-| W38 | confirmed (V3) | A non-default Windows `--pipe` is written with backslashes into the hook lines; KnownHostsCommand's tokenizer folds them and `known-hosts` opens `<drive>:\pipe\X`, a file path. Fails closed in the usual case | **fix**: the hooks render `//./pipe/<name>`; `connect_pipe` refuses a non-local-pipe value |
+| W38 | confirmed (V3) | A non-default Windows `--pipe` is written with backslashes into the hook lines; KnownHostsCommand's tokenizer folds them and `known-hosts` opens `<drive>:\pipe\X`, a file path. Fails closed in the usual case; any authenticated user can create `C:\pipe\` (measured), so a planted file there learns the destination | **fix**: the hooks render `//./pipe/<name>`; `connect_pipe` refuses a non-local-pipe value |
 | W39 | confirmed (V8) | The dead-man's restore writes `sshd_config.before` without checking it against the recorded sha256 or running `sshd -t`, and `before.txt` is written non-atomically, so a partial record reads as complete. On an armed generation a corrupted copy widens AUTH (password login on LAN `:22`). Runbook §4b claims "byte for byte" | **fix**: atomic `before.txt`; the restore refuses an incomplete record, checks the sha, runs `sshd -t`; §4b corrected |
 | W40 | confirmed (V7) | The restore's restart predicate skips a needed restart on a retry, so sshd runs the stale config while REVERTED is logged | **fix**: restart when changed or when an `arm` record exists |
 | W41 | confirmed (V7) | A callback that throws after recording `reverting` is never retried, and `verify` then says "rollback is in control". The Linux twin has the same gap | **fix in both scripts** (operator, 2026-10-16): a bounded in-script retry; `verify` tells a running rollback from a decided-but-idle one |
-| W42 | confirmed (V8); a lowering refuted | The dead-man's protected-root ACL is asserted only in `deadman`, and its refuse path re-enables inheritance; in a race between two elevated runs a standard user could pre-create the `callback.ps1` that SYSTEM later runs (plausible on ProgramData's default ACL, measured before the fix) | **fix**: refuse without re-enabling inheritance; create-new semantics; the root re-checked in `arm` and the callback |
+| W42 | confirmed (V8); a lowering refuted | The dead-man's protected-root ACL is asserted only in `deadman`, and its refuse path re-enables inheritance; in a race between two elevated runs a standard user could pre-create the `callback.ps1` that SYSTEM later runs (ProgramData's ACL measured on mjolnir: `CREATOR OWNER` full control and Users create rights, so the plant's precondition holds) | **fix**: refuse without re-enabling inheritance; create-new semantics; the root re-checked in `arm` and the callback |
 | W45 | confirmed (V10) | Nothing pins that `main.rs` runs the Windows early held-twin check before `Store::open` and the reconcile; a drop is caught by the Windows lint, a move by nothing | **fix**: an every-lane `main.rs` scrape |
 | W46 | confirmed (V10) | The 8.2–8.4 "spliced: red" claims carry no panoptest `discriminate` run id (0/0/0, against M8.1's 2), contrary to the PRD's evidence plan | **fix, split** (operator, 2026-10-16): splices that run off Windows are re-run through `discriminate` and recorded in `M8.x-pins.md`; Windows-only splices state the deviation in their close texts |
 | W47 | confirmed (V10) | P8-18's live DACL pin doesn't assert "only these two", and nothing pins that `bind_pipe` passes `host_pipe_sddl` through unchanged | **fix**: exact-equality read-back in both `windows_seam` tests |
@@ -132,7 +132,6 @@ by subsystem in the fix PR.
 | W24 | plausible (N2) | The upstream admits the daemon's own SID with no stated reason. **Kept** (operator, 2026-10-16: a user-run agent is legitimate on Windows); the reason and residual stated |
 | W25 | confirmed (N2) | The owner-check soundness comment overstates (the owner is the pipe object's first creator) |
 | W26 | confirmed (N2) | An access-denied squatter of the agent pipe logs nothing after the probe. A warn-once arm |
-| W27 | plausible (N2) | The door-name comparison folds ASCII case only; NPFS folds Unicode (measured before the fix). The own-pid refusal backstops it |
 | W28 | confirmed (N2) | `test-seams` has no `cargo tree` guard against reaching a shipped build |
 | W29 | confirmed (N3) | `signing.rs` keeps a module-wide dead-code allowance whose reason is false since 8.2; stale `cfg(unix)` comments |
 | W30 | confirmed (N3) | A second user's daemon is refused late and unphrased at the host pipe bind |
@@ -175,8 +174,14 @@ network-logon seat refuses `serve_agent` (W3). Earlier the same day the
 operator ruled W8 a minor that must be fixed. The fixes run after
 gortyn/phase-7's first review group, at most three building at once.
 
-## The refuted finding
+## The refuted findings
 
+- **W27.** The door-name comparison folds ASCII case only while NPFS folds
+  by the Unicode upcase table, so a non-ASCII spelling (`U+017F`) might open
+  the door while passing the startup check. Refuted by measurement: on
+  mjolnir `RtlUpcaseUnicodeChar(0x017F)` returns `0x017F` (control `0x0073` →
+  `0x0053`), so that spelling names another pipe; the own-pid refusal at the
+  door backstopped it regardless.
 - **W62.** The dead-man's `sshd -t` timeout kills by process id, raising a
   pid-reuse concern. Refuted: the script holds the process handle open
   (`$p.Handle`), and Windows does not reuse a pid while a handle to that
@@ -188,9 +193,15 @@ gortyn/phase-7's first review group, at most three building at once.
   opened): `\\.\pipe\zz\..\..\probe` → `\\.\probe`; `\\.\pipe\x/../../UNC/host/pipe/name`
   → `\\.\UNC\host\pipe\name`; `\\.\pipe\x/../../C:/probe.txt` → `\\.\C:\probe.txt`;
   control `\\.\pipe\x/../name` → `\\.\pipe\name`. The climb is real.
-- **Owed before the fixes** (read-only, staged): the ACLs of `C:\` (W44, W38)
-  and `C:\ProgramData` (W42), and `RtlUpcaseUnicodeChar(0x017F)` (W27). Not
-  taken: the `SO_REUSEADDR` bind test (W7 goes to a future/ item).
+- **W44, W38, W42, W27, 2026-10-16, mjolnir** (run read-only over ssh by the
+  release-readiness coordinator): `C:\` grants Authenticated Users
+  inherit-only Modify on children plus create-child; `C:\ProgramData` grants
+  `CREATOR OWNER` full control and Users create-child and write-data on
+  subdirectories; `RtlUpcaseUnicodeChar(0x017F)` = `0x017F` (the first staged
+  probe declared no Unicode marshalling and read a false `0x003F`; the
+  corrected probe was re-run). These confirm W44's drive-root link, W38's
+  planted-file branch and W42's plant precondition, and refute W27.
+- Not taken: the `SO_REUSEADDR` bind test (W7 goes to a future/ item).
 
 ## The Astra pass
 
