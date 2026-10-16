@@ -253,10 +253,7 @@ impl Connection {
         let client = crate::pipe_server::admit_pipe_server(
             name,
             client,
-            |client| {
-                crate::pipe_security::pipe_owner_sid(client.as_handle())
-                    .map(|_| crate::LOCAL_SYSTEM_SID.to_owned())
-            },
+            |client| crate::pipe_security::pipe_owner_sid(client.as_handle()),
             admitted,
         )?;
         let peer = PeerInfo {
