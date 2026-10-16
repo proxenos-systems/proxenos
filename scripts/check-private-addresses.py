@@ -52,7 +52,9 @@ flip a CI log is world-readable.
     python3 -I scripts/check-private-addresses.py               # the tree
     python3 -I scripts/check-private-addresses.py --test        # fixtures
     python3 -I scripts/check-private-addresses.py --pin         # print the
-        # allow-list as the tree is now (run LOCALLY when the scrub re-pins)
+        # allow-list re-pinned to the tree (LOCALLY, at the scrub); it only
+        # shrinks: a new entry, a raised count or a literal the file did not
+        # hold at HEAD is refused. Growth is a hand edit in a reviewed diff.
     python3 -I scripts/check-private-addresses.py --message F   # commit-msg
     git log --format=%B A..B | ... --message -                  # pre-push
     git diff -U0 A B | python3 -I scripts/check-private-addresses.py --diff
@@ -279,17 +281,51 @@ def check_files(files, allow_text):
     return total, refusals
 
 
-def pin(files, allow_text):
-    """The allow-list as the tree is now, keeping each surviving entry's reason."""
-    entries, _ = parse_allowlist(allow_text)
+def literals(path, text):
+    """The file's unexcused literal multiset, as {canonical address: count}."""
+    out = {}
+    for line in [path] + text.splitlines():
+        if MARKER not in line:
+            for a, _ in _private(line):
+                out[str(a)] = out.get(str(a), 0) + 1
+    return out
+
+
+def pin(files, allow_text, before):
+    """(the allow-list re-pinned to the tree, refusals). It only SHRINKS: a
+    path not already listed, or whose literals are not a sub-multiset of its
+    text in `before` ({path: text}, the last commit), is refused, so a re-pin
+    can never accept a new or swapped address. Growth is the operator's call,
+    made by hand in a reviewed diff, never by this tool."""
+    entries, refusals = parse_allowlist(allow_text)
     head = [line for line in allow_text.splitlines() if line.startswith("#")]
     rows = []
     for path in sorted(files):
         hits = [] if exempt(path) else scan(path, files[path])
-        if hits:
-            reason = entries.get(path, (0, "", "REASON NEEDED"))[2]
-            rows.append(f"{path}\t{len(hits)}\t{digest(path, files[path])}\t{reason}")
-    return "\n".join(head + rows) + "\n"
+        if not hits:
+            continue
+        if path not in entries:
+            refusals.append(f"{shown(path)}: not on the allow-list; --pin never adds an entry")
+            continue
+        now, then = literals(path, files[path]), literals(path, before.get(path, ""))
+        if any(n > then.get(a, 0) for a, n in now.items()):
+            refusals.append(f"{shown(path)}: holds a literal its last commit did not; "
+                            f"--pin only shrinks an entry")
+            continue
+        rows.append(f"{path}\t{len(hits)}\t{digest(path, files[path])}\t{entries[path][2]}")
+    return "\n".join(head + rows) + "\n", refusals
+
+
+def committed_files(root, paths):
+    """{path: text at HEAD} for the given paths (absent at HEAD: omitted)."""
+    out = {}
+    for path in paths:
+        r = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True)
+        if r.returncode == 0:
+            text = decode(r.stdout)
+            if text is not None:
+                out[path] = text
+    return out
 
 
 def decode(data):
@@ -483,7 +519,9 @@ def self_test():
 
     # The pinned ratchet.
     two = {"e.txt": f"{H}\n{H}\n"}
-    pinned = pin(two, "")
+    seed = f"e.txt\t2\t{digest('e.txt', two['e.txt'])}\tevidence\n"
+    pinned, refs = pin(two, seed, two)
+    row(pinned == seed and not refs, "--pin of an unchanged file: the same entry")
     row(not check_files(two, pinned)[1], "allow-listed at its pinned count and set: passes")
     row(H not in pinned, "the allow-list pins no literal")
     row(bool(check_files({"e.txt": f"{H}\n{H}\n{H}\n"}, pinned)[1]),
@@ -510,14 +548,25 @@ def self_test():
     row(any("listed twice" in r for r in check_files(two, pinned + pinned.splitlines()[-1] + "\n")[1]),
         "duplicate entry: refused")
     new = {"docs/r/new.txt": f"{H}\n", "docs/r/old.txt": f"{H}\n"}
-    row(bool(check_files(new, pin({"docs/r/old.txt": f"{H}\n"}, ""))[1]),
-        "a NEW file beside a grandfathered one: refused")
+    old = {"docs/r/old.txt": f"{H}\n"}
+    old_entry = f"docs/r/old.txt\t1\t{digest('docs/r/old.txt', old['docs/r/old.txt'])}\tx\n"
+    row(bool(check_files(new, old_entry)[1]), "a NEW file beside a grandfathered one: refused")
     row(not check_files({"third_party/x/a.rs": f"{H}\n"}, "")[1], "third_party/<project>/: exempt")
     row(bool(check_files({"third_party/x.patch": f"+{H}\n"}, "")[1]),
         "a project-authored file directly under third_party/: refused")
-    row(pin({"e.txt": "x\n"}, "# head\n") == "# head\n", "--pin keeps the header, drops clean files")
-    kept = pinned.replace("REASON NEEDED", "evidence")
-    row(pin(two, kept) == kept, "--pin keeps an entry's reason")
+    row(pin({"e.txt": "x\n"}, "# head\n" + seed, two) == ("# head\n", []),
+        "--pin keeps the header, drops a scrubbed file")
+    one = {"e.txt": f"{H}\n"}
+    shrunk, refs = pin(one, seed, two)
+    row(not refs and "\t1\t" in shrunk and "\tevidence" in shrunk and not check_files(one, shrunk)[1],
+        "--pin after a removal: lower count, new digest, reason kept, tree passes")
+    row(any("never adds" in r for r in pin(two, "", two)[1]), "--pin refuses to add an entry")
+    swap = {"e.txt": f"{q(10, 9, 9, 9)}\n"}
+    refs = pin(swap, seed, two)[1]
+    row(any("only shrinks" in r for r in refs) and not any(q(10, 9, 9, 9) in r for r in refs),
+        "--pin refuses a swap hidden by a lower count, nothing printed")
+    grown = {"e.txt": f"{H}\n{H}\n{H}\n"}
+    row(any("only shrinks" in r for r in pin(grown, seed, two)[1]), "--pin refuses a raised count")
 
     # The commit message arm.
     deny = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
@@ -598,8 +647,14 @@ def main():
     allow_path = ROOT / ALLOWLIST
     allow_text = allow_path.read_text(encoding="utf-8") if allow_path.exists() else ""
     if args == ["--pin"]:
-        sys.stdout.write(pin(tracked_files(ROOT), allow_text))
-        return
+        files = tracked_files(ROOT)
+        listed = parse_allowlist(allow_text)[0]
+        text, refusals = pin(files, allow_text, committed_files(ROOT, listed))
+        if not refusals:
+            sys.stdout.write(text)
+            return
+        print("\n".join(refusals), file=sys.stderr)
+        sys.exit("FAILED: --pin refused; nothing written")
     if args and args[0] in ("--message", "--diff") and not denylist_path().exists():
         # Every run says so: without the list, nothing here stops a public
         # infrastructure address.
