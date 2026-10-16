@@ -183,10 +183,20 @@ pub fn tier_decision(
     if !image_ready {
         reasons.push(EMPTY_GUEST_IMAGE_REASON.to_string());
     }
-    if reasons.is_empty() {
-        TierDecision::Offered
-    } else {
-        TierDecision::Absent(reasons.join("; "))
+    // Each reason may hold "; " itself, so more than one is numbered: the
+    // numbers, not a separator, mark where one prerequisite ends.
+    match reasons.len() {
+        0 => TierDecision::Offered,
+        1 => TierDecision::Absent(reasons.remove(0)),
+        n => TierDecision::Absent(format!(
+            "{n} prerequisites missing: {}",
+            reasons
+                .iter()
+                .enumerate()
+                .map(|(i, r)| format!("({}) {r}", i + 1))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )),
     }
 }
 
@@ -1921,10 +1931,17 @@ mod tests {
                     if !image_ready {
                         want.push(EMPTY_GUEST_IMAGE_REASON);
                     }
-                    let expected = if want.is_empty() {
-                        TierDecision::Offered
-                    } else {
-                        TierDecision::Absent(want.join("; "))
+                    let expected = match want.len() {
+                        0 => TierDecision::Offered,
+                        1 => TierDecision::Absent(want[0].to_string()),
+                        n => TierDecision::Absent(format!(
+                            "{n} prerequisites missing: {}",
+                            want.iter()
+                                .enumerate()
+                                .map(|(i, r)| format!("({}) {r}", i + 1))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        )),
                     };
                     assert_eq!(
                         tier_decision(kvm, binary, image_ready),

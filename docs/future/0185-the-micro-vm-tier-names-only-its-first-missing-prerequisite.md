@@ -71,7 +71,8 @@ plus anything-else case remains, and so does any source-built `proxd`.
 
 Shipped option 1, by the daemon calling the two probe halves itself.
 `tier_decision(kvm, binary, image_ready)` (`backend/firecracker.rs`) is pure:
-it keeps every failure and joins them with "; ", and the daemon's startup
+it keeps every failure, numbering them when there is more than one (a reason
+may hold "; " itself), and the daemon's startup
 calls it with `probe_kvm()`, `probe_binary_version()` and the unpack outcome.
 The ABSENT line is a WARN on every arm (operator, 2026-10-15). It says whether
 `/dev/kvm` does not exist (new `KvmMissing`) or exists but is not usable (the

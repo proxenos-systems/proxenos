@@ -48,8 +48,9 @@ pub enum SandboxError {
     #[error("feature not supported on this platform: {0}")]
     FeatureUnsupported(String),
     /// The supplied [`ResourceLimits`](crate::ResourceLimits) is
-    /// internally inconsistent (e.g., zero memory, negative cpu,
-    /// fuel set on a native-kind request).
+    /// internally inconsistent. Nothing produces it today: the spec-shape
+    /// refusals that used it moved to [`InvalidSpec`](SandboxError::InvalidSpec)
+    /// (`future/0187`); it stays for a future resource-limit check.
     #[error("resource limit configuration invalid: {0}")]
     InvalidLimits(String),
     /// The spec has a shape the targeted backend cannot carry: an env
@@ -60,7 +61,7 @@ pub enum SandboxError {
     /// sandbox exists; maps to `bad_request`. Its own variant so the wire
     /// message names the spec rather than "resource limits" or "feature not
     /// supported" (`future/0187`).
-    #[error("sandbox spec invalid: {0}")]
+    #[error("invalid sandbox spec: {0}")]
     InvalidSpec(String),
     /// A backend implementation reported a host-side error
     /// (libcontainer create-failure, virtualization-framework

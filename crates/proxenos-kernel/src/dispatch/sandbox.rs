@@ -942,6 +942,10 @@ mod tests {
             assert_eq!(&code, want_code, "{err:?}");
             assert_eq!(&msg, want_msg, "{err:?}");
         }
+        // The log label (Display) and the wire label agree for InvalidSpec, so
+        // one grep finds a spec refusal in either (#660 review).
+        let spec = E::InvalidSpec("x".into());
+        assert_eq!(spec.to_string(), sandbox_error_wire_code(&spec).1);
     }
 
     #[test]

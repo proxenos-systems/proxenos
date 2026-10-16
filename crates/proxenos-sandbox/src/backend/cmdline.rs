@@ -1181,6 +1181,30 @@ mod tests {
         );
     }
 
+    /// The Firecracker VMM release on which non-ASCII literals were measured
+    /// to ride whole (release-readiness T7c, 2026-10-15, `future/0187`).
+    const NON_ASCII_MEASURED_VMM: &str = "v1.16.2";
+
+    /// `future/0187`: Firecracker carries non-ASCII literals because the
+    /// pinned VMM was measured to. A re-pin of the bundled VMM fails here
+    /// until someone re-runs the live arm against it and bumps the const.
+    #[test]
+    fn non_ascii_carry_is_measured_on_the_pinned_vmm() {
+        let script = include_str!("../../../../assets/firecracker-vmm/fetch.sh");
+        let pinned = script
+            .lines()
+            .find_map(|l| l.strip_prefix("FC_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
+        assert_eq!(
+            pinned, NON_ASCII_MEASURED_VMM,
+            "the bundled Firecracker moved off the release that was measured carrying \
+             non-ASCII env literals: run live_fc_carries_a_non_ascii_env_literal \
+             (PROXENOS_LIVE_FIRECRACKER_TESTS=1) against {pinned}, then set \
+             NON_ASCII_MEASURED_VMM to it (or restore a Firecracker refusal if it fails)"
+        );
+    }
+
     /// The Firecracker guest's `/tmp` tmpfs: added after the run dir unless
     /// a spec mount is at or under `/tmp` (a tmpfs or a writable Bind, any of
     /// which the platform tmpfs would hide), sized at half the guest's RAM

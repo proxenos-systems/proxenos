@@ -2851,8 +2851,9 @@ async fn live_boot_handshake_exec_and_mac_stack() {
 /// `future/0187`: a non-ASCII spec env literal rides the Firecracker kernel
 /// command line whole and reaches an exec's environment, as on AVF and HCS.
 /// The refusal this replaced cited an ASCII-only loader that the shipped VMM
-/// (v1.16.2) does not have. The VM is destroyed before any assertion, so a
-/// red run leaks no VMM. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+/// (v1.16.2) does not have. The handshake and exec failures come back as
+/// values and the VM is destroyed before the assertion, so a red run leaks no
+/// VMM. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_carries_a_non_ascii_env_literal() {
     let Some(fx) = build_live_fixture().await else {
@@ -2883,20 +2884,50 @@ async fn live_fc_carries_a_non_ascii_env_literal() {
         )
         .await
         .expect("create admits a non-ASCII literal on Firecracker");
-    wait_for_handshake(&fx, sandbox.id).await;
-    let echo = exec_sh(
-        &fx,
-        sandbox.id,
-        "printf '%s|%s' \"$GIT_AUTHOR_NAME\" \"$PROXENOS_T7C_CJK\"",
-    )
+    // The handshake and the exec report failures as values, not panics (the
+    // shared helpers panic), so destroy always runs before the assertion.
+    let probe: Result<String, String> = async {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !fx.backend.has_live_control_channel(sandbox.id).await {
+            if std::time::Instant::now() >= deadline {
+                return Err("guest did not complete the vsock handshake within 10s".into());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let exec = fx.backend.exec_in(
+            fx.mint_pass().await,
+            sandbox.id,
+            ExecCommand {
+                argv: [
+                    "sh",
+                    "-c",
+                    "printf '%s|%s' \"$GIT_AUTHOR_NAME\" \"$PROXENOS_T7C_CJK\"",
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+                env: vec![],
+                cwd: None,
+                stdin: None,
+                capture_stdout: true,
+                capture_stderr: true,
+                wall_time: Duration::from_secs(15),
+            },
+        );
+        match tokio::time::timeout(Duration::from_secs(25), exec).await {
+            Err(_) => Err("exec timed out after 25s".into()),
+            Ok(Err(e)) => Err(format!("exec_in: {e}")),
+            Ok(Ok(report)) => Ok(out(&report)),
+        }
+    }
     .await;
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
     assert_eq!(
-        out(&echo),
-        "Jos\u{e9}|\u{65e5}\u{672c}",
+        probe.as_deref(),
+        Ok("Jos\u{e9}|\u{65e5}\u{672c}"),
         "the exec must see both literals whole"
     );
 }
