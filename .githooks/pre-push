@@ -106,7 +106,11 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
       echo "pre-push: SKIPPED the address check at ${tip:0:12} — no base to diff against."
       continue
     fi
-    if ! git diff -U0 --no-color --no-ext-diff "$base" "$tip" | python3 -I "$lint" --diff; then
+    # Every knob the parser depends on is pinned: a user's diff.noprefix,
+    # diff.mnemonicPrefix, textconv or external diff would otherwise reshape
+    # the `+++ b/` headers and leave every added line unchecked.
+    if ! git diff -U0 --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ \
+         "$base" "$tip" | python3 -I "$lint" --diff; then
       echo "pre-push: address check FAILED at ${tip:0:12} — push blocked. Use a hostname or a"
       echo "          documentation-range address, or re-push with --no-verify if intentional."
       exit 1
@@ -116,7 +120,7 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
     not_main=()
     git rev-parse -q --verify origin/main >/dev/null && not_main=(--not origin/main)
     for c in $(git rev-list "$base..$tip" ${not_main[@]+"${not_main[@]}"}); do
-      if ! git log -1 --format=%B "$c" | python3 -I "$lint" --message - 2>/dev/null; then
+      if ! git log -1 --no-show-signature --format=%B "$c" | python3 -I "$lint" --message - 2>/dev/null; then
         echo "pre-push: commit ${c:0:12}'s MESSAGE carries a private or denylisted address"
         echo "          (or the check itself failed) — push blocked. Reword it with a hostname or"
         echo "          a documentation-range address; a stale origin/main re-reads merged-in main"

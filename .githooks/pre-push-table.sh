@@ -31,6 +31,7 @@
 # And the addresses lane (release-readiness T9), with the real
 # scripts/check-private-addresses.py copied in and a denylist in $root:
 #  12. a push adding a private literal                 → blocked
+#      (and again with the user's diff.noprefix set: the lane pins its prefixes)
 #  13. the same line carrying the fixture marker       → passes
 #  14. a push adding a denylisted public address       → blocked
 #  15. a private literal added to an allow-listed file → passes (CI pins it)
@@ -171,6 +172,9 @@ put() { echo "$1" >>"$repo/$2"; g add -A && g commit -qm "add $2" && g rev-parse
 say() { echo clean >>"$repo/$2"; g add -A && g commit -qm "$1" && g rev-parse HEAD; }
 g checkout -q -b a12 "$base"
 row "12 a push adding a private literal → blocked" 1 "$(run_hook "$(put "host $priv" a.txt)")"
+g checkout -q -b a12n "$base"
+row "12n … with diff.noprefix set → still blocked" 1 \
+  "$(c="$(put "host $priv" a.txt)"; g config diff.noprefix true; run_hook "$c"; g config --unset diff.noprefix)"
 g checkout -q -b a13 "$base"
 row "13 the literal with the fixture marker → passes" 0 \
   "$(run_hook "$(put "host $priv private-address: fixture" a.txt)")"
@@ -189,5 +193,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (17 rows)"
+((fail == 0)) && echo "pre-push-table: OK (18 rows)"
 exit "$fail"

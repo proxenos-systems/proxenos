@@ -55,6 +55,8 @@ flip a CI log is world-readable.
         # allow-list re-pinned to the tree (LOCALLY, at the scrub); it only
         # shrinks: a new entry, a raised count or a literal the file did not
         # hold at HEAD is refused. Growth is a hand edit in a reviewed diff.
+        # It measures against the list as last COMMITTED: commit one re-pin
+        # before running another.
     python3 -I scripts/check-private-addresses.py --message F   # commit-msg
     git log --format=%B A..B | ... --message -                  # pre-push
     git diff -U0 A B | python3 -I scripts/check-private-addresses.py --diff
@@ -246,11 +248,10 @@ def scan(path, text):
                    for label in private_hits(line)]
 
 
-def digest(path, text):
-    """A digest of the file's unexcused literal multiset (never printed for a new one)."""
-    lits = sorted(str(a) for line in [path] + text.splitlines() if MARKER not in line
-                  for a, _ in _private(line))
-    return hashlib.sha256("\n".join(lits).encode()).hexdigest()[:16]
+def digest(lits):
+    """A digest of a literal multiset from `literals` (never printed for a new one)."""
+    expanded = sorted(a for a, n in lits.items() for _ in range(n))
+    return hashlib.sha256("\n".join(expanded).encode()).hexdigest()[:16]
 
 
 def check_files(files, allow_text):
@@ -262,17 +263,18 @@ def check_files(files, allow_text):
             if path in entries:
                 refusals.append(f"{ALLOWLIST}: {shown(path)}: under an exempt prefix; remove the entry")
             continue
-        hits = scan(path, files[path])
-        total += len(hits)
+        lits = literals(path, files[path])
+        count = sum(lits.values())
+        total += count
         allowed, pinned, _ = entries.get(path, (0, "", ""))
-        if len(hits) > allowed:
-            where = "" if not allowed else f" (allow-listed for {allowed}, found {len(hits)})"
-            for n, label in hits:
+        if count > allowed:
+            where = "" if not allowed else f" (allow-listed for {allowed}, found {count})"
+            for n, label in scan(path, files[path]):  # line numbers, only on a refusal
                 refusals.append(f"{shown(path)}:{n}: private-address literal ({label}){where}")
-        elif len(hits) < allowed:
+        elif count < allowed:
             refusals.append(f"{ALLOWLIST}: {shown(path)}: allow-listed for {allowed}, found "
-                            f"{len(hits)}; re-pin it LOCALLY with --pin (the ratchet only shrinks)")
-        elif hits and digest(path, files[path]) != pinned:
+                            f"{count}; re-pin it LOCALLY with --pin (the ratchet only shrinks)")
+        elif count and digest(lits) != pinned:
             refusals.append(f"{shown(path)}: a grandfathered literal was changed or swapped for "
                             f"another (same count, different set); a re-number scrub re-pins "
                             f"it LOCALLY with --pin")
@@ -292,35 +294,46 @@ def literals(path, text):
 
 
 def pin(files, allow_text, before):
-    """(the allow-list re-pinned to the tree, refusals). It only SHRINKS: a
-    path not already listed, or whose literals are not a sub-multiset of its
-    text in `before` ({path: text}, the last commit), is refused, so a re-pin
-    can never accept a new or swapped address. Growth is the operator's call,
-    made by hand in a reviewed diff, never by this tool."""
+    """(the allow-list re-pinned to the tree, refusals). It only SHRINKS, and
+    measures against the PINNED set, never against whatever HEAD holds:
+    `before` ({path: text}) is each listed file as it stood when the
+    allow-list was last committed, and is trusted only where its literal set
+    still hashes to the entry's pinned digest. A path not already listed, a
+    base that does not match its pin, or literals that are not a sub-multiset
+    of the pinned set are refused, so a growth or swap committed first cannot
+    be re-pinned. Growth is the operator's call, made by hand in a reviewed
+    diff, never by this tool."""
     entries, refusals = parse_allowlist(allow_text)
     head = [line for line in allow_text.splitlines() if line.startswith("#")]
     rows = []
     for path in sorted(files):
-        hits = [] if exempt(path) else scan(path, files[path])
-        if not hits:
+        now = {} if exempt(path) else literals(path, files[path])
+        if not now:
             continue
         if path not in entries:
             refusals.append(f"{shown(path)}: not on the allow-list; --pin never adds an entry")
             continue
-        now, then = literals(path, files[path]), literals(path, before.get(path, ""))
+        count, pinned, reason = entries[path]
+        then = literals(path, before[path]) if path in before else None
+        if then is None or digest(then) != pinned or sum(then.values()) != count:
+            refusals.append(f"{shown(path)}: its text where the allow-list was last committed "
+                            f"does not match its pin; --pin cannot vouch for it")
+            continue
         if any(n > then.get(a, 0) for a, n in now.items()):
-            refusals.append(f"{shown(path)}: holds a literal its last commit did not; "
+            refusals.append(f"{shown(path)}: holds a literal its pinned set does not; "
                             f"--pin only shrinks an entry")
             continue
-        rows.append(f"{path}\t{len(hits)}\t{digest(path, files[path])}\t{entries[path][2]}")
+        rows.append(f"{path}\t{sum(now.values())}\t{digest(now)}\t{reason}")
     return "\n".join(head + rows) + "\n", refusals
 
 
-def committed_files(root, paths):
-    """{path: text at HEAD} for the given paths (absent at HEAD: omitted)."""
+def pinned_files(root, paths):
+    """{path: text} at the last commit that changed the allow-list (absent: omitted)."""
+    rev = subprocess.run(["git", "-C", str(root), "log", "-1", "--format=%H", "--", ALLOWLIST],
+                         capture_output=True, text=True).stdout.strip()
     out = {}
-    for path in paths:
-        r = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True)
+    for path in paths if rev else []:
+        r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True)
         if r.returncode == 0:
             text = decode(r.stdout)
             if text is not None:
@@ -351,13 +364,32 @@ def tracked_files(root):
     return files
 
 
-def check_message(text, denylist):
-    """Refusals for commit message text. EVERY line is read, `#` lines too:
-    `git commit -m` keeps them (cleanup=whitespace). Only the verbose diff
-    below git's scissors line is skipped (git drops it)."""
+def scissors_line(line):
+    """git's scissors line in the CONFIGURED comment char only
+    ($PROXENOS_COMMENT_CHAR, from `core.commentChar`; default `#`; `auto`, where
+    git picks the char per message, accepts any). Honouring any char would let
+    a `-m` message hide a literal below a fake scissors line."""
+    char = os.environ.get("PROXENOS_COMMENT_CHAR") or "#"
+    rest = " ------------------------ >8 ------------------------"
+    if char == "auto":  # git's candidate set for core.commentChar=auto
+        return len(line) == len(rest) + 1 and line.endswith(rest) and line[0] in "#;@!$%^&|:"
+    return line == char + rest
+
+
+def stdin_text():
+    """stdin as UTF-8 whatever the locale (cp1252 on a Windows seat)."""
+    return sys.stdin.buffer.read().decode("utf-8", "replace")
+
+
+def check_message(text, denylist, scissors=True):
+    """Refusals for commit message text. EVERY line is read, comment lines
+    too: `git commit -m` keeps them (cleanup=whitespace). In the message FILE
+    (the commit-msg hook), the verbose diff below git's scissors line, in any
+    `core.commentChar`, is skipped: git drops it. A STORED message
+    (`scissors=False`) has no such line, so none is honoured there."""
     refusals = []
     for n, line in enumerate(text.splitlines(), 1):
-        if line.startswith("# ------------------------ >8 ------------------------"):
+        if scissors and scissors_line(line):
             break
         for label in private_hits(line):
             refusals.append(f"commit message line {n}: private-address literal ({label})")
@@ -382,14 +414,20 @@ def check_diff(text, denylist, allowlisted):
     """Refusals for the `+` lines of a `git diff -U0`. Allow-listed and exempt
     paths skip the private check (CI's pinned ratchet covers them); the
     denylist applies everywhere."""
-    refusals, path, n, prev = [], None, 0, ""
+    refusals, path, n, header, seen = [], None, 0, False, False
     for line in text.splitlines():
-        if line.startswith("+++ ") and prev.startswith("--- "):
+        if line.startswith("diff --git "):
+            header, path, seen = True, None, True
+        elif not seen and line.startswith("+") and not line.startswith("+++ "):
+            # Added lines with no `git diff` header would go unchecked.
+            return ["--diff input is not a `git diff` (no `diff --git` header); nothing was checked"]
+        elif header and line.startswith("+++ "):
             path = diff_path(line)
             if path is not None and not exempt(path):
                 for label in private_hits(path):
                     refusals.append(f"{shown(path)}: private-address literal in the path ({label})")
         elif line.startswith("@@"):
+            header = False
             m = re.match(r"@@ -\S+ \+(\d+)", line)
             n = int(m.group(1)) if m else 0
         elif line.startswith("+") and path is not None:
@@ -400,7 +438,6 @@ def check_diff(text, denylist, allowlisted):
             for entry in denylisted(body, denylist):
                 refusals.append(f"{shown(path)}:{n}: denylisted address (entry {entry})")
             n += 1
-        prev = line
     return refusals
 
 
@@ -519,7 +556,7 @@ def self_test():
 
     # The pinned ratchet.
     two = {"e.txt": f"{H}\n{H}\n"}
-    seed = f"e.txt\t2\t{digest('e.txt', two['e.txt'])}\tevidence\n"
+    seed = f"e.txt\t2\t{digest(literals('e.txt', two['e.txt']))}\tevidence\n"
     pinned, refs = pin(two, seed, two)
     row(pinned == seed and not refs, "--pin of an unchanged file: the same entry")
     row(not check_files(two, pinned)[1], "allow-listed at its pinned count and set: passes")
@@ -549,7 +586,7 @@ def self_test():
         "duplicate entry: refused")
     new = {"docs/r/new.txt": f"{H}\n", "docs/r/old.txt": f"{H}\n"}
     old = {"docs/r/old.txt": f"{H}\n"}
-    old_entry = f"docs/r/old.txt\t1\t{digest('docs/r/old.txt', old['docs/r/old.txt'])}\tx\n"
+    old_entry = f"docs/r/old.txt\t1\t{digest(literals('docs/r/old.txt', old['docs/r/old.txt']))}\tx\n"
     row(bool(check_files(new, old_entry)[1]), "a NEW file beside a grandfathered one: refused")
     row(not check_files({"third_party/x/a.rs": f"{H}\n"}, "")[1], "third_party/<project>/: exempt")
     row(bool(check_files({"third_party/x.patch": f"+{H}\n"}, "")[1]),
@@ -567,6 +604,14 @@ def self_test():
         "--pin refuses a swap hidden by a lower count, nothing printed")
     grown = {"e.txt": f"{H}\n{H}\n{H}\n"}
     row(any("only shrinks" in r for r in pin(grown, seed, two)[1]), "--pin refuses a raised count")
+    # Committed first, then re-pinned: the base is the file where the list was
+    # last committed, and it must still hash to its pin.
+    row(any("does not match its pin" in r for r in pin(grown, seed, grown)[1]),
+        "--pin refuses a growth committed before the re-pin")
+    row(any("does not match its pin" in r for r in pin(swap, seed, swap)[1]),
+        "--pin refuses a swap committed before the re-pin")
+    row(any("does not match its pin" in r for r in pin(one, seed, {})[1]),
+        "--pin refuses an entry with no committed base")
 
     # The commit message arm.
     deny = [ipaddress.ip_network(q(203, 0, 113, 0) + "/24")]
@@ -576,6 +621,24 @@ def self_test():
     row(not check_message("fix: x\n\n# ------------------------ >8 ------------------------\n"
                           f"+{H}\n", []), "message below the scissors line: ignored")
     row(not check_message(f"fix: x\n\n{H} {MARKER}\n", []), "message line with the marker: passes")
+    semi = f"fix: x\n\n; ------------------------ >8 ------------------------\n+{H}\n"
+    old = os.environ.get("PROXENOS_COMMENT_CHAR")
+    try:
+        os.environ["PROXENOS_COMMENT_CHAR"] = ";"
+        row(not check_message(semi, []), "message below a `;` scissors line (core.commentChar=;): ignored")
+        os.environ["PROXENOS_COMMENT_CHAR"] = "auto"
+        row(not check_message(semi, []), "commentChar=auto: a scissors line in git's set ends the scan")
+        row(bool(check_message(semi.replace("; ---", "x ---", 1), [])),
+            "commentChar=auto: a letter is not a comment char")
+        del os.environ["PROXENOS_COMMENT_CHAR"]
+        row(bool(check_message(semi, [])), "a `;` scissors line under the default `#`: read through")
+    finally:
+        if old is None:
+            os.environ.pop("PROXENOS_COMMENT_CHAR", None)
+        else:
+            os.environ["PROXENOS_COMMENT_CHAR"] = old
+    row(bool(check_message("fix: x\n\n# ------------------------ >8 ------------------------\n"
+                           f"{H}\n", [], scissors=False)), "a STORED message honours no scissors line")
     msg = check_message(f"fix: x\n\nrelay {q(203, 0, 113, 50)}\n", deny)
     row(msg == ["commit message line 3: denylisted address (entry 1)"],
         "message with a denylisted public address: refused, entry not literal")
@@ -590,6 +653,11 @@ def self_test():
     pub = diff.replace(H, q(203, 0, 113, 9))
     row(bool(check_diff(pub, deny, {"a.rs"})), "diff: a denylisted address refused even allow-listed")
     row(not check_diff(diff.replace("b/a.rs", "/dev/null"), [], set()), "diff: a deleted file passes")
+    row(bool(check_diff(f"--- a\n+++ b\n@@ -0,0 +1 @@\n+x {H}\n", [], set())),
+        "diff: a plain (non-git) diff is refused, not read as empty")
+    sql = diff.replace("+ok\n", "--- old note\n+++ x\n")
+    row(check_diff(sql, [], set()) == ["a.rs:6: private-address literal (192.168/16)"],
+        "diff: a `-- `/`++ ` content pair inside a hunk is not a file header")
     plusplus = diff.replace("+ok\n", "+++ not a header\n")
     row(check_diff(plusplus, [], set()) == ["a.rs:6: private-address literal (192.168/16)"],
         "diff: an added `++` content line is not a header")
@@ -601,6 +669,20 @@ def self_test():
     named = diff.replace("+++ b/a.rs", f"+++ b/{H}.rs").replace(f"+x {H}\n", "")
     refs = check_diff(named, [], set())
     row(len(refs) == 1 and H not in refs[0], "diff: a literal in a new path: refused, redacted")
+
+    # The CLI's stdin arms, run as the hooks run them. Not `-I`: it would
+    # ignore PYTHONIOENCODING, which stands in for a Windows seat's cp1252.
+    def cli(mode, data):
+        with tempfile.TemporaryDirectory() as cwd:
+            return subprocess.run(
+                [sys.executable, __file__, mode] + (["-"] if mode == "--message" else []),
+                input=data.encode(), cwd=cwd, capture_output=True,
+                env={**os.environ, "PYTHONIOENCODING": "cp1252",
+                     "PROXENOS_ADDRESS_DENYLIST": os.devnull + ".absent"})
+    r = cli("--diff", "diff --git a/g b/g\n--- a/g\n+++ b/g\n@@ -0,0 +1 @@\n+\u03c0\u03c1\u03cc\u03be\u03b5\u03bd\u03bf\u03c2\n")
+    row(r.returncode == 0 and b"Traceback" not in r.stderr, "--diff reads UTF-8 stdin under cp1252")
+    r = cli("--message", "fix: x\n\n# ------------------------ >8 ------------------------\n" + H + "\n")
+    row(r.returncode == 1, "--message - (a stored message) honours no scissors line")
 
     # The denylist loader.
     with tempfile.TemporaryDirectory() as tmp:
@@ -649,7 +731,7 @@ def main():
     if args == ["--pin"]:
         files = tracked_files(ROOT)
         listed = parse_allowlist(allow_text)[0]
-        text, refusals = pin(files, allow_text, committed_files(ROOT, listed))
+        text, refusals = pin(files, allow_text, pinned_files(ROOT, listed))
         if not refusals:
             sys.stdout.write(text)
             return
@@ -662,12 +744,14 @@ def main():
               f"addresses are NOT checked", file=sys.stderr)
     if len(args) == 2 and args[0] == "--message":
         denylist, refusals = load_denylist()
-        text = (sys.stdin.read() if args[1] == "-"
-                else Path(args[1]).read_text(encoding="utf-8", errors="replace"))
-        refusals += check_message(text, denylist)
+        if args[1] == "-":  # stored messages (pre-push): no scissors to honour
+            refusals += check_message(stdin_text(), denylist, scissors=False)
+        else:
+            refusals += check_message(
+                Path(args[1]).read_text(encoding="utf-8", errors="replace"), denylist)
     elif args == ["--diff"]:
         denylist, refusals = load_denylist()
-        refusals += check_diff(sys.stdin.read(), denylist, set(parse_allowlist(allow_text)[0]))
+        refusals += check_diff(stdin_text(), denylist, set(parse_allowlist(allow_text)[0]))
     elif not args:
         total, refusals = check_files(tracked_files(ROOT), allow_text)
         if not refusals:

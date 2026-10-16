@@ -41,6 +41,16 @@ set -uo pipefail
 check_message() {
   # $1 = path to the message file.  Prints the violation and returns 1.
   local file="$1"
+  # Rule 5 first: the shape checks below drop `#` lines and return early on
+  # what is left, but `git commit -m` keeps `#` lines.
+  local lint
+  lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
+  if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
+    PROXENOS_COMMENT_CHAR="$(git config core.commentString 2>/dev/null ||
+                            git config core.commentChar 2>/dev/null || true)" \
+      python3 -I "$lint" --message "$file" || return 1
+  fi
+
   local -a lines=()
   local line
   while IFS= read -r line || [ -n "$line" ]; do
@@ -133,12 +143,6 @@ check_message() {
         return 1 ;;
     esac
   fi
-
-  local lint
-  lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
-  if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
-    python3 -I "$lint" --message "$file" || return 1
-  fi
   return 0
 }
 
@@ -200,6 +204,7 @@ run_tests() {
   fixture "private address with the fixture marker" 0 \
     $'fix: y\n\nSeen at '"$priv"$' (private-address: fixture).\n'
   fixture "private address on a #-line (kept by -m)" 1 $'fix: y\n\n# '"$priv"$'\n'
+  fixture "a message of only #-lines with a private address" 1 $'# moved to '"$priv"$'\n'
   printf '%s\n' "$pub" > "$tmp/denylist"
   PROXENOS_ADDRESS_DENYLIST="$tmp/denylist"
   fixture "denylisted public address" 1 $'fix: y\n\nRelay at '"$pub"$'.\n'
