@@ -4582,9 +4582,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   also traced regardless of the sink, at `debug`. The journal subscriber
   (`logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move: below
   `error` it admits only agora's own targets (`agora`, `proxenos_agora*`); it
-  prints no span fields; and it drops the identifying fields (`peer`,
-  `endpoint_id`, `slot`, `connection_id`) from every line, at every level. So
-  unsetting `events_jsonl` keeps the paying roster off disk at any filter. An
+  prints no span fields; and it prints only the fields named in its allow-list
+  of identity-free names (`JOURNAL_FIELDS`), on every line, at every level, so a
+  device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
+  unlisted name) never reaches it. So unsetting `events_jsonl` keeps the paying
+  roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail

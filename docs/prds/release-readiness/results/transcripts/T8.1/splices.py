@@ -41,9 +41,8 @@ SPLICES = [
     ("0188", "allow-list removed (every target at every level)", AGORA / "logging.rs",
      [("    target == \"agora\" || target.starts_with(\"proxenos_agora\") || *meta.level() <= Level::ERROR",
        "    let _ = target;\n    true")]),
-    ("0188", "identifying fields printed", AGORA / "logging.rs",
-     [("if IDENTIFYING_FIELDS.contains(&name) || name.starts_with(\"log.\") {",
-       "if name.starts_with(\"log.\") {")]),
+    ("0188", "field allow-list removed (every field printed)", AGORA / "logging.rs",
+     [("} else if JOURNAL_FIELDS.contains(&name) {", "} else {")]),
     ("0188", "default Full formatter (span fields printed)", AGORA / "logging.rs",
      [("        .event_format(SpanlessFormat)\n", "")]),
     ("rule1", "UnknownTier arm removed (refusal names the tier)", AGORA / "access.rs",
@@ -101,6 +100,14 @@ def run(group):
     return out.returncode, ran, failed
 
 
+def verdict(rc, ran, failed):
+    """A splice that does not build runs no test: that is an instrument fault,
+    never "the pins survived". Only a run that ran every pin can discriminate."""
+    if not ran:
+        return {"status": "build_failed", "discriminates": None}
+    return {"status": "ran", "discriminates": bool(failed)}
+
+
 def main():
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
@@ -109,7 +116,7 @@ def main():
     for group in GROUPS:
         rc, ran, failed = run(group)
         print(json.dumps({"group": group, "splice": "none (baseline)", "rc": rc,
-                          "ran": len(ran), "failed": failed}))
+                          "ran": len(ran), "failed": failed, **verdict(rc, ran, failed)}))
     for group, name, path, edits in SPLICES:
         original = path.read_bytes()
         text = original.decode()
@@ -122,7 +129,7 @@ def main():
         finally:
             path.write_bytes(original)
         print(json.dumps({"group": group, "splice": name, "rc": rc, "ran": len(ran),
-                          "failed": failed, "discriminates": bool(failed)}))
+                          "failed": failed, **verdict(rc, ran, failed)}))
 
 
 if __name__ == "__main__":

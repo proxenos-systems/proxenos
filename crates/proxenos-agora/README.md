@@ -33,10 +33,14 @@ mitigation, because every event is also traced. The journal subscriber
 (`src/logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move:
 below `error`, only agora's own targets reach it (an allow-list; iroh and its
 network stack write peer addresses into their own warnings); no line prints a
-span's fields (iroh's `conn` span carries the client's IP and port); and no
-line prints an identifying field (`peer`, `endpoint_id`, `slot`,
-`connection_id`). Access events also trace at `debug`. Changing any of this
-is a rebuild.
+span's fields (iroh's `conn` span carries the client's IP and port); and a
+line prints only the fields named in `JOURNAL_FIELDS`, an allow-list of
+identity-free names (counts, outcomes, agora's own configuration and its own
+`coordinator_id`). A device or slot id (`peer`, `endpoint_id`, `slot`, …) is
+never listed, so it is never printed, and neither is a field a future line
+adds until someone lists it. Access events also trace at `debug`. Changing
+any of this is a rebuild: there is no runtime override, by design (the
+identifying build for the operator's own relays is release-readiness T8.6's).
 
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because

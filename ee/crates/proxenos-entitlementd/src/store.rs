@@ -216,13 +216,12 @@ impl Subscription {
 #[derive(Debug)]
 pub enum RootStatus {
     /// No row of the requested tier exists for this root (the 404 arm).
-    Unknown,
-    /// No row of the requested tier exists, and an ACTIVE row's plan buys no
-    /// tier at all (RT2-03's table). Answered exactly as [`Self::Unknown`];
-    /// distinct only so the route can warn the operator.
-    Unredeemable,
+    /// `unredeemable`: an ACTIVE row's plan buys no tier at all (RT2-03's
+    /// table), so the route can warn the operator; the answer is the same.
+    Unknown { unredeemable: bool },
     /// Rows of the tier exist but none entitles at `now` (the 403 arm).
-    Inactive,
+    /// `unredeemable` as for [`Self::Unknown`].
+    Inactive { unredeemable: bool },
     /// A row of the tier entitles at `now`; carries the one selected.
     ///
     /// Boxed: `Subscription` grew past clippy's large-variant threshold with
@@ -931,21 +930,22 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         // (RT2-03). Filtering after selection would let an older row of
         // another plan be the one selected and hide a valid row of this tier.
         let all = self.rows_for_root(root_pub_hash).await?;
-        // An active row that buys no tier at all (a plan outside the table) is
-        // reported as such, so the route can tell the operator; a row of
-        // ANOTHER tier is not this.
-        let unredeemable = all.iter().any(|row| {
-            row.active_at(now_unix) && redemption_tier(row.rail, row.plan.as_deref()).is_none()
-        });
-        let rows: Vec<Subscription> = all
-            .into_iter()
+        // On either refusal: does an ACTIVE row's plan buy no tier at all (a
+        // plan outside the table)? That is the operator's signal for a paying
+        // customer the table does not list; a row of ANOTHER tier is not it.
+        // Computed only when nothing redeems.
+        let unredeemable = |all: &[Subscription]| {
+            all.iter().any(|row| {
+                row.active_at(now_unix) && redemption_tier(row.rail, row.plan.as_deref()).is_none()
+            })
+        };
+        let rows: Vec<&Subscription> = all
+            .iter()
             .filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))
             .collect();
         if rows.is_empty() {
-            return Ok(if unredeemable {
-                RootStatus::Unredeemable
-            } else {
-                RootStatus::Unknown
+            return Ok(RootStatus::Unknown {
+                unredeemable: unredeemable(&all),
             });
         }
         // A live row this deployment may not redeem is the case worth a line:
@@ -967,7 +967,7 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         // Among the rows that redeem, the one entitled longest (an open-ended
         // comp row first), ties to the oldest. The voucher's tier, environment
         // and expiry clamp are all read from this one row.
-        match rows
+        let selected = rows
             .into_iter()
             .filter(|row| row.redeemable_at(now_unix, policy))
             .min_by_key(|row| {
@@ -975,9 +975,13 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
                     std::cmp::Reverse(row.current_period_end.unwrap_or(i64::MAX)),
                     row.id,
                 )
-            }) {
+            })
+            .cloned();
+        match selected {
             Some(row) => Ok(RootStatus::Active(Box::new(row))),
-            None => Ok(RootStatus::Inactive),
+            None => Ok(RootStatus::Inactive {
+                unredeemable: unredeemable(&all),
+            }),
         }
     }
 }
@@ -1029,7 +1033,7 @@ mod tests {
             .root_status(&"0".repeat(64), PAID, 1_000, RedemptionPolicy::default())
             .await
             .expect("status");
-        assert!(matches!(status, RootStatus::Unknown));
+        assert!(matches!(status, RootStatus::Unknown { .. }));
     }
 
     #[tokio::test]
@@ -1052,7 +1056,7 @@ mod tests {
             repo.root_status(&hash, PAID, 2_000, RedemptionPolicy::default())
                 .await
                 .expect("status"),
-            RootStatus::Inactive
+            RootStatus::Inactive { .. }
         ));
         // Open-ended comp never lapses.
         let hash2 = "b".repeat(64);

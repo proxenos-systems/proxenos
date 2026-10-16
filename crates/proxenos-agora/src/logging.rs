@@ -19,10 +19,14 @@
 //!   complete. The filter sits on the journal layer, so no directive (a more
 //!   specific target, or a span-scoped one such as `[conn]=warn`) widens it.
 //!   Widening it is a rebuild, deliberately.
-//! - **No span context, and no identifying field.** [`SpanlessFormat`] writes
-//!   the time, level, target and the event's OWN fields, minus
-//!   [`IDENTIFYING_FIELDS`]. A span field never reaches the journal, and
-//!   neither does a peer id, whatever the line's level or crate.
+//! - **No span context, and only listed fields.** [`SpanlessFormat`] writes
+//!   the time, level, target, the message, and of the event's OWN fields only
+//!   those named in [`JOURNAL_FIELDS`]: identity-free names, taken from the
+//!   lines agora and the shared coordinator write today. Every other field is
+//!   dropped, whatever the line's level or crate, so a new or renamed field
+//!   carrying a device id (`peer`, `endpoint_id`, `slot`, …) cannot reach the
+//!   journal by accident; printing one takes a reviewed edit to the list. A
+//!   span field never reaches the journal either.
 //! - **Access lines at `debug`** ([`crate::events`]): an endpoint id is a
 //!   device identifier, slot or no slot.
 
@@ -42,10 +46,45 @@ use tracing_subscriber::{Layer as _, fmt as tsfmt};
 /// The filter when `RUST_LOG` is unset or does not parse.
 const DEFAULT_FILTER: &str = "info";
 
-/// Fields the journal never prints, on any line: device and slot identifiers.
-/// `peer` is the shared coordinator's (`proxenos_mesh::coord_server`, which
-/// keeps it at `info` for proxd's owner-run seats); the rest are agora's own.
-pub const IDENTIFYING_FIELDS: [&str; 4] = ["peer", "endpoint_id", "slot", "connection_id"];
+/// The only fields the journal prints (the message aside), on any line. Every
+/// name is identity-free in every line that uses it today:
+/// - counts and epochs: `count`, `members`, `pruned`, `forgotten`, `epoch`,
+///   `candidate`, `current`, `installed`, `floor`;
+/// - outcomes and reasons: `event`, `detail` (an access decision's reason),
+///   `reason`, `error`, `res`, `source` (`boot` or `publish`), `policy`;
+/// - agora's OWN identity and configuration: `coordinator_id` (its own
+///   endpoint, on the two startup lines), `http`, `https`, `domain`,
+///   `prod_acme`, `path`, `boot_snapshot`, `issuer_pub`, `issuer_key_id`.
+///
+/// Not listed, so never printed: `peer`, `endpoint_id`, `slot`,
+/// `connection_id`, and any field a future line adds until it is listed here.
+pub const JOURNAL_FIELDS: &[&str] = &[
+    "count",
+    "members",
+    "pruned",
+    "forgotten",
+    "epoch",
+    "candidate",
+    "current",
+    "installed",
+    "floor",
+    "event",
+    "detail",
+    "reason",
+    "error",
+    "res",
+    "source",
+    "policy",
+    "coordinator_id",
+    "http",
+    "https",
+    "domain",
+    "prod_acme",
+    "path",
+    "boot_snapshot",
+    "issuer_pub",
+    "issuer_key_id",
+];
 
 /// Whether the journal layer may write `meta`: agora's own targets at
 /// whatever `RUST_LOG` enables, and every other target only at `error`.
@@ -90,17 +129,19 @@ impl Visit for LogTarget {
     fn record_debug(&mut self, _field: &Field, _value: &dyn fmt::Debug) {}
 }
 
-/// The event's own fields as `message name=value …`, minus
-/// [`IDENTIFYING_FIELDS`] and the bridge's `log.*` bookkeeping.
+/// The event's message and its [`JOURNAL_FIELDS`], as `message name=value …`.
 struct JournalFields<'a, 'w> {
     writer: &'a mut Writer<'w>,
     result: fmt::Result,
+    /// Whether a token was written: a separator goes BEFORE each later one,
+    /// so no line ends in a space.
+    started: bool,
 }
 
 impl Visit for JournalFields<'_, '_> {
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
-            self.write(format_args!("{value} "));
+            self.write(format_args!("{value}"));
         } else {
             self.record_debug(field, &value);
         }
@@ -108,27 +149,28 @@ impl Visit for JournalFields<'_, '_> {
 
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         let name = field.name();
-        if IDENTIFYING_FIELDS.contains(&name) || name.starts_with("log.") {
-            return;
-        }
         if name == "message" {
-            self.write(format_args!("{value:?} "));
-        } else {
-            self.write(format_args!("{name}={value:?} "));
+            self.write(format_args!("{value:?}"));
+        } else if JOURNAL_FIELDS.contains(&name) {
+            self.write(format_args!("{name}={value:?}"));
         }
     }
 }
 
 impl JournalFields<'_, '_> {
     fn write(&mut self, args: fmt::Arguments<'_>) {
+        if self.result.is_ok() && self.started {
+            self.result = self.writer.write_str(" ");
+        }
         if self.result.is_ok() {
             self.result = self.writer.write_fmt(args);
         }
+        self.started = true;
     }
 }
 
 /// `<time> <LEVEL> <target>: <message> <fields>` — the default text layout
-/// minus the span context and the identifying fields. [`subscriber`] also
+/// minus the span context and every unlisted field. [`subscriber`] also
 /// turns ANSI colour off: the journal is the reader, and escape codes in
 /// field names defeat a plain `grep`.
 pub struct SpanlessFormat;
@@ -155,6 +197,7 @@ where
         let mut fields = JournalFields {
             writer: &mut writer,
             result: Ok(()),
+            started: false,
         };
         event.record(&mut fields);
         fields.result?;
@@ -198,10 +241,10 @@ mod tests {
         let out = written(None, || {
             let span = tracing::info_span!("conn", peer = %"203.0.113.7:4433");
             let _entered = span.enter();
-            tracing::info!(own = "kept", "inside the connection span");
+            tracing::info!(reason = "kept", "inside the connection span");
         });
         assert!(
-            out.contains("inside the connection span") && out.contains("own=\"kept\""),
+            out.contains("inside the connection span") && out.contains("reason=\"kept\""),
             "{out}"
         );
         assert!(!out.contains("203.0.113.7"), "a span field leaked: {out}");
@@ -254,26 +297,47 @@ mod tests {
         );
     }
 
-    /// No identifying field is printed, on agora's own lines or the shared
-    /// coordinator's, at any level: the VALUE is absent, not just the name.
+    /// Only [`JOURNAL_FIELDS`] print, on agora's own lines or the shared
+    /// coordinator's, at any level: an unlisted field's VALUE is absent, not
+    /// just its name. That covers today's identifiers and a field nobody has
+    /// thought of yet.
     #[test]
-    fn no_line_prints_an_identifying_field() {
+    fn only_listed_fields_reach_the_journal() {
         let out = written(Some("debug"), || {
             tracing::info!(target: "agora", peer = %"aa11bb22cc33", epoch = 7u64, "notify_pushed");
             tracing::debug!(
                 target: "proxenos_agora::events",
                 endpoint_id = "dd44ee55ff66",
                 slot = "0011223344",
-                connection_id = "c9",
+                connection_id = "c9c9c9",
                 event = "allow",
                 "relay access event"
             );
+            tracing::warn!(target: "agora", device_uuid = "77ee88ff99aa", "a future line");
+            tracing::info!(
+                target: "proxenos_agora",
+                coordinator_id = "5e1f5e1f5e1f",
+                "agora coordinator up"
+            );
         });
-        for value in ["aa11bb22cc33", "dd44ee55ff66", "0011223344", "c9"] {
+        for value in [
+            "aa11bb22cc33",
+            "dd44ee55ff66",
+            "0011223344",
+            "c9c9c9",
+            "77ee88ff99aa",
+        ] {
             assert!(!out.contains(value), "{value} printed: {out}");
         }
-        assert!(out.contains("notify_pushed epoch=7"), "{out}");
+        assert!(
+            out.contains("notify_pushed epoch=7\n"),
+            "no trailing space: {out:?}"
+        );
         assert!(out.contains("relay access event event=\"allow\""), "{out}");
+        assert!(
+            out.contains("coordinator_id=\"5e1f5e1f5e1f\""),
+            "agora's own id prints: {out}"
+        );
     }
 
     /// A `log`-crate record (rustls, in the TLS path) that reaches the

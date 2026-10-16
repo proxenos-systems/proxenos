@@ -498,16 +498,14 @@ async fn voucher(
     };
 
     match status {
-        RootStatus::Unknown => refusal(StatusCode::NOT_FOUND, "unknown_root"),
-        RootStatus::Unredeemable => {
-            // The operator's one signal for a paying customer whose plan the
-            // table does not list. Counts nothing, names nothing (future/0189);
-            // one line per request, bounded like every line on this route by
-            // the per-source rate limiter.
-            tracing::warn!("an active row's plan buys no voucher tier (RT2-03's table)");
+        RootStatus::Unknown { unredeemable } => {
+            warn_unredeemable(unredeemable);
             refusal(StatusCode::NOT_FOUND, "unknown_root")
         }
-        RootStatus::Inactive => refusal(StatusCode::FORBIDDEN, "subscription_inactive"),
+        RootStatus::Inactive { unredeemable } => {
+            warn_unredeemable(unredeemable);
+            refusal(StatusCode::FORBIDDEN, "subscription_inactive")
+        }
         RootStatus::Active(row) => {
             // The mint never sees which rail paid — a comp voucher is
             // byte-indistinguishable from an app_store one by construction
@@ -535,6 +533,16 @@ async fn voucher(
                 }
             }
         }
+    }
+}
+
+/// The operator's one signal for a paying customer whose plan the redemption
+/// table does not list, on either refusal. Counts nothing, names nothing
+/// (future/0189); one line per request, bounded like every line on this route
+/// by the per-source rate limiter.
+fn warn_unredeemable(unredeemable: bool) {
+    if unredeemable {
+        tracing::warn!("an active row's plan buys no voucher tier (RT2-03's table)");
     }
 }
 

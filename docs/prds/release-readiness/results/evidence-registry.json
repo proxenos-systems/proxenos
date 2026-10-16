@@ -1,7 +1,7 @@
 {
   "file": "docs/prds/release-readiness/README.md",
   "id_pattern": "(?:REL|BETA)-\\d+[a-z]?|\\d{4}",
-  "require_registered": "^(?:[A-Z]\\d+[a-z]?|T8\\.\\d+[a-z]?)\\.jsonl$",
+  "require_registered": "^[A-Z]\\d+(?:\\.\\d+)?[a-z]?\\.jsonl$",
   "records": {
     "T9": {
       "anchor": "*Close texts (2026-10-12, release-readiness/T9 — "

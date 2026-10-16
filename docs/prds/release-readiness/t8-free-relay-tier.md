@@ -1539,8 +1539,9 @@ item below is indexed by `results/T8.1.jsonl`, registered in
     `RUST_LOG` can move (`crates/proxenos-agora/src/logging.rs`):
     - an allow-list: below `error`, only agora's own targets;
     - no span fields;
-    - no identifying field (`peer`, `endpoint_id`, `slot`,
-      `connection_id`).
+    - only allow-listed, identity-free fields (`peer`, `endpoint_id`,
+      `slot`, `connection_id` are never listed; agora's own id prints as
+      `coordinator_id`).
 
     Access lines are also at `debug` (`events.rs`). proxd's embedded
     coordinator is unchanged (operator ruling, 2026-10-16). An identifier
@@ -1574,10 +1575,10 @@ item below is indexed by `results/T8.1.jsonl`, registered in
     - `local_twin::the_journal_names_no_client` (the allow-list removed);
     - `logging::tests::{no_line_carries_an_enclosing_spans_fields,
       only_agoras_targets_reach_the_journal_below_error_whatever_rust_log_says,
-      no_line_prints_an_identifying_field}` (the default formatter; the
-      allow-list removed; the field drop removed);
+      only_listed_fields_reach_the_journal}` (the default formatter; the
+      target allow-list removed; the field allow-list removed);
     - `publish_pushes_notify_and_tears_down_the_revoked_member` (the field
-      drop removed);
+      allow-list removed);
     - `access::tests::a_tier_mismatch_is_refused_as_an_unknown_issuer`
       (its arm removed);
     - `entitlementd::no_route_logs_a_per_root_identifier` (the root spliced

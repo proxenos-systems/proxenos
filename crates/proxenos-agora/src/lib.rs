@@ -201,7 +201,7 @@ mod run_loop {
                 .await?,
             );
             tracing::info!(
-                endpoint_id = %hex(&endpoint_id),
+                coordinator_id = %hex(&endpoint_id),
                 epoch = state.epoch(),
                 policy = ?policy,
                 "agora coordinator up (proxenos/coord/1, ordinary-member admission)"
@@ -449,7 +449,7 @@ mod run_loop {
             .await?,
         );
         tracing::info!(
-            endpoint_id = %hex(&endpoint_id),
+            coordinator_id = %hex(&endpoint_id),
             policy = ?policy,
             "agora coordinator up (hosted; slot-resolving router)"
         );

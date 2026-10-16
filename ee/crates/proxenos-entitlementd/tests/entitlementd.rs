@@ -3056,13 +3056,21 @@ std::thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The process-wide writer: appends to the CALLING thread's buffer when that
-/// thread turned capture on, and drops the bytes otherwise.
+/// Whether the CALLING thread is capturing. `try_with`: false during this
+/// thread's TLS teardown rather than a panic inside the subscriber.
+fn capturing() -> bool {
+    CAPTURE
+        .try_with(|buffer| buffer.borrow().is_some())
+        .unwrap_or(false)
+}
+
+/// The process-wide writer: appends to the calling thread's buffer while that
+/// thread captures, and drops the bytes otherwise (or during TLS teardown).
 struct ThreadCapture;
 
 impl std::io::Write for ThreadCapture {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        CAPTURE.with(|buffer| {
+        let _ = CAPTURE.try_with(|buffer| {
             if let Some(buffer) = buffer.borrow_mut().as_mut() {
                 buffer.extend_from_slice(bytes);
             }
@@ -3075,40 +3083,6 @@ impl std::io::Write for ThreadCapture {
     }
 }
 
-/// Start capturing, on this thread, what the service logs at `info` (the
-/// level `compose.yaml` ships).
-///
-/// Why a GLOBAL subscriber, installed once, and not the thread-local
-/// `set_default` guard the root workspace's F-51 rule prefers: CI runs this
-/// binary under plain `cargo test`, every test in one process, in parallel.
-/// A callsite first hit on another test's thread, with no subscriber there,
-/// could stay disabled for this thread's scoped subscriber (tracing's
-/// per-callsite interest cache). The capture then missed lines in 5 of 5
-/// local `cargo test` runs, and passed alone and under `--test-threads=1`.
-/// With one global dispatcher the interest is the same on every thread. F-51's
-/// two failures cannot occur here: the install runs once (`Once`), and each
-/// thread reads only its own buffer.
-fn capture_this_thread() {
-    static INSTALL: std::sync::Once = std::sync::Once::new();
-    INSTALL.call_once(|| {
-        tracing::subscriber::set_global_default(
-            tracing_subscriber::fmt()
-                .with_env_filter("info")
-                .with_ansi(false)
-                .with_writer(|| ThreadCapture)
-                .finish(),
-        )
-        .expect("nothing else in this binary installs a subscriber");
-    });
-    CAPTURE.with(|buffer| *buffer.borrow_mut() = Some(Vec::new()));
-}
-
-/// Stop capturing on this thread and return what was written.
-fn captured_on_this_thread() -> String {
-    let bytes = CAPTURE.with(|buffer| buffer.borrow_mut().take().unwrap_or_default());
-    String::from_utf8(bytes).expect("the formatter writes UTF-8")
-}
-
 /// `future/0189` and ADR 0028 binding rule 10: at `info` (the level
 /// `compose.yaml` ships), no route logs a per-root identifier — across a
 /// bind, a rebind to another root, a mint, an unknown root and a folded
@@ -3119,11 +3093,42 @@ fn captured_on_this_thread() -> String {
 /// for field names. Row ids are small integers no grep can tell apart from a
 /// timestamp digit; their removal is pinned by review, not here.
 ///
-/// The capture is per-thread ([`capture_this_thread`]); `#[tokio::test]` is
+/// The capture is per-thread (see the install below); `#[tokio::test]` is
 /// current-thread, so every route runs on the thread it covers.
 #[tokio::test]
 async fn no_route_logs_a_per_root_identifier() {
-    capture_this_thread();
+    // A GLOBAL subscriber, installed once, rather than the thread-local
+    // `set_default` guard the root workspace's F-51 rule prefers. CI runs this
+    // binary under plain `cargo test`, every test in one process, in parallel.
+    // A callsite first hit on another test's thread, with no subscriber there,
+    // could stay disabled for a scoped subscriber (tracing's per-callsite
+    // interest cache). The capture then missed lines in 5 of 5 local
+    // `cargo test` runs; it passed alone and under `--test-threads=1`. With one
+    // global dispatcher the interest is the same on every thread. Every crate's
+    // `info` lines are judged, not only the service's. Lines are formatted only
+    // on a thread that is capturing (`capturing`), so the rest of the binary
+    // pays nothing. That filter must be DYNAMIC: a static `filter_fn` is asked
+    // once per callsite and its answer cached, so a callsite first hit on a
+    // thread that is not capturing stayed off for this one (measured: the
+    // `info` lines went missing in every full run). F-51's two failures cannot occur: the install runs once,
+    // and each thread reads only its own buffer.
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let installed = *INSTALLED.get_or_init(|| {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::{Layer as _, filter};
+        let journal = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(|| ThreadCapture)
+            .with_filter(filter::LevelFilter::INFO)
+            .with_filter(filter::dynamic_filter_fn(|_, _| capturing()));
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(journal))
+            .is_ok()
+    });
+    assert!(
+        installed,
+        "nothing else in this binary installs a subscriber"
+    );
+    CAPTURE.with(|buffer| *buffer.borrow_mut() = Some(Vec::new()));
 
     let h = rail_harness().await;
     let txn = "2000000000000401";
@@ -3160,6 +3165,30 @@ async fn no_route_logs_a_per_root_identifier() {
     )
     .await;
     post_voucher(&h.router, &encode_hex(&tip)).await;
+    // The same signal on the 403 arm: a lapsed PAID row beside an active row
+    // whose plan buys nothing.
+    let lapsed = fresh_root();
+    let lapsed_hash = encode_hex(&root_pub_hash(&lapsed));
+    app_store_row(
+        &h,
+        &lapsed_hash,
+        "txn-lapsed-log",
+        PAID_PLAN,
+        "inactive",
+        Some(now_unix() + 86_400),
+    )
+    .await;
+    app_store_row(
+        &h,
+        &lapsed_hash,
+        "txn-lapsed-tip-log",
+        "systems.proxenos.tipjar.small",
+        "active",
+        Some(now_unix() + 86_400),
+    )
+    .await;
+    let (status, _) = post_voucher(&h.router, &encode_hex(&lapsed)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
     let (status, _) = post_notification(
         &h.router,
@@ -3173,7 +3202,8 @@ async fn no_route_logs_a_per_root_identifier() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    let journal = captured_on_this_thread();
+    let bytes = CAPTURE.with(|buffer| buffer.borrow_mut().take().unwrap_or_default());
+    let journal = String::from_utf8(bytes).expect("the formatter writes UTF-8");
     // The instrument fires: every path above wrote its line.
     for line in [
         "subscription bound",
@@ -3184,9 +3214,14 @@ async fn no_route_logs_a_per_root_identifier() {
     ] {
         assert!(journal.contains(line), "missing {line:?} in {journal}");
     }
+    assert_eq!(
+        journal.matches("buys no voucher tier").count(),
+        2,
+        "the unlisted-plan warning on both refusals (404 and 403): {journal}"
+    );
 
     let mut forbidden = vec![txn.to_string()];
-    for key in [&first_pub, &holder_pub, &tip] {
+    for key in [&first_pub, &holder_pub, &tip, &lapsed] {
         let hash = root_pub_hash(key);
         forbidden.push(encode_hex(&hash)[..10].to_string());
         forbidden.push(format!("{:?}", &hash[..]));

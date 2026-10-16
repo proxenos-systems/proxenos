@@ -17,9 +17,9 @@
 > `future/0189` (the same class of gap at the entitlement service).
 > **Resolved:** release-readiness/T8.1 (2026-10-16) — option 1, made
 > independent of `RUST_LOG`: below `error` only agora's own targets reach the
-> journal (an allow-list), and no line prints span fields or an identifying
-> field. An identifier inside a message's text is not caught; the
-> build-time identifying build is T8.6's. Option 2's bound is ops (N16,
+> journal (an allow-list), and a line prints no span field and only
+> allow-listed, identity-free fields. An identifier inside a message's text is
+> not caught; the build-time identifying build is T8.6's. Option 2's bound is ops (N16,
 > `future/0283`). See the close.
 
 ## What is true today
@@ -77,17 +77,26 @@ has not been checked.
   - **No span context.** The formatter writes the time, level, target and
     the event's own fields, so iroh's `conn{peer=…}` reaches no line. ANSI
     colour is off.
-  - **No identifying field.** `peer`, `endpoint_id`, `slot` and
-    `connection_id` are dropped from every line, including the shared
-    coordinator's `peer` at `info`. `proxenos-mesh`'s `coord_server.rs`
-    is unchanged, so proxd's embedded coordinator keeps the peer at `info`
-    for the owner's own seats (operator ruling, 2026-10-16).
+  - **Only listed fields.** A line prints its message and only the fields
+    named in `JOURNAL_FIELDS`, an allow-list of identity-free names. `peer`,
+    `endpoint_id`, `slot` and `connection_id` are not listed, and neither
+    is any field a future line adds. That drops the shared coordinator's
+    `peer` at `info`. Agora's own endpoint prints as `coordinator_id` on its
+    two startup lines. `proxenos-mesh`'s `coord_server.rs` is unchanged, so
+    proxd's embedded coordinator keeps the peer at `info` for the owner's
+    own seats (operator rulings, 2026-10-16).
   - Access lines (`events.rs`) are at `debug`. The agora store's
     `snapshot_rejected` warning dropped its peer, and the single-mesh sweep
     lines log counts.
-  - The design landed in three steps on PR #666: an `iroh_relay` directive,
-    then a deny-prefix cap, then this allow-list with the field drop
-    (operator ruling, 2026-10-16), each prompted by the PR's reviews.
+  - The design landed in steps on PR #666, each prompted by the PR's
+    reviews:
+    - an `iroh_relay` directive;
+    - a deny-prefix cap;
+    - the target allow-list with a four-name field drop;
+    - this field allow-list (operator rulings, 2026-10-16).
+
+    There is no runtime override. The operator's identifying build for
+    their own relays is T8.6's.
 - **What it does not do:** an identifier written into a message's TEXT
   rather than a field is not caught. The operator's direction (2026-10-16)
   is a build-time gate: release builds carry none, and an identifying build
@@ -111,8 +120,9 @@ has not been checked.
     (`debug`, `iroh_relay::server=trace`, `[conn]=trace`; iroh-relay, iroh,
     `noq_udp`, `netwatch` and `proxenos_mesh` warnings naming an address)
     fails with the allow-list spliced out.
-  - `logging::tests::no_line_prints_an_identifying_field` fails with the
-    field drop spliced out.
+  - `logging::tests::only_listed_fields_reach_the_journal` (today's
+    identifiers, a future `device_uuid`, and `coordinator_id` still
+    printing) fails with the field allow-list spliced out.
   - `publish_pushes_notify_and_tears_down_the_revoked_member` (the coord
     binary) captures the coordinator's open, notify and revoke lines and
-    judges every captured line. The field-drop splice fails it too.
+    judges every captured line. The field allow-list splice fails it too.

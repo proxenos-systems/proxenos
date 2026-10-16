@@ -74,7 +74,14 @@ fn relay_journal(captured: &Captured) -> Vec<String> {
     let journal = String::from_utf8(captured.0.lock().expect("capture lock").clone())
         .expect("the formatter writes UTF-8");
     let lines: Vec<String> = journal.lines().map(str::to_owned).collect();
-    for line in &lines {
+    // An event's FIRST line starts with its timestamp; a multi-line value (an
+    // error chain's "Caused by:", a panic payload) continues on lines that do
+    // not, and those belong to the event above. The shape is judged per event;
+    // every line, continuations included, is still judged for VALUES.
+    let event_heads = lines
+        .iter()
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()));
+    for line in event_heads {
         // `<time> <LEVEL> <target>: …` (logging::SpanlessFormat).
         let mut columns = line.split_whitespace().skip(1);
         let (level, target) = (columns.next().unwrap_or(""), columns.next().unwrap_or(""));
