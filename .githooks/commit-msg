@@ -18,7 +18,9 @@
 #      public-infrastructure denylist, in a NEW message
 #      (scripts/check-private-addresses.py --message; its header has the
 #      ranges, the `private-address: fixture` escape and the denylist path).
-#      `#` lines are read too: `git commit -m` keeps them. The pre-push hook
+#      `#` lines, and text below a scissors line, are read too: `git commit
+#      -m` keeps them (so `commit -v` over a grandfathered literal is refused;
+#      commit without -v there). The pre-push hook
 #      re-reads the pushed range's stored messages (a `--no-verify` commit
 #      included). No python3, or no script: skipped.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
@@ -46,9 +48,7 @@ check_message() {
   local lint
   lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
   if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
-    PROXENOS_COMMENT_CHAR="$(git config core.commentString 2>/dev/null ||
-                            git config core.commentChar 2>/dev/null || true)" \
-      python3 -I "$lint" --message "$file" || return 1
+    python3 -I "$lint" --message "$file" || return 1
   fi
 
   local -a lines=()

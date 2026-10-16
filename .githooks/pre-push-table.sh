@@ -174,7 +174,7 @@ g checkout -q -b a12 "$base"
 row "12 a push adding a private literal → blocked" 1 "$(run_hook "$(put "host $priv" a.txt)")"
 g checkout -q -b a12n "$base"
 row "12n … with diff.noprefix set → still blocked" 1 \
-  "$(c="$(put "host $priv" a.txt)"; g config diff.noprefix true; run_hook "$c"; g config --unset diff.noprefix)"
+  "$(c="$(put "host $priv" a.txt)"; GIT_CONFIG_PARAMETERS="'diff.noprefix=true'" run_hook "$c")"
 g checkout -q -b a13 "$base"
 row "13 the literal with the fixture marker → passes" 0 \
   "$(run_hook "$(put "host $priv private-address: fixture" a.txt)")"

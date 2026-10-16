@@ -296,8 +296,8 @@ def literals(path, text):
 def pin(files, allow_text, before):
     """(the allow-list re-pinned to the tree, refusals). It only SHRINKS, and
     measures against the PINNED set, never against whatever HEAD holds:
-    `before` ({path: text}) is each listed file as it stood when the
-    allow-list was last committed, and is trusted only where its literal set
+    `before` ({path: text}) is each listed file as it stood at the commit
+    that wrote its entry's line, and is trusted only where its literal set
     still hashes to the entry's pinned digest. A path not already listed, a
     base that does not match its pin, or literals that are not a sub-multiset
     of the pinned set are refused, so a growth or swap committed first cannot
@@ -313,11 +313,11 @@ def pin(files, allow_text, before):
         if path not in entries:
             refusals.append(f"{shown(path)}: not on the allow-list; --pin never adds an entry")
             continue
-        count, pinned, reason = entries[path]
+        _, pinned, reason = entries[path]
         then = literals(path, before[path]) if path in before else None
-        if then is None or digest(then) != pinned or sum(then.values()) != count:
-            refusals.append(f"{shown(path)}: its text where the allow-list was last committed "
-                            f"does not match its pin; --pin cannot vouch for it")
+        if then is None or digest(then) != pinned:
+            refusals.append(f"{shown(path)}: its text where its entry was committed does not "
+                            f"match its pin; --pin cannot vouch for it")
             continue
         if any(n > then.get(a, 0) for a, n in now.items()):
             refusals.append(f"{shown(path)}: holds a literal its pinned set does not; "
@@ -327,15 +327,34 @@ def pin(files, allow_text, before):
     return "\n".join(head + rows) + "\n", refusals
 
 
-def pinned_files(root, paths):
-    """{path: text} at the last commit that changed the allow-list (absent: omitted)."""
-    rev = subprocess.run(["git", "-C", str(root), "log", "-1", "--format=%H", "--", ALLOWLIST],
-                         capture_output=True, text=True).stdout.strip()
-    out = {}
-    for path in paths if rev else []:
-        r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True)
-        if r.returncode == 0:
-            text = decode(r.stdout)
+def pinned_files(root, allow_text):
+    """{path: text} for each listed path at the commit that last wrote its
+    entry's exact line into the allow-list (pickaxe), so a later edit to
+    another entry never moves this one's base. An entry line no commit holds
+    (uncommitted) is omitted, and --pin then refuses it."""
+    git = ["git", "-C", str(root)]
+    revs = {}
+    for line in allow_text.splitlines():
+        path = line.split("\t", 1)[0]
+        if line.startswith("#") or path not in parse_allowlist(line)[0]:
+            continue
+        rev = subprocess.run(git + ["log", "-1", "--no-show-signature", "--format=%H",
+                                    "-S", line, "--", ALLOWLIST],
+                             capture_output=True, text=True).stdout.strip()
+        if rev:
+            revs[path] = rev
+    if not revs:
+        return {}
+    batch = subprocess.run(git + ["cat-file", "--batch"], capture_output=True,
+                           input="".join(f"{rev}:{path}\n" for path, rev in revs.items()).encode())
+    out, data = {}, batch.stdout
+    for path in revs:  # --batch answers in input order
+        header, _, data = data.partition(b"\n")
+        fields = header.split()
+        if len(fields) == 3 and fields[2].isdigit():  # any object: consume its body
+            size = int(fields[2])
+            body, data = data[:size], data[size + 1:]
+            text = decode(body) if fields[1] == b"blob" else None
             if text is not None:
                 out[path] = text
     return out
@@ -364,33 +383,19 @@ def tracked_files(root):
     return files
 
 
-def scissors_line(line):
-    """git's scissors line in the CONFIGURED comment char only
-    ($PROXENOS_COMMENT_CHAR, from `core.commentChar`; default `#`; `auto`, where
-    git picks the char per message, accepts any). Honouring any char would let
-    a `-m` message hide a literal below a fake scissors line."""
-    char = os.environ.get("PROXENOS_COMMENT_CHAR") or "#"
-    rest = " ------------------------ >8 ------------------------"
-    if char == "auto":  # git's candidate set for core.commentChar=auto
-        return len(line) == len(rest) + 1 and line.endswith(rest) and line[0] in "#;@!$%^&|:"
-    return line == char + rest
-
-
 def stdin_text():
     """stdin as UTF-8 whatever the locale (cp1252 on a Windows seat)."""
     return sys.stdin.buffer.read().decode("utf-8", "replace")
 
 
-def check_message(text, denylist, scissors=True):
+def check_message(text, denylist):
     """Refusals for commit message text. EVERY line is read, comment lines
-    too: `git commit -m` keeps them (cleanup=whitespace). In the message FILE
-    (the commit-msg hook), the verbose diff below git's scissors line, in any
-    `core.commentChar`, is skipped: git drops it. A STORED message
-    (`scissors=False`) has no such line, so none is honoured there."""
+    and anything below a scissors line too: under `git commit -m`
+    (cleanup=whitespace) git keeps them all, and the hook cannot tell `-m`
+    from the editor. The cost: `git commit -v` whose diff shows a
+    grandfathered literal is refused; commit without `-v` there."""
     refusals = []
     for n, line in enumerate(text.splitlines(), 1):
-        if scissors and scissors_line(line):
-            break
         for label in private_hits(line):
             refusals.append(f"commit message line {n}: private-address literal ({label})")
         for entry in denylisted(line, denylist):
@@ -618,27 +623,9 @@ def self_test():
     row(bool(check_message(f"fix: x\n\nseen at {H}\n", [])), "message with a literal: refused")
     row(bool(check_message(f"fix: x\n\n#590 moved to {H}\n", [])),
         "message `#` line (kept by -m): refused")
-    row(not check_message("fix: x\n\n# ------------------------ >8 ------------------------\n"
-                          f"+{H}\n", []), "message below the scissors line: ignored")
-    row(not check_message(f"fix: x\n\n{H} {MARKER}\n", []), "message line with the marker: passes")
-    semi = f"fix: x\n\n; ------------------------ >8 ------------------------\n+{H}\n"
-    old = os.environ.get("PROXENOS_COMMENT_CHAR")
-    try:
-        os.environ["PROXENOS_COMMENT_CHAR"] = ";"
-        row(not check_message(semi, []), "message below a `;` scissors line (core.commentChar=;): ignored")
-        os.environ["PROXENOS_COMMENT_CHAR"] = "auto"
-        row(not check_message(semi, []), "commentChar=auto: a scissors line in git's set ends the scan")
-        row(bool(check_message(semi.replace("; ---", "x ---", 1), [])),
-            "commentChar=auto: a letter is not a comment char")
-        del os.environ["PROXENOS_COMMENT_CHAR"]
-        row(bool(check_message(semi, [])), "a `;` scissors line under the default `#`: read through")
-    finally:
-        if old is None:
-            os.environ.pop("PROXENOS_COMMENT_CHAR", None)
-        else:
-            os.environ["PROXENOS_COMMENT_CHAR"] = old
     row(bool(check_message("fix: x\n\n# ------------------------ >8 ------------------------\n"
-                           f"{H}\n", [], scissors=False)), "a STORED message honours no scissors line")
+                           f"{H}\n", [])), "a literal below a scissors line (kept by -m): refused")
+    row(not check_message(f"fix: x\n\n{H} {MARKER}\n", []), "message line with the marker: passes")
     msg = check_message(f"fix: x\n\nrelay {q(203, 0, 113, 50)}\n", deny)
     row(msg == ["commit message line 3: denylisted address (entry 1)"],
         "message with a denylisted public address: refused, entry not literal")
@@ -682,7 +669,7 @@ def self_test():
     r = cli("--diff", "diff --git a/g b/g\n--- a/g\n+++ b/g\n@@ -0,0 +1 @@\n+\u03c0\u03c1\u03cc\u03be\u03b5\u03bd\u03bf\u03c2\n")
     row(r.returncode == 0 and b"Traceback" not in r.stderr, "--diff reads UTF-8 stdin under cp1252")
     r = cli("--message", "fix: x\n\n# ------------------------ >8 ------------------------\n" + H + "\n")
-    row(r.returncode == 1, "--message - (a stored message) honours no scissors line")
+    row(r.returncode == 1, "--message - (a stored message): a literal below a scissors line refused")
 
     # The denylist loader.
     with tempfile.TemporaryDirectory() as tmp:
@@ -705,7 +692,8 @@ def self_test():
         # binary is skipped, a UTF-16 file is read, a symlink is not followed.
         repo = Path(tmp) / "repo"
         repo.mkdir()
-        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+               "-c", "commit.gpgsign=false"]
         subprocess.run(git + ["init", "-q"], check=True)
         (repo / "a.txt").write_text(f"{H}\n")
         (repo / "bin.dat").write_bytes(b"\0" + H.encode())
@@ -717,6 +705,31 @@ def self_test():
         row(sorted(files) == ["a.txt", "u16.txt"],
             "tree: tracked text only (no binary, symlink, untracked)")
         row(bool(scan("u16.txt", files.get("u16.txt", ""))), "tree: a UTF-16 file's literal is found")
+
+        # --pin's base is per ENTRY: a scrub committed without a re-pin, then
+        # an unrelated allow-list edit, still re-pins (the base is where F's
+        # line was written, not the allow-list's latest commit).
+        (repo / "scripts").mkdir()
+        (repo / "f.txt").write_text(f"{H}\n{H}\n")
+        tsv = "# list\n" + f"f.txt\t2\t{digest(literals('f.txt', f'{H}' + chr(10) + f'{H}' + chr(10)))}\tevidence\n"
+        (repo / ALLOWLIST).write_text(tsv)
+        subprocess.run(git + ["add", "f.txt", ALLOWLIST], check=True)
+        subprocess.run(git + ["commit", "-qm", "list"], check=True)
+        (repo / "f.txt").write_text(f"{H}\n")
+        subprocess.run(git + ["commit", "-qam", "scrub one"], check=True)
+        tsv = tsv.replace("# list", "# list, reworded")
+        (repo / ALLOWLIST).write_text(tsv)
+        subprocess.run(git + ["commit", "-qam", "reword"], check=True)
+        now = {"f.txt": f"{H}\n"}
+        text, refs = pin(now, tsv, pinned_files(repo, tsv))
+        row(not refs and "f.txt\t1\t" in text,
+            "--pin: a committed scrub re-pins after an unrelated allow-list edit")
+        (repo / "f.txt").write_text(f"{H}\n{q(10, 9, 9, 9)}\n")
+        subprocess.run(git + ["commit", "-qam", "swap committed"], check=True)
+        refs = pin({"f.txt": f"{H}\n{q(10, 9, 9, 9)}\n"}, tsv, pinned_files(repo, tsv))[1]
+        row(any("only shrinks" in r for r in refs), "--pin: a committed swap is refused against the entry's base")
+        row(pinned_files(repo, tsv + "g.txt\t1\t" + "0" * 16 + "\tx\n").keys() == {"f.txt"},
+            "--pin: an uncommitted entry has no base")
 
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s) of {rows}")
     return failures == 0
@@ -730,8 +743,7 @@ def main():
     allow_text = allow_path.read_text(encoding="utf-8") if allow_path.exists() else ""
     if args == ["--pin"]:
         files = tracked_files(ROOT)
-        listed = parse_allowlist(allow_text)[0]
-        text, refusals = pin(files, allow_text, pinned_files(ROOT, listed))
+        text, refusals = pin(files, allow_text, pinned_files(ROOT, allow_text))
         if not refusals:
             sys.stdout.write(text)
             return
@@ -744,8 +756,8 @@ def main():
               f"addresses are NOT checked", file=sys.stderr)
     if len(args) == 2 and args[0] == "--message":
         denylist, refusals = load_denylist()
-        if args[1] == "-":  # stored messages (pre-push): no scissors to honour
-            refusals += check_message(stdin_text(), denylist, scissors=False)
+        if args[1] == "-":  # stored messages (pre-push)
+            refusals += check_message(stdin_text(), denylist)
         else:
             refusals += check_message(
                 Path(args[1]).read_text(encoding="utf-8", errors="replace"), denylist)
