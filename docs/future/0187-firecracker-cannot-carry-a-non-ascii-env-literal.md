@@ -65,5 +65,7 @@ is gone), and the live arm `live_fc_carries_a_non_ascii_env_literal`, which
 creates a real Firecracker sandbox with `José` and `日本` literals and reads
 both back from an exec. Each was proved to discriminate on odin: with the
 refusal spliced back, the unit test, the proptest and the live arm all fail.
-The FC live tier ran 9/9 on this branch's guest with the v1.16.2 VMM.
+The FC live tier on this branch's guest with the v1.16.2 VMM: 8 arms ran
+and passed; the egress arm skipped itself (internet-gated,
+`PROXENOS_LIVE_INTERNET_TESTS` unset), though nextest counts it a pass.
 
