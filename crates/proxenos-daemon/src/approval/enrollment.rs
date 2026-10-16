@@ -157,8 +157,9 @@ pub(crate) struct Enrollment {
     pub path: PathBuf,
 }
 
-/// Why an entry (or the directory) was not usable. Logged at startup, never an
-/// error: absent or malformed is no factor.
+/// Why an entry (or the directory) was not usable. Logged at startup, and at
+/// the first ask that finds it newly refused; never an error: absent or
+/// malformed is no factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rejected {
     DirNotADirectory,

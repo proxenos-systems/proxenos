@@ -694,3 +694,60 @@ fn the_production_selection_is_dark_until_the_review() {
     assert_eq!(approvals.selection, Selection::Dark);
     assert_eq!(approvals.prefer_factor, Some(FactorKind::YubikeyPiv));
 }
+
+// ============================================================================
+// gortyn/7 secreview S10 — an enrollment refused after startup is logged, once
+// ============================================================================
+
+/// The per-ask read logs a refusal when it first appears, and again only
+/// when the refusal changes (here, its reason): never at every read, since
+/// the read runs per sign and per identities request. The WARN names the
+/// entry and the reason's string, never the file's bytes.
+#[tokio::test]
+async fn a_refusal_after_startup_warns_once_and_again_only_when_it_changes() {
+    let (log, _guard) = capture_warnings();
+    let state = tempfile::tempdir().unwrap();
+    let factors = state.path().join("factors");
+    std::fs::create_dir(&factors).unwrap();
+    std::fs::set_permissions(&factors, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let approvals = Approvals::scaled(
+        30,
+        Some(state.path().join("helper")),
+        factors.clone(),
+        rustix::process::geteuid().as_raw(),
+        Duration::from_millis(1),
+    );
+    let warnings = || -> Vec<String> {
+        std::fs::read_to_string(log.path())
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains("approval enrollment entry is not usable"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    assert!(!approvals.can_ask(AgentApproval::Prompt).await);
+    assert!(warnings().is_empty(), "nothing refused, nothing logged");
+
+    // Enrolled after startup, and refused by the read.
+    let late = factors.join("late.json");
+    std::fs::write(&late, "{\"format\": 1, \"secret\": \"never logged\"").unwrap();
+    std::fs::set_permissions(&late, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for _ in 0..3 {
+        assert!(!approvals.can_ask(AgentApproval::Prompt).await);
+    }
+    let lines = warnings();
+    assert_eq!(lines.len(), 1, "one WARN across three reads: {lines:?}");
+    assert!(lines[0].contains("late.json"), "{lines:?}");
+    assert!(lines[0].contains("reason=\"malformed\""), "{lines:?}");
+    assert!(!lines[0].contains("never logged"), "no file bytes: {lines:?}");
+
+    // The same entry, refused for another reason: logged once more.
+    std::fs::set_permissions(&late, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for _ in 0..2 {
+        assert!(!approvals.can_ask(AgentApproval::Prompt).await);
+    }
+    let lines = warnings();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[1].contains("reason=\"wrong_mode\""), "{lines:?}");
+}
