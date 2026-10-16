@@ -1531,10 +1531,11 @@ splice below was run, failed and restored):*
   (`EPERM`); there the helper sets 0, soft and hard, and goes on (operator ruling 2026-10-16,
   `09336ec4`). A crash handler that honours the limit then stores nothing, and one that
   ignores it (Apport, per its source) may keep the prompt's register notes, never its memory;
-  proxd warns at startup or at its first ask, and enroll prints the same line (`09336ec4`,
-  `760398a3`, `05206074`, `cf779754`). This covers the prompts the helper execs. It does not
-  cover a prompter the helper does not start: pinentry-gnome3 has the D-Bus-activated
-  gcr-prompter collect the PIN, and gcr-prompter holds it too (`future/0305`). Discriminates:
+  proxd warns at startup or at its first ask, and enroll warns for its own limit (`09336ec4`,
+  `760398a3`, `05206074`, `cf779754`, `cd95d0cd`). This covers the prompts the helper execs. It
+  does not cover a prompter the helper does not start: pinentry-gnome3 has the
+  D-Bus-activated gcr-prompter collect the PIN, and gcr-prompter holds it too
+  (`future/0305`). Discriminates:
   `harden_sets_a_one_byte_core_limit_and_clears_the_dump_filter`,
   `harden_refuses_when_the_coredump_filter_write_fails` (the order by every `harden()` test,
   non-root Linux),

@@ -211,7 +211,8 @@ pub(crate) fn core_limit_warned() -> bool {
     CORE_LIMIT_WARNED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Fails the calling test at once outside nextest (the narrowed review's F8).
+/// Declines the calling test outside nextest (the narrowed review's F8): prints why
+/// and returns `true`, and the caller returns at once.
 /// The tests that lower this process's hard core-file limit, or rely on the
 /// latch above, are correct only in a process of their own: under a runner
 /// that runs a binary's tests as threads of one process (`cargo test`, most

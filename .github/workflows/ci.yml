@@ -2614,9 +2614,10 @@ jobs:
         # stderr; enroll prints one line on stderr naming the step and never
         # the hard-0 line, nothing on stdout, nothing written. (e)
         # PR_SET_DUMPABLE failing with EPERM (no unprivileged process can fail
-        # it any other way). (f) setrlimit and prlimit64 failing with EPERM,
-        # so the {0,0} fallback fails too. PCSCLITE_CSOCK_NAME names no
-        # socket, so an enroll past its arm still reaches no pcscd.
+        # it any other way). (f) setrlimit and prlimit64 failing with EPERM:
+        # where the hard limit reads nonzero the helper refuses at {1,1},
+        # and where it reads 0 its {0,0} fails too. PCSCLITE_CSOCK_NAME names
+        # no socket, so an enroll past its arm still reaches no pcscd.
         run: |
           bin=target/debug/proxenos-factor
           d="${RUNNER_TEMP}/factor-unhardened"

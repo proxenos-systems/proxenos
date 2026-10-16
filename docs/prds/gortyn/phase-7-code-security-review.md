@@ -477,7 +477,7 @@ recorded with the stopped-broken-install residual and documented in
   handler that ignores the limit (Apport, per its source) can store the
   registers, vector registers included. Whether a PIN can sit there whole
   is UNCONFIRMED. proxd warns at startup or at its first ask, where the
-  prompt can run, and enroll prints the same line;
+  prompt can run, and enroll warns for its own limit;
   the PRD's data inventory names it Exception 1. `future/0305` records it
   beside gcr-prompter's case.
 - **A2's two costs (§Addendum, #675's round 1).** After a failed health
@@ -524,8 +524,10 @@ here and not counted among the three:
   an askpass so the helper's prompt discovery stops before pinentry-gnome3
   (`future/0305`, candidate 4). Scheduled by the operator's C ruling: the
   runbook explains proxd's hard-core-limit-0 warning (at startup or its
-  first ask) and gives the route for proxd's user (from the pam_limits and
-  systemd documentation; verify on a box before writing it).
+  first ask) and enroll's own line, and says how to apply the limit for
+  proxd's user, the user manager's restart included, lingering too (from the
+  pam_limits and systemd documentation; measured on a box before it is
+  written).
 - **7.5 (the legs):** the DARK switch flips only after every disposition
   that precedes it lands (the fix sub-PR merged, the Astra round's sub-PR
   merged, 7.4's items landed; S6
@@ -640,18 +642,20 @@ unlimited. S1's {0,0} could not fail this way. The sub-PR first shipped
 refusing (R, `25bd29c0`, with the fix named on enroll's line), because
 the alternative loosens what the operator ruled.
 
-The operator then ruled option C: on that `EPERM` the helper sets {0,0}
-instead, keeps the zero filter and `NotDumpable`, and refuses on any other
-failure, a failed {0,0} included (`09336ec4`). It loosens R for a hard-0
-host alone. There a prompt's crash still reaches a piped handler at limit
-0, with no memory mappings in the core, only its notes: a handler that
-honours the limit (systemd-coredump) stores nothing, and one that ignores
-it (Apport, per its source) can keep the registers. Whether they can hold
-PIN bytes is UNCONFIRMED (§Residuals). proxd warns once at startup when
-its own hard limit is 0, which the helper inherits, on a seat where the
-prompt can run (enforcement `on` with a YubiKey enrolled), or, for a
-YubiKey enrolled after startup, at the first ask that finds it, once per
-process; enroll prints the same line (`09336ec4`, `760398a3`, `05206074`,
+The operator then ruled option C: on that `EPERM`, where the inherited
+hard limit reads 0 (`bdf84f1b`), the helper sets {0,0} instead, keeps the
+zero filter and `NotDumpable`, and refuses on any other failure, a failed
+{0,0} included (`09336ec4`). It loosens R for a hard-0 host alone. There a
+prompt's crash still reaches a piped handler at limit 0, with no memory
+mappings in the core, only its notes: a handler that honours the limit
+(systemd-coredump) stores nothing, and one that ignores it (Apport, per
+its source) can keep the registers. Whether they can hold PIN bytes is
+UNCONFIRMED (§Residuals). proxd warns once at startup when its own hard
+limit is 0, which the helper inherits, on a seat where the prompt can run
+(enforcement `on` with a YubiKey enrolled), or, for a YubiKey enrolled
+after startup, at the first ask that finds it, once per process; enroll
+warns for its own limit, in its own line by the operator's ruling on the
+narrowed review (`cd95d0cd`, `09336ec4`, `760398a3`, `05206074`,
 `cf779754`). The operator approved the line, scoped its advice to proxd's
 user, since a host-wide raise fails a CIS check for `* hard core 0`,
 narrowed its trigger to that seat, since every Linux bundle carries the
@@ -742,18 +746,42 @@ Linux pins on odin.
 | `05206074` | the startup warning only where the PIN prompt can run: enforcement `on` with a YubiKey enrolled | each check dropped (the posture, the enrollment, the helper, the hard limit of 0) turns the decision table and the startup call-site test red at its row; counting any enrolled kind turns the call-site test red |
 | `cf779754` | the first ask that finds a YubiKey at a hard limit of 0 warns too, once per process across both sites | the ask-site call removed, the latch not shared, no latch at the ask site, the hard-limit check dropped there, the latch set before the decision: each red in `after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0`, `after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once` or `an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due` |
 
-Unpinned: the fallback taken on an errno other than `EPERM` (nothing
-unprivileged fails {1,1} otherwise while {0,0} succeeds); the real helper's
-limits and filter at a hard limit of 0, seen in-process by the unit test,
-not through `main`; the ask site moved into the per-ask enrollment read,
-which also runs at `audit` and for identity reads (no test runs an `audit`
-ask at a hard limit of 0), so it would warn where no prompt runs; and the
-nonzero-limit ask row skips on a runner already at a hard limit of 0. A
-residual by the operator's ruling of 2026-10-16: the
-warning's "YubiKey helper" condition means the helper is mapped, which it
-always is on Linux (the map never checks that the file exists), so a build
-without the helper file can warn where no prompt runs; harmless, no code
-change.
+Unpinned at this push: the fallback taken on an errno other than `EPERM`
+(nothing unprivileged fails {1,1} otherwise while {0,0} succeeds); the real
+helper's limits and filter at a hard limit of 0, seen in-process by the
+unit test, not through `main`; the ask site moved into the per-ask
+enrollment read, which also runs at `audit` and for identity reads; and the
+nonzero-limit ask row skips on a runner already at a hard limit of 0. The
+narrowed review's round (below) pins the third. A residual by the
+operator's ruling of 2026-10-16: the warning's "YubiKey helper" condition
+means the helper is mapped, which it always is on Linux (the map never
+checks that the file exists), so a build without the helper file can warn
+where no prompt runs; harmless, no code change.
+
+**#675's narrowed review** (one `/review`, Opus 5.5 at high, on
+`0568409e..d20d0bbe`, the C commits, which the operator allowed after the
+cap; 9 inline findings). CI's windows job at `d20d0bbe` failed its rustdoc
+step on two intra-doc links to the `cfg(unix)` `harden`, which the local
+`gate.sh win` (clippy only) cannot see: `ac19e700` names it in plain
+backticks. Each code fix was splice-proved by its author and again by a
+separate Opus 5.5 verifier, the Linux pins on odin.
+
+| Finding | Disposition | Pin (verified) |
+|---|---|---|
+| `main.rs:150`: the {0,0} fallback on any `EPERM`, beyond the ruling's min(1, inherited hard) | `bdf84f1b`: the fallback only where `/proc/self/limits` reads a hard limit of 0, read only after `EPERM`; nonzero or unreadable refuses. A tightening back to the ruling | `the_core_limit_falls_back_to_0_only_where_the_hard_limit_reads_0` and `the_hard_core_limit_is_read_from_its_own_column`: the fallback on any `EPERM`, unreadable read as 0, `/proc` read before the errno test (each red); the real hard-0 test still green. No CI seccomp row can tell {1,1} from {0,0} (verified: each splice red on Mac and odin; unpinned: harden()'s own reader wiring, since no test combines `EPERM` with an unreadable `/proc`) |
+| `main.rs:243`: enroll printed proxd's line for its own limit | `cd95d0cd`: enroll's own line, approved by the operator ("…for this enroll … proxd warns separately if its own limit is 0") | `the_enroll_hard_core_limit_0_line_is_the_approved_text` and CI row (d): the old text back (red) (verified: the text test and row (d), run by hand on odin) |
+| `ask.rs:634`: `audit` and identity reads at a hard limit of 0 unpinned | `81955c62`: pinned silent, the latch unspent | `an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent`: the warning moved above the advisory arm, or into the enrollment read (each red) (verified on odin, with a later ask still warning once) |
+| `approval.rs:117`: the text in five places, unchecked across crates | dropped by the operator's ruling on `main.rs:243`: the two lines now differ by design; each crate pins its own | — |
+| `approval.rs:181`: the prefix stripped at run time | `81955c62`: the body written once and joined with `concat!`; proxd logs the body | the doubled prefix (the call-site tests red); the prefix changed (the text test red). Unpinned: proxd's own subscriber format (a `with_target(false)` would drop the lead), shared by every `approval` line |
+| `approval.rs:142`: the decision's four-input shape | not changed: the four inputs are what pin each condition in the table | — |
+| `ask.rs:643`: the syscall and scan on every ask | `81955c62`: the latch checked first | the check inverted (three first-ask rows red) |
+| `ask_factor_tests.rs:1014`: correct only under nextest | `81955c62`, then `f847f862`: the five tests decline outside nextest, as `.config/nextest.toml`'s convention says | under `cargo test` they decline; with the guard emptied, three to four fail for the wrong reason |
+| `changelog.d/…-hard-core-limit-0.md`: "Changed" for an unreleased helper | the docs commit: section Added, worded as the warning (the operator's wording) | — |
+
+proxd's warning's last clause, by the operator's ruling: "…(still no core
+files); the YubiKey approval runbook says how to apply it." (`81955c62`;
+restarting proxd alone keeps the user manager's limit, docs-based).
+
 
 The enforcer (`macos/tools/assert-signing-files.sh 12ea55ac`): `48af6a3e`
 (A4) is the only commit that touches a pinned path. It changes
