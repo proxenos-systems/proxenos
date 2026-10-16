@@ -356,16 +356,17 @@ pub enum MeshStartError {
         /// The underlying error.
         source: std::io::Error,
     },
-    /// The membership snapshot, or the directory holding it, is not in the
-    /// daemon's custody (Windows; Astra review A8-02), an absent snapshot
-    /// beside a directory out of custody included. An absent snapshot in a
-    /// directory in custody, or an otherwise unreadable one, is no error: the
-    /// seat boots with none and the first tick reads the file again.
+    /// The membership snapshot is there but cannot be read (Astra
+    /// pre-check): it, or the directory holding it, is not in the daemon's
+    /// custody (Windows; Astra review A8-02; an absent snapshot beside a
+    /// directory out of custody included), or the read failed. Only an absent
+    /// snapshot is no error: the seat boots with none and the first tick
+    /// reads the file again.
     #[error("read mesh membership snapshot at {path}: {source}")]
     Snapshot {
         /// The configured `snapshot_path`.
         path: String,
-        /// The custody refusal.
+        /// The read's error.
         source: std::io::Error,
     },
     /// A configured relay URL does not parse.
@@ -4533,19 +4534,20 @@ impl MeshSupervisor {
         // see the snapshot file first — over the same shared Arcs the core
         // takes below. The boot `snapshot_installed{source=file}` fires
         // exactly once: the core remembers these bytes and the first tick's
-        // re-read dedups. Absent or unreadable is no snapshot yet, as before;
-        // a file that fails custody (Windows, Astra review A8-02), or an
-        // absent one beside a directory out of custody, refuses the start
-        // instead, like the root above.
+        // re-read dedups. Only an ABSENT file is no snapshot yet (Astra
+        // pre-check): a file that is there but cannot be read — refused
+        // custody (Windows, Astra review A8-02), an absent one beside a
+        // directory out of custody, a sharing violation, a failed read —
+        // refuses the start, like the root above.
         let boot_bytes = match proxenos_ipc::read_trusted_file_and_dir(&cfg.snapshot_path) {
             Ok(bytes) => Some(bytes),
-            Err(e) if proxenos_ipc::custody_refusal(&e).is_some() => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
                 return Err(MeshStartError::Snapshot {
                     path: cfg.snapshot_path.display().to_string(),
                     source: e,
                 });
             }
-            Err(_) => None,
         };
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
@@ -5023,12 +5025,16 @@ impl MeshSupervisor {
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {
                     let path = snapshot_path.clone();
-                    let read = tokio::task::spawn_blocking(move || {
-                        proxenos_ipc::read_trusted_file_and_dir(&path)
+                    // The read and, when it failed, the file's stamp: both
+                    // blocking, both off the async thread.
+                    let (read, stamp) = tokio::task::spawn_blocking(move || {
+                        let read = proxenos_ipc::read_trusted_file_and_dir(&path);
+                        let stamp = read.is_err().then(|| proxenos_ipc::file_stamp(&path)).flatten();
+                        (read, stamp)
                     })
                     .await
-                    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
-                    let (bytes, refused) = refusals.judge(&snapshot_path, read);
+                    .unwrap_or_else(|e| (Err(std::io::Error::other(e)), None));
+                    let (bytes, refused) = refusals.judge(read, stamp);
                     if let Some(refusal) = refused {
                         tracing::warn!(
                             target: "mesh",
@@ -14492,10 +14498,11 @@ mod tests {
         assert_eq!(squashed.matches(root).count(), 1, "the root read");
     }
 
-    /// The boot snapshot read: a custody refusal refuses the start, judged
-    /// BEFORE the arm that takes any other failure for "no snapshot yet".
+    /// The boot snapshot read (Astra pre-check): only `NotFound` is "no
+    /// snapshot yet"; every other failure, a custody refusal included,
+    /// refuses the start. Three arms, none waving a failure through.
     #[test]
-    fn a_refused_boot_snapshot_refuses_the_start_before_the_absent_arm() {
+    fn only_an_absent_boot_snapshot_is_none_yet_and_any_other_failure_refuses_the_start() {
         let code = production_code();
         let anchor = concat!(
             "let boot_bytes = match proxenos_ipc::read_trusted_file",
@@ -14513,13 +14520,18 @@ mod tests {
                 .unwrap_or_else(|| panic!("the boot read lacks `{needle}`: {body}"))
         };
         let ok = at("Ok(bytes) => Some(bytes),");
-        let refused = at(concat!(
-            "Err(e) if proxenos_ipc::custody_refusal",
-            "(&e).is_some() => {"
+        let absent = at(concat!(
+            "Err(e) if e.kind() == std::io::ErrorKind::",
+            "NotFound => None,"
         ));
+        let refused = at("Err(e) => {");
         let start_refused = at("return Err(MeshStartError::Snapshot {");
-        let absent = at("Err(_) => None,");
-        assert!(ok < refused && refused < start_refused && start_refused < absent);
+        assert!(ok < absent && absent < refused && refused < start_refused);
+        assert_eq!(body.matches("=>").count(), 3, "exactly three arms: {body}");
+        assert!(
+            !body.contains("Err(_)"),
+            "no failure is waved through: {body}"
+        );
     }
 
     /// The tick read: the custody reader off the async thread, the latch,
@@ -14544,7 +14556,12 @@ mod tests {
             "proxenos_ipc::read_trusted_file",
             "_and_dir(&path)"
         ));
-        let judged = at("let (bytes, refused) = refusals.judge(&snapshot_path, read);");
+        let stamped = at(concat!("proxenos_ipc::file", "_stamp(&path)"));
+        let judged = at("let (bytes, refused) = refusals.judge(read, stamp);");
+        assert!(
+            read < stamped && stamped < judged,
+            "the stamp is taken off the async thread"
+        );
         let warned = at("if let Some(refusal) = refused {");
         let warn = at("tracing::warn!(");
         let tick = at("core.on_tick(bytes);");
@@ -14611,12 +14628,12 @@ mod tests {
             );
             if refused {
                 let mut latch = proxenos_ipc::RefusalLatch::default();
-                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                let (bytes, warn) = latch.judge(Err(refusal()), None);
                 assert!(warn.is_some(), "the refusal WARNs");
                 assert_eq!(bytes, None, "no bytes reach the gate");
                 core.on_tick(bytes);
                 // The next tick finds the same refused file: no bytes, quiet.
-                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                let (bytes, warn) = latch.judge(Err(refusal()), None);
                 assert!(warn.is_none() && bytes.is_none());
                 core.on_tick(bytes);
             } else {

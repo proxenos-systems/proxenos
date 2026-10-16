@@ -536,12 +536,16 @@ pub(crate) async fn grant_set_file_task(
                 // another principal) is `None` too, so the installed set stays,
                 // and that IS reported, once per refused file.
                 let path = set_path.clone();
-                let read = tokio::task::spawn_blocking(move || {
-                    proxenos_ipc::read_trusted_file_and_dir(&path)
+                // The read and, when it failed, the file's stamp: both
+                // blocking, both off the async thread.
+                let (read, stamp) = tokio::task::spawn_blocking(move || {
+                    let read = proxenos_ipc::read_trusted_file_and_dir(&path);
+                    let stamp = read.is_err().then(|| proxenos_ipc::file_stamp(&path)).flatten();
+                    (read, stamp)
                 })
                 .await
-                .unwrap_or_else(|e| Err(std::io::Error::other(e)));
-                let (bytes, refused) = refusals.judge(&set_path, read);
+                .unwrap_or_else(|e| (Err(std::io::Error::other(e)), None));
+                let (bytes, refused) = refusals.judge(read, stamp);
                 if let Some(refusal) = refused {
                     tracing::warn!(
                         target: "grants",
@@ -558,26 +562,29 @@ pub(crate) async fn grant_set_file_task(
     tracing::debug!(target: "grants", "grant-set file poller stopped");
 }
 
-/// The grant set's boot read (Astra review A8-02), before the poller starts:
-/// a set the custody check refuses (Windows: the file, or the directory
-/// holding it, grants another principal) refuses startup, like the root and
-/// snapshot reads in `MeshSupervisor::start`; so does an absent set beside a
-/// directory out of custody. Absent in a directory in custody (saga's), or
-/// otherwise unreadable, is no error, as before: the poller's first tick, at
-/// once, reads it again through the same check. These bytes are not kept.
+/// The grant set's boot read (Astra review A8-02), before any task starts:
+/// a set that is there but cannot be read refuses startup, like the root and
+/// snapshot reads in `MeshSupervisor::start` — one the custody check refuses
+/// (Windows: the file, or the directory holding it, grants another
+/// principal; an absent set beside a directory out of custody included), and
+/// any other failed read (the Astra pre-check). Only an ABSENT set is no
+/// error (saga's): the poller's first tick, at once, reads it again through
+/// the same check. These bytes are not kept.
 pub(crate) fn refuse_grant_set_out_of_custody(set_path: &Path) -> anyhow::Result<()> {
     boot_grant_set_verdict(set_path, proxenos_ipc::read_trusted_file_and_dir(set_path))
 }
 
 /// [`refuse_grant_set_out_of_custody`]'s judgment, platform-neutral so its
-/// table runs on every lane: only a custody refusal refuses.
+/// table runs on every lane: a set read, or one absent, starts; every other
+/// failure refuses.
 fn boot_grant_set_verdict(set_path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<()> {
     match read {
-        Err(e) if proxenos_ipc::custody_refusal(&e).is_some() => {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => {
             Err(anyhow::Error::new(e)
                 .context(format!("read the grant set at {}", set_path.display())))
         }
-        Ok(_) | Err(_) => Ok(()),
     }
 }
 
@@ -1464,14 +1471,14 @@ mod tests {
             );
             if refused {
                 let mut latch = proxenos_ipc::RefusalLatch::default();
-                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                let (bytes, warn) = latch.judge(Err(refusal()), None);
                 assert!(warn.is_some() && bytes.is_none());
                 assert_eq!(
                     poller.on_tick(bytes).await,
                     None,
                     "nothing reached the gate"
                 );
-                let (bytes, warn) = latch.judge(path, Err(refusal()));
+                let (bytes, warn) = latch.judge(Err(refusal()), None);
                 assert!(warn.is_none() && bytes.is_none(), "quiet on the next tick");
                 assert_eq!(poller.on_tick(bytes).await, None);
                 assert_eq!(rig.audit.kinds(), vec!["grant.set_installed".to_owned()]);
@@ -1490,11 +1497,11 @@ mod tests {
         );
     }
 
-    /// Astra review A8-02, the grant set's boot read: only a custody refusal
-    /// refuses startup, naming the file; a set in custody, an absent one and
-    /// an unreadable one are the poller's, as before.
+    /// Astra review A8-02 and the pre-check, the grant set's boot read: a set
+    /// in custody and an absent one start (the poller's); a custody refusal
+    /// and every other failed read refuse startup, naming the file.
     #[test]
-    fn only_a_custody_refusal_of_the_grant_set_refuses_startup_table() {
+    fn only_an_absent_or_readable_grant_set_starts_table() {
         use std::io::{Error, ErrorKind};
         let path = Path::new("/state/mesh/grant-set.bin");
         let refusal = Error::from(proxenos_ipc::CustodyRefusal {
@@ -1506,23 +1513,39 @@ mod tests {
         let rows: Vec<(&str, std::io::Result<Vec<u8>>, bool)> = vec![
             ("in custody", Ok(b"set".to_vec()), false),
             ("absent", Err(Error::from(ErrorKind::NotFound)), false),
-            ("unreadable", Err(Error::other("sharing violation")), false),
+            (
+                "a sharing violation (a live writer)",
+                Err(Error::from_raw_os_error(32)),
+                true,
+            ),
+            (
+                "a failed read",
+                Err(Error::other("the disk went away")),
+                true,
+            ),
             (
                 "denied by the OS",
                 Err(Error::from(ErrorKind::PermissionDenied)),
-                false,
+                true,
             ),
             ("refused custody", Err(refusal), true),
         ];
         for (case, read, refuses) in rows {
+            let custody = read
+                .as_ref()
+                .err()
+                .is_some_and(|e| proxenos_ipc::custody_refusal(e).is_some());
             match boot_grant_set_verdict(path, read) {
                 Ok(()) => assert!(!refuses, "{case}"),
                 Err(e) => {
                     assert!(refuses, "{case}: {e:#}");
                     let text = format!("{e:#}");
                     assert!(
-                        text.contains("read the grant set at /state/mesh/grant-set.bin")
-                            && text.contains("is not in this daemon's custody"),
+                        text.contains("read the grant set at /state/mesh/grant-set.bin"),
+                        "{case}: {text}"
+                    );
+                    assert!(
+                        !custody || text.contains("is not in this daemon's custody"),
                         "{case}: {text}"
                     );
                 }
@@ -1562,7 +1585,12 @@ mod tests {
         };
         let latch = at("let mut refusals = proxenos_ipc::RefusalLatch::default();");
         let read = at(reader);
-        let judged = at("let (bytes, refused) = refusals.judge(&set_path, read);");
+        let stamped = at(concat!("proxenos_ipc::file", "_stamp(&path)"));
+        let judged = at("let (bytes, refused) = refusals.judge(read, stamp);");
+        assert!(
+            read < stamped && stamped < judged,
+            "the stamp is taken off the async thread"
+        );
         let warn = at("tracing::warn!(");
         let tick = at("poller.on_tick(bytes).await;");
         assert!(latch < read && read < judged && judged < warn && warn < tick);

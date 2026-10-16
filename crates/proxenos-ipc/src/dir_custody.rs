@@ -148,6 +148,10 @@ pub enum CustodyViolation {
     /// (Astra review A8-05); the refusal's `((OI)(CI))` names the flags the
     /// remedy grants, which carry no `NP`.
     NotInherited(String),
+    /// A trusted file, or the directory holding it, is a reparse point (a
+    /// symbolic link or a junction): the object read through it is not the
+    /// one its name was judged by (Astra pre-check).
+    ReparsePoint,
 }
 
 impl CustodyViolation {
@@ -168,6 +172,9 @@ impl CustodyViolation {
                 "its DACL has no entry for {} that files and subfolders inherit ((OI)(CI))",
                 principal(sid)
             ),
+            Self::ReparsePoint => "it is a reparse point (a symbolic link or a junction), so \
+                                   what is read through it is not what its name was judged by"
+                .to_string(),
         }
     }
 }
@@ -369,13 +376,17 @@ pub fn trusted_file_custody(
 }
 
 /// Whether a file a custody-checked read did not find may be reported
-/// ABSENT (Astra review A8-02): only when the directory that would hold it
-/// is absent too (`None`) or passes the [`StateObject::File`] rule. An entry
-/// another account holds on a directory out of custody (`FILE_DELETE_CHILD`)
-/// lets it delete a file in custody instead of swapping it, and the absent
-/// file is then trusted as such: no pins (the next `.mesh` dial pins whatever
-/// key it is served), no snapshot, no grant set. So a directory out of
-/// custody refuses even when the file is gone.
+/// ABSENT (Astra review A8-02 and the pre-check): only when the FIRST
+/// EXISTING directory above it — its own directory when that exists — passes
+/// the [`StateObject::File`] rule (`None`: no directory above it exists at
+/// all). An entry another account holds there (`FILE_DELETE_CHILD`, or
+/// `DELETE` on a subdirectory it could remove) lets it delete a file in
+/// custody, or the directory holding it, instead of swapping it, and the
+/// absent file is then trusted as such: no pins (the next `.mesh` dial pins
+/// whatever key it is served), no snapshot (the epoch-0 bootstrap), no grant
+/// set. So a directory out of custody refuses even when the file is gone. For
+/// the default paths the directory judged is `mesh\` or `ssh\`, or the state
+/// directory before either exists, all in custody.
 pub fn absent_file_custody(
     directory: Option<&ObjectSecurity>,
     daemon_sid: &str,
@@ -384,6 +395,36 @@ pub fn absent_file_custody(
         None => Ok(()),
         Some(directory) => state_custody(directory, daemon_sid, StateObject::File),
     }
+}
+
+/// `FILE_ATTRIBUTE_REPARSE_POINT` (winnt.h): a symbolic link, a junction, or
+/// another reparse point. Frozen NT ABI, declared here so the rule reads
+/// attributes on every lane.
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+/// A trusted file, or the directory holding it, must not be a reparse point
+/// (Astra pre-check): `attributes` are its own (`symlink_metadata`, which
+/// does not follow it). The read follows a link the name-based checks do
+/// not, so the object judged and the object read could differ. The setup
+/// tooling's root refuses a reparse point the same way. Ancestors above the
+/// directory are not judged.
+pub fn reparse_custody(attributes: u32) -> Result<(), CustodyViolation> {
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        Err(CustodyViolation::ReparsePoint)
+    } else {
+        Ok(())
+    }
+}
+
+/// A polled file's modification time and length: what tells one refused
+/// delivery from the next for [`RefusalLatch`]. By name and never trusted
+/// (no bytes are read on it); take it off the async thread, with the read.
+pub type FileStamp = (std::time::SystemTime, u64);
+
+/// `path`'s [`FileStamp`], `None` when its metadata cannot be read.
+pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 /// The WARN budget for a POLLED trusted file the custody check refuses (Astra
@@ -397,17 +438,18 @@ pub fn absent_file_custody(
 /// or finds no file re-arms it; any other failure leaves it as it was.
 #[derive(Debug, Default)]
 pub struct RefusalLatch {
-    warned: Option<(String, Option<(std::time::SystemTime, u64)>)>,
+    warned: Option<(String, Option<FileStamp>)>,
 }
 
 impl RefusalLatch {
-    /// One polled read of `path`, judged: the bytes to hand the poller
-    /// (`None` when there are none to install: absent, unreadable or refused),
-    /// and the refusal to WARN about now, if any.
+    /// One polled read, judged: the bytes to hand the poller (`None` when
+    /// there are none to install: absent, unreadable or refused), and the
+    /// refusal to WARN about now, if any. `stamp` is the file's
+    /// [`file_stamp`], taken beside the read, off the async thread.
     pub fn judge(
         &mut self,
-        path: &Path,
         read: io::Result<Vec<u8>>,
+        stamp: Option<FileStamp>,
     ) -> (Option<Vec<u8>>, Option<CustodyRefusal>) {
         let error = match read {
             Ok(bytes) => {
@@ -422,11 +464,6 @@ impl RefusalLatch {
             }
             return (None, None);
         };
-        // By name and only to tell one refused delivery from the next: the
-        // bytes are never read, so nothing is trusted on this stamp.
-        let stamp = std::fs::metadata(path)
-            .ok()
-            .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
         let key = (refusal.to_string(), stamp);
         if self.warned.as_ref() == Some(&key) {
             return (None, None);
@@ -861,6 +898,15 @@ mod tests {
                     "its DACL has no entry for {OWN} that files and subfolders inherit ((OI)(CI))"
                 ),
             ),
+            (
+                CustodyViolation::ReparsePoint,
+                "it is a reparse point (a symbolic link or a junction), so what is read through \
+                 it is not what its name was judged by"
+                    .to_string(),
+                "it is a reparse point (a symbolic link or a junction), so what is read through \
+                 it is not what its name was judged by"
+                    .to_string(),
+            ),
         ];
         for (violation, described, displayed) in cases {
             assert_eq!(violation.describe(named), described);
@@ -1166,6 +1212,23 @@ mod tests {
                 Some(unprotected(OWN, None)),
                 Err(CustodyViolation::NullDacl),
             ),
+            (
+                "no mesh\\ yet: the first existing directory is the state directory",
+                Some(security(OWN, Some(vec![allow(OWN), allow(sy)]))),
+                Ok(()),
+            ),
+            (
+                "a redirect's parent deleted: its first existing ancestor grants Users",
+                Some(unprotected(
+                    OWN,
+                    Some(vec![
+                        inherited(OWN),
+                        inherited(sy),
+                        inherited(AUTHENTICATED_USERS),
+                    ]),
+                )),
+                Err(CustodyViolation::Grant(AUTHENTICATED_USERS.to_string())),
+            ),
         ];
         for (case, directory, expected) in rows {
             assert_eq!(
@@ -1279,9 +1342,87 @@ mod tests {
             if let Some(contents) = rewrite {
                 std::fs::write(&path, contents).unwrap();
             }
-            let (given, warn) = latch.judge(&path, read);
+            let (given, warn) = latch.judge(read, file_stamp(&path));
             assert_eq!(given, bytes, "{case}");
             assert_eq!(warn.map(|r| r.found), warned, "{case}");
         }
+    }
+
+    /// Astra pre-check, reparse points: a trusted file or its directory
+    /// whose own attributes carry `FILE_ATTRIBUTE_REPARSE_POINT` refuses; a
+    /// plain file or directory passes, whatever else it carries.
+    #[test]
+    fn a_reparse_point_refuses_table() {
+        const DIRECTORY: u32 = 0x10;
+        const ARCHIVE: u32 = 0x20;
+        const READONLY: u32 = 0x01;
+        // (case, attributes, expected)
+        let rows: [(&str, u32, Result<(), CustodyViolation>); 6] = [
+            ("a plain file", ARCHIVE, Ok(())),
+            ("a read-only file", ARCHIVE | READONLY, Ok(())),
+            ("a plain directory", DIRECTORY, Ok(())),
+            (
+                "a file symbolic link",
+                ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT,
+                Err(CustodyViolation::ReparsePoint),
+            ),
+            (
+                "a junction or directory link",
+                DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT,
+                Err(CustodyViolation::ReparsePoint),
+            ),
+            (
+                "the bit alone",
+                FILE_ATTRIBUTE_REPARSE_POINT,
+                Err(CustodyViolation::ReparsePoint),
+            ),
+        ];
+        for (case, attributes, expected) in rows {
+            assert_eq!(reparse_custody(attributes), expected, "{case}");
+        }
+    }
+
+    /// Astra pre-check, the Windows reader's glue, on every lane (its source
+    /// is read, not compiled, here): it opens sharing READ only and never
+    /// through `File::open`; it refuses a reparse point for the file and for
+    /// its directory, and for the directory an absent file is judged in; and
+    /// an absent file is judged against the first existing directory above
+    /// it, walking `ancestors()`.
+    #[test]
+    fn the_windows_reader_shares_read_only_and_refuses_reparse_points() {
+        let code: String = include_str!("file_acl.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let body = code
+            .split_once(concat!(
+                "fn read_in_custody",
+                "(path: &Path, directory: bool)"
+            ))
+            .expect("the reader")
+            .1
+            .split_once("\n}\n")
+            .expect("the reader is unclosed")
+            .0;
+        // Whitespace-blind: rustfmt decides where a long call wraps.
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(body.contains(".share_mode(FILE_SHARE_READ)"), "{body}");
+        assert!(!body.contains("File::open("), "{body}");
+        assert_eq!(
+            body.matches("not_reparse(").count(),
+            3,
+            "the file, its directory, and an absent file's directory"
+        );
+        assert!(
+            body.contains("crate::reparse_custody(attributes)"),
+            "{body}"
+        );
+        assert!(body.contains("for judged in dir.ancestors() {"), "{body}");
+        assert!(
+            body.contains("crate::absent_file_custody(Some(judged_read.security()), &account)"),
+            "{body}"
+        );
     }
 }

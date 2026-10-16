@@ -349,6 +349,17 @@ async fn daemon_main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
 
+    // Astra review A8-02 and the pre-check: a grant set that is there but
+    // cannot be read (on Windows, one out of custody) refuses startup HERE —
+    // once the store holds the state directory in custody, and before any
+    // task is spawned or any sandbox reconciled, so the refusal leaves nothing
+    // to drain. Absent is the poller's to retry. Mesh seats only, like the
+    // poller that reads it.
+    #[cfg(feature = "mesh")]
+    if mesh_file.is_some() {
+        grants::refuse_grant_set_out_of_custody(&grant_settings.set_path)?;
+    }
+
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to
     // `<state_dir>/node-name`; a later conflicting --node-name fails closed.
@@ -1946,10 +1957,6 @@ async fn daemon_main() -> anyhow::Result<()> {
         // `off` included — posture is not the gate, enrollment is.
         {
             let (root_pub_path, poll_interval) = grant_set_inputs;
-            // Astra review A8-02: a grant set that fails custody (Windows)
-            // refuses startup here, as the root and snapshot did in `start`;
-            // absent or unreadable is still the poller's to retry.
-            grants::refuse_grant_set_out_of_custody(&grant_settings.set_path)?;
             match proxenos_ipc::read_trusted_file_and_dir(&root_pub_path) {
                 Ok(root_pub_sec1) => {
                     tasks.spawn(grants::grant_set_file_task(
@@ -2753,11 +2760,13 @@ mod main_rs_code_tests {
         );
     }
 
-    /// Astra review A8-02, on every lane: main's mesh block checks the grant
-    /// set's custody before the poller exists, reads the pinned root again
-    /// through the custody reader, and refuses startup on a custody refusal
-    /// there BEFORE the arm that only WARNs for any other failure. No plain
-    /// read of the root remains in main.
+    /// Astra review A8-02 and the pre-check, on every lane: main checks the
+    /// grant set's custody once, after the store opens and BEFORE the first
+    /// task is spawned (a refusal leaves nothing to drain), gated on the mesh
+    /// table; its mesh block reads the pinned root again through the custody
+    /// reader and refuses startup on a custody refusal there BEFORE the arm
+    /// that only WARNs for any other failure. No plain read of the root
+    /// remains in main.
     #[test]
     fn main_reads_the_root_and_the_grant_set_in_custody_before_the_poller() {
         let code = super::main_rs_code();
@@ -2767,12 +2776,18 @@ mod main_rs_code_tests {
                 .map(|i| from + i)
                 .unwrap_or_else(|| panic!("main.rs lacks `{needle}` after byte {from}"))
         };
-        let check = at(
-            concat!(
-                "grants::refuse_grant_set_out_of_custody",
-                "(&grant_settings.set_path)?;"
-            ),
-            0,
+        let check_call = concat!(
+            "grants::refuse_grant_set_out_of_custody",
+            "(&grant_settings.set_path)?;"
+        );
+        assert_eq!(code.matches(check_call).count(), 1, "checked once");
+        let opened = at("let store = Store::open(&state_dir)", 0);
+        let gated = at("if mesh_file.is_some() {", opened);
+        let check = at(check_call, gated);
+        let first_spawn = at("tasks.spawn(", 0);
+        assert!(
+            opened < gated && gated < check && check < first_spawn,
+            "after the store opens, before any task"
         );
         let root = at(
             concat!(

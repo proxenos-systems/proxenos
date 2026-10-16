@@ -14,4 +14,6 @@ section: Changed
   the mesh root, snapshot and grant set and the directory holding each (at
   startup by not starting, at a later poll by keeping the installed set,
   with a WARN), and of `ssh\host-pins` (the pin read fails). Copy mesh files
-  into place: a move keeps the old DACL.
+  into place: a move keeps the old DACL. An `ssh\host-pins` an elevated
+  proxd wrote is now refused; reset it with
+  `icacls <state>\ssh\host-pins /reset`.
