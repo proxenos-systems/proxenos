@@ -95,7 +95,9 @@ func lowS(_ der: Data) -> Data? {
 
 /// Sign's readiness on the card, read raw before `ready` (7.2b; the Linux
 /// helper's steps 2–6): the token with `serial` answers, its slot 9c holds
-/// `key`, its PIN has retries left. `nil` when ready, else the failure.
+/// `key` generated on the token with PIN ALWAYS + touch ALWAYS (re-read at
+/// every sign, S2), its PIN has retries left. `nil` when ready, else the
+/// failure.
 func cardNotReady(serial: UInt32, key: Data) -> Kind? {
     guard key.count == 65 else { return .helperUnavailable }
     let rc = key.withUnsafeBytes { buf in

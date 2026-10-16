@@ -1,36 +1,47 @@
 # gortyn/7.1–7.3 code security review — 2026-10-15
 
 > **Status:** recorded; dispositions approved by the operator on
-> 2026-10-15; the fixes are OWED on `gortyn/7-security-fixes` (a sub-PR
-> into `gortyn/phase-7`, after this record). **23 dispositioned items, no
+> 2026-10-15. (Dates: the operator's rulings and the amendments they
+> authorize carry the operator's local date, 2026-10-15 for every ruling in
+> this review; measurements carry their UTC time with a `Z`, which on that
+> evening already reads 2026-10-16.) The fixes LANDED on `gortyn/7-security-fixes` (a sub-PR
+> into `gortyn/phase-7`, after this record; §Fixes as landed), its merge
+> still owed. **23 dispositioned items, no
 > critical, no major:** 18 minor (S1–S18: 7 reached independently by
 > units on two models — S1, S2 (three units), S5, S8, S9, S13, S15 (three
 > units), four of them also verifier-confirmed; 7 raised by one unit and
 > confirmed by a verifier; 1 raised by a verifier itself (S18, V10); 2
-> plausible pending a measurement; 1 confirmed flow with a plausible
+> plausible at review, both confirmed by measurement (S6 2026-10-16
+> 03:58Z, S7 03:48Z); 1 confirmed flow with a plausible
 > leak), 2 downgraded minor → nit (S19, S20) and 3 nit rows
 > (S21–S23; S23 gathers about twenty code nits and four test nits). 5 raw
-> findings were refuted. Dispositions: 9 behaviour fixes (S1–S5, S8–S10,
-> S20; S1 in one commit for the core limit plus a second, `NotDumpable`,
-> that ships only if odin's live sign admits it), 1 more if its
-> measurement confirms it (S6; a confirmed S7 becomes a G-item, not a
-> fix), one grouped test commit (S11–S13, S21 and S23's test nits), one
-> grouped doc commit (S14, S15's code comment, S17, S19's close-text
-> deviation, S23's doc nits), 5 items owed by 7.4 (S14's runbook line,
-> S15's and S19's normative wording, S16, S18), 1 carried to 7.5's kickoff
-> (S22), and 3 recorded residuals (S19's optional tightening, not taken;
-> the trust note as S2 narrows it; swap and hibernation).
+> findings were refuted. Dispositions: 10 behaviour fixes in 13 commits
+> (S1–S6, S8–S10, S20; S1 in two — the core limit, then `NotDumpable`,
+> shipped once odin's live sign admitted it — and S8 in three, the second
+> closing its two remaining windows by the operator's ruling of
+> 2026-10-15, the third rolling a failed install back whole, found by the
+> local pre-check before the first push), 1 G-item for 7.5 (S7, confirmed: the PIN dialog survives
+> the helper's kill), one grouped test commit (S11–S13, S21 and S23's
+> test nits), one grouped doc commit (S14, S15's code comment, S17, S19's
+> close-text deviation, S23's doc nits, and the S2 and S3 amendments), 5
+> items owed by 7.4 (S14's runbook line, S15's and S19's normative
+> wording, S16, S18), 1 carried to 7.5's kickoff (S22), and 3 recorded
+> residuals (S19's optional tightening, not taken; the trust note as S2
+> narrows it; swap and hibernation). What the fixes leave unpinned or
+> unmeasured is listed under §Residuals, not counted among the three.
 >
 > The ship gate over 7.1–7.3 (the review kickoff's "the DARK switch flips
 > only after every disposition lands"; the [PRD](phase-7-yubikey-approval.md)'s
 > §Review record, "Code-complete security review — 2026-10-15"):
 > `const SELECTION: Selection = Selection::Dark`
-> (`crates/proxenos-daemon/src/grants/signing/ask.rs:258`) stays Dark until
+> (`crates/proxenos-daemon/src/grants/signing/ask.rs:258` at `2e62b1ca`,
+> `:285` after the fixes) stays Dark until
 > every disposition that precedes the flip has landed: the fix sub-PR
-> merged, 7.4's items above landed, and S6 and S7 measured and
-> dispositioned (a confirmed S7 is dispositioned as a G-item). S22 is the
-> flip's own instruction and the residuals are recorded, not landed; 7.5
-> flips it.
+> merged and 7.4's items above landed. S6 and S7, the third condition,
+> were measured (2026-10-16 03:58Z and 03:48Z) and dispositioned (S6
+> fixed, S7 a G-item).
+> S22 and S7's G-item are 7.5's own instructions and the residuals are
+> recorded, not landed; 7.5 flips it.
 >
 > **Read with:** the [PRD](phase-7-yubikey-approval.md) (decisions 3–6, 8,
 > 16–18, §Approval surface, §Custody table, §Data inventory, the trust
@@ -102,7 +113,7 @@ of its fix.
   the Codex pass as tripped. The operator's GPT-6 Astra pass runs AFTER the
   fixes merge, over the whole phase (`main...gortyn/phase-7` at the
   post-fix head: code, scripts and records), checking the fixes and hunting
-  what this review missed (operator ruling 2026-10-16); its findings are
+  what this review missed (operator ruling 2026-10-15); its findings are
   recorded as an addendum to this record.
 
 | Unit | Lens | Model | Result |
@@ -171,6 +182,8 @@ the cut point every pinned path is new, and against phase-7's tip the snapshot
 is compared with itself. The discriminating run is owed by the fix branch:
 `assert-signing-files.sh 2e62b1ca` on each fix commit that touches a pinned
 path (S2's `piv-card` change at least), its FAIL line in that commit's body.
+Run on the fix branch, it fired exactly on the intended changes (§Fixes as
+landed, the enforcer's lines).
 
 ## Findings and dispositions
 
@@ -188,9 +201,9 @@ reached on two models when they span Opus 5.5 and Fable 5.1.
 | S3 (C7a: A2-1) | confirmed (V3), matches the PRD as written | Decision 6's step (1) takes the user manager's `WAYLAND_DISPLAY` with only a "the socket connects" check, not step (2)'s one-live-socket rule. A same-uid second compositor (a headless sway for wayvnc that imports its environment) receives the PIN prompt: decision 15's rejected split. The touch stays at the seat | **G10's** (operator ruling 2026-10-15: on its own it shows no approval without a person, and S2's fix breaks the chain), **and the step (1) change taken**: step (1) accepts only a bare `wayland-N` under the probe's runtime dir, and only when it is the one live `wayland-*` socket; anything else falls to step (2) or `pin_required`. A tightening; decision 6's text is amended, dated, with the fix |
 | S4 (C7b: F9-1) | confirmed, narrowed (V3) | Under a Wayland session the manager's `DISPLAY` passes to the prompt unchecked, and nothing checks who listens behind a resolved X socket. Another local uid that binds a stale display number (the abstract name, which libxcb tries first, or the path under the world-writable `/tmp/.X11-unix`) receives the prompt of an Xlib-only askpass: it can cancel or type a wrong PIN (a use spent, a retry burned). Never an approval, never a disclosure | **fix**: the X server's peer uid must be ours, checked in libxcb's connect order (abstract first, then the path); a TCP form under Wayland is not passed; on failure `DISPLAY` is dropped |
 | S5 (C9a: F8-1) | confirmed (V5); reproduced ×2 (F8 Opus, F8-max Fable) | 7.2a's `process_group(0)` also applies on macOS, where it removes launchd's process-group kill. A proxd crash or SIGKILL mid-ask leaves the Touch ID sheet or the YubiKey PIN dialog up (the latter holding the token, so the next ask fails before `ready`). This makes gortyn/phase-6's recorded residual live. No approval, spend or count effect | **fix**: the Swift helper exits on stdin EOF (or a parent-pid watch); a Swift test row, then one live arm on mac-dev (SIGKILL proxd with the sheet up). Mac only; Linux has its parent watch |
-| S6 (C9c: F7max-2) | plausible (V5) | The YubiKey mode's only session gate is the screen-lock flag. A fast-user-switched-away session passes it: `ready`, a use spent, the PIN dialog drawn where nobody sees it, `approval_timeout` | **measure** on mac-dev (the session dictionary across A → B → A), then **fix** if confirmed: also refuse unless `kCGSessionOnConsoleKey` |
-| S7 (C9b: F7-1, F7max-4) | plausible (V5) | Whether the CTK PIN dialog outlives a deadline kill of the helper is unmeasured; this is a normal path (the dialog is open 5–11 s against a configurable deadline) | **measure** on mac-dev (a 5 s deadline, nobody types); a G-item if the dialog survives |
-| S8 (C10: A5-1, F4max-1) | reproduced ×2 (Opus, Fable) | The app's update path renames proxd into place first and the helpers last; a failed helper copy returns early and the next start pairs the new proxd with the old build's helper, silently (the version line matches, no build stamp). No wrong approval (the verify is against the enrolled key) | **fix**: stage every file, rename proxd last |
+| S6 (C9c: F7max-2) | plausible (V5); confirmed by measurement 2026-10-16 03:58Z | The YubiKey mode's only session gate is the screen-lock flag. A fast-user-switched-away session passes it: `ready`, a use spent, the PIN dialog drawn where nobody sees it, `approval_timeout` | **measure** on mac-dev (the session dictionary across A → B → A), then **fix** if confirmed: also refuse unless `kCGSessionOnConsoleKey`. Measured and **fixed** (§Fixes as landed) |
+| S7 (C9b: F7-1, F7max-4) | plausible (V5); confirmed by measurement 2026-10-16 03:48Z | Whether the CTK PIN dialog outlives a deadline kill of the helper is unmeasured; this is a normal path (the dialog is open 5–11 s against a configurable deadline) | **measure** on mac-dev (a 5 s deadline, nobody types); a G-item if the dialog survives. Measured: it survives; **G-item S7 for 7.5** (§Fixes as landed) |
+| S8 (C10: A5-1, F4max-1) | reproduced ×2 (Opus, Fable) | The app's update path renames proxd into place first and the helpers last; a failed helper copy returns early and the next start pairs the new proxd with the old build's helper, silently (the version line matches, no build stamp). No wrong approval (the verify is against the enrolled key) | **fix**: stage every file, rename proxd last; then, by the operator's ruling of 2026-10-15, its two remaining windows closed too (a running unit stopped before its files move, started after); and a failed install rolled back whole (`a354ecc3`) |
 | S9 (C11: A5-2, F4max-2) | reproduced ×2 | Selfhost reuses a dirty tree's build dir (`<sha>-dirty`) and never removes a stale `proxenos-factor`, `proxenos-approval` or `firecracker` from a no-helper arm, contradicting P7-15's "never a stale copy" | **fix**: remove the stale file in each no-helper arm; a same-stamp layout row |
 | S10 (F3b-1) | confirmed (V7) | A factor file enrolled or replaced after startup and then refused at read time fails every ask as `prompt_unavailable`, with no log naming the file or the reason (startup logs it; the per-ask read drops it) | **fix**: a change-gated WARN in `enrolled()` (a per-ask WARN would spam) |
 | S11 (A1-1) | confirmed, upgraded nit → minor (V8) | No test signs the right request with ANOTHER enrolled factor's key: a mutant that verifies against any enrolled key survives (a Touch ID signature approving a `yubikey_piv` row). The code is correct | **test** |
@@ -206,7 +219,7 @@ reached on two models when they span Opus 5.5 and Fable 5.1.
 
 | ID | Verdict | Finding | Disposition |
 |---|---|---|---|
-| S19 (C1: A6-1, A8-1, F7max-3) | downgraded minor → nit (V1) | The Mac helper picks its CTK key by public-key equality across every token, not by a `kSecAttrTokenID` lookup as §The normative surface (l.810-811) says. Not weaker than the plan (CTK's token id is the CHUID GUID, not the serial); a second token presenting the enrolled public key could receive the PIN, never produce an accepted signature. The deviation is unrecorded | **doc**: a P7-14 deviation (5) and the custody row. **7.4**: the normative-surface wording (an operator question). **residual**: the optional tightening (exactly one match on a `com.apple.pivtoken:` token) not taken, operator ruling 2026-10-15; it would break seats on a third-party PIV driver |
+| S19 (C1: A6-1, A8-1, F7max-3) | downgraded minor → nit (V1) | The Mac helper picks its CTK key by public-key equality across every token, not by a `kSecAttrTokenID` lookup as §The normative surface (l.810-811 at `2e62b1ca`; l.822-823 after the doc commit's amendments above it) says. Not weaker than the plan (CTK's token id is the CHUID GUID, not the serial); a second token presenting the enrolled public key could receive the PIN, never produce an accepted signature. The deviation is unrecorded | **doc**: a P7-14 deviation (5) and the custody row. **7.4**: the normative-surface wording (an operator question). **residual**: the optional tightening (exactly one match on a `com.apple.pivtoken:` token) not taken, operator ruling 2026-10-15; it would break seats on a third-party PIV driver |
 | S20 (C6: A7-x, F4-3, F7max-1, F7max-5) | downgraded minor → nit (V9) | The Mac reader skips the Linux reader's regular-file, owner and mode checks, and Mac enroll has no `check_dir`. proxd's own path is unaffected | **fix** (cheap): `fstat` checks at `sign()`; the directory check before the token step |
 | S21 (F4max-3) | nit | Three hand-copied failure-string tables (Linux helper, Swift, grants) with no cross-check; a drift fails closed but misattributes the row | **test** (membership) |
 | S22 (F8-4) | nit | The flip to Live needs three edits, not one (the `expect(dead_code)` moves) | carried to 7.5's kickoff |
@@ -243,6 +256,85 @@ optional tightening not taken, recorded as a residual; the Mac measurements
 for S6 and S7 now, S1's odin sign after the fix is built, and S14's
 measurement skipped.
 
+Two more rulings followed later the same evening, 2026-10-15
+(paraphrased): S2's
+PRD amendments approved as shown — decision 18 (2) and the readiness
+order's step 5 now say that every sign re-reads the token's key, origin
+and policy pair; and S8's two remaining windows (the copy → restart window,
+and `enable()` on an active unit) closed now, in the simpler of the two
+shapes offered: stop the unit before the files move and start it after,
+restarting explicitly when files changed rather than relying on
+`enable --now`.
+
+## Fixes as landed
+
+On `gortyn/7-security-fixes` (integration head `a354ecc3` plus the doc
+commit), each behaviour fix its own commit with its pin, the operator's
+rulings cited in its body. Every behaviour pin was proved twice: by its
+fixer before the commit (a splice of the fix, fresh mtime, the pin red,
+restored green), and again by a DIFFERENT Opus 5.5 verifier, each splice
+below red on its own row and the tree restored green. A Linux-only pin
+was spliced on odin through `tools/fleet/remote-gate`; a Swift pin on
+mac-dev through `scripts/test-approval-helper-macos.sh`.
+
+| S | Commit | Pin | The verifier's splices (each red) | Platform, measurement |
+|---|---|---|---|---|
+| S1, the core limit | `17412477` | `harden_sets_the_core_limit_to_zero_soft_and_hard`; the order by `harden_is_the_first_thing_the_linux_entry_point_does` (`bd278362`) | the call deleted; the hard limit left unset; the soft limit only | Linux at run time (`harden()` is `cfg(unix)`, so the pin runs on macOS too). A hardening failure refuses `helper_unavailable` before `ready` (the 2026-10-15 ruling) |
+| S1, `NotDumpable` | `8c7e89f8` | `harden_makes_the_process_not_dumpable` (Linux) | the call deleted → `Dumpable` (odin) | Shipped on odin's live sign, 2026-10-16 03:35Z (YubiKey 39070350, firmware 5.8.0, the operator at the seat, a `wheel` user): with and without `NotDumpable` the ask reached `ready`, signed and verified, the nonce-flipped control failed, core limit 0/0, and pcscd and polkit refused nothing. The run's own `/proc/<pid>` owner probe could not tell the arms apart (the directory keeps the euid's owner); a follow-up check with no PIN read `environ`'s owner at `ready` — root with the fix, the user without — so the helper that signed was non-dumpable. odin's `core_pattern` pipes to systemd-coredump |
+| S2 | `e9fc9831` | `the_enrolled_key_off_enrolls_rules_is_key_invalidated` + its proptest twin `ready_iff_generated_and_always_always` | the origin check; the PIN-policy check; the touch-policy check; the whole predicate | Linux and macOS: the Mac helper's raw read calls the same `open_ready` through the FFI. No recorded generated-key answer is refused |
+| S3 | `2094be86` | `two_live_wayland_sockets_at_either_step_is_pin_required` (inverted, was `…_at_step_two_…`); `step_one_takes_only_a_bare_wayland_name_under_the_runtime_dir`; the x11 row (`bd278362`) | the one-live-socket check; the absolute-path refusal; the manager's `XDG_RUNTIME_DIR` honoured | Linux helper; the tests run on macOS too. Decision 6 amended (the doc commit) |
+| S4 | `72b7f335` | `under_wayland_display_passes_only_to_this_uids_x_server` | any peer accepted; path-only connect; the TCP form passed (odin) | Linux; off Linux no `DISPLAY` passes under Wayland |
+| S5 | `0b5db971` | `tests/ParentWatchTests.swift` (4 rows); the macos smoke's two parent lines | the poll never firing (both watch rows); ending the helper but not its group (the killed-proxd row); firing while proxd lives (the "and not before" row); the expected pid taken from `getppid()` — Swift runner green, red only on the CI smoke's `PARENT_PID=1 sign` line, that property's only pin | macOS (mac-dev). Live arm 2026-10-16 04:25Z (macOS 27.0.1, the helper built from the integration tree): a Touch ID sheet up, the stand-in proxd SIGKILLed at +4,056 ms, the helper gone 62 ms later, the sheet seen to vanish. An earlier attempt that night raised no sheet (lid closed, `biometry_unavailable`) and does not count. Not covered: the YubiKey PIN dialog (S7) |
+| S6 | `9930d8bc` | `tests/SessionTests.swift` (11 rows); the macos smoke's whole-line call-site pins (the call twice, the guard once) | the on-console clause dropped (5 rows); a missing key read as on the console (3 rows); the clause inverted; the lock clause dropped | macOS. Measured 2026-10-16 03:58Z on mac-dev (a LaunchAgent sampling every 2 s): with the session switched away for 21 samples, `on_console` false and no lock flag, the old helper passed the lock check every time; the lock control refused `session_locked` |
+| S7 | — (G-item S7 for 7.5) | — | — | Measured 2026-10-16 03:48Z on mac-dev (keyring YubiKey 31781758): the helper `ready` at +501 ms, the PIN dialog up 918 ms after the request; the group SIGKILLed at +5.7 s left no process in it, but the dialog (coreautha's) was still open when the probe ended at +60 s, seen on screen; PIN tries 3/3, nothing typed. Cancel closed the orphaned dialog (the operator at the seat, ~03:50Z). Not measured: the next ask's readiness after it — left open for the G-item; 7.5's legs can read it |
+| S8 | `c9e384cd` | `a_failed_sibling_leaves_the_old_proxd_in_place` (3 rows) | the pre-fix order (row 1); one-edit splices turning rows 1, 2 and 3 red each (odin) | Linux app (`systemd.rs`); macOS runs the helper in place from the signed bundle |
+| S8, the windows | `f4700be7` | `a_running_unit_is_stopped_before_its_files_move_and_started_after`; `a_failed_install_starts_the_stopped_unit_on_the_old_set` | no stop; a stop for a refresh only; no start after a failed install; restart before the copy; the no-change gate removed — S8's first pin still green (odin) | Linux app; the operator's 2026-10-15 ruling |
+| S8, the rollback | `a354ecc3` | `a_failed_install_puts_the_whole_old_set_back` (4 rows); `a_failed_install_starts_the_stopped_unit_on_the_old_set` gains a `proxd.prev` row | independent verifier on odin, each splice its own run, every one red on its assertion: the rollback loop deleted; `.prev` restored but files new to the set kept; a stale sibling removed outright, not moved aside; each `.prev` deleted right after its rename; the directory refusal dropped (also caught by `a_failed_sibling_leaves_the_old_proxd_in_place`); restored green. Not stated in the fix: a regular FILE at `<dest>.prev` is overwritten by the move-aside | Linux app. Found by the local pre-check before the first push (minor): siblings renamed in before proxd were never rolled back, so a late proxd rename failure left the old proxd beside the new helper, and `f4700be7`'s failure path restarted the unit on that mixed set. Now each destination moves aside to `<dest>.prev` before its `.tmp` is renamed in; any failure renames every `.prev` back, newest first, and removes files new to the set; a directory at a destination is refused |
+| S9 | `4fd4d698` | `test-selfhost-layout.sh` rows `same-stamp-drops-stale`, `same-stamp-drops-stale-approval` | the `rm -f` of `proxenos-approval`, of `proxenos-factor`, of `firecracker` — each its own row only | Platform-neutral shell |
+| S10 | `90340a8c` | `a_refusal_after_startup_warns_once_and_again_only_when_it_changes` | no WARN; an ungated per-read WARN; the path-only gate; the count-only gate | `unix` (Linux and macOS share the read) |
+| S20 | `ac24c86d` | `tests/FactorFileTests.swift` (23 rows); whole-line smoke pins; a real-binary enroll into a 0777 directory | each clause on its own rows: the regular-file test (only "a FIFO holding bytes"), the owner, the mode, the `factorFileAdmits` call, the directory's not-a-directory, owner and `0o022` tests, `lstat` → `stat`, any `lstat` error read as missing | macOS. `ac24c86d`'s body misstates four of its self-splice row tallies by one, and says "the same 4" where five rows go red; body text only, every verdict holds, and the verifier's counts are the authoritative ones |
+
+**The test commit** (`bd278362`, tests only): S11 (a signature by another
+enrolled factor's key), S12 (the one deadline through a later readiness
+and through a later sheet), S23's U1 (a helper dying before `ready` falls
+back) and U4 (three candidates), A5-3 (helpers resolved beside the
+canonical executable), S21 (the Linux and the Swift failure tables, a
+membership tripwire in `proxenos-grants`), S1's order, S3's x11 row, S13
+(a CI step running the real Linux helper: usage exit 64, silent with its
+parent gone, a control; three splices red on odin) and F4max-4 (the
+bundle script's helper refusal, a negative table). Its proof table names,
+for each row, the production splice that turns the new pin red and that
+splice under the old suite (green).
+
+**The doc commit:** the S2 and S3 normative amendments as approved
+(decision 6's step (1); decision 18 (2) and its trust note; the readiness
+order's step 5; the same sentence in §Risks and `future/0242`); the close
+texts amended, dated, for P7-7, P7-8, P7-13 (S3 and S4 change its
+as-built), P7-14 (S5, S6, S20, S19's deviation (5), S7's G-item), P7-15,
+P7-17 and P7-18; the data inventory's PIN row and a process-arguments row
+(S14, S17); the custody rows (F3-1, S14, S19); N12's code comment naming
+both helpers (S15); and of S23's nits F1-2 (the skipped-factor WARN's
+text), F2-4, F3-1, F3-3, F7b-1, F8-5 (a/b/c) and C2. Also: the readiness
+docs S2 made stale (the FFI header, its Rust docs, `FactorFFI.swift`,
+`main.swift`, the helper README) and the app's `deploy_unit` doc S8's
+windows made stale. S23's other code nits (F1-1, F2-3, F3b-2, A1-2, A5-4,
+A10-1, F4-2, F5-1, F5-2, F6max-3, F7-2, F7-3, F7b-2, F7b-3, F9-4) are
+recorded and not taken here: each is a behaviour or test change, or
+pre-existing.
+
+**The enforcer's lines** (`macos/tools/assert-signing-files.sh 2e62b1ca`,
+check 2, each commit touching a pinned path; checks 1 and 3 passed every
+time): S2 (`e9fc9831`) — `M crates/proxenos-piv-card/src/readiness.rs`,
+`A crates/proxenos-piv-card/src/readiness_tests.rs`; S5, S6 and S20
+(`0b5db971`, `9930d8bc`, `ac24c86d`) — each against its predecessor
+`M scripts/build-approval-helper-macos.sh` alone (one `swiftc` input line,
+the link line unchanged); the doc commit, against `a354ecc3` (which
+touches no pinned path) —
+`M crates/proxenos-piv-attestation/src/lib.rs`,
+`M macos/proxenos-approval/FactorFFI.swift`,
+`M macos/proxenos-factor-ffi/include/proxenos_factor_ffi.h`,
+`M macos/proxenos-factor-ffi/src/lib.rs` (comments only).
+
 ## Residuals
 
 - **S19's optional tightening.** The Mac helper accepts any CTK token
@@ -259,6 +351,28 @@ measurement skipped.
   the general `Secret` residual; `mlockall` would need a workspace feature
   change, and nothing here changes it.
 
+S8's two remaining windows are closed (`f4700be7`), so they are not
+residual. What the fixes as landed leave unpinned or unmeasured, recorded
+here and not counted among the three:
+- **S1's refusal arms** are unpinned: lowering a limit cannot fail short
+  of a seccomp or LSM denial, and a failure seam would be test-only code in
+  production. **S1 on a non-`wheel` seat** is unmeasured: odin's live sign
+  ran a `wheel` user, so polkit's stock-rule path for a non-dumpable
+  helper of another user is unread.
+- **S3's bare-name check** is redundant with its equality to the one live
+  socket's name, so no splice can show it alone.
+- **S4's connect order with split owners** (the abstract name another
+  uid's, the path ours) is checked by reading: binding as another uid
+  needs privilege the test runner lacks. The manager's
+  `DBUS_SESSION_BUS_ADDRESS` still passes step 1 unchecked (outside S4's
+  disposition).
+- **S5's guard position:** `dieWithProxd()`'s placement is pinned only by
+  the macos smoke through `sign`; moving it into the sign arm alone would
+  stay green.
+- **S8's unit-write failure:** a unit write or daemon-reload failure
+  after a good install starts the stopped unit; the commit describes it,
+  no pin.
+
 ## What this changes for 7.4 and 7.5
 
 - **7.4 (docs):** the runbook's "never enable APDU tracing" (S14); "stop the
@@ -267,9 +381,12 @@ measurement skipped.
   both helpers (S15, not yet in the delta) and §The normative surface's Mac
   key lookup (S19).
 - **7.5 (the legs):** the DARK switch flips only after every disposition
-  that precedes it lands (the fix sub-PR merged, 7.4's items landed, S6
-  and S7 measured and dispositioned); the flip is three edits (S22); the legs observe S1's
+  that precedes it lands (the fix sub-PR merged, 7.4's items landed; S6
+  and S7 were measured, 2026-10-16 03:58Z and 03:48Z, and dispositioned);
+  the flip is three
+  edits (S22); G-item S7 (the PIN dialog that outlives the helper) is
+  7.5's to dispose; the legs observe S1's
   refuse-on-hardening-failure and S3's tightened step (1) on the Linux seat,
-  and S5's helper exit on the Mac.
+  and S5's helper exit and S6's on-console refusal on the Mac.
 - No wire, audit kind, reason, proto or dependency change is proposed;
   kinds stay 60.

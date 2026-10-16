@@ -1054,7 +1054,11 @@ impl Run<'_> {
                     // Two keys of one kind (G6) are told apart only by this.
                     factor_fingerprint = %enrollment.factor.public_key.fingerprint(),
                     factor_failure = failure.as_str(),
-                    "an approval factor failed before ready; asking with the next enrolled factor"
+                    // "If the deadline allows": past it, the next try returns
+                    // `DeadlinePassed` without spawning (the code security
+                    // review's S23, F1-2).
+                    "an approval factor failed before ready; asking with the next enrolled factor \
+                     if the deadline allows"
                 ),
                 Readiness::DeadlinePassed => {
                     return unspent(DenyReason::ApprovalTimeout, None, None);

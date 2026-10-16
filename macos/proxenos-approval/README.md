@@ -179,7 +179,8 @@ helper's own readiness reads (`crates/proxenos-piv-card`: PC/SC through
 equal to the enrolled one among CryptoTokenKit's (`token_absent` when none).
 The raw read answers `smartcard_unavailable`, `token_absent` (no reader holds
 the serial), `token_busy` (another program holds it), `key_invalidated` (slot
-9c no longer holds the enrolled key) or `pin_blocked` (no retries left), all
+9c no longer holds the enrolled key, or the token reports it imported or off
+PIN ALWAYS + touch ALWAYS) or `pin_blocked` (no retries left), all
 before `ready`, nothing spent. Raw reads run before or after CryptoTokenKit's
 call, never during it: a connect then blocks for the PIN dialog, and its first
 command forces a second dialog (gortyn/7.0, G4). Then the request and sheet,

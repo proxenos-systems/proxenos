@@ -425,11 +425,13 @@ fn ensure_default_config() -> Result<(), AppError> {
 }
 
 /// Write + (re-)enable the unit pointing at the given `proxd`. Shared by
-/// `enable()` and `proxd_refresh()`; `restart` controls whether a running
-/// service is bounced (refresh) vs. started if needed (enable --now). A
-/// *bundled* `proxd` is copied to the stable path first (the `$APPDIR` FUSE
-/// mount it resolves to is gone once the app exits); an *external* one is run
-/// in place and never copied.
+/// `enable()` and `proxd_refresh()`; `restart` picks the final call —
+/// `restart` (refresh) or `enable --now` (enable). Either way a running unit
+/// whose bundled files will change is stopped before they move and started
+/// after, so `enable()` bounces an active unit too when its files change
+/// ([`deploy_unit_at`]). A *bundled* `proxd` is copied to the stable path
+/// first (the `$APPDIR` FUSE mount it resolves to is gone once the app exits);
+/// an *external* one is run in place and never copied.
 fn deploy_unit(proxd_source: &Path, is_bundled: bool, restart: bool) -> Result<(), AppError> {
     ensure_default_config()?;
     deploy_unit_at(

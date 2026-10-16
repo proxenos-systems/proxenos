@@ -484,8 +484,8 @@ func postBanner(_ text: String, subtitle: String = "") {
 
 /// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
 /// nothing): the session, the file, the token read raw (the Linux helper's
-/// steps 2–6: the serial present, not held, its 9c key the enrolled one, PIN
-/// retries left — D1, 7.2b), then the enrolled key among CryptoTokenKit's,
+/// steps 2–6: the serial present, not held, its 9c key the enrolled one and
+/// on enroll's rules (S2), PIN retries left — D1, 7.2b), then the enrolled key among CryptoTokenKit's,
 /// found through `context` so the sheet can reach the PIN dialog. The raw read
 /// is over before the CryptoTokenKit lookup starts.
 func yubikeyReadiness(_ file: Data, _ context: LAContext) -> (SecKey, UInt32) {

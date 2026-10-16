@@ -57,7 +57,8 @@ extern "C" {
 #define PXF_ERR_TOKEN_ABSENT 9
 /* The token is held by another program, or was reset under the read. */
 #define PXF_ERR_TOKEN_BUSY 10
-/* Slot 9c no longer holds the enrolled key. */
+/* Slot 9c no longer holds the enrolled key, or holds it off enroll's rules
+ * (not generated on the token, or not PIN ALWAYS + touch ALWAYS). */
 #define PXF_ERR_KEY_INVALIDATED 11
 /* The PIN has no retries left. */
 #define PXF_ERR_PIN_BLOCKED 12
@@ -78,7 +79,9 @@ extern "C" {
 
 /* What a leaf attests (the crate's `Attestation`). A decoded leaf always
  * attests PIN ALWAYS + touch ALWAYS — the decode refuses any other pair —
- * so the pair is not a field. */
+ * so the pair is not a field. A `PxfAttestation *` passed to any function
+ * here must point at a properly aligned struct (the Rust side reads and writes
+ * it whole); a C or Swift `PxfAttestation` value always is. */
 typedef struct {
     /* The slot's public key: the uncompressed SEC1 point (04 || x || y). */
     uint8_t public_key_sec1[65];
@@ -119,7 +122,9 @@ int32_t proxenos_factor_certificate_check(const uint8_t *der, size_t der_len);
 
 /* Sign's readiness on the card (proxenos_piv_card::readiness::open_ready):
  * the token with `serial` answers, its slot 9c holds `enrolled_key` (the
- * 65-byte uncompressed SEC1 point), and its PIN has retries left. Returns
+ * 65-byte uncompressed SEC1 point) generated on the token with PIN ALWAYS +
+ * touch ALWAYS (enroll's rules, re-read at every sign), and its PIN has
+ * retries left. Returns
  * PXF_OK, PXF_ERR_INVALID_ARGUMENT, PXF_ERR_SMARTCARD_UNAVAILABLE,
  * PXF_ERR_TOKEN_ABSENT, PXF_ERR_TOKEN_BUSY, PXF_ERR_KEY_INVALIDATED,
  * PXF_ERR_PIN_BLOCKED or PXF_ERR_CARD. */

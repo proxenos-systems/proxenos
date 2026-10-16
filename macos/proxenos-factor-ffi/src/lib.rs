@@ -67,7 +67,9 @@ pub const PXF_ERR_SMARTCARD_UNAVAILABLE: i32 = 8;
 pub const PXF_ERR_TOKEN_ABSENT: i32 = 9;
 /// [`NotReady::Busy`]: held by another client, or reset under us.
 pub const PXF_ERR_TOKEN_BUSY: i32 = 10;
-/// [`NotReady::KeyInvalidated`]: slot 9c no longer holds the enrolled key.
+/// [`NotReady::KeyInvalidated`]: slot 9c no longer holds the enrolled key, or
+/// holds it off enroll's rules (not generated on the token, or not PIN and
+/// touch ALWAYS).
 pub const PXF_ERR_KEY_INVALIDATED: i32 = 11;
 /// [`NotReady::PinBlocked`].
 pub const PXF_ERR_PIN_BLOCKED: i32 = 12;
@@ -159,7 +161,9 @@ unsafe fn arg_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 /// # Safety
 ///
 /// `der` must satisfy the header's buffer contract for `der_len` bytes, and
-/// `out` must be NULL or valid for one `PxfAttestation` write.
+/// `out` must be NULL or valid for one `PxfAttestation` write, and aligned
+/// for `PxfAttestation` (`ptr::write` requires it; a C or Swift
+/// `PxfAttestation` value always is).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn proxenos_factor_attestation_decode(
     der: *const u8,
@@ -178,8 +182,8 @@ pub unsafe extern "C" fn proxenos_factor_attestation_decode(
     };
     match proxenos_piv_attestation::decode(der) {
         Ok(attestation) => {
-            // SAFETY: `out` is non-NULL (checked above) and valid for one
-            // write per the caller contract.
+            // SAFETY: `out` is non-NULL (checked above), and valid and aligned
+            // for one write per the caller contract.
             unsafe { out.write(PxfAttestation::from(&attestation)) };
             PXF_OK
         }
@@ -196,7 +200,9 @@ pub unsafe extern "C" fn proxenos_factor_attestation_decode(
 ///
 /// # Safety
 ///
-/// `attestation` must be NULL or valid for one `PxfAttestation` read.
+/// `attestation` must be NULL or valid for one `PxfAttestation` read, and
+/// aligned for `PxfAttestation` (`ptr::read` requires it; a C or Swift
+/// `PxfAttestation` value always is).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn proxenos_factor_attestation_check(
     attestation: *const PxfAttestation,
@@ -204,8 +210,9 @@ pub unsafe extern "C" fn proxenos_factor_attestation_check(
     if attestation.is_null() {
         return PXF_ERR_INVALID_ARGUMENT;
     }
-    // SAFETY: non-NULL (checked above) and valid for one read per the caller
-    // contract; `PxfAttestation` is `Copy` with no invalid bit patterns.
+    // SAFETY: non-NULL (checked above), and valid and aligned for one read
+    // per the caller contract; `PxfAttestation` is `Copy` with no invalid bit
+    // patterns.
     let attestation = unsafe { attestation.read() };
     match proxenos_piv_attestation::check(&Attestation::from(&attestation)) {
         Ok(()) => PXF_OK,
@@ -282,7 +289,9 @@ pub unsafe extern "C" fn proxenos_factor_certificate_check(der: *const u8, der_l
 
 /// Sign's readiness on the card (`proxenos_piv_card::readiness::open_ready`):
 /// the token with `serial` answers, its slot 9c holds `enrolled_key` (65
-/// bytes, uncompressed SEC1), and its PIN has retries left.
+/// bytes, uncompressed SEC1) generated on the token with PIN ALWAYS + touch
+/// ALWAYS (enroll's rules, re-read at every sign: the gortyn/phase-7 code
+/// security review's S2), and its PIN has retries left.
 ///
 /// Returns [`PXF_OK`], [`PXF_ERR_INVALID_ARGUMENT`],
 /// [`PXF_ERR_SMARTCARD_UNAVAILABLE`], [`PXF_ERR_TOKEN_ABSENT`],
@@ -344,7 +353,9 @@ pub unsafe extern "C" fn proxenos_factor_card_pin_retries(serial: u32, remaining
 ///
 /// # Safety
 ///
-/// `attestation` must be NULL or valid for one `PxfAttestation` read.
+/// `attestation` must be NULL or valid for one `PxfAttestation` read, and
+/// aligned for `PxfAttestation` (`ptr::read` requires it; a C or Swift
+/// `PxfAttestation` value always is).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn proxenos_factor_card_cross_check(
     serial: u32,
@@ -353,8 +364,9 @@ pub unsafe extern "C" fn proxenos_factor_card_cross_check(
     if attestation.is_null() {
         return PXF_ERR_INVALID_ARGUMENT;
     }
-    // SAFETY: non-NULL (checked above) and valid for one read per the caller
-    // contract; `PxfAttestation` is `Copy` with no invalid bit patterns.
+    // SAFETY: non-NULL (checked above), and valid and aligned for one read
+    // per the caller contract; `PxfAttestation` is `Copy` with no invalid bit
+    // patterns.
     let attestation = Attestation::from(&unsafe { attestation.read() });
     card_cross_check(PcscCards::establish, serial, &attestation)
 }
