@@ -647,9 +647,8 @@ the wording commit on this sub-PR, which is marked pending.
 - Outside this round, found by the last verifier: against a truly hung
   daemon, Connect itself hangs. `daemon_connect` holds the session slot
   through its handshake with no deadline, so a refresh then refuses with
-  the busy-slot text until the app restarts. The Settings pane, where the
-  refusal shows, offers "Apply & reconnect" rather than a button named
-  Connect. Both predate this sub-PR.
+  the busy-slot text until the app restarts. It predates this sub-PR:
+  `future/0310`.
 - A prompt's own crash handler is a second capture path, not a core dump:
   ksshaskpass (fourth in the discovery order) is a KDE program whose
   KCrash handler can start DrKonqi. On a host without systemd-coredump,
@@ -658,6 +657,25 @@ the wording commit on this sub-PR, which is marked pending.
 - The CI step that fails `PR_SET_DUMPABLE` builds a small seccomp shim
   with the runner's `cc` and kernel headers. It is the only unprivileged
   way to make that call fail.
+
+**#675's review round 1** (one `/review`, Fable 5.1 at xhigh, on
+`d6dd43d7`, the whole sub-PR; 10 inline findings and 1 in the summary;
+none touched normative text or the pending wording). Each fix was
+splice-proved by its fixer and again by a separate Opus 5.5 verifier.
+
+| Finding | Disposition | Pin (verified) |
+|---|---|---|
+| `main.rs:134`: the hard-limit hint shown on any `EPERM` | `a5951dd2`: the hard limit is read from `/proc/self/limits` (rustix's `getrlimit` panics or reads garbage when refused), and the hint is shown only when it is 0; every failure still refuses | CI row (f) under a seccomp `EPERM` on `setrlimit`/`prlimit64`, and under a soft limit of 0: the hint shown on any `EPERM` (red), the soft field read (red), the parse inverted (red). Not pinned: the hint when the read fails (nothing unprivileged makes `/proc/self/limits` unreadable) |
+| `main.rs:147`: bare OS errors | `a5951dd2`: each step named (`write /proc/self/coredump_filter: …`, `PR_SET_DUMPABLE: …`, `setrlimit RLIMIT_CORE: …`) | the filter step's name dropped (the refuse unit test); the `NotDumpable` step's name dropped (CI row (e)) |
+| `systemd.rs:893`: a sessionless refresh does work under the lock | `835f1ba7`: `start_refresh` refuses with no session and returns the version itself, so the deploy cannot be reached without one; a tightening | `a_refresh_with_no_session_refuses_before_any_work` and the dead-session row: the refusal removed (three rows red) |
+| `daemon.rs:460`: an empty slot handed over late reports busy | `835f1ba7`: it refuses "none connected". The round-1 pre-check found both refusal texts named a Connect button that the Settings pane, the only place they show, does not have; they now say "connect to the daemon first" and "reconnect to open a new one" | `an_empty_slot_handed_over_late_refuses_none_connected`: the empty-slot check after the late check, or removed (red) |
+| `systemd.rs:2309`: wall-clock rows on a 0.75 s margin | `835f1ba7`: the hung, busy and healthy-session rows run on paused tokio time (`test-util`, dev-dependencies only, as three other crates already do; `Cargo.lock` unchanged); the hung row's outer bound tightens to 2.1 s | every earlier splice still red on paused time: the late check removed, the single shared deadline, the guard released around the read, the slot bound 1 → 2 s; the total 2 → 2.5 s (red under the 2.1 s bound; a total up to 2.1 s would pass); the busy row red with the lock taken after the read (A3's original shape). The 1 ms tick helper makes the stub's 0.75 s delay decide the healthy row: without it the reply lands 8–16 ms before the cut on odin |
+| `test-selfhost-layout.sh:207`: the row accepted any failure | `73ba6540`: both same-stamp rows pin the refusal text | a failure before the guard (red); the guard's `die` as a bare `exit 1` (red) |
+| `selfhost:842`: the identical-commit line hedged | `73ba6540`: it names the one outcome that applies | the old line (three rows red); the `lkg` half dropped (its row red) |
+| `selfhost:1559` (summary only): install's health failure said "re-run install", which A2's guard now refuses | `73ba6540`: the message names the true next step (stop, start, status), the steps that did not run (the updater only when the bundle carries one), the two routes that do run them with their costs, and the hand steps. A2's guard is byte-unchanged. A resume path is HELD for the operator | the old message (both install rows red); the updater named unconditionally (red); the over-strong "no command" sentence (red) |
+| `BannerTests.swift:46`: a spawn failure read as a leak | `73ba6540`: "spawn failed" is its own message | a failed spawn now reads "spawn failed"; the drop path's kill removed is still red on the time bound |
+| `daemon.rs:473`: match replies by request id in `round_trip` | not changed: design. It is the root fix for the refresh bound's session close and for `future/0310`, and is recorded there as the candidate fix; the current bound is verified and its cost documented | — |
+| `selfhost:1101`: a per-build dirty stamp | not changed: HELD for the operator. It removes refusals the operator accepted for A2 | — |
 
 The enforcer (`macos/tools/assert-signing-files.sh 12ea55ac`): `48af6a3e`
 (A4) is the only commit that touches a pinned path. It changes
