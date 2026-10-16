@@ -10,4 +10,6 @@ section: Fixed
   cancelled accept, nor drops a client that connected as an accept was
   cancelled. A pipe that cannot stand up its next instance retries every
   100 ms with one warning, instead of spinning a core and logging a warning
-  per attempt.
+  per attempt. If the host agent door's accept loop ever ends while proxd
+  is running, proxd logs an error and shuts down (exiting non-zero) rather
+  than keep serving with the door's pipe name free for another process.

@@ -222,16 +222,18 @@ fn connector(
 /// resolution `connector` and `enable --identity-agent`'s door both read.
 /// `--pipe` is read by `enable::pipe_from_flag` (gortyn/phase-8 code security
 /// review, W38): the hooks carry it as `//./pipe/<name>`, mapped back to the
-/// pipe here, and a value that is not a local pipe path refuses, so a drive
-/// path is never opened as the daemon.
+/// pipe here, and a value that is not a local pipe path, or names one
+/// Win32's open rewrites, refuses, so a drive path or a pipe outside `pipe\`
+/// is never opened as the daemon.
 #[cfg(windows)]
 fn resolve_pipe_name(args: &cli::Args) -> anyhow::Result<String> {
     match &args.pipe {
         Some(value) => enable::pipe_from_flag(value).with_context(|| {
             format!(
-                "--pipe {value:?} is not a local pipe path (`\\\\.\\pipe\\<name>`, or \
-                 `//./pipe/<name>` as the hooks write it); refusing to open it as proxd's pipe. \
-                 If it came from ~/.ssh/config.d/proxenos, regenerate it with `proxenos-ssh \
+                "--pipe {value:?} is not a local pipe path whose name Windows opens as \
+                 written (`\\\\.\\pipe\\<name>`, or `//./pipe/<name>` as the hooks write it; \
+                 no `/` in the name, no trailing dot or space); refusing to open it as proxd's \
+                 pipe. If it came from ~/.ssh/config.d/proxenos, regenerate it with `proxenos-ssh \
                  enable --force` and the pipe's own name"
             )
         }),

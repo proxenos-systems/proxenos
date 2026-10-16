@@ -143,6 +143,9 @@ fn both_doors_read_the_hook_pipe_form_and_refuse_a_non_pipe() {
     let slash = format!("//./pipe/{stem}");
     let local = format!(r"\\.\pipe\{stem}");
     let folded = format!(r"\.\pipe\{stem}");
+    // A `..` that resolves out of `pipe\` passes the prefix test once mapped
+    // (`\\.\pipe\../<stem>`); W38's follow-up refuses it before the dial.
+    let climbs = format!("//./pipe/../{stem}");
     for sub in ["dial", "known-hosts"] {
         let (code, stdout, stderr) = run(&["--pipe", &slash, sub, "--", uuid]);
         assert_eq!(code, 255, "{sub}: {stderr}");
@@ -152,7 +155,12 @@ fn both_doors_read_the_hook_pipe_form_and_refuse_a_non_pipe() {
             "{sub}: the mapped pipe is dialed: {stderr}"
         );
         assert!(!stderr.contains("not a local pipe path"), "{sub}: {stderr}");
-        for refused in [folded.as_str(), r"C:\Windows\win.ini", "proxenos"] {
+        for refused in [
+            folded.as_str(),
+            climbs.as_str(),
+            r"C:\Windows\win.ini",
+            "proxenos",
+        ] {
             let (code, stdout, stderr) = run(&["--pipe", refused, sub, "--", uuid]);
             assert_eq!(code, 255, "{sub} {refused}: {stderr}");
             assert!(stdout.is_empty(), "{sub} {refused}");

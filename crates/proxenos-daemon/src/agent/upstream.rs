@@ -16,11 +16,15 @@
 //! attempt — then the dial fails `TimedOut`, which the probe reports as
 //! unreachable and a request answers as `upstream_unavailable`. A missing
 //! pipe is not transient and fails at once. Before the first frame, the
-//! pipe's server is checked: its owner must be one of the admitted SIDs
-//! (`LocalSystem`, the agent service; or this daemon's own account), else
-//! the handle is dropped unread (P8-7a). The open and the owner read are
-//! synchronous Win32 calls, so they run off the async runtime under an outer
-//! timer that ends the dial the same way (gortyn/phase-8 review W52). All of
+//! pipe is checked: its OWNER must be one of the admitted SIDs (`LocalSystem`,
+//! the agent service; or this daemon's own account), else the handle is
+//! dropped unread (P8-7a). The owner is the pipe object's, its first
+//! instance's creator; that it names the server rests on the agent's DACL
+//! denying other accounts `FILE_CREATE_PIPE_INSTANCE` (gortyn/phase-8 review
+//! W25; the full statement is `proxenos_ipc`'s `pipe_server` module). The
+//! open and the owner read are synchronous Win32 calls, so they run off the
+//! async runtime under an outer timer that ends the dial the same way
+//! (gortyn/phase-8 review W52). All of
 //! it lives in `open_checked`, platform-neutral, so a splice of any half is
 //! observable on every lane.
 
@@ -102,6 +106,15 @@ pub(crate) async fn dial_pipe(path: &Path, admitted: &[String]) -> std::io::Resu
 /// The SIDs that may serve the upstream pipe: the agent service's
 /// (`LocalSystem`) and this daemon's own. Read once; if the daemon cannot
 /// read its own SID, only `LocalSystem` is admitted (fail closed, WARNed).
+///
+/// Why this daemon's own SID (gortyn/phase-8 review W24, kept by the
+/// operator's ruling of 2026-10-16): a user-run agent — a password manager's
+/// SSH agent such as Bitwarden's — serves its pipe as the user, and is a
+/// legitimate Windows upstream. The residual: any process of this account,
+/// at any integrity level the OS lets create the name, that creates the
+/// configured pipe while the agent is stopped is admitted as the agent and
+/// receives this daemon's sign requests (`proxenos_ipc`'s `pipe_server`
+/// module states it beside the check).
 #[cfg(windows)]
 fn production_admitted() -> &'static [String] {
     static ADMITTED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -123,11 +136,19 @@ fn production_admitted() -> &'static [String] {
 /// unreadable) pipe would otherwise log on every request, and a door maps
 /// every dial error to `upstream_unavailable` without logging it — this is
 /// where a refusal outside the startup probe becomes visible (review D1).
+///
+/// A third arm (gortyn/phase-8 review W26): an OPEN that fails for a reason
+/// other than a missing pipe — above all `ERROR_ACCESS_DENIED`, the shape of
+/// another account holding the name with a DACL that shuts this one out —
+/// WARNs once too ([`open_failure_warning`]). A missing pipe stays silent: the
+/// agent is simply not running, which the startup probe already reports.
+/// Logging only; the dial fails exactly as before.
 #[cfg(windows)]
 fn warn_once_if_not_admitted(error: &std::io::Error) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static WARNED_NOT_ADMITTED: AtomicBool = AtomicBool::new(false);
     static WARNED_UNREADABLE: AtomicBool = AtomicBool::new(false);
+    static WARNED_OPEN_FAILED: AtomicBool = AtomicBool::new(false);
     match error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
@@ -153,7 +174,48 @@ fn warn_once_if_not_admitted(error: &std::io::Error) {
                  not sending it anything"
             );
         }
-        _ => {}
+        Some(_) => {}
+        None => match open_failure_warning(error) {
+            Some(warning) if !WARNED_OPEN_FAILED.swap(true, Ordering::Relaxed) => {
+                tracing::warn!(target: "agent", %error, "{warning}");
+            }
+            _ => {}
+        },
+    }
+}
+
+/// `ERROR_FILE_NOT_FOUND` (winerror.h): no pipe of that name — the agent is
+/// not running. Ungated literals, as `proxenos_ipc::ERROR_PIPE_BUSY` is, so the
+/// classifier's table runs on every lane.
+#[cfg(any(windows, test))]
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+
+/// `ERROR_ACCESS_DENIED` (winerror.h): the pipe exists and its DACL refuses
+/// this account.
+#[cfg(any(windows, test))]
+const ERROR_ACCESS_DENIED: i32 = 5;
+
+/// What the upstream dial WARNs (once) for an open that failed with an OS
+/// error, or `None` to stay silent (gortyn/phase-8 review W26): a missing pipe
+/// (the startup probe's report) and a busy one (retried, then a `TimedOut`
+/// with no OS code) are not warned; access denied names the likely cause;
+/// any other OS error is warned plainly. An error with no OS code — the
+/// server check's refusals, the deadline's `TimedOut` — is not this arm's.
+/// Pure, so its table runs on every lane.
+#[cfg(any(windows, test))]
+pub(crate) fn open_failure_warning(error: &std::io::Error) -> Option<&'static str> {
+    match error.raw_os_error()? {
+        ERROR_FILE_NOT_FOUND | proxenos_ipc::ERROR_PIPE_BUSY => None,
+        ERROR_ACCESS_DENIED => Some(
+            "the upstream agent pipe exists but refuses this account (access denied): \
+             another account may hold the agent pipe's name — not sending it anything \
+             (is the OpenSSH ssh-agent service running? further open failures are not \
+             re-warned)",
+        ),
+        _ => Some(
+            "cannot open the upstream agent pipe — not sending it anything (further open \
+             failures are not re-warned)",
+        ),
     }
 }
 
@@ -175,12 +237,12 @@ impl std::fmt::Display for ServerRefusal {
         match self {
             Self::NotAdmitted { owner } => write!(
                 f,
-                "the pipe's server {owner} is not an admitted upstream (LocalSystem or this \
-                 daemon's account)"
+                "the pipe's owner {owner} (the account that created it) is not an admitted \
+                 upstream (LocalSystem or this daemon's account)"
             ),
             Self::OwnerUnreadable { error } => write!(
                 f,
-                "cannot read the pipe server's owner, so it is not trusted: {error}"
+                "cannot read the pipe's owner, so its server is not trusted: {error}"
             ),
         }
     }

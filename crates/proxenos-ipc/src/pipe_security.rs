@@ -257,9 +257,15 @@ pub const UPSTREAM_PIPE_QOS: u32 = windows_sys::Win32::Storage::FileSystem::SECU
 const _: () = assert!(UPSTREAM_PIPE_QOS == 0x0010_0000);
 
 /// The SID that OWNS the named-pipe object behind `pipe`, read through the
-/// CLIENT's handle (gortyn/8.1, P8-7a) — the pipe's creator unless an
-/// administrator re-owned it. The upstream dial compares it with
-/// [`crate::pipe_server_admitted`] before sending a byte.
+/// CLIENT's handle (gortyn/8.1, P8-7a). The owner belongs to the pipe OBJECT,
+/// which every instance shares: it names the creator of the pipe's FIRST
+/// instance (or the owner that creator's descriptor set), not necessarily the
+/// server of the instance this client joined. That it also names that server
+/// rests on the server's DACL denying `FILE_CREATE_PIPE_INSTANCE` to other
+/// accounts (measured for the OpenSSH agent's pipe on mjolnir). And a holder
+/// of `SeRestorePrivilege` (an elevated administrator or backup operator) can
+/// set any owner at all (gortyn/phase-8 review W25). The upstream dial
+/// compares it with [`crate::pipe_server_admitted`] before sending a byte.
 ///
 /// The owner rather than `GetNamedPipeServerProcessId` → process → token:
 /// that walk names whatever process holds the PID by the time it is opened
@@ -364,25 +370,16 @@ mod tests {
     #[tokio::test]
     async fn the_owner_read_through_a_client_handle_names_the_pipes_server() {
         use std::os::windows::io::AsHandle as _;
-        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+        use tokio::net::windows::named_pipe::ClientOptions;
 
         let sid = current_process_user_sid().expect("the current process has a user SID");
         let name = rig_name("explicit");
         let security = PipeSecurity::from_sddl(&format!("O:{sid}D:P(A;;FA;;;{sid})"))
             .expect("an owner + DACL SDDL parses");
-        let mut attrs = security.attributes();
-        // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
-        // still-alive descriptor; `CreateNamedPipe` copies it into the kernel
-        // pipe object during the call, and `attrs` outlives the call.
-        let _server = unsafe {
-            ServerOptions::new()
-                .first_pipe_instance(true)
-                .create_with_security_attributes_raw(
-                    &name,
-                    &mut attrs as *mut _ as *mut std::ffi::c_void,
-                )
-        }
-        .expect("the rig's pipe binds");
+        // The production creator, so this crate's phase-8 range adds ONE
+        // `unsafe` block, `pipe_owner_sid`'s (gortyn/phase-8 review W16).
+        let _server = crate::listener::create_pipe_instance(name.as_ref(), true, &security)
+            .expect("the rig's pipe binds");
         let client = ClientOptions::new()
             .security_qos_flags(UPSTREAM_PIPE_QOS)
             .open(&name)
@@ -520,26 +517,14 @@ mod tests {
     /// non-elevated run cannot build the rig and says DEFERRED.
     #[tokio::test]
     async fn connect_pipe_refuses_an_administrators_owned_server() {
-        use tokio::net::windows::named_pipe::ServerOptions;
-
         const ERROR_INVALID_OWNER: i32 = 1307;
         const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
         let own = current_process_user_sid().expect("the current process has a user SID");
         let name = rig_name("w1-admins");
         let security = PipeSecurity::from_sddl(&format!("O:BAD:P(A;;FA;;;SY)(A;;FA;;;{own})"))
             .expect("an Administrators-owner SDDL parses");
-        let mut attrs = security.attributes();
-        // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
-        // still-alive descriptor; `CreateNamedPipe` copies it into the kernel
-        // pipe object during the call, and `attrs` outlives the call.
-        let created = unsafe {
-            ServerOptions::new()
-                .first_pipe_instance(true)
-                .create_with_security_attributes_raw(
-                    &name,
-                    &mut attrs as *mut _ as *mut std::ffi::c_void,
-                )
-        };
+        // The production creator, not a test-only `unsafe` block (review W16).
+        let created = crate::listener::create_pipe_instance(name.as_ref(), true, &security);
         let server = match created {
             Ok(server) => server,
             Err(error) if error.raw_os_error() == Some(ERROR_INVALID_OWNER) => {
@@ -605,7 +590,8 @@ mod tests {
     /// account created opens, and W1 reads its owner like a pipe's — this
     /// account, admitted (or, elevated, Administrators, refused only after
     /// the open). Plus the drive path KnownHostsCommand's `\\` fold used to
-    /// hand `known-hosts`, and a relative name.
+    /// hand `known-hosts`, a `..` that resolves out of `pipe\`, and a
+    /// relative name.
     #[tokio::test]
     async fn connect_pipe_refuses_a_name_that_is_not_a_local_pipe() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -613,7 +599,10 @@ mod tests {
         std::fs::write(&file, b"").expect("the rig's file");
         let file = file.to_str().expect("UTF-8 temp path").to_owned();
         let folded = format!(r"\.\pipe\proxenos-test-w38-{}", std::process::id());
-        for name in [file.as_str(), folded.as_str(), "proxenos"] {
+        // A `..` that resolves out of `pipe\`: the prefix test admits it,
+        // `pipe_name_opens_as_written` does not (W38's follow-up).
+        let climbs = format!(r"\\.\pipe\x/../proxenos-test-w38-{}", std::process::id());
+        for name in [file.as_str(), folded.as_str(), climbs.as_str(), "proxenos"] {
             match crate::Connection::connect_pipe(name).await {
                 Ok(_) => panic!("{name}: a non-pipe name was opened as a server"),
                 Err(crate::IpcError::PipeNameNotLocal { pipe }) => assert_eq!(pipe, name),

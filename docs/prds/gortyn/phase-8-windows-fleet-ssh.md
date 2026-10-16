@@ -388,7 +388,7 @@ What changes, and what is pinned unchanged.
 | `proxenos-ssh enable --identity-agent` on Windows | refused | writes `IdentityAgent` with the pipe path (measured form); refuses unless the pipe exists |
 | `[mesh].ssh_host_keys_dir` absent | `/etc/ssh` | `/etc/ssh` on Unix; `C:\ProgramData\ssh` on Windows |
 | known_hosts sources (the pin store's inputs) | `~/.ssh/known_hosts`, `/etc/ssh/ssh_known_hosts` (`cfg(unix)`) | plus `%USERPROFILE%\.ssh\known_hosts`, `C:\ProgramData\ssh\ssh_known_hosts` on Windows |
-| `scan-ssh-exposure.sh` Windows seats | `SEAT_CLASS="n/a-windows"`, no on-node leg | an on-node leg over `win-pwsh` (`Get-NetTCPConnection -LocalPort 22 -State Listen`), classified like Linux; inconclusive ⇒ fail closed |
+| `scan-ssh-exposure.sh` Windows seats | `SEAT_CLASS="n/a-windows"`, no on-node leg | an on-node leg over `win-pwsh` (as built: `Get-NetTCPConnection -State Listen`, every listener, filtered to the port in the script, since `-LocalPort` throws on an empty match), classified like Linux; inconclusive ⇒ fail closed; a seat marked `expect=open` (Windows seats only) is exempt from the exposure checks, never from an inconclusive leg (amended by the gortyn/phase-8 code security review, W36, operator-approved 2026-10-16) |
 | `phase-2-loopback-sshd-runbook.md` | Windows seats "not covered" (§9) | a Windows section: preconditions, the bridge proof, the flip, the dead-man twin, the gate, rollback |
 
 **Pinned unchanged (tests name each):** the `proxenos/agent/1` wire and its
@@ -594,7 +594,7 @@ transcript `results/transcripts/M8.0-mjolnir.txt`):*
   kept as a named PARTIAL option (it would attribute hibernate, not Modern
   Standby); Modern Standby needs a different mechanism, not designed here.
 - **P8-5 — the before-state: MET.** Recorded verbatim in the transcript's G5
-  section (what 8.4 restores to): `sshd_config` sha256 `F5AD291C…C0B96EFF`
+  section (what 8.4 restores to): `sshd_config` sha256 `F5AD291C…B0C96EFF`
   with only the commented `#Port 22` / `#AddressFamily any` /
   `#ListenAddress 0.0.0.0` / `#ListenAddress ::` (L9–12); sshd
   Running/Automatic; rule `OpenSSH-Server-In-TCP` enabled, inbound allow,
@@ -679,7 +679,9 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   `cfg_attr(windows, allow(dead_code))` until 8.2/8.3 add its callers. No
   Unix behaviour change (the macOS/Linux lanes). Pin: the `windows` lane
   compiles the module and runs `host_door_tests`, `notice_tests` and the new
-  upstream tables (CI 38471927380); a scrape-coverage guard
+  upstream tables (CI 38471927380, a run of the 8.1 review rounds; it exists,
+  but `M8.1.jsonl` does not carry it, whose recorded run is 38488264858 —
+  the gortyn/phase-8 code security review, W55); a scrape-coverage guard
   (`the_scrape_covers_every_source_the_door_is_made_of`) went red when
   `upstream.rs` appeared beside the door — it is scraped now.
 - **P8-7 — `Upstream::Pipe`: MET.** `enum Upstream { Unix(UnixStream) |
@@ -734,7 +736,8 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   SID the server recorded once its pipe existed), before any byte — the
   refusal returns `Err` and no handle escapes (the server's 0-byte count is its
   own record, not the evidence).
-- **P8-8 — `ERROR_PIPE_BUSY` is bounded: MET.** Only `ERROR_PIPE_BUSY`
+- **P8-8 — `ERROR_PIPE_BUSY` is bounded: MET, with a stated deviation (the
+  outer bound is the deadline plus one busy pause).** Only `ERROR_PIPE_BUSY`
   (`proxenos_ipc::ERROR_PIPE_BUSY`, compile-time-asserted against
   windows-sys) is retried, with a 25 ms pause (kickoff Q2's default), until
   `UPSTREAM_PROBE_DEADLINE` (2 s) from the first attempt; then `TimedOut`
@@ -747,11 +750,18 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   `a_pipe_that_stays_busy_fails_at_the_deadline` red (panoptest discriminate
   MET at `2a29f26b`, run 20261013-203453Z-40787-000000: "the busy retry is
   bounded by its deadline: Elapsed"). Deviation (review F4/D5): on Windows
-  the probe has no outer timeout — the dial's busy deadline is the ONLY
-  bound, and the open (`CreateFileW`) and owner read are single synchronous
-  calls that no timer could preempt, so the open itself is unbounded
-  (assumed to return at once; a stalled open is not measured). Unix keeps the
-  2 s timeout around `connect`.
+  the probe has no outer timeout of its own. As closed, the dial's busy
+  deadline was the ONLY bound, and the open (`CreateFileW`) and owner read
+  ran as single synchronous calls that no timer could preempt, so the open
+  itself was unbounded. **Bounded since the gortyn/phase-8 code security
+  review fix W52:** each attempt's open and owner read run on the blocking
+  pool, and the whole dial sits under one timer at the deadline plus one
+  busy pause (2 s + 25 ms = 2.025 s; not the deadline itself, which would
+  race the busy retry's own last attempt). A stall answers `TimedOut` ("no
+  answer within 2s: the pipe's open or owner read did not return"), and a
+  late handle is dropped unread on the detached task (pinned by
+  `an_open_or_owner_read_that_never_returns_is_bounded`, every lane). Unix
+  keeps the 2 s timeout around `connect`.
 - **P8-9 — the probe diagnostic on a pipe path: MET.** The startup line
   renders a pipe path with its backslashes literal (`\\.\pipe\openssh-ssh-agent`),
   every other byte escaped as for a socket path, whose rendering is
@@ -960,8 +970,12 @@ findings); the record `results/M8.3.jsonl`, the transcript
   removed: the twin table red (`30ede17e`). The real-daemon enumeration's
   Windows arm,
   `host_door_pipe_e2e::the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed`
-  (windows + mesh), finds proxd's
-  `proxenos*` pipes are exactly that list; it PASSED on the `windows` lane.
+  (windows + mesh), finds that proxd's pipes under the test's stem (every
+  name derived from its test pipe name) are exactly that list; it PASSED on
+  the `windows` lane. It is narrower than the Unix twin, which enumerates
+  every socket in the runtime dir: a future proxd pipe at a FIXED name, not
+  derived from the pipe name, would escape it (none exists today; corrected
+  by the gortyn/phase-8 code security review, W48).
   Narrowing: the e2e runs proxd on a test-only pipe name
   (`PROXENOS_TEST_PIPE_NAME`, read only under `proxenos-ipc`'s `test-seams`
   feature, which only a dev-dependency enables), because saga's resident
@@ -984,7 +998,11 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `bind_pipe` and refuses `bind_pipe_scoped`). A taken name REFUSES STARTUP,
   early (before the store opens) and at the bind:
   `a_door_pipe_another_process_holds_refuses_early_and_at_the_bind`, with its
-  control `a_free_door_pipe_binds_and_then_reads_as_held` (windows).
+  control `a_free_door_pipe_binds_and_then_reads_as_held` (windows). Despite
+  its name, that test's holder is a pipe the TEST's own process creates, in
+  its own account. That is equivalent for what it asserts (the early check
+  is a name listing, and the first-instance bind fails on any existing
+  instance); the cross-ACCOUNT squat stays `future/0262`'s (review W54).
   `Listener::accept_raw_pipe` attributes every client inside `proxenos-ipc`
   (pid, and the SID read under impersonation) and returns
   `RawPipeClient::{Attributed, Unattributed}`; after review D3 (MAJOR), a
@@ -997,8 +1015,11 @@ findings); the record `results/M8.3.jsonl`, the transcript
   per-request check is unchanged: the same `HostDoor` driver, tag 28 +
   `AgentForward{[seat]}`. `host_door_pipe_e2e`: an owner's client gets
   `SSH_AGENT_FAILURE` and writes one `agent.request{capability_denied,
-  dialed}` row naming the peer, with an empty `sandbox_id` and no slot, and
-  the chain is valid. Pins:
+  dialed}` row naming the peer, with an empty `sandbox_id`, and the chain is
+  valid. (The door is unarmed there, so no upstream open happens; the
+  absent slot is pinned on the armed rig,
+  `forward_tests::the_owner_armed_pair_serves_and_its_rows_name_the_owner_with_no_sandbox`,
+  review W54.) Pins:
   - The DACL read back off the live pipe object,
     `windows_seam::agent_door_pipe_dacl_names_only_the_daemon_user_and_system`
     (armed by `PROXENOS_RUN_WINDOWS_IPC_TESTS=1`; the lane's `check_count 5`
@@ -1028,7 +1049,12 @@ findings); the record `results/M8.3.jsonl`, the transcript
   read. It fails closed, both live `ssh-add` opens were attributed, and the
   IPC pipe has read identities the same way since R39.
 
-- **P8-19 — the forward-seat refusal's Windows arm goes: MET.**
+- **P8-19 — the forward-seat refusal's Windows arm goes: MET, with a stated
+  deviation.** Deviation (review W56): the plan's "table flip, both arms
+  still run" did not hold; the function takes no platform at all, and the
+  both-platforms table is replaced by a platform-free row the `windows` lane
+  also runs (an arm that needs the platform again takes the parameter back
+  with a pin that `main` passes the real one).
   `refuse_forward_seat_if_unsatisfiable` loses `on_windows` and its bail. The
   canonical-uuid and `[mesh]`-required refusals are unchanged, and the
   self-seat refusal (`refuse_forward_seat_if_local`) now runs in both
@@ -1081,6 +1107,13 @@ findings); the record `results/M8.3.jsonl`, the transcript
     `the_existence_check_opens_nothing_and_a_client_open_is_counted` (zero
     opens from the check, one from a client: the counter's control).
   - `the_measured_pipe_form_passes_enables_validation_on_windows`.
+
+  Deviation (review W49): the planned splice, a CONNECTING existence check
+  observed turning a rig red, never ran. The evidence substituted for it is
+  the counting rigs' own control (one real open counts one, so a zero count
+  across `enable` is a real zero) and the primitive itself: `pipe_exists` is
+  a std `read_dir` listing, so a connecting regression would have to replace
+  it. Discrimination is argued, not observed.
 
   Live (C4): `enable --identity-agent` into a scratch HOME exited 0, said it
   points `*.mesh` hosts at `//./pipe/proxenos-agent`, and wrote
@@ -1199,7 +1232,9 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
 `results/M8.4.jsonl`, the transcript `results/transcripts/M8.4-mjolnir.txt`):*
 
 - **P8-23 — the Windows defaults: MET, with a measured qualification
-  (`future/0271`).** `default_ssh_host_keys_dir(windows)` answers
+  (`future/0271`), an inert Windows arm (the known_hosts pair has no Windows
+  reader, Q-A) and an unobserved red leg (the wiring pin's, on Windows).**
+  `default_ssh_host_keys_dir(windows)` answers
   `C:\ProgramData\ssh` on Windows and `/etc/ssh` elsewhere, and `main.rs`
   wires it as `.unwrap_or_else(|| default_ssh_host_keys_dir(cfg!(windows)))`;
   `operator_known_hosts_sources_for(windows, home)` answers
@@ -1229,10 +1264,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   binary by operator ruling (the store's one-way CRLF heal logged at first
   open), with `serve_ssh = true` under `[mesh]`. Decision 11's `ssh-admission`
   record (target mjolnir, dialer mac-dev's seat, subject mjolnir's user) is
-  installed at seq 12 on both seats (`M8.4` §2). From mac-dev, `ssh <mjolnir
-  uuid>.mesh hostname` answered `Mjolnir` through the bridge at
-  `127.0.0.1:22`, and the seat logged the stream (3,122 bytes up, 2,973 down,
-  `clean=false` on a session that worked: recorded, not chased). Deviation:
+  installed at seq 12 (`M8.4` §2): observed on mjolnir, and on mac-dev
+  relayed by the coordinator, not observed by the builder; the bridge dial
+  below is indirect evidence that mac-dev holds it (review W55). From
+  mac-dev, `ssh <mjolnir uuid>.mesh hostname` answered `Mjolnir` through the
+  bridge at `127.0.0.1:22`, and the seat logged the stream (3,122 bytes up,
+  2,973 down, `clean=false` on a session that worked: recorded, not chased;
+  structural under OpenSSH, review W33). Deviation:
   the first dial needed P8-23's read grant. "BEFORE the flip": there was no
   flip (P8-27).
 
@@ -1340,8 +1378,11 @@ for a claim the gate already expresses is transcription):
   splices (the connecting existence check, the Windows arm restored)
   observed through the `discriminate` suite; the table flips are
   gate-expressed — no record.
-- **8.4 → clause 1** (the flip and the gate scan, attended; the scanner's
-  self-test is gate-expressed).
+- **8.4 → clause 1** (the flip and the gate scan, attended). The scanner's
+  self-test is NOT gate-expressed: nothing in CI runs it. Since the
+  gortyn/phase-8 code security review (W50) it runs in panoptest's
+  `m24-selftests` suite, the recorded "did it run"; the Windows dead-man's
+  self-test needs PowerShell and is hand-run on a seat.
 - **8.5 → clause 1** (L3) + **clause 4** (the grant signing that carries
   decision 11's records — W3's signing 2 or the dedicated one, Q6b — its
   own `M8-fleet-ops.md`, which names W3's record when signing 2 carried
@@ -1548,7 +1589,10 @@ Warrant). The rest, with their defaults:
   (any local account) and what proxd does before its first frame (P8-7a,
   the server check — ruled);
   the busy-pipe retry bound; a pipe that answers but never completes a
-  frame (the read deadline is the door's, as on Unix); pipe-path parsing
+  frame (no door has a read deadline, on either platform, by decision: the
+  SSH-agent brokering invariant's "no idle deadline by decision", the
+  reason in `agent.rs`'s module doc; reworded by the gortyn/phase-8 code
+  security review, W22); pipe-path parsing
   (`\\.\pipe\` vs `\\?\pipe\`, case, trailing bytes); `refuse_upstream_if_door`'s
   pipe twin (P8-19).
 - Session 0 vs the interactive session: what a seat started as S4U sees;

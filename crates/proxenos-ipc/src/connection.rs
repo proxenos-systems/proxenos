@@ -207,15 +207,17 @@ impl Connection {
     /// elevated proxd still passes.
     ///
     /// **The name is checked first** (gortyn/phase-8 code security review,
-    /// W38): a `name` that is not a local pipe path (`is_local_pipe_path`) —
-    /// a drive path, a relative one, a remote pipe — fails
-    /// [`IpcError::PipeNameNotLocal`] before anything is opened.
+    /// W38): a `name` that is not a local pipe path whose name Win32 opens as
+    /// written (`pipe_name_is_dialable`) — a drive path, a relative one, a
+    /// remote pipe, or a `/` with its `.` / `..` segments that resolves out of
+    /// `pipe\` — fails [`IpcError::PipeNameNotLocal`] before anything is
+    /// opened.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
         // Before the open, so a drive path is never opened at all (review
         // W38): the owner check below would refuse a foreign file only after
         // its open.
-        if !crate::is_local_pipe_path(std::path::Path::new(name)) {
+        if !pipe_name_is_dialable(name) {
             return Err(IpcError::PipeNameNotLocal {
                 pipe: name.to_owned(),
             });
@@ -435,10 +437,89 @@ fn map_decode_error(e: io::Error) -> IpcError {
     IpcError::Io(e)
 }
 
+/// The name [`Connection::connect_pipe`] may open (gortyn/phase-8 code
+/// security review, W38): a local pipe path ([`crate::local_pipe_name`], the
+/// prefix test) whose NAME Win32's open leaves as written
+/// ([`crate::pipe_name_opens_as_written`], W2's predicate on the upstream).
+/// The prefix test reads the text and the open reads it normalized: a `/`
+/// with its `.` / `..` segments climbs out of `pipe\` —
+/// `\\.\pipe\x/../../UNC/h/p/n` resolves to `\\.\UNC\h\p\n`, a remote pipe
+/// (`GetFullPathNameW` on mjolnir, 2026-10-16) — so the prefix alone would
+/// pass a name that opens elsewhere. Every caller (`proxenos-ssh`'s dial and
+/// known-hosts, the test client, the HCS helper client) goes through
+/// `connect_pipe`, so this is their one check. Pure; its table runs on every
+/// lane.
+#[cfg(any(windows, test))]
+fn pipe_name_is_dialable(name: &str) -> bool {
+    crate::local_pipe_name(std::path::Path::new(name))
+        .is_some_and(crate::pipe_name_opens_as_written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use prost::Message;
+
+    /// W38: `connect_pipe`'s name check, on every lane. The accepted rows are
+    /// every name a caller dials (the default pipe, its `-agent` twin, the
+    /// HCS helper's, the test rigs'); each refused row in the second table
+    /// passes the PREFIX test alone, so only `pipe_name_opens_as_written`
+    /// refuses it.
+    #[test]
+    fn connect_pipe_dials_only_a_local_pipe_opened_as_written_table() {
+        for name in [
+            r"\\.\pipe\proxenos",
+            r"\\.\pipe\proxenos-agent",
+            r"\\.\pipe\proxenos-dev-agent",
+            r"\\.\pipe\proxenos-hcs-helper",
+            r"\\.\pipe\proxenos-hcs-helper-test-4242-7",
+            r"\\.\pipe\proxenos-e2e-7",
+            r"\\.\pipe\proxenos-test-owner-w1-host-4242-1760000000123456789",
+            r"\\.\pipe\pro.xenos",
+            r"\\.\PIPE\Proxenos",
+            r"\\?\pipe\proxenos",
+            r"\\?\pipe\proxenos-agent",
+        ] {
+            assert!(pipe_name_is_dialable(name), "{name}");
+        }
+        for name in [
+            r"\\.\pipe\../x",
+            r"\\.\pipe\x/../y",
+            r"\\.\pipe\./x",
+            r"\\.\pipe\x/..",
+            r"\\.\pipe\x/y",
+            r"\\.\pipe\x/../../UNC/h/p/n",
+            r"\\.\pipe\x/../../C:/probe.txt",
+            r"\\?\pipe\a/../proxenos",
+            r"\\.\pipe\x.",
+            r"\\.\pipe\x ",
+            r"\\.\pipe\proxenos-agent.",
+        ] {
+            assert!(
+                crate::is_local_pipe_path(std::path::Path::new(name)),
+                "{name}: the prefix test alone admits it"
+            );
+            assert!(!pipe_name_is_dialable(name), "{name}");
+        }
+        // Refused by the prefix test as written: the hook form unmapped
+        // (`connect_pipe` takes the mapped name), mixed slashes, a file, a
+        // remote pipe, the drive path the `\\` fold leaves.
+        for name in [
+            "//./pipe/proxenos",
+            "//?/pipe/x",
+            r"//./pipe\x",
+            r"\\./pipe/x",
+            r"//.\pipe/x",
+            r"\\.\pipe/x/..",
+            r"\.\pipe\proxenos",
+            r"\\server\pipe\proxenos",
+            r"C:\Users\x\not-a-pipe",
+            "proxenos",
+            "",
+        ] {
+            assert!(!pipe_name_is_dialable(name), "{name}");
+        }
+    }
     use proxenos_proto::ipc::PingResponse;
 
     #[test]

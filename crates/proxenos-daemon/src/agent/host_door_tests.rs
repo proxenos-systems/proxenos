@@ -547,6 +547,107 @@ fn the_pipe_peer_verdict_table() {
     }
 }
 
+/// gortyn/phase-8 review W20: the door's own pid converts by `try_from`, as
+/// `proxenos_ipc` converts a pipe client's. A pid that fits is itself; one
+/// that does not is `-1`, which no client pid can be (such a client is dropped
+/// as pid-unreadable) — never a saturated `i32::MAX`. Every lane.
+#[test]
+fn the_door_pid_conversion_table() {
+    use super::host_door::pid_to_compare;
+    assert_eq!(pid_to_compare(4), 4);
+    assert_eq!(pid_to_compare(i32::MAX as u32), i32::MAX);
+    for wide in [1u32 << 31, u32::MAX] {
+        assert_eq!(pid_to_compare(wide), -1, "{wide}");
+    }
+}
+
+/// gortyn/phase-8 review W14: the door's fail-stop guard. A task that ends
+/// holding it while shutdown is live — a panic unwinding it, an abort, or a
+/// plain return — cancels the daemon's shutdown token; one dropped after
+/// shutdown began leaves the token as it was. Every lane: the guard is pure
+/// over the token.
+#[tokio::test]
+async fn the_door_fail_stop_table() {
+    use super::host_door::DoorFailStop;
+    use tokio_util::sync::CancellationToken;
+
+    let shutdown = CancellationToken::new();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    let joined = tokio::spawn(async move {
+        let _guard = guard;
+        panic!("a door loop panics (expected by this test)");
+    })
+    .await;
+    assert!(joined.expect_err("the task panicked").is_panic());
+    assert!(shutdown.is_cancelled(), "a panic fail-stops the daemon");
+
+    let shutdown = CancellationToken::new();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    let parked = tokio::spawn(async move {
+        let _guard = guard;
+        std::future::pending::<()>().await;
+    });
+    parked.abort();
+    assert!(parked.await.expect_err("aborted").is_cancelled());
+    assert!(
+        shutdown.is_cancelled(),
+        "an aborted loop fail-stops the daemon"
+    );
+
+    let shutdown = CancellationToken::new();
+    drop(DoorFailStop::arm(shutdown.clone()));
+    assert!(
+        shutdown.is_cancelled(),
+        "a return without stop fail-stops too"
+    );
+
+    // After shutdown began: nothing to do, and the child a door serves under
+    // is cancelled by its parent, not by the guard.
+    let shutdown = CancellationToken::new();
+    let child = shutdown.child_token();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    shutdown.cancel();
+    drop(guard);
+    assert!(shutdown.is_cancelled() && child.is_cancelled());
+}
+
+/// W14's wiring in `main.rs`, which nothing in the types forces: the Windows
+/// door's accept loop runs holding a [`DoorFailStop`] armed over `shutdown`;
+/// the main loop takes a cancelled `shutdown` as a shutdown and records it;
+/// and proxd then exits with an error after the ordinary drain. Every lane:
+/// a scrape of `main.rs`'s code.
+#[test]
+fn the_windows_door_loop_runs_under_the_fail_stop_in_main() {
+    let main = crate::main_rs_code();
+    let at = |needle: &str| {
+        main.find(needle)
+            .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
+    };
+    let bind = at("host_door::bind_door_pipe(");
+    let arm = at("host_door::DoorFailStop::arm(shutdown.clone())");
+    let held = at("let _fail_stop = fail_stop;");
+    let serve = at("host_door::run_door_pipe_accept_loop(");
+    assert!(
+        bind < arm && arm < held && held < serve,
+        "the guard is held by the loop's task"
+    );
+    let spawn = main[..held].rfind("spawn(").expect("the loop's spawn");
+    assert!(
+        arm < spawn && spawn < held,
+        "the guard moves into the spawned task"
+    );
+
+    let ready = at("        \"ready\"\n    );");
+    let cancelled = at("() = shutdown.cancelled() => {");
+    let recorded = at("fail_stopped = true;");
+    let complete = at("tracing::info!(\"shutdown complete\");");
+    let errs = at("if fail_stopped {");
+    assert!(
+        ready < cancelled && cancelled < recorded && recorded < complete && complete < errs,
+        "the main loop takes the fail-stop as a shutdown, drains, then exits non-zero"
+    );
+}
+
 /// The Windows door's admission (gortyn/8.3 review F6 and D7, and the
 /// operator's ruling of 2026-10-14). proxd's own process is refused whatever
 /// its identity, as on Unix: without a SID as the anonymous upstream dial
@@ -2102,7 +2203,27 @@ mod pipe {
             .await
             .expect("the loop ends on stop")
             .expect("the loop task");
+        // gortyn/phase-8 review W23, the Unix rig's `!path.exists()` twin:
+        // once the loop has ended on stop and this rig's handles are closed,
+        // the door's name is unlisted — no instance outlives the listener the
+        // loop owned.
+        drop(client);
+        drop(queue);
+        assert_door_name_released(&door).await;
         (admitted, disconnected, refused)
+    }
+
+    /// Poll the pipe namespace until `door` is unlisted: a closed instance
+    /// leaves the namespace when its last handle closes, which the OS may
+    /// finish a moment after the close returns.
+    async fn assert_door_name_released(door: &std::path::Path) {
+        for _ in 0..100 {
+            if !proxenos_ipc::pipe_exists(door).expect("the pipe namespace lists") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{} is still listed after the door stopped", door.display());
     }
 
     /// The owner's own process reaches the queue — the control that makes the

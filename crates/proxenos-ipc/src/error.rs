@@ -69,13 +69,16 @@ pub enum IpcError {
 
     /// A name `Connection::connect_pipe` refuses to open (Windows,
     /// gortyn/phase-8 code security review, W38): not a local pipe path
-    /// (`is_local_pipe_path`). Opening it would reach a FILE — a drive path
+    /// (`is_local_pipe_path`), or one whose name Win32's open rewrites
+    /// (`pipe_name_opens_as_written`: a `/` with its `.` / `..` segments, a
+    /// trailing dot or space). Opening it would reach a FILE — a drive path
     /// such as the `\.\pipe\<name>` a tokenizer leaves of `\\.\pipe\<name>` —
-    /// or a remote pipe, never the local daemon. Nothing was opened.
+    /// or a pipe outside `pipe\`, a remote one included, never the local
+    /// daemon. Nothing was opened.
     #[error(
-        "refusing pipe {pipe:?}: it is not a local pipe path (\\\\.\\pipe\\<name>), so \
-         opening it would reach a file or a remote pipe, not a local daemon; nothing was \
-         opened"
+        "refusing pipe {pipe:?}: it is not a local pipe path whose name Windows opens as \
+         written (\\\\.\\pipe\\<name>, no '/', no trailing dot or space), so opening it \
+         could reach a file or a remote pipe, not a local daemon; nothing was opened"
     )]
     PipeNameNotLocal {
         /// The name as given.

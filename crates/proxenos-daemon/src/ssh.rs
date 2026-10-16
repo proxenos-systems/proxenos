@@ -124,7 +124,15 @@ impl KernelSshHandler {
     /// The target-side splice destination, dispatched FROM the admitted
     /// `target_service` — the ADR 0031 devcontainer hook: a second service is
     /// a new arm HERE, never a refactor of the mesh splice. Always loopback:
-    /// the bridge only ever reaches the seat's own local services.
+    /// the bridge only ever reaches a listener on this seat.
+    ///
+    /// Loopback is not ownership. On Windows `127.0.0.1:22` is claimable by
+    /// any local user while sshd does not hold it (gortyn/phase-8 review W7),
+    /// and nothing here checks who listens. proxd's pin checks still pass
+    /// against such an impostor (they compare the host keys this seat SERVES,
+    /// read from the admin-owned `.pub` files), so the control is the
+    /// dialer's ssh client checking the KEX host key against those pins. The
+    /// listener-owner check is `docs/future/0284`.
     ///
     /// `None` is structurally unreachable — the vocabulary is closed at the
     /// grant layer (`binding_covers` is exact membership over

@@ -73,9 +73,9 @@
 // but its only production consumer — the `proxenos/agent/1` key-holding seat —
 // needs the mesh feature, so on the `--no-default-features` lane the
 // constructors are genuinely unreachable, which that lane reports as dead
-// code. (Until gortyn/8.2 Windows was such a lane too: PRD decision 13 kept
-// the seat Unix-only.) The `AgentSocketSource` idiom, and the reason is the
-// same one: platform-neutral LOGIC belongs on every lane.
+// code. (Until gortyn/8.2 Windows was such a lane too: gortyn/phase-4's PRD
+// decision 13 kept the seat Unix-only.) The `AgentSocketSource` idiom, and the
+// reason is the same one: platform-neutral LOGIC belongs on every lane.
 #![cfg_attr(
     not(feature = "mesh"),
     allow(
