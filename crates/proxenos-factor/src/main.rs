@@ -103,19 +103,23 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Option<Command> {
 ///    written. The hard limit too: nothing in this process can raise it.
 ///    Under an inherited hard limit of 0 (a limits.conf `hard core 0`, a
 ///    unit's `LimitCORE=0`, a launcher's `ulimit -Hc 0`) {1,1} is a raise,
-///    which no unprivileged process may make: EPERM. Then the limit is
-///    {0,0} and the helper goes on (operator ruling 2026-10-16), so such a
-///    seat still approves, at a cost: a handler that ignores the limit gets
-///    a crashed prompt's dump — none of its heap or stack (step 2), but its
+///    which no unprivileged process may make: EPERM. Then, where the hard
+///    limit reads 0, the limit is {0,0} and the helper goes on (operator
+///    ruling 2026-10-16: min(1, the inherited hard limit)), so such a seat
+///    still approves, at a cost: a handler that ignores the limit gets a
+///    crashed prompt's dump — none of its heap or stack (step 2), but its
 ///    registers, which may hold PIN digits. So enroll prints
 ///    [`HARD_CORE_LIMIT_0`] and proxd logs it once where the prompt can run
 ///    (posture `on`, this helper, a YubiKey enrolled): at startup, or at the
-///    first ask that finds a YubiKey enrolled after it. Lowering cannot
-///    fail short of a filter or an LSM; a {0,0} failure, or any other errno
-///    on {1,1}, refuses with the OS error under the step's name, as steps 2
-///    and 3 do. sign's stderr reaches no one (proxd discards it, and P6-1
-///    keeps it empty), so sign prints no hard-0 line, and a refusal there
-///    is `failed helper_unavailable` alone.
+///    first ask that finds a YubiKey enrolled after it. The EPERM alone does
+///    not say the hard limit is 0: a seccomp filter or an LSM can refuse the
+///    raise and allow {0,0}, and a policy is not a hard limit, so the
+///    fallback reads the limit ([`core_limit_falls_back_to_0`]; #675's
+///    narrowed review). A hard limit that reads nonzero or cannot be read,
+///    any other errno on {1,1}, or a {0,0} failure refuses with the OS error
+///    under the step's name, as steps 2 and 3 do. sign's stderr reaches no
+///    one (proxd discards it, and P6-1 keeps it empty), so sign prints no
+///    hard-0 line, and a refusal there is `failed helper_unavailable` alone.
 /// 2. Linux: `coredump_filter` 0, so a core still made (a handler mode
 ///    without that abort) holds no anonymous memory — no heap, no stack.
 /// 3. Linux: non-dumpable, so this process makes no core at all and the same
@@ -143,11 +147,18 @@ fn harden() -> std::io::Result<CoreLimit> {
             },
         )
     };
+    // A failed set leaves the hard limit as it was. Linux reads it from
+    // /proc: rustix's `getrlimit` cannot fail (a refused read panics in a
+    // debug build and reads uninitialized memory in a release one), and it
+    // is the set's own syscall, prlimit64, so a filter that refused the set
+    // by number refuses the read too. Elsewhere only tests run this.
+    #[cfg(target_os = "linux")]
+    let read_hard_0 = || hard_core_limit_is_0(std::fs::read_to_string("/proc/self/limits"));
+    #[cfg(not(target_os = "linux"))]
+    let read_hard_0 = || Some(rustix::process::getrlimit(Resource::Core).maximum == Some(0));
     let limit = match set(1) {
         Ok(()) => Ok(CoreLimit::One),
-        // Unprivileged, only a raise fails EPERM, and {1,1} raises only a
-        // hard limit of 0. A filter's EPERM fails {0,0} too, and refuses.
-        Err(e) if e == rustix::io::Errno::PERM => set(0).map(|()| CoreLimit::Zero),
+        Err(e) if core_limit_falls_back_to_0(e, read_hard_0) => set(0).map(|()| CoreLimit::Zero),
         Err(e) => Err(e),
     }
     .map_err(|e| refused_at("setrlimit RLIMIT_CORE", e.into()))?;
@@ -163,6 +174,34 @@ fn harden() -> std::io::Result<CoreLimit> {
             .map_err(|e| refused_at("PR_SET_DUMPABLE", e.into()))?;
     }
     Ok(limit)
+}
+
+/// Whether step 1 of `harden` falls back to {0,0} after {1,1} failed with
+/// `e`: only for EPERM, the one errno a hard limit of 0 gives, and only when
+/// `read_hard_0` says the hard limit is 0 (`Some(true)`; `Some(false)` it is
+/// not, `None` it could not be read). The ruling is min(1, the inherited
+/// hard limit), so a filter's or an LSM's EPERM under a nonzero hard limit
+/// refuses, and so does a hard limit that cannot be read: unknown is not 0.
+/// Another errno refuses without the read.
+#[cfg(unix)]
+fn core_limit_falls_back_to_0(
+    e: rustix::io::Errno,
+    read_hard_0: impl FnOnce() -> Option<bool>,
+) -> bool {
+    e == rustix::io::Errno::PERM && read_hard_0() == Some(true)
+}
+
+/// What a read of `/proc/<pid>/limits` says of the hard core-file limit:
+/// `Some(true)` 0, `Some(false)` not 0, and `None` when the read failed or
+/// the text does not say (no such line, or the line cut short) — unknown,
+/// never "not 0" and never 0.
+fn hard_core_limit_is_0(limits: std::io::Result<String>) -> Option<bool> {
+    let limits = limits.ok()?;
+    let line = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max core file size"))?;
+    // The columns after the name: soft, hard, units.
+    line.split_whitespace().nth(1).map(|hard| hard == "0")
 }
 
 /// The core-file limit `harden()` set, soft and hard.
@@ -338,15 +377,16 @@ mod tests {
     }
 
     /// Operator ruling C (2026-10-16): under an inherited hard core limit of
-    /// 0 the {1,1} raise fails, and `harden` sets {0,0} instead of refusing,
-    /// says so (enroll prints its line on it), and still clears the dump
-    /// filter and makes the process non-dumpable (Linux) — the fallback skips
-    /// neither. Lowering a limit always succeeds, so the test sets 0 itself;
-    /// root may raise it again, so under euid 0 {1,1} succeeds, there is no
-    /// fallback to drive, and the test says so. nextest runs each test in its
-    /// own process. CI's factor-helper job runs the real binary under
-    /// `prlimit --core=0:0`, and under a filter that fails both sets, which
-    /// refuses.
+    /// 0 the {1,1} raise fails, the hard limit reads 0 (Linux: from
+    /// `/proc/self/limits`, the read `harden` makes), and `harden` sets {0,0}
+    /// instead of refusing, says so (enroll prints its line on it), and
+    /// still clears the dump filter and makes the process non-dumpable
+    /// (Linux) — the fallback skips neither. Lowering a limit always
+    /// succeeds, so the test sets 0 itself; root may raise it again, so under
+    /// euid 0 {1,1} succeeds, there is no fallback to drive, and the test
+    /// says so. nextest runs each test in its own process. CI's
+    /// factor-helper job runs the real binary under `prlimit --core=0:0`, and
+    /// under a filter that fails every set, which refuses.
     #[cfg(unix)]
     #[test]
     fn harden_under_a_hard_core_limit_of_0_sets_0_and_still_clears_the_dump_filter() {
@@ -380,6 +420,64 @@ mod tests {
                 rustix::process::dumpable_behavior().expect("PR_GET_DUMPABLE"),
                 rustix::process::DumpableBehavior::NotDumpable
             );
+        }
+    }
+
+    /// #675's narrowed review: step 1 falls back to {0,0} only for an EPERM
+    /// where the hard limit reads 0 (operator ruling 2026-10-16: min(1, the
+    /// inherited hard limit)). A hard limit that reads nonzero (a filter's
+    /// or an LSM's EPERM) or cannot be read refuses, and another errno
+    /// refuses without the limit read.
+    #[cfg(unix)]
+    #[test]
+    fn the_core_limit_falls_back_to_0_only_where_the_hard_limit_reads_0() {
+        use rustix::io::Errno;
+
+        for (reads_0, falls_back) in [(Some(true), true), (Some(false), false), (None, false)] {
+            assert_eq!(
+                core_limit_falls_back_to_0(Errno::PERM, || reads_0),
+                falls_back,
+                "EPERM, the hard limit reading 0: {reads_0:?}"
+            );
+        }
+        for other in [Errno::INVAL, Errno::FAULT, Errno::SRCH] {
+            assert!(
+                !core_limit_falls_back_to_0(other, || {
+                    panic!("the hard limit read for {other:?}, not EPERM")
+                }),
+                "{other:?}"
+            );
+        }
+    }
+
+    /// The hard column of `/proc/<pid>/limits` as the kernel prints it
+    /// (`proc_pid_limits`: the name padded to 25 columns, soft and hard to
+    /// 20): 0 only when the HARD column is "0", so a soft 0 under a nonzero
+    /// hard limit is not, and no answer when the read failed or the text
+    /// does not say.
+    #[test]
+    fn the_hard_core_limit_is_read_from_its_own_column() {
+        let header =
+            "Limit                     Soft Limit           Hard Limit           Units     \n";
+        let limits = |soft: &str, hard: &str| {
+            format!(
+                "{header}Max cpu time              unlimited            unlimited            \
+                 seconds   \nMax core file size        {soft:<20} {hard:<20} bytes     \n"
+            )
+        };
+        let read = |text: &str| hard_core_limit_is_0(Ok(text.to_owned()));
+        assert_eq!(read(&limits("0", "0")), Some(true));
+        assert_eq!(read(&limits("0", "unlimited")), Some(false));
+        assert_eq!(read(&limits("0", "1")), Some(false));
+        assert_eq!(read(&limits("unlimited", "unlimited")), Some(false));
+        assert_eq!(read(header), None);
+        assert_eq!(read(""), None);
+        assert_eq!(read("Max core file size        0\n"), None);
+        for unreadable in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::PermissionDenied,
+        ] {
+            assert_eq!(hard_core_limit_is_0(Err(unreadable.into())), None);
         }
     }
 
