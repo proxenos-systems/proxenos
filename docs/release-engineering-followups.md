@@ -740,6 +740,26 @@ links here rather than carrying the detail inline.
   line leak the replacement. (`homelab-iac` itself stays private as-is; if
   pieces of it ever graduate into a public platform-style repo, that happens
   well after this gate and under these same rules.)
+
+  **As-built: the lint, ahead of the scrub (release-readiness T9,
+  2026-10-15).** `scripts/check-private-addresses.py`, run as a self-test and
+  then a tree check in CI's `agent-hooks` job, refuses a NEW private-network
+  literal (RFC1918, CGNAT, link-local, ULA) in any tracked text file. It is a
+  ratchet: `scripts/private-address-allowlist.tsv` lists each file that
+  carries one today, with its exact count, a digest of WHICH literals (so one
+  cannot be swapped for a new-topology address) and a reason (evidence, PRD
+  and runbook prose). A count can only fall, and the scrub re-pins locally
+  and shrinks the list. Per
+  the operator's ruling the same day, existing evidence keeps its addresses
+  until the re-number, while code and new evidence may not carry one. Code
+  and tool fixtures moved to documentation ranges or carry the inline
+  `private-address: fixture` marker. The commit-msg and pre-push hooks run
+  the same check on new commit messages (pre-push re-reads each pushed
+  commit's message, skipping those already on `origin/main`) and on added
+  lines. They also read a LOCAL,
+  untracked denylist of public infrastructure addresses, which a tracked
+  lint cannot list without publishing it. Its populator, and the
+  private-repo-reference rule, wait for the infra move (`future/0283`).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
