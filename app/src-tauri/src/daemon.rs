@@ -142,7 +142,7 @@ impl DaemonSession {
         &self.state_dir
     }
 
-    fn status(&self) -> DaemonStatus {
+    pub(crate) fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: true,
             daemon_version: Some(self.daemon_version.clone()),

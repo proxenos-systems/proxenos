@@ -58,12 +58,19 @@
 //! the bundle only on a first install and never changes what a running unit
 //! runs (`deploy_unit_at`).
 
+use crate::daemon::DaemonState;
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The systemd user-unit name (the `systemctl --user` target).
 const UNIT_NAME: &str = "proxd.service";
+
+/// The file a refresh writes beside the stable `proxd` when it could not put
+/// the old set back ([`InstallFailed::set_whole`] false). A rollback whose
+/// failure was removing a file new to the set leaves no `.prev` behind, so
+/// the `.prev` names alone would not show every such dir.
+const INSTALL_INCOMPLETE: &str = "install-incomplete";
 
 /// The default loopback inference-endpoint address written into a freshly
 /// created `config.toml` (matches launchd.rs + the daemon README example).
@@ -352,6 +359,42 @@ fn deploy_bundled_copies(
     })
 }
 
+/// Refuse while the stable dir shows an install that did not finish: a
+/// `<name>.prev` for `proxd` or a [`BUNDLED_SIBLINGS`] entry, or the
+/// [`INSTALL_INCOMPLETE`] marker. The dir may then hold a MIXED set, which
+/// `enable()` (it never recopies an installed set) and a plain restart would
+/// start as it is. A `.prev` a finished install failed to remove refuses too
+/// — a false refusal the user clears by hand is the safe side — and so does
+/// a name that cannot be stat'ed.
+fn refuse_incomplete_install(stable: &Path) -> Result<(), AppError> {
+    let leftovers: Vec<String> = BUNDLED_SIBLINGS
+        .into_iter()
+        .chain(["proxd"])
+        .map(|name| stable.with_file_name(name).with_extension("prev"))
+        .chain([stable.with_file_name(INSTALL_INCOMPLETE)])
+        .filter(|p| {
+            !matches!(std::fs::symlink_metadata(p),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .map(|p| p.display().to_string())
+        .collect();
+    if leftovers.is_empty() {
+        return Ok(());
+    }
+    let dir = stable.parent().unwrap_or(stable);
+    Err(AppError::local(
+        "unavailable",
+        format!(
+            "an earlier daemon update did not finish, so {} may hold files from two builds \
+             (left behind: {}); the daemon is not started on them. Make sure that folder holds \
+             one build's proxd, firecracker and proxenos-factor (each NAME.prev is the older \
+             build's NAME), remove the files listed, then try again",
+            dir.display(),
+            leftovers.join(", ")
+        ),
+    ))
+}
+
 /// A failed [`deploy_bundled_copies`] (or the unit write after it).
 #[derive(Debug)]
 struct InstallFailed {
@@ -467,8 +510,13 @@ fn ensure_default_config() -> Result<(), AppError> {
 /// when `refresh` is false, `proxd_refresh()` when true ([`deploy_unit_at`]
 /// says what each may change). A *bundled* `proxd` runs from the stable copy
 /// (the `$APPDIR` FUSE mount it resolves to is gone once the app exits); an
-/// *external* one is run in place and never copied.
-fn deploy_unit(proxd_source: &Path, is_bundled: bool, refresh: bool) -> Result<(), AppError> {
+/// *external* one is run in place and never copied. The `Some` notice is
+/// [`deploy_unit_at`]'s.
+fn deploy_unit(
+    proxd_source: &Path,
+    is_bundled: bool,
+    refresh: bool,
+) -> Result<Option<String>, AppError> {
     ensure_default_config()?;
     deploy_unit_at(
         proxd_source,
@@ -527,6 +575,10 @@ fn write_unit(
 /// active unit's files and unit file are left alone (a rewritten `ExecStart`
 /// would take effect at the next `Restart=on-failure`), and it is only wired
 /// to start at login (`enable --now` on an active unit starts nothing).
+/// When it leaves an installed (or running) daemon in place of a bundled one
+/// it says so: the `Some` notice, for the Settings pane (#665 round 1), since
+/// the toggle alone reads the same either way. And it refuses while
+/// [`refuse_incomplete_install`] does: it would start a mixed set as it is.
 ///
 /// **A refresh STOPS a running unit before anything moves, and starts it
 /// after** (S8, gortyn/7 secreview): the daemon spawns its helper (and VMM)
@@ -544,8 +596,12 @@ fn write_unit(
 /// effort, and the install's error returned; a failed unit write or reload
 /// after a good install starts the stopped unit too (the new files are whole
 /// by then), and returns that error. If the old set could NOT be put back,
-/// the unit is left STOPPED and the error says so: a daemon down is the
-/// safe side of one started on a mixed set.
+/// the unit is left STOPPED and is DISABLED, the [`INSTALL_INCOMPLETE`]
+/// marker is written, and the error says so: a daemon down is the safe side
+/// of one started on a mixed set, and with the unit still enabled the next
+/// login would start it (#665 round 1). `enable()` and a restart then refuse
+/// ([`refuse_incomplete_install`]) until the dir is fixed by hand; a later
+/// refresh that installs a whole set removes the marker.
 fn deploy_unit_at(
     proxd_source: &Path,
     is_bundled: bool,
@@ -554,22 +610,41 @@ fn deploy_unit_at(
     unit: &Path,
     systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
-) -> Result<(), AppError> {
+) -> Result<Option<String>, AppError> {
+    if !refresh {
+        refuse_incomplete_install(stable)?;
+    }
     let exec_path = exec_path_for(proxd_source, is_bundled, stable);
     let running = unit_running(systemctl);
     if !refresh {
+        let installed = !matches!(std::fs::symlink_metadata(&exec_path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         if !running {
-            let first_install = is_bundled
-                && matches!(std::fs::symlink_metadata(&exec_path),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-            if first_install {
+            if is_bundled && !installed {
                 deploy_bundled_copies(proxd_source, &exec_path, rename).map_err(|f| f.error)?;
             }
             write_unit(unit, &exec_path, systemctl)?;
         }
-        return systemctl(&["enable", "--now", UNIT_NAME])
-            .map(drop)
-            .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")));
+        systemctl(&["enable", "--now", UNIT_NAME])
+            .map_err(|e| AppError::local("io", format!("systemctl --user enable --now: {e}")))?;
+        let kept = if !is_bundled {
+            None
+        } else if installed {
+            Some(format!(
+                "Kept the daemon already installed at {}",
+                exec_path.display()
+            ))
+        } else if running {
+            Some("Left the running daemon as it is".to_string())
+        } else {
+            None
+        };
+        return Ok(kept.map(|kept| {
+            format!(
+                "{kept}; this app's bundled daemon was not installed. Use Refresh daemon \
+                 when the app offers it."
+            )
+        }));
     }
     let stopped = running;
     if stopped {
@@ -590,11 +665,28 @@ fn deploy_unit_at(
         })
     });
     if let Err(InstallFailed { error, set_whole }) = installed {
-        if stopped && !set_whole {
-            return Err(AppError::local(
-                "io",
-                format!("{}; the stopped unit was left stopped", error.message),
-            ));
+        if !set_whole {
+            let marker = stable.with_file_name(INSTALL_INCOMPLETE);
+            let mut message = format!(
+                "{}; the daemon was left stopped and its login service disabled, so nothing \
+                 starts it on those files",
+                error.message
+            );
+            if let Err(e) = systemctl(&["disable", UNIT_NAME]) {
+                message.push_str(&format!(
+                    " (disabling it failed: {e}; run `systemctl --user disable {UNIT_NAME}`)"
+                ));
+            }
+            if let Err(e) = std::fs::write(&marker, &error.message) {
+                message.push_str(&format!(
+                    "; writing the marker {} also failed: {e}",
+                    marker.display()
+                ));
+            }
+            message.push_str(
+                ". Start at login and Restart refuse until that folder holds one build's files",
+            );
+            return Err(AppError::local("io", message));
         }
         if stopped {
             // Never leave the daemon down because an update failed; its
@@ -611,12 +703,18 @@ fn deploy_unit_at(
         }
         return Err(error);
     }
+    if is_bundled {
+        // A whole set is in now: an earlier incomplete restore no longer
+        // describes the dir. Best effort; a marker left refuses safely.
+        let _ = std::fs::remove_file(stable.with_file_name(INSTALL_INCOMPLETE));
+    }
     systemctl(&["restart", UNIT_NAME])
-        .map(drop)
+        .map(|_| None)
         .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
-fn enable() -> Result<(), AppError> {
+/// Turn launch-at-login on; the `Some` notice is [`deploy_unit_at`]'s.
+fn enable() -> Result<Option<String>, AppError> {
     let (proxd, is_bundled) = resolve_proxd().ok_or_else(|| {
         AppError::local(
             "unavailable",
@@ -668,22 +766,27 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
         registered: is_enabled(),
         running: is_active(),
         proxd_path,
+        notice: None,
     })
 }
 
-/// Turn launch-at-login on or off; resolves to the new status. Async, with
-/// the work on a blocking thread: a sync command runs on the main thread,
-/// and `systemctl` waits out the old daemon's shutdown drain (launchd.rs
-/// twin).
+/// Turn launch-at-login on or off; resolves to the new status, with
+/// `enable()`'s notice when it kept an installed daemon. Async, with the
+/// work on a blocking thread: a sync command runs on the main thread, and
+/// `systemctl` waits out the old daemon's shutdown drain (launchd.rs twin).
 #[tauri::command]
 pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
-        if enabled {
-            enable()?;
+        let notice = if enabled {
+            enable()?
         } else {
             disable()?;
-        }
-        launch_agent_status()
+            None
+        };
+        Ok(LaunchAgentStatus {
+            notice,
+            ..launch_agent_status()?
+        })
     })
     .await
     .map_err(|e| AppError::local("io", format!("launch-at-login task: {e}")))?
@@ -725,11 +828,11 @@ pub fn proxd_refresh_status(
         Some((path, is_bundled)) => (proxd_version(&path), !is_bundled),
         None => (None, false),
     };
-    let refresh_available = !external
-        && match (running_version.as_deref(), resolved_version.as_deref()) {
-            (Some(running), Some(resolved)) => version_is_newer(resolved, running),
-            _ => false,
-        };
+    let refresh_available = refresh_offered(
+        external,
+        running_version.as_deref(),
+        resolved_version.as_deref(),
+    );
     Ok(ProxdRefreshState {
         running_version,
         resolved_version,
@@ -738,28 +841,82 @@ pub fn proxd_refresh_status(
     })
 }
 
+/// Decision-4's upgrade-only rule, one comparison for the offer AND the
+/// command: a bundled (not external) `proxd` whose version is strictly newer
+/// than the CONNECTED daemon's. It compares what is connected, not what is
+/// installed — a hand-run older daemon on the socket makes an older bundle
+/// look newer.
+fn refresh_offered(external: bool, running: Option<&str>, resolved: Option<&str>) -> bool {
+    !external
+        && match (running, resolved) {
+            (Some(running), Some(resolved)) => version_is_newer(resolved, running),
+            _ => false,
+        }
+}
+
 /// Decision-4: refresh the service to the app's bundled `proxd` (rewrite the
 /// unit at the resolved path + restart). Refuses for an externally-managed
-/// `proxd` — the app never overrides an operator-provided binary (decision 3).
-/// A restart drops live sessions, so this is operator-initiated (an offer), not
-/// automatic. The restart waits out the old daemon's drain, so the work runs on
-/// a blocking thread, never the main one.
+/// `proxd` — the app never overrides an operator-provided binary (decision 3)
+/// — and unless the bundle is strictly newer than the connected daemon
+/// ([`refresh_at`]). A restart drops live sessions, so this is
+/// operator-initiated (an offer), not automatic. The restart waits out the old
+/// daemon's drain, so the work runs on a blocking thread, never the main one.
 #[tauri::command]
-pub async fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let (proxd, is_bundled) = resolve_proxd()
-            .ok_or_else(|| AppError::local("unavailable", "no proxd resolved to refresh"))?;
-        if !is_bundled {
-            return Err(AppError::local(
-                "unavailable",
-                "proxd is externally managed; refresh skipped (the app defers to it)",
-            ));
-        }
-        deploy_unit(&proxd, is_bundled, true)?;
+pub async fn proxd_refresh(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<LaunchAgentStatus, AppError> {
+    // The connected session's own version, read here rather than taken from
+    // the webview, which only renders the offer.
+    let running_version = state
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|session| session.status().daemon_version);
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh_at(
+            resolve_proxd(),
+            running_version.as_deref(),
+            &proxd_version,
+            &mut |proxd: &Path| deploy_unit(proxd, true, true).map(drop),
+        )?;
         launch_agent_status()
     })
     .await
     .map_err(|e| AppError::local("io", format!("refresh task: {e}")))?
+}
+
+/// [`proxd_refresh`] past reading the connected version, with the version
+/// read (`proxd --version` of the resolved, i.e. bundled, binary — the one
+/// the offer runs) and the deploy passed in for a test. The command re-checks
+/// the offer's rule itself (#665 round 1): the offer is only what the pane
+/// shows, and nothing stopped a call when it was not shown.
+fn refresh_at(
+    resolved: Option<(PathBuf, bool)>,
+    running_version: Option<&str>,
+    version_of: &dyn Fn(&Path) -> Option<String>,
+    deploy: &mut dyn FnMut(&Path) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let (proxd, is_bundled) =
+        resolved.ok_or_else(|| AppError::local("unavailable", "no proxd resolved to refresh"))?;
+    if !is_bundled {
+        return Err(AppError::local(
+            "unavailable",
+            "proxd is externally managed; refresh skipped (the app defers to it)",
+        ));
+    }
+    let resolved_version = version_of(&proxd);
+    if !refresh_offered(false, running_version, resolved_version.as_deref()) {
+        return Err(AppError::local(
+            "unavailable",
+            format!(
+                "refresh skipped: this app's bundled daemon ({}) is not newer than the \
+                 connected daemon ({})",
+                resolved_version.as_deref().unwrap_or("version unknown"),
+                running_version.unwrap_or("none connected"),
+            ),
+        ));
+    }
+    deploy(&proxd)
 }
 
 /// byzantion/6.3: bounce the user-service daemon so a staged
@@ -772,18 +929,31 @@ pub async fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
 #[tauri::command]
 pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
     tauri::async_runtime::spawn_blocking(|| {
-        if !unit_path()?.exists() {
-            return Err(AppError::local(
-                "unavailable",
-                "the daemon isn't running as the user service — restart it manually",
-            ));
-        }
-        systemctl(&["restart", UNIT_NAME])
-            .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))?;
+        restart_unit_at(&unit_path()?, &stable_proxd_path()?, &mut systemctl)?;
         launch_agent_status()
     })
     .await
     .map_err(|e| AppError::local("io", format!("restart task: {e}")))?
+}
+
+/// [`proxd_restart`] past its path resolution. Refuses, too, while
+/// [`refuse_incomplete_install`] does (#665 round 1): a restart starts a
+/// stopped unit, on whatever set the dir holds.
+fn restart_unit_at(
+    unit: &Path,
+    stable: &Path,
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
+) -> Result<(), AppError> {
+    if !unit.exists() {
+        return Err(AppError::local(
+            "unavailable",
+            "the daemon isn't running as the user service — restart it manually",
+        ));
+    }
+    refuse_incomplete_install(stable)?;
+    systemctl(&["restart", UNIT_NAME])
+        .map(drop)
+        .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))
 }
 
 #[cfg(test)]
@@ -1113,7 +1283,11 @@ mod tests {
 
         /// `deploy_unit_at` for the bundle, systemd reporting the unit's
         /// `ActiveState` as `state`.
-        fn deploy(&self, refresh: bool, state: &str) -> (Result<(), AppError>, Vec<Call>) {
+        fn deploy(
+            &self,
+            refresh: bool,
+            state: &str,
+        ) -> (Result<Option<String>, AppError>, Vec<Call>) {
             self.deploy_renaming(refresh, state, &mut fs_rename)
         }
 
@@ -1124,25 +1298,9 @@ mod tests {
             refresh: bool,
             state: &str,
             rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
-        ) -> (Result<(), AppError>, Vec<Call>) {
+        ) -> (Result<Option<String>, AppError>, Vec<Call>) {
             let mut calls: Vec<Call> = Vec::new();
-            let stable = self.stable.clone();
-            let mut fake = |args: &[&str]| -> Result<String, String> {
-                calls.push((
-                    args.join(" "),
-                    std::fs::read_to_string(&stable).unwrap_or_default(),
-                    std::fs::read_to_string(stable.with_file_name("proxenos-factor"))
-                        .unwrap_or_default(),
-                ));
-                match args[0] {
-                    "show" => Ok(format!("{state}\n")),
-                    // systemctl(1): `is-active` succeeds for these two only.
-                    "is-active" if !matches!(state, "active" | "reloading") => {
-                        Err(state.to_string())
-                    }
-                    _ => Ok(String::new()),
-                }
-            };
+            let mut fake = self.fake_systemctl(state, &mut calls);
             let out = deploy_unit_at(
                 &self.appdir_bin.join("proxd"),
                 true,
@@ -1152,9 +1310,42 @@ mod tests {
                 &mut fake,
                 rename,
             );
+            drop(fake);
             (out, calls)
         }
+
+        /// A fake `systemctl` reporting `ActiveState` `state`, recording
+        /// each call into `calls`. [`UNREADABLE`] makes `show` itself fail.
+        fn fake_systemctl<'a>(
+            &self,
+            state: &'a str,
+            calls: &'a mut Vec<Call>,
+        ) -> impl FnMut(&[&str]) -> Result<String, String> + 'a {
+            let stable = self.stable.clone();
+            move |args: &[&str]| -> Result<String, String> {
+                calls.push((
+                    args.join(" "),
+                    std::fs::read_to_string(&stable).unwrap_or_default(),
+                    std::fs::read_to_string(stable.with_file_name("proxenos-factor"))
+                        .unwrap_or_default(),
+                ));
+                match args[0] {
+                    "show" if state == UNREADABLE => {
+                        Err("Failed to connect to bus: No medium found".to_string())
+                    }
+                    "show" => Ok(format!("{state}\n")),
+                    // systemctl(1): `is-active` succeeds for these two only.
+                    "is-active" if !matches!(state, "active" | "reloading") => {
+                        Err(state.to_string())
+                    }
+                    _ => Ok(String::new()),
+                }
+            }
+        }
     }
+
+    /// The [`Rig`] fake's `state` for a `systemctl show` that fails.
+    const UNREADABLE: &str = "<show fails>";
 
     fn fs_rename(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::rename(from, to)
@@ -1240,7 +1431,8 @@ mod tests {
     /// stopped — so an older AppImage's toggle can never downgrade the daemon
     /// — and a running unit's unit file is not rewritten either (it would
     /// take effect at the next auto-restart). Only a stopped unit's unit file
-    /// is written.
+    /// is written. Keeping an installed daemon says so: the notice names it
+    /// and says the bundle was not installed; a first install has none.
     #[test]
     fn enable_never_replaces_an_installed_binary() {
         let unit_enable = format!("enable --now {UNIT_NAME}");
@@ -1260,7 +1452,15 @@ mod tests {
             std::fs::write(&rig.unit, &stale_unit).unwrap();
             rig.bundle("b");
             let (out, calls) = rig.deploy(false, state);
-            assert!(out.is_ok(), "{row}: {out:?}");
+            assert_eq!(
+                out.expect(row),
+                Some(format!(
+                    "Kept the daemon already installed at {}; this app's bundled daemon was \
+                     not installed. Use Refresh daemon when the app offers it.",
+                    rig.stable.display()
+                )),
+                "{row}: the notice"
+            );
             let want = if active {
                 vec![call(&show, "a"), call(&unit_enable, "a")]
             } else {
@@ -1295,7 +1495,11 @@ mod tests {
         let rig = Rig::new();
         rig.bundle("b");
         let (out, calls) = rig.deploy(false, "inactive");
-        assert!(out.is_ok(), "first install: {out:?}");
+        assert_eq!(
+            out.expect("first install"),
+            None,
+            "first install: no notice"
+        );
         assert_eq!(
             calls,
             vec![
@@ -1314,6 +1518,90 @@ mod tests {
             std::fs::read_to_string(&rig.unit).unwrap(),
             unit_contents(&rig.stable),
             "first install: the unit runs the stable copy"
+        );
+
+        // A running unit with nothing at the stable path: still no copy,
+        // and the notice says the running daemon was left as it is.
+        let rig = Rig::new();
+        rig.bundle("b");
+        let (out, _) = rig.deploy(false, "active");
+        assert!(
+            out.expect("running, nothing installed")
+                .is_some_and(|n| n.starts_with("Left the running daemon as it is;")
+                    && n.contains("bundled daemon was not installed")),
+            "running, nothing installed: the notice"
+        );
+        assert!(!rig.stable.exists(), "running, nothing installed: no copy");
+    }
+
+    /// #665 round 1: when systemd's `ActiveState` cannot be read, the unit
+    /// counts as RUNNING — the safe direction both ways. A refresh stops it
+    /// before anything moves; `enable()` is hands-off: no copy (not even a
+    /// first install's), no unit-file write, only the login wiring.
+    #[test]
+    fn an_unreadable_active_state_counts_as_running() {
+        let show = format!("show --property=ActiveState --value {UNIT_NAME}");
+        let unit_enable = format!("enable --now {UNIT_NAME}");
+
+        let rig = Rig::new();
+        rig.bundle("a");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
+        rig.bundle("b");
+        let (out, calls) = rig.deploy(true, UNREADABLE);
+        assert!(out.is_ok(), "refresh: {out:?}");
+        assert_eq!(
+            calls,
+            vec![
+                call(&show, "a"),
+                call(&format!("stop {UNIT_NAME}"), "a"),
+                call("daemon-reload", "b"),
+                call(&format!("restart {UNIT_NAME}"), "b"),
+            ],
+            "refresh: stopped before the files move"
+        );
+
+        let rig = Rig::new();
+        rig.bundle("a");
+        deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
+        let stale_unit = unit_contents(Path::new("/elsewhere/proxd"));
+        std::fs::create_dir_all(rig.unit.parent().unwrap()).unwrap();
+        std::fs::write(&rig.unit, &stale_unit).unwrap();
+        rig.bundle("b");
+        let (out, calls) = rig.deploy(false, UNREADABLE);
+        assert!(out.is_ok(), "enable: {out:?}");
+        assert_eq!(
+            calls,
+            vec![call(&show, "a"), call(&unit_enable, "a")],
+            "enable: no reload"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&rig.unit).unwrap(),
+            stale_unit,
+            "enable: the unit file is not rewritten"
+        );
+        assert_eq!(
+            std::fs::read(&rig.stable).unwrap(),
+            b"proxd-a",
+            "enable: no copy"
+        );
+
+        // Nothing installed yet: still no copy, since a unit may be running.
+        let rig = Rig::new();
+        rig.bundle("b");
+        let (out, calls) = rig.deploy(false, UNREADABLE);
+        assert!(out.is_ok(), "enable, nothing installed: {out:?}");
+        assert_eq!(
+            calls,
+            vec![
+                (show.clone(), String::new(), String::new()),
+                (unit_enable.clone(), String::new(), String::new()),
+            ],
+            "enable, nothing installed"
+        );
+        assert!(!rig.stable.exists(), "enable, nothing installed: no copy");
+        assert!(
+            !rig.unit.exists(),
+            "enable, nothing installed: no unit file"
         );
     }
 
@@ -1361,37 +1649,210 @@ mod tests {
     /// #665 round 1: when putting the old set back fails too — here build
     /// A's `firecracker.prev` cannot be renamed back after `proxd`'s step
     /// fails — the stable dir may hold a mixed set (B's VMM beside A's
-    /// `proxd`), so the stopped unit is left STOPPED, and the error names the
-    /// failed restore beside the install's own error.
+    /// `proxd`), so the unit is left STOPPED and DISABLED (else the next
+    /// login starts it on that set), the incomplete-install marker is
+    /// written, and the error names the failed restore and the disable.
+    /// After it, `enable()` refuses; a later refresh that installs a whole
+    /// set removes the marker, and `enable()` works again. A unit that was
+    /// not running is disabled the same way.
     #[test]
-    fn a_failed_rollback_leaves_the_stopped_unit_stopped() {
+    fn a_failed_rollback_leaves_the_unit_stopped_and_disabled() {
+        let show = format!("show --property=ActiveState --value {UNIT_NAME}");
+        for state in ["active", "inactive"] {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
+                .unwrap();
+            rig.bundle("b");
+            let fault = rig.stable.with_file_name("proxd.prev");
+            std::fs::create_dir_all(fault.join("occupied")).unwrap();
+            let stuck = rig.stable.with_file_name("firecracker.prev");
+            let mut rename = |from: &Path, to: &Path| {
+                if from == stuck {
+                    return Err(std::io::Error::other("planted rollback fault"));
+                }
+                std::fs::rename(from, to)
+            };
+            let (out, calls) = rig.deploy_renaming(true, state, &mut rename);
+            let message = out.expect_err("the install must fail").message;
+            let mut want = vec![call(&show, "a")];
+            if state == "active" {
+                want.push(call(&format!("stop {UNIT_NAME}"), "a"));
+            }
+            want.push(call(&format!("disable {UNIT_NAME}"), "a"));
+            assert_eq!(
+                calls, want,
+                "{state}: no start on a mixed set, and disabled"
+            );
+            for part in [
+                "move aside",
+                "planted rollback fault",
+                "left stopped",
+                "disabled",
+            ] {
+                assert!(
+                    message.contains(part),
+                    "{state}: {part:?} missing from {message:?}"
+                );
+            }
+            assert!(
+                rig.stable.with_file_name(INSTALL_INCOMPLETE).exists(),
+                "{state}: the marker"
+            );
+
+            // The toggle now refuses, before it asks systemd anything.
+            let (out, calls) = rig.deploy(false, "inactive");
+            assert!(
+                out.expect_err("enable on a mixed set")
+                    .message
+                    .contains(INSTALL_INCOMPLETE),
+                "{state}: the refusal names the marker"
+            );
+            assert!(calls.is_empty(), "{state}: {calls:?}");
+
+            // Fixed: the fault gone, a refresh installs B whole; the marker
+            // goes with it and the toggle works again.
+            std::fs::remove_dir_all(&fault).unwrap();
+            let (out, _) = rig.deploy(true, "inactive");
+            assert!(out.is_ok(), "{state}: the refresh: {out:?}");
+            assert!(
+                !rig.stable.with_file_name(INSTALL_INCOMPLETE).exists(),
+                "{state}: a whole install removes the marker"
+            );
+            let (out, _) = rig.deploy(false, "inactive");
+            assert!(out.is_ok(), "{state}: enable after the fix: {out:?}");
+        }
+    }
+
+    /// #665 round 1: any name an unfinished install leaves in the stable dir
+    /// — a `.prev` for `proxd` or either sibling, or the marker — refuses
+    /// `enable()` and the Restart button before either touches systemd; with
+    /// none, Restart restarts.
+    #[test]
+    fn an_unfinished_install_refuses_enable_and_restart() {
+        for leftover in [
+            "proxd.prev",
+            "firecracker.prev",
+            "proxenos-factor.prev",
+            INSTALL_INCOMPLETE,
+        ] {
+            let rig = Rig::new();
+            rig.bundle("a");
+            deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename)
+                .unwrap();
+            write_unit(&rig.unit, &rig.stable, &mut |_| Ok(String::new())).unwrap();
+            std::fs::write(rig.stable.with_file_name(leftover), b"left").unwrap();
+
+            let (out, calls) = rig.deploy(false, "inactive");
+            let err = out.expect_err(leftover);
+            assert!(err.message.contains(leftover), "{leftover}: {err:?}");
+            assert!(calls.is_empty(), "{leftover}: enable: {calls:?}");
+
+            let mut calls: Vec<Call> = Vec::new();
+            let out = restart_unit_at(
+                &rig.unit,
+                &rig.stable,
+                &mut rig.fake_systemctl("inactive", &mut calls),
+            );
+            assert!(out.is_err(), "{leftover}: restart must refuse");
+            assert!(calls.is_empty(), "{leftover}: restart: {calls:?}");
+        }
+
         let rig = Rig::new();
         rig.bundle("a");
         deploy_bundled_copies(&rig.appdir_bin.join("proxd"), &rig.stable, &mut fs_rename).unwrap();
-        rig.bundle("b");
-        std::fs::create_dir_all(rig.stable.with_file_name("proxd.prev/occupied")).unwrap();
-        let stuck = rig.stable.with_file_name("firecracker.prev");
-        let mut rename = |from: &Path, to: &Path| {
-            if from == stuck {
-                return Err(std::io::Error::other("planted rollback fault"));
-            }
-            std::fs::rename(from, to)
-        };
-        let (out, calls) = rig.deploy_renaming(true, "active", &mut rename);
-        let message = out.expect_err("the install must fail").message;
-        assert_eq!(
-            calls,
-            vec![
-                call(
-                    &format!("show --property=ActiveState --value {UNIT_NAME}"),
-                    "a"
-                ),
-                call(&format!("stop {UNIT_NAME}"), "a"),
-            ],
-            "no start on a mixed set"
+        write_unit(&rig.unit, &rig.stable, &mut |_| Ok(String::new())).unwrap();
+        let mut calls: Vec<Call> = Vec::new();
+        let out = restart_unit_at(
+            &rig.unit,
+            &rig.stable,
+            &mut rig.fake_systemctl("active", &mut calls),
         );
-        for part in ["move aside", "planted rollback fault", "left stopped"] {
-            assert!(message.contains(part), "{part:?} missing from {message:?}");
+        assert!(out.is_ok(), "a whole set: {out:?}");
+        assert_eq!(calls, vec![call(&format!("restart {UNIT_NAME}"), "a")]);
+    }
+
+    /// #665 round 1: the refresh command re-checks the offer's rule itself —
+    /// it deploys only a bundled `proxd` strictly newer than the CONNECTED
+    /// daemon, and refuses an equal, older, unknown or external one, and a
+    /// call with no daemon connected, without deploying anything.
+    #[test]
+    fn refresh_deploys_only_a_bundle_newer_than_the_connected_daemon() {
+        let bundled = Some((PathBuf::from("/AppDir/usr/bin/proxd"), true));
+        // (row, what resolved, the connected version, the bundle's, deploys)
+        type Row<'a> = (
+            &'a str,
+            Option<(PathBuf, bool)>,
+            Option<&'a str>,
+            Option<&'a str>,
+            bool,
+        );
+        let rows: [Row; 7] = [
+            (
+                "newer",
+                bundled.clone(),
+                Some("0.29.0"),
+                Some("0.29.1"),
+                true,
+            ),
+            (
+                "equal",
+                bundled.clone(),
+                Some("0.29.0"),
+                Some("0.29.0"),
+                false,
+            ),
+            (
+                "older",
+                bundled.clone(),
+                Some("0.29.0"),
+                Some("0.28.9"),
+                false,
+            ),
+            (
+                "unknown bundle",
+                bundled.clone(),
+                Some("0.29.0"),
+                None,
+                false,
+            ),
+            (
+                "not connected",
+                bundled.clone(),
+                None,
+                Some("0.29.1"),
+                false,
+            ),
+            (
+                "external",
+                Some((PathBuf::from("/usr/bin/proxd"), false)),
+                Some("0.29.0"),
+                Some("0.29.1"),
+                false,
+            ),
+            ("none resolved", None, Some("0.29.0"), Some("0.29.1"), false),
+        ];
+        for (row, resolved, running, version, want) in rows {
+            let mut deployed: Vec<PathBuf> = Vec::new();
+            let out = refresh_at(
+                resolved,
+                running,
+                &|_: &Path| version.map(str::to_string),
+                &mut |proxd: &Path| {
+                    deployed.push(proxd.to_path_buf());
+                    Ok(())
+                },
+            );
+            assert_eq!(out.is_ok(), want, "{row}: {out:?}");
+            assert_eq!(
+                deployed,
+                if want {
+                    vec![PathBuf::from("/AppDir/usr/bin/proxd")]
+                } else {
+                    Vec::new()
+                },
+                "{row}: what was deployed"
+            );
         }
     }
 

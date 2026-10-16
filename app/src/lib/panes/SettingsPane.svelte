@@ -327,6 +327,9 @@
           : "On — registered (not currently running)."}
       </span>
     {/if}
+    {#if launchAgent?.notice}
+      <p class="sub warn">{launchAgent.notice}</p>
+    {/if}
     {#if launchError}
       <p class="error">{launchError}</p>
     {/if}

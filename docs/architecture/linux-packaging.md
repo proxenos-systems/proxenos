@@ -123,8 +123,16 @@ reports the path the unit actually runs (the stable copy for a bundled proxd).
 ruling 2026-10-15): with a `proxd` already at the stable path, `enable()`
 enables the installed set as it is — running or stopped — so an older
 AppImage can never downgrade it; and it never rewrites the files or unit file
-of a running unit. Replacing an installed `proxd` is the refresh's alone (the
-strictly-newer offer below).
+of a running unit. When it keeps an installed (or running) daemon it says so:
+the status it returns carries a notice that this app's bundled daemon was not
+installed and to use Refresh when the app offers it. Replacing an installed
+`proxd` is the refresh's alone (below). The strictly-newer rule is enforced
+twice — by the offer (`proxd_refresh_status`) and again inside the
+`proxd_refresh` command itself — and both compare the bundled
+`proxd --version` with the CONNECTED daemon's `daemon_version`, never the
+installed binary's (the command runs no installed binary). Known limit: a
+hand-run older daemon on the socket can make an older bundle look newer, and
+a refresh then installs that bundle over a newer installed set.
 
 **The Firecracker VMM rides with the bundled copy (2026-10-01).** A release
 AppImage carries the pinned `firecracker` beside its `proxd`
@@ -166,9 +174,15 @@ lived in the bundle and updated atomically). The honest Linux realization:
   resolved one (`proxd --version`) and **offers** to refresh — `proxd_refresh`
   **stops** a running unit (any `ActiveState` but `inactive`/`failed`),
   **re-copies** the bundled `proxd` to the stable path, rewrites the unit, +
-  `systemctl --user restart`; a failed install puts the old set back and
-  starts the unit on it, unless the old set could not be put back — then the
-  unit stays stopped and the error says so. A restart drops live sessions, so it is
+  `systemctl --user restart`; a failed install puts the old set back and, if
+  the refresh stopped a running unit, starts the unit on it again (a unit
+  that was not running stays stopped). If the old set could not be put back,
+  the unit stays stopped, is DISABLED (so a login does not start it on a mixed
+  set), and an `install-incomplete` marker is written beside the stable
+  `proxd`; the error says so, and the toggle and Restart refuse while that
+  marker or any `<name>.prev` is there, until the folder is fixed by hand (or
+  a later refresh installs a whole set, which removes the marker). A restart
+  drops live sessions, so it is
   operator-initiated (an offer, never automatic), and it **no-ops for an
   externally-managed `proxd`** (decision 3 — the app never overrides an
   operator-provided binary, and never copies over it).
