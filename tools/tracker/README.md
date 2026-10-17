@@ -88,7 +88,9 @@ limit, a cache, a heuristic) is owed. Which bucket a gap belongs in at all is
 the plan template's §Deferrals.
 
 - **Path:** `docs/prds/<track>/owed/<phase>/NN-<lower-kebab-slug>.md`, where
-  `<phase>` is `phase-8` (a gortyn phase) or `t8` (a release-readiness track).
+  `<phase>` is `phase-N` under every track but release-readiness, and `tN` (a
+  track, `t8`) under it; a dir of any other shape is a finding, since close
+  rules 2 and 4 each key on one shape.
   `NN` is two digits, unique in the dir, never reused; a 100th item is refused
   (`100-…` fails the filename rule). When two sub-PRs take the same number,
   the one that integrates later renumbers its own item, so a number is stable

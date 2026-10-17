@@ -180,6 +180,10 @@ function validateKindSeverity(corpus, doc, fields, fail) {
 const OWED_ROOT = 'docs/prds';
 const OWED_ID_RE = /^owed\/([a-z0-9-]+)\/([a-z0-9-]+)\/(\d{2})$/;
 const OWED_SEGMENT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// The phase segment: a release-readiness track's `tN`, every other track's
+// `phase-N`. Close rule 2 keys on the one shape and rule 4 on the other, so a
+// dir of neither shape would fall between them.
+const owedPhaseRe = (track) => (track === 'release-readiness' ? /^t\d+$/ : /^phase-\d+$/);
 // The one fate field each status requires, its value shape, and the shape's
 // description; a fate field on any other status is refused (iff).
 const OWED_FATE = {
@@ -266,8 +270,8 @@ async function discoverOwed(findings) {
     const owedAbs = path.join(REPO_ROOT, OWED_ROOT, t, 'owed');
     const phases = await readdir(owedAbs, { withFileTypes: true }).catch(() => []);
     for (const ph of phases.filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
-      if (!OWED_SEGMENT_RE.test(t) || !OWED_SEGMENT_RE.test(ph)) {
-        findings.push({ rel: `${OWED_ROOT}/${t}/owed/${ph}`, line: 0, msg: 'an owed dir is docs/prds/<track>/owed/<phase>/ with lower-kebab segments' });
+      if (!OWED_SEGMENT_RE.test(t) || !owedPhaseRe(t).test(ph)) {
+        findings.push({ rel: `${OWED_ROOT}/${t}/owed/${ph}`, line: 0, msg: 'an owed dir is docs/prds/<track>/owed/phase-N/, or docs/prds/release-readiness/owed/tN/' });
         continue;
       }
       const name = `owed/${t}/${ph}`;
@@ -338,14 +342,14 @@ async function lintOwedClose(owed, futures, findings) {
     for (const doc of docs) byOwedId.set(`${name}/${doc.id}`, doc);
     if (!readme) continue;
     const row = rows.get(name);
-    if (/^phase-\d+$/.test(CORPORA[name].phase)) {
+    if (CORPORA[name].track !== 'release-readiness') {
       if (row && (readme.phase !== 'Closed' || readme.closedAt !== row)) {
         findings.push({ rel: readme.rel, line: readme.phaseLine, msg: `docs/versioning.md records the ${name.slice(5)} close at ${row}: this dir must say \`Phase: Closed\` with \`Closed-at: ${row}\`` });
       } else if (!row && readme.phase === 'Closed') {
         findings.push({ rel: readme.rel, line: readme.phaseLine, msg: `Phase: Closed, but docs/versioning.md has no \`${name.slice(5)} close\` row (the bump commit adds both)` });
       }
     }
-    if (!/^phase-\d+$/.test(CORPORA[name].phase) && ws[0] >= 1) {
+    if (CORPORA[name].track === 'release-readiness' && ws[0] >= 1) {
       for (const doc of docs.filter((d) => d.status === 'Owed')) {
         findings.push({ rel: doc.rel, line: doc.fields.get('Status').line, msg: `Status: Owed at workspace ${ws.join('.')}: a release-readiness track's items take their fates by its gate's cut (BETA-6 / REL-9), and none stays Owed past 1.0.0` });
       }

@@ -144,12 +144,17 @@ test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (
     [`${P8}/07-x.md`]: item('08', 'Owed'),
     [`${P8}/09-y.md`]: item('09', 'Owed').replace('owed/gortyn/phase-8/09', 'owed/gortyn/phase-7/09'),
     'docs/prds/gortyn/owed/Phase_9/README.md': '# x\n',
+    'docs/prds/gortyn/owed/phase-8-capstone/README.md': '# x\n',
+    'docs/prds/release-readiness/owed/phase-1/README.md': '# x\n',
+    'docs/prds/byzantion/owed/t8/README.md': '# x\n',
   };
   const { msgs } = await lint(t, { files });
   assertFinding(msgs, /100-big\.md:0: filename must match NN-<lower-kebab-slug>\.md \(2-digit/);
   assertFinding(msgs, /07-x\.md:1: H1 number 08 does not match filename number 07/);
   assertFinding(msgs, /09-y\.md:1: first content line must be `# owed\/gortyn\/phase-8\/NN — Title`/);
-  assertFinding(msgs, /owed\/Phase_9:0: an owed dir is docs\/prds\/<track>\/owed\/<phase>\//);
+  for (const dir of ['gortyn/owed/Phase_9', 'gortyn/owed/phase-8-capstone', 'release-readiness/owed/phase-1', 'byzantion/owed/t8']) {
+    assertFinding(msgs, new RegExp(`${dir}:0: an owed dir is docs/prds/<track>/owed/phase-N/, or docs/prds/release-readiness/owed/tN/`));
+  }
 });
 
 test('the index ceiling clamps at 99', async (t) => {

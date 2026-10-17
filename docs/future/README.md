@@ -659,7 +659,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0313: unfiled -->
 
-<!-- future/0314: unfiled -->
+**[0314](./0314-touched-follows-renamed-pins.md)** `evidence.mjs touched` stops guarding a pin after its rename — Open · hardening. Not blocking. Revisit when a cited test is first renamed under a closed record, or before the `1.0.0` cut, whichever comes first.
 
 <!-- future/0315: unfiled -->
 
