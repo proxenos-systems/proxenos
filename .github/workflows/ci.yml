@@ -2595,6 +2595,16 @@ jobs:
           [ "$before" = "$(snap)" ] || { echo "the self-test wrote into the repository GIT_DIR named"; exit 1; }
       - name: evidence records
         run: node tools/evidence/evidence.mjs validate
+      - name: evidence touched
+        # A change that edits or deletes a test a registered record's close
+        # texts cite (a pin) needs a `Re-verified:` trailer in the range
+        # (tools/evidence/README.md "touched"): CI re-runs a pin, but cannot
+        # see one weakened together with the code it pins. A PR diffs from its
+        # base branch, a queue entry from the queue's base; pushes have none.
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha }}
+        run: node tools/evidence/evidence.mjs touched "$BASE" HEAD
 
   agent-hooks:
     # Self-tests for the PreToolUse hooks under .claude/hooks/. Every hook
