@@ -831,9 +831,14 @@ async function cmdSync({ dryRun, expectClean }) {
   // Lint is a hard precondition: on any schema/duplicate-ID failure the sync
   // exits nonzero with ZERO API writes (a duplicate ID on main must surface as
   // a red tracker.yml run, never as issue flapping).
+  //
+  // Only a corpus with an `issue` spec is mirrored. The phase-owed corpora have
+  // none, so an untriaged deferral never becomes a public issue; only its
+  // promotion to docs/future/ does (pinned by sync.test.mjs).
   const findings = [];
   const docs = [];
-  for (const scope of SCOPES) {
+  const mirrored = [...SCOPES, ...(await discoverOwed(findings))].filter((name) => CORPORA[name].issue);
+  for (const scope of mirrored) {
     const loaded = await loadCorpus(scope, findings);
     await checkOrWriteIndex(scope, loaded, { write: false }, findings);
     docs.push(...loaded);
@@ -863,7 +868,7 @@ async function cmdSync({ dryRun, expectClean }) {
       const marker = (issue.body ?? '').match(MARKER_RE);
       if (marker) {
         const id = marker[1];
-        if (!SCOPES.includes(id.split('/')[0])) continue; // out-of-scope corpus: leave alone
+        if (!mirrored.includes(id.split('/')[0])) continue; // out-of-scope corpus: leave alone
         const prev = byMarker.get(id);
         if (!prev) {
           byMarker.set(id, issue);
@@ -1415,7 +1420,7 @@ async function cmdLint() {
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
-  // The shape, changelog, index, owed and context-footprint fixtures ride this
+  // The shape, changelog, index, owed, sync and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails.
   for (const [cmd, args] of [
@@ -1423,6 +1428,7 @@ async function cmdLint() {
     ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
     ['node', ['--test', 'tools/tracker/index.test.mjs']],
     ['node', ['--test', 'tools/tracker/owed.test.mjs']],
+    ['node', ['--test', 'tools/tracker/sync.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1442,7 +1448,7 @@ async function cmdLint() {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, tools/context-footprint/test_*.py)');
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
