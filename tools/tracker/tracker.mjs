@@ -15,6 +15,8 @@
 //           region stays hand-written.
 //           Also: the CLAUDE.md checklist shape, and the CHANGELOG fragments
 //           (tools/release/changelog.mjs `lintChangelog`).
+//   triage  print one phase-owed dir's items with their fates (the close
+//           triage's table; tools/tracker/README.md "Phase-owed items").
 //   sync    reconcile GitHub issues to the docs (one issue per doc, identity
 //           via a body marker, one-way — manual issue edits are drift and get
 //           reverted). Runs from tracker.yml on pushes to main + a daily cron.
@@ -26,19 +28,22 @@
 // The schema this enforces is documented in tools/tracker/README.md.
 
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import process from 'node:process';
-import { FRAGMENT_DIR, lintChangelog } from '../release/changelog.mjs';
+import { FRAGMENT_DIR, lintChangelog, workspaceVersion } from '../release/changelog.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 
-// Corpus scope switch: lint, index, and sync are all gated by this one list.
-// A new corpus joins by adding its CORPORA config and its name here — the
-// switch moves in the same commit as that corpus's normalization, never before
-// (an unnormalized corpus fails the schema by construction).
+// Corpus scope switch for the flat corpora: lint, index, and sync are all gated
+// by this one list. A new corpus joins by adding its CORPORA config and its name
+// here — the switch moves in the same commit as that corpus's normalization,
+// never before (an unnormalized corpus fails the schema by construction). The
+// phase-owed corpora are not listed: they are discovered per phase dir
+// (`discoverOwed`), linted and indexed, and never mirrored.
 const SCOPES = ['decisions', 'future'];
 
 const INDEX_BEGIN = '<!-- tracker:index:begin -->';
@@ -52,7 +57,9 @@ const INDEX_END = '<!-- tracker:index:end -->';
 // every PR that moves it computes the same new ceiling, so their tails match.
 // The margin must exceed the IDs concurrent PRs file past main's newest: over
 // main's 60 days to 2026-10-08 one merge filed at most 20 futures (151 in all,
-// and 8 ADRs). The grid only sets how often the tail moves.
+// and 8 ADRs). The grid only sets how often the tail moves. These are the
+// 4-digit corpora's; a corpus may set its own `slotGrid`/`slotMargin`/`maxId`
+// (the 2-digit owed dirs do).
 const INDEX_SLOT_GRID = 50;
 const INDEX_SLOT_MARGIN = 25;
 
@@ -108,18 +115,10 @@ const CORPORA = {
     severityEnum: ['trivial', 'low', 'minor', 'moderate', 'medium'],
     singleLine: ['Status'],
     validate(doc, fields, fail) {
-      const kind = fields.get('Kind');
-      if (!kind) {
-        fail(doc.bqStart + 1, `missing \`> **Kind:** <${this.kindEnum.join('|')}>\``);
-      } else if (!this.kindEnum.includes(kind.value)) {
-        fail(kind.line, `Kind must be exactly one of ${this.kindEnum.join(' | ')} (got \`${kind.value}\`)`);
-      }
-      const sev = fields.get('Severity');
-      if (sev && !this.severityEnum.includes(sev.value)) {
-        fail(sev.line, `Severity must be one of ${this.severityEnum.join(' | ')} (got \`${sev.value}\`)`);
-      }
-      if (!sev && kind?.value === 'defect') {
-        fail(kind.line, 'Kind: defect requires a `> **Severity:** …` line');
+      validateKindSeverity(this, doc, fields, fail);
+      const origin = fields.get('Origin');
+      if (origin && !OWED_ID_RE.test(origin.value)) {
+        fail(origin.line, `Origin must be the promoted owed item, \`owed/<track>/<phase>/NN\` (got \`${origin.value}\`)`);
       }
       const blocking = fields.get('Blocking');
       if (!blocking?.value) {
@@ -152,6 +151,256 @@ const CORPORA = {
   },
 };
 
+// The future Kind/Severity rule, shared with the owed corpora (an owed item is a
+// future-in-waiting, so it is classified the same way).
+function validateKindSeverity(corpus, doc, fields, fail) {
+  const kind = fields.get('Kind');
+  if (!kind) {
+    fail(doc.bqStart + 1, `missing \`> **Kind:** <${corpus.kindEnum.join('|')}>\``);
+  } else if (!corpus.kindEnum.includes(kind.value)) {
+    fail(kind.line, `Kind must be exactly one of ${corpus.kindEnum.join(' | ')} (got \`${kind.value}\`)`);
+  }
+  const sev = fields.get('Severity');
+  if (sev && !corpus.severityEnum.includes(sev.value)) {
+    fail(sev.line, `Severity must be one of ${corpus.severityEnum.join(' | ')} (got \`${sev.value}\`)`);
+  }
+  if (!sev && kind?.value === 'defect') {
+    fail(kind.line, 'Kind: defect requires a `> **Severity:** …` line');
+  }
+}
+
+// --- phase-owed corpora -------------------------------------------------------
+//
+// A deferral found during a phase is filed under the phase's own path, never as
+// docs/future/NNNN, until the phase's close triage gives it a fate (grammar:
+// tools/tracker/README.md "Phase-owed items"). One corpus per discovered dir
+// docs/prds/<track>/owed/<phase>/. No `issue` spec: an owed item never becomes a
+// GitHub issue — only its promotion to a future does.
+
+const OWED_ROOT = 'docs/prds';
+const OWED_ID_RE = /^owed\/([a-z0-9-]+)\/([a-z0-9-]+)\/(\d{2})$/;
+const OWED_SEGMENT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// The one fate field each status requires, its value shape, and the shape's
+// description; a fate field on any other status is refused (iff).
+const OWED_FATE = {
+  Fixed: ['Fixed', /^\S.* \(\d{4}-\d{2}-\d{2}\) — \S/, '<PR or sha> (YYYY-MM-DD) — <close-text line>'],
+  'Follow-up': ['Follow-up', /^\S/, '<kickoff path | PR #N>'],
+  Accepted: ['Accepted', /^\S.* — \S/, '<where the residual is stated> — <note>'],
+  Promoted: ['Promoted-to', /^future\/\d{4}$/, 'future/NNNN'],
+};
+
+function owedCorpus(track, phase) {
+  const name = `owed/${track}/${phase}`;
+  return {
+    dir: `${OWED_ROOT}/${track}/owed/${phase}`,
+    track,
+    phase,
+    owed: true,
+    h1: new RegExp(`^# ${name}/(\\d{2}) — (.+)$`),
+    h1Shape: `# ${name}/NN — Title`,
+    idWidth: 2,
+    fileFilter: /^\d+-.+\.md$/,
+    fileNote: ' (2-digit: an owed dir holds at most 99 items)',
+    // The 4-digit corpora's 50/25 scaled to two digits: up to ten items filed
+    // past the newest by concurrent sub-PRs land on pre-slotted lines, and the
+    // placeholder tail stays short. Not measured per phase; the margin rule
+    // above (concurrent filings must stay under it) is what to re-check.
+    slotGrid: 10,
+    slotMargin: 10,
+    maxId: 99,
+    statusEnum: ['Owed', 'Fixed', 'Follow-up', 'Accepted', 'Promoted'],
+    kindEnum: CORPORA.future.kindEnum,
+    severityEnum: CORPORA.future.severityEnum,
+    // second-opinion = review-fix rule A, fix-optimization = rule B (the
+    // builder agents' "Review-fix rounds"); cost and later-phase cover the rest.
+    owedBecauseEnum: ['second-opinion', 'fix-optimization', 'cost', 'later-phase'],
+    singleLine: ['Status'],
+    validate(doc, fields, fail) {
+      validateKindSeverity(this, doc, fields, fail);
+      const because = fields.get('Owed-because');
+      if (!because) {
+        fail(doc.bqStart + 1, `missing \`> **Owed-because:** <${this.owedBecauseEnum.join('|')}>\``);
+      } else if (!this.owedBecauseEnum.includes(because.value)) {
+        fail(because.line, `Owed-because must be exactly one of ${this.owedBecauseEnum.join(' | ')} (got \`${because.value}\`)`);
+      }
+      const filed = fields.get('Filed');
+      if (!filed) {
+        fail(doc.bqStart + 1, 'missing `> **Filed:** YYYY-MM-DD — <source: round, PR or builder>`');
+      } else if (!/^\d{4}-\d{2}-\d{2} — \S/.test(filed.value)) {
+        fail(filed.line, `Filed must be \`YYYY-MM-DD — <source>\` (got \`${filed.value}\`)`);
+      }
+      for (const [status, [field, shape, describe]] of Object.entries(OWED_FATE)) {
+        const f = fields.get(field);
+        if (doc.status === status) {
+          if (!f) fail(fields.get('Status').line, `Status: ${status} requires \`> **${field}:** ${describe}\``);
+          else if (!shape.test(f.value)) fail(f.line, `${field} must be \`${describe}\` (got \`${f.value}\`)`);
+        } else if (f) {
+          fail(f.line, `\`${field}:\` belongs only on Status: ${status} (this item is ${doc.status})`);
+        }
+      }
+      // A promoted item is a tombstone: the future holds the content, the owed
+      // path keeps resolving through one pointer line.
+      if (doc.status === 'Promoted') {
+        const body = doc.text.split('\n').slice(doc.bqEnd).filter((l) => l.trim() !== '');
+        if (body.length !== 1) {
+          fail(doc.bqEnd + 1, `a Promoted item is a tombstone: its body is one nonblank line (found ${body.length}); the content moves to the future`);
+        }
+      }
+    },
+    slot: (id) => `${name}/${id}`,
+    indexEntry: (doc) => {
+      const facets = [doc.status, doc.fields.get('Kind')?.value, doc.fields.get('Severity')?.value, doc.fields.get('Owed-because')?.value];
+      const [field] = OWED_FATE[doc.status] ?? [];
+      const fate = field && doc.fields.get(field)?.value ? ` ${field}: ${doc.fields.get(field).value}` : '';
+      return `**[${doc.id}](./${doc.file})** ${doc.title} — ${facets.filter(Boolean).join(' · ')}.${fate}`;
+    },
+  };
+}
+
+// Registers one corpus per docs/prds/<track>/owed/<phase>/ dir and returns
+// their names. A malformed segment is a finding, never a silent skip.
+async function discoverOwed(findings) {
+  const names = [];
+  const tracks = await readdir(path.join(REPO_ROOT, OWED_ROOT), { withFileTypes: true }).catch(() => []);
+  for (const t of tracks.filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+    const owedAbs = path.join(REPO_ROOT, OWED_ROOT, t, 'owed');
+    const phases = await readdir(owedAbs, { withFileTypes: true }).catch(() => []);
+    for (const ph of phases.filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+      if (!OWED_SEGMENT_RE.test(t) || !OWED_SEGMENT_RE.test(ph)) {
+        findings.push({ rel: `${OWED_ROOT}/${t}/owed/${ph}`, line: 0, msg: 'an owed dir is docs/prds/<track>/owed/<phase>/ with lower-kebab segments' });
+        continue;
+      }
+      const name = `owed/${t}/${ph}`;
+      CORPORA[name] ??= owedCorpus(t, ph);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+// The dir README's header: `# owed/<track>/<phase> — owed items`, then
+// `> **Phase:** Open | Closed` and `> **Closed-at:** X.Y.Z` iff Closed.
+function parseOwedReadme(name, text, findings) {
+  const rel = `${CORPORA[name].dir}/README.md`;
+  const fail = (line, msg) => findings.push({ rel, line, msg });
+  const lines = text.split('\n');
+  let i = 0;
+  while (i < lines.length && lines[i].trim() === '') i++;
+  if (lines[i] !== `# ${name} — owed items`) {
+    fail(i + 1, `first content line must be \`# ${name} — owed items\``);
+    return null;
+  }
+  i++;
+  while (i < lines.length && lines[i].trim() === '') i++;
+  const fields = new Map();
+  const bqStart = i;
+  for (; i < lines.length && lines[i].startsWith('>'); i++) {
+    const m = lines[i].match(FIELD_RE);
+    if (m && !fields.has(m[1])) fields.set(m[1], { value: m[2].trim(), line: i + 1 });
+  }
+  const phase = fields.get('Phase');
+  if (!phase || phase.line !== bqStart + 1 || !['Open', 'Closed'].includes(phase.value)) {
+    fail(bqStart + 1, 'the H1 is followed by `> **Phase:** Open | Closed` (first blockquote line, bare value)');
+    return null;
+  }
+  const closedAt = fields.get('Closed-at');
+  if (phase.value === 'Closed' && !/^\d+\.\d+\.\d+$/.test(closedAt?.value ?? '')) {
+    fail(phase.line, 'Phase: Closed requires `> **Closed-at:** X.Y.Z` (the close\'s version)');
+  }
+  if (phase.value === 'Open' && closedAt) fail(closedAt.line, '`Closed-at:` belongs only on Phase: Closed');
+  return { rel, phase: phase.value, phaseLine: phase.line, closedAt: closedAt?.value ?? null };
+}
+
+// The close rules (tools/tracker/README.md "The close triage"):
+//   1. a Closed dir holds no item still `Owed`;
+//   2. a `<track>/phase-N close` row in docs/versioning.md's table ⇔ that phase
+//      dir is Closed at the row's version (so the bump commit closes it);
+//   3. once the workspace minor is past a dir's Closed-at, a `Follow-up` left
+//      there is a finding — fix it (Fixed, citing the PR) or promote it;
+//   4. a release-readiness track has no versioning row: its cut's checklist
+//      (BETA-6 / REL-9) closes it, and from workspace 1.0.0 on any item still
+//      `Owed` in such a dir is a finding (operator ruling 2026-10-17);
+// plus the promotion cross-check, both directions: Promoted-to names a future
+// whose Origin names the item back, and every future Origin is such an item.
+async function lintOwedClose(owed, futures, findings) {
+  const versioning = await readFile(path.join(REPO_ROOT, 'docs/versioning.md'), 'utf8').catch(() => '');
+  const rows = new Map();
+  for (const m of versioning.matchAll(/^\| `(\d+\.\d+\.\d+)` \| ([a-z0-9-]+)\/(phase-\d+) close\b/gm)) {
+    rows.set(`owed/${m[2]}/${m[3]}`, m[1]);
+  }
+  const ws = (workspaceVersion(REPO_ROOT) ?? '').split('.').map(Number);
+  const pastMinor = (v) => {
+    const [maj, min] = v.split('.').map(Number);
+    return ws[0] > maj || (ws[0] === maj && ws[1] > min);
+  };
+  const byOwedId = new Map();
+  for (const { name, readme, docs } of owed) {
+    for (const doc of docs) byOwedId.set(`${name}/${doc.id}`, doc);
+    if (!readme) continue;
+    const row = rows.get(name);
+    if (/^phase-\d+$/.test(CORPORA[name].phase)) {
+      if (row && (readme.phase !== 'Closed' || readme.closedAt !== row)) {
+        findings.push({ rel: readme.rel, line: readme.phaseLine, msg: `docs/versioning.md records the ${name.slice(5)} close at ${row}: this dir must say \`Phase: Closed\` with \`Closed-at: ${row}\`` });
+      } else if (!row && readme.phase === 'Closed') {
+        findings.push({ rel: readme.rel, line: readme.phaseLine, msg: `Phase: Closed, but docs/versioning.md has no \`${name.slice(5)} close\` row (the bump commit adds both)` });
+      }
+    }
+    if (!/^phase-\d+$/.test(CORPORA[name].phase) && ws[0] >= 1) {
+      for (const doc of docs.filter((d) => d.status === 'Owed')) {
+        findings.push({ rel: doc.rel, line: doc.fields.get('Status').line, msg: `Status: Owed at workspace ${ws.join('.')}: a release-readiness track's items take their fates by its gate's cut (BETA-6 / REL-9), and none stays Owed past 1.0.0` });
+      }
+    }
+    if (readme.phase !== 'Closed') continue;
+    for (const doc of docs) {
+      if (doc.status === 'Owed') {
+        findings.push({ rel: doc.rel, line: doc.fields.get('Status').line, msg: 'Status: Owed in a Closed phase — the close triage gives every item a fate (Fixed | Follow-up | Accepted | Promoted)' });
+      }
+      if (doc.status === 'Follow-up' && readme.closedAt && pastMinor(readme.closedAt)) {
+        findings.push({ rel: doc.rel, line: doc.fields.get('Status').line, msg: `Follow-up outlived the next close (closed at ${readme.closedAt}, workspace now ${ws.join('.')}): mark it Fixed citing the PR, or promote it` });
+      }
+    }
+  }
+  const futureById = new Map(futures.map((d) => [d.id, d]));
+  for (const [id, doc] of byOwedId) {
+    if (doc.status !== 'Promoted') continue;
+    const to = doc.fields.get('Promoted-to');
+    const target = futureById.get(to?.value.slice('future/'.length));
+    if (!to) continue; // already a fate-field finding
+    if (!target) {
+      findings.push({ rel: doc.rel, line: to.line, msg: `Promoted-to names ${to.value}, which does not exist` });
+    } else if (target.fields.get('Origin')?.value !== id) {
+      findings.push({ rel: doc.rel, line: to.line, msg: `${to.value} must carry \`> **Origin:** ${id}\` (it points back at its tombstone)` });
+    }
+  }
+  for (const fut of futures) {
+    const origin = fut.fields.get('Origin');
+    if (!origin || !OWED_ID_RE.test(origin.value)) continue; // shape is the future schema's finding
+    const src = byOwedId.get(origin.value);
+    if (src?.status !== 'Promoted' || src.fields.get('Promoted-to')?.value !== `future/${fut.id}`) {
+      findings.push({ rel: fut.rel, line: origin.line, msg: `Origin names ${origin.value}, which must exist with \`Status: Promoted\` and \`Promoted-to: future/${fut.id}\`` });
+    }
+  }
+}
+
+// Loads every owed dir: its items, its README header, and its index region.
+async function loadOwed(findings, { write }) {
+  const owed = [];
+  for (const name of await discoverOwed(findings)) {
+    const docs = await loadCorpus(name, findings);
+    const readmeRel = `${CORPORA[name].dir}/README.md`;
+    const text = await readFile(path.join(REPO_ROOT, readmeRel), 'utf8').catch(() => null);
+    if (text === null) {
+      findings.push({ rel: readmeRel, line: 0, msg: `an owed dir needs a README: \`# ${name} — owed items\`, \`> **Phase:** Open\`, then the index markers` });
+      owed.push({ name, docs, readme: null });
+      continue;
+    }
+    const readme = parseOwedReadme(name, text, findings);
+    const wrote = await checkOrWriteIndex(name, docs, { write }, findings);
+    owed.push({ name, docs, readme, wrote });
+  }
+  return owed;
+}
+
 // --- parsing ----------------------------------------------------------------
 
 // A doc's machine-read surface is its H1 plus the metadata blockquote directly
@@ -170,9 +419,10 @@ function parseDoc(corpusName, file, text, findings) {
   const lines = text.split('\n');
   const fail = (line, msg) => findings.push({ rel, line, msg });
 
-  const idFromName = file.match(/^(\d{4})-[a-z0-9-]+\.md$/)?.[1];
+  const width = corpus.idWidth ?? 4;
+  const idFromName = file.match(new RegExp(`^(\\d{${width}})-[a-z0-9-]+\\.md$`))?.[1];
   if (!idFromName) {
-    fail(0, 'filename must match NNNN-<lower-kebab-slug>.md');
+    fail(0, `filename must match ${'N'.repeat(width)}-<lower-kebab-slug>.md${corpus.fileNote ?? ''}`);
     return null;
   }
 
@@ -265,6 +515,7 @@ function parseDoc(corpusName, file, text, findings) {
     date: fields.get('Date')?.value ?? null,
     fields,
     bqStart,
+    bqEnd: i, // the first line after the blockquote (0-based)
     // Retained for the issue mirror: the doc's full text IS the issue body, so
     // the item reads on GitHub without a round trip to the repo.
     text,
@@ -281,9 +532,11 @@ async function loadCorpus(corpusName, findings) {
   const entries = await readdir(dirAbs, { withFileTypes: true });
   // Top-level regular NNNN-*.md files only: README.md is the index, and
   // digit-prefixed *directories* (0013-evidence/, 0023-evidence/) hold
-  // non-tracked material.
+  // non-tracked material. An owed dir takes every digit-prefixed file, so a
+  // 3-digit one is refused by parseDoc rather than skipped.
+  const fileRe = corpus.fileFilter ?? /^\d{4}-.+\.md$/;
   const files = entries
-    .filter((e) => e.isFile() && /^\d{4}-.+\.md$/.test(e.name))
+    .filter((e) => e.isFile() && fileRe.test(e.name))
     .map((e) => e.name)
     .sort();
 
@@ -318,12 +571,14 @@ function renderIndex(corpusName, docs) {
     byNumber.set(n, [...(byNumber.get(n) ?? []), doc]); // a duplicate ID is a lint finding; keep both
   }
   const newest = Math.max(0, ...byNumber.keys());
-  const ceiling = (Math.floor((newest + INDEX_SLOT_MARGIN) / INDEX_SLOT_GRID) + 1) * INDEX_SLOT_GRID;
+  const grid = corpus.slotGrid ?? INDEX_SLOT_GRID;
+  const margin = corpus.slotMargin ?? INDEX_SLOT_MARGIN;
+  const ceiling = Math.min(corpus.maxId ?? Infinity, (Math.floor((newest + margin) / grid) + 1) * grid);
   const lines = [];
   for (let n = Math.min(1, ...byNumber.keys()); n <= ceiling; n++) {
     const filed = byNumber.get(n);
     if (filed) lines.push(...filed.map((d) => corpus.indexEntry(d)));
-    else lines.push(`<!-- ${corpus.slot(String(n).padStart(4, '0'))}: unfiled -->`);
+    else lines.push(`<!-- ${corpus.slot(String(n).padStart(corpus.idWidth ?? 4, '0'))}: unfiled -->`);
   }
   return [INDEX_BEGIN, ...lines, INDEX_END].join('\n\n');
 }
@@ -1136,24 +1391,38 @@ function report(findings) {
   }
 }
 
-async function cmdLint() {
-  const findings = [];
+// Every tracked corpus's schema and index, the owed dirs, and their close
+// rules. Exported for owed.test.mjs, which imports a copy of this file placed
+// in a throwaway repo (REPO_ROOT follows the file).
+export async function lintCorpora(findings) {
   let total = 0;
+  let futures = [];
   for (const scope of SCOPES) {
     const docs = await loadCorpus(scope, findings);
     total += docs.length;
+    if (scope === 'future') futures = docs;
     await checkOrWriteIndex(scope, docs, { write: false }, findings);
   }
+  const owed = await loadOwed(findings, { write: false });
+  await lintOwedClose(owed, futures, findings);
+  return { total, owed };
+}
+
+async function cmdLint() {
+  const findings = [];
+  const { total, owed } = await lintCorpora(findings);
+  const owedItems = owed.reduce((n, o) => n + o.docs.length, 0);
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
-  // The shape, changelog, index and context-footprint fixtures ride this
+  // The shape, changelog, index, owed and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails.
   for (const [cmd, args] of [
     ['node', ['--test', 'tools/tracker/shape.test.mjs']],
     ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
     ['node', ['--test', 'tools/tracker/index.test.mjs']],
+    ['node', ['--test', 'tools/tracker/owed.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1165,15 +1434,15 @@ async function cmdLint() {
   }
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite, claude-md shape, changelog`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, owed, cite, claude-md shape, changelog`);
     process.exit(1);
   }
-  console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')})`);
+  console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')}; ${owedItems} owed item(s) in ${owed.length} phase dir(s))`);
   console.log(`tracker cite: OK (${citeSummary(cite)})`);
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, tools/context-footprint/test_*.py)');
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
@@ -1194,9 +1463,40 @@ async function cmdIndex() {
     const wrote = await checkOrWriteIndex(scope, docs, { write: true }, findings);
     console.log(`${CORPORA[scope].dir}/README.md: ${wrote ? 'regenerated' : 'unchanged'}`);
   }
+  for (const { name, readme, wrote } of await loadOwed(findings, { write: true })) {
+    if (readme) console.log(`${CORPORA[name].dir}/README.md: ${wrote ? 'regenerated' : 'unchanged'}`);
+  }
   if (findings.length > 0) {
     report(findings);
     console.error('\ntracker index: schema findings above — index written from parseable docs only');
+    process.exit(1);
+  }
+}
+
+// The close triage's table: every item of one owed dir with its fate, for the
+// operator to rule on. Read-only; exits 1 on that dir's schema findings.
+async function cmdTriage(target) {
+  const findings = [];
+  const name = `owed/${target ?? ''}`;
+  const owed = (await loadOwed(findings, { write: false })).find((o) => o.name === name);
+  if (!owed) {
+    console.error(`tracker triage: no owed dir ${OWED_ROOT}/${(target ?? '<track>/<phase>').replace('/', '/owed/')}/ (usage: triage <track>/<phase>)`);
+    process.exit(1);
+  }
+  const mine = findings.filter((f) => f.rel.startsWith(`${CORPORA[name].dir}/`));
+  console.log(`${name} — Phase: ${owed.readme?.phase ?? '?'}${owed.readme?.closedAt ? ` (closed at ${owed.readme.closedAt})` : ''}`);
+  const rows = owed.docs.map((d) => {
+    const [field] = OWED_FATE[d.status] ?? [];
+    return [d.id, d.status ?? '?', d.fields.get('Kind')?.value ?? '?', d.fields.get('Owed-because')?.value ?? '?', (field && d.fields.get(field)?.value) || '—', d.title];
+  });
+  const head = ['NN', 'Status', 'Kind', 'Owed-because', 'Fate', 'Title'];
+  const widths = head.map((h, c) => Math.min(48, Math.max(h.length, ...rows.map((r) => r[c].length))));
+  const cell = (v, c) => (c === head.length - 1 ? v : (v.length > widths[c] ? `${v.slice(0, widths[c] - 1)}…` : v.padEnd(widths[c])));
+  for (const r of [head, ...rows]) console.log(`  ${r.map(cell).join('  ')}`);
+  const untriaged = owed.docs.filter((d) => d.status === 'Owed').length;
+  console.log(`\n${owed.docs.length} item(s); ${untriaged} still Owed (each needs a fate: Fixed | Follow-up | Accepted | Promoted)`);
+  if (mine.length > 0) {
+    report(mine);
     process.exit(1);
   }
 }
@@ -1207,16 +1507,29 @@ USAGE
   node tools/tracker/tracker.mjs lint     validate doc schemas + index freshness + citations (CI: docs-tracker)
   node tools/tracker/tracker.mjs cite     citation/containment/constant checks alone (runs inside lint)
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
+  node tools/tracker/tracker.mjs triage <track>/<phase>
+                                          print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                           reconcile GitHub issues to the docs (CI: tracker.yml;
                                           needs GH_TOKEN/GITHUB_TOKEN or a local gh login)
 `;
 
+// The CLI runs only when this file is the entry point, so a test can import it.
+const isMain = (() => {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
 const cmd = process.argv[2];
 const flags = process.argv.slice(3);
-if (cmd === 'lint') await cmdLint();
+if (!isMain) {
+  // imported
+} else if (cmd === 'lint') await cmdLint();
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
+else if (cmd === 'triage') await cmdTriage(flags[0]);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });
 else {
