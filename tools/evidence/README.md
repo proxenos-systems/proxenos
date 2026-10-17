@@ -190,7 +190,10 @@ diff from `merge-base(<base>, <head>)` and:
   operator ruling <YYYY-MM-DD>`. Only a ruling may name the record alone and
   cover all its pins. "CI run" is refused: CI passing a pin weakened with its
   code is the failure this exists for. A refused line is listed and covers
-  nothing;
+  nothing. A flag on a claim a later milestone deliberately superseded (a
+  refusal removed, a bound moved) is neither a splice nor `mechanical:`: it
+  takes `operator ruling <date> — superseded by <milestone>`, because changing
+  a closed claim is the operator's call;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
 
