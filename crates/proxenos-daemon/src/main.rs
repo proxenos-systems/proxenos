@@ -8,7 +8,8 @@
 //! SIGTERM trigger a graceful shutdown: cancel the per-task
 //! cancellation token, drop the listener (which unlinks the socket
 //! and discovery file), drain in-flight handlers (with a 30 s
-//! timeout), then close the store pool to flush WAL.
+//! timeout), then close the store pool to flush WAL; the runtime then
+//! waits at most `RUNTIME_SHUTDOWN_BOUND` for its blocking jobs.
 
 // byzantion/3.2: the mesh-ingress halves — the kernel-wrapping A2aHandler
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
@@ -101,8 +102,78 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> anyhow::Result<()> {
+/// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
+/// so that its shutdown is bounded (Astra review A8-04). Every platform.
+fn main() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed building the Runtime");
+    run_then_shut_down(runtime, daemon_main())
+}
+
+/// How long the process waits at exit for the runtime's blocking jobs, once
+/// [`daemon_main`] has drained and closed the store (Astra review A8-04).
+/// It bounds only that post-drain wait: the drain (up to 30 s) and the store
+/// close come before it, so it does not bound the exit as a whole.
+///
+/// Dropping the runtime waits for them FOREVER (tokio's `Runtime`, §Shutdown:
+/// "The `Drop` implementation waits forever for this"), and an upstream open
+/// or owner read that `agent::upstream::open_checked`'s timer abandoned
+/// (gortyn/phase-8 review W52's residual) can stall for as long as the OS
+/// call does. One such job would hold proxd after "shutdown complete", so the
+/// fail-stop's non-zero exit (W14) and the seat wrapper's restart behind it
+/// would never come.
+///
+/// By the time this applies the drain has run, the store is closed, and the
+/// shutdown drops every task still pending, so nothing reads what a blocking
+/// job still running returns. Every blocking job `proxenos-daemon`'s own code
+/// starts is a read (the agent pipe's open and owner, the pin store, the
+/// enrollment, the sheet's `known_hosts`, the grant-set poll). The library
+/// crates proxd links do run blocking WRITES on the same pool — the
+/// keyring's put and delete, the container door's refusal-notice write,
+/// Firecracker's cgroup create, remove and sweep on Linux — but each is
+/// awaited by its caller, so one is still running here only if the drain's
+/// 30 s timeout aborted that caller, and it then gets at most this bound.
+/// The worst a cut one leaves is an orphaned keychain item (no worse than
+/// before: its aborted caller writes no metadata row either), a stray staged
+/// notice file, or an empty cgroup that the next start sweeps.
+///
+/// The bound is the dial's own, [`agent::upstream::UPSTREAM_DIAL_BOUND`]
+/// (2.025 s), the deadline W52 set on the blocking job known to stall: an
+/// open started at the last instant before the drain still gets its whole
+/// budget before it is left behind. It is under launchd's default 5 s exit
+/// grace (measured, `docs/prds/gortyn/results/M6.5-real-fleet.md`; pinned by
+/// `the_bound_is_under_launchds_default_exit_grace`).
+const RUNTIME_SHUTDOWN_BOUND: Duration = agent::upstream::UPSTREAM_DIAL_BOUND;
+
+/// Run `body` to completion on `runtime`, then shut the runtime down waiting
+/// at most [`RUNTIME_SHUTDOWN_BOUND`] for its blocking jobs; a job still
+/// running then is left to the process's exit. `body`'s output is returned
+/// unchanged, so `main`'s exit status is [`daemon_main`]'s: `Ok` exits 0, the
+/// fail-stop's `bail!` non-zero. A panic out of `body` stays a panic, and the
+/// shutdown is bounded on that path too ([`BoundedShutdown`]).
+fn run_then_shut_down<T>(runtime: tokio::runtime::Runtime, body: impl Future<Output = T>) -> T {
+    let shutdown = BoundedShutdown(Some(runtime));
+    let runtime = shutdown.0.as_ref().expect("held until the guard drops");
+    runtime.block_on(body)
+}
+
+/// Shuts its runtime down with [`RUNTIME_SHUTDOWN_BOUND`] when dropped: after
+/// `block_on` returns, and also while a panic out of `block_on` unwinds, where
+/// a plain `Runtime` drop would wait forever on a stuck blocking job — the
+/// A8-04 hang again (Astra review A8-04, the local pre-check).
+struct BoundedShutdown(Option<tokio::runtime::Runtime>);
+
+impl Drop for BoundedShutdown {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BOUND);
+        }
+    }
+}
+
+async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
     // over the file, a clap default does not (v1.0/8.6, `config`).
@@ -277,6 +348,17 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // Astra review A8-02 and the pre-check: a grant set that is there but
+    // cannot be read (on Windows, one out of custody) refuses startup HERE —
+    // once the store holds the state directory in custody, and before any
+    // task is spawned or any sandbox reconciled, so the refusal leaves nothing
+    // to drain. Absent is the poller's to retry. Mesh seats only, like the
+    // poller that reads it.
+    #[cfg(feature = "mesh")]
+    if mesh_file.is_some() {
+        grants::refuse_grant_set_out_of_custody(&grant_settings.set_path).await?;
+    }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to
@@ -1736,12 +1818,13 @@ async fn main() -> anyhow::Result<()> {
         // the dormancy gate (contract resolution 1). The root it POSTs comes
         // from the started supervisor instead (R4b, below).
         let entitlement_inputs = (cfg.relay_urls.clone(), state_dir.join("mesh"));
-        // gortyn/1.1: the grant-set poller's inputs, captured for the same
+        // gortyn/1.1: the grant-set poller's cadence, captured for the same
         // reason — `start` consumes the config. `poll_interval` is ONE knob for
         // the snapshot and the grant set alike: a seat's two signed artifacts
         // arrive by the same courier and there is no reason for an operator to
-        // tune two cadences.
-        let grant_set_inputs = (cfg.root_pub_path.clone(), cfg.poll_interval);
+        // tune two cadences. Its root anchor is NOT captured: it is the
+        // supervisor's own (#676 round 1, below).
+        let grant_poll_interval = cfg.poll_interval;
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
@@ -1873,37 +1956,25 @@ async fn main() -> anyhow::Result<()> {
         // that honestly answers "nothing installed" instead of a task that
         // could only ever park. Install still runs in every ENFORCEMENT posture,
         // `off` included — posture is not the gate, enrollment is.
-        {
-            let (root_pub_path, poll_interval) = grant_set_inputs;
-            match std::fs::read(&root_pub_path) {
-                Ok(root_pub_sec1) => {
-                    tasks.spawn(grants::grant_set_file_task(
-                        grant_plane.clone(),
-                        audit.clone(),
-                        root_pub_sec1,
-                        grant_settings.set_path.clone(),
-                        poll_interval,
-                        // gortyn/1.1 Chunk D (ADR 0029 decision 4): the
-                        // install-triggered sweep — a strictly-newer install
-                        // wakes the supervisor's sweep so a revocation-by-
-                        // omission never waits out a poll tick.
-                        Some(supervisor.grant_sweep_client()),
-                        serve_agent,
-                        shutdown.clone(),
-                    ));
-                }
-                // Unreachable in practice — `start` above already hard-failed
-                // on an unreadable pinned root. Handled rather than unwrapped
-                // so a future reordering degrades to "no grant sets install"
-                // instead of a panic (the entitlement task's posture).
-                Err(e) => tracing::warn!(
-                    target: "grants",
-                    error = %e,
-                    path = %root_pub_path.display(),
-                    "pinned root unreadable; no grant set can be verified on this seat"
-                ),
-            }
-        }
+        //
+        // Its root anchor is the supervisor's own copy (#676 round 1): the bytes
+        // `start` read in custody, after the sharing retry, and anchored the
+        // install gate on, refusing startup had that read failed. ONE root: no
+        // second read that could disagree with it, or fail into a seat that
+        // runs with no poller and so denies every grant under `on`.
+        tasks.spawn(grants::grant_set_file_task(
+            grant_plane.clone(),
+            audit.clone(),
+            supervisor.root_pub_sec1(),
+            grant_settings.set_path.clone(),
+            grant_poll_interval,
+            // gortyn/1.1 Chunk D (ADR 0029 decision 4): the install-triggered
+            // sweep — a strictly-newer install wakes the supervisor's sweep so
+            // a revocation-by-omission never waits out a poll tick.
+            Some(supervisor.grant_sweep_client()),
+            serve_agent,
+            shutdown.clone(),
+        ));
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }
@@ -2627,6 +2698,22 @@ fn main_rs_code() -> String {
     code
 }
 
+/// Take a rig's seat directory into the daemon's custody on Windows (Astra
+/// review A8-02): the mesh root, snapshot and grant-set reads refuse a file,
+/// or a directory holding one, that grants anyone but this account and
+/// SYSTEM, and a bare temporary directory carries the profile's entries (the
+/// CI lane's grant `BUILTIN\Administrators`, review record §Corrections).
+/// Children that exist already take the new inheritable entries; ones written
+/// later inherit them. Nothing elsewhere. Mesh builds only, like every caller.
+#[cfg(all(test, feature = "mesh"))]
+pub(crate) fn custody_dir(dir: &std::path::Path) {
+    #[cfg(windows)]
+    proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
+        .unwrap();
+    #[cfg(not(windows))]
+    let _ = dir;
+}
+
 /// The scrape helper itself (gortyn/4.6 review round 2): comments go,
 /// code and string literals stay.
 #[cfg(test)]
@@ -2640,7 +2727,7 @@ mod main_rs_code_tests {
             "a comment line survived"
         );
         for kept in [
-            "async fn main() -> anyhow::Result<()> {",
+            "async fn daemon_main() -> anyhow::Result<()> {",
             "        \"ready\"",
             "fn main_rs_code_strips_comments_and_keeps_code() {",
         ] {
@@ -2649,6 +2736,92 @@ mod main_rs_code_tests {
         assert!(
             !code.contains(concat!("the macOS descriptor", " raise")),
             "a doc comment survived"
+        );
+    }
+
+    /// Astra review A8-02, the pre-check and #676 round 1, on every lane:
+    /// main checks the grant set's custody once, after the store opens and
+    /// BEFORE the first task is spawned (a refusal leaves nothing to drain),
+    /// gated on the mesh table. Main reads the pinned root NOWHERE: the
+    /// grant-set poller takes the supervisor's own copy
+    /// (`supervisor.root_pub_sec1()`), the bytes `start` read in custody and
+    /// refused startup on failing, so no second read can fail into a seat
+    /// that runs but denies every grant.
+    #[test]
+    fn main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller() {
+        let code = super::main_rs_code();
+        let at = |needle: &str, from: usize| {
+            code[from..]
+                .find(needle)
+                .map(|i| from + i)
+                .unwrap_or_else(|| panic!("main.rs lacks `{needle}` after byte {from}"))
+        };
+        let check_call = concat!(
+            "grants::refuse_grant_set_out_of_custody",
+            "(&grant_settings.set_path).await?;"
+        );
+        assert_eq!(code.matches(check_call).count(), 1, "checked once");
+        let opened = at("let store = Store::open(&state_dir)", 0);
+        let gated = at("if mesh_file.is_some() {", opened);
+        let check = at(check_call, gated);
+        assert!(opened < gated && gated < check, "after the store opens");
+        // Before anything that leaves work to drain or state changed: the
+        // first task, the first detached spawn, the first blocking spawn
+        // (none today), and the sandbox reconcile.
+        for (what, needle, required) in [
+            ("the first task", "tasks.spawn(", true),
+            ("the first detached spawn", "tokio::spawn(", true),
+            ("a blocking spawn", "spawn_blocking(", false),
+            ("the sandbox reconcile", ".reconcile_at_startup()", true),
+        ] {
+            match code[opened..].find(needle).map(|i| opened + i) {
+                Some(found) => assert!(check < found, "the check precedes {what}"),
+                None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
+            }
+        }
+        // One root, whatever a binding is called: the ONLY `root_pub` main's
+        // production code names is the supervisor's getter. A second read of
+        // the root written IN main.rs has to name it (`cfg.root_pub_path`, a
+        // `MeshConfig { root_pub_path, .. }` pattern, a main.rs helper reading
+        // `cfg.root_pub_path`) or spell its file name, and turns this red.
+        // Residual: the guard reads main.rs only. A helper defined in ANOTHER
+        // daemon module that reads the root (say `mesh::load_anchor(&cfg)`)
+        // is invisible to it; today the only other production code naming
+        // the root's path is `config.rs` (the field) and `mesh.rs`
+        // (`config_from_file`, which builds it), and neither reads it.
+        // Comments are already stripped; no log field names the root.
+        let production = code
+            .split_once(concat!("#[cfg(test)]\n", "fn main_rs_code()"))
+            .expect("main's production half")
+            .0;
+        // Every whitespace dropped, so a rustfmt wrap or chain split
+        // (`supervisor\n    .root_pub_sec1()`) reads the same as one line.
+        let bare: String = production.split_whitespace().collect();
+        let getter = concat!("supervisor.root_pub", "_sec1()");
+        assert_eq!(
+            bare.matches("root_pub").count(),
+            1,
+            "main names the root beyond `{getter}`: the poller must take the supervisor's"
+        );
+        assert_eq!(
+            bare.matches(getter).count(),
+            1,
+            "the one mention is the getter"
+        );
+        assert!(
+            !bare.contains(concat!("root-pub", ".sec1")),
+            "main spells the root's file name"
+        );
+        let task = bare
+            .split_once(concat!("tasks.spawn(grants::", "grant_set_file_task("))
+            .expect("the poller is spawned")
+            .1
+            .split_once("));")
+            .expect("the spawn is unclosed")
+            .0;
+        assert!(
+            task.contains("audit.clone(),supervisor.root_pub_sec1(),grant_settings.set_path"),
+            "the poller verifies against the supervisor's root: {task}"
         );
     }
 
@@ -2832,6 +3005,145 @@ mod main_rs_code_tests {
     }
 }
 
+/// Astra review A8-04: the process's exit is not held by a blocking job.
+#[cfg(test)]
+mod runtime_shutdown_tests {
+    use super::{RUNTIME_SHUTDOWN_BOUND, run_then_shut_down};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// launchd's default grace between SIGTERM and SIGKILL, measured: the
+    /// live dogfood service reports `exit timeout = 5`, and a TERM-ignoring
+    /// probe unloaded 5.044 s after a bootout
+    /// (`docs/prds/gortyn/results/M6.5-real-fleet.md`, "The default grace is
+    /// 5 s").
+    const LAUNCHD_DEFAULT_EXIT_GRACE: Duration = Duration::from_secs(5);
+
+    /// The post-drain wait alone stays under launchd's default grace: the
+    /// stuck-job test below accepts any wait up to three bounds, so it cannot
+    /// see a bound past it. Every lane.
+    #[test]
+    fn the_bound_is_under_launchds_default_exit_grace() {
+        assert!(
+            RUNTIME_SHUTDOWN_BOUND < LAUNCHD_DEFAULT_EXIT_GRACE,
+            "{RUNTIME_SHUTDOWN_BOUND:?} is not under launchd's {LAUNCHD_DEFAULT_EXIT_GRACE:?}"
+        );
+    }
+
+    /// A blocking job that never returns — an upstream open the dial's timer
+    /// abandoned — does not hold `main` past [`RUNTIME_SHUTDOWN_BOUND`]: the
+    /// shutdown gives it the whole bound, then returns the body's output
+    /// unchanged (`main`'s exit status). The run is on a plain thread watched
+    /// with a deadline, so a splice back to dropping the runtime (which waits
+    /// forever) turns this red at the deadline rather than hanging the run;
+    /// the job is released either way. Every lane.
+    #[test]
+    fn a_stuck_blocking_job_does_not_hold_the_exit_past_the_bound() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let (report, finished) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let started = Instant::now();
+            let output = run_then_shut_down(runtime, async move {
+                let (running, job_started) = tokio::sync::oneshot::channel();
+                // Detached, as an abandoned open's job is: nothing awaits it.
+                drop(tokio::task::spawn_blocking(move || {
+                    let _ = running.send(());
+                    let _ = stuck.recv();
+                }));
+                // RUNNING, not merely queued: a queued job is dropped at
+                // shutdown without being waited for.
+                job_started.await.expect("the blocking job starts");
+                "the body's output"
+            });
+            let _ = report.send((output, started.elapsed()));
+        });
+        let outcome = finished.recv_timeout(RUNTIME_SHUTDOWN_BOUND * 3);
+        let _ = release.send(());
+        runner.join().unwrap();
+        let (output, waited) =
+            outcome.expect("the runtime's shutdown waited on the stuck job past its bound");
+        assert_eq!(output, "the body's output");
+        assert!(
+            waited >= RUNTIME_SHUTDOWN_BOUND,
+            "the job is given the whole bound before it is left behind: {waited:?}"
+        );
+    }
+
+    /// The panic path (the local pre-check): a body that panics with a stuck
+    /// blocking job still unwinds within the bound, where a plain `Runtime`
+    /// drop during the unwind would wait forever; and the panic stays a panic
+    /// (caught here, so the test can judge it). Same watch as the test above:
+    /// a splice that drops the guard turns this red at the deadline. Every
+    /// lane.
+    #[test]
+    fn a_panic_with_a_stuck_blocking_job_still_unwinds_within_the_bound() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let (report, finished) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let started = Instant::now();
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_then_shut_down::<()>(runtime, async move {
+                    let (running, job_started) = tokio::sync::oneshot::channel();
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = running.send(());
+                        let _ = stuck.recv();
+                    }));
+                    job_started.await.expect("the blocking job starts");
+                    panic!("the daemon's body panics with a stuck blocking job");
+                })
+            }));
+            let _ = report.send((unwound.is_err(), started.elapsed()));
+        });
+        let outcome = finished.recv_timeout(RUNTIME_SHUTDOWN_BOUND * 3);
+        let _ = release.send(());
+        runner.join().unwrap();
+        let (panicked, waited) =
+            outcome.expect("the unwind waited on the stuck job past the bound");
+        assert!(panicked, "a panic out of the body stays a panic");
+        assert!(
+            waited < RUNTIME_SHUTDOWN_BOUND * 3,
+            "the unwind is bounded: {waited:?}"
+        );
+    }
+
+    /// The wiring: `main` builds the runtime by hand and ends in the bounded
+    /// run, its result `main`'s — no `#[tokio::main]`, whose runtime drop
+    /// waits forever, and no other `block_on` to bypass the bound. Every lane:
+    /// a scrape of `main.rs`'s code.
+    #[test]
+    fn main_runs_the_daemon_through_the_bounded_shutdown() {
+        let code = super::main_rs_code();
+        // Split literals: this test lives in main.rs, so a whole anchor
+        // spelled here would be found in its own source.
+        assert!(
+            !code.contains(concat!("#[tokio", "::main")),
+            "main is built by the attribute again"
+        );
+        let start = concat!("\nfn main()", " -> anyhow::Result<()> {\n");
+        assert_eq!(code.matches(start).count(), 1, "one synchronous main");
+        let body = code.split_once(start).unwrap().1;
+        let body = body.split_once("\n}\n").expect("main is unclosed").0;
+        assert_eq!(
+            body.lines().map(str::trim).next_back(),
+            Some(concat!("run_then_shut_down(", "runtime, daemon_main())")),
+            "main ends in the bounded run and returns its result: {body}"
+        );
+        assert_eq!(
+            code.matches(concat!(".block_on", "(")).count(),
+            1,
+            "the bounded run's block_on is the only one"
+        );
+    }
+}
+
 /// gortyn/4.6 review F-20: the macOS descriptor raise.
 #[cfg(test)]
 mod nofile_tests {
@@ -2903,7 +3215,7 @@ mod nofile_tests {
     #[test]
     fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         let raise = body
             .find("\n    raise_nofile_soft_limit_macos();")
             .expect("main must raise the macOS RLIMIT_NOFILE");
@@ -2950,7 +3262,7 @@ mod host_pipe_tests {
     #[test]
     fn main_checks_the_host_pipe_name_before_the_store_opens() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         let call = body
             .find("classify_host_pipe(pipe, proxenos_ipc::pipe_exists(pipe))?;")
             .expect("main checks the host pipe name");

@@ -640,21 +640,21 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0305: unfiled -->
 
-<!-- future/0306: unfiled -->
+**[0306](./0306-the-windows-relay-voucher-cache-is-outside-state-dir-custody.md)** The Windows relay-voucher cache is outside state-dir custody — Open · hardening. Not blocking. On Windows, the gortyn/phase-8 Astra round brought the mesh trust chain into the state-dir custody check (A8-02), but not `<state_dir>/mesh/voucher.b64`, the cached relay entitlement voucher. The voucher carries no authority inside the seat. It is a bearer credential, though, and nothing checks who can READ the cached copy.
 
-<!-- future/0307: unfiled -->
+**[0307](./0307-the-windows-keyfile-check-does-not-judge-the-files-owner.md)** The Windows keyfile check does not judge the file's owner — Open · hardening. Not blocking. On Windows, the mesh keyfiles (`transport.key`, `capability.key`) are refused only when their DACL grants anyone beyond the file's owner, SYSTEM and Administrators. Who the owner is goes unchecked. The gortyn/phase-8 Astra round brought the mesh trust files under the state-dir file rule (A8-02), which does judge the owner, but left the keyfiles on their older check.
 
-<!-- future/0308: unfiled -->
+**[0308](./0308-a-planted-windows-dead-man-root-stays-unmarked-if-its-refused-write-fails.md)** A planted Windows dead-man root stays unmarked if its `refused` write fails — Open · hardening. Not blocking. `loopback-sshd-windows.ps1` creates its state root, secures it, and refuses when an entry appeared before the ACL landed. It records that refusal with a `refused` marker so that every later verb refuses the root too. The marker write is best-effort. If it fails, the current run still refuses, but the next one sees an existing, correctly secured root with no marker and accepts it, planted entry included.
 
-<!-- future/0309: unfiled -->
+**[0309](./0309-windows-trusted-reads-keep-pre-opened-handles-and-follow-reparse-points.md)** Windows trusted reads keep pre-opened handles and follow reparse points — Open · hardening. Not blocking. On Windows, proxd reads `config.toml`, the mesh root, the snapshot, the grant set and `ssh\host-pins` through one handle and judges that handle's owner and DACL (the gortyn/phase-8 Astra round, A8-01 and A8-02). Two gaps remain. A write handle another account opened while a file's DACL was loose keeps its access after the DACL is fixed. And through a symbolic link or junction, the target file is judged on its handle, but the directory judged is the one the path names.
 
 <!-- future/0310: unfiled -->
 
 <!-- future/0311: unfiled -->
 
-<!-- future/0312: unfiled -->
+**[0312](./0312-an-unreadable-mesh-snapshot-is-silent-at-a-poll-until-restart.md)** An unreadable mesh snapshot is silent at a poll until restart — Open · hardening. Not blocking. A mesh snapshot file that is there but cannot be read (macOS or Linux permissions, an I/O fault, a Windows lock that never lifts) is silent at every poll: no WARN and no `mesh.snapshot_rejected` row. proxd keeps the installed membership, so a snapshot that removes a member takes no effect, and the first sign is the next restart refusing to start. The grant set's poller reports the same case (the gortyn/phase-8 Astra round, operator ruling 2026-10-16); the snapshot's does not.
 
-<!-- future/0313: unfiled -->
+**[0313](./0313-a-grant-set-file-whose-read-keeps-failing-and-recovering-rows-once-per-recurrence.md)** A grant-set file whose read keeps failing and recovering rows once per recurrence — Open · hardening. Not blocking. A polled grant-set file that is there but was never read appends `grant.set_rejected` (`custody_refused` or `read_failed`) once per refused file, and any read that lands re-arms the budget. So a file whose read keeps failing and recovering (flaky storage, a network mount, a tool that holds it past a poll now and then) rows once per recurrence, and the audit chain has no prune. A file that is not read while its version keeps changing rows every poll, about 17,280 rows a day at the 5 s default: an account that can touch or append to a refused file, a holder that keeps writing under its hold, or any writer of a file proxd's account cannot read (#676's narrowed review). Neither is silence: the operator ruled noise over silence (2026-10-16) after each tighter rule tried let a new, unread version go unreported, and added no rate bound in #676's narrowed review (a candidate below).
 
 <!-- future/0314: unfiled -->
 

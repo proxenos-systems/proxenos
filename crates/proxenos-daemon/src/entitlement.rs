@@ -1118,6 +1118,7 @@ mod tests {
             (&b"\xff\xfe\x00voucher"[..], CachedVoucher::Absent, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
+            crate::custody_dir(dir.path());
             let mesh_dir = dir.path().join("mesh");
             std::fs::create_dir_all(&mesh_dir).unwrap();
             std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();

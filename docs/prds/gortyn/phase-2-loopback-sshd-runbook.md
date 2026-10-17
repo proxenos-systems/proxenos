@@ -449,12 +449,20 @@ attempt): run `revert` at the console.
   `revert` also on `verified` (the planned reopen).
 - A callback whose restore fails retries it, 3 attempts 60 s apart, inside
   the task's 45 min limit; then it fails and leaves the generation for
-  `revert`. The steps before the restore (reading the root's ACL and
-  `current`, the two claims) share 3 attempts of their own, the same 60 s
-  apart, because the task's triggers are one-shot: a transient fault there
-  would otherwise leave the flip in place until the next boot. A root that
-  reads and fails its check is never retried: it refuses at once (below,
-  "A refused state root"). A log write that fails never stops a rollback.
+  `revert`. The steps before the restore (the generation directory's
+  existence, reading the root's ACL and `current`, the two claims) share 3
+  attempts of their own, the same 60 s apart, because the task's triggers
+  are one-shot: a transient fault there would otherwise leave the flip in
+  place until the next boot. Only a file that is not there reads as absent
+  (the state root and its `refused` marker, the generation directory,
+  `current`, a decision or ownership record); any other fault reading one
+  is retried by the callback and refused by the console verbs, never read
+  as absent. Misread as absent, a faulted `current` would drop the
+  callback's own dead-man with the flip in place, a faulted root would
+  skip its ACL check, and a faulted marker would trust a refused root. A
+  root that reads and fails its check is never retried: it refuses at once
+  (below, "A refused state root"). A log write that fails never stops a
+  rollback.
 - A callback that wins the separate `arming-<G>` claim first means `arm`
   refuses.
 - A callback that loses it waits while the recorded arm process is alive,
@@ -504,6 +512,42 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
 - It is idempotent and safe on a generation that never armed. A generation
   with no `before.txt` is released, unless its `arming-<G>`/`armed-<G>`
   tombstones show `arm` ran: then it refuses (restore by hand, below).
+- **One restore at a time.** Every restore (`revert` or a callback) holds
+  the root's `restoring` file open, unshared, from its first read to its
+  last effect. While one is held, a second `revert` refuses with `could
+  not take the restore lock ... another restore may be running`: wait for
+  the running restore, then rerun. That wording means a sharing violation
+  only; any other fault opening the file (an ACL, a path, the disk)
+  refuses with its own message (below, "A refused state root", on a raw
+  .NET message). Either way, and for any later step of the restore that
+  fails, `revert` has already recorded its decision: the refusal gives
+  its cause first, then says the decision is recorded and stands, with ONE
+  directive. A held lock's own "wait for it, then rerun" is that
+  directive. A hand-restore refusal (an invalid before-record, a copy that
+  no longer hashes, no before-record although `arm` ran) gets none: no
+  rerun can clear it, so restore by hand ("A refused state root", steps
+  1–3). Any other cause (an ACL or path fault on the lock, `sshd -t`, a
+  read that faulted) adds "rerun revert once the cause is fixed". That
+  rerun finishes the job. Usually it restores the generation. If the
+  fault came after the restore had landed (the bytes back, sshd
+  restarted, `current` released; in practice the dead-man task's removal
+  failing), nothing is left to restore: the rerun prints `revert: removed
+  the dead-man task for <G> (not the current generation)` and stops. The
+  callback sorts the same three classes. A held lock it retries within
+  its rollback attempts; the running restore usually finishes first, and
+  the retry then finds nothing left to restore. A hand-restore refusal it
+  meets once, with no retry, and it logs `rollback REFUSED (...)` with
+  the refusal's own "by hand" advice and no "run revert". Any other
+  cause it retries, then ends `run revert at the console`. A retry after
+  the restore had already landed logs `RESTORE of <G> had already landed`,
+  not "installed nothing". `deadman` usually
+  refuses earlier, on the recorded generation; it meets the lock only
+  between a restore's release of `current` and that restore's end, and
+  refuses then too. A restore whose generation is no longer `current`
+  installs nothing and restarts nothing, so a delayed one cannot put an
+  older generation's `sshd_config` over a later flip. Windows closes the
+  handle when its process dies, so a crashed restore never blocks the
+  next; the file left behind is not a lock.
 - **A refused state root.** Before it reads `current` or anything else
   beneath the root, `revert` checks it as `arm` and the callback do: owned
   by SYSTEM or Administrators, a protected ACL granting no one else, not a
@@ -511,8 +555,11 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   nothing, and `revert` says so: its `before.txt` and `sshd_config.before`
   may not be the ones `deadman` wrote, so nothing in it is copied back,
   by `revert` or by hand. A read of the ACL that fails is not a refusal:
-  rerun `revert`. By hand, elevated at the console, using nothing from the
-  root:
+  rerun `revert`. The same holds for any console verb that refuses with
+  a raw .NET message (a read of the root, its `refused` marker, `current`
+  or a record that faulted): rerun it; if the refusal persists, restore
+  by hand with steps 1–3 below. By hand, elevated at the console, using
+  nothing from the root:
   1. If `C:\ProgramData\ssh\sshd_config` holds the flip's three lines
      (`# proxenos-loopback-sshd <G> (gortyn/8.4): loopback only`, then
      `ListenAddress 127.0.0.1` and `ListenAddress ::1`), delete exactly
@@ -524,10 +571,11 @@ The house gate runs with its Windows seats unflipped and marked `expect=open`
   2. Remove the dead-man task: `Get-ScheduledTask -TaskPath '\Proxenos\' |
      Where-Object TaskName -like 'proxenos-loopback-deadman-*' |
      Unregister-ScheduledTask -Confirm:$false`.
-  3. Copy the root aside for the record if it was refused for a planted
-     entry, then remove it (`Remove-Item -Recurse -Force
-     C:\ProgramData\proxenos-loopback-sshd`); the next `deadman` makes it
-     afresh.
+  3. Copy the root aside for the record every time, then remove it
+     (`Remove-Item -Recurse -Force C:\ProgramData\proxenos-loopback-sshd`);
+     the next `deadman` makes it afresh. Whether the root was refused for a
+     planted entry or a fault persisted, its log, decisions and records are
+     the evidence of what happened.
 - With the checkout unavailable, and only for a root and a record `revert`
   would accept: copy
   `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over

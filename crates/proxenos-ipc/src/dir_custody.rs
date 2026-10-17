@@ -17,9 +17,16 @@
 //!
 //! The decision is here, platform-neutral, over entries already read, so its
 //! tables run on every lane; the read and the writes are `file_acl`'s
-//! (Windows), and `proxenos-store`'s `Store::open` is the one caller.
+//! (Windows). `proxenos-store`'s `Store::open` judges the directory and the
+//! files it opens; [`read_trusted_file`] judges a file the daemon reads before
+//! or beside the store (`config.toml`, gortyn/phase-8 Astra review A8-01) on
+//! the handle it reads through, and [`read_trusted_file_and_dir`] judges the
+//! mesh trust chain and the SSH host pins, and the directory holding each
+//! (Astra review A8-02), at every read the daemon trusts.
 
 use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use crate::LOCAL_SYSTEM_SID;
 
@@ -48,6 +55,11 @@ pub const OBJECT_INHERIT_ACE: u8 = 0x01;
 /// `CONTAINER_INHERIT_ACE` (winnt.h): subdirectories created beneath inherit
 /// the entry.
 pub const CONTAINER_INHERIT_ACE: u8 = 0x02;
+/// `NO_PROPAGATE_INHERIT_ACE` (winnt.h): the entry is inherited by the
+/// directory's direct children only, and their copies inherit no further, so
+/// a file created two levels down (`mesh\<file>`) falls back to the creating
+/// token's default DACL (Astra review A8-05).
+const NO_PROPAGATE_INHERIT_ACE: u8 = 0x04;
 /// One DACL entry as the custody rule reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaclEntry {
@@ -93,11 +105,12 @@ pub enum StateObject {
     /// of the directory holds `WRITE_DAC` on it whatever the DACL says (Unix's
     /// `chmod 0700` likewise fails on a directory another user owns). Its DACL
     /// must also be protected and grant the account and `LocalSystem` each by
-    /// an entry files and subdirectories inherit (`OI` + `CI`): everything
-    /// created in it later (SQLite's files, the lock file) takes the
-    /// directory's entries, so a non-inheriting or unprotected DACL would let
-    /// those be created under the token's default DACL or the parent's
-    /// entries (review #667 #4).
+    /// an entry files and subdirectories inherit (`OI` + `CI`) all the way
+    /// down (`NP` clear): everything created in it later (SQLite's files, the
+    /// lock file, the `mesh` directory and its files) takes the directory's
+    /// entries, so a non-inheriting, non-propagating or unprotected DACL would
+    /// let those be created under the token's default DACL or the parent's
+    /// entries (review #667 #4; Astra review A8-05).
     Directory,
     /// A file in the state directory that the daemon trusts on open:
     /// `state.db`, SQLite's `-wal` / `-shm` / `-journal` beside it (replayed
@@ -130,7 +143,10 @@ pub enum CustodyViolation {
     /// from the directory above.
     NotProtected,
     /// The directory grants no entry to this SID (the daemon's account or
-    /// `LocalSystem`) that both files and subdirectories inherit.
+    /// `LocalSystem`) that both files and subdirectories inherit. An entry
+    /// whose inheritance stops at the direct children (`NP`) is not one
+    /// (Astra review A8-05); the refusal's `((OI)(CI))` names the flags the
+    /// remedy grants, which carry no `NP`.
     NotInherited(String),
 }
 
@@ -167,7 +183,12 @@ impl fmt::Display for CustodyViolation {
 /// names one of those two, deny entries are ignored, any other entry type and
 /// a NULL DACL refuse — and, for the [`StateObject::Directory`], the DACL is
 /// protected and grants each of the two by an entry carrying both `OI` and
-/// `CI`. A file's EMPTY DACL (no entries) grants no one and passes; a
+/// `CI` with `NP` clear (Astra review A8-05: an `NP` entry stops at the
+/// direct children). `INHERIT_ONLY` is not read: it removes the entry's
+/// effect on the directory ITSELF, never on what is created beneath, so every
+/// child still inherits the two entries; what it can cost is the daemon's own
+/// access to the directory, which fails closed, never a grant to anyone
+/// else. A file's EMPTY DACL (no entries) grants no one and passes; a
 /// directory's cannot (it has no inheritable entries). The first offending
 /// entry is returned. Exact string comparison, as
 /// [`crate::pipe_server_admitted`]: both sides come from
@@ -204,10 +225,13 @@ pub fn state_custody(
             return Err(CustodyViolation::NotProtected);
         }
         const INHERITED_BY_BOTH: u8 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        // Both inheritance bits set and the no-propagate bit clear: the entry
+        // reaches every level beneath, not only the direct children.
+        const INHERIT_MASK: u8 = INHERITED_BY_BOTH | NO_PROPAGATE_INHERIT_ACE;
         for required in [daemon_sid, LOCAL_SYSTEM_SID] {
             let inherited = entries.iter().any(|entry| {
                 matches!(entry, DaclEntry::Allow { sid, flags }
-                    if sid == required && flags & INHERITED_BY_BOTH == INHERITED_BY_BOTH)
+                    if sid == required && flags & INHERIT_MASK == INHERITED_BY_BOTH)
             });
             if !inherited {
                 return Err(CustodyViolation::NotInherited(required.to_string()));
@@ -241,6 +265,257 @@ pub fn state_dir_adoptable(security: &ObjectSecurity, daemon_sid: &str, empty: b
                 DaclEntry::Other(_) => false,
             })
         })
+}
+
+/// A file the daemon trusts, refused when it was read (gortyn/phase-8 Astra
+/// review A8-01): the file a custody-checked read opened fails the
+/// [`StateObject::File`] rule, or its owner and DACL could not be read off the
+/// handle that opened it. It travels inside the read's [`io::Error`], of kind
+/// `PermissionDenied`, so a caller's absent arm (`ErrorKind::NotFound`) never
+/// takes a refused file for a missing one; [`custody_refusal`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustodyRefusal {
+    /// The object refused.
+    pub path: PathBuf,
+    /// What was found, as [`CustodyViolation::describe`] states it, or why
+    /// the owner and DACL could not be read.
+    pub found: String,
+    /// The daemon's account SID.
+    pub account: String,
+}
+
+impl fmt::Display for CustodyRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{path} is not in this daemon's custody: {found}. A file proxd trusts when it reads \
+             it, and the directory holding a mesh or SSH file it trusts, must be owned by this \
+             daemon's account ({account}), SYSTEM (S-1-5-18) or BUILTIN\\Administrators \
+             (S-1-5-32-544), and grant exactly that account and SYSTEM, nothing else \
+             (BUILTIN\\Administrators included). Copy a file into place rather than move it \
+             (a move within a volume keeps the entries it had), or reset it to inherit its \
+             directory's: icacls \"{path}\" /reset. Refusing to trust a file another account \
+             could have written.",
+            path = self.path.display(),
+            found = self.found,
+            account = self.account
+        )
+    }
+}
+
+impl std::error::Error for CustodyRefusal {}
+
+impl From<CustodyRefusal> for io::Error {
+    fn from(refusal: CustodyRefusal) -> Self {
+        io::Error::new(io::ErrorKind::PermissionDenied, refusal)
+    }
+}
+
+/// The [`CustodyRefusal`] inside `error` when a custody-checked read refused;
+/// `None` for every plain read failure.
+pub fn custody_refusal(error: &io::Error) -> Option<&CustodyRefusal> {
+    error.get_ref()?.downcast_ref::<CustodyRefusal>()
+}
+
+/// Read `path` whole, exactly as [`std::fs::read`]: the twin of the Windows
+/// custody-checked read (`file_acl`), which judges the file rule on the handle
+/// it reads through. Off Windows the state directory's custody is its `0700`
+/// mode, which `Store::open` sets; nothing more is checked here, so the Unix
+/// path is the read it always was.
+#[cfg(not(windows))]
+pub fn read_trusted_file(path: &Path) -> io::Result<Vec<u8>> {
+    std::fs::read(path)
+}
+
+/// [`read_trusted_file`]'s twin for a file outside the state directory's own
+/// level (the mesh root, snapshot and grant set, the SSH host pins: Astra
+/// review A8-02), exactly [`std::fs::read`] off Windows. The Windows read
+/// (`file_acl`) also judges the directory holding the file, by
+/// [`trusted_file_custody`], and the directory of a file it does not find,
+/// by [`absent_file_custody`].
+#[cfg(not(windows))]
+pub fn read_trusted_file_and_dir(path: &Path) -> io::Result<Vec<u8>> {
+    std::fs::read(path)
+}
+
+/// `ERROR_SHARING_VIOLATION` (winerror.h): another process holds the file
+/// open without sharing it for reading. Frozen ABI.
+pub const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// The pause between boot-read attempts: the 100 ms slow-retry pause the
+/// accept loops already use (`listener.rs`'s `PIPE_CREATE_RETRY_PAUSE` and
+/// `ACCEPT_EXHAUSTION_BACKOFF`), a retry that is never a spin.
+pub const BOOT_READ_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Boot-read attempts in all: ten, so nine pauses, under a second of
+/// waiting. The bound is an unmeasured choice (how long a courier's copy
+/// holds a file open has not been measured), sized so a boot waits at most
+/// about a second on a held file before it refuses.
+pub const BOOT_READ_ATTEMPTS: u32 = 10;
+
+/// Whether `error` is Windows' sharing violation; never elsewhere, where the
+/// same number is another error (`EPIPE` on Unix).
+pub fn is_sharing_violation(error: &io::Error) -> bool {
+    cfg!(windows) && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+/// A BOOT read of a trusted file (Astra delta): `read` is tried again while
+/// `held` says another process holds the file (a sharing violation), at most
+/// [`BOOT_READ_ATTEMPTS`] tries `pause` apart, then the last failure is
+/// returned; every other outcome returns at once. The boot callers take only
+/// NotFound as "none yet" and refuse every other failure, so a file still
+/// held after the bound refuses startup.
+pub async fn retry_boot_read<ReadFut>(
+    mut read: impl FnMut() -> ReadFut,
+    held: impl Fn(&io::Error) -> bool,
+    pause: std::time::Duration,
+) -> io::Result<Vec<u8>>
+where
+    ReadFut: std::future::Future<Output = io::Result<Vec<u8>>>,
+{
+    let mut attempt = 1;
+    loop {
+        match read().await {
+            Err(e) if held(&e) && attempt < BOOT_READ_ATTEMPTS => {
+                attempt += 1;
+                tokio::time::sleep(pause).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// [`read_trusted_file_and_dir`](crate::read_trusted_file_and_dir) at boot:
+/// [`retry_boot_read`] over it, with [`is_sharing_violation`] and
+/// [`BOOT_READ_RETRY_PAUSE`]. For the root's and the snapshot's boot reads and
+/// the grant set's boot check. Each attempt runs on the blocking pool (#676
+/// round 1): the open, the owner and DACL reads and the read are synchronous
+/// Win32 calls, kept off the async runtime thread as the tick reads keep
+/// theirs. A failed blocking task is a failed read, never "absent".
+pub async fn read_trusted_file_and_dir_at_boot(path: &Path) -> io::Result<Vec<u8>> {
+    retry_boot_read(
+        || {
+            let path = path.to_path_buf();
+            async move {
+                tokio::task::spawn_blocking(move || crate::read_trusted_file_and_dir(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(io::Error::other(e)))
+            }
+        },
+        is_sharing_violation,
+        BOOT_READ_RETRY_PAUSE,
+    )
+    .await
+}
+
+/// Which object of a [`trusted_file_custody`] check refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustedObject {
+    /// The directory holding the file.
+    Directory,
+    /// The file.
+    File,
+}
+
+/// The custody rule for a file the daemon trusts when it reads it and for the
+/// directory holding it (Astra review A8-02): each must pass the
+/// [`StateObject::File`] rule — owned by the daemon's account, `LocalSystem`
+/// or `BUILTIN\Administrators`, granting exactly the account and
+/// `LocalSystem`. The directory needs no protection and no inheritance flag:
+/// `mesh\` and `ssh\` are inherited subdirectories of a state directory in
+/// custody (its `(OI)(CI)` entries reach them), and an elevated proxd creates
+/// them owned by Administrators. It is judged because an entry another
+/// account holds there (`FILE_ADD_FILE`, `FILE_DELETE_CHILD`) would let it
+/// swap a file in custody for another. The directory is judged first.
+pub fn trusted_file_custody(
+    directory: &ObjectSecurity,
+    file: &ObjectSecurity,
+    daemon_sid: &str,
+) -> Result<(), (TrustedObject, CustodyViolation)> {
+    state_custody(directory, daemon_sid, StateObject::File)
+        .map_err(|violation| (TrustedObject::Directory, violation))?;
+    state_custody(file, daemon_sid, StateObject::File)
+        .map_err(|violation| (TrustedObject::File, violation))
+}
+
+/// Whether a file a custody-checked read did not find may be reported
+/// ABSENT (Astra review A8-02 and the pre-check): only when the FIRST
+/// EXISTING directory above it — its own directory when that exists — passes
+/// the [`StateObject::File`] rule (`None`: no directory above it exists at
+/// all). An entry another account holds there (`FILE_DELETE_CHILD`, or
+/// `DELETE` on a subdirectory it could remove) lets it delete a file in
+/// custody, or the directory holding it, instead of swapping it, and the
+/// absent file is then trusted as such: no pins (the next `.mesh` dial pins
+/// whatever key it is served), no snapshot (the epoch-0 bootstrap), no grant
+/// set. So a directory out of custody refuses even when the file is gone. For
+/// the default paths the directory judged is `mesh\` or `ssh\`, or the state
+/// directory before either exists, all in custody.
+pub fn absent_file_custody(
+    directory: Option<&ObjectSecurity>,
+    daemon_sid: &str,
+) -> Result<(), CustodyViolation> {
+    match directory {
+        None => Ok(()),
+        Some(directory) => state_custody(directory, daemon_sid, StateObject::File),
+    }
+}
+
+/// A polled file's modification time and length: what tells one refused
+/// delivery from the next for [`RefusalLatch`]. By name and never trusted
+/// (no bytes are read on it); take it off the async thread, with the read.
+pub type FileStamp = (std::time::SystemTime, u64);
+
+/// `path`'s [`FileStamp`], `None` when its metadata cannot be read.
+pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The WARN budget for a POLLED trusted file the custody check refuses (Astra
+/// review A8-02). The refused read gives the poller no bytes, as an absent or
+/// unreadable file does, so it keeps the set it has installed; the WARN says
+/// so once per refused file. The same refusal of the same file is not repeated
+/// every tick, the way a snapshot or grant set that fails to decode or verify
+/// is judged once per delivered artifact. A different refusal, or the same one
+/// on a file replaced since (another modification time or length), WARNs
+/// again, so a second refused delivery is never silent. A read that succeeds
+/// or finds no file re-arms it; any other failure leaves it as it was. The
+/// grant-set poller appends its `grant.set_rejected` row on the same budget.
+#[derive(Debug, Default)]
+pub struct RefusalLatch {
+    warned: Option<(String, Option<FileStamp>)>,
+}
+
+impl RefusalLatch {
+    /// One polled read, judged: the bytes to hand the poller (`None` when
+    /// there are none to install: absent, unreadable or refused), and the
+    /// refusal to WARN about now, if any. `stamp` is the file's
+    /// [`file_stamp`], taken beside the read, off the async thread.
+    pub fn judge(
+        &mut self,
+        read: io::Result<Vec<u8>>,
+        stamp: Option<FileStamp>,
+    ) -> (Option<Vec<u8>>, Option<CustodyRefusal>) {
+        let error = match read {
+            Ok(bytes) => {
+                self.warned = None;
+                return (Some(bytes), None);
+            }
+            Err(error) => error,
+        };
+        let Some(refusal) = custody_refusal(&error) else {
+            if error.kind() == io::ErrorKind::NotFound {
+                self.warned = None;
+            }
+            return (None, None);
+        };
+        let key = (refusal.to_string(), stamp);
+        if self.warned.as_ref() == Some(&key) {
+            return (None, None);
+        }
+        self.warned = Some(key);
+        (None, Some(refusal.clone()))
+    }
 }
 
 #[cfg(test)]
@@ -462,9 +737,10 @@ mod tests {
     /// Review #667 #4: the DIRECTORY passes only when its DACL is protected
     /// and grants the account and SYSTEM each by an entry files AND
     /// subdirectories inherit, so everything SQLite creates in it later takes
-    /// the same two entries. A FILE needs neither: a migrated directory's
-    /// children carry only INHERITED owner and SYSTEM entries, unprotected,
-    /// and pass (the coordinator's staged migration, 2026-10-16).
+    /// the same two entries — at every level, so not `NP` (Astra review
+    /// A8-05). A FILE needs neither: a migrated directory's children carry
+    /// only INHERITED owner and SYSTEM entries, unprotected, and pass (the
+    /// coordinator's staged migration, 2026-10-16).
     #[test]
     fn the_directory_must_be_protected_and_inherited_a_file_need_not_be_table() {
         use StateObject::{Directory, File};
@@ -492,6 +768,37 @@ mod tests {
                 vec![
                     allow_flagged(OWN, OICI | INHERIT_ONLY),
                     allow_flagged(sy, OICI | INHERIT_ONLY),
+                ],
+                Directory,
+                Ok(()),
+            ),
+            (
+                "A8-05: the account's entry stops at the direct children (OI)(CI)(NP)",
+                true,
+                vec![
+                    allow_flagged(OWN, OICI | NO_PROPAGATE_INHERIT_ACE),
+                    allow(sy),
+                ],
+                Directory,
+                Err(CustodyViolation::NotInherited(OWN.to_string())),
+            ),
+            (
+                "A8-05: SYSTEM's entry stops at the direct children (OI)(CI)(NP)",
+                true,
+                vec![
+                    allow(OWN),
+                    allow_flagged(sy, OICI | NO_PROPAGATE_INHERIT_ACE),
+                ],
+                Directory,
+                Err(CustodyViolation::NotInherited(sy.to_string())),
+            ),
+            (
+                "A8-05: a propagating entry beside a no-propagate one still reaches every level",
+                true,
+                vec![
+                    allow_flagged(OWN, OICI | NO_PROPAGATE_INHERIT_ACE),
+                    allow(OWN),
+                    allow(sy),
                 ],
                 Directory,
                 Ok(()),
@@ -749,6 +1056,505 @@ mod tests {
         assert_eq!(
             owner_only_dir_sddl(OWN),
             format!("O:{OWN}D:P(A;OICI;FA;;;{OWN})(A;OICI;FA;;;SY)")
+        );
+    }
+
+    /// Astra review A8-01: a refused read is never an absent file. The
+    /// refusal travels as `PermissionDenied`, so every caller's
+    /// `ErrorKind::NotFound` arm (the absent path) passes it by, and
+    /// [`custody_refusal`] finds it again; a plain failure, absent or not, is
+    /// no refusal. The message names the object, what was found and the rule.
+    #[test]
+    fn a_custody_refusal_is_never_absent_and_names_the_file_and_the_rule_table() {
+        let refusal = CustodyRefusal {
+            path: PathBuf::from(r"C:\state\config.toml"),
+            found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+            account: OWN.to_string(),
+        };
+        let refused = io::Error::from(refusal.clone());
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert_ne!(refused.kind(), io::ErrorKind::NotFound);
+        assert_eq!(custody_refusal(&refused), Some(&refusal));
+        // (case, a plain failure)
+        let plain: [(&str, io::Error); 3] = [
+            ("absent", io::Error::from(io::ErrorKind::NotFound)),
+            (
+                "denied by the OS",
+                io::Error::from(io::ErrorKind::PermissionDenied),
+            ),
+            ("a payload of another type", io::Error::other("refused")),
+        ];
+        for (case, error) in plain {
+            assert_eq!(custody_refusal(&error), None, "{case}");
+        }
+        let text = refused.to_string();
+        for named in [
+            r"C:\state\config.toml is not in this daemon's custody",
+            "its DACL grants Everyone (S-1-1-0)",
+            OWN,
+            "SYSTEM (S-1-5-18)",
+            "grant exactly that account and SYSTEM",
+            // The remedy (A8-02): copy rather than move, or reset in place.
+            "Copy a file into place rather than move it",
+            r#"icacls "C:\state\config.toml" /reset"#,
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+    }
+
+    /// Astra review A8-02, the directory rule: a mesh or SSH file and the
+    /// directory holding it each take the FILE rule. The directory needs no
+    /// protection or inheritance flag (an inherited `mesh\` passes), may be
+    /// owned by Administrators (an elevated proxd's `create_dir_all`), and
+    /// refuses any other grant, a foreign owner, a NULL DACL; it is judged
+    /// before the file, and a clean directory still refuses a granting file.
+    #[test]
+    fn a_trusted_file_and_its_directory_each_take_the_file_rule_table() {
+        use TrustedObject::{Directory, File};
+        let sy = LOCAL_SYSTEM_SID;
+        let ba = BUILTIN_ADMINISTRATORS_SID;
+        let inherited = |sid: &str| allow_flagged(sid, OICI | INHERITED_ACE);
+        let mesh_dir = |owner: &str, extra: Option<DaclEntry>| {
+            let mut entries = vec![inherited(OWN), inherited(sy)];
+            entries.extend(extra);
+            unprotected(owner, Some(entries))
+        };
+        let file = |extra: Option<DaclEntry>| {
+            let mut entries = vec![
+                allow_flagged(OWN, INHERITED_ACE),
+                allow_flagged(sy, INHERITED_ACE),
+            ];
+            entries.extend(extra);
+            unprotected(OWN, Some(entries))
+        };
+        // (case, directory, file, expected)
+        type Row = (
+            &'static str,
+            ObjectSecurity,
+            ObjectSecurity,
+            Result<(), (TrustedObject, CustodyViolation)>,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                "an inherited mesh dir and file (the measured seats)",
+                mesh_dir(OWN, None),
+                file(None),
+                Ok(()),
+            ),
+            (
+                "an elevated proxd's mesh dir, owned by Administrators",
+                mesh_dir(ba, None),
+                file(None),
+                Ok(()),
+            ),
+            (
+                "a protected directory passes too",
+                security(OWN, Some(vec![allow(OWN), allow(sy)])),
+                file(None),
+                Ok(()),
+            ),
+            (
+                "a directory granting another account (add-file, delete-child)",
+                mesh_dir(OWN, Some(allow_flagged(OTHER, 0))),
+                file(None),
+                Err((Directory, CustodyViolation::Grant(OTHER.to_string()))),
+            ),
+            (
+                "a directory granting Administrators",
+                mesh_dir(OWN, Some(allow_flagged(ba, 0))),
+                file(None),
+                Err((Directory, CustodyViolation::Grant(ba.to_string()))),
+            ),
+            (
+                "a directory another account owns",
+                mesh_dir(OTHER, None),
+                file(None),
+                Err((Directory, CustodyViolation::Owner(OTHER.to_string()))),
+            ),
+            (
+                "a directory with a NULL DACL",
+                unprotected(OWN, None),
+                file(None),
+                Err((Directory, CustodyViolation::NullDacl)),
+            ),
+            (
+                "a clean directory, a file granting Administrators (moved in)",
+                mesh_dir(OWN, None),
+                file(Some(allow_flagged(ba, 0))),
+                Err((File, CustodyViolation::Grant(ba.to_string()))),
+            ),
+            (
+                "a clean directory, a file another account owns",
+                mesh_dir(OWN, None),
+                unprotected(OTHER, Some(vec![allow_flagged(OWN, INHERITED_ACE)])),
+                Err((File, CustodyViolation::Owner(OTHER.to_string()))),
+            ),
+            (
+                "both refuse: the directory is named first",
+                mesh_dir(OWN, Some(allow_flagged(OTHER, 0))),
+                file(Some(allow_flagged(ba, 0))),
+                Err((Directory, CustodyViolation::Grant(OTHER.to_string()))),
+            ),
+        ];
+        for (case, directory, file, expected) in rows {
+            assert_eq!(
+                trusted_file_custody(&directory, &file, OWN),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    /// Astra review A8-02, the delete half: a file the read did not find is
+    /// absent only when its directory is absent too or passes the file rule;
+    /// a directory another account could delete from refuses, so a deleted
+    /// pin file, snapshot or grant set is never taken for "none yet".
+    #[test]
+    fn an_absent_file_is_absent_only_beside_a_directory_in_custody_table() {
+        let sy = LOCAL_SYSTEM_SID;
+        let ba = BUILTIN_ADMINISTRATORS_SID;
+        let inherited = |sid: &str| allow_flagged(sid, OICI | INHERITED_ACE);
+        let dir = |owner: &str, extra: Option<DaclEntry>| {
+            let mut entries = vec![inherited(OWN), inherited(sy)];
+            entries.extend(extra);
+            unprotected(owner, Some(entries))
+        };
+        // (case, the directory, expected)
+        let rows: Vec<(&str, Option<ObjectSecurity>, Result<(), CustodyViolation>)> = vec![
+            ("no directory either (no ssh\\ yet)", None, Ok(())),
+            (
+                "an inherited directory (saga's mesh\\, no grant set)",
+                Some(dir(OWN, None)),
+                Ok(()),
+            ),
+            ("an elevated proxd's directory", Some(dir(ba, None)), Ok(())),
+            (
+                "a directory granting another account (delete-child)",
+                Some(dir(OWN, Some(allow_flagged(OTHER, 0)))),
+                Err(CustodyViolation::Grant(OTHER.to_string())),
+            ),
+            (
+                "a directory granting Administrators",
+                Some(dir(OWN, Some(allow_flagged(ba, 0)))),
+                Err(CustodyViolation::Grant(ba.to_string())),
+            ),
+            (
+                "a directory another account owns",
+                Some(dir(OTHER, None)),
+                Err(CustodyViolation::Owner(OTHER.to_string())),
+            ),
+            (
+                "a directory with a NULL DACL",
+                Some(unprotected(OWN, None)),
+                Err(CustodyViolation::NullDacl),
+            ),
+            (
+                "no mesh\\ yet: the first existing directory is the state directory",
+                Some(security(OWN, Some(vec![allow(OWN), allow(sy)]))),
+                Ok(()),
+            ),
+            (
+                "a redirect's parent deleted: its first existing ancestor grants Users",
+                Some(unprotected(
+                    OWN,
+                    Some(vec![
+                        inherited(OWN),
+                        inherited(sy),
+                        inherited(AUTHENTICATED_USERS),
+                    ]),
+                )),
+                Err(CustodyViolation::Grant(AUTHENTICATED_USERS.to_string())),
+            ),
+        ];
+        for (case, directory, expected) in rows {
+            assert_eq!(
+                absent_file_custody(directory.as_ref(), OWN),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    /// Astra review A8-02, the polled read: the bytes reach the poller only
+    /// on success; absent, unreadable and refused reads give none (the
+    /// poller keeps its installed set); a refusal WARNs once per refused
+    /// file, again for a replaced file or a different refusal, and a success
+    /// or an absent file re-arms it. A real file supplies the stamp.
+    #[test]
+    fn a_polled_refusal_warns_once_per_refused_file_and_gives_no_bytes_table() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("grant-set.bin");
+        std::fs::write(&path, b"one").unwrap();
+        let refused = |found: &str| {
+            io::Error::from(CustodyRefusal {
+                path: path.clone(),
+                found: found.to_string(),
+                account: OWN.to_string(),
+            })
+        };
+        let moved_in = "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)";
+        let mut latch = RefusalLatch::default();
+        // (case, rewrite the file first, the read, bytes given, WARN found)
+        type Row = (
+            &'static str,
+            Option<&'static [u8]>,
+            io::Result<Vec<u8>>,
+            Option<Vec<u8>>,
+            Option<String>,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                "first refusal: WARN, no bytes",
+                None,
+                Err(refused(moved_in)),
+                None,
+                Some(moved_in.to_string()),
+            ),
+            (
+                "the same refusal of the same file: quiet",
+                None,
+                Err(refused(moved_in)),
+                None,
+                None,
+            ),
+            (
+                "an unreadable file between: quiet, still latched",
+                None,
+                Err(io::Error::other("sharing violation")),
+                None,
+                None,
+            ),
+            (
+                "still the same refused file: quiet",
+                None,
+                Err(refused(moved_in)),
+                None,
+                None,
+            ),
+            (
+                "a NEW delivery refused the same way: WARN again",
+                Some(b"a second, longer delivery"),
+                Err(refused(moved_in)),
+                None,
+                Some(moved_in.to_string()),
+            ),
+            (
+                "a different refusal: WARN",
+                None,
+                Err(refused("its DACL grants Everyone (S-1-1-0)")),
+                None,
+                Some("its DACL grants Everyone (S-1-1-0)".to_string()),
+            ),
+            (
+                "a read in custody: the bytes, re-armed",
+                None,
+                Ok(b"set".to_vec()),
+                Some(b"set".to_vec()),
+                None,
+            ),
+            (
+                "refused again after a good read: WARN",
+                None,
+                Err(refused("its DACL grants Everyone (S-1-1-0)")),
+                None,
+                Some("its DACL grants Everyone (S-1-1-0)".to_string()),
+            ),
+            (
+                "absent: no bytes, quiet, re-armed",
+                None,
+                Err(io::Error::from(io::ErrorKind::NotFound)),
+                None,
+                None,
+            ),
+            (
+                "refused after absent: WARN",
+                None,
+                Err(refused("its DACL grants Everyone (S-1-1-0)")),
+                None,
+                Some("its DACL grants Everyone (S-1-1-0)".to_string()),
+            ),
+        ];
+        for (case, rewrite, read, bytes, warned) in rows {
+            if let Some(contents) = rewrite {
+                std::fs::write(&path, contents).unwrap();
+            }
+            let (given, warn) = latch.judge(read, file_stamp(&path));
+            assert_eq!(given, bytes, "{case}");
+            assert_eq!(warn.map(|r| r.found), warned, "{case}");
+        }
+    }
+
+    /// Astra delta, the boot read's retry, on every lane: a read another
+    /// process holds (a sharing violation) is tried again, up to
+    /// `BOOT_READ_ATTEMPTS` reads in all, and its last failure returned;
+    /// every other outcome returns at the first read that gives it.
+    #[tokio::test]
+    async fn a_held_boot_read_is_retried_a_bounded_number_of_times_table() {
+        use std::collections::VecDeque;
+        let held = || io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION);
+        let refusal = || {
+            io::Error::from(CustodyRefusal {
+                path: PathBuf::from("mesh/snapshot.bin"),
+                found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                account: OWN.to_string(),
+            })
+        };
+        let bound = BOOT_READ_ATTEMPTS as usize;
+        // (case, the reads in order, the outcome, the reads taken)
+        type Row = (
+            &'static str,
+            Vec<io::Result<Vec<u8>>>,
+            Result<Vec<u8>, &'static str>,
+            usize,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                "held twice, then read",
+                vec![Err(held()), Err(held()), Ok(b"x".to_vec())],
+                Ok(b"x".to_vec()),
+                3,
+            ),
+            (
+                "held through the last allowed read, then read",
+                (0..bound - 1)
+                    .map(|_| Err(held()))
+                    .chain([Ok(b"x".to_vec())])
+                    .collect(),
+                Ok(b"x".to_vec()),
+                bound,
+            ),
+            (
+                "held past the bound",
+                (0..bound + 3).map(|_| Err(held())).collect(),
+                Err("held"),
+                bound,
+            ),
+            (
+                "absent",
+                vec![Err(io::Error::from(io::ErrorKind::NotFound))],
+                Err("absent"),
+                1,
+            ),
+            (
+                "absent once the hold lifts",
+                vec![Err(held()), Err(io::Error::from(io::ErrorKind::NotFound))],
+                Err("absent"),
+                2,
+            ),
+            ("a custody refusal", vec![Err(refusal())], Err("refused"), 1),
+            (
+                "another failure",
+                vec![Err(io::Error::other("the disk went away"))],
+                Err("other"),
+                1,
+            ),
+        ];
+        for (case, reads, expected, taken) in rows {
+            let mut reads: VecDeque<io::Result<Vec<u8>>> = reads.into();
+            let mut count = 0;
+            let got = retry_boot_read(
+                || {
+                    count += 1;
+                    let read = reads.pop_front().expect("the script ran out");
+                    async move { read }
+                },
+                |e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION),
+                std::time::Duration::ZERO,
+            )
+            .await;
+            let got = got.map_err(|e| {
+                if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
+                    "held"
+                } else if e.kind() == io::ErrorKind::NotFound {
+                    "absent"
+                } else if custody_refusal(&e).is_some() {
+                    "refused"
+                } else {
+                    "other"
+                }
+            });
+            assert_eq!(got, expected, "{case}");
+            assert_eq!(count, taken, "{case}: reads taken");
+        }
+        // The production test of a hold: Windows' os error 32 only.
+        assert_eq!(is_sharing_violation(&held()), cfg!(windows));
+        assert!(!is_sharing_violation(&io::Error::from(
+            io::ErrorKind::NotFound
+        )));
+        assert!(
+            BOOT_READ_RETRY_PAUSE * (BOOT_READ_ATTEMPTS - 1) <= std::time::Duration::from_secs(1)
+        );
+    }
+
+    /// #676 round 1, on every lane: each boot attempt's read (the
+    /// synchronous Win32 open, owner and DACL reads and read) runs on the
+    /// blocking pool, never on the async runtime thread, and a failed
+    /// blocking task is a failed read.
+    #[test]
+    fn each_boot_read_attempt_runs_on_the_blocking_pool() {
+        let code: String = include_str!("dir_custody.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let body = code
+            .split_once(concat!(
+                "pub async fn read_trusted_file_and_dir_at_boot",
+                "(path: &Path)"
+            ))
+            .expect("the boot reader")
+            .1
+            .split_once("\n}\n")
+            .expect("the boot reader is unclosed")
+            .0;
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            body.contains(concat!(
+                "tokio::task::spawn_blocking(move || crate::read_trusted_file",
+                "_and_dir(&path))"
+            )),
+            "{body}"
+        );
+        assert!(
+            body.contains(".unwrap_or_else(|e| Err(io::Error::other(e)))"),
+            "{body}"
+        );
+        assert_eq!(
+            body.matches("read_trusted_file_and_dir(").count(),
+            1,
+            "the read happens only inside the blocking task: {body}"
+        );
+    }
+
+    /// Astra pre-check, the Windows reader's glue, on every lane (its source
+    /// is read, not compiled, here): an absent file is judged against the
+    /// first existing directory above it, walking `ancestors()`, by
+    /// [`absent_file_custody`].
+    #[test]
+    fn the_windows_reader_judges_an_absent_file_by_its_first_existing_ancestor() {
+        let code: String = include_str!("file_acl.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let body = code
+            .split_once(concat!(
+                "fn read_in_custody",
+                "(path: &Path, directory: bool)"
+            ))
+            .expect("the reader")
+            .1
+            .split_once("\n}\n")
+            .expect("the reader is unclosed")
+            .0;
+        // Whitespace-blind: rustfmt decides where a long call wraps.
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(body.contains("for judged in dir.ancestors() {"), "{body}");
+        assert!(
+            body.contains("crate::absent_file_custody(Some(judged_read.security()), &account)"),
+            "{body}"
         );
     }
 }

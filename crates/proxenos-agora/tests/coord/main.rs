@@ -39,6 +39,19 @@ const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
 
+/// Take a seat's temporary directory into the daemon's custody on Windows
+/// (Astra review A8-02): the supervisor reads the root and snapshot, and the
+/// directory holding them, in custody, and a bare temporary directory
+/// carries the profile's entries (the CI lane's grant
+/// `BUILTIN\Administrators`). Nothing elsewhere.
+fn custody_dir(dir: &std::path::Path) {
+    #[cfg(windows)]
+    proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
+        .unwrap();
+    #[cfg(not(windows))]
+    let _ = dir;
+}
+
 fn payload(id: [u8; 32], device: &str) -> CertPayload {
     CertPayload {
         endpoint_id: id.to_vec(),
@@ -710,6 +723,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
     };
 
     let dir = tempfile::tempdir().unwrap();
+    custody_dir(dir.path());
     let root = MeshRoot::generate();
 
     // The daemon's identity comes from its (pre-created) transport key.
@@ -873,6 +887,7 @@ async fn install_gate_parity_across_personas() {
     }
 
     let dir = tempfile::tempdir().unwrap();
+    custody_dir(dir.path());
     let root = MeshRoot::generate();
     let sup_key = dir.path().join("sup/transport.key");
     let id_sup = proxenos_mesh::load_or_create_transport_key(&sup_key)
@@ -1539,6 +1554,7 @@ mod hosted_multitenant {
         use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};
 
         let dir = tempfile::tempdir().unwrap();
+        custody_dir(dir.path());
         let agora = HostedAgora::start(dir.path()).await;
 
         // The seat's identity is its provisioned transport key.
@@ -1662,6 +1678,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
     use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};
 
     let dir = tempfile::tempdir().unwrap();
+    custody_dir(dir.path());
     let root = MeshRoot::generate();
 
     let sup_key_path = dir.path().join("seat/transport.key");

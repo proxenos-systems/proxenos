@@ -322,6 +322,10 @@ log redirect + on-box `fleet status`). Per seat:
    stays routing-only by design — leave its knob unset.
 3. **snapshot** → `<state_dir>/mesh/snapshot.bin` ← epoch-`$NEW_EPOCH`
    bytes, atomically (copy beside + `mv`; the v2 file stays in the kit).
+   After copying, check that proxd's account can read them: a snapshot or
+   grant set that is there but unreadable refuses the next start, and at a
+   poll it is not installed (a grant set appends
+   `grant.set_rejected{read_failed}`).
 4. **start**, then verify — ALL of:
    - journal/log: `mesh_started … epoch=$NEW_EPOCH members=8` (the
      failure signature is `epoch=0 members=0` after a single

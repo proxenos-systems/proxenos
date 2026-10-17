@@ -45,7 +45,11 @@
 # start time + boot time) is alive and `armed-<G>` is absent. A claim that
 # fails with no winner on disk is no decision: it throws, and nothing
 # restores without a recorded decision (the callback: `reverting`; `revert`:
-# `reverting`, or `verified` for a planned reopen).
+# `reverting`, or `verified` for a planned reopen). Restores are exclusive:
+# each holds the root's `restoring` file open, unshared, from its first read
+# to its last effect (`deadman` refuses while it is held; Windows closes it
+# when its process dies), and installs nothing once its generation is no
+# longer `current`, so a delayed restore never overwrites a later generation.
 #
 # section 5 guards NOT carried over (findings, stated): the bash twins' hermetic
 # concurrency barriers and command-override seams (this script's self-test
@@ -101,10 +105,10 @@ $script:ArmWaitSeconds = 5
 # The callback retries in-script: the task has no restart policy that
 # covers a failing action and its triggers are one-shot, so a throw before
 # or during the restore would leave the flip until the next boot. The steps
-# before the restore (the root's read, `current`, the two claims) share 3
-# attempts, 60 s apart; the restore gets 3 more, each at most one 60 s
-# `sshd -t` plus a restart. With the 30 min arm-owner wait: well inside the
-# task's 45 min limit.
+# before the restore (the generation directory's existence, the root's read,
+# `current`, the two claims) share 3 attempts, 60 s apart; the restore gets
+# 3 more, each at most one 60 s `sshd -t` plus a restart. With the 30 min
+# arm-owner wait: well inside the task's 45 min limit.
 $script:RestoreAttempts = 3
 $script:RestoreRetrySeconds = 60
 $script:GenerationPattern = '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$'
@@ -115,6 +119,7 @@ function Current-Path { Join-Path $script:Root 'current' }
 function Decision-Path([string]$g) { Join-Path (Join-Path $script:Root 'decisions') $g }
 function Arming-Path([string]$g) { Join-Path $script:Root "arming-$g" }
 function Armed-Path([string]$g) { Join-Path $script:Root "armed-$g" }
+function Restore-LockPath { Join-Path $script:Root 'restoring' }
 
 # ---- the system layer: every effect on the box, replaced by self-test ----
 # Each EFFECTFUL real function first trips this wire: should a self-test fake
@@ -154,6 +159,10 @@ function Sys-ReadRoot([string]$path) {
     Grants = @(foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { [string]$r.IdentityReference.Value })
   }
 }
+# A path's attributes, raw; Test-Exists judges what a fault means.
+function Sys-Attributes([string]$path) { [IO.File]::GetAttributes($path) }
+# Every read of a record file, raw; Read-Small judges what a fault means.
+function Sys-ReadText([string]$path) { [IO.File]::ReadAllText($path) }
 function Sys-SecureRoot([string]$path) {
   Trip 'state root ACL'
   if (Test-Path -LiteralPath $path) {
@@ -301,8 +310,18 @@ function Refuse-IfPlanted([string]$path) {
   try { [IO.File]::WriteAllText((Join-Path $path 'refused'), "an entry appeared before the ACL landed; remove this root by hand`r`n") } catch { }
   throw "state root $path was not empty after it was secured: refusing (remove it by hand, then rerun)"
 }
+# Is the path there? $false only for a path that is not there
+# (FileNotFoundException, or DirectoryNotFoundException for a missing
+# parent); any other fault THROWS. Test-Path answers most faults with
+# $false, so it never decides a gate: a faulted probe of the root would
+# skip its ACL check, one of the `refused` marker would trust a refused
+# root, and one of the callback's generation directory would read as
+# "nothing to do".
+function Test-Exists([string]$path) {
+  try { $null = Sys-Attributes $path; $true } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $false }
+}
 function Get-RefusedMark([string]$path) {
-  if (Test-Path -LiteralPath (Join-Path $path 'refused')) {
+  if (Test-Exists (Join-Path $path 'refused')) {
     "state root $path was refused when it was made (an entry appeared before its ACL landed): refusing (remove it by hand, then rerun)"
   }
 }
@@ -322,11 +341,12 @@ function Get-RootRefusal([string]$path, $f) {
 # `arm`, `revert` and the callback act on what `deadman` left, so each
 # checks the root before it reads anything beneath it: why it refuses, or
 # $null for a sound root (or none: no root means no generation, which each
-# caller refuses on its own). A READ that fails throws; a root that reads
-# and fails its check returns why, so a caller can retry the one and never
-# the other.
+# caller refuses on its own). A READ that fails throws (the root's and the
+# `refused` marker's existence probes included, Test-Exists); a root that
+# reads and fails its check returns why, so a caller can retry the one and
+# never the other.
 function Test-StateRoot {
-  if (-not (Test-Path -LiteralPath $script:Root)) { return $null }
+  if (-not (Test-Exists $script:Root)) { return $null }
   $why = Get-RootRefusal $script:Root (Sys-ReadRoot $script:Root)
   if ($why) { return $why }
   Get-RefusedMark $script:Root
@@ -372,9 +392,16 @@ function New-Exclusive([string]$path, [string]$content) {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
   }
 }
+# A record file's trimmed text (`current`, a decision, an ownership
+# record), or $null when the file is not there: FileNotFoundException, or
+# DirectoryNotFoundException for a missing parent. Any other fault THROWS.
+# Read as absent, a faulted `current` would send the callback (and a
+# restore's re-check) down the stale branch, which drops the dead-man with
+# the flip in place; so absence is never judged by Test-Path, which answers
+# most faults with $false.
 function Read-Small([string]$path) {
-  if (-not (Test-Path -LiteralPath $path)) { return $null }
-  ([IO.File]::ReadAllText($path)).Trim()
+  try { $t = Sys-ReadText $path } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $null }
+  $t.Trim()
 }
 
 # Worst wins, the scanner's classes: wildcard > lan > loopback; none if empty.
@@ -447,6 +474,9 @@ function Invoke-Deadman {
   Sys-SecureRoot $script:Root
   $why = Get-RefusedMark $script:Root
   if ($why) { throw $why }
+  # A restore still running holds the restore lock to its last effect: no
+  # new generation begins under it (Open-RestoreLock).
+  (Open-RestoreLock).Dispose()
   $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:Root 'decisions')
   $g = '{0}-{1}' -f (Sys-Now).ToString('yyyyMMddTHHmmssZ'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
   if (-not (New-Exclusive (Current-Path) $g)) { throw 'another deadman claimed the generation first: refusing' }
@@ -551,8 +581,49 @@ function Invoke-Verify {
   Write-Log $g "VERIFIED ${g}: loopback-only; the dead-man is cancelled"
 }
 
-# The shared restore: idempotent, safe on a never-armed generation.
+# A refusal whose message already says what to do carries that as a typed
+# mark, Data['advice']: 'hand' (only a hand restore clears it) or 'wait'
+# (a held lock: wait for it, then rerun). Revert adds no rerun advice to
+# either; the callback never retries a 'hand' one. The mark is read, never
+# the prose.
+function New-AdvisedError([string]$msg, [string]$advice) {
+  $e = New-Object InvalidOperationException $msg
+  $e.Data['advice'] = $advice
+  $e
+}
+# The advice a caught error carries ('hand', 'wait'), or $null.
+function Get-Advice($err) {
+  for ($x = $err.Exception; $null -ne $x; $x = $x.InnerException) { if ($x.Data['advice']) { return $x.Data['advice'] } }
+  $null
+}
+
+# A restore's exclusivity: ONE handle on the root's `restoring` file, opened
+# with no sharing and held from the restore's first read to its last effect.
+# Windows refuses any other open of that file while the handle lives (from
+# another process or this one) and closes it when its process dies, so a
+# crashed restore never blocks the next, and no liveness record (no CIM
+# read) stands between the callback and its rollback. The file's bytes mean
+# nothing: a file left behind is not a held lock. Only a sharing violation
+# (an IOException with HResult 0x80070020, ERROR_SHARING_VIOLATION) means
+# another holder; any other fault (an ACL, a path, the disk) is re-thrown
+# as it was, its own type, message and position, never as a restore to
+# wait for.
+function Open-RestoreLock {
+  $path = Restore-LockPath
+  try { [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+  catch {
+    $e = $_.Exception; if ($e -isnot [IO.IOException]) { $e = $e.InnerException }
+    if (-not ($e -is [IO.IOException] -and $e.HResult -eq -2147024864)) { throw }
+    throw (New-AdvisedError "could not take the restore lock $path ($($e.Message)): another restore may be running; wait for it, then rerun" 'wait')
+  }
+}
+
+# The shared restore: idempotent, safe on a never-armed generation, and
+# exclusive (Open-RestoreLock): two restores never overlap, so one delayed
+# past another's finish cannot install its bytes under a later generation.
 function Restore-Generation([string]$g) {
+  $lock = Open-RestoreLock
+  try {
   $d = Gen-Dir $g
   # A deadman that failed between claiming `current` and writing before.txt
   # (an unreadable sshd_config, a failed copy) never reached READY,
@@ -562,7 +633,7 @@ function Restore-Generation([string]$g) {
     # ...unless the tombstones say arm DID run (the record was removed by
     # hand afterwards): releasing then would drop the dead-man on a flipped box.
     if (((Read-Small (Arming-Path $g)) -like 'arm *') -or (Test-Path -LiteralPath (Armed-Path $g))) {
-      throw "generation $g has no before-record, yet arm ran (arming-$g / armed-$g): refusing to release it; restore sshd_config by hand (runbook section 4b)"
+      throw (New-AdvisedError "generation $g has no before-record, yet arm ran (arming-$g / armed-$g): refusing to release it; restore sshd_config by hand (runbook section 4b)" 'hand')
     }
     if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
     Write-Log $g "RELEASED ${g}: no before-record (deadman never completed); nothing to restore"
@@ -575,12 +646,12 @@ function Restore-Generation([string]$g) {
   # Each refusal leaves the generation for `revert`, or a hand restore.
   $before = Read-Before $g
   foreach ($k in 'sha256', 'callback_sha256') {
-    if ([string]$before[$k] -notmatch '^[0-9A-F]{64}$') { throw "generation ${g}'s before-record has no valid ${k}: refusing to restore (runbook section 4b, by hand)" }
+    if ([string]$before[$k] -notmatch '^[0-9A-F]{64}$') { throw (New-AdvisedError "generation ${g}'s before-record has no valid ${k}: refusing to restore (runbook section 4b, by hand)" 'hand') }
   }
-  if ([string]$before['port'] -notmatch '^[0-9]{1,5}$') { throw "generation ${g}'s before-record has no valid port: refusing to restore (runbook section 4b, by hand)" }
+  if ([string]$before['port'] -notmatch '^[0-9]{1,5}$') { throw (New-AdvisedError "generation ${g}'s before-record has no valid port: refusing to restore (runbook section 4b, by hand)" 'hand') }
   $savedPath = Join-Path $d 'sshd_config.before'
   $saved = [IO.File]::ReadAllBytes($savedPath)
-  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it" }
+  if ((Get-Sha256 $saved) -ne $before['sha256']) { throw (New-AdvisedError "generation ${g}'s sshd_config.before no longer hashes to the recorded sha256: refusing to restore it (runbook section 4b, by hand)" 'hand') }
   $cfg = Config-Path
   $changed = ((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash -ne $before['sha256'])
   # sshd may run the flipped config whenever arm got as far as its claim
@@ -588,6 +659,23 @@ function Restore-Generation([string]$g) {
   # after a failed restart must restart again.
   $armRan = ((Read-Small (Arming-Path $g)) -like 'arm *') -or (Test-Path -LiteralPath (Armed-Path $g))
   if ($changed -or $armRan) { Sys-TestConfig $savedPath }
+  # Under the lock no other restore can release `current`, and no deadman
+  # can claim it while it names ${g} (New-Exclusive never replaces), so a
+  # generation still current here stays current through the write and the
+  # restart. One that is not (another restore finished it; a later
+  # generation may have begun) installs nothing. A read that faults throws
+  # (Read-Small), so only a real read takes this branch and drops the task.
+  $cur = Read-Small (Current-Path)
+  # With `current` released and the live file already the recorded bytes,
+  # the restore had landed (a retry after a late fault, or another restore
+  # of this generation): say so, not "installed nothing".
+  if ($cur -ne $g) {
+    $curName = if ($cur) { "'$cur'" } else { 'none' }
+    $line = "RESTORE of ${g} installed nothing: the current generation is now $curName; a stale restore never touches the listener"
+    if (-not $cur -and -not $changed) { $line = "RESTORE of ${g} had already landed (the recorded bytes are back and ${g} is released); this attempt only drops its task" }
+    try { Write-Log $g $line } catch { } finally { Sys-UnregisterTask $g }
+    return
+  }
   if ($changed) { [IO.File]::WriteAllBytes($cfg, $saved) }
   if ($changed -or $armRan) { Sys-RestartSshd }
   if ((Read-Small (Current-Path)) -eq $g) { Remove-Item -LiteralPath (Current-Path) -Force }
@@ -599,6 +687,7 @@ function Restore-Generation([string]$g) {
   # that fails is not a failed restore (the callback would retry one that
   # is done, and report it FAILED).
   try { Write-Log $g "REVERTED ${g}: listen=$cls" } catch { } finally { Sys-UnregisterTask $g }
+  } finally { $lock.Dispose() }
 }
 
 # Is the `arm *` ownership record's process still the one that wrote it?
@@ -635,6 +724,14 @@ function Invoke-CallbackStep([string]$g, [string]$what, [bool]$logged, $budget, 
     try { & $step; return }
     catch {
       $why = $_.Exception.Message
+      # A refusal only a hand restore clears is met once: retrying cannot
+      # clear it, and its own advice stands ("run revert" would refuse
+      # again, by hand).
+      if ((Get-Advice $_) -eq 'hand') {
+        $msg = "callback for ${g}: $what REFUSED ($why)"
+        if ($logged) { try { Write-Log $g $msg } catch { } } else { Write-Output "$((Sys-Now).ToString('o')) $msg" }
+        throw $msg
+      }
       $last = ($budget.retries -le 0)
       if ($last) { $msg = "callback for ${g}: $what FAILED on attempt $attempt, no retries left ($why); run revert at the console" }
       else { $msg = "callback for ${g}: $what attempt $attempt failed ($why); retrying in $($script:RestoreRetrySeconds) s" }
@@ -648,16 +745,21 @@ function Invoke-CallbackStep([string]$g, [string]$what, [bool]$logged, $budget, 
 
 function Invoke-Callback {
   $g = $Generation
-  if (-not $g -or -not (Test-Path -LiteralPath (Gen-Dir $g))) { Write-Output "callback: no generation directory for '$g'; nothing to do"; return }
+  if (-not $g) { Write-Output "callback: no generation directory for '$g'; nothing to do"; return }
   # The steps before the restore share one budget (the restore gets its
   # own): a transient fault in any of them would otherwise spend the
   # one-shot trigger with the flip still in place.
   $preRestore = @{ retries = $script:RestoreAttempts - 1 }
-  $st = @{ why = $null; current = $null; lost = $false; won = $null }
-  # Past the generation directory's existence, nothing beneath a root that
-  # has not passed its check is read, or written (the log included). A READ
-  # of its ACL that fails is retried; a root that reads and fails refuses at
-  # once.
+  $st = @{ dir = $false; why = $null; current = $null; lost = $false; won = $null }
+  # The generation directory's existence is the first of them, and the one
+  # read beneath a root that has not passed its check: only a path that is
+  # not there means nothing to do; any other fault is retried
+  # (Test-Exists).
+  Invoke-CallbackStep $g 'the generation directory probe' $false $preRestore { $st.dir = Test-Exists (Gen-Dir $g) }
+  if (-not $st.dir) { Write-Output "callback: no generation directory for '$g'; nothing to do"; return }
+  # Past it, nothing beneath a root that has not passed its check is read,
+  # or written (the log included). A READ of its ACL that fails is retried;
+  # a root that reads and fails refuses at once.
   Invoke-CallbackStep $g 'the state root check' $false $preRestore { $st.why = Test-StateRoot }
   if ($st.why) { Write-Output "callback for ${g}: REFUSED: $($st.why)"; throw $st.why }
   Invoke-CallbackStep $g 'reading the current generation' $true $preRestore { $st.current = Read-Small (Current-Path) }
@@ -737,7 +839,18 @@ function Invoke-Revert {
   $null = New-Exclusive (Decision-Path $g) 'reverting'
   $won = Read-Small (Decision-Path $g)
   if ($won -ne 'reverting' -and $won -ne 'verified') { throw "generation ${g}'s decision reads '$won', not reverting or verified: refusing to restore" }
-  Restore-Generation $g
+  # The decision is on disk before the restore takes its lock, so any
+  # failure from here on (the lock, whatever the cause, or a later step of
+  # the restore) leaves it standing: every such refusal says so, after its
+  # own cause. A cause that gives its own advice (Get-Advice: a hand
+  # restore, or a held lock's wait and rerun) gets none added; any other
+  # is told to rerun once it is fixed, ONE rerun directive either way.
+  try { Restore-Generation $g }
+  catch {
+    $m = $_.Exception.Message
+    $rerun = if (Get-Advice $_) { '' } else { ': rerun revert once the cause is fixed' }
+    throw "$m (generation ${g}'s decision is already recorded as '$won' and stands$rerun)"
+  }
 }
 
 function Invoke-Status {
@@ -826,14 +939,26 @@ function Invoke-SelfTest {
   # failMove's renames fail before one succeeds ($null: every one);
   # plantArmedOnRestart = armed-<G> appears during arm's restart;
   # admin / overSsh = the caller is elevated / in an ssh session;
-  # listenFails / bootFails = the listener probe / the boot-time read throw.
+  # listenFails / bootFails = the listener probe / the boot-time read throw;
+  # dirProbeFails = how many existence probes (any path) throw next, set
+  # where the callback's generation-directory probe is the next one;
+  # rootProbeFails / refusedProbeFails = how many probes of the state root
+  # itself / of its `refused` marker throw next; laterOnTest = a generation
+  # that becomes `current` during the restore's sshd -t (another restore's
+  # release and a later deadman); currentReadFails = how many reads of
+  # `current` throw next; currentReadFailsOnTest = how many the restore's
+  # sshd -t arms (so the fault lands on the restore's re-read of `current`);
+  # testFailText = the text the next sshd -t refuses with (one shot);
+  # unregisterFails = how many task removals throw next.
   function Reset-Box([bool]$ruleOn = $true) {
     if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
     [IO.File]::WriteAllText((Config-Path), $g5)
     $script:box = @{ rule = $(if ($ruleOn) { 'enabled' } else { 'disabled' }); restarts = 0; tasks = @{}; now = [datetime]::SpecifyKind([datetime]'2026-10-15T08:00:00', 'Utc'); boot = 'boot-1'; ssh = '127.0.0.1'; procs = @{}; sleeps = 0
       failMove = $null; failMoveLeft = $null; failTests = 0; failRestarts = 0; plant = $null; plantInRoot = $false; rootBad = $false
       rootReadFails = 0; rootReads = 0; plantArmedOnRestart = $false
-      admin = $true; overSsh = $false; listenFails = $false; bootFails = $false }
+      admin = $true; overSsh = $false; listenFails = $false; bootFails = $false
+      dirProbeFails = 0; laterOnTest = $null; currentReadFails = 0; currentReadFailsOnTest = 0
+      rootProbeFails = 0; refusedProbeFails = 0; testFailText = $null; unregisterFails = 0 }
     $script:box.procs[$PID] = 'start-self'
   }
   function script:Sys-IsAdmin { $script:box.admin }
@@ -850,7 +975,21 @@ function Invoke-SelfTest {
     if ($script:box.rootReadFails -gt 0) { $script:box.rootReadFails--; throw 'fake: the ACL read failed' }
     @{ ReparsePoint = $false; Owner = 'S-1-5-32-544'; Protected = (-not $script:box.rootBad); Grants = @('S-1-5-18', 'S-1-5-32-544') }
   }
+  # A fault is a plain IOException, the base of both not-found types.
+  function script:Sys-Attributes([string]$p) {
+    if ($script:box.dirProbeFails -gt 0) { $script:box.dirProbeFails--; throw (New-Object IO.IOException 'fake: the directory probe failed') }
+    if ($script:box.rootProbeFails -gt 0 -and $p -eq $script:Root) { $script:box.rootProbeFails--; throw (New-Object IO.IOException 'fake: the root probe failed') }
+    if ($script:box.refusedProbeFails -gt 0 -and (Split-Path -Leaf $p) -eq 'refused') { $script:box.refusedProbeFails--; throw (New-Object IO.IOException 'fake: the refused-marker probe failed') }
+    [IO.File]::GetAttributes($p)
+  }
+  function script:Sys-ReadText([string]$p) {
+    if ($script:box.currentReadFails -gt 0 -and (Split-Path -Leaf $p) -eq 'current') { $script:box.currentReadFails--; throw (New-Object IO.IOException 'fake: the read of current failed') }
+    [IO.File]::ReadAllText($p)
+  }
   function script:Sys-TestConfig([string]$p) {
+    if ($script:box.currentReadFailsOnTest -gt 0) { $script:box.currentReadFails = $script:box.currentReadFailsOnTest; $script:box.currentReadFailsOnTest = 0 }
+    if ($script:box.laterOnTest) { Remove-Item -LiteralPath (Current-Path) -Force; $null = New-Exclusive (Current-Path) $script:box.laterOnTest; $script:box.laterOnTest = $null }
+    if ($script:box.testFailText) { $t = $script:box.testFailText; $script:box.testFailText = $null; throw $t }
     if ($script:box.failTests -gt 0) { $script:box.failTests--; throw 'sshd -t refused (fake fault)' }
     if (([IO.File]::ReadAllText($p)) -match 'BROKEN') { throw 'sshd -t refused' }
   }
@@ -878,7 +1017,10 @@ function Invoke-SelfTest {
     if ($script:box.ContainsKey('claimOnList')) { $null = New-Exclusive (Current-Path) $script:box.claimOnList }
     $k
   }
-  function script:Sys-UnregisterTask([string]$g) { $script:box.tasks.Remove($g) }
+  function script:Sys-UnregisterTask([string]$g) {
+    if ($script:box.unregisterFails -gt 0) { $script:box.unregisterFails--; throw 'fake: the task removal failed' }
+    $script:box.tasks.Remove($g)
+  }
   function script:Sys-Now { $script:box.now }
   function script:Sys-Sleep([int]$s) { $script:box.sleeps++ }
   function script:Sys-MoveNew([string]$from, [string]$to) {
@@ -1266,6 +1408,10 @@ function Invoke-SelfTest {
     [IO.File]::WriteAllText((Config-Path), (Get-FlippedConfig $g5 $pg 22))
     Throws 'revert refuses a refused root, a planted generation and all' { Invoke-Revert } 'was refused when it was made'
     Chk 'that revert installed none of the planted bytes' "$(([IO.File]::ReadAllText((Config-Path))).Contains('PasswordAuthentication yes')) $($script:box.restarts)" 'False 0'
+    # A fault on the marker's probe is never "not refused" (Test-Exists).
+    $script:box.refusedProbeFails = 1
+    Throws 'a refused-marker probe that faults never trusts that root' { Invoke-Revert } 'the refused-marker probe failed'
+    Chk 'that revert installed none of the planted bytes either' "$(([IO.File]::ReadAllText((Config-Path))).Contains('PasswordAuthentication yes')) $($script:box.restarts)" 'False 0'
 
     # (y) the root's judgment, on facts as Sys-ReadRoot reads them.
     $sound = @{ ReparsePoint = $false; Owner = 'S-1-5-32-544'; Protected = $true; Grants = @('S-1-5-18', 'S-1-5-32-544') }
@@ -1290,6 +1436,169 @@ function Invoke-SelfTest {
     $Generation = $g
     try { Invoke-Callback | Out-Null } catch { $threw = $true }
     Chk 'an unwritable log never stops the rollback' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $($script:box.tasks.ContainsKey($g)) threw=$threw" 'True False False threw=False'
+
+    # (aa) restores are exclusive: while one holds the restore lock (this
+    # test's handle stands in for another process) a second refuses and
+    # installs nothing, and deadman refuses; a lock file no handle holds
+    # (its restore died) is no lock; and a restore whose generation stopped
+    # being current installs nothing over the later one.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $held = [IO.File]::Open((Restore-LockPath), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try { Throws 'revert refuses while another restore holds the restore lock, naming its recorded decision' { Invoke-Revert } "could not take the restore lock*another restore may be running*decision is already recorded as 'reverting'" } finally { $held.Dispose() }
+    Chk 'that lock-refused revert installed nothing and kept the generation' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts)" "loopback $g 1"
+    try { Invoke-Revert | Out-Null } catch { }
+    Chk 'a lock file no handle holds is no lock: the next revert restores' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $(Test-Path (Restore-LockPath))" 'True False True'
+    Reset-Box
+    $null = New-Item -ItemType Directory -Path $script:Root
+    $held = [IO.File]::Open((Restore-LockPath), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try { Throws 'deadman refuses while a restore holds the restore lock' { Invoke-Deadman } 'could not take the restore lock' } finally { $held.Dispose() }
+    Chk 'that deadman claimed no generation and registered no task' "$(Test-Path (Current-Path)) $($script:box.tasks.Count)" 'False 0'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $later = '20261015T090000Z-0000beef'
+    $script:box.laterOnTest = $later
+    $Generation = $g; try { Invoke-Callback | Out-Null } catch { }
+    Chk 'a restore whose generation stopped being current installs nothing over the later one' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts)" "loopback $later 1"
+
+    # (ab) the callback's first read, the generation directory's existence,
+    # is in the shared budget: a fault there is retried, then the callback
+    # rolls back; only a path that is not there (no generation directory,
+    # or no state root at all) means nothing to do; and Invoke-Callback's own
+    # body never asks Test-Path, which answers a fault as "absent".
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.dirProbeFails = 1
+    $Generation = $g; try { Invoke-Callback | Out-Null } catch { }
+    Chk 'a generation-directory probe that faults once is retried, then the callback rolls back' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Read-Small (Decision-Path $g)) $(Test-Path (Current-Path)) $($script:box.sleeps)" 'True reverting False 1'
+    $Generation = '20261015T070000Z-0000dead'
+    $out = ''; try { $out = @(Invoke-Callback) -join "`n" } catch { $out = "threw: $($_.Exception.Message)" }
+    Chk 'a callback with no generation directory says nothing to do' ($out -like '*nothing to do*') $true
+    Reset-Box
+    $out = ''; try { $out = @(Invoke-Callback) -join "`n" } catch { $out = "threw: $($_.Exception.Message)" }
+    Chk 'a callback with no state root says nothing to do' ($out -like '*nothing to do*') $true
+    Chk 'Invoke-Callback itself calls no Test-Path' ((${function:Invoke-Callback}.ToString()) -match 'Test-Path') $false
+
+    # (ac) a record read that faults is never "absent" (Read-Small): a
+    # restore whose re-read of `current` faults refuses a revert, keeping
+    # the task and the flip, and the callback retries it; the callback's own
+    # read of `current` is retried too; a `current` that is really gone
+    # still takes the stale branch; and Read-Small's own body never asks
+    # Test-Path.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.currentReadFailsOnTest = 1
+    Throws 'a revert whose re-read of current faults refuses' { Invoke-Revert } 'the read of current failed'
+    Chk 'that refused revert installed nothing and kept the task and the generation' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.tasks.ContainsKey($g)) $($script:box.restarts)" "loopback $g True 1"
+    $script:box.currentReadFailsOnTest = 1
+    $Generation = $g; try { Invoke-Callback | Out-Null } catch { }
+    Chk 'a callback whose re-read of current faults retries the restore, then rolls back' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Test-Path (Current-Path)) $($script:box.tasks.ContainsKey($g)) $($script:box.sleeps)" 'True False False 1'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.currentReadFails = 1
+    $Generation = $g; try { Invoke-Callback | Out-Null } catch { }
+    Chk 'a callback whose read of current faults once retries it, then rolls back' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $(Read-Small (Decision-Path $g)) $(Test-Path (Current-Path)) $($script:box.sleeps)" 'True reverting False 1'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    Remove-Item -LiteralPath (Current-Path) -Force
+    $Generation = $g; try { Invoke-Callback | Out-Null } catch { }
+    Chk 'a callback whose current is really gone takes the stale branch: listener untouched, task dropped' "$(Get-ListenClass (Sys-Listeners 22)) $($script:box.tasks.ContainsKey($g)) $($script:box.sleeps)" 'loopback False 0'
+    Chk 'Read-Small itself calls no Test-Path' ((${function:Read-Small}.ToString()) -match 'Test-Path') $false
+
+    # (ad) the root gate's existence probe never reads a fault as absent
+    # (Test-Exists): a faulted probe of the root never skips its ACL check,
+    # at the console (refused) or in the callback (retried, then checked);
+    # a root that is really absent still reads as no generation; and the
+    # gates' own bodies never ask Test-Path. The `refused` marker's probe is
+    # pinned in (x).
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.rootBad = $true; $script:box.rootProbeFails = 1
+    Throws 'a revert whose root probe faults refuses, never skipping the root check' { Invoke-Revert } 'the root probe failed'
+    Chk 'that revert installed nothing from a root that reads wrong' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts) $($script:box.tasks.ContainsKey($g))" "loopback $g 1 True"
+    $script:box.rootProbeFails = 1; $script:box.rootReads = 0
+    $Generation = $g
+    Throws 'a callback whose root probe faults retries it, then still checks the root' { Invoke-Callback } 'inherits its ACL'
+    Chk 'that callback read the root once, after one retry, and decided nothing' "$($script:box.rootReads) $($script:box.sleeps) $(Test-Path (Decision-Path $g)) $(Get-ListenClass (Sys-Listeners 22))" '1 1 False loopback'
+    $script:box.rootBad = $false
+    Reset-Box
+    $out = ''; try { $out = @(Invoke-Revert) -join "`n" } catch { $out = "threw: $($_.Exception.Message)" }
+    Chk 'a revert with no state root at all says nothing to do' ($out -like '*nothing to do*') $true
+    Chk 'the existence probe and the root gates call no Test-Path' ((${function:Test-Exists}.ToString() + ${function:Test-StateRoot}.ToString() + ${function:Get-RefusedMark}.ToString()) -match 'Test-Path') $false
+
+    # (ae) only a sharing violation reads as another restore: a lock open
+    # that fails for any other reason refuses with its own fault, and a
+    # revert past its decision always says, after the cause, that the
+    # decision stands (with rerun advice only where a rerun can succeed).
+    # A directory at the lock path stands in for an ACL fault (access
+    # denied, not an IOException); a missing root for another IOException
+    # (not found, not a sharing violation).
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    Remove-Item -LiteralPath (Restore-LockPath) -Force -ErrorAction SilentlyContinue
+    $null = New-Item -ItemType Directory -Path (Restore-LockPath)
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    Chk 'a revert whose lock open faults for another reason refuses with that fault, not as another restore' "$($null -ne $msg) $($msg -like '*another restore may be running*') $($msg -like '*restoring*')" 'True False True'
+    Chk 'that refusal gives its cause first, then the recorded decision that stands' ($msg -like "*restoring*decision is already recorded as 'reverting' and stands: rerun revert once the cause is fixed)") $true
+    Chk 'that lock-faulted revert installed nothing and kept the generation and its task' "$(Get-ListenClass (Sys-Listeners 22)) $(Read-Small (Current-Path)) $($script:box.restarts) $($script:box.tasks.ContainsKey($g))" "loopback $g 1 True"
+    # A later step of the restore that fails says the same, after its cause.
+    Remove-Item -LiteralPath (Restore-LockPath) -Force
+    $script:box.failTests = 1
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    Chk 'a revert whose restore fails later gives that cause first, then the recorded decision that stands' ($msg -like "sshd -t refused (fake fault)*decision is already recorded as 'reverting' and stands: rerun revert once the cause is fixed)") $true
+    # A cause that already directs a hand restore gets no rerun advice: a
+    # rerun cannot clear it.
+    [IO.File]::WriteAllText((Join-Path (Gen-Dir $g) 'before.txt'), 'sha256=')
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    $handNote = $msg -like "*by hand)*decision is already recorded as 'reverting' and stands)"
+    Chk 'a revert refused for a hand restore says its decision stands, with no rerun advice' "$handNote $($msg -like '*rerun*')" 'True False'
+    $keepRoot = $script:Root; $msg = $null
+    try {
+      $script:Root = Join-Path $tmpRoot 'no-such-root'
+      try { $s = Open-RestoreLock; $s.Dispose() } catch { $msg = $_.Exception.Message }
+    } finally { $script:Root = $keepRoot }
+    Chk 'a lock open that fails with another IOException names that fault, not another restore' "$($null -ne $msg) $($msg -like '*another restore may be running*')" 'True False'
+
+    # (af) a refusal's advice is typed, never read from its prose
+    # (New-AdvisedError, Get-Advice): a cause that only SAYS "by hand" still
+    # gets the rerun advice; the held lock's refusal, which carries its own
+    # "wait for it, then rerun", gets no second one; a fault after the
+    # restore landed (the task's removal) leaves a rerun that only removes
+    # the dead-man task; the callback meets a hand-restore refusal once,
+    # with no "run revert" added, yet still retries a held lock; and its
+    # retry after a late fault logs that the restore had landed.
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.testFailText = 'sshd -t refused: edit it by hand (fake stderr)'
+    $msg = $null; try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message }
+    Chk 'a cause that only says "by hand" in its text still gets the rerun advice' ($msg -like "sshd -t refused: edit it by hand (fake stderr)*and stands: rerun revert once the cause is fixed)") $true
+    $held = [IO.File]::Open((Restore-LockPath), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $msg = $null
+    try { try { Invoke-Revert | Out-Null } catch { $msg = $_.Exception.Message } } finally { $held.Dispose() }
+    $reruns = [regex]::Matches("$msg", 'rerun').Count
+    $own = $msg -like '*wait for it, then rerun (generation*and stands)'
+    Chk 'the held lock''s refusal gives one rerun directive, its own' "$reruns $own" '1 True'
+    $script:box.unregisterFails = 1
+    $first = $null; try { Invoke-Revert | Out-Null } catch { $first = $_.Exception.Message }
+    $second = ''; try { $second = @(Invoke-Revert) -join "`n" } catch { $second = "threw: $($_.Exception.Message)" }
+    Chk 'a task removal that fails after the restore landed: the rerun only removes the dead-man task' "$([IO.File]::ReadAllText((Config-Path)) -eq $orig) $($null -ne $first) $($second -like '*removed the dead-man task for*') $($script:box.tasks.ContainsKey($g))" 'True True True False'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    [IO.File]::WriteAllText((Join-Path (Gen-Dir $g) 'before.txt'), 'sha256=')
+    $Generation = $g; $msg = $null; try { Invoke-Callback | Out-Null } catch { $msg = $_.Exception.Message }
+    Chk 'a callback meets a hand-restore refusal once, with no "run revert" added' "$($script:box.sleeps) $($msg -like '*by hand*') $($msg -like '*run revert*')" '0 True False'
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $held = [IO.File]::Open((Restore-LockPath), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $msg = $null
+    try { $Generation = $g; try { Invoke-Callback | Out-Null } catch { $msg = $_.Exception.Message } } finally { $held.Dispose() }
+    Chk 'a callback meeting a held lock still retries it within its budget' "$($script:box.sleeps) $($msg -like '*another restore may be running*run revert at the console')" "$($script:RestoreAttempts - 1) True"
+    Reset-Box
+    Invoke-Deadman | Out-Null; $g = Read-Small (Current-Path); Invoke-Arm | Out-Null
+    $script:box.unregisterFails = 1
+    $Generation = $g; try { Invoke-Callback | Out-Null } catch { }
+    $log = [IO.File]::ReadAllText((Join-Path (Gen-Dir $g) 'log.txt'))
+    Chk 'a callback retry after its restore landed logs that it had landed, not that it installed nothing' "$($log -like '*had already landed*') $($log -like '*installed nothing*') $([IO.File]::ReadAllText((Config-Path)) -eq $orig) $($script:box.tasks.ContainsKey($g)) $($script:box.sleeps)" 'True False True False 1'
   } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
   }

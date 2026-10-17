@@ -111,6 +111,8 @@ only cross-cutting rules.
 ### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
 - Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
   refuses startup.
+- An unreadable mesh snapshot or grant set refuses start on every OS (only
+  NotFound is absent).
 - Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
   strictly-newer install wakes the mesh sweep (the tick is the backstop); the
   seat names itself by SOLE binding (a tie resolves to none) and an unownable

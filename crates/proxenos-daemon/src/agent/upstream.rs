@@ -37,18 +37,24 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// How long the startup probe waits for the upstream before reporting it
 /// unreachable — and, on Windows, the bound on the busy-pipe retry for every
-/// dial, and (one busy pause later) on the open itself (gortyn/phase-8 review
-/// W52). A local agent answers in microseconds; a launcher that hands the
-/// daemon a dead path (or a privacy layer that never answers) should not hold
-/// startup longer than this.
+/// dial, and (one busy pause later, [`UPSTREAM_DIAL_BOUND`]) on the open
+/// itself (gortyn/phase-8 review W52). A local agent answers in microseconds;
+/// a launcher that hands the daemon a dead path (or a privacy layer that never
+/// answers) should not hold startup longer than this.
 pub(crate) const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
 
 /// The pause between two opens of a busy pipe (kickoff Q2's default). The
 /// agent's instance is busy for one client's exchange — microseconds to a
 /// signature's milliseconds — so a few dozen retries inside the deadline is
 /// enough, and none of them spin.
-#[cfg(any(windows, test))]
 const BUSY_RETRY_PAUSE: Duration = Duration::from_millis(25);
+
+/// The longest a Windows dial takes to answer: the deadline plus one busy
+/// pause, where `open_checked`'s outer timer ends an open or owner read that
+/// has not returned — 2.025 s (gortyn/phase-8 review W52). Also the bound
+/// `main` gives the runtime's blocking jobs at exit (Astra review A8-04).
+pub(crate) const UPSTREAM_DIAL_BOUND: Duration =
+    UPSTREAM_PROBE_DEADLINE.saturating_add(BUSY_RETRY_PAUSE);
 
 /// One connection to the operator's agent. One arm per platform: on Unix a
 /// pipe-shaped value never reaches a dial (startup refuses it), and Windows
@@ -62,25 +68,41 @@ pub(crate) enum Upstream {
 
 /// Connect to the configured upstream. Any error is "unavailable" to a door;
 /// the probe renders it.
-pub(crate) async fn dial(path: &Path) -> std::io::Result<Upstream> {
+///
+/// `hold` is the caller's claim on the connection it is opening — the mesh
+/// tenant's upstream slot, or `()` where nothing is counted — and is held
+/// until the OPEN returns, not merely until the dial answers (Astra review
+/// A8-04). On Windows that is until the blocking open and owner read return,
+/// which can be after the dial's timer has answered `TimedOut`
+/// (`open_checked`), so a stalled open stays counted for as long as it
+/// lives. On Unix `connect` is async: a dial that is dropped cancels it, so
+/// nothing outlives the dial and `hold` goes when `connect` returns.
+pub(crate) async fn dial(
+    path: &Path,
+    hold: impl Clone + Send + 'static,
+) -> std::io::Result<Upstream> {
     #[cfg(unix)]
     {
-        tokio::net::UnixStream::connect(path)
-            .await
-            .map(Upstream::Unix)
+        let connected = tokio::net::UnixStream::connect(path).await;
+        drop(hold);
+        connected.map(Upstream::Unix)
     }
     #[cfg(windows)]
     {
-        dial_pipe(path, production_admitted()).await
+        dial_pipe(path, production_admitted(), hold).await
     }
 }
 
 /// The Windows dial with its admitted set as a VALUE (P8-7a): production
 /// passes [`production_admitted`]; a rig, which cannot run a pipe server as
 /// another account, passes a set that excludes its own so its server stands
-/// in for the squatter.
+/// in for the squatter. `hold` is [`dial`]'s, handed to every attempt.
 #[cfg(windows)]
-pub(crate) async fn dial_pipe(path: &Path, admitted: &[String]) -> std::io::Result<Upstream> {
+pub(crate) async fn dial_pipe(
+    path: &Path,
+    admitted: &[String],
+    hold: impl Clone + Send + 'static,
+) -> std::io::Result<Upstream> {
     use std::os::windows::io::AsHandle as _;
     use tokio::net::windows::named_pipe::ClientOptions;
 
@@ -97,6 +119,7 @@ pub(crate) async fn dial_pipe(path: &Path, admitted: &[String]) -> std::io::Resu
         admitted,
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
+        hold,
     )
     .await
     .inspect_err(warn_once_if_not_admitted)?;
@@ -332,11 +355,22 @@ impl std::error::Error for ServerRefusal {}
 /// race. So a dial answers within `deadline + pause` whatever the open does.
 ///
 /// Residual, stated: a blocking open the timer abandoned cannot be cancelled.
-/// Its pool thread stays in `CreateFileW` until the call returns; if it ever
-/// does, the handle it returns (and its owner read) is the detached task's
-/// output, which nothing awaits, so it is dropped there unread — no byte is
-/// ever written to a handle that arrives after the timer fired. Each stalled
-/// dial can hold one pool thread for as long as the OS call stalls.
+/// Its pool thread stays in `CreateFileW` (or `GetSecurityInfo`) until the
+/// call returns; if it ever does, the handle it returns (and its owner read)
+/// is the detached task's output, which nothing awaits, so it is dropped
+/// there unread — no byte is ever written to a handle that arrives after the
+/// timer fired. Each stalled dial holds one pool thread for as long as the OS
+/// call stalls, and holds the caller's `hold` with it: every attempt carries
+/// a clone that is released only when that attempt RETURNS, never when the
+/// timer fires (Astra review A8-04). So the mesh tenant's stalled opens stay
+/// counted against its upstream bound (`AGENT_UPSTREAM_CONNECTION_LIMIT`,
+/// 128, under tokio's default 512-thread blocking pool) instead of escaping
+/// it; the startup probe's one dial counts nothing, and the local door has
+/// no Windows caller. An open that never returns holds its slot until proxd
+/// exits, so a wedged agent pipe fills the tenant to its 128 and the tenant
+/// then answers `upstream_unavailable` until a restart. At exit `main` waits
+/// for such a thread only up to [`UPSTREAM_DIAL_BOUND`], then the process
+/// ends without it.
 #[cfg(any(windows, test))]
 pub(crate) async fn open_checked<C: Send + 'static>(
     open: impl Fn() -> std::io::Result<C> + Send + Sync + 'static,
@@ -344,14 +378,18 @@ pub(crate) async fn open_checked<C: Send + 'static>(
     admitted: &[String],
     deadline: Duration,
     pause: Duration,
+    hold: impl Clone + Send + 'static,
 ) -> std::io::Result<C> {
     let open = std::sync::Arc::new(open);
     let owner_of = std::sync::Arc::new(owner_of);
     let started = tokio::time::Instant::now();
     let attempts = async {
         loop {
-            let (open, owner_of) = (open.clone(), owner_of.clone());
+            let (open, owner_of, held) = (open.clone(), owner_of.clone(), hold.clone());
             let attempt = tokio::task::spawn_blocking(move || {
+                // Released at the end of THIS closure, after the open and the
+                // owner read have returned, wherever the dial is by then.
+                let _held = held;
                 open().map(|client| {
                     let owner = owner_of(&client);
                     (client, owner)

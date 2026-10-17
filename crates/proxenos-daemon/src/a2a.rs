@@ -673,6 +673,8 @@ mod tests {
         static_peers: Vec<StaticPeer>,
         serve_inference: bool,
     ) -> Seat {
+        // The seat's files are read in custody (Astra review A8-02).
+        crate::custody_dir(dir);
         let mesh_dir = dir.join("mesh");
         std::fs::create_dir_all(&mesh_dir).unwrap();
         std::fs::write(dir.join("root-pub.sec1"), root.root_public_sec1()).unwrap();

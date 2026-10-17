@@ -422,11 +422,17 @@ mod windows_custody {
 
         for name in CHECKED_FILES {
             let file = state_dir.join(name);
-            if std::fs::symlink_metadata(&file).is_ok() {
-                let read = proxenos_ipc::read_object_security(&file)?;
-                state_custody(read.security(), &account, StateObject::File)
-                    .map_err(|violation| refused(&file, read.describe(&violation)))?;
+            match std::fs::symlink_metadata(&file) {
+                Ok(_) => {}
+                // Only an absent file has nothing to vouch for. Any other
+                // failure refuses rather than skip a file that may be there
+                // (Astra review A8-01).
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
             }
+            let read = proxenos_ipc::read_object_security(&file)?;
+            state_custody(read.security(), &account, StateObject::File)
+                .map_err(|violation| refused(&file, read.describe(&violation)))?;
         }
         Ok(())
     }
@@ -687,6 +693,42 @@ mod tests {
             & 0o777;
         assert_eq!(dir_mode, 0o700);
         assert_eq!(db_mode, 0o600);
+    }
+
+    /// Astra review A8-01, on every lane (the glue is Windows-only, its
+    /// source is not): the trusted-file walk skips a file only when its
+    /// metadata read says it is absent; any other failure refuses the open.
+    /// The scrape reads code only, so a commented-out arm cannot satisfy it.
+    #[test]
+    fn the_trusted_file_walk_skips_only_an_absent_file() {
+        let code: String = include_str!("lib.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let anchor = concat!("for name in ", "CHECKED_FILES {\n");
+        assert_eq!(code.matches(anchor).count(), 1, "one trusted-file walk");
+        let body = code
+            .split_once(anchor)
+            .expect("the walk")
+            .1
+            .split_once("\n        }\n")
+            .expect("the walk is unclosed")
+            .0;
+        for arm in [
+            concat!("match std::fs::", "symlink_metadata(&file) {"),
+            "Ok(_) => {}",
+            concat!(
+                "Err(e) if e.kind() == std::io::ErrorKind::",
+                "NotFound => continue,"
+            ),
+            "Err(e) => return Err(e.into()),",
+        ] {
+            assert!(body.contains(arm), "missing `{arm}`: {body}");
+        }
+        assert!(!body.contains(".is_ok()"), "{body}");
+        assert_eq!(body.matches("=>").count(), 3, "exactly three arms: {body}");
     }
 
     /// W44's Windows pins. `icacls` adds the extra entry: its `*SID` input is

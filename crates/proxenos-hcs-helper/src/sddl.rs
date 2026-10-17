@@ -32,7 +32,8 @@
 /// helper's own user it is admitted by a same-user daemon. The installed
 /// service runs as `LocalSystem`, so its own SID is `S-1-5-18` and its pipe is
 /// owned by SYSTEM exactly as before. A service under any other `--account`
-/// stays refused by that check, by design (`service::install_service`).
+/// stays refused by that check, by design, unless it runs as the daemon's own
+/// account (`service::install_service`).
 ///
 /// `owner_sid` is the helper's [`proxenos_ipc::current_process_user_sid`];
 /// `allow_sid` is the textual SID of the per-user daemon's account (e.g.

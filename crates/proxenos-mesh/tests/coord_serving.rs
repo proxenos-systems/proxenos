@@ -124,6 +124,12 @@ impl Seat {
 
 async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat {
     std::fs::create_dir_all(dir).unwrap();
+    // Astra review A8-02: on Windows the root and snapshot, and the directory
+    // holding them, are read in custody; a bare temporary directory carries
+    // the profile's entries (the CI lane's grant BUILTIN\Administrators).
+    #[cfg(windows)]
+    proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
+        .unwrap();
     let root_pub_path = dir.join("root-pub.sec1");
     let snapshot_path = dir.join("snapshot.bin");
     std::fs::write(&root_pub_path, root.root_public_sec1()).unwrap();

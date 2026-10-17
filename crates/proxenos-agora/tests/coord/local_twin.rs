@@ -631,6 +631,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
     use tokio_util::sync::CancellationToken;
 
     let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
     let id = seat_id(dir.path(), "sup");
     let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-00000000d5b2")]).await;
 
@@ -887,6 +888,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
     use tokio_util::sync::CancellationToken;
 
     let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
     let id = seat_id(dir.path(), "sup");
     let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-00000000d5b2")]).await;
 
@@ -989,6 +991,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
     use tokio_util::sync::CancellationToken;
 
     let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
     let id = seat_id(dir.path(), "wire");
     let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-776972650000")]).await;
 
@@ -1269,6 +1272,7 @@ fn switch_seat_config(
 /// neither path ends anywhere but the new slot.
 async fn root_switch_reaches_the_new_slot(refresh_first: bool) {
     let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
     let id = seat_id(dir.path(), "switch");
     // Root A: the seat's OLD mesh, boot-seeded on the relay with the seat as a
     // member.
@@ -1398,6 +1402,7 @@ async fn a_root_switch_never_presents_the_old_roots_cached_voucher() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_matching_cached_voucher_rides_the_first_bind_with_the_issuer_offline() {
     let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
     let id = seat_id(dir.path(), "steady");
     let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-0000005ead11")]).await;
     let coordinator = twin.serve_coordinator(dir.path()).await;

@@ -84,7 +84,11 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
    1. stop proxd;
    2. copy `state/mesh` (and `config.toml`) aside, and **never delete them**;
    3. install `transport.key`, `capability.key`, `capability.pub`,
-      `root-pub.sec1` and `snapshot.bin` into `state/mesh`;
+      `root-pub.sec1` and `snapshot.bin` into `state/mesh`. After copying,
+      check that proxd's account can read them: a snapshot or grant set
+      that is there but unreadable refuses the next start, and at a poll it
+      is not installed (a grant set appends
+      `grant.set_rejected{read_failed}`);
    4. apply the config deltas: `relay_urls = []`, `lan_discovery = true`,
       `serve_ssh = false`, no `[[mesh.coordinators]]`, `[grants] enforce =
       "off"`, and the `[[mesh.peers]]` entries;
@@ -116,7 +120,12 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
   ```
   Read the installed snapshot's uuids with `dump_members`.
 - **Install without a restart.** Copy the new file beside the old one, then
-  `mv` it into place; the seat's poll picks it up. `fleet status`
+  `mv` it into place; the seat's poll picks it up. After copying, check
+  that proxd's account can read the file: a snapshot or grant set that is
+  there but unreadable is not installed at the poll (a grant set appends
+  `grant.set_rejected{read_failed}`, or on Windows
+  `grant.set_rejected{custody_refused}` when the file or `mesh` is owned
+  by, or grants, another account) and refuses the next start. `fleet status`
   (`test-client --state-dir <state> fleet status`) is the trusted source for a
   seat's installed epoch. A seat's installed grant seq is in its
   `grant_set_installed` log line.
@@ -158,7 +167,20 @@ keys:
    1. stop proxd;
    2. copy `state/mesh` aside as `mesh.<old-root>-<ts>`;
    3. move `grant-set.bin` aside, because it's signed by the old root;
-   4. install the new `root-pub.sec1` and `snapshot.bin`;
+   4. **copy** the new `root-pub.sec1` and `snapshot.bin` into `state/mesh`
+      (`scp`, `cp`, `Copy-Item`). On Windows never move a mesh file in from
+      elsewhere on the same volume: a copy takes `mesh`'s inherited entries,
+      but a move keeps the DACL the file had (a file from `Downloads` carries
+      a `BUILTIN\Administrators` entry). proxd refuses a root, snapshot or
+      grant set, or a `mesh` directory, granting anyone but the seat's account
+      and SYSTEM. At startup it refuses to start. At a later poll it keeps the
+      installed snapshot or grant set and WARNs (a grant set also appends
+      `grant.set_rejected{custody_refused}`), so the new one, a revocation
+      included, does not take effect until the file is fixed. After
+      copying, check that proxd's account can read them: a snapshot or
+      grant set that is there but unreadable refuses the next start, and at
+      a poll it is not installed (a grant set appends
+      `grant.set_rejected{read_failed}`);
    5. start proxd.
 
    The seat keys and configs are reused, so the `[[mesh.peers]]` entries
@@ -167,7 +189,13 @@ keys:
    - On saga, after copying files in, run `icacls
      C:\Users\proxenos\proxenos-seat /setowner SAGA\proxenos /T /C /Q`.
      Files copied over ssh land owned by Administrators, and proxd refuses keys
-     it doesn't own.
+     it doesn't own. An Administrators owner is admitted on the root, snapshot
+     and grant set; the keys need the account.
+   - Then check, read-only, `icacls C:\Users\proxenos\proxenos-seat\state\mesh
+     /T`. Every line names only `NT AUTHORITY\SYSTEM` and `SAGA\proxenos`, and
+     the copied files' entries are inherited, `(I)`. Any other principal is a
+     file that was moved in: copy it in again, or reset it to inherit `mesh`'s
+     entries with `icacls <file> /reset`.
    - Then `Start-ScheduledTask proxenos-seat`.
 6. **Done** when every seat's `fleet status` shows the new root's epoch 1 and
    every peer `direct`. Grants restart at seq 1 in a later ceremony. Measured
