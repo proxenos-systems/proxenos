@@ -55,6 +55,13 @@ Within `0.x`:
   before (2026-09-25: merging #396 cancelled 0.27.1's merge run, closed by re-running
   its producers). The point is that every version the ledger names has installable,
   attested bundles behind it.
+- **A phase close triages its owed items first** (rule added 2026-10-17): before
+  the capstone's evidence collection, `node tools/tracker/tracker.mjs triage
+  <track>/<phase>` lists them and the operator rules each fate (Fixed ·
+  Follow-up · Accepted · Promoted); the bump commit marks the dir `Closed` at
+  the new version beside its row below. `tracker.mjs lint` refuses an item
+  still `Owed` in a closed dir, and the next close refuses a Follow-up left
+  open (`tools/tracker/README.md` "The close triage").
 - **A phase close's docs commit runs `tools/context-footprint/measure.py --claude-md`
   and moves that phase's subtree headlines into its `.claude/rules/` file** (rule
   added 2026-09-16), so CLAUDE.md sheds a closed subsystem's rules instead of growing.

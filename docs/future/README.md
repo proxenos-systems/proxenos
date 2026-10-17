@@ -18,7 +18,10 @@ verbatim into the index below), and `> **Resolved:** <milestone> (<date>) —
 the exact grammar lives in
 [`tools/tracker/README.md`](../../tools/tracker/README.md). Things that would
 be blocking for a planned release belong in active PRDs (`docs/prds/`), not
-here.
+here. A gap found during a phase is filed first as an owed item under that
+phase (`docs/prds/<track>/owed/<phase>/`) and lands here only if the phase's
+close triage promotes it, carrying `> **Origin:**` back to its owed path
+(`docs/plan-template.md` §Deferrals).
 
 ## Index
 
