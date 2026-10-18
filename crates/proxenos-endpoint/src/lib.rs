@@ -307,8 +307,8 @@ mod tests {
         for s in [
             "attacker.example",
             "attacker.example:8645",
-            "10.0.0.1",
-            "192.168.1.10:8645",
+            "10.0.0.1", // private-address: fixture
+            "192.0.2.10:8645",
             "0.0.0.0",
             "[2001:db8::1]",
             "",
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn non_loopback_addresses_are_refused() {
-        for s in ["0.0.0.0:8645", "192.168.1.10:8645", "[::]:8645"] {
+        for s in ["0.0.0.0:8645", "192.0.2.10:8645", "[::]:8645"] {
             let addr: SocketAddr = s.parse().unwrap();
             assert!(ensure_loopback(addr).is_err(), "{s} should be refused");
         }

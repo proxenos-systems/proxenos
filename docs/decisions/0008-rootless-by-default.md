@@ -73,6 +73,22 @@ root as a genuine auto-fallback means the systemd/old-kernel constraints become
 "that host runs the root fallback" rather than blockers — so they argue for
 *building the fallback well*, not for shipping root-default.
 
+*As built (release-readiness T7d, 2026-10-15).*
+- **Decision 1:** the shipped units run `proxd` as the logged-in user
+  (`systemd --user`), not a dedicated account: the IPC listener admits only the
+  daemon's uid, and harness homes are owner-checked against its euid.
+- **Decision 2:** root is descoped for this release. A root `proxd` serves root
+  clients only, and the one root create on record failed (`future/0248`). It is
+  reported unsupported at startup and in the doctor, with `future/0248` +
+  `future/0276` as the way back.
+- **Decision 3:** as built: one posture line per start; `proxenos-doctor
+  sandbox`; typed `unavailable` refusals for no cgroup v2 or
+  `max_user_namespaces=0` (either mode), and for no Landlock, systemd not
+  booted, no session bus, no `busctl` or `unprivileged_userns_clone=0`
+  (rootless). The Ubuntu AppArmor restriction WARNs and labels a late failure
+  "likely cause" (`future/0278`, `future/0279`).
+- **Decision 4:** unchanged (no kernel floor).
+
 ## What this change includes vs. defers
 
 **This ADR (now):** records the decision; flips the invariants/CLAUDE.md framing

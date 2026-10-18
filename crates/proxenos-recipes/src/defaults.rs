@@ -93,6 +93,16 @@ use uuid::Uuid;
 /// row, but nothing here references it.)
 const CLAUDE_CODE_BROKER_RECIPE_ID: u128 = 0xC1A0_DEC0_DE00_4000_8000_0000_0000_0002;
 
+/// The seeded recipes' task limit (`pids.max` counts threads). Sized for
+/// cores, not for safety: a tokio build + test run peaked at 64–111 tasks in
+/// 2-vCPU guests, 580 at 16 vCPUs and 1,242–1,248 on a 32-core host, where a
+/// container sees every host core (512 made cargo fail with EAGAIN there).
+/// Keeping a small guest answerable under a runaway is the exec cgroup's
+/// memory ceiling's job in the guest, not this number's (future/0195;
+/// measured 2026-10-13, rr-t7b). Recipes saved before this keep their own
+/// stored value.
+const SEEDED_PIDS_MAX: u32 = 4096;
+
 /// The seeded **`claude-code`** recipe — THE v1.0 default (and the only
 /// seeded one; see the module doc). Brokered inference via `proxenos://broker`
 /// (translated at launch to the in-guest pump address — see `endpoint.md`)
@@ -140,7 +150,7 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         limits: ResourceLimits {
             memory_bytes: 4 << 30,
             cpu_millicores: 2000,
-            pids_max: Some(512),
+            pids_max: Some(SEEDED_PIDS_MAX),
             // Generous: an interactive Session harness lives with its session.
             wall_time: Duration::from_secs(4 * 60 * 60),
             wasm_fuel: None,
@@ -546,7 +556,7 @@ fn openai_broker_recipe(
         limits: ResourceLimits {
             memory_bytes: 4 << 30,
             cpu_millicores: 2000,
-            pids_max: Some(512),
+            pids_max: Some(SEEDED_PIDS_MAX),
             wall_time: Duration::from_secs(4 * 60 * 60),
             wasm_fuel: None,
             wasm_epoch_deadline_ms: None,

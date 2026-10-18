@@ -1,0 +1,6 @@
+2026-10-14T05:29:28Z proxd pid 1983435 socket /home/dustin/lp0141b/20261014T0435Z/preB/run/proxenos-1000.sock
+2026-10-14T05:29:35Z preB-omitted (shows why the pair's input is explicit)
+2026-10-14T05:29:35Z pair-A: explicit --harness, holds until release-P
+2026-10-14T05:39:35Z pair-B: the SAME explicit input
+2026-10-14T05:39:35Z release-P touched
+2026-10-14T05:39:50Z proxd 1983435 stopped

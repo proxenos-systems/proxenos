@@ -31,8 +31,16 @@
      membership snapshot arrived. Loading is on mount, on session change,
      and on Refresh. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below.
+  const uid = $props.id();
+  import CopyButton from "../CopyButton.svelte";
+  import Info from "../Info.svelte";
+  import PaneLede from "../PaneLede.svelte";
+  import { HIL_INVENTORY_NOTE, POLICY_ROWS, POSTURES, hilCell } from "../grantPolicy";
+  import { chunked, signingKeys, type SigningBinding } from "../signingKeys";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import { durationLabel, relUnix, shortId, unixTime } from "../format";
+  import { tick } from "svelte";
   import { describeError, installedGrants, type InstalledGrantsView } from "../ipc";
 
   /** The last-good frame; null = never loaded for this session. */
@@ -94,6 +102,43 @@
   const bindingRecords = $derived.by(() =>
     visibleRecords.filter((r) => r.binding.kind !== "withheld"),
   );
+
+  /** The Signing keys table (D11): over the WHOLE set, not the seat filter
+   * — the filter is a view of the records table below. */
+  const keys = $derived.by(() => signingKeys(set?.records ?? []));
+
+  /** What the record covers, as its own signed facts. */
+  function coversLines(b: SigningBinding): string[] {
+    const lines: string[] = [];
+    if (b.kinds.includes("userauth")) {
+      lines.push(`userauth · ${b.any_user ? "any user" : `user ${b.users.join(", ")}`}`);
+      const dest = destinationLabel(b);
+      if (dest) lines.push(`destination ${dest}`);
+    }
+    if (b.kinds.includes("sshsig")) {
+      lines.push(`SSHSIG · namespace ${b.sshsig_namespaces.join(", ") || "none"}`);
+    }
+    const requesters = [
+      ...(b.allow_self_requester ? ["this seat"] : []),
+      ...b.requester_device_uuids.map(shortId),
+    ];
+    if (requesters.length > 0) lines.push(`requester: ${requesters.join(", ")}`);
+    return lines;
+  }
+
+  /** Scroll to a record: its card when the paging has mounted it, else its
+   * row in the records table, which lists every record. Never mounts more
+   * cards — one click must not bypass the paging bound below. The seat
+   * filter is cleared first when it hides the record (a visible control). */
+  async function viewRecord(grantId: string) {
+    if (thisSeatOnly && !visibleRecords.some((r) => r.grant_id === grantId)) {
+      thisSeatOnly = false;
+      await tick();
+    }
+    const card = document.getElementById(`${uid}-card-${grantId}`);
+    const row = document.getElementById(`${uid}-row-${grantId}`);
+    (card ?? row)?.scrollIntoView({ block: "start" });
+  }
 
   /** Cards mount a page at a time, and the reveal is INCREMENTAL.
    *
@@ -236,13 +281,13 @@
     // for nothing at all". Claiming the former when it is the latter states
     // a comparison that was never made.
     if (declared === null) {
-      return "the signer declared no cadence, so this is entirely this machine's setting";
+      return "the signer declared no cadence, so this is entirely this seat's setting";
     }
     switch (bound) {
       case "signer":
         return "the signer's cadence is tighter";
       case "local":
-        return "this machine's setting is tighter";
+        return "this seat's setting is tighter";
       default:
         return "both are equal, so both bind";
     }
@@ -336,6 +381,21 @@
   }
 </script>
 
+<!-- A human-in-the-loop record's mark (D5, ruled 2026-10-13): the words
+     plus this seat's posture word from the matrix, and the same conditional
+     gloss as that matrix cell plus the inventory sentence. An unknown
+     posture gets the words alone, never a guessed one. -->
+{#snippet hilBadge()}
+  {@const cell = frame ? hilCell(frame.posture) : null}
+  <span class="hil-mark">
+    <span class="badge hil">human in the loop</span>
+    {#if cell}
+      <span class="badge {cell.tone}">{cell.word}</span>
+    {/if}
+    <Info text={cell?.info ? `${cell.info} ${HIL_INVENTORY_NOTE}` : HIL_INVENTORY_NOTE} />
+  </span>
+{/snippet}
+
 <div class="pane-head">
   <h1>Grants</h1>
   {#if daemon.status.connected}
@@ -347,15 +407,21 @@
   {/if}
 </div>
 
-<p class="hint">
-  A <strong>grant set</strong> is a bundle of authorizations you sign on your
-  phone and deliver to this machine as a file. This pane reads the installed
-  set back so you can check it before arming enforcement. It is an
-  <strong>inventory of what is installed</strong>, not a list of what is
-  authorized here: a set signed for the whole fleet carries other machines'
-  grants too, and they are shown exactly as signed. Nothing on this pane
-  changes anything — grants are approved on the signing device, never here.
-</p>
+<PaneLede
+  pane="Grants"
+  lede="Installed here, read back exactly as signed on your phone."
+>
+  <p>
+    A <strong>grant set</strong> is a bundle of authorizations you sign on
+    your phone and deliver to this seat as a file. This pane reads the
+    installed set back so you can check it before arming enforcement. It is
+    an <strong>inventory of what is installed</strong>, not a list of what is
+    authorized here: a set signed for the whole fleet carries other
+    seats' grants too, and they are shown exactly as signed. Nothing on
+    this pane changes anything — grants are approved on the signing device,
+    never here.
+  </p>
+</PaneLede>
 
 <div class="status-slot">
   {#if !daemon.status.connected}
@@ -381,11 +447,11 @@
         {:else}
           <span class="muted">
             no sole owner — no record's subject can be matched against this
-            machine
+            seat
           </span>
         {/if}
       </dd>
-      <dt>This machine</dt>
+      <dt>This seat</dt>
       <dd>
         {#if frame.local_device_uuid}
           <span class="mono" title={frame.local_device_uuid}>
@@ -393,12 +459,12 @@
           </span>
         {:else}
           <span class="muted">
-            unresolved — no membership snapshot names this machine uniquely
+            unresolved — no membership snapshot names this seat uniquely
           </span>
         {/if}
       </dd>
       <dt>Freshness limit</dt>
-      <dd>{durationLabel(frame.configured_staleness_secs)} (this machine's setting)</dd>
+      <dd>{durationLabel(frame.configured_staleness_secs)} (this seat's setting)</dd>
       <dt>Read at</dt>
       <dd>
         {unixTime(frame.evaluated_at_unix)}
@@ -413,20 +479,51 @@
 </div>
 
 <!-- Always mounted, never conditional: gating it on a loaded frame would
-     shift everything below it the moment the first read lands. The copy
-     names the three live enforcement points and what each posture does at
-     them (ssh admission has no posture-off collapse: serving ssh is the
-     opt-in, the grant is the gate; a peer seat's forwarded sign is enforced
-     at every posture, gortyn/4.2). It replaced the pre-enforcement caveat
-     that was actively wrong on the gortyn/2.4 fleet, and gained ssh signing
-     after the Hermes demo (2026-09-24) refused a sign under a copy that
-     named only two. gortyn/6.3 (P6-14) added what a Touch ID allowance does
-     at on and at audit; the sentence is the operator's (2026-10-05). -->
-<p class="note caveat">
-  {daemon.status.connected && frame
-    ? "Three enforcement points are live. Inference egress: honoured only at on (audit records and serves). ssh admission on a serving seat: a stream without a covering grant is refused at off and on (audit records and admits). ssh signing: a sign without a covering grant is refused at on, and a peer seat's forwarded sign at every posture (audit records and serves). The set read back here is what those seats enforce. Touch ID allowances (macOS): at on, a sign only an allowance covers asks for Touch ID on this Mac; at audit it proceeds without asking, is logged, and still spends a use of a finite allowance."
-    : ""}
-</p>
+     shift everything below it the moment the first read lands, so it is
+     hidden (not removed) until a frame arrives. The matrix (PRD ux.md D5,
+     ruled 2026-10-13) carries every claim of the 109-word enforcement
+     string it replaced (gortyn/6.3, the operator's 2026-10-05 sentence),
+     read positively: what a covering grant IS at each posture. Two claims
+     live only in the human-in-the-loop cells' (i)s, so those are not
+     optional. Factor-neutral by ruling: no platform or factor is named. -->
+<div class="matrix-slot" class:invisible={!(daemon.status.connected && frame)}>
+  <table class="data policy">
+    <caption>A covering grant is …</caption>
+    <thead>
+      <tr>
+        <td></td>
+        {#each POSTURES as p (p)}
+          <th scope="col" class:here={frame?.posture === p}>
+            {p}{#if frame?.posture === p}<span class="here-tag">&nbsp;· this seat</span>{/if}
+          </th>
+        {/each}
+      </tr>
+    </thead>
+    <tbody>
+      {#each POLICY_ROWS as row (row.label)}
+        <tr>
+          <th scope="row">
+            {row.label}{#if row.info}<Info text={row.info} />{/if}
+          </th>
+          {#each POSTURES as p (p)}
+            {@const cell = row.cells[p]}
+            <td class:here={frame?.posture === p}>
+              <span class="badge {cell.tone}">{cell.word}</span>{#if cell.info}<Info
+                  text={cell.info}
+                />{/if}
+            </td>
+          {/each}
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <p class="note legend">
+    <span class="badge off">allowed</span> goes through; the grant plays no part ·
+    <span class="badge audit">logged only</span> checked and recorded, never blocks ·
+    <span class="badge on">required</span> no grant, no service.
+  </p>
+  <p class="note">The set read back here is what those seats enforce.</p>
+</div>
 
 <!-- Reserved lines (no-CLS: each always occupies its row). -->
 <p class="error error-slot" title={error ?? ""}>{error ?? ""}</p>
@@ -436,14 +533,79 @@
     : ""}
 </p>
 
+{#if daemon.status.connected && frame && set}
+  <!-- At the top of the set (D11, ruled placement). -->
+  <h2 aria-labelledby="{uid}-keys">
+    <span id="{uid}-keys">Signing keys</span><Info
+      text="Only keys named by decoded signing records are listed. Scheduled, expired or unsupported bindings cannot identify keys here. Missing keys may still sign: this inventory is not an authorization check, and at off a key can sign with no covering record. The app does not read the agent's key list or spent uses."
+    />
+  </h2>
+  {#if keys.length === 0}
+    <p class="muted">No decoded signing record names a key.</p>
+  {:else}
+    <table class="data keys">
+      <thead>
+        <tr>
+          <th>Key</th>
+          <th>Records</th>
+          <th>Covers</th>
+          <th aria-labelledby="{uid}-ask">
+            <span id="{uid}-ask">Would it ask here?</span><Info
+              text="Posture policy from the Grants matrix, not a per-key verdict or factor-readiness check. Each record keeps its own constraints and seat and subject match."
+            />
+          </th>
+        </tr>
+      </thead>
+      {#each keys as k (k.fingerprint)}
+        <tbody>
+          {#each k.records as { record: r, binding: b }, i (r.grant_id)}
+            <tr>
+              {#if i === 0}
+                <td class="key-cell" rowspan={k.records.length}>
+                  <span class="mono fp">{chunked(k.fingerprint)}</span>
+                  <CopyButton value={k.fingerprint} name="key fingerprint" />
+                </td>
+              {/if}
+              <td>
+                <div>
+                  {r.human_in_loop ? "allowance" : "standing"} · {windowLabel(r.window_state)}
+                </div>
+                {#if r.use_limit !== null}
+                  <div class="muted">Signed limit: {r.use_limit} {r.use_limit === 1 ? "use" : "uses"}</div>
+                {/if}
+                <button class="link" onclick={() => viewRecord(r.grant_id)}>View record</button>
+              </td>
+              <td>
+                {#each coversLines(b) as line (line)}
+                  <div class="cover-line">{line}</div>
+                {/each}
+              </td>
+              <td>
+                {#if r.human_in_loop}
+                  {@render hilBadge()}
+                {:else}
+                  Standing: no ask
+                {/if}
+                <div class="muted">
+                  posture {frame.posture} · {matchLabel(r.seat_match, "seat")} · {matchLabel(r.subject_match, "subject")}
+                </div>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      {/each}
+    </table>
+  {/if}
+{/if}
+
 {#if daemon.status.connected && frame}
   <h2>Installed set</h2>
   {#if !set}
     <p class="muted">
       Nothing is installed. That is a state, not a failure — a set may never
       have been delivered, may be waiting for a membership snapshot before it
-      can be checked against this machine, or may have been refused. The
-      facts above still describe the plane, which exists on every machine
+      can be checked against this seat, or may have been refused. The
+      facts above still describe the plane, which exists on every seat
       including one with no mesh configured.
     </p>
   {:else}
@@ -488,7 +650,7 @@
           <span class="mono" title={set.scope_device_uuid}>
             {shortId(set.scope_device_uuid)}
           </span>
-          <span class="muted">— complete for that machine alone</span>
+          <span class="muted">— complete for that seat alone</span>
         {:else}
           <span class="muted">fleet-wide</span>
         {/if}
@@ -521,25 +683,21 @@
       </p>
     {/if}
 
-    <h2>Records</h2>
-    <p class="hint">
-      Every record in the set, in the order it was signed. Times are measured
-      against the moment this set was read, not the current clock.
-      <strong>In window</strong> means only that — whether a grant actually
-      authorizes anything additionally depends on the machine, the owner, the
-      class, fleet membership, the binding, the posture above, freshness and
-      any remaining budget.
-    </p>
+    <h2 aria-labelledby="{uid}-records">
+      <span id="{uid}-records">Records</span><Info
+        text="Every record in the set, in the order it was signed. Times are measured against the moment this set was read, not the current clock. In window means only that — whether a grant actually authorizes anything additionally depends on the seat, the owner, the class, fleet membership, the binding, the posture above, freshness and any remaining budget."
+      />
+    </h2>
     <label class="filter">
       <input
         type="checkbox"
         bind:checked={thisSeatOnly}
         disabled={!canFilterBySeat}
       />
-      Show only records naming this machine
+      Show only records naming this seat
       {#if !canFilterBySeat}
         <span class="muted">
-          — unavailable: this machine has not resolved its own identity, so no
+          — unavailable: this seat has not resolved its own identity, so no
           record can be matched against it
         </span>
       {:else if thisSeatOnly}
@@ -554,7 +712,7 @@
       <p class="muted">The set is signed but carries no records.</p>
     {:else if visibleRecords.length === 0}
       <p class="muted">
-        No record in this set names this machine. The set has
+        No record in this set names this seat. The set has
         {set.records.length}
         {set.records.length === 1 ? "record" : "records"}; clear the filter
         above to see {set.records.length === 1 ? "it" : "them"}.
@@ -565,7 +723,7 @@
           <tr>
             <th>Grant</th>
             <th>Class</th>
-            <th>Machine</th>
+            <th>Seat</th>
             <th>Owner</th>
             <th>Window</th>
             <th>Uses</th>
@@ -574,7 +732,7 @@
         </thead>
         <tbody>
           {#each visibleRecords as r (r.grant_id)}
-            <tr>
+            <tr id="{uid}-row-{r.grant_id}">
               <td>
                 <!-- Whole, never shortened: two ids sharing an 8-char prefix
                      rendered identically on the real fleet (M2.4 finding 10). -->
@@ -636,12 +794,7 @@
                   {bindingLabel(r.binding.kind)}
                 </span>
                 {#if r.human_in_loop}
-                  <span
-                    class="badge hil"
-                    title="This record needs a live human approval, and this build has no channel for one — so this record authorizes nothing today. Other records are unaffected."
-                  >
-                    approval unavailable — inert
-                  </span>
+                  {@render hilBadge()}
                 {/if}
               </td>
             </tr>
@@ -660,18 +813,11 @@
            scheduled or entirely expired is an ordinary state, and it is
            precisely the one where an operator needs to be told why no
            bindings are shown. -->
-      <h2>Decoded binding constraints</h2>
-      <p class="hint">
-        The binding is the part of a grant that names what it was signed to
-        cover — which machines, which keys, which providers. These are the
-        signed <em>constraints</em>, not a verdict: a record can be perfectly
-        readable here and still authorize nothing, because it needs a person,
-        or because its window exceeds what its class will honour, or because
-        the set above is stale. Bindings are only carried for records inside
-        their validity window, so scheduled and expired records are absent —
-        the daemon hands out a binding only together with proof the record is
-        current.
-      </p>
+      <h2 aria-labelledby="{uid}-bindings">
+        <span id="{uid}-bindings">Decoded binding constraints</span><Info
+          text="The binding is the part of a grant that names what it was signed to cover: which seats, which keys, which providers. These are the signed constraints, not a verdict. A record can be perfectly readable here and still authorize nothing: its window can exceed what its class will honour, or the set above can be stale. A human-in-the-loop record authorizes only through an ask, as the matrix above describes. Bindings are only carried for records inside their validity window, so scheduled and expired records are absent: the daemon hands out a binding only together with proof the record is current."
+        />
+      </h2>
       {#if bindingRecords.length === 0}
         <p class="muted">
           None of these records was inside its validity window at this read,
@@ -680,38 +826,32 @@
         </p>
       {/if}
       {#each shownCards as r (r.grant_id)}
-        <div class="binding-card">
+        <div class="binding-card" id="{uid}-card-{r.grant_id}">
           <h3>
             <span class="mono id-whole" title={r.grant_id}>{r.grant_id}</span>
             <span class="muted">{r.grant_class ?? `class ${r.class_discriminant}`}</span>
-            <!-- Inertness is marked ON the card, not only in the table's
-                 hover text: a decoded card under a heading about what a
-                 grant covers reads as "this is live" unless it says
-                 otherwise. -->
+            <!-- The human-in-the-loop mark is ON the card, not only in the
+                 table: it names what this seat's posture does with such a
+                 record (D5's ruled words), never whether this seat can
+                 ask — no read reports that. -->
             {#if r.human_in_loop}
-              <span class="badge hil">needs a person — inert</span>
+              {@render hilBadge()}
             {/if}
             {#if r.class_window_exceeded}
               <span class="badge over-ceiling">over class limit — inert</span>
             {/if}
           </h3>
-          {#if r.human_in_loop || r.class_window_exceeded}
+          {#if r.class_window_exceeded}
             <p class="warn">
               These constraints are what the signer wrote, but this record
-              cannot authorize anything as it stands:
-              {#if r.human_in_loop}
-                it requires a live human approval and this build has no
-                channel for one{r.class_window_exceeded ? "; and " : "."}
-              {/if}
-              {#if r.class_window_exceeded}
-                its signed window is longer than its class will ever honour,
-                so every check against it is refused.
-              {/if}
+              cannot authorize anything as it stands: its signed window is
+              longer than its class will ever honour, so every check against
+              it is refused.
             </p>
           {/if}
           {#if r.binding.kind === "ssh_admission"}
             <dl class="facts">
-              <dt>Machines that may connect in</dt>
+              <dt>Seats that may connect in</dt>
               <dd class="mono">{r.binding.dialer_device_uuids.join(", ")}</dd>
               <dt>Services they may reach</dt>
               <dd>{r.binding.target_services.join(", ")}</dd>
@@ -721,7 +861,7 @@
               <dt>Who may ask for a signature</dt>
               <dd>
                 {#if r.binding.allow_self_requester}
-                  this machine{r.binding.requester_device_uuids.length > 0 ? ", " : ""}
+                  this seat{r.binding.requester_device_uuids.length > 0 ? ", " : ""}
                 {/if}
                 <span class="mono">{r.binding.requester_device_uuids.join(", ")}</span>
               </dd>
@@ -751,7 +891,7 @@
               <dd>
                 {anyOr(r.binding.any_request_class, r.binding.request_classes)}
                 <span class="muted">
-                  — resolved against this machine's live model class table at
+                  — resolved against this seat's live model class table at
                   request time
                 </span>
               </dd>
@@ -893,15 +1033,57 @@
     overflow-wrap: anywhere;
   }
 
-  /* Always mounted, and it sits ABOVE the whole set, so any growth would
-     shift everything. Reserved at eight lines: the three-point copy alone
-     wrapped to four or five at this pane's width, and the Touch ID sentence
-     (gortyn/6.3) takes it from 413 to 606 characters, six to eight lines by
-     that measure's own characters-per-line (scaled, not re-measured). */
-  .caveat {
+  /* Always mounted above the whole set, hidden until a frame lands, so
+     its height is the same in every state (no-CLS). */
+  .matrix-slot {
     max-width: 760px;
-    min-height: 12em;
     margin: 0 0 10px;
+  }
+
+  .invisible {
+    visibility: hidden;
+  }
+
+  .policy {
+    margin: 0 0 6px;
+  }
+
+  .policy caption {
+    text-align: left;
+    font-size: 13px;
+    color: var(--fg-muted);
+    padding: 0 0 4px;
+  }
+
+  .policy th[scope="row"] {
+    font-weight: normal;
+    text-align: left;
+  }
+
+  /* This seat's posture column. A wash, not a colour of its own: the
+     cells keep their posture-badge tones. */
+  .policy .here {
+    background: var(--brand-wash);
+  }
+
+  .here-tag {
+    font-weight: normal;
+    color: var(--fg-muted);
+  }
+
+  .legend {
+    margin: 0 0 2px;
+  }
+
+  .legend .badge {
+    font-size: 11px;
+  }
+
+  .hil-mark {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
   }
 
   /* Errors come from the daemon and are arbitrary length, so the slot is
@@ -920,7 +1102,7 @@
   .warn {
     max-width: 760px;
     font-size: 13px;
-    color: var(--warn, #b26b00);
+    color: var(--warn);
     margin: 8px 0;
   }
 
@@ -937,6 +1119,30 @@
     margin: 6px 0 0;
   }
 
+  .keys {
+    max-width: 1000px;
+  }
+
+  .keys td {
+    vertical-align: top;
+  }
+
+  .key-cell {
+    max-width: 18rem;
+  }
+
+  /* The chunked fingerprint wraps between chunks, never mid-chunk where it
+     can help it, and never widens the column. */
+  .fp {
+    display: block;
+    overflow-wrap: anywhere;
+    margin-bottom: 4px;
+  }
+
+  .cover-line {
+    overflow-wrap: anywhere;
+  }
+
   .binding-card {
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -945,9 +1151,12 @@
     max-width: 860px;
   }
 
+  /* A wrapping row (D5): one line when wide, the badges reflow below the
+     whole grant id when narrow, nothing overflows. */
   .binding-card h3 {
     display: flex;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     align-items: baseline;
     font-size: 13px;
     margin: 0 0 8px;

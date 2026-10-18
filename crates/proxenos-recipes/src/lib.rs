@@ -23,6 +23,7 @@
 pub mod codec;
 pub mod defaults;
 pub mod error;
+pub mod harness_folder;
 pub mod launch;
 pub mod registry;
 pub mod registry_impl;
@@ -36,7 +37,7 @@ pub use defaults::{
 pub use error::RecipeError;
 pub use launch::{
     KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, ResolvedLaunch,
-    VM_ROLE_TMPFS_SIZE_BYTES, resolve_launch,
+    VM_ROLE_TMPFS_SIZE_BYTES, launch_realization, resolve_launch,
 };
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;

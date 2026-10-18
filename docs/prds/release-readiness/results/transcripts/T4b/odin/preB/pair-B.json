@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "67e26f32-36bc-4faf-b8c6-934c6c0d4030",
+    "kind": "native_linux",
+    "lifecycle_capability_id": "89d789cf-2fb3-400a-8d9f-d75496d17f98",
+    "network_policy_capability_id": "2d4a92c5-30b9-4b4e-9ade-1173f639da32",
+    "sandbox_id": "4393e064-ac3f-4f07-8cb9-5f60e7f84677",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQK",
+      "stdout_base64": "CmNoYW5nZWQgMTQwIHBhY2thZ2VzIGluIDFzCgoxOCBwYWNrYWdlcyBhcmUgbG9va2luZyBmb3IgZnVuZGluZwogIHJ1biBgbnBtIGZ1bmRgIGZvciBkZXRhaWxzCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1424
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cat /harness/marker-P; date -u +B-%FT%TZ > /harness/marker-P-B"
+      ],
+      "ended_ns": 1791956407215799066,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791956407213719093,
+      "stderr_base64": "",
+      "stdout_base64": "QS0yMDI2LTEwLTE0VDA1OjQwOjA1Wgo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1
+    }
+  ]
+}

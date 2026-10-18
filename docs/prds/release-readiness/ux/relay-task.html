@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T4 Relay selection — TASK-FIRST workflow (review, then commit)</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style>
+<!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, ruled; production follows the OS). app.css is the real file, linked unchanged. */
+:root { --brand: #006d94; --ok: #286e2c; --warn: #8a5c00; }
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { flex-wrap: wrap; margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+/* Preview reflow: do not clip a valid ruled control at narrower widths. */
+.col, .frame, .pane, .facts dd { min-width: 0; }
+.facts dd, .words, .fp, .mono { overflow-wrap: anywhere; }
+.editor input, .editor select { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.info { display: inline-flex; align-items: center; color: var(--fg-muted); cursor: help; }
+.info svg { width: 14px; height: 14px; }
+.dark .badge.on, .dark .badge.in_window, .dark .badge.up, .dark .badge.verified, .dark .badge.inuse { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.dark .badge.staged, .dark .badge.pending, .dark .badge.pend, .dark .chip.outside { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.dark .badge.audit { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+@media (max-width: 700px) { .page { padding: 16px; } .grid2 { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr; } }
+
+.editor label.check { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+</style>
+<script>
+  function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
+  addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});
+</script>
+<style>
+  /* Pane-scoped badge shapes mirrored from FleetPane.svelte (tokens only). */
+  .badge.effective, .badge.tier { background: rgba(46,125,50,.12); color: var(--ok); }
+  /* The Status cell's one state badge: fixed width so "In use" -> "Pending removal" never moves the Connection column. */
+  .badge.state { min-width: 118px; text-align: center; box-sizing: border-box; }
+  .glyph { font-weight: 700; margin-right: 3px; }
+  /* A pending row: inset stripe, never a border (no layout shift). */
+  tr.pending td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+  table.data.relays { width: 100%; }
+  .scene { margin: 0 0 30px; }
+  .scene > h3 { font-size: 14.5px; margin: 0 0 4px; }
+  .scene > .q { color: var(--fg-muted); margin: 0 0 10px; max-width: 980px; font-size: 13px; }
+  .one { display: grid; grid-template-columns: 1fr; gap: 18px; }
+  /* The review bar: ALWAYS mounted, fixed two-line height. */
+  .review { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-top: 10px; height: 78px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; }
+  .review.pending { border-color: var(--warn); }
+  .review .l1 { display: flex; gap: 10px; align-items: center; white-space: nowrap; overflow: hidden; font-size: 13px; }
+  .review .l2 { display: flex; gap: 8px; align-items: center; min-height: 30px; }
+  .review .cost { margin-left: auto; font-size: 12.5px; color: var(--fg-muted); text-align: right; }
+  .review .cost b { color: var(--fg); font-weight: 600; }
+  .slot-hidden { visibility: hidden; }
+  .linkbtn { background: none; border: none; color: var(--brand); cursor: pointer; padding: 0 2px; font: inherit; font-size: 12px; text-decoration: underline; }
+  .chg { display: inline-flex; gap: 4px; align-items: center; }
+  .sep { color: var(--fg-muted); }
+  .errline { color: var(--warn); font-size: 12.5px; } /* arbiter ruling 4 (2026-10-13): the no-relay consequence is warn, not red */
+  .okline { color: var(--ok); }
+  .sel-note { font-size: 12.5px; color: var(--fg-muted); margin: 8px 0 0; min-height: 1.4em; }
+  /* Mini shell for the pending reminder in the sidebar. */
+  .mini { display: grid; grid-template-columns: 170px 1fr; }
+  .mini aside { background: var(--bg-sidebar); border-right: 1px solid var(--border); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .mini .nav-item { position: relative; text-align: left; padding: 7px 10px; border-radius: 6px; color: var(--fg-muted); font-size: 13px; }
+  .mini .nav-item.active { background: rgba(0,123,167,.12); color: var(--brand); font-weight: 600; }
+  .mini .dot { position: absolute; right: 10px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--warn); }
+  .mini .dot.hollow { background: transparent; border: 2px solid var(--warn); width: 5px; height: 5px; margin-top: -4.5px; }
+  .mini main { padding: 14px 18px; }
+  .dlg { border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; max-width: 460px; background: var(--bg); box-shadow: 0 8px 30px rgba(0,0,0,.18); }
+  .dlg h4 { margin: 0 0 6px; font-size: 14px; }
+  .dlg p { margin: 0 0 12px; font-size: 13px; color: var(--fg-muted); }
+  .dlg .actions { justify-content: flex-end; }
+  .gone { text-decoration: line-through; color: var(--fg-muted); }
+</style>
+</head><body><div class="page">
+<p class="note" style="border:2px solid var(--warn);padding:12px"><b>ARCHIVED DESIGN INPUT — not the build spec.</b> The ruled four-column scenes, failure handling and copy are in <a href="relay-compare.html">relay-compare.html</a>. Alternative controls and claims below do not override that page or the PRD E contract.</p>
+<div class="toolbar">
+  <strong>T4 · Relay selection — TASK-FIRST (toggle → review → restart now or later)</strong>
+  <button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
+  <span class="tag">Real <code>app.css</code> tokens + badges; dark tokens are the D3 draft. Dashed outline = what this design adds or changes vs today's Fleet pane.</span>
+</div>
+
+<section class="item">
+<h2>The workflow in one line</h2>
+<p class="q">Untick a relay to stop using it, tick one to start. Each row says what will change; a review bar under the table lists the changes (each with Undo) and offers <b>Save and restart now</b> or <b>Save, restart later</b>, with the restart's cost beside the button. Nothing is written to <code>config.toml</code> until one of those two is chosen. <span class="gone">All authorized (default) / Named selection</span> radio: removed — ticking every box IS the default (the key stays absent), so stopping one relay is 2 clicks instead of 4.</p>
+
+<!-- ============================ 1 ============================ -->
+<div class="scene">
+<h3>1 · Before any change</h3>
+<p class="q">The old Status cell held two badges (<span class="badge selected" style="background:rgba(0,123,167,.1);color:var(--brand)">selected</span> + <span class="badge effective">effective</span>). Now <b>Status</b> holds ONE state badge from a closed set of four (fixed width), and relay health moves to its own <b>Connection</b> column. The review bar is mounted but quiet.</p>
+<div class="one"><div class="col"><div class="label">Fleet → Relays · nothing pending</div><div class="frame pane">
+<table class="data relays"><thead><tr><th title="tick to use this relay on this seat">Use</th><th>Relay</th><th>Region</th><th>URL</th><th class="new">Status</th><th class="new">Connection</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" checked></td><td>fsn1</td><td>Falkenstein, DE</td><td class="mono">https://agora.fsn1.proxenos.systems</td><td><span class="badge state on">In use</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr><td><input type="checkbox"></td><td>hel1</td><td>Helsinki, FI</td><td class="mono">https://agora.hel1.proxenos.systems</td><td><span class="badge state">Not in use</span></td><td class="muted">—</td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td>Home lab</td><td class="mono">https://relay.home.example</td><td><span class="badge state on">In use</span></td><td class="muted">—</td></tr>
+</tbody></table>
+<div class="review new">
+  <div class="l1"><span class="muted">Tick a relay to start using it, untick to stop. Nothing changes until you choose to apply.</span></div>
+  <div class="l2 slot-hidden"><button class="btn primary">Save and restart now</button><button class="btn">Save, restart later</button><button class="btn">Discard changes</button></div>
+</div>
+<p class="sel-note new">New relays the fleet authorizes later start unticked here (you chose specific relays).</p>
+</div></div></div>
+</div>
+
+<!-- ============================ 2 ============================ -->
+<div class="scene">
+<h3>2 · After unticking fsn1 and ticking hel1 (not saved yet)</h3>
+<p class="q">The pending state lives in the relay's own row: the Status badge flips to <b>Pending removal</b> / <b>Pending addition</b> (both yellow — "chosen, not in effect yet"); the row gets an inset stripe. The Connection column still shows the running truth (fsn1 is still connected until the restart). The review bar lists each change with its own Undo (re-ticking the box does the same).</p>
+<div class="one"><div class="col"><div class="label">Draft · two changes, nothing written</div><div class="frame pane">
+<table class="data relays"><thead><tr><th>Use</th><th>Relay</th><th>Region</th><th>URL</th><th>Status</th><th>Connection</th></tr></thead>
+<tbody>
+<tr class="pending"><td><input type="checkbox"></td><td>fsn1</td><td>Falkenstein, DE</td><td class="mono">https://agora.fsn1.proxenos.systems</td><td><span class="badge state staged new" title="still in use now — this seat stops using it after the restart"><span class="glyph">−</span>Pending removal</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr class="pending"><td><input type="checkbox" checked></td><td>hel1</td><td>Helsinki, FI</td><td class="mono">https://agora.hel1.proxenos.systems</td><td><span class="badge state staged new" title="not in use yet — this seat starts using it after the restart"><span class="glyph">+</span>Pending addition</span></td><td class="muted">—</td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td>Home lab</td><td class="mono">https://relay.home.example</td><td><span class="badge state on">In use</span></td><td class="muted">—</td></tr>
+</tbody></table>
+<div class="review pending new">
+  <div class="l1"><span class="badge staged">2 changes not saved</span>
+    <span class="chg">Start using <b>hel1</b> <button class="linkbtn">Undo</button></span><span class="sep">·</span>
+    <span class="chg">Stop using <b>fsn1</b> <button class="linkbtn">Undo</button></span></div>
+  <div class="l2"><button class="btn primary">Save and restart now</button><button class="btn">Save, restart later</button><button class="btn">Discard changes</button>
+    <span class="cost">Restarting ends every running sandbox and terminal on this seat.<br><b>Running now: 2 sandboxes, 1 terminal.</b></span></div>
+</div>
+<p class="sel-note">New relays the fleet authorizes later start unticked here (you chose specific relays).</p>
+</div></div></div>
+</div>
+
+<!-- ============================ 2b ============================ -->
+<div class="scene">
+<h3>2b · "Save and restart now" while something is running — the in-place confirm</h3>
+<p class="q">Only when the running count is above zero: the same slot swaps to a confirm that names what ends (one extra click). With nothing running, the first click restarts directly.</p>
+<div class="one"><div class="col"><div class="label">Same bar, same height — buttons swapped in place</div><div class="frame pane">
+<div class="review pending new" style="margin-top:0">
+  <div class="l1"><span class="badge staged">2 changes not saved</span><span class="muted">Start using hel1 · Stop using fsn1</span></div>
+  <div class="l2"><button class="btn danger">End 2 sandboxes and 1 terminal, and restart</button><button class="btn">Cancel</button>
+    <span class="cost">The changes are saved first either way.</span></div>
+</div>
+</div></div></div>
+</div>
+
+<!-- ============================ 3 ============================ -->
+<div class="scene">
+<h3>3 · During and after the restart</h3>
+<p class="q">The app writes the file, restarts the daemon it manages, and reconnects (today's <code>restartDaemon</code> loop). The bar then confirms in green and stays until the next toggle; rows are back to the two settled states.</p>
+<div class="one">
+<div class="col"><div class="label">Restarting (buttons disabled, same slot)</div><div class="frame pane">
+<div class="review pending new" style="margin-top:0">
+  <div class="l1"><span class="badge staged">Restarting</span><span class="muted">Saved. Restarting this seat's daemon and reconnecting…</span></div>
+  <div class="l2"><button class="btn primary" disabled>Restarting…</button><button class="btn" disabled>Save, restart later</button><button class="btn" disabled>Discard changes</button></div>
+</div></div></div>
+<div class="col"><div class="label">Applied</div><div class="frame pane">
+<table class="data relays"><thead><tr><th>Use</th><th>Relay</th><th>Region</th><th>URL</th><th>Status</th><th>Connection</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox"></td><td>fsn1</td><td>Falkenstein, DE</td><td class="mono">https://agora.fsn1.proxenos.systems</td><td><span class="badge state">Not in use</span></td><td class="muted">—</td></tr>
+<tr><td><input type="checkbox" checked></td><td>hel1</td><td>Helsinki, FI</td><td class="mono">https://agora.hel1.proxenos.systems</td><td><span class="badge state on">In use</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td>Home lab</td><td class="mono">https://relay.home.example</td><td><span class="badge state on">In use</span></td><td class="muted">—</td></tr>
+</tbody></table>
+<div class="review new">
+  <div class="l1"><span class="okline">Applied — this seat now uses hel1 and home.</span></div>
+  <div class="l2 slot-hidden"><button class="btn primary">Save and restart now</button></div>
+</div>
+</div></div>
+</div>
+</div>
+
+<!-- ============================ 4 ============================ -->
+<div class="scene">
+<h3>4 · A later visit: the operator chose "Save, restart later" (changes pending)</h3>
+<p class="q">The file is written; the daemon still runs the old selection. Nothing about this needs the app to remember anything: the pending badges are the file vs the running daemon's own echo, so they survive closing the app. A dot on the <b>Fleet</b> nav item says relay changes are pending from any pane. Undo now writes the file back for that one relay — no restart needed to cancel.</p>
+<div class="one"><div class="col"><div class="label">Days later · the app was closed and reopened</div><div class="frame" style="padding:0">
+<div class="mini"><aside>
+  <div class="nav-item">Status</div><div class="nav-item">Sandbox Recipes</div><div class="nav-item">Pools</div><div class="nav-item">Routing</div>
+  <div class="nav-item active" title="Relay changes are saved and wait for a restart">Fleet<span class="dot new"></span></div>
+  <div class="nav-item">Grants</div><div class="nav-item">Terminal</div><div class="nav-item">Settings</div>
+</aside><main class="pane">
+<table class="data relays"><thead><tr><th>Use</th><th>Relay</th><th>Region</th><th>URL</th><th>Status</th><th>Connection</th></tr></thead>
+<tbody>
+<tr class="pending"><td><input type="checkbox"></td><td>fsn1</td><td>Falkenstein, DE</td><td class="mono">https://agora.fsn1.proxenos.systems</td><td><span class="badge state staged"><span class="glyph">−</span>Pending removal</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr class="pending"><td><input type="checkbox" checked></td><td>hel1</td><td>Helsinki, FI</td><td class="mono">https://agora.hel1.proxenos.systems</td><td><span class="badge state staged"><span class="glyph">+</span>Pending addition</span></td><td class="muted">—</td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td>Home lab</td><td class="mono">https://relay.home.example</td><td><span class="badge state on">In use</span></td><td class="muted">—</td></tr>
+</tbody></table>
+<div class="review pending new">
+  <div class="l1"><span class="badge staged">Relay changes pending</span><span>2 saved changes take effect at the next restart:</span>
+    <span class="chg">start using <b>hel1</b> <button class="linkbtn">Undo</button></span><span class="sep">·</span>
+    <span class="chg">stop using <b>fsn1</b> <button class="linkbtn">Undo</button></span></div>
+  <div class="l2"><button class="btn primary">Restart now</button><button class="btn">Undo saved changes</button>
+    <span class="cost">Restarting ends every running sandbox and terminal on this seat.<br><b>Running now: nothing.</b> Any restart applies these (a reboot too).</span></div>
+</div>
+</main></div>
+</div></div></div>
+</div>
+
+<!-- ============================ 4b ============================ -->
+<div class="scene">
+<h3>4b · Same state, but the daemon isn't run by the app (dev run / other state dir)</h3>
+<p class="q">No restart button at all (not a disabled one): the slot carries the instruction instead.</p>
+<div class="one"><div class="col"><div class="label">Not app-managed</div><div class="frame pane">
+<div class="review pending new" style="margin-top:0">
+  <div class="l1"><span class="badge staged">Relay changes pending</span><span>2 saved changes take effect at the next restart:</span><span class="muted">start using hel1 · stop using fsn1</span></div>
+  <div class="l2"><button class="btn">Undo saved changes</button>
+    <span class="cost">The app doesn't run this daemon, so it can't restart it. Restart <span class="mono">proxd</span> yourself to apply.<br>That ends every running sandbox and terminal on this seat.</span></div>
+</div></div></div></div>
+</div>
+
+<!-- ============================ 5 ============================ -->
+<div class="scene">
+<h3>5 · Leaving with unsaved changes</h3>
+<p class="q">The draft lives in app memory (kept across pane switches; the nav dot is hollow while unsaved). Quitting the app with a draft asks once. Nothing is written silently.</p>
+<div class="one"><div class="col"><div class="label">On quit (or window close) with a draft</div><div class="frame pane">
+<div class="dlg new">
+  <h4>Save your 2 relay changes?</h4>
+  <p>Start using hel1 · stop using fsn1. Saving doesn't restart anything — the changes apply the next time this seat's daemon restarts.</p>
+  <div class="actions"><button class="btn">Discard</button><button class="btn">Keep editing</button><button class="btn primary">Save</button></div>
+</div>
+<div class="mini" style="margin-top:14px;max-width:180px;border:1px solid var(--border);border-radius:8px;overflow:hidden"><aside style="border:none">
+  <div class="nav-item" title="Relay changes not saved yet">Fleet<span class="dot hollow new"></span></div>
+</aside></div>
+<p class="legend">Hollow dot = unsaved draft · filled dot = saved, changes pending.</p>
+</div></div></div>
+</div>
+
+<!-- ============================ 6 ============================ -->
+<div class="scene">
+<h3>6 · The no-relay case: the change leaves this seat with no relay</h3>
+<p class="q">Removing a relay the operator chose is ordinary (yellow); ending up with NO relay cuts this seat off from peers outside its network, so the summary says so — in the warn colour, not red (arbiter ruling 4: nothing is broken or saved, so it is not a fault). Buttons are unchanged — it's a legitimate choice.</p>
+<div class="one"><div class="col"><div class="label">Every box unticked</div><div class="frame pane">
+<div class="review pending new" style="margin-top:0">
+  <div class="l1"><span class="badge staged">2 changes not saved</span><span class="errline">After the restart this seat uses no relay — seats outside your local network can't reach it.</span></div>
+  <div class="l2"><button class="btn primary">Save and restart now</button><button class="btn">Save, restart later</button><button class="btn">Discard changes</button>
+    <span class="cost">Restarting ends every running sandbox and terminal on this seat.<br><b>Running now: nothing.</b></span></div>
+</div></div></div></div>
+</div>
+
+<!-- ============================ A' ============================ -->
+<div class="scene">
+<h3>A′ delta (future/0045 — not chosen)</h3>
+<p class="q">With a live "apply" RPC the same bar keeps its shape: the primary becomes <b>Save and apply now</b> (no cost line, no confirm, no Relay changes pending state for the common case), "Save, restart later" disappears, and the yellow badges last only seconds. The 0→n floor survives as the one restart case: going from no relay to some still shows "Relay changes pending" with today's cost line.</p>
+</div>
+</section>
+</div></body></html>

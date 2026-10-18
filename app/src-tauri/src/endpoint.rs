@@ -35,6 +35,7 @@
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
 
+use crate::config_write;
 use crate::daemon::DaemonState;
 use crate::mesh_config::connected_state_dir;
 use crate::types::{AppError, EndpointListenStatus};
@@ -94,40 +95,27 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
 }
 
 /// Apply the toggle to one config file on disk — the twin of
-/// `mesh_config::set_in_file`. Writes only when the key-scoped edit changed
-/// something; a missing file plus "disable" is already-off, not a write.
+/// `mesh_config::set_in_file`, through the same guarded writer
+/// (config_write.rs: the sidecar lock, a re-read under it, an atomic
+/// replace), so this key's write and a relay-selection save from another
+/// app window serialize instead of losing one another's update. The toggle
+/// names its end state, so it carries no expected revision: the fresh
+/// text under the lock is the base. Writes only when the key-scoped edit
+/// changed something; a missing file plus "disable" is already-off, not a
+/// write.
 ///
 /// Like `status_for`, the path is a PARAMETER: nothing in this module resolves
 /// a state dir of its own.
 fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(AppError::local(
-                "io",
-                format!("read {}: {e}", path.display()),
-            ));
+    config_write::guarded_edit(path, None, |existing| {
+        if !enabled && existing.is_none() {
+            // Already off (no file) and asked to disable — nothing to write.
+            return Ok(None);
         }
-    };
-
-    if !enabled && existing.is_none() {
-        // Already off (no file) and asked to disable — nothing to write.
-        return Ok(());
-    }
-
-    let edited = edit_http_listen(existing.as_deref(), enabled)
-        .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
-
-    if existing.as_deref() != Some(edited.as_str()) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| AppError::local("io", format!("create state dir: {e}")))?;
-        }
-        std::fs::write(path, edited)
-            .map_err(|e| AppError::local("io", format!("write {}: {e}", path.display())))?;
-    }
-    Ok(())
+        let edited = edit_http_listen(existing, enabled)
+            .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
+        Ok((existing != Some(edited.as_str())).then_some(edited))
+    })
 }
 
 /// The launch-default state of the CONNECTED daemon's loopback inference
@@ -151,8 +139,14 @@ pub async fn endpoint_listen_set(
     enabled: bool,
 ) -> Result<EndpointListenStatus, AppError> {
     let state_dir = connected_state_dir(&state).await?;
-    set_in_file(&state_dir.join("config.toml"), enabled)?;
-    status_for(&state_dir)
+    // Blocking file work (the sidecar lock may wait up to its timeout), so
+    // off the async runtime like the other blocking commands (launchd.rs).
+    tauri::async_runtime::spawn_blocking(move || {
+        set_in_file(&state_dir.join("config.toml"), enabled)?;
+        status_for(&state_dir)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("http_listen write task: {e}")))?
 }
 
 /// The key-scoped, format-preserving edit: set (`true`) or remove (`false`)
@@ -181,8 +175,9 @@ fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, Str
         let item = toml_edit::value(DEFAULT_HTTP_LISTEN);
         match doc.get_mut("http_listen") {
             // Assign in place: the key and its decor (a preceding comment)
-            // survive a replace.
-            Some(existing) => *existing = item,
+            // survive a replace, and the value keeps its own decor (a
+            // same-line trailing comment).
+            Some(existing) => config_write::replace_keeping_decor(existing, item),
             None => {
                 doc.insert("http_listen", item);
             }
@@ -388,5 +383,23 @@ http_listen = \"127.0.0.1:9999\"
 
         assert!(status_for(dir.path()).is_err());
         assert!(set_in_file(&path, false).is_err());
+    }
+
+    /// Disable with no config file is a true no-op: no directory, no
+    /// sidecar lock file (the guarded writer is never entered).
+    #[test]
+    fn disable_with_no_file_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        set_in_file(&state.join("config.toml"), false).unwrap();
+        assert!(!state.exists());
+    }
+
+    /// A same-line trailing comment on the value survives a replace.
+    #[test]
+    fn a_trailing_comment_on_http_listen_survives() {
+        let text = "http_listen = \"127.0.0.1:9999\" # keep me\n";
+        let out = edit_http_listen(Some(text), true).unwrap();
+        assert_eq!(out, "http_listen = \"127.0.0.1:8645\" # keep me\n");
     }
 }

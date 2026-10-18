@@ -1,0 +1,3 @@
+drwx------ 700 dustin /home/dustin/lp0141b/20261014T0435Z/preB/home/.proxenos/recipes
+drwx------ 700 dustin /home/dustin/lp0141b/20261014T0435Z/preB/home/.proxenos/recipes/lp-pi
+drwx------ 700 dustin /home/dustin/lp0141b/20261014T0435Z/preB/home/.proxenos/recipes/lp-pi/harness

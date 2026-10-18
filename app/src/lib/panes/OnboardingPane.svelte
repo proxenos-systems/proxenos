@@ -8,6 +8,12 @@
      No engine management anywhere (tenet 1): the only engine touch is
      the "Manage in oMLX" deep-link out. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
+  import Info from "../Info.svelte";
+  import PaneLede from "../PaneLede.svelte";
+  import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
     backendsList,
@@ -70,6 +76,26 @@
   let hostedBusy = $state(false);
   let hostedError: string | null = $state(null);
   let hostedSkipped = $state(false);
+  /** The session the skip was made on: a skip is a choice for THAT daemon,
+   * so a dropped connection or a different daemon/state dir (a new
+   * session) asks again. */
+  let skipSession: string | null = $state(null);
+  const skippedHere = $derived(
+    hostedSkipped && daemon.status.connected && skipSession === daemon.status.session_id,
+  );
+
+  // The rail (PRD ux.md D8): each step is done, the current one, or still
+  // ahead. The current step is the first one not done; "You're ready" is
+  // never "done" — it is where the rail ends.
+  const stepDone = $derived([
+    daemon.status.connected,
+    anyLocalRegistered,
+    // Gated like steps 1-2: a skip made before a disconnect is not "done"
+    // while no daemon is connected.
+    daemon.status.connected && (hostedRegistered || skippedHere),
+    false,
+  ]);
+  const currentStep = $derived(stepDone.findIndex((d) => !d));
 
   // oMLX.app presence drives the deep-link affordance only (tenet 1).
   let omlxAppPresent = $state(false);
@@ -144,7 +170,7 @@
 
   function goToRecipes() {
     markOnboarded();
-    ui.active = "Sandbox Recipes";
+    ui.active = "Sandboxes";
   }
 
   function finish() {
@@ -167,89 +193,92 @@
 </script>
 
 <div class="onboard">
-  <header>
-    <h1>Welcome to Proxenos</h1>
-    <p class="lede">
+  <h1>Welcome to Proxenos</h1>
+  <PaneLede
+    pane="Setup"
+    lede="Connect the daemon, register an engine, and you're ready."
+  >
+    <p>
       Proxenos is the control plane for your local AI fleet: it brokers
       inference, runs harnesses in sandboxes, and keeps an audited
       boundary around everything that touches a model or the network.
       This takes a couple of minutes.
     </p>
-  </header>
+    <h3>How Proxenos works alongside your engine</h3>
+    <p>
+      <strong>A local engine serves the models</strong> — oMLX on Apple
+      Silicon, or LM Studio on any platform. <strong>Proxenos is the
+      fleet</strong> around it: routing, sandboxing, credentials, and
+      audit. They're complementary, not competing — every engine
+      improvement shows up in your Proxenos pools.
+    </p>
+    <ul>
+      <li>
+        The engine's own launcher is the quick, trusted, unsandboxed way
+        to run a tool against the local model.
+      </li>
+      <li>
+        A Proxenos launch is the <em>contained</em> way — policy-bounded
+        egress, brokered credentials, full audit, any backend.
+      </li>
+      <li>
+        Routing here governs <em>brokered</em> traffic across your
+        pools, whichever engines serve them. Several engines can run at
+        once.
+      </li>
+    </ul>
+  </PaneLede>
 
-  <!-- Step 1: how this fits with oMLX (tenet 3 coexistence framing) -->
-  <section class="step">
-    <span class="num">1</span>
+  <ol class="rail">
+  <!-- Step 1: connection -->
+  <li class="step" class:done={stepDone[0]} class:now={currentStep === 0}>
+    {@render marker(0)}
     <div class="body">
-      <h2>How Proxenos works alongside your engine</h2>
-      <p>
-        <strong>A local engine serves the models</strong> — oMLX on Apple
-        Silicon, or LM Studio on any platform. <strong>Proxenos is the
-        fleet</strong> around it: routing, sandboxing, credentials, and
-        audit. They're complementary, not competing — every engine
-        improvement shows up in your Proxenos pools.
-      </p>
-      <ul class="plain">
-        <li>
-          The engine's own launcher is the quick, trusted, unsandboxed way
-          to run a tool against the local model.
-        </li>
-        <li>
-          A Proxenos launch is the <em>contained</em> way — policy-bounded
-          egress, brokered credentials, full audit, any backend.
-        </li>
-        <li>
-          Routing here governs <em>brokered</em> traffic across your
-          pools, whichever engines serve them. Several engines can run at
-          once.
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Step 2: connection -->
-  <section class="step">
-    <span class="num" class:done={daemon.status.connected}>2</span>
-    <div class="body">
-      <h2>Connect to your node</h2>
+      <h2 aria-labelledby="{uid}-h1">
+        <span id="{uid}-h1">Connect the daemon</span><Info
+          text="The Proxenos daemon (proxd) runs in the background and owns all the authority — this app is just its control surface."
+        />
+      </h2>
+      <!-- One fixed-height state block (no-CLS): connected and disconnected
+           take the same space, and the error line is always reserved, so a
+           failed Connect or a dropped session never moves steps 2-4. -->
+      <div class="step1-state">
       {#if daemon.status.connected}
         <p class="ok-line">
-          ✓ Connected to <span class="mono">proxd</span>
+          <span class="glyph-ok"><Icon name="done" label="done" /></span> Connected to <span class="mono">proxd</span>
           {#if daemon.status.daemon_version}
             <span class="muted">v{daemon.status.daemon_version}</span>
           {/if}
           as <span class="mono">{daemon.status.user_handle}</span>.
         </p>
       {:else}
-        <p>
-          The Proxenos daemon (<span class="mono">proxd</span>) isn't
-          connected yet. It runs in the background and owns all the
-          authority — this app is just its control surface.
-        </p>
+        <p class="muted">Not connected yet.</p>
         <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
           {daemon.busy ? "Connecting…" : "Connect"}
         </button>
-        {#if daemon.error}
-          <p class="error">{daemon.error}</p>
-        {/if}
       {/if}
-    </div>
-  </section>
-
-  <!-- Step 3: local engines (the main event) -->
-  <section class="step">
-    <span class="num" class:done={anyLocalRegistered}>3</span>
-    <div class="body">
-      <h2>Register a local engine</h2>
-      <p>
-        Proxenos talks to a local engine as a registered backend. It looks
-        for ones serving on this machine and offers to add them — it never
-        starts, stops, or configures an engine itself. oMLX runs on Apple
-        Silicon; LM Studio runs on any platform.
+      <p
+        class="error error-slot"
+        title={daemon.status.connected ? "" : (daemon.error ?? "")}
+      >
+        {daemon.status.connected ? "" : (daemon.error ?? "")}
       </p>
+      </div>
+    </div>
+  </li>
+
+  <!-- Step 2: local engines (the main event) -->
+  <li class="step" class:done={stepDone[1]} class:now={currentStep === 1}>
+    {@render marker(1)}
+    <div class="body">
+      <h2 aria-labelledby="{uid}-h2">
+        <span id="{uid}-h2">Register a local engine</span><Info
+          text="Proxenos talks to a local engine as a registered backend. It looks for ones serving on this seat and offers to add them — it never starts, stops, or configures an engine itself. oMLX runs on Apple Silicon; LM Studio runs on any platform. Engine management stays in the engine: LM Studio in the LM Studio app or its lms CLI, oMLX in its own app — Proxenos only registers and routes to them."
+        />
+      </h2>
 
       {#if !daemon.status.connected}
-        <p class="muted">Connect to the daemon first (step 2).</p>
+        <p class="muted">Connect to the daemon first (step 1).</p>
       {:else}
         <div class="engines">
           {#each LOCAL_ENGINES as eng (eng.key)}
@@ -259,7 +288,7 @@
               <h3>{eng.label}</h3>
               {#if registered}
                 <p class="ok-line">
-                  ✓ {eng.label} is registered. {#if poolCount > 0}
+                  <span class="glyph-ok"><Icon name="done" label="done" /></span> {eng.label} is registered. {#if poolCount > 0}
                     <span class="muted"
                       >{poolCount} pool{poolCount === 1 ? "" : "s"} across your
                       backends.</span
@@ -280,7 +309,7 @@
                   </button>
                   {#if eng.key === "mlx" && omlxAppPresent}
                     <button class="btn" onclick={() => omlxOpen()}>
-                      Manage in oMLX ↗
+                      Manage in oMLX <Icon name="external" label="opens in another app" />
                     </button>
                   {/if}
                 </div>
@@ -293,7 +322,7 @@
               {:else if st.probe?.serving}
                 <div class="found">
                   <p class="ok-line">
-                    ✓ Found at <span class="mono">{st.probe.endpoint}</span>
+                    <span class="glyph-ok"><Icon name="done" label="done" /></span> Found at <span class="mono">{st.probe.endpoint}</span>
                     serving {st.probe.model_count} model{st.probe.model_count ===
                     1
                       ? ""
@@ -331,7 +360,7 @@
                   </button>
                   {#if eng.key === "mlx" && omlxAppPresent}
                     <button class="btn" onclick={() => omlxOpen()}>
-                      Open oMLX ↗
+                      Open oMLX <Icon name="external" label="opens in another app" />
                     </button>
                   {/if}
                 </div>
@@ -359,32 +388,25 @@
             </div>
           {/each}
         </div>
-        <p class="hint">
-          Engine management stays in the engine: LM Studio in the LM Studio
-          app or its <span class="mono">lms</span> CLI, oMLX in its own app —
-          Proxenos only registers and routes to them.
-        </p>
       {/if}
     </div>
-  </section>
+  </li>
 
-  <!-- Step 4: hosted (optional) -->
-  <section class="step">
-    <span class="num" class:done={hostedRegistered || hostedSkipped}>4</span>
+  <!-- Step 3: hosted (optional) -->
+  <li class="step" class:done={stepDone[2]} class:now={currentStep === 2}>
+    {@render marker(2)}
     <div class="body">
-      <h2>Add a hosted provider <span class="muted">(optional)</span></h2>
-      <p>
-        Want to route to cloud models too? Add an API key for Anthropic
-        or OpenRouter. The key is stored in your Keychain by the broker;
-        sandboxes only ever get a short-lived handle, never the key
-        itself. You can always do this later in Credentials.
-      </p>
+      <h2 aria-labelledby="{uid}-h3">
+        <span id="{uid}-h3">Add a hosted provider <span class="muted">(optional)</span></span><Info
+          text="Want to route to cloud models too? Add an API key for Anthropic or OpenRouter. The broker stores the key on this seat; brokered inference uses it on the host. You can always do this later in Credentials."
+        />
+      </h2>
 
       {#if !daemon.status.connected}
-        <p class="muted">Connect to the daemon first (step 2).</p>
+        <p class="muted">Connect to the daemon first (step 1).</p>
       {:else if hostedRegistered}
-        <p class="ok-line">✓ A hosted provider is registered.</p>
-      {:else if hostedSkipped}
+        <p class="ok-line"><span class="glyph-ok"><Icon name="done" label="done" /></span> A hosted provider is registered.</p>
+      {:else if skippedHere}
         <p class="muted">Skipped — add one anytime from Credentials.</p>
         <button class="btn" onclick={() => (hostedSkipped = false)}>
           Add one after all
@@ -406,20 +428,25 @@
               bind:value={apiKey}
             />
           </label>
-          <label>
-            Models <span class="muted">(comma-separated prefixes)</span>
+          <!-- A div, not a <label>: see the Routing alias editor's Target
+               kind (the (i) must not join the input's name). -->
+          <div class="field">
+            <span>
+              <span id="{uid}-hosted-models-label"
+                >Models <span class="muted">(comma-separated prefixes)</span></span
+              ><Info
+                text="Only models matching a prefix become pools. Recommended for OpenRouter — its catalog is huge. Leave blank for all."
+              />
+            </span>
             <input
               class="mono"
+              aria-labelledby="{uid}-hosted-models-label"
               placeholder={provider === "anthropic"
                 ? "claude-haiku-4-5"
                 : "anthropic/, openai/"}
               bind:value={modelFilter}
             />
-            <span class="hint">
-              Only models matching a prefix become pools. Recommended for
-              OpenRouter — its catalog is huge. Leave blank for all.
-            </span>
-          </label>
+          </div>
         </div>
 
         {#if oatRefused}
@@ -441,7 +468,10 @@
           >
             {hostedBusy ? "Adding…" : "Add provider"}
           </button>
-          <button class="btn" disabled={hostedBusy} onclick={() => (hostedSkipped = true)}>
+          <button class="btn" disabled={hostedBusy} onclick={() => {
+              hostedSkipped = true;
+              skipSession = daemon.status.session_id;
+            }}>
             Skip
           </button>
         </div>
@@ -451,55 +481,81 @@
         {/if}
       {/if}
     </div>
-  </section>
+  </li>
 
-  <!-- Step 5: ready -->
-  <section class="step">
-    <span class="num">5</span>
+  <!-- Step 4: ready -->
+  <li class="step" class:done={stepDone[3]} class:now={currentStep === 3}>
+    {@render marker(3)}
     <div class="body">
-      <h2>You're ready</h2>
-      <p>
-        The seeded <span class="mono">claude-code</span> recipe is ready
-        to run — Claude Code in a sandbox, attached to a terminal, routed
-        to your fleet. Launch it from Sandbox Recipes.
-      </p>
+      <h2 aria-labelledby="{uid}-h4">
+        <span id="{uid}-h4">You're ready</span><Info
+          text="The seeded claude-code recipe is ready to run — Claude Code in a sandbox, attached to a terminal, routed to your fleet. Launch it from Sandboxes."
+        />
+      </h2>
+      <p class="muted">Launch a recipe from Sandboxes.</p>
       <div class="row">
         <button
           class="btn primary"
           disabled={!daemon.status.connected}
           onclick={() => goToRecipes()}
         >
-          Go to Sandbox Recipes →
+          Go to Sandboxes →
         </button>
         <button class="btn" onclick={() => finish()}>Finish setup</button>
       </div>
     </div>
-  </section>
+  </li>
+  </ol>
 </div>
+
+<!-- One rail step's marker: a check when done, its number otherwise (the
+     current step is emphasized by its <li>), plus the state in words for a
+     screen reader. -->
+{#snippet marker(i: number)}
+  <span class="dot" aria-hidden="true">
+    {#if stepDone[i]}<Icon name="done" />{:else}{i + 1}{/if}
+  </span>
+  <span class="sr-only">
+    {stepDone[i] ? "Done:" : i === currentStep ? "Current step:" : "Later step:"}
+  </span>
+{/snippet}
 
 <style>
   .onboard {
     max-width: 680px;
   }
 
-  header {
-    margin-bottom: 8px;
-  }
-
-  .lede {
-    color: var(--fg-muted);
-    max-width: 600px;
+  /* The rail (D8): numbered markers joined by a line; the current step's
+     marker is filled, a done step's is a check. */
+  .rail {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
   }
 
   .step {
+    position: relative;
     display: grid;
     grid-template-columns: 34px 1fr;
     gap: 14px;
-    padding: 20px 0;
-    border-top: 1px solid var(--border);
+    padding: 0 0 26px;
   }
 
-  .num {
+  .step:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    left: 13px;
+    top: 32px;
+    bottom: 4px;
+    width: 2px;
+    background: var(--border);
+  }
+
+  .step.done:not(:last-child)::before {
+    background: var(--ok-tint);
+  }
+
+  .dot {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -512,10 +568,25 @@
     font-size: 13px;
   }
 
-  .num.done {
-    background: rgba(46, 125, 50, 0.12);
+  .step.done .dot {
+    background: var(--ok-tint);
     border-color: transparent;
     color: var(--ok);
+  }
+
+  .step.now .dot {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: var(--on-brand);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .body h2 {
@@ -526,18 +597,27 @@
     margin: 0 0 10px;
   }
 
-  ul.plain {
-    margin: 0 0 4px;
-    padding-left: 18px;
-    color: var(--fg-muted);
-  }
-
-  ul.plain li {
-    margin-bottom: 5px;
-  }
-
   .ok-line {
     color: var(--fg);
+  }
+
+  /* flow-root keeps the last line's margin inside, so both forms are
+     measured alike. Measured (scratch harness, Chromium, 900 and 1600 px):
+     the disconnected form — the state line, the Connect button and the
+     empty reserved error line — is 97 px; the connected form is 62.5 px.
+     A connect error longer than one line still grows it (the residual, as
+     for Fleet's subscribe slot). */
+  .step1-state {
+    display: flow-root;
+    min-height: 97px;
+  }
+
+  .error-slot {
+    margin: 6px 0 0;
+  }
+
+  .glyph-ok {
+    color: var(--ok);
   }
 
   .models {
@@ -597,13 +677,6 @@
     padding: 5px 8px;
   }
 
-  .hint {
-    display: block;
-    color: var(--fg-muted);
-    font-size: 12px;
-    margin-top: 3px;
-  }
-
   .hosted-form {
     display: flex;
     flex-direction: column;
@@ -612,7 +685,8 @@
     margin-bottom: 12px;
   }
 
-  .hosted-form label {
+  .hosted-form label,
+  .hosted-form .field {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -636,7 +710,7 @@
     border: 1px solid var(--border);
     border-left: 3px solid var(--warn);
     border-radius: 6px;
-    background: rgba(154, 103, 0, 0.06);
+    background: var(--warn-wash);
     color: var(--fg);
     font-size: 13px;
   }

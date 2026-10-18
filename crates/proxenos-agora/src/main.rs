@@ -6,13 +6,14 @@
 
 use std::path::PathBuf;
 
+use tracing_subscriber::util::SubscriberInitExt as _;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
+    let rust_log = std::env::var("RUST_LOG").ok();
+    // `try_init` rather than `set_global_default`: it also bridges `log`
+    // records, as the `fmt().init()` this replaced did.
+    proxenos_agora::logging::subscriber(rust_log.as_deref(), std::io::stdout).try_init()?;
 
     let mut args = std::env::args().skip(1);
     let config_path = match (args.next().as_deref(), args.next()) {

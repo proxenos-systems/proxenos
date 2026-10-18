@@ -22,8 +22,10 @@
 
 - `HarnessRecipe::validate` checks no limit.
 - Launch copies `recipe.limits` into the spec (`crates/proxenos-recipes/src/launch.rs`).
-- Sandbox create's `InvalidLimits` refusals cover `pids_max` and the guest
-  kernel command line only (`crates/proxenos-sandbox/src/backend/mod.rs`).
+- Sandbox create refuses no resource limit: `InvalidLimits` has no producer.
+  The guest kernel command-line ceiling refuses as `InvalidSpec`
+  (`crates/proxenos-sandbox/src/backend/mod.rs`; corrected 2026-10-15 by
+  release-readiness T7c, which found no `pids_max` refusal at its base).
 
 The daemon reads no host memory total anywhere. Only the app does: the Pools
 pane's `hw.memsize`, and the recipe editor's list.
@@ -87,6 +89,36 @@ sandboxes.
    AVF's traditional balloon through `arcbox-vz`, or Firecracker's `/balloon`.
    This interacts with the Firecracker `memory.max` headroom reasoning above,
    and needs a guest-side driver check for each image.
+
+## Swap: a sandbox's memory limit is its whole memory (2026-10-13)
+
+Since release-readiness T7b, no container sandbox and no Firecracker VMM
+swaps: `memory.swap.max` reads 0 on both (future/0181 and the FC slice,
+each set as one byte over the limit through libcgroups, which the kernel
+keeps as zero pages). Two things follow, and they pull against each other:
+
+- **A workload that used to fit by spilling into host swap now stops at its
+  limit.** It is OOM-killed and recorded `MemoryLimitExceeded` instead of
+  slowing down. On a zram host (Fedora's default) that also ends the quiet
+  stretch compressed swap gave a sandbox.
+- **No sandbox gets slow by leaning on swap**, and the sandbox's memory is
+  never written to host storage. That is defense in depth against an
+  untrusted sandbox writing anything outside itself, not secrecy from the
+  host operator, who may inspect a sandbox at will.
+
+This was the operator's correct-by-construction call (2026-10-13), with
+both kinds of complaint named. Reopen it when either arrives:
+
+- **Reports of `MemoryLimitExceeded` on workloads that used to fit**: the
+  answer is first a larger `memory_bytes` (the editor's steps above), and
+  only then a measured swap allowance — a new limits field, so a recipe
+  and wire change that needs its own ruling.
+- **Reports of swap-driven slowness**: none should come from a sandbox now;
+  one that does points at host pressure from outside proxd, which item 1
+  (admission) is the place for.
+
+The AVF and HCS tiers are unchanged: their guests' RAM is the host VM
+process's, under the host OS's own memory policy.
 
 ## Related
 

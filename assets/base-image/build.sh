@@ -31,11 +31,16 @@
 #     which is why the worker count is pinned (-T4, never -T0) and the level
 #     is an explicit input rather than a host-dependent default.
 #
-# Two rebuilds on the SAME machine produce byte-identical output. Two
-# rebuilds on DIFFERENT machines additionally require the same rustc,
-# musl-target, tar and zstd versions plus the same pinned Debian digest —
-# and now the same PROXENOS_BASE_IMAGE_ZSTD_LEVEL.
-# Drift in the daemon's embedded hash means one of those inputs changed.
+# Two rebuilds on the SAME machine, within one apt mirror state and with a
+# warm layer cache, produce byte-identical output (measured on Odin,
+# release-readiness/T9; a cold-cache pair is unmeasured here). Two rebuilds
+# on DIFFERENT machines would additionally need the same rustc, musl-target,
+# tar and zstd versions, the same pinned Debian digest, the same
+# PROXENOS_BASE_IMAGE_ZSTD_LEVEL and the same host linker (the x86_64 musl
+# link goes through the host cc); that is not achieved today
+# (owed/release-readiness/t9/03).
+# Drift in the daemon's embedded hash means an input changed or the mirror
+# moved.
 #
 # NOTE: nothing pins the artifact's HASH VALUE. `base_image.rs` computes the
 # SHA-256 at runtime and uses it purely as a re-unpack sentinel, so changing
@@ -89,8 +94,9 @@ echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
 #
 # Verified: two builds to different fingerprint target dirs yield an
 # identical SHA-256 and build-id, with no host path or fingerprint leaking
-# into the binary. (Cross-machine reproducibility additionally requires the
-# same rustc/musl/zstd/tar versions and the same pinned Debian digest.)
+# into the binary. (Cross-machine reproducibility would additionally need the
+# same rustc/musl/zstd/tar versions, the same pinned Debian digest and the same
+# host linker; not achieved today: owed/release-readiness/t9/03.)
 ENTRYPOINT_RUSTFLAGS="-Ccodegen-units=1"
 _add_remap() {  # remap $1 -> $2 in both literal and realpath form
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
@@ -214,7 +220,7 @@ tar --sort=name \
 # `-T4` is a FIXED worker count, deliberately never `-T0`. zstd's multithreaded
 # output depends on the number of workers, so `-T0` (auto = nproc) would make
 # the artifact depend on the build machine's core count — breaking the
-# cross-machine reproducibility this script promises above, and silently
+# cross-machine reproducibility this script aims for above, and silently
 # shifting the moment a host's SMT setting changes. A pinned count keeps
 # "same inputs -> same bytes" true.
 ZSTD_LEVEL="${PROXENOS_BASE_IMAGE_ZSTD_LEVEL:-12}"

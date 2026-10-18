@@ -446,7 +446,7 @@ jobs:
           # which sees this request but not the appended system prompt (the
           # 2026-10-12 replay: it used the exact range, which only the
           # request carries, and none of the system prompt's rules).
-          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.base }}..${{ needs.parse.outputs.sha }} The workflow wrote this range's diff to ./.review-diffs/, one or more files per changed path (index.txt maps them): Read every file in that directory, docs and configuration included, because coverage is certified only from those Reads."
+          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.base }}..${{ needs.parse.outputs.sha }} The workflow wrote this range's diff to ./.review-diffs/, one or more files per changed path (index.txt maps them): Read every file in that directory, docs and configuration included, because coverage is certified only from those Reads. Also answer one fixed question, as a finding wherever the answer is yes: does this diff weaken or contradict any claim a phase or milestone close made, in its close texts under docs/prds/ or its evidence record under docs/prds/*/results/?"
           # Full transcripts in the run log while the repository is private;
           # off by itself once it is public, where logs are world-readable.
           show_full_output: ${{ github.event.repository.private }}

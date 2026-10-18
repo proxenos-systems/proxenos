@@ -1,7 +1,8 @@
 # future/0065 — app-local Fleet-pane display names
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-feature
+> **Resolved:** release-readiness T4 panes (2026-10-13) — the Fleet pane renders seats by their confirmation words, with an app-local UUID toggle and an app-local label; see the umbrella PRD's close text. Authoritative naming (phone-signed name bindings) stays the naming doctrine's future, outside this item.
 > **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Post-transition
 > (epoch 18, ADR 0030) the Fleet pane renders members as UUID fragments —
@@ -29,6 +30,10 @@
 > this doctrine; a future naming layer resolves name→uuid on the dialing
 > seat BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
 > carries a name.
+> The UX PRD (docs/prds/release-readiness/ux.md, D7, 2026-10-12)
+> owns the app-local label map: rendered beside the uuid in the Fleet peers
+> table, never instead of it, never in the ceremony compose preview; the T4
+> "panes" build lands it.
 > **Trigger:** demand for fleet-consistent names across seats (the
 > alias file and the app map are both per-box), or a third consumer
 > surface appearing.

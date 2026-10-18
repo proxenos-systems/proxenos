@@ -79,8 +79,11 @@ a `mod.rs` — compiles on both and fails ONLY on the Windows CI lane, which the
 command (`cargo clippy --workspace --all-targets -- -D warnings`) against the
 gnu Windows target locally in ~30 s warm: `cfg(windows)` / `cfg(unix)` and the
 lints resolve the same as on msvc, mingw-w64 builds the C `-sys` crates, and
-nothing links. Once per host: `rustup target add x86_64-pc-windows-gnu` and
-`brew install mingw-w64` (`apt install mingw-w64` / `dnf install mingw64-gcc`).
+nothing links. Then it runs CI's `RUSTDOCFLAGS="-D warnings" cargo doc
+--no-deps --workspace` for the host and for that target, because an intra-doc
+link to a cfg-gated item is broken on one target only. Once per host:
+`rustup target add x86_64-pc-windows-gnu` and `brew install mingw-w64`
+(`apt install mingw-w64` / `dnf install mingw64-gcc`).
 The pre-push hook runs it on any push touching `crates/`, `proto/` or the
 manifests; a host without the toolchain gets a loud SKIP, never a silent pass.
 It is not the lane — msvc-only surfaces and the tests themselves still run in

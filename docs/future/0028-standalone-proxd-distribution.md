@@ -9,8 +9,8 @@
 > v2.0 mesh work.
 > **Note:** A distribution + packaging direction, not a correctness or security
 > defect. The *seam* shipped at v1.0/phase-10 and the **Linux half of the split
-> shipped 2026-08-21**: CI publishes a standalone `proxd` bundle per merge to
-> main and per tag, and `tools/selfhost/selfhost --from` installs one on a seat
+> shipped 2026-08-21**: CI publishes a standalone `proxd` bundle on demand from
+> main (per merge until 2026-10-14) and per tag, and `tools/selfhost/selfhost --from` installs one on a seat
 > with no toolchain and no checkout. What remains is the macOS and Windows
 > lanes, credential-free on-seat verification, the container image, and the
 > headless install story below.
@@ -66,7 +66,8 @@ rearchitecture:
 binary with the base image already embedded via `include_bytes!`, plus
 `proxenos-test-client`, a manifest, `SHA256SUMS`, an SBOM, and `selfhost`
 itself so the seat can fetch the next one. `ci.yml`'s `proxd-artifact-linux`
-publishes one per merge to `main` (14-day retention); `release.yml` attaches
+publishes one per merge to `main` (14-day retention; on demand since
+2026-10-14, a `workflow_dispatch` on `main`); `release.yml` attaches
 one to each tag. The consumer verifies a build-provenance attestation pinned to
 the producing workflow and ref, the checksums, the attested commit against the
 manifest, and the platform — then runs the existing isolated smoke before

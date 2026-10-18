@@ -2390,7 +2390,7 @@ mod tests {
         let root = MeshRoot::generate();
         let id = [7u8; 32];
         let mut p = payload_for(id, "00000000-0000-4000-8000-000000000001");
-        p.allowed_routes = vec!["10.0.0.0/8".into()];
+        p.allowed_routes = vec!["10.0.0.0/8".into()]; // private-address: fixture
         p.capability_pubkey = capability_pub(9);
         // A caller-supplied provenance/issuer must be overwritten by mint —
         // the software root cannot be talked into claiming SE custody.
@@ -2403,7 +2403,7 @@ mod tests {
         assert_eq!(payload.user_id, "user");
         assert_eq!(payload.role, "member");
         assert_eq!(payload.chain_depth, 1);
-        assert_eq!(payload.allowed_routes, vec!["10.0.0.0/8".to_string()]);
+        assert_eq!(payload.allowed_routes, vec!["10.0.0.0/8".to_string()]); // private-address: fixture
         assert_eq!(payload.format_version, FORMAT_VERSION);
         assert_eq!(payload.transport_key_kind, TRANSPORT_KEY_ED25519_IROH);
         assert_eq!(payload.capability_pubkey, capability_pub(9));

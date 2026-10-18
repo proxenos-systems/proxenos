@@ -88,6 +88,10 @@ impl RecipeRegistry for SqliteRecipeRegistry {
         self.store.list_recipes(include_disabled).await
     }
 
+    async fn list_recipe_names(&self) -> Result<Vec<String>, RecipeError> {
+        self.store.list_recipe_names().await
+    }
+
     // ---- management ---------------------------------------------------------
 
     async fn register_recipe(

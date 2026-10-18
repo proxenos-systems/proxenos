@@ -272,7 +272,7 @@ PIV key in slot 9c (P-256, PIN ALWAYS + touch ALWAYS) signs the same
 approval request, spends the same phone-signed allowance and writes the same
 rows. No new audit kind (60), IPC tag, grant format or denial reason: the
 appends are a factor kind (`yubikey_piv`), a policy (`pin_touch`), six
-`factor_failure` strings, two enrollment-rejection strings, enrollment
+`factor_failure` strings, three enrollment-rejection strings, enrollment
 format 2 for non-Mac kinds, and ONE launch-default config key
 `[approval].prefer_factor` (permanent; blocks a rollback below `0.30.0`).
 PIN
