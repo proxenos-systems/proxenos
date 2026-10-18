@@ -93,6 +93,12 @@ fn missing_hash_triggers_re_unpack() {
 /// which would stop proxd starting (owed/release-readiness/t7/02).
 #[test]
 fn a_locked_tree_re_unpacks() {
+    // CAP_DAC_OVERRIDE ignores the locked modes, so as root the wipe succeeds
+    // with or without the repair and this pin cannot discriminate.
+    if rustix::process::geteuid().is_root() {
+        eprintln!("DEFERRED[root]: a_locked_tree_re_unpacks");
+        return;
+    }
     let tmp = TempDir::new().unwrap();
     let _ = unpack_if_needed(tmp.path()).unwrap();
     let dir = rootfs_path(tmp.path());
