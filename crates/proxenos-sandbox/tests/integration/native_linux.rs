@@ -1505,16 +1505,7 @@ async fn seccomp_blocks_keyctl() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_write() {
     let _serial = serial_guard().await;
-    use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
-    if probe_landlock_support() == LandlockSupport::Unavailable {
-        // Same deferral contract as the 9p share tests (fc_shares.rs):
-        // greppable, and a hard failure on lanes that must not defer.
-        assert!(
-            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
-            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
-             ruleset — refusing to defer landlock_blocks_etc_write"
-        );
-        eprintln!("DEFERRED[landlock-unenforceable]: landlock_blocks_etc_write");
+    if landlock_defers("landlock_blocks_etc_write", false) {
         return;
     }
     let Some(report) = exec_probe("etc-write", |_spec| {}).await else {
@@ -1558,14 +1549,7 @@ async fn landlock_blocks_etc_truncate() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_dev_create() {
     let _serial = serial_guard().await;
-    use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
-    if probe_landlock_support() == LandlockSupport::Unavailable {
-        assert!(
-            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
-            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
-             ruleset — refusing to defer landlock_blocks_dev_create"
-        );
-        eprintln!("DEFERRED[landlock-unenforceable]: landlock_blocks_dev_create");
+    if landlock_defers("landlock_blocks_dev_create", false) {
         return;
     }
     let Some(report) = exec_probe("dev-create", |_spec| {}).await else {
@@ -1585,14 +1569,7 @@ async fn landlock_blocks_dev_create() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_proc_write() {
     let _serial = serial_guard().await;
-    use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
-    if probe_landlock_support() == LandlockSupport::Unavailable {
-        assert!(
-            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
-            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
-             ruleset — refusing to defer landlock_blocks_proc_write"
-        );
-        eprintln!("DEFERRED[landlock-unenforceable]: landlock_blocks_proc_write");
+    if landlock_defers("landlock_blocks_proc_write", false) {
         return;
     }
     let Some(report) = exec_probe("proc-write", |_spec| {}).await else {
@@ -1613,8 +1590,7 @@ async fn landlock_blocks_proc_write() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_proc_truncate() {
     let _serial = serial_guard().await;
-    if !kernel_at_least(6, 2) {
-        defer_probe("landlock_blocks_proc_truncate: kernel < 6.2 (no landlock TRUNCATE)");
+    if landlock_defers("landlock_blocks_proc_truncate", true) {
         return;
     }
     let Some(report) = exec_probe("proc-truncate", |_spec| {}).await else {
@@ -1642,6 +1618,31 @@ async fn the_rootfs_refuses_xattr_and_inode_flag_writes() {
         Some(0),
         "expected probe exit 0 (EROFS for both); stderr: {stderr}"
     );
+}
+
+/// Whether a landlock pin must defer on this host, and the deferral if so:
+/// greppable, and a hard failure under `PROXENOS_REQUIRE_LANDLOCK` when no
+/// ruleset can be armed at all (the 9p share tests' contract, fc_shares.rs).
+/// `truncate`: the pin needs `AccessFs::Truncate` (ABI 3), read from the
+/// LSM's own answer, never the kernel version.
+fn landlock_defers(test: &str, truncate: bool) -> bool {
+    use proxenos_sandbox::backend::host_posture::{LandlockLevel, probe::landlock_level};
+    match landlock_level() {
+        LandlockLevel::Unavailable => {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+                "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
+                 ruleset — refusing to defer {test}"
+            );
+            eprintln!("DEFERRED[landlock-unenforceable]: {test}");
+            true
+        }
+        LandlockLevel::NoTruncate if truncate => {
+            defer_probe(&format!("{test}: landlock ABI < 3 (no TRUNCATE)"));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Parse `<major>.<minor>` from `/proc/sys/kernel/osrelease` and compare
@@ -2378,8 +2379,8 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
     tokio::time::sleep(Duration::from_secs(3)).await;
 
     // Every exec runs first and the sandboxes are destroyed BEFORE any
-    // assertion, so a failing pin leaks no container (and no sandbox keeps
-    // running on a base image it may have changed).
+    // assertion, so a failing ASSERTION leaks no container. A panic in a
+    // create, an exec or a destroy still can.
     let (_, mountinfo) = sh_in(
         &harness,
         ids[0],

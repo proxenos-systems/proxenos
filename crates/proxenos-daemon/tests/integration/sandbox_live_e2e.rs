@@ -523,6 +523,8 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
             "landlock should deny a /proc truncate with EACCES on kernel >= 6.2; stderr: {}",
             String::from_utf8_lossy(&r.stderr)
         );
+    } else {
+        defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, proc-truncate not checked");
     }
     // seccomp-deny: keyctl -> EPERM (probe exits 0).
     let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;

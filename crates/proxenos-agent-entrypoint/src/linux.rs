@@ -282,9 +282,10 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // chown, utime, xattrs) before landlock is asked. Truncate (like
     // WriteFile) still applies on the writable mounts beneath `/` that the
     // ruleset holds read-only, `/proc` and `/dev`; `landlock_blocks_proc_truncate`
-    // pins it on `/proc`. Below ABI 3 a truncate there is not denied: on a
-    // procfs or device file it changes no stored data, so the posture names
-    // no caveat for it.
+    // pins it on `/proc`. Below ABI 3 a truncate there is not denied; the
+    // posture names no caveat for it on the ASSUMPTION (not measured per
+    // file) that those mounts hold only procfs and device files, whose
+    // truncate changes no stored data (the spec mounts no `/dev/shm`).
     // See docs/architecture/invariants.md ("The sandbox rootfs is a read-only
     // mount in both modes").
     let abi = ABI::V5;
