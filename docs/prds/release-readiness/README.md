@@ -1,12 +1,16 @@
 # PRD: release-readiness — from gortyn/phase-6 to the internal TestFlight beta and the public release
 
-> **Status:** PLANNED (2026-10-06). Nothing built. Written by the
-> release-readiness S0 session (Opus 5.5) from the plan approved on
-> 2026-10-05. That plan was made in a Fable 5.1 session from six Sonnet
-> inventories (the open `future/` items, the release-engineering follow-ups
-> checked against the tree, the Apple-account bindings, the approval seams,
-> the UX surfaces) and two Opus designs, then reviewed by a fresh-context
-> Opus pass whose 3 blockers and 11 majors are applied here.
+> **Status:** IN PROGRESS (2026-10-17). A plan plus the record of what has
+> merged: R1–R4 (into `release-readiness/beta`), R4b, F2, F3 and T3 pass 1 are
+> merged; F1 has only its dial bound (#590; 0157 stays open); T4, T7a–T7d,
+> T9a/b and T8 S0a/S0b/B1 are on `main`; W1–W4 have not run.
+> PLANNED (2026-10-06). Written by the release-readiness S0 session (Opus 5.5)
+> from the plan approved on 2026-10-05. That plan was made in a Fable 5.1
+> session from six Sonnet inventories (the open `future/` items, the
+> release-engineering follow-ups checked against the tree, the Apple-account
+> bindings, the approval seams, the UX surfaces) and two Opus designs, then
+> reviewed by a fresh-context Opus pass whose 3 blockers and 11 majors are
+> applied here.
 > **Orchestration revision:** 2026-10-10; prerequisites, integration ownership,
 > identity migration and retirement corrected after the operator's review.
 > This revision is a plan, not a record that any cutover has run.
@@ -83,12 +87,10 @@ carries the certs re-mint at the current 30-day member-cert validity
 decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
 again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
 2026-11-14T21:43Z per that ceremony's output; the live value is read from
-`QueryMeshStatus`, IPC tag 98). The fleet's certs-only re-mint is owed a week
-earlier, by 2026-11-07 (D − 7), which precedes this PRD's D − 3: whether W3's
-latest date moves to D − 7 is for the operator to rule (asked in the PR that
-made this correction, 2026-10-17), and until then a W3 still pending on
-2026-11-07 leaves the re-mint due that day. The re-root is a **separate ceremony at
-W3 ≤ D − 3 ≈ 2026-11-11**, in two signings: a genesis epoch under the new
+`QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
+W3 ≤ D − 7 ≈ 2026-11-07**, the fleet's owed-by for the certs-only re-mint, so
+the fallback re-mint lands inside that window (operator, 2026-10-18; §Rulings
+taken 2026-10-18), in two signings: a genesis epoch under the new
 root (a fresh phone signs epoch 1 and refuses any request whose installed
 epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
@@ -201,6 +203,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
 
 ### Rulings taken 2026-10-05
 
@@ -243,6 +246,11 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   after that recovers forward, rebuilding and re-pairing on the new root,
   rather than restoring. Keep the rollback kits and anything else cheap to
   retain; never delete the old app to work around any other failure.
+
+### Rulings taken 2026-10-18
+
+- 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
+  certs-only fallback re-mint lands inside its 2026-11-07 owed-by.
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -630,8 +638,7 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-11; the
-certs-only re-mint is owed by 2026-11-07, §Dating).**
+**W3 — the house re-root (~3 h in one sitting, ≤ D − 7 ≈ 2026-11-07).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
@@ -710,9 +717,9 @@ requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
 the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 3 (and see the
-2026-11-07 owed-by, §Dating), for any reason (for example W1 or W2 cutover
-readiness not done, where W2 needs R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
+merge after W3. **Fallback:** if W3 cannot start by D − 7, for any reason
+(for example W1 or W2 cutover readiness not done, where W2 needs R1–R4, or
+T3 pass 1 not merged into the beta branch), a same-root certs-only
 re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
 mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
 app was deleted (H3), in which case the re-mint cannot be relied on and
@@ -1106,13 +1113,12 @@ NOT PROVEN.
 - **The PBC enrollment or the Paid Apps agreement is not Active in time.**
   Noticed at W1. Bound: the re-root needs only the team and its App IDs
   (the house fleet rides a comp row); the purchase evidence waits; if W3
-  cannot happen before D − 3, a same-root certs-only re-mint with the old app
+  cannot happen by D − 7, a same-root certs-only re-mint with the old app
   keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
   enrollment awaits Apple's approval; the D-U-N-S number is held and the
   company website, a prerequisite, launches that week. The coordinator
-  records the latest W1 date that still leaves W2 and W3 before D − 3 (and
-  see the 2026-11-07 owed-by, §Dating) and, once it passes, schedules the
-  re-mint instead of waiting.
+  records the latest W1 date that still leaves W2 and W3 by D − 7 and, once
+  it passes, schedules the re-mint instead of waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
