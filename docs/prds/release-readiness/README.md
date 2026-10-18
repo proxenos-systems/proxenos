@@ -1669,9 +1669,10 @@ record `results/T7e.jsonl` follows on a CI-accepted head.)*
     moved first: the only pin on "last");
     `landlock_blocks_dev_create`, `landlock_blocks_proc_write` and
     `landlock_blocks_proc_truncate` (Landlock not applied, via a repacked
-    image: the create, write-open and truncate then succeed; the EROFS pins
-    stay green), so the flagship e2e still proves Landlock's `EACCES`,
-    truncate included, beneath the mount; and, for the rootless refusal,
+    image: the create, write-open and truncate then succeed on odin; the
+    EROFS pins stay green); the flagship e2e's `/proc` write-open arm went red
+    on its own, its truncate arm was not proved alone; and, for the rootless
+    refusal,
     `a_non_enforcing_landlock_is_refused_where_required_or_writable` and
     `only_a_rootless_spec_requires_landlock` (unit pins only: a host with
     Landlock cannot reach `NotEnforced` live).
@@ -1681,12 +1682,15 @@ record `results/T7e.jsonl` follows on a CI-accepted head.)*
     `PROXENOS_REQUIRE_*` gate set, no deferrals; the full gate passes there.
     The live suites run the prebuilt image's entrypoint; the new one ran live
     in the verifier's repacked image (green).
+  - **Fixed here:** `owed/release-readiness/t7/02` (an image changed before
+    the fix survives an upgrade that ships the same image; this release ships
+    a new one, and its re-unpack first restores owner access to any directory
+    a sandbox locked, so the tampered copy is replaced).
   - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
-    points in the shared image), `owed/release-readiness/t7/02` (an image
-    changed before the fix survives the upgrade; the changelog carries the
-    manual remedy), `owed/release-readiness/t7/03` (the 0.7.x bump) and
-    `owed/release-readiness/t7/04` (the fleet gate's live suites run a cached
-    image's entrypoint; CI's `linux` job builds the image fresh).
+    points in the shared image), `owed/release-readiness/t7/03` (the 0.7.x
+    bump) and `owed/release-readiness/t7/04` (the fleet gate's live suites
+    run a cached image's entrypoint; CI's `linux` job builds the image
+    fresh).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

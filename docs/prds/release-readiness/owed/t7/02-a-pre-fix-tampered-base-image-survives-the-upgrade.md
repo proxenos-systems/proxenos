@@ -1,9 +1,10 @@
 # owed/release-readiness/t7/02 — a base image tampered before the fix survives the upgrade
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
 > **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
+> **Fixed:** #682 (2026-10-18) — the wipe in `unpack_if_needed` first restores owner `rwx` on every directory (`restore_owner_dir_access`, never following a symlink), and T7e's changed image re-unpacks every upgraded host; deviation: the robust wipe in place of the release-note remedy first ruled, and no forced re-unpack (operator rulings, 2026-10-18); pinned by `a_locked_tree_re_unpacks` (red without the repair) and `the_wipe_leaves_a_symlinks_target_untouched` (red when the walk follows symlinks: both no-follow guards removed; either alone stays green), each under a verifier splice on odin.
 
 ## The gap
 
@@ -48,5 +49,13 @@ write or search; a `000` file does not.
 - Tell operators in the release note to re-unpack: stop proxd, run
   `chmod -R u+rwX <state_dir>/base-image` (a `chmod 000` directory would
   otherwise stop the delete), delete that directory, start proxd. The
-  operator chose this one (2026-10-18, paraphrased: a release-note remedy,
-  no forced re-unpack); the T7e changelog fragment carries it.
+  operator first chose this one (2026-10-18, paraphrased: a release-note
+  remedy, no forced re-unpack), then, once the T7e upgrade was found to
+  reach the directory case itself, the robust wipe in its place (2026-10-18).
+
+## Resolution
+
+T7e ships the robust wipe. Its own changed image (the entrypoint is inside
+the archive) makes every upgraded host re-unpack once, so a tampered copy is
+replaced with no operator step. Nothing new can be tampered with after the
+read-only rootfs mount, so the "same image" case has no remaining input.
