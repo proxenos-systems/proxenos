@@ -319,7 +319,10 @@ pub fn stale_include_warning(
 /// the one ssh read (`docs/future/0139`), and cannot see an earlier
 /// `IdentityAgent` of the operator's that wins; a missing include, an
 /// unreadable hook line or no live line says nothing. The command carries the
-/// hook line's own daemon flags.
+/// hook line's own daemon flags. Under ssh those are also the flags `dial` ran
+/// with, so `current_door` is that daemon's; a `dial` run by HAND with other
+/// flags compares against another daemon's door and can warn falsely — its
+/// command, carrying the include's flags, then rewrites the same door.
 pub fn moved_door_warning(path: &Path, current_door: Option<&Path>) -> Option<String> {
     let existing = std::fs::read_to_string(path).ok()?;
     let (_, flags, _) = embedded_hook(&existing)?;
@@ -1914,6 +1917,38 @@ mod tests {
             frozen.display()
         );
         assert!(moved_door(&include, Some(&current)).is_some());
+    }
+
+    /// The stale line's `--force` follows the door: a plain `enable` cannot
+    /// update to another door, so a moved one needs `--force`; the same door,
+    /// or none to compare (Windows), keeps the plain update. Every lane, with
+    /// the Unix arm passed in — the end-to-end twin is Unix-only.
+    #[test]
+    fn a_stale_include_asks_for_force_only_when_its_door_moved() {
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxenos");
+        std::fs::write(
+            &path,
+            render_include_parts(EXE, "", Some(DOOR), IncludeForm::Legacy),
+        )
+        .unwrap();
+        // (label, current door, the command's tail)
+        let rows: [(&str, Option<&str>, &str); 3] = [
+            ("not moved", Some(DOOR), "enable --identity-agent"),
+            (
+                "moved",
+                Some("/tmp/proxenos-1000-agent.sock"),
+                "enable --identity-agent --force",
+            ),
+            ("no current door", None, "enable --identity-agent"),
+        ];
+        for (label, current, tail) in rows {
+            let warning =
+                stale_include_warning(&path, Some(Path::new(EXE)), current.map(Path::new), false)
+                    .unwrap();
+            assert!(warning.ends_with(tail), "{label}: {warning}");
+        }
     }
 
     /// A forced regenerate's warnings are printed only once the file is

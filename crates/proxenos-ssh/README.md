@@ -191,7 +191,9 @@ What `enable` itself does and does not do:
   read (`docs/future/0139`); it cannot see an earlier `IdentityAgent` of yours
   that wins, or a door at the same path that proxd closed, and it says nothing
   for an include whose hook line it cannot read or whose `IdentityAgent` value
-  is not an absolute path (`none`, `SSH_AUTH_SOCK`: your own choice). An
+  is not an absolute path (`none`, `SSH_AUTH_SOCK`: your own choice). A `dial`
+  run by hand with daemon flags other than the include's compares against
+  that other daemon's door and can warn falsely. An
   absolute path you set by hand to another agent does warn, and its command
   would replace that agent with the door.
 - **Switching variants needs `--force`**, and a forced regenerate NAMES the
