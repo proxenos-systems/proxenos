@@ -1023,8 +1023,8 @@ Batches; each one builder session unless marked:
   0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
   rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
   (the table in the follow-ups doc's advisory item).
-- **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
-  every build because the entrypoint binary does) and the AVF `--no-cache`
+- **Reproducibility** (M–L): 0183 (resolved by T9: Odin's rootdisk varied
+  by the SELinux label mkfs copied; CI was stable) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
 - **The public-flip set:** the RFC1918 lint staged now, the scrub after the
   operator's re-number; deleting the review runs' Actions logs, in the same
@@ -1637,6 +1637,58 @@ registered in `results/evidence-registry.json`.)*
   Record: `results/T7d.jsonl`. Found on the way and filed: `future/0299`
   (the sandbox suite's other self-skips ignore
   `PROXENOS_REQUIRE_LIVE_SANDBOX`).
+
+*Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
+T9's block above: the items below are indexed by `results/T9r.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0183 — the Firecracker rootdisk's per-build difference: cause measured,
+  fixed on the host where it occurred** On odin the variance was
+  `mkfs.ext4 -d` copying the builder container's `security.selinux` label,
+  whose MCS categories podman picks at random per run, into every inode;
+  `diff -rq` cannot see xattrs. The entrypoint, 0183's recorded cause, was
+  identical build to build (`ce5b2a86…`, two hand builds and four images)
+  and its 2026-10-01 difference did not reproduce. Shipped (`98cbc0cc`):
+  `-E …,no_copy_xattrs` in the Firecracker and Windows guest scripts.
+  Proof on odin, same tree, warm layer cache: without the flag, rootdisks
+  `45d38e76…` / `1b0f5bf6…` and Windows raw ext4s `ddf29d07…` /
+  `cd3af445…`; with it, `7fcba271…` (three builds) and `b7d5cde3…` (three
+  builds); `debugfs ea_list` over every path finds 11,843 (FC) and 8,854
+  (Windows) `security.selinux` and no other xattr before, 0 after. Hosted CI
+  never had the variance: no SELinux; the 0.29.0 close bundle's guest
+  (`237e1bac…`) carries 0 xattrs, and `guest-image-firecracker` printed
+  `d869c867…` in six runs of three commits on 2026-10-16 and again on this
+  PR's head after the fix, with the kernel rebuilt from source equal to the
+  pin. Deviations: the fix covers the Windows guest too (same recipe, its
+  own measured pair); the macOS guest is untouched (no label there); the
+  seat-side benefit the kickoff assumed does not exist (CI-built bundles
+  never varied by this cause), so the changelog claims SELinux-host builds
+  only. Cross-host differences remain (owed t9/03). Dated, not replayed:
+  no CI lane builds the guest twice (owed t9/01).
+- **REL-5 — the byte-honesty control is run and recorded; REL-5 stays open**
+  The AVF control has run on thor (native arm64, Docker Desktop 29.8.2, tree
+  `36116b62`). Two `--no-cache` builds differ like CI's emulated pair did:
+  `initrd.img` `28622a15…` / `33e37c34…`, `rootdisk.raw` `5e78c7e6…` /
+  `0be6805a…`, `vmlinuz` `56c8140b…` both. A cache-warm pair is identical
+  (`5746d072…`). The cold pair differs in `/etc/machine-id` (the one
+  differing rootdisk file) and in the initrd's newc inode numbers
+  (`mkinitramfs` runs without `SOURCE_DATE_EPOCH`, so without `cpio
+  --reproducible`). So emulation is not the cause, and an arm64 runner
+  alone would not make a tag byte-honest. The tag procedure, the recipe fix
+  (owed t9/02) and an apt snapshot pin are the operator's (Q1, Q5), so
+  REL-5 stays open: DMG/AppImage from `release.yml` and the AppImage
+  signing are untouched. `docs/build/base-image.md` §Reproducibility states
+  the measured per-host contract.
+
+  Record: `results/T9r.jsonl`. Owed, never futures:
+  `owed/release-readiness/t9/01` (a CI double-build check),
+  `/02` (the AVF cold-build variance), `/03` (cross-host differences).
+
+  [Ruled by the operator, 2026-10-18 (paraphrased; after this block's rev):
+  Q1, dev builds take no apt snapshot pin, and a release tag either pins
+  `snapshot.debian.org` for its own build or publishes its shas within the
+  mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
+  the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

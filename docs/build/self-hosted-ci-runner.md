@@ -311,7 +311,12 @@ cross-machine reproduction. `rootdisk.ext4` did NOT match (`70f9ed88…` vs
 `87b65e65…`), which is expected rather than alarming: it embeds the
 cross-compiled entrypoint, and `build.sh`'s own header scopes cross-machine
 identity to "the same rustc, musl-target, tar and zstd versions" (frigg is on
-rustc 1.97.1; the Odin build predates it).
+rustc 1.97.1; the Odin build predates it). A matching toolchain would not have
+been enough: release-readiness/T9 (2026-10-17) measured an Odin build and a CI
+build of one commit differing in the entrypoint's link layout (the host `cc`),
+an empty `/etc/hosts` from the runner's podman, the apt mirror state, and on
+Odin the SELinux label `mkfs.ext4 -d` copied (`owed/release-readiness/t9/03`,
+`future/0183`).
 
 ### The daemon's Firecracker tests (2026-10-09)
 
@@ -351,8 +356,9 @@ Now, on the guests only:
   keeps one archive. Every cargo step sees the same value, because a step
   without it would rebuild the same dependents again. The design rests on
   CI's archive being byte-reproducible: six PR runs at six heads produced one
-  sha (`237e1bac…`). `future/0183` records two Odin builds whose entrypoints
-  differ. If CI's archive stops reproducing, every job re-embeds and rebuilds
+  sha (`237e1bac…`). `future/0183` (Resolved) traced Odin's per-build
+  difference to the SELinux label `mkfs.ext4 -d` copied, fixed by
+  `no_copy_xattrs`; hosted runners have no SELinux. If CI's archive stops reproducing, every job re-embeds and rebuilds
   those dependents; the disk stays bounded.
 - **One unpack, shared.** Before every proxd spawn, the daemon tests'
   fixture `link_shared_firecracker_guest`
@@ -1075,7 +1081,8 @@ And `-T4` produced **byte-identical** output to single-threaded here while being
 Reproducibility is **not** the constraint people assume: it means *same inputs →
 same bytes*, and nothing pins the artifact's value (`base_image.rs` computes the
 SHA at runtime purely as a re-unpack sentinel). The level is safe to change. The
-knob that WOULD break `build.sh`'s stated cross-machine guarantee is **`-T0`**,
+knob that WOULD break `build.sh`'s stated cross-machine aim (not met today:
+`owed/release-readiness/t9/03`) is **`-T0`**,
 whose output depends on host core count — and which would shift on frigg the
 moment SMT takes `nproc` 8→16. Any threading must use a pinned `-T<N>`.
 
