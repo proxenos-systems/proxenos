@@ -14,7 +14,9 @@
 > baseline. Measured on Odin: the ONE file that differs is the
 > `proxenos-agent-entrypoint` binary itself. File timestamps are already
 > normalized, so they are not the cause. (Resolved: the entrypoint did not
-> vary when re-measured; the variance was the SELinux label, see below.)
+> vary when re-measured; the variance was the SELinux label, see below.
+> CI-built bundles never varied this way: the per-update re-unpack held only
+> for an Odin-built guest.)
 > **Resolved:** release-readiness/T9 (2026-10-18) — the measured cause was
 > `mkfs.ext4 -d` copying the builder container's SELinux label (per-run
 > random MCS categories) into every inode on Odin; `-E no_copy_xattrs` in the

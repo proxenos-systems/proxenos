@@ -31,8 +31,9 @@
 #     which is why the worker count is pinned (-T4, never -T0) and the level
 #     is an explicit input rather than a host-dependent default.
 #
-# Two rebuilds on the SAME machine, within one apt mirror state, produce
-# byte-identical output (measured on Odin, release-readiness/T9). Two rebuilds
+# Two rebuilds on the SAME machine, within one apt mirror state and with a
+# warm layer cache, produce byte-identical output (measured on Odin,
+# release-readiness/T9; a cold-cache pair is unmeasured here). Two rebuilds
 # on DIFFERENT machines would additionally need the same rustc, musl-target,
 # tar and zstd versions, the same pinned Debian digest, the same
 # PROXENOS_BASE_IMAGE_ZSTD_LEVEL and the same host linker (the x86_64 musl

@@ -214,9 +214,11 @@ embedded guest. From a checkout, `proxenos-doctor virtualization
 the daemon's order, config.toml included (the doctor is not in the bundle, so
 its beside-the-executable arm looks next to the doctor). The first start after
 an update re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` whenever the
-embedded archive's sha changed: when an image input changed, or when the trixie
-mirror moved between the two CI builds (the apt layers are not snapshot-pinned).
-Hosted CI's guest is otherwise byte-stable run to run (§Reproducibility).
+embedded archive's sha changed: when an image input changed, when the trixie
+mirror moved between the two CI builds (the apt layers are not snapshot-pinned),
+or when the hosted runner image changed its `cc` or podman
+(`owed/release-readiness/t9/03`). Six CI runs within three hours were
+byte-identical (§Reproducibility).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:
@@ -253,8 +255,10 @@ baseline check is what notices a toolchain that moved the kernel's bytes.
 ## Reproducibility
 
 What is measured (release-readiness/T9, 2026-10-16/17) is the claim: same
-host, same commit, same toolchain, within one mirror state. Across hosts
-nothing is claimed.
+host, same commit, same toolchain, within one mirror state, with a warm layer
+cache — except hosted CI's Firecracker guest, which was measured stable cold.
+A cold macOS guest build is not reproducible (the table). Across hosts nothing
+is claimed.
 
 | Image | Host | Result |
 |---|---|---|
@@ -349,7 +353,8 @@ change):
 #       cb5bffe9dbfc9a6b38a12f86e24ff7423355d1332a36fd8f881137333d54a10f
 #     a RECORD, not a pin: the rootdisk is not byte-reproducible run to run
 #     (future/0183; an odin build of the same tree that night gave archive
-#     275f55f9…, rootdisk 109c3bfd…). Validated in-guest by
+#     275f55f9…, rootdisk 109c3bfd…). [release-readiness/T9: that pair is
+#     cross-host, and Odin then copied its SELinux label into every inode.] Validated in-guest by
 #     firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins
 #     (CI) and
 #     ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured
