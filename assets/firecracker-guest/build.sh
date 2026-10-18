@@ -42,7 +42,7 @@
 # Reproducibility (best-effort): trixie-slim pinned by digest; deterministic
 # entrypoint (-Ccodegen-units=1 + --remap-path-prefix); scrub of apt/ldconfig
 # artifacts; mkfs.ext4 fixed superblock time (SOURCE_DATE_EPOCH) + -U clear +
-# fixed hash_seed + 16MB-rounded disk size.
+# fixed hash_seed + no_copy_xattrs + 16MB-rounded disk size.
 
 set -euo pipefail
 
@@ -156,11 +156,16 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)"
         # FIXED NON-ZERO hash_seed make the image byte-stable (an all-zero
         # hash_seed is treated as unset -> random). The image is mounted
         # READ-ONLY by the backend (is_read_only=true) + enforced EROFS in-guest.
+        # no_copy_xattrs: on an SELinux host (Fedora/Bazzite podman) every file
+        # in /stage carries the container label with per-run random MCS
+        # categories, and -d would copy it into every inode, so two builds
+        # differed (future/0183). tar -xf restores no xattrs, so the label is
+        # the only xattr there is to copy; the guest uses none.
         /usr/sbin/mkfs.ext4 \
             -F -q \
             -L proxenos-rootfs \
             -U clear \
-            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
+            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0,no_copy_xattrs \
             -d /stage \
             /out/rootdisk.ext4
     ' >&2
