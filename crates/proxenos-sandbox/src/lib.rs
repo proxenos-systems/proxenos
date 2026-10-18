@@ -58,7 +58,10 @@
 //! - [`base_image`] — embedded base-image rootfs
 //!   ([`BASE_IMAGE_TARBALL`]) plus [`unpack_if_needed`] which the
 //!   Linux daemon calls at startup to materialize
-//!   `${state_dir}/base-image/`. macOS daemons use the AVF guest
+//!   `${state_dir}/base-image/`. A caller must run it only after the
+//!   native-Linux backend's `reconcile_at_startup`: a survivor from
+//!   before the read-only rootfs mount can chmod the tree it wipes
+//!   (`owed/release-readiness/t7/02`). macOS daemons use the AVF guest
 //!   image (4.5) and short-circuit this path.
 //! - [`macos_guest_image`] — embedded AVF guest image
 //!   (`MACOS_GUEST_IMAGE_TARBALL`) plus

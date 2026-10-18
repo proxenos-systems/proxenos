@@ -211,9 +211,9 @@ pub struct NativeLinuxBackendDeps {
     /// per-sandbox files all hang off this directory.
     pub state_dir: PathBuf,
     /// Path to the unpacked base-image rootfs that every sandbox
-    /// bind-mounts read-only as `/`. Typically
-    /// `${state_dir}/base-image` (computed by 4.3's
-    /// `base_image::unpack_if_needed`).
+    /// bind-mounts read-only as `/`: `base_image::rootfs_path`, i.e.
+    /// `${state_dir}/base-image`. The daemon unpacks the tree there only
+    /// after this backend's reconcile (`owed/release-readiness/t7/02`).
     pub rootfs_path: PathBuf,
     /// Daemon's UID on the host. Used in the OCI spec's UID
     /// mapping (container UID 0 → daemon UID outside).

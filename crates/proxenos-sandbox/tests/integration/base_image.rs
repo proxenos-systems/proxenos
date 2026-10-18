@@ -96,6 +96,10 @@ fn a_locked_tree_re_unpacks() {
     // CAP_DAC_OVERRIDE ignores the locked modes, so as root the wipe succeeds
     // with or without the repair and this pin cannot discriminate.
     if rustix::process::geteuid().is_root() {
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but as root a_locked_tree_re_unpacks cannot discriminate"
+        );
         eprintln!("DEFERRED[root]: a_locked_tree_re_unpacks");
         return;
     }

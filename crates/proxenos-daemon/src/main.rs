@@ -2410,7 +2410,6 @@ mod nofile_tests {
     /// The base-image wipe runs inside the Linux block, after the native
     /// reconcile's kill pass over the daemon-restart survivors, so a survivor
     /// cannot re-lock a directory under it (owed/release-readiness/t7/02).
-    /// The first `.reconcile_at_startup()` in main is the native-Linux one.
     #[test]
     fn main_wipes_the_base_image_after_the_native_reconcile() {
         let main = super::main_rs_code();
@@ -2421,7 +2420,7 @@ mod nofile_tests {
             .find("let native_linux_registry = {")
             .expect("main builds the native Linux backend");
         let reconcile = body
-            .find(".reconcile_at_startup()")
+            .find(".context(\"reconcile native sandbox backend on startup\")")
             .expect("main reconciles the native backend");
         let unpack = body
             .find("proxenos_sandbox::unpack_if_needed(&state_dir)")

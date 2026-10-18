@@ -1425,9 +1425,10 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
-  The daemon wipes and re-unpacks the base image only after this kill pass, so a
-  survivor from before the read-only rootfs mount (`docs/future/0277`), which can
-  still chmod the tree, has been signalled before the wipe begins
+  The daemon wipes and re-unpacks the base image only after this kill pass, so
+  every survivor the pass can identify, including one from before the read-only
+  rootfs mount (`docs/future/0277`) that can still chmod the tree, has been
+  signalled before the wipe begins
   (`main_wipes_the_base_image_after_the_native_reconcile`;
   `owed/release-readiness/t7/02`).
 - **`destroy()`, `reconcile_at_startup` and the native-Linux wall-clock arm
