@@ -348,6 +348,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
   `disabled` (followups §"Merge queue on `main`").
+- **A deferral found during a phase is an owed item**
+  (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a

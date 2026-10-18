@@ -43,6 +43,12 @@ width, comment polish and restatements of settled findings are not findings;
 an empty list is a valid result. A super-minor is dropped, not fixed and not
 tracked.
 
+**The closed-phase question** rides every on-demand review: the request in
+`claude-code-review.yml` asks whether the diff weakens or contradicts any
+claim a phase or milestone close made (its close texts, its evidence record),
+and a yes is a finding. It covers what `evidence.mjs touched` cannot see: a
+claim made in prose, a pin cited only as a suite (plan-template §Evidence).
+
 **The caps are soft, for a MAJOR only** (operator, 2026-10-09). Locally: two
 loops by default; a further round needs a named reason — a MAJOR, including
 one a fix introduced — and the operator's go-ahead. On the PR: the first

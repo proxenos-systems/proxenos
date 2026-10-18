@@ -143,16 +143,22 @@ export function lintChangelog(root, findings) {
         msg: `no \`## Unreleased\` section: a change adds a ${FRAGMENT_DIR}/<slug>.md fragment (${FRAGMENT_DIR}/README.md)` });
     }
   });
-  const cargo = readFileSync(path.join(root, 'Cargo.toml'), 'utf8').replace(/\r\n/g, '\n');
-  const pkg = cargo.match(/^[ \t]*\[workspace\.package\][ \t]*(?:#[^\n]*)?(?:\n|$)((?:(?![ \t]*\[).*\n?)*)/m);
-  const literal = pkg?.[1].match(/^[ \t]*version[ \t]*=[ \t]*(?:"([^"\\]*)"|'([^']*)')[ \t]*(?:#.*)?$/m);
-  const version = literal?.[1] ?? literal?.[2];
+  const version = workspaceVersion(root);
   if (!version) {
     findings.push({ rel: 'Cargo.toml', line: 0, msg: 'no `[workspace.package]` version to check CHANGELOG.md against' });
   } else if (!headings.some(({ text }) => text === `## ${version}` || text.startsWith(`## ${version} `))) {
     findings.push({ rel: 'CHANGELOG.md', line: 0,
       msg: `no \`## ${version} — <date>\` section for the workspace version: the bump commit runs \`node tools/release/changelog.mjs assemble ${version} <date>\`` });
   }
+}
+
+// The `[workspace.package]` version literal, or null. Also read by the tracker's
+// owed-item lint, which compares it with a closed phase's `Closed-at:`.
+export function workspaceVersion(root) {
+  const cargo = readFileSync(path.join(root, 'Cargo.toml'), 'utf8').replace(/\r\n/g, '\n');
+  const pkg = cargo.match(/^[ \t]*\[workspace\.package\][ \t]*(?:#[^\n]*)?(?:\n|$)((?:(?![ \t]*\[).*\n?)*)/m);
+  const literal = pkg?.[1].match(/^[ \t]*version[ \t]*=[ \t]*(?:"([^"\\]*)"|'([^']*)')[ \t]*(?:#.*)?$/m);
+  return literal?.[1] ?? literal?.[2] ?? null;
 }
 
 // --- git ----------------------------------------------------------------------
