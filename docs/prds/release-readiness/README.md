@@ -82,11 +82,12 @@ carries the certs re-mint at the current 30-day member-cert validity
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
 decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
 again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
-2026-11-14T21:43Z), read from `QueryMeshStatus` (IPC tag 98). The fleet's
-certs-only re-mint is owed a week earlier, by 2026-11-07 (D − 7), which
-precedes this PRD's D − 3: whether W3's trigger moves to D − 7 is open (an
-operator question), and while it is, a W3 still pending on 2026-11-07 leaves
-the re-mint due that day. The re-root is a **separate ceremony at
+2026-11-14T21:43Z per that ceremony's output; the live value is read from
+`QueryMeshStatus`, IPC tag 98). The fleet's certs-only re-mint is owed a week
+earlier, by 2026-11-07 (D − 7), which precedes this PRD's D − 3: whether W3's
+latest date moves to D − 7 is for the operator to rule (asked in the PR that
+made this correction, 2026-10-17), and until then a W3 still pending on
+2026-11-07 leaves the re-mint due that day. The re-root is a **separate ceremony at
 W3 ≤ D − 3 ≈ 2026-11-11**, in two signings: a genesis epoch under the new
 root (a fresh phone signs epoch 1 and refuses any request whose installed
 epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
@@ -709,9 +710,9 @@ requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
 the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 3, for any
-reason (for example W1 or W2 cutover readiness not done, where W2 needs
-R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
+merge after W3. **Fallback:** if W3 cannot start by D − 3 (and see the
+2026-11-07 owed-by, §Dating), for any reason (for example W1 or W2 cutover
+readiness not done, where W2 needs R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
 re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
 mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
 app was deleted (H3), in which case the re-mint cannot be relied on and
@@ -953,9 +954,10 @@ false-passes the privileged sandbox tests):
   `proxenos-doctor` mode reporting with the degraded-host warn / ack /
   fallback; a privilege audit; system-unit and root-fallback docs (the Linux
   unit is already `systemd --user`).
-- **(e) a read-only rootfs** (Gate RELEASE): 0277, rootless sandboxes share
-  one base image whose metadata any of them can change (filed by T7d).
-- **0278** (Gate RELEASE, no batch yet): an AppArmor profile granting proxd
+- **(e) the shared-rootfs metadata gap** (Gate RELEASE): 0277, rootless
+  sandboxes share one base image whose metadata any of them can change (filed
+  by T7d; T7e dispatched 2026-10-17, outside the wave table below).
+- **0278** (Gate RELEASE, no batch or wave yet): an AppArmor profile granting proxd
   `userns` on Ubuntu 24.04+ (filed by T7d).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
@@ -1108,8 +1110,9 @@ NOT PROVEN.
   keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
   enrollment awaits Apple's approval; the D-U-N-S number is held and the
   company website, a prerequisite, launches that week. The coordinator
-  records the latest W1 date that still leaves W2 and W3 before D − 3 and,
-  once it passes, schedules the re-mint instead of waiting.
+  records the latest W1 date that still leaves W2 and W3 before D − 3 (and
+  see the 2026-11-07 owed-by, §Dating) and, once it passes, schedules the
+  re-mint instead of waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
@@ -1675,7 +1678,8 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits) · 0102 (coordinator carriage of grant sets) · 0112
 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
-T7a fixed the native-Linux arm; the macOS and Windows arms are open) · 0129
+T7a fixed the native-Linux arm except its pidfd residual; the macOS and
+Windows arms are open) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
