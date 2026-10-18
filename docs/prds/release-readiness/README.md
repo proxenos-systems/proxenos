@@ -1660,7 +1660,9 @@ record `results/T7e.jsonl` follows on a CI-accepted head.)*
   - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
     points in the shared image), `owed/release-readiness/t7/02` (an image
     changed before the fix survives the upgrade; the changelog carries the
-    manual remedy) and `owed/release-readiness/t7/03` (the 0.7.x bump).
+    manual remedy), `owed/release-readiness/t7/03` (the 0.7.x bump) and
+    `owed/release-readiness/t7/04` (the fleet gate's live suites run a cached
+    image's entrypoint; CI's `linux` job builds the image fresh).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

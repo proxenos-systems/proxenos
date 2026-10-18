@@ -9,7 +9,7 @@
 
 **[03](./03-bump-libcontainer-to-0-7-before-release.md)** bump libcontainer/libcgroups 0.6.0 → 0.7.x before release — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t7/04: unfiled -->
+**[04](./04-the-fleet-gate-runs-a-cached-entrypoint.md)** the fleet gate's live suites run a cached image's entrypoint — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t7/05: unfiled -->
 
