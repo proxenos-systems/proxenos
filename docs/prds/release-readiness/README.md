@@ -132,7 +132,10 @@ Each criterion is numbered so it can close with a close-text line
   Mac seat that has a Touch ID enrollment recorded: `ready`, or
   `key_invalidated` and W3's re-enroll.
 - **BETA-6** Every Gate-BETA future in Appendix B is Resolved, or carries an
-  operator-accepted line naming why the beta ships with it open.
+  operator-accepted line naming why the beta ships with it open; and every
+  owed item of a Gate-BETA track (`docs/prds/release-readiness/owed/<track>/`)
+  has its fate, its dir `Closed` at the cut's version
+  (`tools/tracker/README.md` "The close triage").
 - **BETA-7** `docs/beta/README.md` (the tester notice) exists and states
   what §Disclosure lists.
 
@@ -167,7 +170,9 @@ source-only, and the tester notice says so.
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
-  accepted-risk line.
+  accepted-risk line, and every owed item of a Gate-RELEASE track has its
+  fate, its dir `Closed` at the cut's version; `tracker.mjs lint` refuses any
+  release-readiness item still `Owed` from workspace `1.0.0` on.
 - **REL-10** An accepted-risk line exists for the personal email in history
   (`.mailmap:1` plus ~495 commits). History is never rewritten here:
   evidence records pin heads that must stay ancestors.
