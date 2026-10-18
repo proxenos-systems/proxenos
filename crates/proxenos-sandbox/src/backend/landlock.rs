@@ -33,11 +33,13 @@
 //! not have). `restrict_self()` is applied before mode dispatch; on a
 //! kernel without Landlock the best-effort ruleset reports `NotEnforced`,
 //! and the entrypoint then **refuses to proceed** (`Err` →
-//! `std::process::exit(64)`) *unless* `/` is mounted read-only. The root
-//! daemon's RO-rootfs mount is an independent filesystem-confinement
-//! backstop, so a non-enforced ruleset is tolerated only there; the
-//! rootless daemon (the default) has no such mount and so fails closed
-//! rather than serve execs unconfined. The apply + the
+//! `std::process::exit(64)`) *unless* `/` is mounted read-only. The
+//! read-only rootfs mount is an independent filesystem-confinement
+//! backstop, and since docs/future/0277 the container rootfs has it in
+//! both modes (rootless by `oci_spec::rootfs_ro_mount`), so a non-enforced
+//! ruleset is tolerated there; the backstop's refusal now fires only where
+//! `/` is writable. A rootless host with no Landlock is refused at create
+//! instead (`host_posture::Refusal::NoLandlock`). The apply + the
 //! `rootfs_is_read_only()` backstop live in `proxenos-agent-entrypoint`
 //! (`linux.rs`, `apply_landlock_from_env`).
 //!

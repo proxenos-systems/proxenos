@@ -276,12 +276,11 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // and silently dropped (not an error) on older kernels. The one that
     // matters for rootfs-RO is `AccessFs::Truncate` (landlock ABI 3 /
     // kernel 6.2): without it, `truncate(path, 0)` can modify a file that
-    // is otherwise "read-only" by ruleset. A root daemon also mounts the
-    // rootfs read-only, so this gap is moot there; a ROOTLESS daemon
-    // relies on landlock alone, so honouring Truncate where available
-    // closes the data-write gap (ABI >= 3). It is NOT mount-RO parity:
-    // landlock cannot restrict metadata writes (chmod, chown, utime,
-    // xattrs), which a read-only mount denies (docs/future/0277).
+    // is otherwise "read-only" by ruleset. The container rootfs is a
+    // read-only mount in both modes (docs/future/0277), which denies that
+    // truncate and the metadata writes landlock cannot restrict (chmod,
+    // chown, utime, xattrs) before landlock is asked; Truncate still
+    // matters on any writable mount the ruleset holds read-only.
     // See docs/architecture/invariants.md (rootless RO).
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;

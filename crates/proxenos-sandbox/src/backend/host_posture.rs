@@ -96,16 +96,11 @@ impl Mode {
 /// What a sandbox's rootfs is held read-only by, in this mode on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Guarantee {
-    /// Root: the read-only mount, with Landlock beneath it.
+    /// The read-only mount, with Landlock beneath it (either mode; a
+    /// rootless daemon's mount is `oci_spec::rootfs_ro_mount`).
     MountAndLandlock,
     /// Root on a host that cannot arm Landlock: the mount alone.
     MountOnly,
-    /// Rootless, Landlock ABI ≥ 3: Landlock alone. Not mount parity:
-    /// Landlock cannot restrict metadata writes (chmod, chown, utime,
-    /// xattrs), which a read-only mount denies.
-    Landlock,
-    /// Rootless, Landlock ABI 1–2: Landlock alone, `truncate()` not denied.
-    LandlockExceptTruncate,
     /// Container sandboxes are refused on this host.
     None,
 }
@@ -118,16 +113,6 @@ impl Guarantee {
                 "sandbox rootfs read-only by mount, with Landlock as defence in depth"
             }
             Guarantee::MountOnly => "sandbox rootfs read-only by mount (no Landlock layer)",
-            Guarantee::Landlock => {
-                "sandbox rootfs held by Landlock against data writes, creates, unlinks, \
-                 renames and truncate(); NOT against metadata writes (chmod, chown, utime, \
-                 xattrs), which Landlock cannot restrict"
-            }
-            Guarantee::LandlockExceptTruncate => {
-                "sandbox rootfs held by Landlock against data writes, creates, unlinks and \
-                 renames; NOT against truncate() or metadata writes (chmod, chown, utime, \
-                 xattrs)"
-            }
             Guarantee::None => "none: container sandboxes are refused on this host",
         }
     }
@@ -136,8 +121,6 @@ impl Guarantee {
 /// A caveat the mode carries on this host; sandboxes still run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Residual {
-    /// Rootless on Landlock ABI 1–2.
-    TruncateNotDenied,
     /// Root on a host that cannot arm Landlock.
     NoLandlockLayer,
     /// Rootless under the AppArmor sysctl: presumed restricted.
@@ -156,11 +139,6 @@ impl Residual {
     /// What the caveat means and how to remove it.
     pub fn describe(self) -> &'static str {
         match self {
-            Residual::TruncateNotDenied => {
-                "Landlock on this kernel (ABI below 3, kernel before 6.2) cannot deny \
-                 truncate(), so a sandbox can truncate a file on its read-only rootfs. \
-                 Fix: kernel 6.2 or later."
-            }
             Residual::NoLandlockLayer => {
                 "Landlock cannot be armed on this host. The read-only rootfs mount still \
                  holds; the Landlock layer beneath it is absent. Fix: a kernel with \
@@ -196,8 +174,9 @@ pub enum Refusal {
     NoCgroupV2,
     /// Rootless: `kernel.unprivileged_userns_clone=0`.
     UsernsDisabled,
-    /// Rootless: Landlock is the rootfs's only read-only layer, and it
-    /// cannot be armed (the entrypoint would exit 64 before any exec).
+    /// Rootless: Landlock cannot be armed. The rootfs is still a read-only
+    /// mount, but the rootless posture requires the Landlock layer beneath it
+    /// (`/dev` and the other writable mounts rely on it).
     NoLandlock,
     /// Rootless: no user session bus for the systemd cgroup driver.
     NoSessionBus,
@@ -223,8 +202,8 @@ impl Refusal {
                  Fix: sysctl kernel.unprivileged_userns_clone=1."
             }
             Refusal::NoLandlock => {
-                "Landlock cannot be armed on this host, and a rootless daemon's read-only \
-                 sandbox rootfs rests on Landlock alone. Fix: a kernel with Landlock \
+                "Landlock cannot be armed on this host, and a rootless daemon requires it \
+                 beneath the read-only sandbox rootfs. Fix: a kernel with Landlock \
                  enabled (`landlock` in the lsm= boot list)."
             }
             Refusal::NoSessionBus => {
@@ -374,15 +353,9 @@ pub fn classify(f: &HostFacts) -> Posture {
                     refusals.push(Refusal::NoLandlock);
                     Guarantee::None
                 }
-                LandlockLevel::NoTruncate => {
-                    residuals.push(Residual::TruncateNotDenied);
-                    Guarantee::LandlockExceptTruncate
-                }
-                // The metadata gap every rootless host shares (future/0277)
-                // is named in the guarantee text, not WARNed: a WARN that
-                // fires on every healthy host would drown the real ones
-                // (operator, 2026-10-15).
-                LandlockLevel::Full => Guarantee::Landlock,
+                // At ABI 1-2 Landlock cannot deny truncate(), but the
+                // read-only mount above it does (future/0277).
+                LandlockLevel::NoTruncate | LandlockLevel::Full => Guarantee::MountAndLandlock,
             }
         }
     };
@@ -683,7 +656,7 @@ mod tests {
                 "R2 rootless capable",
                 r2,
                 Mode::Rootless,
-                G::Landlock,
+                G::MountAndLandlock,
                 vec![],
                 vec![],
             ),
@@ -696,19 +669,21 @@ mod tests {
                     ..r2
                 },
                 Mode::Rootless,
-                G::Landlock,
+                G::MountAndLandlock,
                 vec![],
                 vec![],
             ),
             (
+                // The read-only mount denies truncate() where Landlock
+                // cannot: no residual.
                 "R3 rootless, Landlock ABI 1-2",
                 HostFacts {
                     landlock: LandlockLevel::NoTruncate,
                     ..r2
                 },
                 Mode::Rootless,
-                G::LandlockExceptTruncate,
-                vec![R::TruncateNotDenied],
+                G::MountAndLandlock,
+                vec![],
                 vec![],
             ),
             (
@@ -798,7 +773,7 @@ mod tests {
                     ..r2
                 },
                 Mode::Rootless,
-                G::Landlock,
+                G::MountAndLandlock,
                 vec![R::UsernsPresumedRestricted],
                 vec![],
             ),
@@ -815,16 +790,16 @@ mod tests {
             ),
             (
                 // Residuals still report beside a refusal: the operator
-                // learns the truncate gap before fixing the bus.
-                "rootless, Landlock ABI 1-2 and no bus",
+                // learns the AppArmor presumption before fixing the bus.
+                "rootless, AppArmor userns restriction and no bus",
                 HostFacts {
-                    landlock: LandlockLevel::NoTruncate,
+                    apparmor_restricts_userns: true,
                     session_bus: false,
                     ..r2
                 },
                 Mode::Rootless,
                 G::None,
-                vec![R::TruncateNotDenied],
+                vec![R::UsernsPresumedRestricted],
                 vec![F::NoSessionBus],
             ),
             (
@@ -895,8 +870,7 @@ mod tests {
         }
     }
 
-    const ALL_RESIDUALS: [Residual; 5] = [
-        Residual::TruncateNotDenied,
+    const ALL_RESIDUALS: [Residual; 4] = [
         Residual::NoLandlockLayer,
         Residual::UsernsPresumedRestricted,
         Residual::RootInUserNamespace,
