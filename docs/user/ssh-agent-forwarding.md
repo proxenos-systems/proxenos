@@ -243,9 +243,10 @@ that reason.
 The path is **frozen** into the file at `enable` time, unlike the two hook
 lines, which re-read the daemon's socket path on every dial. If proxd's socket
 path ever changes — a different `XDG_RUNTIME_DIR`, a different state dir — re-run
-`proxenos-ssh enable --force --identity-agent`. Every `.mesh` connection prints a
-`proxenos-ssh: warning:` line naming the old and the new door and that command
-while they differ.
+`proxenos-ssh enable --force --identity-agent`. When the runtime directory is
+what moved (the hooks still find proxd through the same state dir), every `.mesh`
+connection prints a `proxenos-ssh: warning:` line naming the old and the new
+door and that command while they differ.
 
 ## Which hosts the line actually wins
 

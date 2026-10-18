@@ -336,9 +336,13 @@ pub fn moved_door_warning(path: &Path, current_door: Option<&Path>) -> Option<St
 /// The include's live door and `current_door`, when they differ. Compared as
 /// paths, never resolved: `enable` writes the door un-canonicalized from the
 /// discovery text (see [`absolute_flag_path`]), so one daemon gives one
-/// spelling, and following a symlink is what the door standard refuses.
+/// spelling, and following a symlink is what the door standard refuses. Only
+/// an absolute value is a door `enable` could have written; a hand-set
+/// `none`, `SSH_AUTH_SOCK` or `~/…` is the operator's choice, and the warning's
+/// command would overwrite it. Judged by the leading `/`, not
+/// `Path::is_absolute`, so the table means the same on every lane.
 fn moved_door<'a>(include: &str, current_door: Option<&'a Path>) -> Option<(String, &'a Path)> {
-    let frozen = embedded_identity_agent(include)?;
+    let frozen = embedded_identity_agent(include).filter(|door| door.starts_with('/'))?;
     let current = current_door?;
     (Path::new(&frozen) != current).then_some((frozen, current))
 }
@@ -1843,8 +1847,12 @@ mod tests {
         let hook = "    ProxyCommand \"/x\" dial -- '%h'\n";
         let live = format!("{hook}    IdentityAgent \"{DOOR}\"\n");
         let commented = format!("{hook}    # IdentityAgent: not set.\n");
+        let hand_set = |value: &str| format!("{hook}    IdentityAgent {value}\n");
+        let none = hand_set("none");
+        let env = hand_set("SSH_AUTH_SOCK");
+        let tilde = hand_set("\"~/.ssh/agent.sock\"");
         // (label, include, current door, moved)
-        let rows: [(&str, &str, Option<&str>, bool); 6] = [
+        let rows: [(&str, &str, Option<&str>, bool); 9] = [
             ("the same door", &live, Some(DOOR), false),
             (
                 "another runtime dir",
@@ -1867,6 +1875,10 @@ mod tests {
             ),
             ("no live line", &commented, Some("/tmp/a.sock"), false),
             ("no current door", &live, None, false),
+            // The operator's own value, never one `enable` writes.
+            ("a hand-set `none`", &none, Some(DOOR), false),
+            ("a hand-set `SSH_AUTH_SOCK`", &env, Some(DOOR), false),
+            ("a hand-set `~` path", &tilde, Some(DOOR), false),
         ];
         for (label, include, current, moved) in rows {
             assert_eq!(

@@ -76,6 +76,8 @@ refuses `--identity-agent`, so it compares nothing.
 Residuals, stated in the crate README: the `HOME` include need not be the one
 ssh read (future/0139); an earlier `IdentityAgent` of the operator's that wins
 is not seen; a door at the SAME path that proxd closed (the forward seat unset)
-is not warned about, since that would need an `lstat` the ruling left out. The
+is not warned about, since that would need an `lstat` the ruling left out; an
+include whose hook line `dial` cannot read, or whose value is not an absolute
+path (a hand-set `none` or `SSH_AUTH_SOCK`), says nothing. The
 template change this item proposed is `owed/release-readiness/t13/01`.
 

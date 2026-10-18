@@ -189,7 +189,9 @@ What `enable` itself does and does not do:
   stale-template line: never a failure or an exit-code change, `known-hosts`
   stays silent, and it reads the `HOME` include, which may not be the one ssh
   read (`docs/future/0139`); it cannot see an earlier `IdentityAgent` of yours
-  that wins, or a door at the same path that proxd closed.
+  that wins, or a door at the same path that proxd closed, and it says nothing
+  for an include whose hook line it cannot read or whose `IdentityAgent` value
+  is not an absolute path (`none`, `SSH_AUTH_SOCK`: your own choice).
 - **Switching variants needs `--force`**, and a forced regenerate NAMES the
   flip in both directions: a bare `enable --force` — the documented upgrade
   step — would otherwise drop a live line in silence.
