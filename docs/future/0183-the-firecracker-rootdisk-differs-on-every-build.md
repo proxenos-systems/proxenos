@@ -1,6 +1,6 @@
 # future/0183 — The Firecracker guest rootdisk differs on every build
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** low
 > **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
@@ -13,8 +13,16 @@
 > guest changed. It also means no CI-built rootdisk can be compared with a doc
 > baseline. Measured on Odin: the ONE file that differs is the
 > `proxenos-agent-entrypoint` binary itself. File timestamps are already
-> normalized, so they are not the cause. Why the entrypoint compile varies has
-> not been found.
+> normalized, so they are not the cause. (Resolved: the entrypoint did not
+> vary when re-measured; the variance was the SELinux label, see below.)
+> **Resolved:** release-readiness/T9 (2026-10-18) — the measured cause was
+> `mkfs.ext4 -d` copying the builder container's SELinux label (per-run
+> random MCS categories) into every inode on Odin; `-E no_copy_xattrs` in the
+> Firecracker and Windows guest scripts. Proof on Odin: two builds of one
+> tree give identical `rootdisk.ext4` (`7fcba271…`) and archive (`b987645f…`)
+> with the flag, and differ without it (`45d38e76…` / `1b0f5bf6…`). The
+> 2026-10-01 entrypoint difference did not reproduce and has no attributed
+> cause. Hosted CI never had the variance (§As measured).
 > **First flagged:** the Firecracker guest-in-bundles work
 > (`ci/firecracker-guest-in-bundles`, 2026-10-01).
 > **Trigger:** a seat where the per-update unpack is a measurable cost (disk
@@ -84,3 +92,28 @@ run to the next.
    become stable, and a seat unpacks only when the guest really changed. The
    base image (`assets/base-image/build.sh`) uses the same entrypoint
    recipe, so it likely shares the cause.
+
+## As measured (release-readiness/T9, 2026-10-17)
+
+- **The entrypoint did not vary.** On Odin, two hand builds with build.sh's
+  exact flags at different target-dir paths, and the entrypoints dumped from
+  four images, were all `ce5b2a86…`. Why the 2026-10-01 pair differed (by
+  69,000 bytes) is not known; it did not reproduce.
+- **The rootdisk did vary, from a cause `diff -rq` cannot see.** File data
+  and tree were identical; every differing byte sat in the inode tables. Each
+  inode carried an in-inode `security.selinux` value such as
+  `system_u:object_r:container_file_t:s0:c306,c1022` in one image and
+  `…:s0:c511,c684` in the other: podman picks the MCS categories at random
+  per container, the builder extracts `/stage` into its labeled overlay, and
+  `mkfs.ext4 -d` copies every xattr it finds. `debugfs ea_list` over all
+  11,847 paths: 11,843 `security.selinux` and no other xattr name. With `-E
+  no_copy_xattrs`, 0. The Windows guest's raw ext4 had the same cause and
+  takes the same fix.
+- **Hosted CI never had it.** The ubuntu runners have no SELinux; the guest
+  in the 0.29.0 close bundle (`237e1bac…`, carved from its `proxd`) has 0
+  xattrs, and `guest-image-firecracker` printed archive `d869c867…` in all six
+  runs of three commits on 2026-10-16. So the seat cost above held only for
+  a seat embedding an Odin-built guest. A CI-built guest still changes when
+  an image input changes or when the trixie mirror moved between two cold CI
+  builds (`docs/build/base-image.md` §Reproducibility).
+

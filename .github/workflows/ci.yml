@@ -1901,7 +1901,8 @@ jobs:
     # hosted macos-14 has no container engine; the rootfs is linux/arm64, so
     # binfmt emulation is registered first. The evidence that an EMULATED
     # build is honest against the reproducibility contract
-    # (docs/build/base-image.md — byte identity is same-machine-scoped; the
+    # (docs/build/base-image.md — byte identity is same-machine- and
+    # warm-layer-cache-scoped, owed/release-readiness/t9/02; the
     # guest SHA is host-CPU-specific by design) is recorded in
     # docs/release-engineering-followups.md under the guest-image item.
     #

@@ -214,9 +214,9 @@ embedded guest. From a checkout, `proxenos-doctor virtualization
 the daemon's order, config.toml included (the doctor is not in the bundle, so
 its beside-the-executable arm looks next to the doctor). The first start after
 an update re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` whenever the
-embedded archive's sha changed — which is every new bundle today, since the
-rootdisk is not byte-reproducible run to run (its entrypoint compile varies;
-`future/0183`).
+embedded archive's sha changed: when an image input changed, or when the trixie
+mirror moved between the two CI builds (the apt layers are not snapshot-pinned).
+Hosted CI's guest is otherwise byte-stable run to run (§Reproducibility).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:
@@ -252,10 +252,27 @@ baseline check is what notices a toolchain that moved the kernel's bytes.
 
 ## Reproducibility
 
-The pipeline produces byte-identical output on the same machine, and
-across machines as long as: same Containerfile (same digest pin), same
-`build.sh`, same entrypoint sources, **and** the same rustc / musl-target
-/ tar / zstd versions. Reproducibility levers:
+What is measured (release-readiness/T9, 2026-10-16/17) is the claim: same
+host, same commit, same toolchain, within one mirror state. Across hosts
+nothing is claimed.
+
+| Image | Host | Result |
+|---|---|---|
+| Firecracker guest | hosted CI (`guest-image-firecracker`) | archive `d869c867…` in all 6 runs of 3 commits (2026-10-16), cold every run |
+| Firecracker guest | Odin (SELinux, rootless podman), layer cache warm | rootdisk + archive identical twice, with `no_copy_xattrs` (without it, every build differed) |
+| Windows HCS guest | Odin, layer cache warm | raw ext4 identical twice, with `no_copy_xattrs`; `.vhdx` and archive per-capture (qemu-img GUIDs) |
+| Linux rootfs | Odin, layer cache warm | archive identical twice |
+| macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair differs (`/etc/machine-id`, the initrd's cpio inode numbers; `owed/release-readiness/t9/02`) |
+
+Not reproducible across hosts, measured: an Odin build and a CI build of one
+commit differ in the entrypoint (the x86_64 musl link goes through the host
+`cc`, so the GOT and `.eh_frame` layout follow the host linker), in an empty
+`/etc/hosts` that the CI runner's podman export adds, and in whatever apt
+packages the mirror moved between the two builds. A build with an empty
+layer cache picks up the mirror's current packages, so two such builds days
+apart can differ (`owed/release-readiness/t9/03`).
+
+Reproducibility levers:
 
 - **Pinned base digest** — `debian:trixie-slim@sha256:...` resolves
   to the same image regardless of when you pull.
@@ -273,6 +290,12 @@ across machines as long as: same Containerfile (same digest pin), same
   install timestamps and host-specific scan ordering. (The Containerfile's
   `/var/log/*.log` glob does not recurse into the `apt/` subdir, so those
   logs would otherwise leak through.)
+- **No copied xattrs** (the Firecracker and Windows rootdisks) —
+  `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
+  builder's `/stage` carries the container's label, whose MCS categories are
+  random per run, and `mkfs.ext4 -d` would copy it into every inode
+  (`future/0183`). `tar -xf` restores no xattrs, so the label is the only one
+  there is to copy.
 - **`SOURCE_DATE_EPOCH=1`** — fixes mtimes in the deterministic
   re-tar step.
 - **`tar --sort=name --owner=0 --group=0 --numeric-owner`** —
@@ -533,6 +556,9 @@ change):
 #     tier's memory floor drops to 1 GiB (the 9.9 dividend over the 2 GiB floor).
 #       - rootdisk.raw (ext4)  sha256 = 88e623c3268a3cdfcc9441668f93312ec999ca6aa7ff9e80edd71c3c680f7851
 #         the BYTE-STABLE anchor: reproducible mkfs.ext4 -d output; NOT shipped.
+#         (release-readiness/T9: this Odin capture predates no_copy_xattrs and
+#         carries the per-run SELinux label, so no rebuild reproduces this sha;
+#         the raw ext4 is same-host reproducible on Odin since 98cbc0cc.)
 #       - rootdisk.vhdx        sha256 = 2faf766fe061cdcf29e594156da74cbf5bd68b602819c4b33f45830b4d4d72f0
 #         461,373,440 bytes — PER-CAPTURE: qemu-img -O vhdx stamps random header
 #         GUIDs, so the .vhdx and the archive that wraps it are NOT byte-stable;
@@ -635,11 +661,13 @@ change):
 #   ec85ee13afa073bebebd175cef2e45572998835450a6aab16bd6fad50f5509fd  proxenos-base-image.tar.zst
 ```
 
-The hash is regenerated on every input change. Now that the build is
-byte-reproducible (see the levers above), this value is a stable baseline
-future PRs can diff against — a different hash means one of the inputs
-(Containerfile digest, entrypoint sources, package set, or a toolchain
-version) changed.
+The hash is regenerated on every input change. The build is
+byte-reproducible on one host within one mirror state (§Reproducibility), so
+this value is a baseline future PRs can diff against: a same-host rebuild that
+differs means one of the inputs (Containerfile digest, entrypoint sources,
+package set, or a toolchain version) changed, or the mirror moved. A build on
+another host is expected to differ (`owed/release-readiness/t9/03`), and so is
+a cold macOS guest build (`owed/release-readiness/t9/02`).
 
 ## Why this isn't committed to the repo
 
