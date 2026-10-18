@@ -1,6 +1,12 @@
 # PRD: release-readiness UX — the desktop app (T4) and Proxenos Root pass 2 (T3)
 
-> **Status:** PLANNED (written 2026-10-12/13 by the release-readiness T4
+> **Status:** T4's builders merged (2026-10-14): this PRD #617, then the
+> system builder #626, the panes builder #632, the relay workflow E #635, the
+> 0141 harness folder #629 and the follow-up #642, all on `main`; 0141, 0142
+> and 0213 keep their ruled-open halves (§Deferred). T3 pass 2
+> (§T3 pass 2) is still planned. The rest of this block is the design-time
+> status, kept as written.
+> **Design status:** PLANNED (written 2026-10-12/13 by the release-readiness T4
 > session 1, Fable 5.1, in `release-readiness/t4-ux-desktop`; the operator
 > ruled every item in the design window of 2026-10-12 19:30 – 2026-10-13
 > 04:25 PDT, recorded verbatim in the session's board and summarized in
