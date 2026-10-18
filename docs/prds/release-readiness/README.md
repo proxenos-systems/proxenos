@@ -1646,8 +1646,11 @@ record `results/T7e.jsonl` follows on a CI-accepted head.)*
     mountinfo check also removed, chmod, chown and utime succeed and the pin
     is still red); `build_spec_produces_valid_minimal_spec` (bind removed or
     moved first: the only pin on "last");
-    `landlock_blocks_dev_create` (Landlock not applied, via a repacked image;
-    the EROFS pins stay green); and, for the rootless refusal,
+    `landlock_blocks_dev_create`, `landlock_blocks_proc_write` and
+    `landlock_blocks_proc_truncate` (Landlock not applied, via a repacked
+    image: the create, write-open and truncate then succeed; the EROFS pins
+    stay green), so the flagship e2e still proves Landlock's `EACCES`,
+    truncate included, beneath the mount; and, for the rootless refusal,
     `a_non_enforcing_landlock_is_refused_where_required_or_writable` and
     `only_a_rootless_spec_requires_landlock` (unit pins only: a host with
     Landlock cannot reach `NotEnforced` live).

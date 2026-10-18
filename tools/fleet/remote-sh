@@ -50,7 +50,7 @@ if [[ "${1:-}" != "--no-sync" ]]; then
     --exclude 'app/src-tauri/gen' \
     "${repo_root}/" "${FLEET_LINUX_HOST}:${scratch}/"
   ssh "${FLEET_LINUX_HOST}" \
-    "cd ${scratch_q} && find . -path ./target -prune -o -type f -print0 \
+    "cd ${scratch_q} && find . -name target -type d -prune -o -type f -print0 \
      | xargs -0 touch"
   remote_dir="$scratch"
   cleanup="scratch=${scratch_q}; trap 'rm -rf \"\$scratch\"' EXIT;"

@@ -1579,6 +1579,55 @@ async fn landlock_blocks_dev_create() {
     );
 }
 
+/// Landlock's `WriteFile` beneath the read-only rootfs: `/proc` is a
+/// writable mount, and the sandbox's uid owns `/proc/self/oom_score_adj`, so
+/// only the landlock rule on `/` denies a write-open of it, with `EACCES`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_proc_write() {
+    let _serial = serial_guard().await;
+    use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+    if probe_landlock_support() == LandlockSupport::Unavailable {
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
+             ruleset — refusing to defer landlock_blocks_proc_write"
+        );
+        eprintln!("DEFERRED[landlock-unenforceable]: landlock_blocks_proc_write");
+        return;
+    }
+    let Some(report) = exec_probe("proc-write", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EACCES from landlock); stderr: {stderr}"
+    );
+}
+
+/// Landlock's `Truncate` (ABI 3 / kernel 6.2) beneath the read-only rootfs,
+/// on the same `/proc` file as [`landlock_blocks_proc_write`]: the rootfs
+/// truncate probe now sees the mount's `EROFS` first, so this is where the
+/// right is exercised.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_proc_truncate() {
+    let _serial = serial_guard().await;
+    if !kernel_at_least(6, 2) {
+        defer_probe("landlock_blocks_proc_truncate: kernel < 6.2 (no landlock TRUNCATE)");
+        return;
+    }
+    let Some(report) = exec_probe("proc-truncate", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EACCES from landlock TRUNCATE); stderr: {stderr}"
+    );
+}
+
 /// The writes Landlock cannot restrict at any ABI, xattrs and inode flags,
 /// fail `EROFS` on the shared rootfs (future/0277).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2328,13 +2377,42 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
 
-    // Mount point and per-mount options of every mount the sandbox sees.
+    // Every exec runs first and the sandboxes are destroyed BEFORE any
+    // assertion, so a failing pin leaks no container (and no sandbox keeps
+    // running on a base image it may have changed).
     let (_, mountinfo) = sh_in(
         &harness,
         ids[0],
         "awk '{ print $5, $6 }' /proc/self/mountinfo",
     )
     .await;
+    let mut writes = Vec::new();
+    for (what, cmd) in [
+        ("chmod", format!("chmod 000 {target}")),
+        ("chown", format!("chown 0:0 {target}")),
+        ("utime", format!("touch -d 2000-01-01T00:00:00Z {target}")),
+        ("truncate", format!("truncate -s 0 {target}")),
+        ("create", "touch /etc/proxenos-t7e".to_string()),
+    ] {
+        let (_, out) = sh_in(&harness, ids[0], &format!("{cmd} 2>&1; echo rc=$?")).await;
+        writes.push((what, out));
+    }
+    let (_, seen) = sh_in(
+        &harness,
+        ids[1],
+        &format!("stat -c '%a %u %Y' {target} && cat {target} >/dev/null && echo readable"),
+    )
+    .await;
+    for id in ids {
+        let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+        harness
+            .backend
+            .destroy(pass, id, "test done".into())
+            .await
+            .expect("destroy");
+    }
+
+    // Mount point and per-mount options of every mount the sandbox saw.
     let opts_at = |point: &str| -> Vec<Vec<&str>> {
         mountinfo
             .lines()
@@ -2360,26 +2438,13 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
             "{writable} stays writable; mountinfo:\n{mountinfo}"
         );
     }
-    for (what, cmd) in [
-        ("chmod", format!("chmod 000 {target}")),
-        ("chown", format!("chown 0:0 {target}")),
-        ("utime", format!("touch -d 2000-01-01T00:00:00Z {target}")),
-        ("truncate", format!("truncate -s 0 {target}")),
-        ("create", "touch /etc/proxenos-t7e".to_string()),
-    ] {
-        let (_, out) = sh_in(&harness, ids[0], &format!("{cmd} 2>&1; echo rc=$?")).await;
+    for (what, out) in &writes {
         assert!(
             !out.contains("rc=0") && out.contains("Read-only file system"),
             "sandbox A's {what} on the shared rootfs must fail EROFS; got {out:?}"
         );
     }
 
-    let (_, seen) = sh_in(
-        &harness,
-        ids[1],
-        &format!("stat -c '%a %u %Y' {target} && cat {target} >/dev/null && echo readable"),
-    )
-    .await;
     let mut seen = seen.split_whitespace();
     let (mode, uid, mtime) = before;
     assert_eq!(
@@ -2398,13 +2463,4 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
         before,
         "the host's copy must be unchanged"
     );
-
-    for id in ids {
-        let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
-        harness
-            .backend
-            .destroy(pass, id, "test done".into())
-            .await
-            .expect("destroy");
-    }
 }

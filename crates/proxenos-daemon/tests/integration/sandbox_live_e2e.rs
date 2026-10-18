@@ -506,6 +506,24 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         "landlock should deny a create under /dev with EACCES; stderr: {}",
         String::from_utf8_lossy(&r.stderr)
     );
+    // landlock beneath the read-only mount, on a file the sandbox owns on the
+    // writable /proc: a write-open, and on kernel >= 6.2 a truncate -> EACCES.
+    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-write"), &exec_cap).await?;
+    assert_eq!(
+        r.exit_code,
+        0,
+        "landlock should deny a /proc write-open with EACCES; stderr: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    if kernel_at_least(6, 2) {
+        let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-truncate"), &exec_cap).await?;
+        assert_eq!(
+            r.exit_code,
+            0,
+            "landlock should deny a /proc truncate with EACCES on kernel >= 6.2; stderr: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    }
     // seccomp-deny: keyctl -> EPERM (probe exits 0).
     let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;
     assert_eq!(

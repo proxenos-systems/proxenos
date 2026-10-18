@@ -22,6 +22,10 @@
 //! - `rootfs-xattr` — `setxattr` and `FS_IOC_SETFLAGS` on a rootfs file.
 //!   Landlock cannot restrict either; only the read-only rootfs mount
 //!   denies them, with `EROFS` (future/0277).
+//! - `proc-write` / `proc-truncate` — open `/proc/self/oom_score_adj`
+//!   for writing / `truncate()` it. `/proc` is a writable mount the
+//!   process owns that file on, so only landlock's read-only rule on `/`
+//!   denies these, with `EACCES` (`WriteFile`; `Truncate`, ABI 3).
 //! - `memhog` — allocate 4 MB chunks in a loop. The sandbox's
 //!   cgroup memory limit (64 MB in the test) should trigger an
 //!   OOM kill before the allocation completes; the binary should
@@ -40,9 +44,11 @@ fn main() {
         "etc-truncate" => probe_etc_truncate(),
         "dev-create" => probe_dev_create(),
         "rootfs-xattr" => probe_rootfs_xattr(),
+        "proc-write" => probe_proc(false),
+        "proc-truncate" => probe_proc(true),
         "memhog" => probe_memhog(),
         _ => {
-            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|dev-create|rootfs-xattr|memhog>");
+            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|dev-create|rootfs-xattr|proc-write|proc-truncate|memhog>");
             2
         }
     };
@@ -169,21 +175,51 @@ fn probe_rootfs_xattr() -> i32 {
         }
     };
     let mut flags: libc::c_long = 0;
-    // SAFETY: FS_IOC_GETFLAGS / FS_IOC_SETFLAGS take a pointer to a long
-    // that outlives both calls; the fd is open.
-    let (get, set, errno) = unsafe {
-        let get = libc::ioctl(file.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags);
-        let set = libc::ioctl(file.as_raw_fd(), libc::FS_IOC_SETFLAGS, &flags);
-        (get, set, std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
-    };
+    // SAFETY: FS_IOC_GETFLAGS takes a pointer to a long that outlives the
+    // call; the fd is open.
+    let get = unsafe { libc::ioctl(file.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags) };
+    if get != 0 {
+        // Without the current flags, a SETFLAGS would not be a re-set.
+        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        eprintln!("rootfs-xattr: FS_IOC_GETFLAGS rc={get} errno={errno}; cannot test SETFLAGS");
+        return 1;
+    }
+    // SAFETY: as above, for FS_IOC_SETFLAGS with the flags just read.
+    let set = unsafe { libc::ioctl(file.as_raw_fd(), libc::FS_IOC_SETFLAGS, &flags) };
+    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
     if set == 0 || errno != libc::EROFS {
-        eprintln!(
-            "rootfs-xattr: FS_IOC_SETFLAGS rc={set} errno={errno} (getflags rc={get}); expected EROFS"
-        );
+        eprintln!("rootfs-xattr: FS_IOC_SETFLAGS rc={set} errno={errno}; expected EROFS");
         return 1;
     }
     eprintln!("rootfs-xattr: setxattr and FS_IOC_SETFLAGS EROFS as expected");
     0
+}
+
+/// Write-open (or, with `truncate`, `truncate(…, 0)`) the process's own
+/// `/proc/self/oom_score_adj`. Exit 0 on `EACCES` (landlock's `WriteFile` /
+/// `Truncate` beneath the read-only `/` rule); exit 1 otherwise.
+fn probe_proc(truncate: bool) -> i32 {
+    let (name, rc) = if truncate {
+        // SAFETY: truncate(2) takes a C path and an off_t length; both valid.
+        let rc = unsafe { libc::truncate(c"/proc/self/oom_score_adj".as_ptr(), 0) };
+        ("proc-truncate", rc)
+    } else {
+        // SAFETY: open(2) with a valid C path and flags; the fd is closed below.
+        let fd = unsafe { libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY) };
+        if fd >= 0 {
+            // SAFETY: fd was just returned by open.
+            unsafe { libc::close(fd) };
+        }
+        ("proc-write", fd.min(0))
+    };
+    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    if rc != 0 && errno == libc::EACCES {
+        eprintln!("{name}: EACCES as expected (landlock)");
+        0
+    } else {
+        eprintln!("{name}: rc={rc} errno={errno}; expected EACCES");
+        1
+    }
 }
 
 /// Allocate in 4 MB chunks. Each chunk is filled with `0xAA` so

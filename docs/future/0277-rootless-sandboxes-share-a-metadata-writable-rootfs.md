@@ -104,7 +104,9 @@ an OCI bind with `ro`, or our code), still unmeasured end to end.
     "last" (the live pin stays green, since every fixture mount point exists
     in the image);
   - Landlock not applied (a repacked image with the spliced entrypoint):
-    `landlock_blocks_dev_create` red, the EROFS pins green;
+    `landlock_blocks_dev_create`, `landlock_blocks_proc_write` and
+    `landlock_blocks_proc_truncate` red (the create, write-open and truncate
+    succeed), the EROFS pins green;
   - the rootless refusal: `a_non_enforcing_landlock_is_refused_where_required_or_writable`
     and `only_a_rootless_spec_requires_landlock` red. Unit pins only: a host
     with Landlock cannot reach `NotEnforced` live.

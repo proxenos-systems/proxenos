@@ -119,7 +119,7 @@ guest images (`proxenos-sandbox`'s `build.rs`).
   crate realizes guest-side).
 - `docs/architecture/invariants.md` — the Sandboxing + Credentials
   invariants this crate enforces (control-channel-only reach,
-  credential-ordering, rootless rootfs-RO via landlock).
+  credential-ordering, the read-only rootfs with landlock beneath it).
 - `proto/sandbox_control.proto` — the control-frame wire schema
   (`SandboxControlFrame.body`, including `credential_env = 12` and
   `ssh_client_files = 17`).

@@ -279,10 +279,14 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // is otherwise "read-only" by ruleset. The container rootfs is a
     // read-only mount in both modes (docs/future/0277), which denies that
     // truncate and the metadata writes landlock cannot restrict (chmod,
-    // chown, utime, xattrs) before landlock is asked; Truncate still
-    // matters on the writable mounts the ruleset holds read-only (`/dev`,
-    // `/proc`); no live test pins it there.
-    // See docs/architecture/invariants.md (rootless RO).
+    // chown, utime, xattrs) before landlock is asked. Truncate (like
+    // WriteFile) still applies on the writable mounts beneath `/` that the
+    // ruleset holds read-only, `/proc` and `/dev`; `landlock_blocks_proc_truncate`
+    // pins it on `/proc`. Below ABI 3 a truncate there is not denied: on a
+    // procfs or device file it changes no stored data, so the posture names
+    // no caveat for it.
+    // See docs/architecture/invariants.md ("The sandbox rootfs is a read-only
+    // mount in both modes").
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
     let rw_access = rw_path_access(abi);
@@ -423,9 +427,10 @@ fn landlock_path_fd(path: &str) -> io::Result<std::os::fd::OwnedFd> {
     Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
 }
 
-/// True if `/` is mounted read-only — the root daemon's rootfs-RO
-/// backstop. Used by [`apply_landlock_from_env`] to decide whether a
-/// non-enforced landlock ruleset is acceptable.
+/// True if `/` is mounted read-only — the rootfs-RO backstop (every
+/// container rootfs since docs/future/0277). Used by
+/// [`apply_landlock_from_env`] to decide whether a non-enforced landlock
+/// ruleset is acceptable where the daemon does not require landlock.
 fn rootfs_is_read_only() -> bool {
     // SAFETY: `statvfs` fills a zeroed struct from a valid C path; we only
     // read the resulting `f_flag` bitfield on success.
