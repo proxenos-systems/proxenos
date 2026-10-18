@@ -24,3 +24,10 @@ not a mechanism inside that review's fix round (review-fix rule B).
   rename reaches the operator, who re-pins the record.
 - Re-pin the record (a new `criteria_source.rev` and close-text line) as part of
   the rename, so the record itself names the new test.
+
+**The same class, also open (the #678 delta review, 2026-10-17):** a pin
+switched off from outside its own attribute block — a `#[cfg]` on its
+enclosing `mod`, a file-level `#![cfg]`, a Cargo `[[test]]` or
+`required-features` edit — passes `touched`. A fix walks the pin's enclosing
+scopes and its target's manifest entry the same way the attribute block is
+walked; until then the on-demand review's closed-phase question covers it.

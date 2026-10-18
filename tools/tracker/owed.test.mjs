@@ -136,6 +136,10 @@ test('promotion is checked both ways', async (t) => {
   assertFinding((await lint(t, { files: stray })).msgs, /0003-note-3\.md:\d+: Origin names owed\/gortyn\/phase-8\/02, which must exist with `Status: Promoted`/);
   const shape = { ...WORKED, 'docs/future/0003-note-3.md': future(3, '> **Origin:** gortyn/phase-8 owed/02\n') };
   assertFinding((await lint(t, { files: shape })).msgs, /Origin must be the promoted owed item/);
+  for (const bad of ['owed/gortyn/t8/01', 'owed/release-readiness/phase-1/01']) {
+    const odd = { ...WORKED, 'docs/future/0003-note-3.md': future(3, `> **Origin:** ${bad}\n`) };
+    assertFinding((await lint(t, { files: odd })).msgs, /0003-note-3\.md:\d+: Origin must be the promoted owed item/);
+  }
 });
 
 test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (t) => {

@@ -178,7 +178,8 @@ function validateKindSeverity(corpus, doc, fields, fail) {
 // GitHub issue — only its promotion to a future does.
 
 const OWED_ROOT = 'docs/prds';
-const OWED_ID_RE = /^owed\/([a-z0-9-]+)\/([a-z0-9-]+)\/(\d{2})$/;
+// The cited form, as strict as the dir names `discoverOwed` accepts.
+const OWED_ID_RE = /^owed\/(?:release-readiness\/t\d+|(?!release-readiness\/)[a-z0-9]+(?:-[a-z0-9]+)*\/phase-\d+)\/\d{2}$/;
 const OWED_SEGMENT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The phase segment: a release-readiness track's `tN`, every other track's
 // `phase-N`. Close rule 2 keys on the one shape and rule 4 on the other, so a
