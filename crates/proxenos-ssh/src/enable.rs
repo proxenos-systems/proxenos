@@ -1877,6 +1877,33 @@ mod tests {
         }
     }
 
+    /// The table's symlinked row names paths that do not exist, so a
+    /// comparison that resolved them with a fallback would still pass it.
+    /// Here both spellings reach ONE real file through a real symlink, and
+    /// the comparison must still call it moved: it never follows a link.
+    #[cfg(unix)]
+    #[test]
+    fn moved_door_never_follows_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        std::fs::write(real.join("proxenos-1000-agent.sock"), "").unwrap();
+        let frozen = alias.join("proxenos-1000-agent.sock");
+        let current = real.join("proxenos-1000-agent.sock");
+        assert_eq!(
+            std::fs::canonicalize(&frozen).unwrap(),
+            std::fs::canonicalize(&current).unwrap(),
+            "the control: one file, two spellings"
+        );
+        let include = format!(
+            "    ProxyCommand \"/x\" dial -- '%h'\n    IdentityAgent \"{}\"\n",
+            frozen.display()
+        );
+        assert!(moved_door(&include, Some(&current)).is_some());
+    }
+
     /// A forced regenerate's warnings are printed only once the file is
     /// WRITTEN, and an include this build cannot parse still has its live
     /// `IdentityAgent` line named when the regenerate drops it.
