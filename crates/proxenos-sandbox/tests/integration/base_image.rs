@@ -87,6 +87,70 @@ fn missing_hash_triggers_re_unpack() {
     );
 }
 
+/// A sandbox could chmod the shared image before the read-only rootfs mount
+/// (future/0277). A directory without owner read, or a non-empty one without
+/// owner write or search, makes the wipe's `remove_dir_all` fail with EACCES,
+/// which would stop proxd starting (owed/release-readiness/t7/02).
+#[test]
+fn a_locked_tree_re_unpacks() {
+    let tmp = TempDir::new().unwrap();
+    let _ = unpack_if_needed(tmp.path()).unwrap();
+    let dir = rootfs_path(tmp.path());
+    std::fs::write(dir.join(".hash"), "deadbeef").unwrap();
+
+    let locked = dir.join("usr/local/locked");
+    std::fs::create_dir_all(locked.join("inner")).unwrap();
+    std::fs::write(locked.join("inner/file"), b"x").unwrap();
+    for (path, mode) in [
+        (locked.join("inner"), 0o000),
+        (locked.clone(), 0o300),
+        (dir.join("etc"), 0o000),
+        (dir.clone(), 0o555),
+    ] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    let outcome = unpack_if_needed(tmp.path()).unwrap();
+    assert!(
+        matches!(outcome, UnpackOutcome::Unpacked { .. }),
+        "expected re-unpack of a locked tree, got {outcome:?}"
+    );
+    assert!(!locked.exists(), "the locked dir survived the re-unpack");
+    let m = std::fs::metadata(dir.join("etc"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(m, 0o755, "/etc dir mode = {m:o}, want 755");
+}
+
+/// The wipe's permission repair never follows a symlink: the image's
+/// symlinks are absolute and would resolve to host paths. A splice that
+/// makes the walk follow them chmods the host's real `/run` (via `var/run`)
+/// and `/etc/ssl/certs`, so run that splice only inside a mount namespace
+/// that masks them.
+#[test]
+fn the_wipe_leaves_a_symlinks_target_untouched() {
+    let tmp = TempDir::new().unwrap();
+    let _ = unpack_if_needed(tmp.path()).unwrap();
+    let dir = rootfs_path(tmp.path());
+    std::fs::write(dir.join(".hash"), "deadbeef").unwrap();
+
+    let outside = TempDir::new().unwrap();
+    let target = outside.path().join("host-dir");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o500)).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("usr/local/escape")).unwrap();
+
+    let outcome = unpack_if_needed(tmp.path()).unwrap();
+    assert!(
+        matches!(outcome, UnpackOutcome::Unpacked { .. }),
+        "expected re-unpack, got {outcome:?}"
+    );
+    let m = std::fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(m, 0o500, "the symlink's target was chmodded to {m:o}");
+}
+
 #[test]
 fn perms_normalized_on_unpacked_tree() {
     let tmp = TempDir::new().unwrap();
