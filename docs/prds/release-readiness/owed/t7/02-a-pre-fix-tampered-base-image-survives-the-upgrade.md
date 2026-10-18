@@ -16,14 +16,27 @@ that ships the same image keeps the tampered copy.
 
 A second effect: if a sandbox ran `chmod 000` on a DIRECTORY in the image, the
 re-unpack's `remove_dir_all` (run as the daemon's uid) fails with `EACCES` on
-the next image change, and the unpack errors.
+the next image change, and the unpack errors. The daemon treats that as fatal
+(`crates/proxenos-daemon/src/main.rs:258-259`, `unpack bundled base image`), so
+proxd does not start.
+
+The T7e release itself ships a changed image: its entrypoint changed (the
+`PROXENOS_LANDLOCK_REQUIRED` refusal), and the entrypoint binary is inside the
+embedded archive (`assets/base-image/Containerfile:148`). So upgrading to it
+re-unpacks once. That discards earlier file changes, but it also reaches the
+directory case on the first start. Measured with std's `remove_dir_all` (macOS,
+2026-10-18; std's Linux path is the same open/read/unlink walk): a directory
+without owner read fails with `EACCES`, as does a non-empty one without owner
+write or search; a `000` file does not.
 
 ## Bounds
 
 - Only hosts where a sandbox actually tampered with the image before the fix
   (rootless container tier). A fresh install is unaffected.
-- The re-unpack failure needs a directory left without owner write or search
-  permission; a file's mode does not block `remove_dir_all`.
+- The re-unpack failure needs a directory left without owner read, or a
+  non-empty one without owner write or search; a file's mode does not block
+  `remove_dir_all`. On the T7e upgrade it stops proxd from starting until the
+  operator runs the remedy.
 
 ## Candidate fixes (unverified)
 
