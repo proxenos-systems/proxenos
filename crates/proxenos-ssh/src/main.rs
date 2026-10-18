@@ -72,15 +72,27 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             // `enable` runs again, and `dial` runs on every new connection:
             // say so here, with the command to run. Best effort — never a
             // failure, never an exit-code change — and `known-hosts` stays
-            // silent, or ssh would print it twice.
-            if let Some(warning) = enable::ssh_dir().ok().and_then(|dir| {
-                enable::stale_include_warning(
-                    &enable::include_path(&dir),
+            // silent, or ssh would print it twice. The include's frozen
+            // `IdentityAgent` door is held against the door this daemon's
+            // socket path derives now, one line per cause.
+            #[cfg(unix)]
+            let door = resolve_socket_path(&args)
+                .ok()
+                .and_then(|socket| proxenos_ipc::agent_door_socket_path(&socket));
+            #[cfg(windows)]
+            let door: Option<std::path::PathBuf> = None;
+            if let Ok(dir) = enable::ssh_dir() {
+                let include = enable::include_path(&dir);
+                let stale = enable::stale_include_warning(
+                    &include,
                     enable::client_exe().ok().as_deref(),
+                    door.as_deref(),
                     cfg!(windows),
-                )
-            }) {
-                eprintln!("{warning}");
+                );
+                let moved = enable::moved_door_warning(&include, door.as_deref());
+                for warning in stale.into_iter().chain(moved) {
+                    eprintln!("{warning}");
+                }
             }
             // Both refusals are a failed dial (255).
             let uuid = host_token::parse_host_token(host)?;

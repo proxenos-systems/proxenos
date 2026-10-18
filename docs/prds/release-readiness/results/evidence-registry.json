@@ -12,10 +12,16 @@
     "T7d": {
       "anchor": "*Close texts (2026-10-15, release-readiness/T7d — "
     },
+    "T13": {
+      "anchor": "*Close texts (2026-10-18, release-readiness/T13 — "
+    },
     "T8.1": {
       "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
       "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
       "anchor": "*Close texts (2026-10-16, release-readiness/T8.1 — "
+    },
+    "T9r": {
+      "anchor": "*Close texts (2026-10-18, release-readiness/T9r — "
     }
   }
 }

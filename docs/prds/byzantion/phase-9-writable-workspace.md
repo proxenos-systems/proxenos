@@ -977,6 +977,12 @@ read-only, so the seeded recipe's harness writes need a writable mount —
 tmpfs (9.10's first task; vp9fs carries symlinks, so the workspace share
 is unaffected). Kinds stay 51; no wire/proto/migration/dep/version
 change.
+*[release-readiness/T9, 2026-10-18: the "byte-stable anchor" above is not
+expected to reproduce (inferred; that image was not re-checked).
+Pre-`no_copy_xattrs` Odin builds copied a per-run SELinux label into every
+inode (measured on two 2026-10-17 Windows builds, `future/0183`). The anchor is same-host
+reproducible from `98cbc0cc` on; `docs/build/base-image.md`
+§Reproducibility.]*
 
 **byzantion/9.10 — the Windows flagship + the `future/0037` close.**
 *What lands where:* the M12.6b-style brokered flagship re-run on the
