@@ -718,18 +718,20 @@ links here rather than carrying the detail inline.
        trixie's `mkinitramfs` (0.148.4) passes `cpio --reproducible` only
        when it is set. `--no-cache` is not a full cold build: the base
        images pulled by digest stay local, which is intended. No fix is
-       made here: whether release images come from an arm64 runner or a
-       Mac is the operator's choice, and the recipe fix (the machine-id and
-       the initrd) is owed (`owed/release-readiness/t9/02`).
+       made here. The operator ruled on 2026-10-18 (paraphrased) that
+       release images get the recipe fix (the machine-id and the initrd;
+       `owed/release-readiness/t9/02`), not an arm64 runner.
      Consequence: the per-merge dev-bundle lane may trust emulated images —
      each bundle's image is self-consistent and SHA-256-validated at runtime
      unpack, and the functional proof above covers boot + exec — but **for a
      tagged release the byte-honesty half stays open**: the control has run
      (above), and `docs/build/base-image.md` now states the measured
-     same-host, cache-warm contract; before trusting a tag, either fix the
-     recipe (`owed/release-readiness/t9/02`) or ship under that contract. The
-     arm64-native-runner alternative remains priceable, but the control shows
-     it would not remove the variance by itself.
+     same-host, cache-warm contract; before trusting a tag, fix the recipe
+     (`owed/release-readiness/t9/02`, as ruled) and build the tag under the
+     ruled mirror policy: a `snapshot.debian.org` pin for the tag's build,
+     or its shas published within the mirror window (2026-10-18; dev builds
+     stay unpinned). The control shows an arm64 runner would not remove
+     the variance by itself.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped

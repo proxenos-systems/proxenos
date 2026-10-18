@@ -19,8 +19,10 @@ SELinux labels T9 fixed:
 - **`/etc/hosts`**: an empty file only the CI runner's podman export adds
   (Odin runs podman 5.8.7).
 - **apt packages the mirror moved** between the builds (curl, libexpat
-  1.12.3 → 1.13.0, their dpkg records). Whether to pin the mirror is the
-  operator's Q1.
+  1.12.3 → 1.13.0, their dpkg records). The operator ruled Q1 on
+  2026-10-18 (paraphrased): no pin for dev builds; a release tag pins
+  `snapshot.debian.org` for its build or publishes its shas within the
+  mirror window.
 
 The Windows guest shares the recipe and very likely the first two causes
 (not measured cross-host).
@@ -38,5 +40,5 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
   entrypoint.
 - Remove or create `/etc/hosts` in the staged rootfs so the export
   difference cannot reach the image.
-- The mirror: Q1's snapshot pin, or the release procedure builds once and
-  publishes the shas.
+- The mirror, as ruled (Q1): the tag's build pins `snapshot.debian.org`,
+  or the release procedure builds once and publishes the shas.

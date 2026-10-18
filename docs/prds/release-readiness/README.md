@@ -1001,8 +1001,8 @@ Batches; each one builder session unless marked:
   0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
   rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
   (the table in the follow-ups doc's advisory item).
-- **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
-  every build because the entrypoint binary does) and the AVF `--no-cache`
+- **Reproducibility** (M–L): 0183 (resolved by T9: Odin's rootdisk varied
+  by the SELinux label mkfs copied; CI was stable) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
 - **The public-flip set:** the RFC1918 lint staged now, the scrub after the
   operator's re-number; deleting the review runs' Actions logs, in the same
@@ -1661,6 +1661,12 @@ registered in `results/evidence-registry.json`.)*
   Record: `results/T9r.jsonl`. Owed, never futures:
   `owed/release-readiness/t9/01` (a CI double-build check),
   `/02` (the AVF cold-build variance), `/03` (cross-host differences).
+
+  [Ruled by the operator, 2026-10-18 (paraphrased; after this block's rev):
+  Q1, dev builds take no apt snapshot pin, and a release tag either pins
+  `snapshot.debian.org` for its own build or publishes its shas within the
+  mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
+  the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

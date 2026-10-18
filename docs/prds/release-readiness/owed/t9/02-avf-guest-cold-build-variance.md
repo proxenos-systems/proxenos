@@ -26,10 +26,12 @@ Measured causes:
 
 ## Bounds
 
-The fix waits on the operator's Q5 ruling (how release AVF images are built):
-a recipe fix makes the emulated-versus-native choice moot for byte-honesty,
-so it should be ruled with Q5, not before it. The per-merge bundles are
-unaffected in function: each image is SHA-256-validated at unpack.
+The operator ruled Q5 on 2026-10-18 (paraphrased): release AVF images get
+this recipe fix, not an arm64 runner, since native cold builds differ the
+same way. After the fix, re-run the control and compare an emulated CI build
+with a native one; if they still differ, the runner question returns with
+that measurement. The per-merge bundles are unaffected in function: each
+image is SHA-256-validated at unpack.
 
 ## Candidate fixes
 
