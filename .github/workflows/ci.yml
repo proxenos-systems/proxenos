@@ -1899,11 +1899,12 @@ jobs:
     # Build the AVF guest image the macOS bundle producer below embeds. On a
     # LINUX runner because assets/macos-guest/build.sh drives Docker and
     # hosted macos-14 has no container engine; the rootfs is linux/arm64, so
-    # binfmt emulation is registered first. The evidence that an EMULATED
-    # build is honest against the reproducibility contract
-    # (docs/build/base-image.md — byte identity is same-machine- and
-    # warm-layer-cache-scoped, owed/release-readiness/t9/02; the
-    # guest SHA is host-CPU-specific by design) is recorded in
+    # binfmt emulation is registered first. This lane builds with an empty
+    # layer cache, so its image is outside the reproducibility contract
+    # (docs/build/base-image.md: byte identity is same-machine- and
+    # warm-layer-cache-scoped): every cold build differs, emulated or native
+    # (owed/release-readiness/t9/02). The functional evidence for an emulated
+    # image, and that byte-honesty measurement, are in
     # docs/release-engineering-followups.md under the guest-image item.
     #
     # A dispatch on `main` only, and NO `needs: preflight`, both for the

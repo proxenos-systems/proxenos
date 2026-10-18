@@ -51,7 +51,9 @@
 # trixie-slim pinned by digest; deterministic entrypoint (-Ccodegen-units=1 +
 # --remap-path-prefix); scrub of apt/ldconfig artifacts; SOURCE_DATE_EPOCH mtime
 # normalization; mkfs.ext4 fixed superblock time + -U clear + fixed hash_seed +
-# no_copy_xattrs + 16MB-rounded size => the raw ext4 is BYTE-STABLE. ACCEPTED (byzantion/9.9
+# no_copy_xattrs + 16MB-rounded size => the raw ext4 is BYTE-STABLE on one host
+# with a warm layer cache (measured on Odin, release-readiness/T9; across hosts
+# unclaimed, owed/release-readiness/t9/03). ACCEPTED (byzantion/9.9
 # ledger 8): the .vhdx is NOT byte-reproducible (qemu-img stamps header GUIDs);
 # the raw ext4 is the reproducibility anchor, the .hash sentinel is the runtime
 # integrity net, the doc SHA pin is per-capture.

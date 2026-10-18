@@ -12,8 +12,9 @@ with open(path, 'rb') as f:
         n += 1
         if i + size <= len(m):
             h = hashlib.sha256(m[i:i+size]).hexdigest()
-            # an embedded include_bytes! blob is a whole archive: report the first candidate whose
-            # following byte-window hashes; print every candidate tried (few expected)
+            # prints EVERY zstd-magic offset with the sha of the SIZE bytes from there; the
+            # embedded archive is the line whose sha matches. As run it stops after 51 magic
+            # hits. On the 0.29.0 proxd the matching line was offset 4,717,989 (T9r.jsonl).
             print(i, h)
         i = m.find(magic, i + 1)
         if n > 50: print('too many candidates'); break

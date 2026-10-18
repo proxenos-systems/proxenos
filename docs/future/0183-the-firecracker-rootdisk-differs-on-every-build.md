@@ -4,7 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Two builds of one
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). [As filed;
+> superseded by the Resolved line: CI-built bundles never carried the SELinux
+> variance, and the entrypoint cause did not reproduce.] Two builds of one
 > commit on one machine give the same `vmlinux` but different `rootdisk.ext4`
 > bytes, so the guest archive's sha changes on every build. Since 2026-10-01
 > every Linux proxd bundle embeds the guest CI builds for that commit. So every
@@ -80,6 +82,10 @@ run to the next.
   its sha.
 
 ## What it would take
+
+*As filed (superseded: §As measured). Step 1's premise, an entrypoint compile
+that varies, did not hold; the base image does not share the cause (its tar is
+built without xattrs, and two Odin builds are identical).*
 
 1. Find why the entrypoint compile varies. Build it twice by hand with
    build.sh's exact flags and diff the two. Candidates to rule in or out:

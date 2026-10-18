@@ -215,10 +215,12 @@ the daemon's order, config.toml included (the doctor is not in the bundle, so
 its beside-the-executable arm looks next to the doctor). The first start after
 an update re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` whenever the
 embedded archive's sha changed. Six CI runs of three commits within three
-hours gave one sha (§Reproducibility). Measured to move it: an image input, and
-the trixie mirror between two cold CI builds (the apt layers are not
-snapshot-pinned). A change in the hosted runner's own tools (`cc`, `tar`,
-`zstd`, podman) is unmeasured (`owed/release-readiness/t9/03`).
+hours gave one sha (§Reproducibility). What moves it: an image input; and,
+inferred rather than measured CI against CI, the trixie mirror between two cold
+CI builds (the apt layers are not snapshot-pinned; curl and libexpat differ
+between the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
+pair). A change in the hosted runner's own tools (`cc`, `tar`, `zstd`, podman)
+is unmeasured (`owed/release-readiness/t9/03`).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:
@@ -263,9 +265,9 @@ is claimed.
 | Image | Host | Result |
 |---|---|---|
 | Firecracker guest | hosted CI (`guest-image-firecracker`) | archive `d869c867…` in all 6 runs of 3 commits (2026-10-16), cold every run |
-| Firecracker guest | Odin (SELinux, rootless podman), layer cache warm | rootdisk + archive identical twice, with `no_copy_xattrs` (without it, every build differed) |
-| Windows HCS guest | Odin, layer cache warm | raw ext4 identical twice, with `no_copy_xattrs`; `.vhdx` and archive per-capture (qemu-img GUIDs) |
-| Linux rootfs | Odin, layer cache warm | archive identical twice |
+| Firecracker guest | Odin (SELinux, rootless podman), layer cache warm | rootdisk + archive identical in three builds, with `no_copy_xattrs` (without it, every build differed) |
+| Windows HCS guest | Odin, layer cache warm | raw ext4 identical in three builds, with `no_copy_xattrs`; `.vhdx` and archive per-capture (qemu-img GUIDs) |
+| Linux rootfs | Odin, layer cache warm | archive identical in three builds |
 | macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair differs (`/etc/machine-id`, the initrd's cpio inode numbers; `owed/release-readiness/t9/02`) |
 
 Not reproducible across hosts, measured: an Odin build and a CI build of one
@@ -597,9 +599,11 @@ change):
 #     tier's memory floor drops to 1 GiB (the 9.9 dividend over the 2 GiB floor).
 #       - rootdisk.raw (ext4)  sha256 = 88e623c3268a3cdfcc9441668f93312ec999ca6aa7ff9e80edd71c3c680f7851
 #         the BYTE-STABLE anchor: reproducible mkfs.ext4 -d output; NOT shipped.
-#         (release-readiness/T9: this Odin capture predates no_copy_xattrs and
-#         carries the per-run SELinux label, so no rebuild reproduces this sha;
-#         the raw ext4 is same-host reproducible on Odin since 98cbc0cc.)
+#         (release-readiness/T9: this Odin capture predates no_copy_xattrs;
+#         T9 measured that pre-fix Odin builds carry a per-run SELinux label,
+#         so a rebuild is not expected to reproduce this sha (inferred: this
+#         image itself was not re-checked). The raw ext4 is same-host
+#         reproducible on Odin since 98cbc0cc.)
 #       - rootdisk.vhdx        sha256 = 2faf766fe061cdcf29e594156da74cbf5bd68b602819c4b33f45830b4d4d72f0
 #         461,373,440 bytes — PER-CAPTURE: qemu-img -O vhdx stamps random header
 #         GUIDs, so the .vhdx and the archive that wraps it are NOT byte-stable;
