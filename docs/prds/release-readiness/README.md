@@ -1469,7 +1469,7 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 
 - **0129 (T13, the SSH door batch, 2026-10-18):** `dial` warns, in one stderr
   line naming both paths and `enable --force --identity-agent` with the
-  hook's flags, while the include's live `IdentityAgent` door differs from the
+  hook's flags (or `enable --force` to drop the line), while the include's live `IdentityAgent` door differs from the
   door the daemon's current socket path derives. Compared as paths, never
   resolved, and only an absolute value (a hand-set `none` is silent); best effort (no failure, no exit-code change, `known-hosts`
   silent); a co-firing stale-template line gains `--force`. Deviation: the
@@ -1477,7 +1477,8 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   future's hook-carried door, which is owed (`owed/release-readiness/t13/01`);
   residuals: future/0139's other include, an earlier operator
   `IdentityAgent`, a closed door at the same path. Design rulings Q1–Q5 by the
-  rr-arbiter, 2026-10-18, pending the operator's veto. Pinned by
+  rr-arbiter, 2026-10-18, accepted by the operator the same day with the
+  line's wording. Pinned by
   `moved_door_table`, `moved_door_never_follows_a_symlink` and
   `dial_warns_about_a_moved_door_and_proceeds`, each red under a hand splice
   (S1–S5 and S6b @5a3a16a7, S6a @ebe04039, S7 @60560571: the comparison

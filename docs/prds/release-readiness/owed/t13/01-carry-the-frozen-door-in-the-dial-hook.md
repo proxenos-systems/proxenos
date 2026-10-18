@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Filed:** 2026-10-18 — release-readiness ssh-door-identityagent builder (future/0129, Q1 (c), arbiter ruling of 2026-10-18 pending the operator's veto)
+> **Filed:** 2026-10-18 — release-readiness ssh-door-identityagent builder (future/0129, Q1 (c), arbiter ruling of 2026-10-18, accepted by the operator the same day)
 
 ## The gap
 

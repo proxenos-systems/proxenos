@@ -996,7 +996,10 @@ fn dial_warns_about_a_moved_door_and_proceeds() {
             door.display().to_string(),
             moved.display().to_string(),
         ],
-        format!("re-run: proxenos-ssh{flags} enable --force --identity-agent"),
+        format!(
+            "re-run: proxenos-ssh{flags} enable --force --identity-agent \
+             (or `enable --force` without the flag to drop the line)"
+        ),
     );
     let stale_line = |tail: &str| {
         (

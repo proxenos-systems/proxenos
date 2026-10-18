@@ -318,8 +318,14 @@ pub fn stale_include_warning(
 /// [`stale_include_warning`]: it reads the `HOME` include, which need not be
 /// the one ssh read (`docs/future/0139`), and cannot see an earlier
 /// `IdentityAgent` of the operator's that wins; a missing include, an
-/// unreadable hook line or no live line says nothing. The command carries the
-/// hook line's own daemon flags. Under ssh those are also the flags `dial` ran
+/// unreadable hook line or no live line says nothing. "Would now be at":
+/// `current_door` is derived, never observed, and the door may not exist yet
+/// (proxd opens it only while `ssh_agent_forward_seat` is set). Then the
+/// command refuses naming that key, so the line also names the way out that
+/// needs no door: `enable --force` without the flag drops the line. Both
+/// clauses are unconditional, since checking the door's existence is the
+/// `lstat` the warning leaves out. The command carries the hook line's own
+/// daemon flags. Under ssh those are also the flags `dial` ran
 /// with, so `current_door` is that daemon's; a `dial` run by HAND with other
 /// flags compares against another daemon's door and can warn falsely — its
 /// command, carrying the include's flags, then rewrites the same door.
@@ -329,8 +335,9 @@ pub fn moved_door_warning(path: &Path, current_door: Option<&Path>) -> Option<St
     let (frozen, current) = moved_door(&existing, current_door)?;
     Some(format!(
         "proxenos-ssh: warning: {} (if your ssh config includes it) points IdentityAgent at \
-         {frozen}, but proxd's host agent door is now {}: ssh offers `.mesh` hosts no keys \
-         through the old path; re-run: proxenos-ssh{flags} enable --force --identity-agent",
+         {frozen}, but proxd's host agent door would now be at {}: ssh offers `.mesh` hosts \
+         no keys through the old path; re-run: proxenos-ssh{flags} enable --force \
+         --identity-agent (or `enable --force` without the flag to drop the line)",
         path.display(),
         current.display()
     ))

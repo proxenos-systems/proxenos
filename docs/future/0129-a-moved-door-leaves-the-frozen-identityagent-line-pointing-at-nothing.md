@@ -66,8 +66,10 @@ the ordinary case.
 from) and compares it, as a path and never resolved, with the live
 `IdentityAgent` value of `$HOME/.ssh/config.d/proxenos`
 (`enable::moved_door_warning`). On a mismatch it prints one stderr line naming
-both paths and `proxenos-ssh<the hook's flags> enable --force --identity-agent`.
-It is best effort: never a failure, never an exit-code change, and
+both paths and `proxenos-ssh<the hook's flags> enable --force --identity-agent`,
+plus the alternative of `enable --force` without the flag, which drops the line:
+the new door is derived, not observed, so it may not exist yet (the warning's
+wording is the operator's, 2026-10-18). It is best effort: never a failure, never an exit-code change, and
 `known-hosts` stays silent. When the stale-template warning also fires, each
 cause gets its own line, and the stale line's command gains `--force`, since a
 plain `enable` cannot update to another door. Windows has no socket path and

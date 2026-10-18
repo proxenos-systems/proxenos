@@ -185,7 +185,9 @@ What `enable` itself does and does not do:
   `dial` says so: on Unix, while the include's live line names a door other
   than the one the daemon's CURRENT socket path derives (compared as paths,
   never resolved), every `dial` prints ONE stderr line naming both paths and
-  that command, with the hook's daemon flags. Best effort, like the
+  that command, with the hook's daemon flags, and the alternative of
+  `enable --force` without the flag, which drops the line (the new door may
+  not exist yet, and `dial` does not look). Best effort, like the
   stale-template line: never a failure or an exit-code change, `known-hosts`
   stays silent, and it reads the `HOME` include, which may not be the one ssh
   read (`docs/future/0139`); it cannot see an earlier `IdentityAgent` of yours
