@@ -1,12 +1,12 @@
 # PRD: release-readiness — from gortyn/phase-6 to the internal TestFlight beta and the public release
 
-> **Status:** IN PROGRESS (2026-10-17). A plan plus the record of what has
+> **Status:** IN PROGRESS (2026-10-18). A plan plus the record of what has
 > merged: R1–R4 (into `release-readiness/beta`), R4b, F2, F3 and T3 pass 1 are
 > merged; F1 has only its dial bound (#590; 0157 stays open); T4, T7a–T7d,
 > T9a/b and T8 S0a/S0b/B1 are on `main`; W1–W4 have not run.
-> PLANNED (2026-10-06). Written by the release-readiness S0 session (Opus 5.5)
-> from the plan approved on 2026-10-05. That plan was made in a Fable 5.1
-> session from six Sonnet inventories (the open `future/` items, the
+> Originally PLANNED (2026-10-06). Written by the release-readiness S0 session
+> (Opus 5.5) from the plan approved on 2026-10-05. That plan was made in a
+> Fable 5.1 session from six Sonnet inventories (the open `future/` items, the
 > release-engineering follow-ups checked against the tree, the Apple-account
 > bindings, the approval seams, the UX surfaces) and two Opus designs, then
 > reviewed by a fresh-context Opus pass whose 3 blockers and 11 majors are
@@ -88,11 +88,12 @@ decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
 again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
 2026-11-14T21:43Z per that ceremony's output; the live value is read from
 `QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
-W3 ≤ D − 7 ≈ 2026-11-07**, the fleet's owed-by for the certs-only re-mint, so
-the fallback re-mint lands inside that window (operator, 2026-10-18; §Rulings
-taken 2026-10-18), in two signings: a genesis epoch under the new
-root (a fresh phone signs epoch 1 and refuses any request whose installed
-epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
+W3 starting no later than D − 8 ≈ 2026-11-06** (the go/no-go), a day before
+the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-07), so a
+failed W3's rollback and the fallback re-mint still land inside that window
+(operator, 2026-10-18; §Rulings taken 2026-10-18), in two signings: a genesis
+epoch under the new root (a fresh phone signs epoch 1 and refuses any request
+whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
 re-issues the standing grants and — only if gortyn/8.0 has produced
@@ -197,13 +198,13 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, and 0278); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and 0118's macOS and Windows arms); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
 
 ### Rulings taken 2026-10-05
 
@@ -250,7 +251,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 ### Rulings taken 2026-10-18
 
 - 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
-  certs-only fallback re-mint lands inside its 2026-11-07 owed-by.
+  certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
+  D − 8: W3 starts no later than 2026-11-06).
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -638,7 +640,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting, ≤ D − 7 ≈ 2026-11-07).**
+**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-06,
+the re-mint's owed-by is D − 7 ≈ 2026-11-07).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
@@ -717,7 +720,7 @@ requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
 the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 7, for any reason
+merge after W3. **Fallback:** if W3 cannot start by D − 8, for any reason
 (for example W1 or W2 cutover readiness not done, where W2 needs R1–R4, or
 T3 pass 1 not merged into the beta branch), a same-root certs-only
 re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
@@ -1113,12 +1116,12 @@ NOT PROVEN.
 - **The PBC enrollment or the Paid Apps agreement is not Active in time.**
   Noticed at W1. Bound: the re-root needs only the team and its App IDs
   (the house fleet rides a comp row); the purchase evidence waits; if W3
-  cannot happen by D − 7, a same-root certs-only re-mint with the old app
+  cannot start by D − 8, a same-root certs-only re-mint with the old app
   keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
   enrollment awaits Apple's approval; the D-U-N-S number is held and the
   company website, a prerequisite, launches that week. The coordinator
-  records the latest W1 date that still leaves W2 and W3 by D − 7 and, once
-  it passes, schedules the re-mint instead of waiting.
+  records the latest W1 date that still leaves W2 done and W3 started by
+  D − 8 and, once it passes, schedules the re-mint instead of waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
@@ -1706,8 +1709,8 @@ Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
 open: the separate-app lean holds, and the beta is a second app record, not a
 rename.
 
-The coordinator owns scheduling the RELEASE items without a named session,
-with reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
+The coordinator schedules these RELEASE items as track T13 (§Tracks), with
+reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
 (0150, 0155's AVF and HCS arms, 0156), egress (0112, 0158), the SSH door
 (0129), refusal legibility (0214, beside F3's 0093), the sandbox lifecycle
 (0073, the ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp

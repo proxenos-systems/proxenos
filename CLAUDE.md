@@ -281,8 +281,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
 - Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
-  registry pins (`=0.6.0`) and the vendored `arcbox-vz` (`third_party/`) are
-  each a security review.
+  registry pins (`=0.6.0`) and the `arcbox-vz` pin (`=0.1.6`, vendored under
+  `third_party/`) are each a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
 
