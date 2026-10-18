@@ -92,10 +92,9 @@ guest images (`proxenos-sandbox`'s `build.rs`).
 2. **Fail closed on confinement.** `apply_landlock_from_env` refuses to
    proceed (returns `Err` → exit 64) if the ruleset is `NotEnforced` AND
    the rootfs is writable — a sandbox with neither layer would otherwise
-   serve execs unconfined. The container rootfs is a read-only mount in
-   both modes (docs/future/0277), so the daemon's create-time refusal of a
-   rootless host without landlock is that tier's gate. A mount failure
-   likewise aborts.
+   serve execs unconfined — or the daemon set `PROXENOS_LANDLOCK_REQUIRED=1`
+   (a rootless container: its rootfs is read-only, docs/future/0277, but its
+   writable mounts rest on landlock). A mount failure likewise aborts.
    Never widen the boundary by treating a setup error as best-effort.
 3. **No credential bytes in env or cmdline at rest.** Credentials arrive
    ONLY via the post-handshake `CredentialEnv` control frame (tag 12),

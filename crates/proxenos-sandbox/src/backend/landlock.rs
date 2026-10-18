@@ -36,10 +36,11 @@
 //! `std::process::exit(64)`) *unless* `/` is mounted read-only. The
 //! read-only rootfs mount is an independent filesystem-confinement
 //! backstop, and since docs/future/0277 the container rootfs has it in
-//! both modes (rootless by `oci_spec::rootfs_ro_mount`), so a non-enforced
-//! ruleset is tolerated there; the backstop's refusal now fires only where
-//! `/` is writable. A rootless host with no Landlock is refused at create
-//! instead (`host_posture::Refusal::NoLandlock`). The apply + the
+//! both modes (rootless by `oci_spec::rootfs_ro_mount`). A non-enforced
+//! ruleset is still refused rootless: the daemon sets
+//! `PROXENOS_LANDLOCK_REQUIRED=1` there, because the writable mounts
+//! (`/dev`) rest on Landlock. A rootless host with no Landlock is refused at
+//! create first (`host_posture::Refusal::NoLandlock`). The apply + the
 //! `rootfs_is_read_only()` backstop live in `proxenos-agent-entrypoint`
 //! (`linux.rs`, `apply_landlock_from_env`).
 //!
