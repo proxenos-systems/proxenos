@@ -267,9 +267,10 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
 /// what an earlier build wrote for those parts ([`unedited_generated_form`])
 /// with the executable `current_exe` names. Under ssh that is the include's
 /// own executable, so the check matters for a `dial` run by hand; the
-/// command says a bare `proxenos-ssh`, whichever one PATH runs. The door
-/// `enable` would derive is not checked here either — it needs the daemon's
-/// socket path. Where the plain update cannot apply after all, `enable`
+/// command says a bare `proxenos-ssh`, whichever one PATH runs. A door that
+/// moved away from `current_door` is [`moved_door_warning`]'s line; here it
+/// only adds `--force`, since a plain `enable` cannot update to another door.
+/// Where the plain update cannot apply after all, `enable`
 /// refuses and names `--force` itself. A later template change gets this for
 /// free by giving its old form a [`IncludeForm::stale_reason`] — as long as
 /// that form's hook argument differs from every form this build writes, since
@@ -278,6 +279,7 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
 pub fn stale_include_warning(
     path: &Path,
     current_exe: Option<&Path>,
+    current_door: Option<&Path>,
     on_windows: bool,
 ) -> Option<String> {
     let existing = std::fs::read_to_string(path).ok()?;
@@ -291,13 +293,54 @@ pub fn stale_include_warning(
     };
     let plain_update = unedited_generated_form(&existing, on_windows) == Some(form)
         && current_exe.and_then(Path::to_str) == Some(exe.as_str())
-        && !(door && on_windows);
+        && !(door && on_windows)
+        && moved_door(&existing, current_door).is_none();
     let force = if plain_update { "" } else { " --force" };
     Some(format!(
         "proxenos-ssh: warning: {} (if your ssh config includes it) was written by an earlier \
          proxenos-ssh; re-run: proxenos-ssh{flags} enable{identity_agent}{force}",
         path.display()
     ))
+}
+
+/// The one stderr line `dial` prints when the include at `path` has a live
+/// `IdentityAgent` line naming a door other than `current_door`, or `None`.
+///
+/// `current_door` is the door the daemon's CURRENT socket path derives
+/// (`proxenos_ipc::agent_door_socket_path`, the derivation `enable` wrote the
+/// line from); `None` where there is none to derive — no readable discovery
+/// file (the dial then fails naming it), a socket path without a door sibling,
+/// or Windows, which has no socket path and refuses `--identity-agent`. The
+/// line is frozen at `enable` time while the hooks follow the socket path, so
+/// a daemon started under another runtime directory leaves it naming nothing,
+/// and ssh does NOT fall back to the operator's own agent (measured, gortyn/4.4
+/// probe 2): every `.mesh` key vanishes without a word. Best effort, like
+/// [`stale_include_warning`]: it reads the `HOME` include, which need not be
+/// the one ssh read (`docs/future/0139`), and cannot see an earlier
+/// `IdentityAgent` of the operator's that wins; a missing include, an
+/// unreadable hook line or no live line says nothing. The command carries the
+/// hook line's own daemon flags.
+pub fn moved_door_warning(path: &Path, current_door: Option<&Path>) -> Option<String> {
+    let existing = std::fs::read_to_string(path).ok()?;
+    let (_, flags, _) = embedded_hook(&existing)?;
+    let (frozen, current) = moved_door(&existing, current_door)?;
+    Some(format!(
+        "proxenos-ssh: warning: {} (if your ssh config includes it) points IdentityAgent at \
+         {frozen}, but proxd's host agent door is now {}: ssh offers `.mesh` hosts no keys \
+         through the old path; re-run: proxenos-ssh{flags} enable --force --identity-agent",
+        path.display(),
+        current.display()
+    ))
+}
+
+/// The include's live door and `current_door`, when they differ. Compared as
+/// paths, never resolved: `enable` writes the door un-canonicalized from the
+/// discovery text (see [`absolute_flag_path`]), so one daemon gives one
+/// spelling, and following a symlink is what the door standard refuses.
+fn moved_door<'a>(include: &str, current_door: Option<&'a Path>) -> Option<(String, &'a Path)> {
+    let frozen = embedded_identity_agent(include)?;
+    let current = current_door?;
+    (Path::new(&frozen) != current).then_some((frozen, current))
 }
 
 /// The command that arms the host agent door — the daemon's own
@@ -1788,6 +1831,49 @@ mod tests {
         ];
         for (label, owner, mode, ours) in sockets {
             assert_eq!(is_door_socket_of(ME, owner, mode), ours, "socket: {label}");
+        }
+    }
+
+    /// future/0129: the frozen door against the one the current socket path
+    /// derives, compared as paths and never resolved. Every lane: the
+    /// comparison is pure, though only Unix ever has a current door.
+    #[test]
+    fn moved_door_table() {
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        let hook = "    ProxyCommand \"/x\" dial -- '%h'\n";
+        let live = format!("{hook}    IdentityAgent \"{DOOR}\"\n");
+        let commented = format!("{hook}    # IdentityAgent: not set.\n");
+        // (label, include, current door, moved)
+        let rows: [(&str, &str, Option<&str>, bool); 6] = [
+            ("the same door", &live, Some(DOOR), false),
+            (
+                "another runtime dir",
+                &live,
+                Some("/tmp/proxenos-1000-agent.sock"),
+                true,
+            ),
+            (
+                "the same path, spelled with `//`",
+                &live,
+                Some("/run/user//1000/proxenos-1000-agent.sock"),
+                false,
+            ),
+            // Lexical: a symlinked spelling (`/var` → `/private/var`) warns.
+            (
+                "a symlinked spelling",
+                &live,
+                Some("/private/run/user/1000/proxenos-1000-agent.sock"),
+                true,
+            ),
+            ("no live line", &commented, Some("/tmp/a.sock"), false),
+            ("no current door", &live, None, false),
+        ];
+        for (label, include, current, moved) in rows {
+            assert_eq!(
+                moved_door(include, current.map(Path::new)).is_some(),
+                moved,
+                "{label}"
+            );
         }
     }
 
