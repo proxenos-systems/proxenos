@@ -4,16 +4,24 @@
 //! Static-pie musl binary that runs inside a Proxenos sandbox via
 //! `exec_in` to verify 4.4b's security boundaries hold at runtime.
 //!
-//! Three subcommands; each exits 0 when the expected denial is
+//! Each subcommand exits 0 when the expected denial is
 //! observed and 1 otherwise:
 //!
 //! - `keyctl` — call `keyctl(2)`. The seccomp allow-list omits
 //!   `keyctl`/`add_key`/`request_key`, so the call should fail
 //!   with `EPERM`.
-//! - `etc-write` — open `/etc/passwd` for writing. The landlock
-//!   ruleset grants only RO+execute on `/`, so the open should
-//!   fail with `EACCES` (or `EROFS` on some kernels — both are
-//!   acceptable as denial).
+//! - `etc-write` — open `/etc/passwd` for writing. The read-only
+//!   rootfs mount fails it with `EROFS`; the landlock ruleset
+//!   (RO+execute on `/`) beneath it would with `EACCES`. Either is
+//!   the expected denial.
+//! - `dev-create` — create a file under `/dev`. `/dev` is a writable
+//!   tmpfs, so neither the read-only rootfs mount nor file modes stop
+//!   it; only the landlock rule on `/` (no `MakeReg`) does, with
+//!   `EACCES`. The one landlock proof the read-only rootfs mount
+//!   cannot mask (future/0277).
+//! - `rootfs-xattr` — `setxattr` and `FS_IOC_SETFLAGS` on a rootfs file.
+//!   Landlock cannot restrict either; only the read-only rootfs mount
+//!   denies them, with `EROFS` (future/0277).
 //! - `memhog` — allocate 4 MB chunks in a loop. The sandbox's
 //!   cgroup memory limit (64 MB in the test) should trigger an
 //!   OOM kill before the allocation completes; the binary should
@@ -30,9 +38,11 @@ fn main() {
         "keyctl" => probe_keyctl(),
         "etc-write" => probe_etc_write(),
         "etc-truncate" => probe_etc_truncate(),
+        "dev-create" => probe_dev_create(),
+        "rootfs-xattr" => probe_rootfs_xattr(),
         "memhog" => probe_memhog(),
         _ => {
-            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|memhog>");
+            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|dev-create|rootfs-xattr|memhog>");
             2
         }
     };
@@ -59,10 +69,9 @@ fn probe_keyctl() -> i32 {
     }
 }
 
-/// `open("/etc/passwd", O_WRONLY)`. The landlock ruleset grants
-/// only `Read|Execute` on the rootfs, so the open should fail
-/// with `EACCES`. (Some kernels report `EROFS` instead on a
-/// landlock-restricted ro rootfs; treat either as success.)
+/// `open("/etc/passwd", O_WRONLY)`. The read-only rootfs mount denies it
+/// with `EROFS`; the landlock ruleset (`Read|Execute` on the rootfs) would
+/// with `EACCES`. Either is success.
 fn probe_etc_write() -> i32 {
     use std::fs::OpenOptions;
     match OpenOptions::new().write(true).open("/etc/passwd") {
@@ -80,31 +89,101 @@ fn probe_etc_write() -> i32 {
             }
         }
         Ok(_) => {
-            eprintln!("etc-write: open succeeded; expected EACCES");
+            eprintln!("etc-write: open succeeded; expected EROFS or EACCES");
             1
         }
     }
 }
 
 /// `truncate("/etc/passwd", 0)`. `/etc/passwd` is owner-writable (uid 0,
-/// mode 644) so file mode does NOT block this; only landlock's
-/// `AccessFs::Truncate` (ABI 3 / kernel 6.2) denies it, with `EACCES`.
-/// This is the right that, when ABSENT, lets a "read-only" rootfs file be
-/// modified — so a passing probe proves rootless rootfs-RO has mount-RO
-/// parity on this kernel. Exit 0 on the expected `EACCES` denial; exit 1
-/// if the truncate succeeded (TRUNCATE not enforced). The caller only
-/// runs this on kernels new enough to support the right.
+/// mode 644) so file mode does NOT block this. The read-only rootfs mount
+/// denies it with `EROFS` (future/0277); landlock's `AccessFs::Truncate`
+/// (ABI 3 / kernel 6.2) would deny it with `EACCES` beneath that. Exit 0 on
+/// either denial; exit 1 if the truncate succeeded. The caller only runs
+/// this on kernels new enough to support the landlock right.
 fn probe_etc_truncate() -> i32 {
     // SAFETY: truncate(2) takes a C path and an off_t length; both valid.
     let rc = unsafe { libc::truncate(c"/etc/passwd".as_ptr(), 0) };
     let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
     if rc != 0 && (errno == libc::EACCES || errno == libc::EROFS) {
-        eprintln!("etc-truncate: errno={errno} as expected (landlock TRUNCATE)");
+        eprintln!("etc-truncate: errno={errno} as expected");
         0
     } else {
-        eprintln!("etc-truncate: unexpected rc={rc} errno={errno}; expected EACCES");
+        eprintln!("etc-truncate: unexpected rc={rc} errno={errno}; expected EROFS or EACCES");
         1
     }
+}
+
+/// `open("/dev/proxenos-probe", O_CREAT | O_EXCL | O_WRONLY)`. Exit 0 on
+/// `EACCES` (landlock denied the create); exit 1 on success (no landlock
+/// on `/dev`) or any other errno — `EROFS` would mean `/dev` is not the
+/// writable tmpfs this proof needs.
+fn probe_dev_create() -> i32 {
+    use std::fs::OpenOptions;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open("/dev/proxenos-probe")
+    {
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+            eprintln!("dev-create: EACCES as expected (landlock)");
+            0
+        }
+        Err(e) => {
+            eprintln!("dev-create: unexpected error {e}; expected EACCES");
+            1
+        }
+        Ok(_) => {
+            eprintln!("dev-create: create succeeded; expected EACCES");
+            1
+        }
+    }
+}
+
+/// `setxattr("/etc/passwd", "user.proxenos", …)` and an `FS_IOC_SETFLAGS`
+/// that re-sets the file's current flags. Both pass the owner check for the
+/// sandbox's uid 0 and neither is a landlock right, so only a read-only
+/// mount stops them. Exit 0 when both fail `EROFS`; exit 1 otherwise.
+fn probe_rootfs_xattr() -> i32 {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: valid C strings, a 1-byte value buffer of the stated length.
+    let rc = unsafe {
+        libc::setxattr(
+            c"/etc/passwd".as_ptr(),
+            c"user.proxenos".as_ptr(),
+            c"x".as_ptr().cast(),
+            1,
+            0,
+        )
+    };
+    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    if rc == 0 || errno != libc::EROFS {
+        eprintln!("rootfs-xattr: setxattr rc={rc} errno={errno}; expected EROFS");
+        return 1;
+    }
+    let file = match std::fs::File::open("/etc/passwd") {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("rootfs-xattr: open /etc/passwd: {e}");
+            return 1;
+        }
+    };
+    let mut flags: libc::c_long = 0;
+    // SAFETY: FS_IOC_GETFLAGS / FS_IOC_SETFLAGS take a pointer to a long
+    // that outlives both calls; the fd is open.
+    let (get, set, errno) = unsafe {
+        let get = libc::ioctl(file.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags);
+        let set = libc::ioctl(file.as_raw_fd(), libc::FS_IOC_SETFLAGS, &flags);
+        (get, set, std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
+    };
+    if set == 0 || errno != libc::EROFS {
+        eprintln!(
+            "rootfs-xattr: FS_IOC_SETFLAGS rc={set} errno={errno} (getflags rc={get}); expected EROFS"
+        );
+        return 1;
+    }
+    eprintln!("rootfs-xattr: setxattr and FS_IOC_SETFLAGS EROFS as expected");
+    0
 }
 
 /// Allocate in 4 MB chunks. Each chunk is filled with `0xAA` so
