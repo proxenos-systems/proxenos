@@ -320,6 +320,42 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# release-readiness/T9 (2026-10-18) — the reproducibility fix (`98cbc0cc`,
+# mkfs.ext4 -E no_copy_xattrs), captured from the PR #681 head `db2d4942`
+# (image inputs as at `98cbc0cc`; later commits touch docs and comments only).
+#
+#   * Firecracker guest (proxenos-firecracker-guest.tar.zst) — the CI artifact
+#     of the head (`guest-image-firecracker`, run 39108145507; the kernel
+#     rebuilt from source on that run, = FCGUEST_VMLINUX_SHA256):
+#       d869c867962c5138efba6caf3c7fcbcdeb133973627bfd3d5cebf8bd94f48a36
+#     119,758,650 bytes. rootdisk.ext4, 486,539,264 bytes:
+#       e870ca6e000dd65464d913a60a4d466af7b6b6481be66e27fd334cbb82a05f1d
+#     The same archive sha as six CI runs on 2026-10-16 before the fix: the
+#     flag is a no-op on the label-free CI stage. An Odin build of the head
+#     differs (archive b987645f…, rootdisk 7fcba271…, identical in three
+#     Odin builds): cross-host, owed/release-readiness/t9/03. Not booted
+#     here; the head's `linux` lane boots this artifact.
+#
+#   * Windows HCS guest (proxenos-windows-guest.tar.zst) — BUILD-PROVEN on
+#     x86_64 Odin by a standalone build.sh run at the head (podman; bzImage
+#     pre-seeded at e224dcfb…):
+#       - rootdisk.raw (ext4)  sha256 = b7d5cde3c2609cb8f31bb078074e889d28e6a8366abe5f27b0957ed379389c13
+#         the anchor: identical in three Odin builds (two at `98cbc0cc`, one
+#         at the head); NOT shipped.
+#       - rootdisk.vhdx        sha256 = 07f9403894f1391514229ea06ce49a188f593d9646ba30001fe674a8789e446d
+#         452,984,832 bytes, PER-CAPTURE (qemu-img header GUIDs).
+#       - archive              sha256 = 3a771fad9ca6e097199b906c7340bbdec98e97993702b12d61e3ab222576adf3
+#         117,799,309 bytes, per-capture.
+#     NOT live-proven: the 2026-07-22 Mjolnir boot below is of an older image.
+#     The live check is mjolnir's next update (the .hash sentinel re-unpacks).
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — unchanged bytes; re-built
+#     on Odin at the head (its build.sh changed in comments only):
+#       b12da961aefd0c9aea4a99fe3ef6b81b02f242242add3e5d6cba0e59e3b218b4
+#     112,718,401 bytes (zstd -12), identical to two builds at `36116b62`.
+#
+#   * macOS AVF guest — NOT re-captured: no input changed.
+#
 # gortyn/6.2 S-b (2026-10-05) — the agent-refusal notice's guests, built from
 # the code head `37d533cb` (gortyn/6.2-vm-notice, PR #512). The image inputs
 # are gortyn/phase-6's: the S-a entrypoint (`f79007d2`: the one hardened
