@@ -79,10 +79,15 @@ cutover is a **fleet re-root**:
 
 **Dating.** The gortyn/6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
 carries the certs re-mint at the current 30-day member-cert validity
-(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The next cert
-deadline is therefore **D ≈ 2026-11-05**, read from `QueryMeshStatus`
-(IPC tag 98) after gortyn/6.5. The re-root is a **separate ceremony at
-W3 ≤ D − 3 ≈ 2026-11-02**, in two signings: a genesis epoch under the new
+(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
+decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
+again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
+2026-11-14T21:43Z), read from `QueryMeshStatus` (IPC tag 98). The fleet's
+certs-only re-mint is owed a week earlier, by 2026-11-07 (D − 7), which
+precedes this PRD's D − 3: whether W3's trigger moves to D − 7 is open (an
+operator question), and while it is, a W3 still pending on 2026-11-07 leaves
+the re-mint due that day. The re-root is a **separate ceremony at
+W3 ≤ D − 3 ≈ 2026-11-11**, in two signings: a genesis epoch under the new
 root (a fresh phone signs epoch 1 and refuses any request whose installed
 epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
@@ -189,7 +194,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, and 0278); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
@@ -624,7 +629,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
+**W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-11; the
+certs-only re-mint is owed by 2026-11-07, §Dating).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
@@ -947,6 +953,10 @@ false-passes the privileged sandbox tests):
   `proxenos-doctor` mode reporting with the degraded-host warn / ack /
   fallback; a privilege audit; system-unit and root-fallback docs (the Linux
   unit is already `systemd --user`).
+- **(e) a read-only rootfs** (Gate RELEASE): 0277, rootless sandboxes share
+  one base image whose metadata any of them can change (filed by T7d).
+- **0278** (Gate RELEASE, no batch yet): an AppArmor profile granting proxd
+  `userns` on Ubuntu 24.04+ (filed by T7d).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
   unless a privileged lane appears.
@@ -1665,14 +1675,17 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits) · 0102 (coordinator carriage of grant sets) · 0112
 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
-T7a) · 0129 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict
-rows lack `actor_sandbox`) · 0155 (a failed create leaves a running sandbox —
-T7a) · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny
-floor on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
+T7a fixed the native-Linux arm; the macOS and Windows arms are open) · 0129
+(a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
+`actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
+fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
+· 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
+on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
-sandboxes share one rootfs whose metadata any of them can change — T7d) ·
-0278 (no AppArmor profile grants proxd `userns` on Ubuntu 24.04+ — T7d) · via T8:
+sandboxes share one rootfs whose metadata any of them can change — filed by
+T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
+Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
@@ -1685,8 +1698,8 @@ rename.
 
 The coordinator owns scheduling the RELEASE items without a named session,
 with reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
-(0150, 0155, 0156), egress (0112, 0158), the SSH door (0129), refusal
-legibility (0214, beside F3's 0093), the sandbox lifecycle (0073, the
-ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
+(0150, 0155's AVF and HCS arms, 0156), egress (0112, 0158), the SSH door
+(0129), refusal legibility (0214, beside F3's 0093), the sandbox lifecycle
+(0073, the ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
 filter (0159, security-sensitive), the endpoint (0194), the grant plane
 (0056, 0102).
