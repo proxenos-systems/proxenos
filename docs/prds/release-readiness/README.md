@@ -1639,11 +1639,12 @@ registered in `results/evidence-registry.json`.)*
   (the sandbox suite's other self-skips ignore
   `PROXENOS_REQUIRE_LIVE_SANDBOX`).
 
-*Close texts (2026-10-18, release-readiness/T7e — the referenced form; the
-record `results/T7e.jsonl` follows on a CI-accepted head.)*
+*Close texts (2026-10-18, release-readiness/T7e — the referenced form, as
+T9's block above: the item below is indexed by `results/T7e.jsonl`,
+registered in `results/evidence-registry.json`.)*
 
-- **future/0277 — a rootless sandbox's rootfs is a read-only mount (T7 batch
-  (e), Gate RELEASE)**
+- **0277 — a rootless sandbox's rootfs is a read-only mount (T7 batch (e),
+  Gate RELEASE)**
   - **What shipped.** A rootless daemon's OCI spec ends with one
     backend-internal mount: a recursive bind of the rootfs onto `/`, `ro` on
     the top mount only (`oci_spec.rs` `rootfs_ro_mount`). libcontainer 0.6.0
