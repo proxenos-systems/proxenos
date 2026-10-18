@@ -1,0 +1,36 @@
+# owed/release-readiness/t7/02 — a base image tampered before the fix survives the upgrade
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** low
+> **Owed-because:** later-phase
+> **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
+
+## The gap
+
+Before T7e, a rootless sandbox could chmod, chown, retime or set xattrs on any
+file in the shared base image (future/0277). The fix stops new changes, but it
+does not repair an image changed before the upgrade: `unpack_if_needed`
+(`crates/proxenos-sandbox/src/base_image.rs:104-131`) re-unpacks only when the
+embedded archive's hash differs from the `.hash` sentinel on disk, so a release
+that ships the same image keeps the tampered copy.
+
+A second effect: if a sandbox ran `chmod 000` on a DIRECTORY in the image, the
+re-unpack's `remove_dir_all` (run as the daemon's uid) fails with `EACCES` on
+the next image change, and the unpack errors.
+
+## Bounds
+
+- Only hosts where a sandbox actually tampered with the image before the fix
+  (rootless container tier). A fresh install is unaffected.
+- The re-unpack failure needs a directory left without owner write or search
+  permission; a file's mode does not block `remove_dir_all`.
+
+## Candidate fixes (unverified)
+
+- Force one re-unpack on the first start of the fixed release (a sentinel
+  format change). This is a repair path for an old stored state, so it is
+  permanent mechanism under the plan template's Warrant: the operator's call.
+- Make the wipe robust: restore owner `rwx` on directories before
+  `remove_dir_all`.
+- Tell operators in the release note to re-unpack (delete
+  `<state_dir>/base-image/.hash` and restart proxd).

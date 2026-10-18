@@ -947,6 +947,8 @@ false-passes the privileged sandbox tests):
   `proxenos-doctor` mode reporting with the degraded-host warn / ack /
   fallback; a privilege audit; system-unit and root-fallback docs (the Linux
   unit is already `systemd --user`).
+- **(e) the shared rootfs, read-only** (Gate RELEASE): 0277 — a rootless
+  sandbox's rootfs becomes a read-only mount (T7e, 2026-10-17).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
   unless a privileged lane appears.
@@ -1615,6 +1617,40 @@ registered in `results/evidence-registry.json`.)*
   Record: `results/T7d.jsonl`. Found on the way and filed: `future/0299`
   (the sandbox suite's other self-skips ignore
   `PROXENOS_REQUIRE_LIVE_SANDBOX`).
+
+*Close texts (2026-10-18, release-readiness/T7e — the referenced form; the
+record `results/T7e.jsonl` follows on a CI-accepted head.)*
+
+- **future/0277 — a rootless sandbox's rootfs is a read-only mount (T7 batch
+  (e), Gate RELEASE)**
+  - **What shipped.** A rootless daemon's OCI spec ends with one
+    backend-internal mount: a recursive bind of the rootfs onto `/`, `ro` on
+    the top mount only (`oci_spec.rs` `rootfs_ro_mount`). libcontainer 0.6.0
+    binds by `open_tree` + `mount_setattr` + `move_mount`, which only adds the
+    read-only flag, so it holds on a source with locked `nosuid,nodev`, where
+    youki's own `root.readonly` remount EPERMs. The rootless posture reads
+    `MountAndLandlock` at every Landlock ABI that admits a create;
+    `Guarantee::Landlock`, `Guarantee::LandlockExceptTruncate` and
+    `Residual::TruncateNotDenied` are gone with their producer.
+  - **Deviations.** The bind (option (c)) instead of the pre-authorized
+    `createContainer` hook (b): the same primitive with no hook binary and no
+    pin change (arbiter ruling, 2026-10-17; an operator veto point). The
+    entrypoint's exit-64 backstop is unchanged and no longer fires rootless;
+    whether it should is an open operator question. `Refusal::NoLandlock`'s
+    text is a draft pending the operator.
+  - **Pinned by** `a_sandbox_cannot_change_the_shared_rootfs` and
+    `the_rootfs_refuses_xattr_and_inode_flag_writes` (each red with the bind
+    spliced out, on odin, by the verifier; the unit test
+    `build_spec_produces_valid_minimal_spec` red with them), with
+    `landlock_blocks_dev_create` green under the same splice (Landlock still
+    enforces beneath the mount).
+  - **Measured** on odin (rootless, uid 1000, kernel 7.2.9, 2026-10-17): the
+    native-Linux and daemon live suites pass with the state dir on a `/tmp`
+    tmpfs (`nosuid,nodev`) and on a btrfs home, every `PROXENOS_REQUIRE_*`
+    gate set, no deferrals.
+  - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
+    points in the shared image) and `owed/release-readiness/t7/02` (an image
+    changed before the fix survives the upgrade).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

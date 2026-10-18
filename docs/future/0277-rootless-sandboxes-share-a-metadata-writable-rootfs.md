@@ -1,8 +1,11 @@
 # future/0277 — Rootless sandboxes share one rootfs whose metadata any of them can change
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** medium
+> **Resolved:** release-readiness/T7e (2026-10-18) — a rootless sandbox's
+> rootfs is a read-only mount (a recursive `ro` bind onto `/`); in-sandbox
+> code can no longer change the shared image. Measured on odin.
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD (Appendix B, so
 > REL-9 covers it). On the default rootless container tier, a sandbox can
 > change the mode, owner, times or xattrs of any file on the shared base
@@ -75,3 +78,36 @@ rootless sandbox CAN get a read-only rootfs mount, and the claim that a rootless
 daemon cannot mount-RO its rootfs holds only where the source carries locked
 flags. The fix is a design change (where the remount happens: youki's own init,
 an OCI bind with `ro`, or our code), still unmeasured end to end.
+
+## Resolution (release-readiness T7e, 2026-10-18)
+
+- **What shipped.** For a rootless daemon, `oci_spec::build_spec` appends one
+  backend-internal OCI mount, last in the list: a recursive bind of the rootfs
+  onto `/` with `ro` (`rootfs_ro_mount`). libcontainer 0.6.0 performs every bind
+  as `open_tree` + `mount_setattr` + `move_mount`, and `mount_setattr` only adds
+  the read-only flag, so the bind holds where youki's own `root.readonly`
+  remount EPERMs (a source with locked `nosuid,nodev`). `root.readonly` stays
+  off rootless; root mode is unchanged. The rootless posture now reads
+  `MountAndLandlock` at every Landlock ABI that admits a create.
+- **Deviation.** The candidate above was "our code"; the kickoff's
+  pre-authorized option was an OCI `createContainer` hook. The bind uses the
+  same flag-preserving primitive with no hook binary and no pin change.
+- **Pins.** `a_sandbox_cannot_change_the_shared_rootfs` (sandbox A's chmod,
+  chown, utime, truncate and create fail `EROFS`; sandbox B and the host see
+  the file unchanged; one `/` mount, read-only), and
+  `the_rootfs_refuses_xattr_and_inode_flag_writes` (setxattr and
+  `FS_IOC_SETFLAGS` fail `EROFS`). Both went red, and the unit test
+  `build_spec_produces_valid_minimal_spec` with them, when the verifier spliced the bind out
+  on odin; `landlock_blocks_dev_create` (Landlock still enforces beneath the
+  mount) stayed green.
+- **Measured** on odin (rootless, kernel 7.2.9, 2026-10-17) with the state dir
+  on a `/tmp` tmpfs (`nosuid,nodev`) and on a btrfs home: the native-Linux and
+  daemon live suites pass with every `PROXENOS_REQUIRE_*` gate set.
+- **Not closed here.** libcontainer still creates missing mount points in the
+  shared image at create (`owed/release-readiness/t7/01`), and an image changed
+  before this fix survives an upgrade that ships the same image
+  (`owed/release-readiness/t7/02`, with the manual remedy). The entrypoint's
+  exit-64 backstop no longer fires rootless, since `/` is read-only; whether a
+  rootless sandbox should still refuse on a non-enforcing Landlock is an open
+  operator question (T7e PR). The normative wording in `invariants.md` is
+  proposed in the T7e PR, not landed.
