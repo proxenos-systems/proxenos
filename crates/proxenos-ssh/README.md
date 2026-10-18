@@ -129,8 +129,9 @@ an option.
   own daemon flags, `--identity-agent` if it has a live line (not on
   Windows), and `--force` when it can tell a plain update will not apply (a
   hand edit, a door line on Windows, a `dial` run from another executable).
-  It cannot see a moved door or which `proxenos-ssh` your PATH runs; a plain
-  `enable` that cannot apply asks for `--force` itself. Best effort: it never
+  It cannot see which `proxenos-ssh` your PATH runs (a moved door adds
+  `--force`, and has its own line below); a plain `enable` that cannot apply
+  asks for `--force` itself. Best effort: it never
   fails a dial, and `known-hosts` stays silent.
   Re-running `proxenos-ssh enable` from the same executable path, with the
   SAME daemon flags (and `--identity-agent` if the include has the line),
@@ -181,6 +182,22 @@ What `enable` itself does and does not do:
 - **The path is FROZEN at `enable` time**, unlike the two hooks, which re-read
   the daemon's socket path on every dial. If proxd's socket path changes (a
   different `XDG_RUNTIME_DIR`), re-run `enable --force --identity-agent`.
+  `dial` says so: on Unix, while the include's live line names a door other
+  than the one the daemon's CURRENT socket path derives (compared as paths,
+  never resolved), every `dial` prints ONE stderr line naming both paths and
+  that command, with the hook's daemon flags, and the alternative of
+  `enable --force` without the flag, which drops the line (the new door may
+  not exist yet, and `dial` does not look). Best effort, like the
+  stale-template line: never a failure or an exit-code change, `known-hosts`
+  stays silent, and it reads the `HOME` include, which may not be the one ssh
+  read (`docs/future/0139`); it cannot see an earlier `IdentityAgent` of yours
+  that wins, or a door at the same path that proxd closed, and it says nothing
+  for an include whose hook line it cannot read or whose `IdentityAgent` value
+  is not an absolute path (`none`, `SSH_AUTH_SOCK`: your own choice). A `dial`
+  run by hand with daemon flags other than the include's compares against
+  that other daemon's door and can warn falsely. An
+  absolute path you set by hand to another agent does warn, and its command
+  would replace that agent with the door.
 - **Switching variants needs `--force`**, and a forced regenerate NAMES the
   flip in both directions: a bare `enable --force` — the documented upgrade
   step — would otherwise drop a live line in silence.

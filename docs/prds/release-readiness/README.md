@@ -1690,6 +1690,39 @@ registered in `results/evidence-registry.json`.)*
   mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
   the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
 
+*Close texts (2026-10-18, release-readiness/T13 — the referenced form, as
+T9's block above: the item below is indexed by `results/T13.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0129 — a moved door no longer leaves the frozen `IdentityAgent` line
+  pointing at nothing unannounced (T13, the SSH door batch)** On Unix,
+  `dial` derives the door from the socket path it is about to dial (the
+  derivation `enable` wrote the line from) and compares it with the live
+  `IdentityAgent` value of `$HOME/.ssh/config.d/proxenos`. On a mismatch it
+  prints one stderr line naming both paths, `enable --force
+  --identity-agent` with the hook's flags, and `enable --force` to drop the
+  line. Compared as paths, never resolved, and only an absolute value (a
+  hand-set `none` is silent). Best effort: no failure, no exit-code change,
+  `known-hosts` silent. A co-firing stale-template line gains `--force`.
+  Windows compares nothing.
+
+  Deviation: the comparison is `dial`-side over the `HOME` include (#565's
+  read), not the future's hook-carried door, which is owed
+  (`owed/release-readiness/t13/01`). Residuals: future/0139's other
+  include, an earlier operator `IdentityAgent`, a closed door at the same
+  path. Design rulings Q1–Q5 by the rr-arbiter, 2026-10-18, accepted by the
+  operator the same day with the line's wording.
+
+  Pinned by `moved_door_table`, `moved_door_never_follows_a_symlink`,
+  `a_stale_include_asks_for_force_only_when_its_door_moved` and
+  `dial_warns_about_a_moved_door_and_proceeds`, each red under a hand
+  splice: S1–S5 and S6b @5a3a16a7, S6a @ebe04039, S7 @60560571, S3 again
+  @55d2d769 (the comparison removed, inverted, the `--force` clause
+  dropped, the door not passed, the stale line dropped, both canonicalizing
+  forms, the absolute-value filter dropped), on the Mac.
+
+  Record: `results/T13.jsonl`.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
