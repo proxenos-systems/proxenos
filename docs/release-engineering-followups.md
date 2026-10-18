@@ -1210,11 +1210,11 @@ links here rather than carrying the detail inline.
      shares the recipe and the fix). Hosted CI never had it: no SELinux,
      and the `guest-image-firecracker` job printed one archive sha
      (`d869c867…`) in all six runs of three commits (2026-10-16,
-     07:08–10:11 UTC). So a seat re-unpacks the guest when an image input
-     changes, when the trixie mirror moved between two CI builds (curl and
-     libexpat moved between 2026-10-07 and 2026-10-17), or when the hosted
-     runner image changed its `cc` or podman (`owed/release-readiness/t9/03`;
-     the six runs span three hours, so they cannot show that). This is the Firecracker half of the
+     07:08–10:11 UTC). Measured to move a CI guest's sha, so a seat's
+     re-unpack: an image input, and the trixie mirror between two CI builds
+     (curl and libexpat moved between 2026-10-07 and 2026-10-17). A change
+     in the hosted runner's own tools (`cc`, `tar`, `zstd`, podman) is
+     unmeasured (`owed/release-readiness/t9/03`). This is the Firecracker half of the
      open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the
      archive is already `zstd -19` and the bundle's own compression gains

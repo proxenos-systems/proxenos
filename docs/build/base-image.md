@@ -214,11 +214,11 @@ embedded guest. From a checkout, `proxenos-doctor virtualization
 the daemon's order, config.toml included (the doctor is not in the bundle, so
 its beside-the-executable arm looks next to the doctor). The first start after
 an update re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` whenever the
-embedded archive's sha changed: when an image input changed, when the trixie
-mirror moved between the two CI builds (the apt layers are not snapshot-pinned),
-or when the hosted runner image changed its `cc` or podman
-(`owed/release-readiness/t9/03`). Six CI runs within three hours were
-byte-identical (§Reproducibility).
+embedded archive's sha changed. Six CI runs of three commits within three
+hours gave one sha (§Reproducibility). Measured to move it: an image input, and
+the trixie mirror between two cold CI builds (the apt layers are not
+snapshot-pinned). A change in the hosted runner's own tools (`cc`, `tar`,
+`zstd`, podman) is unmeasured (`owed/release-readiness/t9/03`).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:
