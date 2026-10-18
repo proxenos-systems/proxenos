@@ -1,12 +1,16 @@
 # PRD: release-readiness — from gortyn/phase-6 to the internal TestFlight beta and the public release
 
-> **Status:** PLANNED (2026-10-06). Nothing built. Written by the
-> release-readiness S0 session (Opus 5.5) from the plan approved on
-> 2026-10-05. That plan was made in a Fable 5.1 session from six Sonnet
-> inventories (the open `future/` items, the release-engineering follow-ups
-> checked against the tree, the Apple-account bindings, the approval seams,
-> the UX surfaces) and two Opus designs, then reviewed by a fresh-context
-> Opus pass whose 3 blockers and 11 majors are applied here.
+> **Status:** IN PROGRESS (2026-10-18). A plan plus the record of what has
+> merged: R1–R4 (into `release-readiness/beta`), R4b, F2, F3 and T3 pass 1 are
+> merged; F1 has only its dial bound (#590; 0157 stays open); T4, T7a–T7d,
+> T9a/b and T8 S0a/S0b/B1 are on `main`; W1–W4 have not run.
+> Originally PLANNED (2026-10-06). Written by the release-readiness S0 session
+> (Opus 5.5) from the plan approved on 2026-10-05. That plan was made in a
+> Fable 5.1 session from six Sonnet inventories (the open `future/` items, the
+> release-engineering follow-ups checked against the tree, the Apple-account
+> bindings, the approval seams, the UX surfaces) and two Opus designs, then
+> reviewed by a fresh-context Opus pass whose 3 blockers and 11 majors are
+> applied here.
 > **Orchestration revision:** 2026-10-10; prerequisites, integration ownership,
 > identity migration and retirement corrected after the operator's review.
 > This revision is a plan, not a record that any cutover has run.
@@ -79,12 +83,17 @@ cutover is a **fleet re-root**:
 
 **Dating.** The gortyn/6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
 carries the certs re-mint at the current 30-day member-cert validity
-(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The next cert
-deadline is therefore **D ≈ 2026-11-05**, read from `QueryMeshStatus`
-(IPC tag 98) after gortyn/6.5. The re-root is a **separate ceremony at
-W3 ≤ D − 3 ≈ 2026-11-02**, in two signings: a genesis epoch under the new
-root (a fresh phone signs epoch 1 and refuses any request whose installed
-epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
+(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
+decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
+again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
+2026-11-14T21:43Z per that ceremony's output; the live value is read from
+`QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
+W3 starting no later than D − 8 ≈ 2026-11-06** (the go/no-go), a day before
+the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-07), so a
+failed W3's rollback and the fallback re-mint still land inside that window
+(operator, 2026-10-18; §Rulings taken 2026-10-18), in two signings: a genesis
+epoch under the new root (a fresh phone signs epoch 1 and refuses any request
+whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
 re-issues the standing grants and — only if gortyn/8.0 has produced
@@ -189,12 +198,13 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and 0118's macOS and Windows arms); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
 
 ### Rulings taken 2026-10-05
 
@@ -237,6 +247,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   after that recovers forward, rebuilding and re-pairing on the new root,
   rather than restoring. Keep the rollback kits and anything else cheap to
   retain; never delete the old app to work around any other failure.
+
+### Rulings taken 2026-10-18
+
+- 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
+  certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
+  D − 8: W3 starts no later than 2026-11-06).
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -624,7 +640,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
+**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-06,
+the re-mint's owed-by is D − 7 ≈ 2026-11-07).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
@@ -703,9 +720,9 @@ requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
 the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 3, for any
-reason (for example W1 or W2 cutover readiness not done, where W2 needs
-R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
+merge after W3. **Fallback:** if W3 cannot start by D − 8, for any reason
+(for example W1 or W2 cutover readiness not done, where W2 needs R1–R4, or
+T3 pass 1 not merged into the beta branch), a same-root certs-only
 re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
 mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
 app was deleted (H3), in which case the re-mint cannot be relied on and
@@ -947,6 +964,11 @@ false-passes the privileged sandbox tests):
   `proxenos-doctor` mode reporting with the degraded-host warn / ack /
   fallback; a privilege audit; system-unit and root-fallback docs (the Linux
   unit is already `systemd --user`).
+- **(e) the shared-rootfs metadata gap** (Gate RELEASE): 0277, rootless
+  sandboxes share one base image whose metadata any of them can change (filed
+  by T7d; T7e dispatched 2026-10-17, outside the wave table below).
+- **0278** (Gate RELEASE, no batch or wave yet): an AppArmor profile granting proxd
+  `userns` on Ubuntu 24.04+ (filed by T7d).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
   unless a privileged lane appears.
@@ -1001,8 +1023,8 @@ Batches; each one builder session unless marked:
   0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
   rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
   (the table in the follow-ups doc's advisory item).
-- **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
-  every build because the entrypoint binary does) and the AVF `--no-cache`
+- **Reproducibility** (M–L): 0183 (resolved by T9: Odin's rootdisk varied
+  by the SELinux label mkfs copied; CI was stable) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
 - **The public-flip set:** the RFC1918 lint staged now, the scrub after the
   operator's re-number; deleting the review runs' Actions logs, in the same
@@ -1094,12 +1116,12 @@ NOT PROVEN.
 - **The PBC enrollment or the Paid Apps agreement is not Active in time.**
   Noticed at W1. Bound: the re-root needs only the team and its App IDs
   (the house fleet rides a comp row); the purchase evidence waits; if W3
-  cannot happen before D − 3, a same-root certs-only re-mint with the old app
+  cannot start by D − 8, a same-root certs-only re-mint with the old app
   keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
   enrollment awaits Apple's approval; the D-U-N-S number is held and the
   company website, a prerequisite, launches that week. The coordinator
-  records the latest W1 date that still leaves W2 and W3 before D − 3 and,
-  once it passes, schedules the re-mint instead of waiting.
+  records the latest W1 date that still leaves W2 done and W3 started by
+  D − 8 and, once it passes, schedules the re-mint instead of waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
@@ -1616,6 +1638,58 @@ registered in `results/evidence-registry.json`.)*
   (the sandbox suite's other self-skips ignore
   `PROXENOS_REQUIRE_LIVE_SANDBOX`).
 
+*Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
+T9's block above: the items below are indexed by `results/T9r.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0183 — the Firecracker rootdisk's per-build difference: cause measured,
+  fixed on the host where it occurred** On odin the variance was
+  `mkfs.ext4 -d` copying the builder container's `security.selinux` label,
+  whose MCS categories podman picks at random per run, into every inode;
+  `diff -rq` cannot see xattrs. The entrypoint, 0183's recorded cause, was
+  identical build to build (`ce5b2a86…`, two hand builds and four images)
+  and its 2026-10-01 difference did not reproduce. Shipped (`98cbc0cc`):
+  `-E …,no_copy_xattrs` in the Firecracker and Windows guest scripts.
+  Proof on odin, same tree, warm layer cache: without the flag, rootdisks
+  `45d38e76…` / `1b0f5bf6…` and Windows raw ext4s `ddf29d07…` /
+  `cd3af445…`; with it, `7fcba271…` (three builds) and `b7d5cde3…` (three
+  builds); `debugfs ea_list` over every path finds 11,843 (FC) and 8,854
+  (Windows) `security.selinux` and no other xattr before, 0 after. Hosted CI
+  never had the variance: no SELinux; the 0.29.0 close bundle's guest
+  (`237e1bac…`) carries 0 xattrs, and `guest-image-firecracker` printed
+  `d869c867…` in six runs of three commits on 2026-10-16 and again on this
+  PR's head after the fix, with the kernel rebuilt from source equal to the
+  pin. Deviations: the fix covers the Windows guest too (same recipe, its
+  own measured pair); the macOS guest is untouched (no label there); the
+  seat-side benefit the kickoff assumed does not exist (CI-built bundles
+  never varied by this cause), so the changelog claims SELinux-host builds
+  only. Cross-host differences remain (owed t9/03). Dated, not replayed:
+  no CI lane builds the guest twice (owed t9/01).
+- **REL-5 — the byte-honesty control is run and recorded; REL-5 stays open**
+  The AVF control has run on thor (native arm64, Docker Desktop 29.8.2, tree
+  `36116b62`). Two `--no-cache` builds differ like CI's emulated pair did:
+  `initrd.img` `28622a15…` / `33e37c34…`, `rootdisk.raw` `5e78c7e6…` /
+  `0be6805a…`, `vmlinuz` `56c8140b…` both. A cache-warm pair is identical
+  (`5746d072…`). The cold pair differs in `/etc/machine-id` (the one
+  differing rootdisk file) and in the initrd's newc inode numbers
+  (`mkinitramfs` runs without `SOURCE_DATE_EPOCH`, so without `cpio
+  --reproducible`). So emulation is not the cause, and an arm64 runner
+  alone would not make a tag byte-honest. The tag procedure, the recipe fix
+  (owed t9/02) and an apt snapshot pin are the operator's (Q1, Q5), so
+  REL-5 stays open: DMG/AppImage from `release.yml` and the AppImage
+  signing are untouched. `docs/build/base-image.md` §Reproducibility states
+  the measured per-host contract.
+
+  Record: `results/T9r.jsonl`. Owed, never futures:
+  `owed/release-readiness/t9/01` (a CI double-build check),
+  `/02` (the AVF cold-build variance), `/03` (cross-host differences).
+
+  [Ruled by the operator, 2026-10-18 (paraphrased; after this block's rev):
+  Q1, dev builds take no apt snapshot pin, and a release tag either pins
+  `snapshot.debian.org` for its own build or publishes its shas within the
+  mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
+  the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
+
 *Close texts (2026-10-18, release-readiness/T13 — the referenced form, as
 T9's block above: the item below is indexed by `results/T13.jsonl`,
 registered in `results/evidence-registry.json`.)*
@@ -1698,14 +1772,18 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits) · 0102 (coordinator carriage of grant sets) · 0112
 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
-T7a) · 0129 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict
-rows lack `actor_sandbox`) · 0155 (a failed create leaves a running sandbox —
-T7a) · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny
-floor on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
+T7a fixed the native-Linux arm except its pidfd residual; the macOS and
+Windows arms are open) · 0129
+(a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
+`actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
+fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
+· 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
+on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
-sandboxes share one rootfs whose metadata any of them can change — T7d) ·
-0278 (no AppArmor profile grants proxd `userns` on Ubuntu 24.04+ — T7d) · via T8:
+sandboxes share one rootfs whose metadata any of them can change — filed by
+T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
+Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
@@ -1716,10 +1794,10 @@ sandboxes share one rootfs whose metadata any of them can change — T7d) ·
 open: the separate-app lean holds, and the beta is a second app record, not a
 rename.
 
-The coordinator owns scheduling the RELEASE items without a named session,
-with reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
-(0150, 0155, 0156), egress (0112, 0158), the SSH door (0129), refusal
-legibility (0214, beside F3's 0093), the sandbox lifecycle (0073, the
-ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
+The coordinator schedules these RELEASE items as track T13 (§Tracks), with
+reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
+(0150, 0155's AVF and HCS arms, 0156), egress (0112, 0158), the SSH door
+(0129), refusal legibility (0214, beside F3's 0093), the sandbox lifecycle
+(0073, the ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
 filter (0159, security-sensitive), the endpoint (0194), the grant plane
 (0056, 0102).

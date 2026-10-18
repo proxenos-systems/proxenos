@@ -1,0 +1,42 @@
+== HOST thor 27.0.1 arm64 docker=29.8.2 Docker Desktop aarch64
+== tree 36116b62 (git archive into .claude/t9/avf-src); build-nocache.sh = build.sh with --no-cache on both docker build calls:
+187c187
+< "$ENGINE" build \
+---
+> "$ENGINE" build --no-cache \
+194c194
+< "$ENGINE" build \
+---
+> "$ENGINE" build --no-cache \
+== avf-nc1 (duration_s=95; CACHED lines: 6; apt Get: lines: 157)
+580cf953e054d45039b99b9ed228ccfd8bf421efe28ee77f102fd79afb7e3c48  proxenos-macos-guest.tar.zst
+28622a15d27338a44e1a1d63a843c486ee3f1618cadc252dd688041855e48d67  members/initrd.img
+5e78c7e6287ac95d580e932668bc597f5fffea222cdcc938ccd0bad5b9d46063  members/rootdisk.raw
+56c8140b6ef40fdc413fceb2772535a30cb54df3a0389d6870a6ee5de8dea151  members/vmlinuz
+17296748 members/initrd.img
+587202560 members/rootdisk.raw
+30894016 members/vmlinuz
+== avf-nc2 (duration_s=90; CACHED lines: 6; apt Get: lines: 157)
+cdb641a1466664680c609eb12bd3cc1c228b736e2747bb86c3018eab2f154788  proxenos-macos-guest.tar.zst
+33e37c3443831b01348a4926965600312df5d8808f9ace9858cf8ec20accd9cb  members/initrd.img
+0be6805ad5882136a8aa5a3f891485313cb822d3ea13107694a41e9ce71ccf95  members/rootdisk.raw
+56c8140b6ef40fdc413fceb2772535a30cb54df3a0389d6870a6ee5de8dea151  members/vmlinuz
+17296749 members/initrd.img
+587202560 members/rootdisk.raw
+30894016 members/vmlinuz
+== avf-warm1 (duration_s=40; CACHED lines: 27; apt Get: lines: 0)
+5746d07257dceb3b7bcc2c6b07b820437838e8c45c34ebc500977d65b150bdb1  proxenos-macos-guest.tar.zst
+bdf3678530bfe77c4be1d2b0cf6daf60df2d9965e46d61848e6585477bad066e  members/initrd.img
+c0068e83fa5bb92c9bbbd3482defccf7f729e011f33b3768076b79301732617b  members/rootdisk.raw
+56c8140b6ef40fdc413fceb2772535a30cb54df3a0389d6870a6ee5de8dea151  members/vmlinuz
+17296642 members/initrd.img
+587202560 members/rootdisk.raw
+30894016 members/vmlinuz
+== avf-warm2 (duration_s=41; CACHED lines: 27; apt Get: lines: 0)
+5746d07257dceb3b7bcc2c6b07b820437838e8c45c34ebc500977d65b150bdb1  proxenos-macos-guest.tar.zst
+bdf3678530bfe77c4be1d2b0cf6daf60df2d9965e46d61848e6585477bad066e  members/initrd.img
+c0068e83fa5bb92c9bbbd3482defccf7f729e011f33b3768076b79301732617b  members/rootdisk.raw
+56c8140b6ef40fdc413fceb2772535a30cb54df3a0389d6870a6ee5de8dea151  members/vmlinuz
+17296642 members/initrd.img
+587202560 members/rootdisk.raw
+30894016 members/vmlinuz
