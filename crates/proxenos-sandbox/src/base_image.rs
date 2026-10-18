@@ -124,8 +124,15 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     // Wipe-and-recreate semantics: we never partially merge a new
     // rootfs over an old one. Old files stale, new files appear,
     // and the bind-mount inside containers always sees a coherent
-    // tree. The wipe is best-effort (ENOENT is fine).
+    // tree. A missing tree is simply created; any error inside the
+    // repair walk or the wipe is fatal.
     if dir.exists() {
+        // Before the read-only rootfs mount (future/0277) a sandbox could
+        // chmod the shared image, and a directory it left without owner
+        // access makes `remove_dir_all` fail with EACCES, which stops proxd
+        // starting. This is the daemon's own state, so restore owner access
+        // first (owed/release-readiness/t7/02).
+        restore_owner_dir_access(&dir)?;
         std::fs::remove_dir_all(&dir)
             .map_err(|e| SandboxError::Backend(format!("wipe {}: {e}", dir.display())))?;
     }
@@ -192,6 +199,44 @@ fn enforce_perms(root: &Path) -> Result<(), SandboxError> {
         Ok(())
     }
     walk(root)
+}
+
+/// Give `root` and every directory beneath it owner `rwx`, so the wipe can
+/// read and unlink. A directory's mode is restored before it is read, so a
+/// `000` directory can be descended.
+///
+/// Never follows a symlink: the image's symlinks are absolute and would
+/// resolve to host paths. `set_mode` follows, so it is only ever handed a
+/// path `lstat` just saw as a directory. No sandbox can swap one for a
+/// symlink in between, killed or not: a pre-T7e rootless entrypoint refused to
+/// run with Landlock `NotEnforced` on its writable rootfs, and Landlock's
+/// read-only rule on `/` denies making links and removing entries there; from
+/// T7e the rootless rootfs is a read-only mount. Root mode is unsupported.
+#[cfg(target_os = "linux")]
+fn restore_owner_dir_access(root: &Path) -> Result<(), SandboxError> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = std::fs::symlink_metadata(root)
+        .map_err(|e| SandboxError::Backend(format!("lstat {}: {e}", root.display())))?;
+    if !metadata.file_type().is_dir() {
+        return Ok(());
+    }
+    let mode = metadata.permissions().mode() & 0o7777;
+    if mode & 0o700 != 0o700 {
+        set_mode(root, mode | 0o700)?;
+    }
+    for entry in std::fs::read_dir(root)
+        .map_err(|e| SandboxError::Backend(format!("readdir {}: {e}", root.display())))?
+    {
+        let entry = entry.map_err(|e| SandboxError::Backend(format!("readdir entry: {e}")))?;
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|e| SandboxError::Backend(format!("lstat {}: {e}", path.display())))?;
+        if file_type.is_dir() {
+            restore_owner_dir_access(&path)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

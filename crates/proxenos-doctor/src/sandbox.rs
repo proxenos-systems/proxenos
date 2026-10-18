@@ -161,10 +161,22 @@ mod tests {
             ok.contains("  mode: rootless (this shell's real uid)\n"),
             "{ok}"
         );
-        assert!(ok.contains("NOT against metadata writes"), "{ok}");
-        // The shared-rootfs metadata gap (future/0277) is in the guarantee
-        // line, not a WARN: a capable host reads a clean OK.
+        // Rootless now holds the rootfs by a read-only mount too
+        // (future/0277): a capable host reads a clean OK.
+        assert!(
+            ok.contains("sandbox rootfs read-only by mount, with Landlock as defence in depth"),
+            "{ok}"
+        );
         assert!(!ok.contains("WARN"), "{ok}");
+        // Landlock ABI 1-2 is no longer a caveat: the mount denies truncate().
+        let (abi2, _) = render(
+            &classify(&HostFacts {
+                landlock: LandlockLevel::NoTruncate,
+                ..capable(false)
+            }),
+            "x",
+        );
+        assert!(!abi2.contains("WARN"), "{abi2}");
         assert!(
             ok.ends_with(
                 "OK: this host meets the container tier's prerequisites in this mode (a check of host facts, not a sandbox run).\n"
@@ -174,13 +186,16 @@ mod tests {
 
         let (warn, refused) = render(
             &classify(&HostFacts {
-                landlock: LandlockLevel::NoTruncate,
+                apparmor_restricts_userns: true,
                 ..capable(false)
             }),
             "x",
         );
         assert!(!refused);
-        assert!(warn.contains("  WARN: Landlock on this kernel"), "{warn}");
+        assert!(
+            warn.contains("  WARN: kernel.apparmor_restrict_unprivileged_userns=1"),
+            "{warn}"
+        );
         assert!(warn.ends_with(
             "OK (with warnings): this host meets the container tier's prerequisites in this mode, with the caveats above (a check of host facts, not a sandbox run).\n"
         ));

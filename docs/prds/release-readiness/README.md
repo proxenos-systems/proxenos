@@ -966,7 +966,8 @@ false-passes the privileged sandbox tests):
   unit is already `systemd --user`).
 - **(e) the shared-rootfs metadata gap** (Gate RELEASE): 0277, rootless
   sandboxes share one base image whose metadata any of them can change (filed
-  by T7d; T7e dispatched 2026-10-17, outside the wave table below).
+  by T7d; T7e dispatched 2026-10-17, outside the wave table below). Built by
+  T7e (2026-10-18): a rootless sandbox's rootfs becomes a read-only mount.
 - **0278** (Gate RELEASE, no batch or wave yet): an AppArmor profile granting proxd
   `userns` on Ubuntu 24.04+ (filed by T7d).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
@@ -1637,6 +1638,68 @@ registered in `results/evidence-registry.json`.)*
   Record: `results/T7d.jsonl`. Found on the way and filed: `future/0299`
   (the sandbox suite's other self-skips ignore
   `PROXENOS_REQUIRE_LIVE_SANDBOX`).
+
+*Close texts (2026-10-18, release-readiness/T7e — the referenced form, as
+T9's block above: the item below is indexed by `results/T7e.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0277 — a rootless sandbox's rootfs is a read-only mount (T7 batch (e),
+  Gate RELEASE)**
+  - **What shipped.** A rootless daemon's OCI spec ends with one
+    backend-internal mount: a recursive bind of the rootfs onto `/`, `ro` on
+    the top mount only (`oci_spec.rs` `rootfs_ro_mount`). libcontainer 0.6.0
+    binds by `open_tree` + `mount_setattr` + `move_mount`, which only adds the
+    read-only flag, so it holds on a source with locked `nosuid,nodev`, where
+    youki's own `root.readonly` remount EPERMs. The rootless posture reads
+    `MountAndLandlock` at every Landlock ABI that admits a create;
+    `Guarantee::Landlock`, `Guarantee::LandlockExceptTruncate` and
+    `Residual::TruncateNotDenied` are gone with their producer. A rootless
+    sandbox still exits 64 on a non-enforcing Landlock
+    (`PROXENOS_LANDLOCK_REQUIRED=1`, set by the daemon rootless only).
+  - **Deviations.** The bind (option (c)) instead of the pre-authorized
+    `createContainer` hook (b): the same primitive with no hook binary and no
+    pin change. The libcontainer 0.7.x bump, which restates locked flags in
+    youki's own remount, is deferred to before release
+    (`owed/release-readiness/t7/03`). Both by the operator's ruling of
+    2026-10-18.
+  - **Pinned by**, each red under the verifier's splice on odin:
+    `a_sandbox_cannot_change_the_shared_rootfs` and
+    `the_rootfs_refuses_xattr_and_inode_flag_writes` (bind removed; with the
+    mountinfo check also removed, chmod, chown and utime succeed and the pin
+    is still red); `build_spec_produces_valid_minimal_spec` (bind removed or
+    moved first: the only pin on "last");
+    `landlock_blocks_dev_create`, `landlock_blocks_proc_write` and
+    `landlock_blocks_proc_truncate` (Landlock not applied, via a repacked
+    image: the create, write-open and truncate then succeed on odin; the
+    EROFS pins stay green); the flagship e2e's `/proc` write-open arm went red
+    on its own, its truncate arm was not proved alone; and, for the rootless
+    refusal,
+    `a_non_enforcing_landlock_is_refused_where_required_or_writable` and
+    `only_a_rootless_spec_requires_landlock` (unit pins only: a host with
+    Landlock cannot reach `NotEnforced` live).
+  - **Measured** on odin (rootless, uid 1000, kernel 7.2.9, 2026-10-17/18):
+    the native-Linux and daemon live suites pass with the state dir on a
+    `/tmp` tmpfs (`nosuid,nodev`) and on a btrfs home, every
+    `PROXENOS_REQUIRE_*` gate set, no deferrals; the full gate passes there.
+    The live suites run the prebuilt image's entrypoint; the new one ran live
+    in the verifier's repacked image (green).
+  - **Fixed here:** `owed/release-readiness/t7/02` (an image changed before
+    the fix survives an upgrade that ships the same image; this release ships
+    a new one, and its re-unpack first restores owner access to any directory
+    a sandbox locked, so the tampered copy is replaced). The wipe runs after
+    the native reconcile's kill pass over the restart survivors it can
+    identify, pinned by the source-order pin
+    `main_wipes_the_base_image_after_the_native_reconcile` (red with the
+    unpack moved back first; not a behavioural proof). No live pin is
+    possible for the order: a T7e sandbox cannot chmod the image, and a
+    host-side re-locker is not killed by reconcile, so it would fail both
+    orders. Residual, fail-closed: a survivor reconcile cannot identify is
+    orphaned without a kill and can still block the first start.
+  - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
+    points in the shared image), `owed/release-readiness/t7/03` (the 0.7.x
+    bump) and `owed/release-readiness/t7/04` (the fleet gate's live suites
+    run a cached image's entrypoint; CI's `linux` job builds the image
+    fresh).
 
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,

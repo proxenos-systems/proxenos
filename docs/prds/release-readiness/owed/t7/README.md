@@ -1,0 +1,46 @@
+# owed/release-readiness/t7 — owed items
+> **Phase:** Open
+
+<!-- tracker:index:begin -->
+
+**[01](./01-youki-mount-points-land-in-the-shared-base-image.md)** youki writes mount points into the shared base image — Owed · defect · low · cost.
+
+**[02](./02-a-pre-fix-tampered-base-image-survives-the-upgrade.md)** a base image tampered before the fix survives the upgrade — Fixed · defect · low · cost. Fixed: #682 (2026-10-18) — the wipe in `unpack_if_needed` first restores owner `rwx` on every directory (`restore_owner_dir_access`, never following a symlink), the daemon runs it only after the native reconcile's kill pass over the restart survivors it can identify, and T7e's changed image re-unpacks every upgraded host; deviation: the robust wipe and the reorder in place of the release-note remedy first ruled, and no forced re-unpack (operator rulings, 2026-10-18); pinned by `a_locked_tree_re_unpacks` (red without the repair; defers as root, and fails there under `PROXENOS_REQUIRE_LIVE_SANDBOX`) and `the_wipe_leaves_a_symlinks_target_untouched` (red when the walk follows symlinks: both no-follow guards removed; either alone stays green), each under a verifier splice on odin; the order is pinned only by `main_wipes_the_base_image_after_the_native_reconcile`, a source-order pin and not a behavioural proof (red with the unpack moved back before the native reconcile, a verifier splice on odin and the Mac); no live pin is possible for it; residuals: an unidentifiable survivor, and an entry the daemon's user cannot chmod (both fail-closed).
+
+**[03](./03-bump-libcontainer-to-0-7-before-release.md)** bump libcontainer/libcgroups 0.6.0 → 0.7.x before release — Owed · hardening · later-phase.
+
+**[04](./04-the-fleet-gate-runs-a-cached-entrypoint.md)** the fleet gate's live suites run a cached image's entrypoint — Owed · limitation · cost.
+
+<!-- owed/release-readiness/t7/05: unfiled -->
+
+<!-- owed/release-readiness/t7/06: unfiled -->
+
+<!-- owed/release-readiness/t7/07: unfiled -->
+
+<!-- owed/release-readiness/t7/08: unfiled -->
+
+<!-- owed/release-readiness/t7/09: unfiled -->
+
+<!-- owed/release-readiness/t7/10: unfiled -->
+
+<!-- owed/release-readiness/t7/11: unfiled -->
+
+<!-- owed/release-readiness/t7/12: unfiled -->
+
+<!-- owed/release-readiness/t7/13: unfiled -->
+
+<!-- owed/release-readiness/t7/14: unfiled -->
+
+<!-- owed/release-readiness/t7/15: unfiled -->
+
+<!-- owed/release-readiness/t7/16: unfiled -->
+
+<!-- owed/release-readiness/t7/17: unfiled -->
+
+<!-- owed/release-readiness/t7/18: unfiled -->
+
+<!-- owed/release-readiness/t7/19: unfiled -->
+
+<!-- owed/release-readiness/t7/20: unfiled -->
+
+<!-- tracker:index:end -->
