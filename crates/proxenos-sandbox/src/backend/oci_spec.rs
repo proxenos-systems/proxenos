@@ -126,6 +126,14 @@ pub fn build_spec(
         "PROXENOS_LANDLOCK_RW_PATHS={}",
         join_paths_colon(&rw_paths)
     ));
+    // A rootless sandbox's rootfs is mount-RO (`rootfs_ro_mount`), which
+    // would satisfy the entrypoint's "a non-enforcing ruleset is fine on a
+    // read-only `/`" backstop; but its writable mounts (`/dev`) still rest on
+    // Landlock, so it keeps refusing (operator, 2026-10-18). Root and the VM
+    // tiers never set it.
+    if ctx.host_uid != 0 {
+        env_with_landlock.push(format!("{LANDLOCK_REQUIRED_ENV}=1"));
+    }
 
     // Egress proxy env (v1.0/3.4): for `DnsAllowList`, point
     // the harness's HTTP clients at the in-sandbox relay the entrypoint
@@ -345,6 +353,10 @@ fn empty_capabilities() -> LinuxCapabilities {
         .build()
         .expect("LinuxCapabilities builder with empty sets cannot fail")
 }
+
+/// Set (to `1`) for a rootless sandbox: the entrypoint then refuses a
+/// non-enforcing Landlock ruleset even on a read-only rootfs.
+const LANDLOCK_REQUIRED_ENV: &str = "PROXENOS_LANDLOCK_REQUIRED";
 
 /// Root: the bundled base image. `readonly` is OCI `root.readonly`, set for
 /// a root daemon only; a rootless daemon's rootfs is made read-only by
@@ -1255,6 +1267,7 @@ mod tests {
         let spec_env = [
             "PROXENOS_LANDLOCK_RO_PATHS=".to_string(),
             "PROXENOS_LANDLOCK_RW_PATHS=/".to_string(),
+            "PROXENOS_LANDLOCK_REQUIRED=0".to_string(),
         ];
         let oci = build_spec(
             &spec,
@@ -1278,6 +1291,35 @@ mod tests {
             last("PROXENOS_LANDLOCK_RW_PATHS="),
             "PROXENOS_LANDLOCK_RW_PATHS=/tmp"
         );
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_REQUIRED="),
+            "PROXENOS_LANDLOCK_REQUIRED=1"
+        );
+    }
+
+    /// Only a rootless spec asks the entrypoint to refuse a non-enforcing
+    /// Landlock on a read-only rootfs (operator, 2026-10-18): a root
+    /// daemon's spec, like the VM tiers' cmdline, never carries it.
+    #[test]
+    fn only_a_rootless_spec_requires_landlock() {
+        let nonce = "0".repeat(64);
+        let required = |host_uid: u32| {
+            let mut ctx = fixture_ctx(Path::new("/x"), Path::new("/y"), &nonce);
+            ctx.host_uid = host_uid;
+            let oci = build_spec(&fixture_spec(), ctx, &[]).unwrap();
+            oci.process()
+                .as_ref()
+                .unwrap()
+                .env()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|e| e.starts_with("PROXENOS_LANDLOCK_REQUIRED="))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(required(1000), ["PROXENOS_LANDLOCK_REQUIRED=1"]);
+        assert!(required(0).is_empty());
     }
 
     // -- v1.0/3.4: egress proxy-env injection --
