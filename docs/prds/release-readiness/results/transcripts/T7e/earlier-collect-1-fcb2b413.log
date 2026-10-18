@@ -1,0 +1,50 @@
+== HOST 7.2.9-201.fc44.x86_64 uid=1000 rev=fcb2b413 NAME="Aurora" VERSION="latest-44.20261013.1 (Kinoite)" 
+== LEG require-gated suites, TMPDIR=/tmp (tmpfs rw,nosuid,nodev,seclabel,nr_inodes=1048576,inode64,usrquota)
+nextest_exit=100
+     Summary [ 168.018s] 946 tests run: 945 passed, 1 failed, 1 skipped
+DEFERRED lines: 12
+      6 DEFERRED[firecracker-tier]
+      6 DEFERRED[opt-in]
+        FAIL [   0.002s] (826/946) proxenos-daemon::integration recipes_live_e2e::live_recipe_launch_exec_driver_keeps_one_session
+== LEG T7e pins, TMPDIR on the home fs (btrfs)
+nextest_exit=100
+     Summary [  18.080s] 16 tests run: 8 passed, 8 failed, 931 skipped
+DEFERRED lines: 0
+        FAIL [   1.772s] (15/16) proxenos-sandbox::integration native_linux::landlock_blocks_proc_write
+        FAIL [   1.787s] (12/16) proxenos-sandbox::integration native_linux::landlock_blocks_etc_truncate
+        FAIL [   1.788s] (14/16) proxenos-sandbox::integration native_linux::landlock_blocks_proc_truncate
+        FAIL [   1.792s] (13/16) proxenos-sandbox::integration native_linux::landlock_blocks_etc_write
+        FAIL [   1.813s] (11/16) proxenos-sandbox::integration native_linux::landlock_blocks_dev_create
+        FAIL [   1.835s] (16/16) proxenos-sandbox::integration native_linux::the_rootfs_refuses_xattr_and_inode_flag_writes
+        FAIL [   3.122s] ( 7/16) proxenos-sandbox::integration native_linux::a_sandbox_cannot_change_the_shared_rootfs
+        FAIL [   4.167s] ( 1/16) proxenos-daemon::integration sandbox_live_e2e::live_landlock_and_seccomp_deny
+(10/16) proxenos-sandbox::integration base_image::corrupt_hash_triggers_re_unpack
+( 2/16) proxenos-sandbox::integration base_image::second_call_reports_already_current
+( 3/16) proxenos-sandbox::integration base_image::first_call_unpacks_and_writes_hash
+( 4/16) proxenos-sandbox::integration base_image::perms_normalized_on_unpacked_tree
+( 5/16) proxenos-sandbox::integration base_image::entrypoint_runs_inside_unpacked_tree
+( 6/16) proxenos-sandbox::integration base_image::a_locked_tree_re_unpacks
+( 8/16) proxenos-sandbox::integration base_image::the_wipe_leaves_a_symlinks_target_untouched
+( 9/16) proxenos-sandbox::integration base_image::missing_hash_triggers_re_unpack
+== LEG hash BEFORE: the live seat's base-image sentinel (read only)
+current -> <home>/.proxenos/selfhost/bin/proxd-a0fa773
+proxd 0.28.2
+before_hash=2e2e4b874eb2ddce7e6aa69c20c59baef3fed64a8b8c05a0cf3c27bdd8dd9bf6
+before_mtime=2026-10-02 11:37:19.710770577 -0700
+== LEG hash AFTER: a release-style build of the rev (no prebuilt image, zstd 22 as release.yml)
+PROXENOS_PREBUILT_BASE_IMAGE=<unset>
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+build_exit=0
+after_archive=<scratch>/t7e-hash-target-fcb2b413/release/build/proxenos-sandbox-af89d64501aa2fb5/out/proxenos-base-image.tar.zst bytes=99076207
+after_hash=20d6d671c05825b0c6d72dbfdacc5ae18d8e14782e90a9c1bd9478c87d62770d
+== DONE rev=fcb2b413
+exit=0
