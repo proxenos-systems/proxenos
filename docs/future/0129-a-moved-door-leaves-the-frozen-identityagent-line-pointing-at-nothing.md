@@ -1,6 +1,6 @@
 # future/0129 — a moved door leaves the frozen `IdentityAgent` line pointing at nothing, silently
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** moderate
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
@@ -10,6 +10,12 @@
 > message naming the cause, and the remedy (`proxenos-ssh enable --force
 > --identity-agent`) is one they have to already know — which is why this is
 > filed rather than left to the guide alone.
+> **Resolved:** release-readiness/T13, the SSH door batch (2026-10-18) — `dial` warns,
+> one stderr line naming both paths and `enable --force --identity-agent`, while the
+> include's live door differs from the one the daemon's current socket path derives.
+> Deviation: `dial` compares the `HOME` include it already reads (#565), not this item's
+> hook-carried door; that mechanism is owed (`owed/release-readiness/t13/01`). See
+> "As built" below and the PRD's close text.
 > **First flagged:** gortyn/4.4 independent correctness review, 2026-09-20 — follow-up round 1, Q3.
 > **Owner:** founder
 
@@ -52,3 +58,24 @@ the ordinary case.
 - A packaging or unit change that alters where proxd's runtime directory
   resolves.
 - Work on the `dial` hook for another reason — fold it in there.
+
+## As built (release-readiness/T13, 2026-10-18)
+
+`dial` (Unix) derives the door from the socket path it is about to dial
+(`proxenos_ipc::agent_door_socket_path`, the derivation `enable` wrote the line
+from) and compares it, as a path and never resolved, with the live
+`IdentityAgent` value of `$HOME/.ssh/config.d/proxenos`
+(`enable::moved_door_warning`). On a mismatch it prints one stderr line naming
+both paths and `proxenos-ssh<the hook's flags> enable --force --identity-agent`.
+It is best effort: never a failure, never an exit-code change, and
+`known-hosts` stays silent. When the stale-template warning also fires, each
+cause gets its own line, and the stale line's command gains `--force`, since a
+plain `enable` cannot update to another door. Windows has no socket path and
+refuses `--identity-agent`, so it compares nothing.
+
+Residuals, stated in the crate README: the `HOME` include need not be the one
+ssh read (future/0139); an earlier `IdentityAgent` of the operator's that wins
+is not seen; a door at the SAME path that proxd closed (the forward seat unset)
+is not warned about, since that would need an `lstat` the ruling left out. The
+template change this item proposed is `owed/release-readiness/t13/01`.
+

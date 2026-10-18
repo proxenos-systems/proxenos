@@ -243,7 +243,9 @@ that reason.
 The path is **frozen** into the file at `enable` time, unlike the two hook
 lines, which re-read the daemon's socket path on every dial. If proxd's socket
 path ever changes — a different `XDG_RUNTIME_DIR`, a different state dir — re-run
-`proxenos-ssh enable --force --identity-agent`.
+`proxenos-ssh enable --force --identity-agent`. Every `.mesh` connection prints a
+`proxenos-ssh: warning:` line naming the old and the new door and that command
+while they differ.
 
 ## Which hosts the line actually wins
 
@@ -403,7 +405,7 @@ the key, this is the first thing to check.
 | `enable` on Windows: `--identity-agent is not supported on Windows` | There is no door on Windows. | Re-run `enable` without the flag. |
 | ssh to a `.mesh` host: `Permission denied (publickey)` | T does not accept any key K offered, or the key you expected is withheld. | Compare `ssh-add -l` through the door with T's `authorized_keys`. |
 | Your own keys stop working for `.mesh` hosts | A live `IdentityAgent` line is in effect — this is what it does. | `proxenos-ssh enable --force` to remove the line, or use a non-`.mesh` name. |
-| No keys at all are offered to `.mesh` hosts, and `ssh -G <host>.mesh` shows an `identityagent` path with nothing at it | The door moved: the line is frozen at `enable` time, and proxd's runtime directory changed between starts (a login session one boot, a system unit the next). ssh does NOT fall back to your own agent (measured). | Compare that path with proxd's current door, then `proxenos-ssh enable --force --identity-agent`. `docs/future/0129` tracks making this say so by itself. |
+| No keys at all are offered to `.mesh` hosts, and `ssh -G <host>.mesh` shows an `identityagent` path with nothing at it | The door moved: the line is frozen at `enable` time, and proxd's runtime directory changed between starts (a login session one boot, a system unit the next). ssh does NOT fall back to your own agent (measured). | ssh prints `proxenos-ssh: warning: … points IdentityAgent at <old>, but proxd's host agent door is now <new>`; run the command it names (`proxenos-ssh enable --force --identity-agent`, with your daemon flags). No warning but the same symptom: the include ssh read may not be `$HOME/.ssh/config.d/proxenos` (`docs/future/0139`) — compare the path with proxd's current door by hand. |
 | proxd logs `the host agent door is configured but NOT ARMED` | The first refusal of a streak; it names the arm command. | Arm it, or unset the key if you did not mean to open the door. |
 
 A denial at K's end is K's to explain: R's door runs no grant verdict of its

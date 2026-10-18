@@ -1467,6 +1467,23 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   spliced back fails 2–9 sandbox tests; the old wire text fails the dispatch
   table), on odin.
 
+- **0129 (T13, the SSH door batch, 2026-10-18):** `dial` warns, in one stderr
+  line naming both paths and `enable --force --identity-agent` with the
+  hook's flags, while the include's live `IdentityAgent` door differs from the
+  door the daemon's current socket path derives. Compared as paths, never
+  resolved; best effort (no failure, no exit-code change, `known-hosts`
+  silent); a co-firing stale-template line gains `--force`. Deviation: the
+  comparison is `dial`-side over the `HOME` include (#565's read), not the
+  future's hook-carried door, which is owed (`owed/release-readiness/t13/01`);
+  residuals: future/0139's other include, an earlier operator
+  `IdentityAgent`, a closed door at the same path. Design rulings Q1–Q5 by the
+  rr-arbiter, 2026-10-18, pending the operator's veto. Pinned by
+  `moved_door_table`, `moved_door_never_follows_a_symlink` and
+  `dial_warns_about_a_moved_door_and_proceeds`, each red under a hand splice
+  (S1–S5 and S6b @5a3a16a7, S6a @ebe04039: the comparison removed, inverted,
+  the `--force` clause dropped, the door not passed, the stale line dropped,
+  both canonicalizing forms), on the Mac.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
