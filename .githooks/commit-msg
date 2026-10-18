@@ -14,6 +14,15 @@
 #      whole message (folded continuation lines, indented, may follow it).
 #   3. No `Claude-Session:` line anywhere.
 #   4. Every `Co-Authored-By:` value is `Name <email>`.
+#   5. No private-network address literal, and no address on the local
+#      public-infrastructure denylist, in a NEW message
+#      (scripts/check-private-addresses.py --message; its header has the
+#      ranges, the `private-address: fixture` escape and the denylist path).
+#      `#` lines, and text below a scissors line, are read too: `git commit
+#      -m` keeps them (so `commit -v` over a grandfathered literal is refused;
+#      commit without -v there). The pre-push hook
+#      re-reads the pushed range's stored messages (a `--no-verify` commit
+#      included). No python3, or no script: skipped.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
 # commented-out `# Please enter the commit message` boilerplate never counts.
 # A message with no trailers at all -- a server-side merge, `git merge`'s
@@ -34,6 +43,14 @@ set -uo pipefail
 check_message() {
   # $1 = path to the message file.  Prints the violation and returns 1.
   local file="$1"
+  # Rule 5 first: the shape checks below drop `#` lines and return early on
+  # what is left, but `git commit -m` keeps `#` lines.
+  local lint
+  lint="$(dirname "${BASH_SOURCE[0]}")/../scripts/check-private-addresses.py"
+  if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$lint" --message "$file" || return 1
+  fi
+
   local -a lines=()
   local line
   while IFS= read -r line || [ -n "$line" ]; do
@@ -132,6 +149,8 @@ check_message() {
 run_tests() {
   local tmp; tmp="$(mktemp -d)"
   local failures=0 n=0
+  # Hermetic: never the operator's real denylist.
+  export PROXENOS_ADDRESS_DENYLIST="$tmp/no-denylist"
   # name | expect (0 accept / 1 reject) | message
   fixture() {
     local name="$1" expect="$2" msg="$3"
@@ -178,6 +197,19 @@ run_tests() {
     $'fix: y\n\n'"$DP"$'\n\nMore body.\n\n'"$CAB"$'\n'
   fixture "empty message (git refuses anyway)" 0 ''
   fixture "subject only" 0 $'fix: y\n'
+  # Rule 5, with the address assembled so this file carries no literal.
+  local priv="192.168"; priv="$priv.1.2"
+  local pub="203.0.113"; pub="$pub.50"
+  fixture "private address in the body" 1 $'fix: y\n\nSeen at '"$priv"$'.\n'
+  fixture "private address with the fixture marker" 0 \
+    $'fix: y\n\nSeen at '"$priv"$' (private-address: fixture).\n'
+  fixture "private address on a #-line (kept by -m)" 1 $'fix: y\n\n# '"$priv"$'\n'
+  fixture "a message of only #-lines with a private address" 1 $'# moved to '"$priv"$'\n'
+  printf '%s\n' "$pub" > "$tmp/denylist"
+  PROXENOS_ADDRESS_DENYLIST="$tmp/denylist"
+  fixture "denylisted public address" 1 $'fix: y\n\nRelay at '"$pub"$'.\n'
+  fixture "public address not on the denylist" 0 $'fix: y\n\nSee 198.51.100.7.\n'
+  PROXENOS_ADDRESS_DENYLIST="$tmp/no-denylist"
   rm -rf "$tmp"
   echo "$((n-failures))/$n fixtures pass"
   [ "$failures" -eq 0 ]

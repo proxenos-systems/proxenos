@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T4 Warrant set — mockups (default vs alternative)</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style>
+<!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, ruled; production follows the OS). app.css is the real file, linked unchanged. */
+:root { --brand: #006d94; --ok: #286e2c; --warn: #8a5c00; }
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { flex-wrap: wrap; margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+/* Preview reflow: do not clip a valid ruled control at narrower widths. */
+.col, .frame, .pane, .facts dd { min-width: 0; }
+.facts dd, .words, .fp, .mono { overflow-wrap: anywhere; }
+.editor input, .editor select { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.info { display: inline-flex; align-items: center; color: var(--fg-muted); cursor: help; }
+.info svg { width: 14px; height: 14px; }
+.dark .badge.on, .dark .badge.in_window, .dark .badge.up, .dark .badge.verified, .dark .badge.inuse { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.dark .badge.staged, .dark .badge.pending, .dark .badge.pend, .dark .chip.outside { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.dark .badge.audit { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+@media (max-width: 700px) { .page { padding: 16px; } .grid2 { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr; } }
+
+.editor label.check { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+</style>
+<script>
+  function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
+  addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});
+</script>
+</head><body><div class="page">
+<div class="toolbar">
+  <strong>T4 Warrant set — five items, default vs alternative</strong>
+  <button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
+  <span class="tag">Real <code>app.css</code> tokens + badges; the dark tokens follow the ruled D3 direction. Dashed outline = the element the option adds.</span>
+</div>
+
+<!-- ============================ W-A 0142 ============================ -->
+<section class="item" id="wa">
+<h2>W-A · 0142 — recipe authoring is split; each save discards the other surface's fields</h2>
+<p class="q">The Recipes editor after a save. Both options give the app the CLI's fields (one surface). They differ in what a save DOES: re-register under a new id from the editor's view (today, no daemon change) vs an in-place update that keeps the id and every field the editor doesn't show (a new, append-only IPC body).</p>
+<div class="cols">
+<div class="col"><div class="label rec">DRAFT — option C: complete the editor; exact-version guard; Save still re-registers (new id)</div>
+<div class="frame"><div class="editor pane">
+<h3>Edit <span class="mono">hermes-fn</span> <span class="muted" style="font-weight:400;font-size:12px">id <span class="mono">19a14cfb</span></span></h3>
+<h4>Identity</h4>
+<div class="grid2"><label>Name<input class="mono" value="hermes-fn"></label><label>Version<input class="mono" value="3"></label></div>
+<h4>Harness</h4>
+<div class="grid2"><label>Entrypoint<input class="mono" value="hermes"></label><label>Setup command <span class="optional">(runs once)</span><input class="mono" value="pip install hermes-agent"></label></div>
+<div class="grid2"><label>Model<input class="mono" value="qwen3.8-flash-next"></label><label>Credential<select><option>none (brokered)</option></select></label></div>
+<label class="check" style="flex-direction:row;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" checked style="width:auto"> Agent brokering (SSH signing via the broker)</label>
+<label style="margin-top:8px">Agent forward target<input class="mono" value="— none —"></label>
+<div class="grid2 new"><label class="check"><input type="checkbox" checked style="width:auto"> Require virtualized <span class="info" role="img" title="Requires a separate kernel. When off, the seat default may still run virtualized. This requests isolation; it does not name the actual backend." aria-label="Requires a separate kernel. When off, the seat default may still run virtualized. This requests isolation; it does not name the actual backend.">ⓘ</span></label><label>Signing approval <span class="info" role="img" title="Ask at this seat requires local agent brokering and no forward target. The daemon still applies the signing policy; this control does not report factor readiness." aria-label="Ask at this seat requires local agent brokering and no forward target. The daemon still applies the signing policy; this control does not report factor readiness.">ⓘ</span><select><option>Refuse</option><option>Ask at this seat</option></select></label></div>
+<h4 class="new">SSH destinations <span class="optional">(was CLI-only)</span></h4>
+<div class="row-line"><input class="mono grow" value="github.com:22"><button class="btn small">Remove</button></div>
+<div class="row-line"><button class="btn small">Add destination</button></div>
+<h4>Resources</h4>
+<div class="grid2"><label>Memory<select><option>32 GiB</option></select></label><label>Wall time<select><option>4 h</option></select></label></div>
+<div class="note" style="min-height:20px">App 0.29.0 · daemon 0.29.0</div>
+<div class="actions"><button class="btn primary">Save</button><button class="btn">Cancel</button>
+<span class="save-note new">Saving re-registers this recipe under a <b>new id</b>. Anything changed from the CLI since you opened this is replaced by what you see here.</span></div>
+</div>
+<div class="term">$ proxenos recipe get hermes-fn
+{ "id": "19a14cfb", "name": "hermes-fn", "model": "qwen3.8-flash-next",
+  "limits": { "memory_bytes": 34359738368, "cpu_millicores": 4000, "wall_time_secs": 14400 },
+  "extra_env": { "TMPDIR": "/run", "LANG": "C.UTF-8" }, … }   ← limits + extra_env now printed</div>
+</div>
+<div class="notes"><b>Adds no permanent mechanism.</b>
+<ul><li>Pro: removes the ORDER dependence (no field is CLI-only, so nothing is lost by editing here); <code>recipe get</code> makes the stored state readable.</li>
+<li>Con: ids still change. Equality does not repair prior field loss, downgraded stored rows, or differing source builds with the same version.</li>
+<li>Build: remaining fields, core guard on Save AND Enable/Disable, editor invalidation on reconnect, and CLI full-descriptor printing. Options 1 + 4 and the version stamp remain deferred.</li></ul></div>
+<div class="frame" style="margin-top:10px"><h4>Same reserved slot: write refused</h4><p class="note warn">App 0.29.0 · daemon 0.28.0. Update the daemon to match this app.</p><div class="actions"><button class="btn primary" disabled>Save</button><button class="btn" disabled>Disable recipe</button><button class="btn">Cancel</button></div><p class="note">Unknown/empty daemon version: “Connect to a daemon reporting the same version before changing recipes.” New connection with an old editor draft: “Connection changed. Reload this recipe before saving.” <button class="btn small">Reload</button></p></div>
+</div>
+
+<div class="col"><div class="label">ALTERNATIVE — option 1/4: an in-place update that preserves unknown fields (a new IPC body, append-only tag)</div>
+<div class="frame"><div class="editor pane">
+<h3>Edit <span class="mono">hermes-fn</span> <span class="muted" style="font-weight:400;font-size:12px">id <span class="mono">e90e6954</span> <span class="badge new">kept across saves</span></span></h3>
+<h4>Identity</h4>
+<div class="grid2"><label>Name<input class="mono" value="hermes-fn"></label><label>Version<input class="mono" value="3"></label></div>
+<h4>Harness</h4>
+<div class="grid2"><label>Entrypoint<input class="mono" value="hermes"></label><label>Setup command <span class="optional">(runs once)</span><input class="mono" value="pip install hermes-agent"></label></div>
+<div class="grid2"><label>Model<input class="mono" value="qwen3.8-flash-next"></label><label>Credential<select><option>none (brokered)</option></select></label></div>
+<label class="check" style="flex-direction:row;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" checked style="width:auto"> Agent brokering (SSH signing via the broker)</label>
+<h4>SSH destinations</h4>
+<div class="row-line"><input class="mono grow" value="github.com:22"><button class="btn small">Remove</button></div>
+<h4>Resources</h4>
+<div class="grid2"><label>Memory<select><option>32 GiB</option></select></label><label>Wall time<select><option>4 h</option></select></label></div>
+<div class="actions"><button class="btn primary">Save</button><button class="btn">Cancel</button>
+<span class="save-note new">Saves <b>in place</b>: the id stays <span class="mono">e90e6954</span>, and fields this editor doesn't show (set elsewhere, or newer than this app) are kept.</span></div>
+</div></div>
+<div class="notes"><b>Permanent: one append-only IPC body (a preserving update), its dispatch door and capability check.</b>
+<ul><li>Pro: fixes the skew loss at the root and gives stable ids (option 4 for free); the CLI can use the same door.</li>
+<li>Con: a wire tag forever; the daemon must define "unknown field" merge semantics; the kernel's recipe row must be updatable in place (today it is remove+register).</li>
+<li>Build cost: daemon + app + CLI; NOT a UX-track item by shape. Could be filed for the next recipe-authoring work instead.</li></ul></div></div>
+</div></section>
+
+<!-- ============================ W-B 0213 ============================ -->
+<section class="item" id="wb">
+<h2>W-B · 0213 — Signing keys, the records half only</h2>
+<p class="q">The ruled table sits at the TOP of Grants, above the installed records. It pivots decoded tag-99 signing bindings; it does not enumerate the agent or predict a signing request.</p>
+<div class="cols">
+<div class="col"><div class="label rec">DRAFT — decoded record facts, no new read</div>
+<div class="frame"><div class="pane">
+<h2 style="margin-top:0">Signing keys <span class="info" role="img" title="Only keys named by decoded signing records are listed. Scheduled, expired or unsupported bindings cannot identify keys here. Missing keys may still sign: this inventory is not an authorization check. The app does not read the agent's key list or spent uses." aria-label="Only keys named by decoded signing records are listed. Scheduled, expired or unsupported bindings cannot identify keys here. Missing keys may still sign: this inventory is not an authorization check. The app does not read the agent's key list or spent uses.">ⓘ</span></h2>
+<table class="data">
+<thead><tr><th>Key</th><th>Records</th><th>Covers</th><th>Would it ask here? <span class="info" role="img" title="Posture policy from the Grants matrix, not a per-key verdict or factor-readiness check. Each record retains its own constraints and seat/subject match." aria-label="Posture policy from the Grants matrix, not a per-key verdict or factor-readiness check. Each record retains its own constraints and seat/subject match.">ⓘ</span></th></tr></thead>
+<tbody>
+<tr class="key-row"><td rowspan="2"><div class="fp">SHA256:k3Qa 9fLm 2xWe 3aBc 4dEf 5gHi 6jKl 7mNo 8pQr 9sTu 0vA</div><button class="btn small">Copy</button></td>
+<td>1 standing <span class="badge in_window">in window</span><br><a href="#record-standing">View record</a></td>
+<td>userauth · user <span class="mono">git</span><br>destination host key <span class="fp">SHA256:Vb81 mQ2c 0eHs 1aBc 2dEf 3gHi 4jKl 5mNo 6pQr 7sTu 8vA</span></td>
+<td>Standing: <span class="badge">no ask</span><br><span class="muted">this seat · subject matches</span></td></tr>
+<tr class="key-row">
+<td>1 allowance <span class="badge in_window">in window</span><br>Signed limit: 5 uses<br><a href="#record-allowance">View record</a></td>
+<td>SSHSIG · namespace <span class="mono">git</span><br>requester: this seat</td>
+<td><span class="badge hil">human in the loop</span> <span class="badge on">ask</span> <span class="info" role="img" title="For an eligible sign only an allowance covers: prompt policy, an enrolled factor and an available helper are needed to ask the person at this seat. A covering standing record needs no ask; this inventory does not report readiness." aria-label="For an eligible sign only an allowance covers: prompt policy, an enrolled factor and an available helper are needed to ask the person at this seat. A covering standing record needs no ask; this inventory does not report readiness.">ⓘ</span><br><span class="muted">posture on · this seat · subject matches</span></td></tr>
+</tbody></table>
+<div style="margin-top:12px"><h4>Installed records</h4><div id="record-standing"><span class="mono">7c1e4b20-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> · standing · <button class="btn small">Binding constraints</button></div><div id="record-allowance"><span class="mono">8d2f5c31-3ea1-4b90-84f2-6d7e8f9a0b1c</span> · allowance · <button class="btn small">Binding constraints</button></div><div>Scheduled record · from Oct 14 · binding withheld</div></div>
+</div></div>
+<div class="notes">The two constraint rows above belong to one key group; preserve the record boundaries rather than combine them into a new permission. A filename, hostname:port, remaining-use count or key association for a withheld binding cannot be derived from tag 99. The table uses the matrix words; the conditional Human in the loop gloss awaits the design-review ruling.</div></div>
+<div class="col"><div class="label">DEFERRED — keys absent from decoded records</div>
+<div class="frame"><h3>Not part of T4</h3><p class="note">Enumerating keys held by the brokered agent needs another read and a defined agent scope. No-record, scheduled-record and off-posture cases would still need honest wording; key inventory alone is not a signing verdict.</p></div>
+<div class="notes">0213 keeps this open half. The cheaper records-only projection is the ruled build.</div></div>
+</div></section>
+
+<!-- ============================ W-C 0068 ============================ -->
+<section class="item" id="wc">
+<h2>W-C · 0068 — the symbolon as a key-derived identity rendering (the seat half)</h2>
+<p class="q">The Fleet pane's "This seat" row. Default: T4 renders the 8 key-binding words (derived from the key pair already on the wire) and a <span class="mono">rotation pending</span> badge (Q7, derived in the app core); the symbolon seam is DESIGNED here only. <b>RULED 2026-10-12:</b> the seam, its label and vectors go to a later branding pass after the release — not T4, not wave 4. <span class="muted">(As asked before the ruling: the default was "cut in wave 4 with the phone half"; the alternative was T4's Fleet builder cutting the label + vectors and rendering the seam now.)</span></p>
+<div class="cols">
+<div class="col"><div class="label rec">DEFAULT (RULED 2026-10-12: "symbolon will be introduced later in a deeper branding pass") — words + the rotation badge now; the seam, its label and vectors wait for that pass (not T4, not wave 4)</div>
+<div class="frame"><div class="pane">
+<dl class="facts">
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span> <span class="muted">mac-dev</span></dd>
+<dt class="new">Key binding</dt><dd class="new"><span class="words">carolina-speaker-magazine-twenty-saturn-wisconsin-gee-kitten</span> <span class="badge verified">matches the installed set</span><span class="info" role="img" title="Compare these eight live key-binding words with the phone before approving a key change. The four seat words identify the UUID, not this binding." aria-label="Compare these eight live key-binding words with the phone before approving a key change. The four seat words identify the UUID, not this binding.">ⓘ</span></dd>
+<dt>Host last woke</dt><dd>12 min ago <span class="muted">(asleep 7 h 40 m)</span></dd>
+</dl>
+<dl class="facts" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px">
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span></dd>
+<dt>Key binding</dt><dd><span class="words">harry-cat-finch-five-lion-oklahoma-spring-seven</span> <span class="badge pending">rotation pending — not yet installed</span><span class="info" role="img" title="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches." aria-label="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches.">ⓘ</span></dd>
+</dl>
+<dl class="facts" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px">
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span></dd>
+<dt class="new">Key binding</dt><dd class="new"><span class="words">carolina-speaker-magazine-twenty-saturn-wisconsin-gee-kitten</span> <span class="badge">not in the installed set</span><span class="info" role="img" title="No installed member carries these live keys: this seat has not been added yet, or both of its keys changed. Compare these eight words with the phone before approving the ceremony." aria-label="No installed member carries these live keys: this seat has not been added yet, or both of its keys changed. Compare these eight words with the phone before approving the ceremony.">ⓘ</span></dd>
+</dl>
+<!-- Operator rulings 2026-10-14: a valid live pair that no installed member carries is "not in the installed set" (a seat not added yet, or both keys changed) and shows its words; an endpoint-only rotation is "rotation pending" (the row is found by the live capability key); "unavailable" is only a missing or malformed key, with no words. -->
+<dl class="facts"><dt>Key binding</dt><dd><span class="badge">Key binding unavailable</span> <span class="info" role="img" title="A live key or this seat's installed binding is missing or invalid. No match is claimed." aria-label="A live key or this seat's installed binding is missing or invalid. No match is claimed.">ⓘ</span></dd></dl>
+</div></div>
+<div class="notes"><b>Adds no permanent mechanism</b> (the words already have their label and vectors; the badge is a derivation of a read).
+<ul><li>Pro: the high-entropy channel ships first; the seam's label is cut once, with both halves in the one branding pass, so Swift and the app render from the same vectors.</li>
+<li>Con: the Fleet pane ships to testers with a static brand mark only; the branding rendering waits for its later pass.</li></ul></div></div>
+
+<div class="col"><div class="label">ALTERNATIVE — T4 cuts the label + vectors and renders the seat half now</div>
+<div class="frame"><div class="pane">
+<dl class="facts">
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span> <span class="muted">mac-dev</span></dd>
+<dt>Key binding</dt><dd>
+<svg class="symb new" width="44" height="44" viewBox="-108 -108 216 216" aria-label="symbolon, keys match"><path fill="currentColor" d="M-3 -100 A100 100 0 0 0 -3 100 L-3 82 L-30 62 L-3 44 L-3 30 L-24 10 L-3 -8 L-3 -26 L-30 -50 L-3 -70 L-3 -100 Z"/><path fill="currentColor" opacity=".35" d="M3 -100 A100 100 0 0 1 3 100 L3 82 L-24 62 L3 44 L3 30 L-18 10 L3 -8 L3 -26 L-24 -50 L3 -70 L3 -100 Z"/><path fill="none" stroke="#c9a227" stroke-width="7" stroke-linejoin="round" d="M0 -100 L0 -70 L-27 -50 L0 -26 L0 -8 L-21 10 L0 30 L0 44 L-27 62 L0 82 L0 100"/></svg>
+<span class="words">carolina-speaker-magazine-twenty-saturn-wisconsin-gee-kitten</span> <span class="badge verified">matches the installed set</span><br><span class="note">Gold seam = both live key bytes equal the installed pair. The teeth are derived from the same bytes as the words; match them against the phone's half.</span></dd>
+</dl>
+<dl class="facts" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px">
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span></dd>
+<dt>Key binding</dt><dd>
+<svg class="symb" width="44" height="44" viewBox="-108 -108 216 216" aria-label="symbolon, rotation pending"><path fill="currentColor" d="M-6 -100 A100 100 0 0 0 -6 100 L-6 82 L-33 62 L-6 44 L-6 30 L-27 10 L-6 -8 L-6 -26 L-33 -50 L-6 -70 L-6 -100 Z"/><path fill="currentColor" opacity=".35" d="M8 -100 A100 100 0 0 1 8 100 L8 80 L-10 55 L8 38 L8 18 L-14 0 L8 -14 L8 -40 L-10 -58 L8 -76 L8 -100 Z"/></svg>
+<span class="words">harry-cat-finch-five-lion-oklahoma-spring-seven</span> <span class="badge pending">rotation pending</span><br><span class="note">Un-joined halves: the live pair differs from the installed pair.</span></dd>
+</dl>
+<p class="legend">Teeth geometry here is illustrative; the real pattern comes from the vectors.</p>
+</div></div>
+<div class="notes"><b>Permanent: a new domain label in <code>ALL_DOMAIN_LABELS</code> (length pin bumped) + committed cross-language vectors (Swift, TS, optionally Rust).</b>
+<ul><li>Pro: the brand becomes functional in the same release; the seat half is the natural first consumer (0068's own note).</li>
+<li>Con: the label is cut by a UX builder without the phone half in the same session (the vectors must still be Swift-rendered later, by T3 pass 2, from a label it did not author); a permanent identifier rendering lands in a restyle PR.</li></ul></div></div>
+</div></section>
+
+<!-- ============================ W-D 0141 ============================ -->
+<section class="item" id="wd">
+<h2>W-D · 0141 — a recipe launch asks for two folders</h2>
+<p class="q">T4 ships A+: one remembered workspace picker; the app core supplies the conventional harness home where that role binds. The exact requested-kind matrix and both launch frames are in <a href="panes.html#d6">D6</a>. B remains a separate daemon design.</p>
+<div class="cols">
+<div class="col"><div class="label rec">DRAFT — A+ for T4: remembered workspace, conventional harness home</div>
+<div class="frame"><div class="editor pane">
+<h3>Launch <span class="mono">hermes-fn</span> <span class="info" role="img" aria-label="The workspace is remembered by this app. The harness home is ~/.proxenos/recipes/hermes-fn/harness and is kept between launches. The recipe does not store either host path. Concurrent launches share this home; the warning does not prevent a race." title="The workspace is remembered by this app. The harness home is ~/.proxenos/recipes/hermes-fn/harness and is kept between launches. The recipe does not store either host path. Concurrent launches share this home; the warning does not prevent a race.">ⓘ</span></h3>
+<div class="mount-pick"><span class="mount-label">workspace <span class="muted">→ /workspace</span></span>
+<div class="pick-row"><span class="mono picked">~/code/hermes-playground</span><button class="btn small">Choose…</button><button class="btn small">Clear</button></div></div>
+<p class="note warn" style="min-height:18px">hermes-fn-1 is running and already uses this harness folder.</p>
+<div class="actions"><button class="btn primary">Launch</button><button class="btn">Launch &amp; attach</button><button class="btn">Cancel</button></div>
+</div></div>
+<div class="notes">First use: workspace says “no folder chosen”; binding paths require a choice. The harness is never a field or an app override. One app-local name → workspace-path map; the payload home is the permanent shape named in the PRD. T4 writes no metadata, leases or lifecycle state for B. The accepted sharing race remains until B. Windows Native uses %LOCALAPPDATA%\proxenos-recipes\&lt;name&gt;\harness; this is a Unix fixture.</div></div>
+
+<div class="col"><div class="label">DESIGN INPUT — B, daemon-managed homes; not a T4 build frame</div><div class="frame"><h3>Persistent home per recipe</h3><p class="note">The daemon reports each role's realization and managed path. The workspace remains the launch choice. CX-Q01–05 now specify machine-local roots, portable names, retained payloads, a platform lock plus durable lease, and explicit temporary-workspace choice. These are B’s requirements; T4 adds no daemon mechanism.</p></div><div class="notes">The intended transition adopts the T4 payload in place. B recognizes the conventional explicit path as managed and tests both landing orders. N12 still warns on control-directory exposure; that grant weakens the ownership guarantee. Linux/Windows native_vm harnesses remain temporary pending a measured share decision; Windows native already binds. Do not build the earlier two-picker/queued-launch sketch as an approved B workflow.</div></div>
+</div></section>
+
+<!-- ============================ W-E 0045 ============================ -->
+<section class="item" id="we">
+<h2>W-E · 0045 — live relay-selection reload (the A′ upgrade)</h2>
+<p class="q">The Fleet pane's reserved staged-selection slot after the operator changes the relay selection. Default: unchanged — the badge + the restart affordance. Alternative: an "Apply now" that tells the daemon to re-read the one key and reconcile live (a new capability-gated RPC, its own ADR, probably an audit kind).</p>
+<div class="cols">
+<div class="col"><div class="label rec">DRAFT — 0045 stays Open; final workflow in E</div><div class="frame"><table class="data relays"><thead><tr><th>Use</th><th>Relay</th><th>Status</th><th>Health</th></tr></thead><tbody><tr><td><input type="checkbox"></td><td>fsn1</td><td><span class="badge pending">Pending removal</span></td><td>—</td></tr><tr><td><input type="checkbox" checked></td><td>beta</td><td><span class="badge pending">Pending addition</span></td><td>—</td></tr></tbody></table><div class="staged-slot"><span class="badge staged">Relay changes pending</span><button class="btn small">Restart now</button><button class="btn small">Undo saved changes</button></div><p class="note">2 saved changes take effect at the next restart.</p><p class="note">Restarting ends every running sandbox and terminal on this seat.</p></div><div class="notes">See <a href="relay-compare.html">E's authoritative scenes</a> for draft, save, conflict, restart failure and unmanaged-daemon states. The underlying file write must be guarded and atomic; no live-reload RPC is built.</div></div>
+
+<div class="col"><div class="label">ALTERNATIVE — A′: "Apply now" re-reads <code>[mesh].relay_selection</code> and reconciles live</div>
+<div class="frame"><div class="pane">
+<table class="data relays"><thead><tr><th>Authorized relay</th><th>Selected</th><th>Running</th><th>Health</th></tr></thead>
+<tbody><tr><td>agora.fsn1.proxenos.systems</td><td><span class="badge on">selected</span></td><td><span class="badge up">up</span></td><td>42 ms</td></tr>
+<tr><td>relay-beta.proxenos.systems</td><td><span class="badge on">selected</span></td><td><span class="badge">not running</span></td><td>—</td></tr></tbody></table>
+<div class="staged-slot"><span class="badge staged">selection staged</span><button class="btn small primary new">Apply now</button><span class="muted">No restart; running sandboxes keep going.</span></div>
+<p class="note new">A change from <em>no</em> relays to some still needs a restart (the seat has no relay transport to add to until it rebinds).</p>
+</div></div>
+<div class="notes"><b>Permanent: an ADR (the launch-defaults invariant recast: ONE live-reloadable key), a capability-gated RPC (a wire tag), a grant decision (reuse <code>PoolManage</code> or a first mesh-policy grant), probably one audit kind (an applied policy change), the supervisor event arm.</b>
+<ul><li>Pro: the restart cost goes away for the common case.</li>
+<li>Con: four permanent items for one button; the invariant text and the CLAUDE.md checklist line change (operator-only); not cheap by the PRD's reading.</li></ul></div></div>
+</div></section>
+</div></body></html>

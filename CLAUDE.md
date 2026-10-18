@@ -32,12 +32,12 @@ Maintainer notes (stripped from agent context; visible on Read):
 `docs/prds/gortyn/`); phase-6 = Touch ID runtime approval on a local Mac
 (ADR 0034's screenless tier, Accepted 2026-10-07; verdict PASS, `M6.5.jsonl`).
 Release readiness (PR #519) is next.
-Fleet at epoch 29 / grant seq 11 / 5 members (the 2026-09-30 trim moved frigg
+Fleet at epoch 30 / grant seq 12 / 5 members (the 2026-09-30 trim moved frigg
 and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
 stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
 still answer on :22); enforcement `on` at mac-dev — STANDING — off elsewhere,
-so the certs-only re-mint before the certs lapse 2026-11-05 (owed by
-2026-10-29; the standing grants and K_U 2026-12-20) is load-bearing: under
+so the certs-only re-mint before the certs lapse 2026-11-14 (owed by
+2026-11-07; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
 Registered audit kinds total **60**; workspace version **0.29.0** (the
@@ -232,11 +232,13 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   whitespace — refused, never rewritten.
 - A VM-tier env literal is ONE kernel-cmdline token to both readers (R24): no
   whitespace, control, `"`, or character whose UTF-8 holds a byte the guest
-  kernel's `isspace` accepts (0xA0 included); Firecracker's loader also needs
-  ASCII — refused `bad_request` at create.
+  kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
+  create; non-ASCII rides whole on every VM tier, Firecracker included.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
-- Rootless is the default, root the auto-detected fallback (ADR 0008);
-  degraded-host warn/ack is a pre-release step.
+- Rootless is the shipped mode (ADR 0008); root is unsupported for this release.
+  A host missing a probed prerequisite is reported at startup and refuses create
+  typed (`unavailable` + the fix); a known gap is named in the startup posture
+  line (a WARN where the host is degraded) — never a silent unconfined run.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `destroy()` and the native-Linux (container) wall-clock arm close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
@@ -278,9 +280,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
   `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
-- Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups` and
-  `arcbox-vz` version pins (vendored under `third_party/`) are each a security
-  review.
+- Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
+  registry pins (`=0.6.0`) and the `arcbox-vz` pin (`=0.1.6`, vendored under
+  `third_party/`) are each a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
 
@@ -346,6 +348,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
   `disabled` (followups §"Merge queue on `main`").
+- **A deferral found during a phase is an owed item**
+  (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a

@@ -256,8 +256,8 @@ mod tests {
         use SovereigntyClass::*;
         let cases: &[(BackendKind, SovereigntyClass, &str, bool)] = &[
             // Local engine + non-loopback host -> violation.
-            (Mlx, Local, "http://192.168.1.107:8000/v1", true),
-            (Vllm, Local, "http://10.0.0.5:8000/v1", true),
+            (Mlx, Local, "http://192.0.2.107:8000/v1", true),
+            (Vllm, Local, "http://10.0.0.5:8000/v1", true), // private-address: fixture
             (LmStudio, Local, "http://odin.lan:1234/v1", true),
             // Loopback in every spelling passes.
             (Mlx, Local, "http://127.0.0.1:8000/v1", false),
@@ -275,8 +275,8 @@ mod tests {
             ),
             // Either-signal: a hosted kind declared sovereignty-Local, or a
             // local engine declared hosted, is still guarded.
-            (OpenAiCompatible, Local, "http://192.168.1.34:8000/v1", true),
-            (Mlx, HostedTrusted, "http://192.168.1.34:8000/v1", true),
+            (OpenAiCompatible, Local, "http://192.0.2.34:8000/v1", true),
+            (Mlx, HostedTrusted, "http://192.0.2.34:8000/v1", true),
             // Malformed / host-less URLs are normalization's job, not ours.
             (Mlx, Local, "not a url", false),
             (Mlx, Local, "unix:/tmp/backend.sock", false),

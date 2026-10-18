@@ -66,6 +66,16 @@ impl RecipeStore {
         rows.into_iter().map(|(b,)| decode_recipe(&b)).collect()
     }
 
+    /// Every recipe's `name` column, disabled rows included. The column
+    /// mirrors the descriptor blob's name (written together in
+    /// `insert_recipe`).
+    pub async fn list_recipe_names(&self) -> Result<Vec<String>, RecipeError> {
+        let rows: Vec<(String,)> = sqlx::query_as("SELECT name FROM recipes")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(|(n,)| n).collect())
+    }
+
     // ---- writes -------------------------------------------------------------
 
     /// Persist a freshly-assembled recipe (the caller — the registry —

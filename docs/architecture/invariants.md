@@ -1074,13 +1074,16 @@ See also `docs/architecture/sandboxing.md`,
   fixed location — `cgroup_fs_path_for_pid`, which resolves to the familiar path
   for a root daemon. `with_systemd(host_uid != 0)` is persisted into container
   state so create AND delete/kill select the same manager. **Rootless is the
-  default posture and root is the explicit, auto-detected fallback (ADR 0008).**
-  Mode selection is automatic from `host_uid`; the shipped deployment runs `proxd`
-  as a non-root user. Root stays first-class (same coverage, same invariants) as
-  the supported choice for hosts lacking `systemd --user` or the landlock-ABI
-  floor. The operator-facing mode/guarantee reporting + degraded-host
-  warn/ack/fallback behaviour is a pre-release step
-  (release-engineering-followups.md).
+  shipped posture (ADR 0008); root mode is unsupported for this release**
+  (operator, 2026-10-15). Mode selection stays automatic from `host_uid`, and a
+  root daemon WARNs at every start that root is unsupported. The daemon logs the
+  active mode and guarantee once per start (`host_posture::Posture::log`), and
+  `proxenos-doctor sandbox` prints the same report from the same source. A host
+  where a probed prerequisite for its mode is missing refuses `create` with
+  `unavailable` naming the fix, before anything is allocated
+  (`host_posture::classify`); the AppArmor userns restriction is labelled after a
+  failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
+  causes still fail late.
 - **A root daemon mounts the rootfs read-only; a rootless daemon relies on
   landlock.** `oci_spec::build_root(rootfs, host_uid == 0)` sets OCI
   `root.readonly` only for a root daemon. youki 0.6.0's root RO-remount drops the
@@ -1088,18 +1091,14 @@ See also `docs/architecture/sandboxing.md`,
   user namespace — so a rootless daemon cannot mount-RO the rootfs and instead
   relies SOLELY on the entrypoint's landlock RO partitioning
   (`apply_landlock_from_env`, applied unconditionally before any exec, fail-closed
-  on error AND on `NotEnforced`-with-writable-rootfs). This makes rootless
-  rootfs-RO **landlock-ABI-dependent**: full parity with mount-RO requires landlock
-  `AccessFs::Truncate` (ABI 3 / kernel ≥ 6.2); on kernels 5.19–6.1 a `truncate()`
-  on a "read-only" rootfs file is NOT denied. A root daemon keeps BOTH layers
-  (mount-RO is the kernel-VFS primitive; landlock is defence-in-depth); a rootless
-  daemon's headline rootfs-RO is the landlock primitive alone, hence
-  landlock-ABI-dependent. Per ADR 0008 (rootless-default) the **baseline rootfs-RO
-  primitive is landlock**; rootless runs below kernel 6.2 with the truncate
-  residual surfaced (not hard-refused), and a host with no landlock at all falls
-  back to root or requires an explicit acknowledgement — never a silent unconfined
-  run (the entrypoint's `NotEnforced && !rootfs_is_read_only()` check enforces the
-  latter at runtime today; the operator-facing reporting is a pre-release step).
+  on error AND on `NotEnforced`-with-writable-rootfs). Rootless rootfs-RO is
+  NOT mount-RO parity at any Landlock ABI: Landlock cannot restrict metadata
+  writes (chmod, chown, utime, xattrs), which a read-only mount denies, and every
+  container sandbox shares one base-image directory owned by the daemon's user
+  (`docs/future/0277`). On ABI ≥ 3 data writes, creates, unlinks, renames and
+  `truncate()` are denied; on 5.19–6.1 `truncate()` is not (WARNed). A host with
+  no Landlock refuses rootless create `unavailable` (the entrypoint's
+  `NotEnforced && !rootfs_is_read_only()` exit 64 remains the runtime backstop).
   The entrypoint additionally grants landlock **file-RW (+ truncate + device-ioctl)**
   on the standard OCI default device nodes plus the devpts instance (`/dev/null`,
   `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
@@ -1151,7 +1150,7 @@ See also `docs/architecture/sandboxing.md`,
     `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
     keeps its own check for direct planning callers) and HCS `create`;
   - `guest_kernel_cmdline`, so the measured line refuses as create would.
-  The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
+  The refusal is `bad_request`, through `InvalidSpec` ("invalid sandbox spec"). It
   names the `{:?}`-escaped path and the rule, and an offending character by code
   point. A path over the byte bound is named by its first 64 characters and its
   length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
@@ -1202,21 +1201,21 @@ See also `docs/architecture/sandboxing.md`,
   (Unicode) and the guest kernel's own `next_arg` (byte-wise Latin-1 `isspace` —
   0x09–0x0D, 0x20 and 0xA0 — with `"` as a quote). `validate_cmdline_env_literal`,
   run by `guest_env_literals` for every VM shape before the VM exists, refuses as
-  `bad_request` (`InvalidLimits`, naming the entry, never echoing the value): a
+  `bad_request` (`InvalidSpec`, naming the entry, never echoing the value): a
   `NAME` outside `[A-Za-z_][A-Za-z0-9_]*`; a value holding whitespace
   (`char::is_whitespace`) or a control character; a `"`, which joins every token
   after it so the VM does not boot; or a character whose UTF-8 holds a byte the
   kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
-  is user text, and other non-ASCII (`José`) reads whole to both readers. On
-  Firecracker alone, whose command-line loader (linux-loader's `Cmdline`) takes
-  only printable ASCII, `guest_env_literals` also refuses a non-ASCII literal,
-  typed, before the VMM is asked (`future/0187`). The container tier carries
+  is user text, and other non-ASCII (`José`) reads whole to both readers, on
+  every VM tier: the shipped Firecracker VMM (v1.16.2) carries it whole too
+  (measured 2026-10-15; `future/0187`). The container tier carries
   literals in the OCI env vector and is unaffected. Pinned by
   `a_value_that_could_forge_a_cmdline_token_is_refused`,
   `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
-  `firecracker_refuses_a_literal_its_loader_cannot_carry` and
-  `an_admitted_literal_is_one_token_to_both_readers`.
+  `every_vm_shape_carries_a_non_ascii_literal`,
+  `an_admitted_literal_is_one_token_to_both_readers` and the Firecracker live
+  arm `live_fc_carries_a_non_ascii_env_literal`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -1957,7 +1956,7 @@ See also `docs/architecture/sandboxing.md`,
   tier's tmpfs mounts are. AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
-  the existing `FeatureUnsupported` error. The check compares POSIX path
+  `InvalidSpec`. The check compares POSIX path
   components after folding `.`/`..` and the shipped `/var/run` → `/run` alias
   as each component is visited, so `/var/run/..` denotes `/`. `/run/proxenos-data`
   is outside this reservation. This is a declared-path policy; it does not
@@ -2309,10 +2308,10 @@ See also `docs/architecture/sandboxing.md`,
   Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
   recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
   caller-supplied `impl Fn(MountRole) -> MountRealization`, consulted once per declared
-  role, and the kernel's `launch_realization(linux, kind, role, path_supplied)` is that
-  function. It takes the platform as an ARGUMENT rather than reading `cfg!` inline so the
-  Linux arms unit-test on every CI lane, and it lives in the KERNEL caller so
-  `proxenos-recipes` stays cfg-free. The matrix:
+  role, and `proxenos-recipes`' `launch_realization(linux, windows, kind, role,
+  path_supplied)` is that function, called by both the kernel and the app core. It takes
+  the platform as ARGUMENTS rather than reading `cfg!` inline, so every platform arm
+  unit-tests on every CI lane and `proxenos-recipes` stays cfg-free. The matrix:
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
   - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.
@@ -4580,12 +4579,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   emit byte-identically and the six hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
   `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
-  also traced regardless of the sink, so the emission LEVEL follows the
-  attribution: slot-attributed lines emit at `debug` (below the binary's `info`
-  default) and slot-less lines at `info`. Unsetting `events_jsonl` is therefore
-  half the ZDR mitigation and the filter is the other half — a hosted deployment
-  running at `debug` on a persistent journal retains the paying roster with the
-  sink off. `membership_is_empty`
+  also traced regardless of the sink, at `debug`. The journal subscriber
+  (`logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move: below
+  `error` it admits only agora's own targets (`agora`, `proxenos_agora*`); it
+  prints no span fields; and it prints only the fields named in its allow-list
+  of identity-free names (`JOURNAL_FIELDS`), on every line, at every level, so a
+  device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
+  unlisted name) never reaches it. So unsetting `events_jsonl` keeps the paying
+  roster off disk at any filter. An
+  identifier written into a message's text is not covered; the build-time
+  identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
   closed. Everything is RAM-only; the ZDR guard stays green (no
   `proxenos-store`/`proxenos-audit` edge). Config: `[relay.entitlement]` (an

@@ -38,7 +38,8 @@
 //! # 3. CGNAT window LAST (>= 15 min): WG OFF first (operator), then:
 //! cargo run --bin m14 -- drive cgnat --phases ~/m14-fleet/phases.jsonl \
 //!   --proxd ../../target/debug/proxd --state-dir ~/m14-fleet/mac/state \
-//!   --log ~/m14-fleet/logs/mac.log --minutes 15
+//!   --log ~/m14-fleet/logs/mac.log --minutes 15 --lan-probe LAN-HOST:22
+//! #  (--lan-probe: any home-LAN host:port that answers only over WG/LAN)
 //! # 4. WG back ON; rsync each box's <node>.log into ~/m14-fleet/logs/; then:
 //! cargo run --bin m14 -- aggregate --logs ~/m14-fleet/logs \
 //!   --phases ~/m14-fleet/phases.jsonl --artifacts ~/m14-artifacts \
@@ -357,7 +358,7 @@ fn drive_cgnat(flags: &Flags) -> anyhow::Result<()> {
     let state_dir = PathBuf::from(flags.require("state-dir")?);
     let log_path = PathBuf::from(flags.require("log")?);
     let minutes = flags.minutes("minutes", 15);
-    let lan_probe = flags.get_or("lan-probe", "192.168.1.107:22");
+    let lan_probe = flags.require("lan-probe")?;
     let relay_probe = flags.get_or("relay-probe", "fsn1.relay.proxenos.systems:443");
 
     // THE WG HAZARD, made structural: if the LAN answers, the tunnel (or the

@@ -267,7 +267,7 @@ fn guest_mount_path_bounds_non_utf8_refusals_without_lossy_conversion() {
                     GuestChannels::default(),
                 );
                 assert!(
-                    matches!(result, Err(SandboxError::FeatureUnsupported(message)) if message == refusal)
+                    matches!(result, Err(SandboxError::InvalidSpec(message)) if message == refusal)
                 );
             }
         }
@@ -352,7 +352,7 @@ fn every_vm_shape_refuses_each_rule_with_the_validators_text() {
                     mount.clone(),
                 ];
                 match guest_kernel_cmdline(shape, &spec(mounts), GuestChannels::default()) {
-                    Err(SandboxError::FeatureUnsupported(message)) => {
+                    Err(SandboxError::InvalidSpec(message)) => {
                         assert_eq!(message, expected, "{shape:?} {mount:?}")
                     }
                     other => panic!("{shape:?} {mount:?}: expected {expected:?}, got {other:?}"),

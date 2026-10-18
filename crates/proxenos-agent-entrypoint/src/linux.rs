@@ -116,6 +116,11 @@ pub fn run() {
         eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
         std::process::exit(64);
     }
+    // future/0195: the exec cgroup (the memory ceiling, and the spec's
+    // `pids_max` when passed) on the Firecracker and macOS guests. Here,
+    // before landlock (which would deny the cgroup writes) and the in-guest
+    // seccomp (which denies mount(2)), while still single-threaded.
+    apply_exec_cgroup_from_cmdline();
     // byzantion/8.2: the Firecracker micro-VM guest arms the FULL in-guest
     // MAC stack itself — there is no OCI runtime inside the VM to install
     // no_new_privs + seccomp the way libcontainer does on the container
@@ -273,8 +278,10 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // kernel 6.2): without it, `truncate(path, 0)` can modify a file that
     // is otherwise "read-only" by ruleset. A root daemon also mounts the
     // rootfs read-only, so this gap is moot there; a ROOTLESS daemon
-    // relies on landlock alone, so honouring Truncate where available is
-    // what brings rootless rootfs-RO up to mount-RO parity (ABI >= 3).
+    // relies on landlock alone, so honouring Truncate where available
+    // closes the data-write gap (ABI >= 3). It is NOT mount-RO parity:
+    // landlock cannot restrict metadata writes (chmod, chown, utime,
+    // xattrs), which a read-only mount denies (docs/future/0277).
     // See docs/architecture/invariants.md (rootless RO).
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
@@ -569,6 +576,220 @@ fn apply_env_from_cmdline() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The cgroup every exec child joins on the Firecracker and macOS guests
+/// (future/0195): a memory ceiling, and `pids.max = n` when the backend
+/// passed `proxenos.pids_max=<n>`, over the execs and everything they fork.
+/// PID 1 and its own threads stay outside it, so a process tree that holds
+/// the limit cannot stop the next exec from being spawned (a fork is refused
+/// at the limit, a migration into the cgroup is not), which the container
+/// tier, where init shares the cgroup, cannot say.
+///
+/// Enforced on Firecracker only. There an exec has no capability (future/0182)
+/// and the in-guest landlock leaves `/sys` read-only, so it can neither raise
+/// the limits nor move itself out. On macOS the cgroup is ADVISORY: an exec
+/// is guest root with every capability and no landlock or seccomp (the
+/// deferred in-guest posture of future/0011), so it can rewrite `pids.max` or
+/// `memory.max` or leave the cgroup. It still stops a runaway that does not
+/// go looking for it, which is the case it was measured against.
+const EXEC_CGROUP: &str = "/sys/fs/cgroup/proxenos-exec";
+
+/// What the exec cgroup's `memory.max` leaves the rest of the guest: the
+/// kernel and PID 1, which must stay able to answer the next exec. Without a
+/// memory ceiling a task limit cannot keep a small guest alive: a runaway of
+/// 2 MB processes in a seeded 4 GiB AVF guest at `pids.max` 4,096 froze it
+/// (one exec took 597 s, 26 MB free); with the ceiling at MemTotal − 256 MiB
+/// the same runaway is OOM-killed inside the cgroup, the slowest exec took
+/// 21 s and the guest was back to one task 1.1 s after a kill. A 512 MiB
+/// reserve measured no better, and a seeded tokio build and test run were
+/// unchanged under the ceiling (2026-10-13, rr-t7b). A guest under 2 GiB
+/// keeps an eighth of its RAM instead ([`exec_memory_ceiling`]), so a
+/// test-sized guest is not capped at nothing; that bound is a guard, not a
+/// measurement.
+const EXEC_MEMORY_RESERVE_BYTES: u64 = 256 << 20;
+
+/// The exec cgroup's `memory.max` for a guest of `total` bytes: all but
+/// [`EXEC_MEMORY_RESERVE_BYTES`], or all but an eighth on a guest under
+/// 2 GiB.
+fn exec_memory_ceiling(total: u64) -> u64 {
+    total - EXEC_MEMORY_RESERVE_BYTES.min(total / 8)
+}
+
+/// `EXEC_CGROUP/cgroup.procs`, opened before landlock arms and kept for
+/// PID 1's life; each exec child writes "0" to it in `pre_exec`
+/// ([`join_exec_cgroup`]). cgroup v2 checks a migration against the
+/// credentials the file was OPENED with (kernel 5.16+), so the write still
+/// works after the Firecracker capability drop. Set at most once, in the
+/// single-threaded prelude; unset means no exec cgroup (the HCS guest, the
+/// container tier, or a guest whose kernel has neither controller).
+static EXEC_CGROUP_PROCS: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+/// Set up the exec cgroup on the Firecracker and macOS guests (transport
+/// `vsock`): always the memory ceiling (see `EXEC_MEMORY_RESERVE_BYTES`),
+/// which the guest derives from its own RAM, and `pids.max` when the backend
+/// passed a `proxenos.pids_max` token. The token is an internal
+/// daemon-to-guest carrier between one proxd and the guest image built into
+/// it: an absent token means no task limit, never no memory ceiling, so a
+/// recipe without `pids_max` still cannot freeze its guest. The HCS guest
+/// (`hvsock`) gets neither yet: its kernel's controllers are unchecked
+/// (future/0195). A guest that cannot apply one (no controller in its
+/// kernel) says so on the console and serves without it: both protect the
+/// guest from its own workload, and a guest that refused to boot over them
+/// would turn a kernel gap into an outage.
+fn apply_exec_cgroup_from_cmdline() {
+    let cmdline = read_proc_cmdline();
+    let toks = parse_cmdline(&cmdline);
+    if toks.get("proxenos.transport") != Some(&"vsock") {
+        return;
+    }
+    let pids_max = toks
+        .get("proxenos.pids_max")
+        .and_then(|raw| match raw.parse::<u32>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                eprintln!(
+                    "proxenos-agent-entrypoint: bad proxenos.pids_max value {raw:?}; no task limit"
+                );
+                None
+            }
+        });
+    match setup_exec_cgroup(pids_max) {
+        Ok(procs) => {
+            let _ = EXEC_CGROUP_PROCS.set(procs);
+        }
+        Err(e) => eprintln!(
+            "proxenos-agent-entrypoint: exec cgroup NOT set up: {e}; execs run without a \
+             task limit or a memory ceiling"
+        ),
+    }
+}
+
+fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
+    let root = std::path::Path::new("/sys/fs/cgroup");
+    // Neither guest's boot mounts cgroup2 (no systemd); sysfs provides the
+    // mountpoint whenever the kernel has cgroups.
+    if !root.join("cgroup.controllers").exists() {
+        mount_one(
+            "cgroup2",
+            "/sys/fs/cgroup",
+            "cgroup2",
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+            None,
+        )?;
+    }
+    let controllers = std::fs::read_to_string(root.join("cgroup.controllers"))
+        .map_err(|e| format!("read cgroup.controllers: {e}"))?;
+    let has = |c: &str| controllers.split_whitespace().any(|x| x == c);
+    let pids = match pids_max {
+        Some(n) if has("pids") => Some(n),
+        Some(n) => {
+            eprintln!(
+                "proxenos-agent-entrypoint: pids limit {n} NOT applied: the guest kernel has \
+                 no pids controller; execs run without it"
+            );
+            None
+        }
+        None => None,
+    };
+    // Each limit stands without the other: the pids enable fails the setup
+    // as before, the memory enable is best-effort with one console line.
+    if pids.is_none() && !has("memory") {
+        return Err(format!(
+            "nothing to apply (cgroup.controllers: {:?})",
+            controllers.trim()
+        ));
+    }
+    let memory = enable_exec_controllers(
+        |c| std::fs::write(root.join("cgroup.subtree_control"), c),
+        pids.is_some(),
+        has("memory"),
+    )?;
+    match std::fs::create_dir(EXEC_CGROUP) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("mkdir {EXEC_CGROUP}: {e}")),
+    }
+    let cg = std::path::Path::new(EXEC_CGROUP);
+    if let Some(max) = pids {
+        std::fs::write(cg.join("pids.max"), max.to_string())
+            .map_err(|e| format!("write pids.max = {max}: {e}"))?;
+    }
+    if memory && let Err(e) = cap_exec_memory(cg) {
+        eprintln!("proxenos-agent-entrypoint: exec memory ceiling NOT applied: {e}");
+    }
+    // std opens O_CLOEXEC: no exec inherits a writable cgroup descriptor.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(cg.join("cgroup.procs"))
+        .map_err(|e| format!("open cgroup.procs: {e}"))
+}
+
+/// Enable the exec cgroup's controllers in the root's `subtree_control`
+/// through `write`: `+pids` first when a limit is to apply (its failure fails
+/// the setup), then `+memory` when the kernel has the controller,
+/// best-effort: a missing or refused memory controller is one console line,
+/// and the pids limit still applies. Returns whether the memory ceiling can
+/// be written.
+fn enable_exec_controllers(
+    mut write: impl FnMut(&str) -> io::Result<()>,
+    pids: bool,
+    memory_present: bool,
+) -> Result<bool, String> {
+    if pids {
+        write("+pids").map_err(|e| format!("enable +pids: {e}"))?;
+    }
+    if !memory_present {
+        eprintln!(
+            "proxenos-agent-entrypoint: exec memory ceiling NOT applied: the guest kernel has \
+             no memory controller"
+        );
+        return Ok(false);
+    }
+    match write("+memory") {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            eprintln!(
+                "proxenos-agent-entrypoint: exec memory ceiling NOT applied: enable +memory: {e}"
+            );
+            Ok(false)
+        }
+    }
+}
+
+fn cap_exec_memory(cg: &std::path::Path) -> Result<(), String> {
+    let meminfo =
+        std::fs::read_to_string("/proc/meminfo").map_err(|e| format!("read /proc/meminfo: {e}"))?;
+    let total_kib: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .ok_or("no MemTotal in /proc/meminfo")?;
+    let ceiling = exec_memory_ceiling(total_kib.saturating_mul(1024));
+    std::fs::write(cg.join("memory.max"), ceiling.to_string())
+        .map_err(|e| format!("write memory.max = {ceiling}: {e}"))
+}
+
+/// Make an exec child join [`EXEC_CGROUP`] before it execs, when a limit is
+/// set. A failed join fails the spawn: once the limit applies to this guest,
+/// no exec runs outside it.
+fn join_exec_cgroup(cmd: &mut Command) {
+    let Some(procs) = EXEC_CGROUP_PROCS.get() else {
+        return;
+    };
+    let fd = procs.as_raw_fd();
+    // SAFETY (pre_exec): runs in the forked child before exec and makes one
+    // async-signal-safe `write(2)` on a descriptor PID 1 holds open for its
+    // whole life (the static above is never dropped). "0" names the writer,
+    // so the child migrates itself.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::write(fd, b"0".as_ptr().cast(), 1) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Collect cmdline tokens whose key is `<prefix><index>` into
@@ -899,7 +1120,8 @@ fn pump_bytes<R: Read + ?Sized, W: Write + ?Sized>(src: &mut R, dst: &mut W) -> 
 /// SIGTERM/SIGINT handler for the PID-1 init: exit immediately. Only
 /// `_exit` is async-signal-safe, which is all we need — when init exits,
 /// the kernel SIGKILLs every other process in the PID namespace, so no
-/// explicit child reaping is required here.
+/// explicit child reaping is required at shutdown. Orphans adopted while
+/// serving are `crate::reaper`'s.
 extern "C" fn on_termination_signal(_sig: libc::c_int) {
     // SAFETY: `_exit` is async-signal-safe and the only call made from
     // this handler.
@@ -947,7 +1169,18 @@ fn daemon_main() -> Result<(), String> {
     // here. Started after identity discovery so they know the transport —
     // and so the Linux-only cap-drop runs while still single-threaded,
     // before the control connection spawns anything.
-    start_relays(identity.transport);
+    // future/0182: the Firecracker guest's PID 1 serves capless, as the
+    // container tier's init does. The FC signal is the in-guest MAC token,
+    // never an env var; AVF and HCS keep their posture (future/0011).
+    #[cfg(target_arch = "x86_64")]
+    let armed_guest = seccomp_allowlist_requested();
+    #[cfg(not(target_arch = "x86_64"))]
+    let armed_guest = false;
+    start_relays(identity.transport, armed_guest);
+
+    // future/0192: collect adopted orphans for the sandbox's life. Started
+    // after `start_relays`, whose capability drop needs a single thread.
+    crate::reaper::start();
 
     let mut stream = DaemonStream::connect(identity.transport)?;
 
@@ -1687,8 +1920,10 @@ fn handle_exec_request(
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    join_exec_cgroup(&mut cmd);
 
-    let mut child = match cmd.spawn() {
+    // The claim keeps the reaper off this child's status until `wait`.
+    let (mut child, claim) = match crate::reaper::spawn_owned(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             // A spawn failure MUST still produce a report: the daemon
@@ -1746,6 +1981,7 @@ fn handle_exec_request(
     });
 
     let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    drop(claim);
     let _ = stdout_handle.join();
     let _ = stderr_handle.join();
 
@@ -2084,8 +2320,10 @@ fn run_tty_exec(
             Ok(())
         });
     }
+    join_exec_cgroup(&mut cmd);
 
-    let mut child = match cmd.spawn() {
+    // The claim keeps the reaper off this child's status until `wait`.
+    let (mut child, claim) = match crate::reaper::spawn_owned(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             if let Ok(mut map) = registry.lock() {
@@ -2107,6 +2345,7 @@ fn run_tty_exec(
     });
 
     let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    drop(claim);
     // Bounded drain: normally the reader hits EIO right after the
     // child dies and signals done immediately. If a grandchild still
     // holds the slave open the master never EOFs — don't wait
@@ -2252,10 +2491,11 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 /// **Linux container** path the daemon grants it to a relay-wired init
 /// (egress and/or inference) for exactly this bring-up (every unwired
 /// sandbox stays capless) and the caller drops it immediately afterward
-/// ([`drop_all_capabilities`], `Transport::Uds`-gated in
-/// [`start_relays`]); on the **AVF guest**
-/// the entrypoint is VM-root and already holds it ambiently — no grant, no
-/// drop (the VM boundary is the isolation; `docs/future/0011`).
+/// ([`drop_all_capabilities`], gated in [`start_relays`]); on the **VM
+/// guests** the entrypoint is VM-root and already holds it — no grant. The
+/// Firecracker guest drops every capability right after (future/0182); the
+/// AVF and HCS guests keep them (the VM boundary is the isolation;
+/// `docs/future/0011`).
 fn bring_up_loopback() -> io::Result<()> {
     // `struct ifreq` laid out for the flags ioctls. The real struct is
     // `ifr_name[IFNAMSIZ]` followed by a 16-byte union; for
@@ -2313,12 +2553,13 @@ fn bring_up_loopback() -> io::Result<()> {
 /// Drop ALL capabilities from this (single-threaded) process: clear the
 /// calling thread's effective / permitted / inheritable sets via `capset`.
 ///
-/// The **Linux container** relay path calls this right after
-/// [`bring_up_loopback`] (and ONLY there — it is `Transport::Uds`-gated in
-/// [`start_relays`]) so the `CAP_NET_ADMIN` the daemon granted a
-/// relay-wired init to bring `lo` up is not retained for the init's
-/// serving life — the init needs no caps to pump relay bytes or dispatch
-/// the control channel. The AVF guest does NOT call this: it is VM-root by
+/// Called from [`start_relays`] only. The **Linux container** relay path
+/// calls it right after [`bring_up_loopback`] so the `CAP_NET_ADMIN` the
+/// daemon granted a relay-wired init to bring `lo` up is not retained for
+/// the init's serving life — the init needs no caps to pump relay bytes or
+/// dispatch the control channel. The **Firecracker guest** calls it on
+/// every boot, after [`drop_bounding_and_ambient_capabilities`]
+/// (future/0182). The AVF and HCS guests do NOT: they are VM-root by
 /// design, and the VM boundary is the isolation (`docs/future/0011`).
 ///
 /// A thread may always shrink its own cap sets (no `CAP_SETPCAP` needed),
@@ -2326,10 +2567,10 @@ fn bring_up_loopback() -> io::Result<()> {
 /// permitted, so the cap can never be re-raised into effective (that would
 /// need it in permitted, or `CAP_SETPCAP` to add it — neither of which we
 /// have); even a later user-namespace escape finds an empty
-/// effective+permitted set. The bounding set is left as the daemon set it
-/// (`{CAP_NET_ADMIN}`): emptying it needs `CAP_SETPCAP`, and it is inert
-/// anyway — with NNP set, file caps can't elevate an exec, and a cleared
-/// permitted set can't be re-grown. Being single-threaded here, clearing
+/// effective+permitted set. On the container tier the bounding set is left
+/// as the daemon set it (`{CAP_NET_ADMIN}`): emptying it needs
+/// `CAP_SETPCAP`, and it is inert anyway — with NNP set, file caps can't
+/// elevate an exec, and a cleared permitted set can't be re-grown. Being single-threaded here, clearing
 /// this thread's sets means every thread/child spawned afterward inherits
 /// the empty set.
 fn drop_all_capabilities() -> io::Result<()> {
@@ -2371,6 +2612,38 @@ fn drop_all_capabilities() -> io::Result<()> {
     Ok(())
 }
 
+/// Empty this (single-threaded) process's ambient and bounding capability
+/// sets — the Firecracker guest's PID 1 only (future/0182), which holds
+/// CAP_SETPCAP until [`drop_all_capabilities`] runs. `PR_CAPBSET_DROP`
+/// answers `EINVAL` past the kernel's last capability, which ends the walk;
+/// any other error fails the drop.
+fn drop_bounding_and_ambient_capabilities() -> io::Result<()> {
+    // SAFETY: prctl with scalar arguments only.
+    if unsafe {
+        libc::prctl(
+            libc::PR_CAP_AMBIENT,
+            libc::PR_CAP_AMBIENT_CLEAR_ALL,
+            0,
+            0,
+            0,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    for cap in 0..64 {
+        // SAFETY: prctl with scalar arguments only.
+        if unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() == Some(libc::EINVAL) && cap > 0 {
+                return Ok(());
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 /// Best-effort thread count for this process, via `/proc/self/task`.
 ///
 /// Used to guard the single-threaded precondition of the per-thread cap
@@ -2407,63 +2680,75 @@ fn own_thread_count() -> Option<usize> {
 /// Best-effort: missing env vars (nothing wired) or a bind failure
 /// return quietly — the harness then lacks that path (fail-closed). Each
 /// accept loop runs on a detached thread for the process lifetime.
-fn start_relays(transport: Transport) {
+fn start_relays(transport: Transport, armed_guest: bool) {
     let egress_addr = std::env::var("PROXENOS_EGRESS_PROXY").ok();
     let inference_addr = std::env::var("PROXENOS_INFERENCE_LISTEN").ok();
     let agent_path = agent_listen_path(transport, std::env::var("PROXENOS_AGENT_LISTEN").ok());
-    if egress_addr.is_none() && inference_addr.is_none() && agent_path.is_none() {
-        return;
-    }
-    // The sandbox `lo` is administratively DOWN on BOTH backends — youki
-    // 0.6.0 leaves the container netns `lo` down (unlike runc), and the
-    // fresh AVF guest has no init to bring it up — so dialing any loopback
-    // relay address fails ENETUNREACH. Bring `lo` up before binding.
+    let tcp_relays = egress_addr.is_some() || inference_addr.is_some();
+    // The sandbox `lo` is administratively DOWN on every backend — youki
+    // 0.6.0 leaves the container netns `lo` down (unlike runc), and a fresh
+    // VM guest has no init to bring it up — so dialing any loopback relay
+    // address fails ENETUNREACH. Bring `lo` up before binding (and, on both
+    // Linux tiers, before the capability drop below takes CAP_NET_ADMIN).
     // Best-effort: log and continue on failure — that yields fail-closed
     // relays (unreachable), not a retained capability. Only the two TCP
     // relays need it; the agent arm is a filesystem socket.
-    if (egress_addr.is_some() || inference_addr.is_some())
-        && let Err(e) = bring_up_loopback()
-    {
+    if tcp_relays && let Err(e) = bring_up_loopback() {
         eprintln!("proxenos-agent-entrypoint: bring up lo for relays: {e}");
     }
-    // Cap-drop is the Linux-container path ONLY. There the relay env vars
-    // are set exactly when the daemon wired the channel(s), which is exactly
-    // when `capabilities_for` granted this init a transient `CAP_NET_ADMIN`
-    // for the `lo` bring-up above (the grant condition is egress-wired OR
-    // inference-wired — the same disjunction as this function's early
-    // return on the container transport, where `agent_path` is `None` by
-    // construction) — so drop ALL caps now and the init serves its whole
-    // life at zero caps (matching the unwired lockdown), the relay threads +
-    // every exec child inheriting nothing.
+    // Which inits drop, and why the gate is the transport and the FC
+    // signal, NEVER the env vars (the VM backends set them too):
     //
-    // On the AVF guest (`Transport::Vsock`) the entrypoint is real root in
-    // the VM with a full cap set and NO daemon cap-grant: the VM boundary is
-    // the isolation, and in-guest hardening is the deferred docs/future/0011
-    // decision — so we must NOT drop here. The gate is the transport, NEVER
-    // the env vars (the macOS backend sets them too), so it can't be hoisted
-    // unconditionally into run_daemon.
-    if let Transport::Uds = transport {
+    // - Linux container (`Transport::Uds`): the relay env vars are set
+    //   exactly when the daemon wired the channel(s), which is exactly when
+    //   `capabilities_for` granted this init a transient `CAP_NET_ADMIN` for
+    //   the `lo` bring-up above (the grant condition is egress-wired OR
+    //   inference-wired; `agent_path` is `None` on this transport by
+    //   construction) — so drop ALL caps now and the init serves its whole
+    //   life at zero caps (matching the unwired lockdown).
+    // - Firecracker guest (`armed_guest`, future/0182): PID 1 is guest root
+    //   with the full set and no daemon grant. After the prelude (mounts,
+    //   the pids cgroup, `lo`) nothing it does needs one, so it ALWAYS drops,
+    //   the bounding and ambient sets too: a uid-0 exec gets permitted =
+    //   bounding back, so clearing the thread's sets alone would hand every
+    //   exec the full set again (no_new_privs' no-gain rule is the only other
+    //   thing in the way).
+    // - AVF and HCS guests: real root in the VM, the VM boundary is the
+    //   isolation, and in-guest hardening is the deferred docs/future/0011
+    //   decision — no drop.
+    let drop_caps = match transport {
+        Transport::Uds => tcp_relays,
+        Transport::Vsock { .. } => armed_guest,
+    };
+    if drop_caps {
         // The drop is per-thread (`capset(pid=0)`); it covers the whole
         // process only because we are SINGLE-THREADED here: run() →
         // run_daemon() up to this point is straight-line syscalls
-        // (mount_shares_from_cmdline, apply_landlock_from_env,
-        // install_termination_handlers, discover_identity) that spawn no
-        // threads; the relay threads are spawned below, AFTER the drop. Guard
-        // that load-bearing invariant: if we can observe >1 thread, a
-        // sibling would retain the cap — refuse to serve rather than leak it.
+        // (mount_shares_from_cmdline, apply_exec_cgroup_from_cmdline,
+        // apply_landlock_from_env, install_termination_handlers,
+        // discover_identity) that spawn no threads; the relay threads and
+        // the reaper are spawned AFTER the drop. Guard that load-bearing
+        // invariant: if we can observe >1 thread, a sibling would retain the
+        // caps — refuse to serve rather than leak them.
         if let Some(n) = own_thread_count()
             && n > 1
         {
             eprintln!(
                 "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
-                 serve relays (CAP_NET_ADMIN could persist on a sibling thread)"
+                 serve (a sibling thread would keep its capabilities)"
             );
             std::process::exit(64);
         }
         // Security-critical: a failed drop means we would serve while still
-        // holding CAP_NET_ADMIN, so abort rather than continue.
+        // holding capabilities, so abort rather than continue. The bounding
+        // set first: emptying it needs CAP_SETPCAP, which the capset below
+        // takes away.
+        if armed_guest && let Err(e) = drop_bounding_and_ambient_capabilities() {
+            eprintln!("proxenos-agent-entrypoint: drop bounding/ambient caps: {e}");
+            std::process::exit(64);
+        }
         if let Err(e) = drop_all_capabilities() {
-            eprintln!("proxenos-agent-entrypoint: drop caps after lo bring-up: {e}");
+            eprintln!("proxenos-agent-entrypoint: drop caps: {e}");
             std::process::exit(64);
         }
     }
@@ -2774,6 +3059,71 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The controller enables: pids first (a failure fails the setup), memory
+    /// best-effort, so a refused memory controller leaves the pids limit on.
+    #[test]
+    fn a_refused_memory_controller_leaves_the_pids_limit_on() {
+        let mut written = Vec::new();
+        let memory = enable_exec_controllers(
+            |c| {
+                written.push(c.to_string());
+                if c == "+memory" {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(())
+                }
+            },
+            true,
+            true,
+        );
+        assert_eq!(memory, Ok(false), "a refused +memory is not a failure");
+        assert_eq!(
+            written,
+            ["+pids", "+memory"],
+            "pids enabled on its own first"
+        );
+        let refused_pids = enable_exec_controllers(
+            |c| {
+                if c == "+pids" {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(())
+                }
+            },
+            true,
+            true,
+        );
+        assert!(
+            refused_pids.is_err(),
+            "a refused +pids still fails the setup"
+        );
+        let mut only_memory = Vec::new();
+        assert_eq!(
+            enable_exec_controllers(
+                |c| {
+                    only_memory.push(c.to_string());
+                    Ok(())
+                },
+                false,
+                true
+            ),
+            Ok(true)
+        );
+        assert_eq!(only_memory, ["+memory"]);
+    }
+
+    /// The exec memory ceiling leaves 256 MiB from 2 GiB up and an eighth
+    /// below, so a small guest's execs are never capped at nothing.
+    #[test]
+    fn exec_memory_ceiling_keeps_a_reserve_and_never_reaches_zero() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(exec_memory_ceiling(4096 * MIB), 3840 * MIB);
+        assert_eq!(exec_memory_ceiling(2048 * MIB), 1792 * MIB);
+        assert_eq!(exec_memory_ceiling(256 * MIB), 224 * MIB);
+        assert_eq!(exec_memory_ceiling(128 * MIB), 112 * MIB);
+        assert_eq!(exec_memory_ceiling(0), 0);
+    }
 
     #[test]
     fn parse_cmdline_empty_string() {

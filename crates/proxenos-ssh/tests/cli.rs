@@ -647,8 +647,8 @@ Match host "*.mesh,!*$*,!*`*,!*\"*"
 /// ONE escaped stderr line, before any daemon discovery — where `known-hosts`
 /// still answers "not ours" (exit 0) for a plain name that is not a uuid
 /// (`a_non_uuid_token_answers_before_any_connect`). Each row is a token a
-/// hostile `HostName` could put into `%h` — or, `fe80::1%en0`, an operator's
-/// own name under a broader Match, refused all the same by decision.
+/// hostile `HostName` could put into `%h` — or, a zoned IPv6 link-local, an
+/// operator's own name under a broader Match, refused all the same by decision.
 #[test]
 fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
     let refused = [
@@ -664,7 +664,7 @@ fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
         "ü.mesh",
         // Not `.mesh`, and refused all the same (`HostRefusal::NotPlain`).
         "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.me\"sh",
-        "fe80::1%en0",
+        "fe80::1%en0", // private-address: fixture
     ];
     for sub in ["dial", "known-hosts"] {
         for (host, end) in refused.iter().flat_map(|h| HOST_SPELLINGS.map(|e| (*h, e))) {

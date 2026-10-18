@@ -770,6 +770,9 @@ impl proxenos_recipes::RecipeRegistry for Recipes {
     ) -> Result<Vec<proxenos_recipes::HarnessRecipe>, proxenos_recipes::RecipeError> {
         Ok(self.0.lock().unwrap().clone())
     }
+    async fn list_recipe_names(&self) -> Result<Vec<String>, proxenos_recipes::RecipeError> {
+        unreachable!("the sheet never launches a recipe")
+    }
     async fn register_recipe(
         &self,
         _: proxenos_recipes::HarnessRecipe,

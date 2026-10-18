@@ -1,0 +1,6 @@
+2026-10-14T05:03:07Z proxd pid 61401 socket /private/tmp/lp0141b.ejUeK4/macos/preB/run/proxenos-501.sock
+2026-10-14T05:03:13Z preB-omitted (shows why the pair's input is explicit)
+2026-10-14T05:03:13Z pair-A: explicit --harness, holds until release-P
+2026-10-14T05:03:26Z pair-B: the SAME explicit input
+2026-10-14T05:03:44Z release-P touched
+2026-10-14T05:03:50Z proxd 61401 stopped

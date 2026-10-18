@@ -1,12 +1,16 @@
 # PRD: release-readiness — from gortyn/phase-6 to the internal TestFlight beta and the public release
 
-> **Status:** PLANNED (2026-10-06). Nothing built. Written by the
-> release-readiness S0 session (Opus 5.5) from the plan approved on
-> 2026-10-05. That plan was made in a Fable 5.1 session from six Sonnet
-> inventories (the open `future/` items, the release-engineering follow-ups
-> checked against the tree, the Apple-account bindings, the approval seams,
-> the UX surfaces) and two Opus designs, then reviewed by a fresh-context
-> Opus pass whose 3 blockers and 11 majors are applied here.
+> **Status:** IN PROGRESS (2026-10-18). A plan plus the record of what has
+> merged: R1–R4 (into `release-readiness/beta`), R4b, F2, F3 and T3 pass 1 are
+> merged; F1 has only its dial bound (#590; 0157 stays open); T4, T7a–T7d,
+> T9a/b and T8 S0a/S0b/B1 are on `main`; W1–W4 have not run.
+> Originally PLANNED (2026-10-06). Written by the release-readiness S0 session
+> (Opus 5.5) from the plan approved on 2026-10-05. That plan was made in a
+> Fable 5.1 session from six Sonnet inventories (the open `future/` items, the
+> release-engineering follow-ups checked against the tree, the Apple-account
+> bindings, the approval seams, the UX surfaces) and two Opus designs, then
+> reviewed by a fresh-context Opus pass whose 3 blockers and 11 majors are
+> applied here.
 > **Orchestration revision:** 2026-10-10; prerequisites, integration ownership,
 > identity migration and retirement corrected after the operator's review.
 > This revision is a plan, not a record that any cutover has run.
@@ -79,12 +83,17 @@ cutover is a **fleet re-root**:
 
 **Dating.** The gortyn/6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
 carries the certs re-mint at the current 30-day member-cert validity
-(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The next cert
-deadline is therefore **D ≈ 2026-11-05**, read from `QueryMeshStatus`
-(IPC tag 98) after gortyn/6.5. The re-root is a **separate ceremony at
-W3 ≤ D − 3 ≈ 2026-11-02**, in two signings: a genesis epoch under the new
-root (a fresh phone signs epoch 1 and refuses any request whose installed
-epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
+(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
+decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
+again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
+2026-11-14T21:43Z per that ceremony's output; the live value is read from
+`QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
+W3 starting no later than D − 8 ≈ 2026-11-06** (the go/no-go), a day before
+the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-07), so a
+failed W3's rollback and the fallback re-mint still land inside that window
+(operator, 2026-10-18; §Rulings taken 2026-10-18), in two signings: a genesis
+epoch under the new root (a fresh phone signs epoch 1 and refuses any request
+whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
 re-issues the standing grants and — only if gortyn/8.0 has produced
@@ -132,7 +141,10 @@ Each criterion is numbered so it can close with a close-text line
   Mac seat that has a Touch ID enrollment recorded: `ready`, or
   `key_invalidated` and W3's re-enroll.
 - **BETA-6** Every Gate-BETA future in Appendix B is Resolved, or carries an
-  operator-accepted line naming why the beta ships with it open.
+  operator-accepted line naming why the beta ships with it open; and every
+  owed item of a Gate-BETA track (`docs/prds/release-readiness/owed/<track>/`)
+  has its fate, its dir `Closed` at the cut's version
+  (`tools/tracker/README.md` "The close triage").
 - **BETA-7** `docs/beta/README.md` (the tester notice) exists and states
   what §Disclosure lists.
 
@@ -167,7 +179,9 @@ source-only, and the tester notice says so.
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
-  accepted-risk line.
+  accepted-risk line, and every owed item of a Gate-RELEASE track has its
+  fate, its dir `Closed` at the cut's version; `tracker.mjs lint` refuses any
+  release-readiness item still `Owed` from workspace `1.0.0` on.
 - **REL-10** An accepted-risk line exists for the personal email in history
   (`.mailmap:1` plus ~495 commits). History is never rewritten here:
   evidence records pin heads that must stay ancestors.
@@ -180,16 +194,17 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
 | T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
-| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
-| T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
+| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12) |
+| T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and 0118's macOS and Windows arms); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
 
 ### Rulings taken 2026-10-05
 
@@ -232,6 +247,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   after that recovers forward, rebuilding and re-pairing on the new root,
   rather than restoring. Keep the rollback kits and anything else cheap to
   retain; never delete the old app to work around any other failure.
+
+### Rulings taken 2026-10-18
+
+- 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
+  certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
+  D − 8: W3 starts no later than 2026-11-06).
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -622,7 +643,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
+**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-06,
+the re-mint's owed-by is D − 7 ≈ 2026-11-07).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
@@ -701,9 +723,9 @@ requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
 the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 3, for any
-reason (for example W1 or W2 cutover readiness not done, where W2 needs
-R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
+merge after W3. **Fallback:** if W3 cannot start by D − 8, for any reason
+(for example W1 or W2 cutover readiness not done, where W2 needs R1–R4, or
+T3 pass 1 not merged into the beta branch), a same-root certs-only
 re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
 mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
 app was deleted (H3), in which case the re-mint cannot be relied on and
@@ -784,33 +806,36 @@ wording-session pattern). Scope:
 T3 lands before gortyn/phase-7's phone-copy commit and does not touch the
 `FACTOR-COPY-REVIEWED` marker or the allowance row's ruled words.
 
-**Pass 2, after the beta (in the UX PRD):** 0068's ceremony-half symbolon
-beside key-change rows (one derivation, vectors shared with T4), 0062's
+**Pass 2, after the beta (in [the UX PRD](ux.md) §T3 pass 2):** 0062's
 built-in baseline safety copy (a provider decision), 0173's dead-key
-recovery path.
+recovery path. 0068's ceremony-half symbolon moved to a later branding pass
+(the operator's W-C ruling, 2026-10-12): neither pass 2 nor T4 cuts its
+label or vectors.
 
 ## T4 — ux-desktop (the Tauri app)
 
-Its first session writes the UX PRD from this section and the planning
-inventory, with mockups the operator rules. Scope, two builders split by
-pane group:
-- **The system.** One ≤ 12-word lede per pane plus a "learn more"
-  disclosure (12 of 13 panes open with a ≥ 12-word hint paragraph); a small
-  SVG icon set under `app/src/lib/icons/` (there is none today); the 53 raw
-  hex/rgba values → tokens in `app/src/app.css`; a dark scheme; ONE tier
+Its first session writes the UX PRD ([`ux.md`](ux.md), opened 2026-10-12)
+from this section and the planning inventory, with mockups the operator
+rules. Scope, three builders (system → panes ∥ relay, morning ruling of
+2026-10-13; the UX PRD and its final DRAFT frames govern the build):
+- **The system.** One ≤ 12-word lede per pane plus an (i) opening an About
+  sheet; a small
+  SVG icon set under `app/src/lib/icons/` (there is none today); the 85 raw
+  hex/rgba values (25 in `app.css`, 60 in panes; measured 2026-10-12) →
+  tokens in `app/src/app.css`; a dark scheme; ONE tier
   vocabulary, "virtualized" and "container" (`SANDBOX_KIND_LABELS` says
   micro-VM / AVF VM / HCS VM; the Recipes pane says VM-private); one noun for
   a machine ("seat").
-- **The panes.** Grants: the 109-word enforcement string → a three-by-three
-  matrix of enforcement point × posture; check whether the "needs a person —
-  inert" badge misreads a gortyn/6.3 allowance. Recipes: tier chips; the two
-  launch paragraphs → a folder-slot diagram; 0141 and 0142 together. Fleet: 0065
-  display names; 0068's seat-half symbolon (the derivation vectors are cut
-  here); a consumer of `rotation_pending`. Onboarding: a four-step rail.
-  Settings: toggle glyphs (F2 owns the 0071 and 0197 behaviour). Routing: a
-  candidate funnel.
-- 0045 (live relay-selection reload) only if the daemon RPC is cheap;
-  otherwise it stays open.
+- **The panes.** Grants: a five-row, three-posture matrix and a
+  factor-neutral allowance badge. Recipes: one workspace picker and an
+  app-supplied harness home; 0141 and 0142 together. Fleet
+  (panes): 0065 display names; the key-binding words and a consumer of
+  `rotation_pending` (0068's seat-half symbolon moved to a later branding
+  pass, ruled 2026-10-12). Fleet (relay, its own session): the
+  relay-selection workflow (the UX PRD's E). System also owns Onboarding's
+  four-step rail, Settings switches (F2 owns the 0071 and 0197 behaviour)
+  and Routing's candidate funnel.
+- 0045 (live relay-selection reload) stays Open; no daemon change in T4.
 
 ## T5 — factor-xplat → gortyn/phase-7
 
@@ -942,6 +967,11 @@ false-passes the privileged sandbox tests):
   `proxenos-doctor` mode reporting with the degraded-host warn / ack /
   fallback; a privilege audit; system-unit and root-fallback docs (the Linux
   unit is already `systemd --user`).
+- **(e) the shared-rootfs metadata gap** (Gate RELEASE): 0277, rootless
+  sandboxes share one base image whose metadata any of them can change (filed
+  by T7d; T7e dispatched 2026-10-17, outside the wave table below).
+- **0278** (Gate RELEASE, no batch or wave yet): an AppArmor profile granting proxd
+  `userns` on Ubuntu 24.04+ (filed by T7d).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
   unless a privileged lane appears.
@@ -951,11 +981,17 @@ false-passes the privileged sandbox tests):
 Ratify the ADR 0028 amendment (#485; an operator session) → its PRD session
 (future/0190 §13's questions: the FREE tier value is a stop-and-ask; the
 proof-of-possession proposals; the logging widening) → 0188 and 0189 first
-(they block the RAM-only claim) → the build: stateless free relay boxes,
-DeviceCheck / Play Integrity registration, per-box budgets. **RT2-03 lands in
+(they block the RAM-only claim) → the build: stateless free relay boxes and
+per-box budgets, with no device gate in the test period (ADR 0028 decision
+17; the gate is staged in the T8 PRD's D3). **RT2-03 lands in
 its FIRST build session:** the voucher route mints PAID for any active row,
 so it becomes a `(rail, plan)` table before the free rail or any second
 product exists. Not a beta gate; a RELEASE gate (ruled).
+
+**The T8 PRD:** [`t8-free-relay-tier.md`](t8-free-relay-tier.md) (PLANNED
+2026-10-15, after the ADR 0028 amendment was ratified in #653). It holds the
+test-period build (T8.1–T8.10), the named decisions (D1–D8, with the gate
+staged in D3), the abuse catalog, observability, and the session plan.
 
 ## T9 — release-engineering
 
@@ -990,8 +1026,8 @@ Batches; each one builder session unless marked:
   0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
   rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
   (the table in the follow-ups doc's advisory item).
-- **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
-  every build because the entrypoint binary does) and the AVF `--no-cache`
+- **Reproducibility** (M–L): 0183 (resolved by T9: Odin's rootdisk varied
+  by the SELinux label mkfs copied; CI was stable) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
 - **The public-flip set:** the RFC1918 lint staged now, the scrub after the
   operator's re-number; deleting the review runs' Actions logs, in the same
@@ -1083,12 +1119,12 @@ NOT PROVEN.
 - **The PBC enrollment or the Paid Apps agreement is not Active in time.**
   Noticed at W1. Bound: the re-root needs only the team and its App IDs
   (the house fleet rides a comp row); the purchase evidence waits; if W3
-  cannot happen before D − 3, a same-root certs-only re-mint with the old app
+  cannot start by D − 8, a same-root certs-only re-mint with the old app
   keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
   enrollment awaits Apple's approval; the D-U-N-S number is held and the
   company website, a prerequisite, launches that week. The coordinator
-  records the latest W1 date that still leaves W2 and W3 before D − 3 and,
-  once it passes, schedules the re-mint instead of waiting.
+  records the latest W1 date that still leaves W2 done and W3 started by
+  D − 8 and, once it passes, schedules the re-mint instead of waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
@@ -1247,7 +1283,7 @@ check. It can follow W3; that does not release the beta gate early.
 | **1** (dispatch by prerequisites) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9a action pins · F1 investigation | W1; wording and 0093 default-set rulings; reserve hardware/network windows |
 | **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 repro · F3 · T9b tooling · T9 advisories | reserved hardware/network windows; W2 |
 | **3** | gortyn/7.2a → gortyn/7.2b · gortyn/8.2 + gortyn/8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
+| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
 | **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
@@ -1341,6 +1377,121 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
   dropped), spliced on odin.
 
+- **0065 (T4 panes, 2026-10-13):** the Fleet pane renders each seat by its
+  four confirmation words (`proxenos_mesh_cert::confirmation_words`, derived
+  in the app core), with an app-local Show UUIDs toggle and an optional
+  app-local label stored in the Tauri app-data `preferences.json`, never
+  signed, synced or put in the compose preview (untouched). A group sharing
+  words gets the shortest UUID prefix from eight hex digits (CX-Q07).
+  Deviation: an unreadable preferences file refuses writes until the
+  operator's Start fresh moves it aside (operator ruling, 2026-10-13).
+  Pinned by `shared_words_get_a_distinguishing_prefix_until_the_group_is_gone`
+  (fails with the suffix starting at four digits, and with a suffix on a
+  lone seat), `the_prefix_extends_past_eight_digits_when_it_must` (fails at
+  four digits) and `an_unreadable_file_refuses_writes_and_is_never_overwritten`
+  (fails when an unreadable file reads as defaults).
+- **0141 A+ (T4 panes, 2026-10-13):** the launch dialog has one picker, the
+  workspace, remembered per recipe name in app-local preferences; where the
+  harness role binds, the app core supplies
+  `~/.proxenos/recipes/<name>/harness` (Windows
+  `%LOCALAPPDATA%\proxenos-recipes\<name>\harness`), creating each missing
+  level `0700` and never changing an existing one, after the ruled name
+  rule and the case-collision check against registered recipes and kept
+  folders. The remove sheet says the home is kept and shows its path. B
+  stays open (#629 B-lite, `future/0250`). Deviation: on Windows the owner
+  of an existing level is not checked (`future/0251`, operator ruling).
+  Pinned by `the_name_rule_refuses_every_ruled_case_and_admits_a_safe_name`
+  (fails with the device-name check off), `every_created_level_is_private_and_the_path_is_exact`
+  (fails at `0755`), `a_link_at_any_managed_level_is_refused_and_nothing_is_followed`
+  (fails without `O_NOFOLLOW`), `the_realization_mirror_follows_requested_kind_and_platform`
+  (fails when every `native_vm` is temporary) and `a_case_twin_is_refused_and_the_exact_name_is_reused`
+  plus `the_target_refuses_before_it_builds_and_reuses_the_exact_name` (both
+  fail with the case fold replaced by equality).
+- **0142, the cheapest + option C (T4 panes, 2026-10-13):** the editor edits
+  SSH destinations, Require virtualized and Signing approval, says beside
+  Save that a save re-registers under a new id, and both descriptor writes
+  (Save and Enable) are refused in the app core unless the session is the
+  editor's own and the app and daemon versions are exactly equal (None or
+  empty refuses); `recipe get` prints `limits` and `extra_env`. Options 1
+  and 4 stay open. Pinned by `the_write_guard_allows_only_an_equal_reported_version`,
+  `a_version_mismatch_refuses_both_doors_before_any_rpc` and
+  `a_changed_session_refuses_both_doors_before_any_rpc` (both fail with the
+  toggle door's guard removed, which reaches the daemon), and
+  `recipe_json_prints_limits_and_extra_env` (fails with `pids_max` printed
+  raw).
+- **0213, the records half (T4 panes, 2026-10-13):** a Signing keys table at
+  the top of Grants pivots decoded ssh-signing bindings by fingerprint,
+  keeping each record whole, with "Would it ask here?" in the matrix words;
+  no new read. The keys-no-record-covers half stays open. Pinned by
+  `app/tests/signingKeys.test.mjs` (`node --test`, run by `scripts/gate.sh
+  app`; 4/4), which fails 1/4 ("a key named twice by one record lists that
+  record once") with the per-record fingerprint dedupe spliced out. CI's
+  `app` job runs the same files ("Frontend unit tests"), failing on a Node
+  too old to strip TypeScript; the spliced module went red there once.
+- **0236 (T4 panes, 2026-10-13):** ruled (c): each egress row carries its
+  exact catalog membership from the app core (`EgressGroupView.hosts`, never
+  presence counts; a wildcard is always outside; an unparseable row is
+  "check host"), from the same read as the wildcard notes, plus a summary
+  line under the group bars. Pinned by
+  `membership_is_exact_catalog_hosts_never_reachability` (fails with an
+  unparseable row read as outside, and with a wildcard matched by suffix).
+- **D5 (T4 panes, 2026-10-13):** the Grants caveat became the ruled
+  matrix and the human-in-the-loop mark reads `human in the loop` + the
+  posture word; pinned by
+  `the_grants_matrix_carries_the_ruled_cells_and_names_no_factor` (fails
+  with ssh admission's off cell changed to `allowed`).
+
+- **0192 (T7b, 2026-10-13):** PID 1 reaps adopted orphans on the container,
+  Firecracker and AVF tiers: a reaper thread looks with `waitid(WNOWAIT)` and
+  collects only pids no exec path owns; the spawn runs unlocked and counted in
+  flight (the reaper never collects while one is in flight, and WARNs once
+  after 10 s of it), and claims count per pid. Deviation: a spawn stuck before
+  `execve` holds adopted orphans until it returns.
+  Pinned by
+  `an_exec_childs_status_survives_when_it_exits_before_registration` (fails
+  with ECHILD when the reaper ignores in-flight spawns) and the per-tier live
+  orphan probes (fail with the collect removed: "PRESENT Z"), spliced on odin
+  and thor.
+
+- **0182 (T7b, 2026-10-13):** the Firecracker guest's PID 1 drops every
+  capability, bounding and ambient sets included, before serving; gated on
+  the FC seccomp token. Deviation: none. Pinned by
+  `live_guest_init_reaps_drops_caps_and_bounds_exec_pids` (fails with the gate
+  spliced back to Uds-only: PID 1 and the exec at 000001ffffffffff), on odin.
+
+- **0181 (T7b, 2026-10-13):** no swap past the memory limit for container
+  sandboxes and the Firecracker VMM (folded in by operator ruling): OCI
+  `swap = limit + 1`, because libcgroups 0.6.0 ignores `swap == limit` on both
+  drivers and a hand-written 0 is reset by systemd. Deviation: the spelling;
+  root-mode container unproven (future/0248). Pinned by
+  `the_container_init_reaps_orphans_and_has_no_swap` and the FC arm's swap
+  read (each fails with its line spliced out: reads `max`), on odin; the trade-off
+  is in future/0177.
+
+- **0185 (T7c, 2026-10-15):** the micro-VM tier's ABSENT reason names every
+  missing prerequisite (`/dev/kvm`, the VMM, the embedded guest) through the
+  pure `tier_decision`, at WARN, saying whether `/dev/kvm` exists; the remedies
+  are bundle-first and the doctor's copies are lockstep. Deviation: `probe_host`
+  had one caller, so it was removed rather than kept. Pinned by
+  `tier_decision_names_every_missing_prerequisite` (fails with the old
+  short-circuit spliced back) and `tier_texts_are_the_daemons` (fails with a
+  drifted copy), on odin; live, a scratch proxd with no VMM and an empty guest
+  logged one WARN naming both.
+
+- **0187 (T7c, 2026-10-15):** resolved as not a limitation. The shipped
+  Firecracker v1.16.2 carries a non-ASCII literal whole to the guest kernel
+  (measured on odin through the backend's call sequence), so the Firecracker
+  ASCII refusal was removed by operator ruling, and the R24 invariant and
+  CLAUDE.md headline were edited to match. Deviation: the scope ruled at the
+  start (a legible refusal) was superseded by the measurement; the new
+  `InvalidSpec` label ("invalid sandbox spec", still `bad_request`) shipped for
+  R24, the command-line budget and the mount-path refusals. Pinned by
+  `every_vm_shape_carries_a_non_ascii_literal`, the proptest's every-shape
+  arm and the live arm `live_fc_carries_a_non_ascii_env_literal` (each fails
+  with the refusal spliced back), and by the label pins (each old variant
+  spliced back fails 2–9 sandbox tests; the old wire text fails the dispatch
+  table), on odin.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
@@ -1369,6 +1520,178 @@ items above keep their own shape.)*
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
   its patent, trademark and CLA clauses are not closed here.
+
+*Close texts (2026-10-13, release-readiness/T4b — the referenced form, as
+T9's block above: the item below is indexed by `results/T4b.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0141 — an omitted harness path on a binding tier becomes the
+  proxd-managed harness folder, one sandbox per folder per daemon (B-lite;
+  rr-0141b, 2026-10-13; 0141 stays Open: option A+ is T4's)** On the Linux
+  container tier, macOS AVF and Windows `Native`, a launch without a harness
+  path gets the recipe's managed folder (`~/.proxenos/recipes/<name>/harness`,
+  `%LOCALAPPDATA%\proxenos-recipes` on Windows), with the ruled name guard,
+  case-collision and placement refusals, no-follow create/adopt, a refusal of
+  any level other users can reach, and one sandbox per folder per daemon
+  (`crates/proxenos-kernel/src/harness_folder.rs`). Deviations, the
+  operator's: CX-Q03 narrowed to per-daemon, the durable lease deferred to
+  `future/0250`; the `GetRecipe` realization field deferred (trigger: an app
+  pass commits to reading it, or a tier change moves the workspace rule);
+  `homes_dir` deferred (trigger, the operator's "Good with option 1 for
+  629": a user whose home is on a mount that does not keep modes, such as
+  Linux CIFS without unix extensions or WSL drvfs, where every managed
+  launch is refused and, from the app after T4, `homes_dir` pointing at a
+  local disk is the way out); no audit kind, wire tag or invariants line; a
+  detected network filesystem whose mount keeps the folder private WARNs and
+  proceeds. The builder's: the refusals map to `bad_request` except an
+  unconfigured collection, a placement overlap or an unreadable holder
+  (`unavailable`) and a filesystem failure (`internal`), pinned in
+  `recipe_launch_error_wire_codes_are_the_pinned_table`; on macOS and
+  Windows the inside-the-collection test folds ASCII case and drops a
+  verbatim prefix. ADR 0026 decision 6 amended in the operator's words.
+  Pinned by `segment_refuses_each_ruled_shape` (fails on `CON` with the
+  device arm removed), `a_second_launch_is_refused_while_the_first_sandbox_runs`
+  (fails with a live holder treated as free),
+  `a_case_sibling_recipe_is_refused_even_when_disabled` (fails reading only
+  enabled rows), `a_failed_create_releases_the_folder` (fails with the
+  reservation leaked), `a_launch_in_flight_holds_the_folder` (fails with an
+  in-flight hold treated as free), `another_path_inside_the_collection_is_refused`
+  (fails with the inside-path check removed),
+  `plan_refuses_a_collection_overlapping_the_state_or_runtime_dir` (fails
+  with the placement check removed), `prepare_refuses_a_link_at_any_level`
+  and `prepare_refuses_a_link_at_the_collection_level` (fail when links are
+  followed), `check_owner_refuses_another_users_directory` (fails with the
+  uid check removed; skips when run as root),
+  `prepare_refuses_a_group_or_world_accessible_level` (fails with the mode
+  check removed), `a_loose_level_names_the_right_way_out` (fails with the
+  two wordings swapped), `an_unreadable_holder_is_a_conflict` (fails when an
+  unreadable holder is treated as free) and `verbatim_prefixes_are_dropped`
+  (fails with the case-insensitive `UNC` strip made case-sensitive). The live
+  proof, on mac-dev (AVF), odin (container) and mjolnir (Windows `Native`)
+  with throwaway daemons: on the pre-B build two concurrent sandboxes share
+  one harness folder (the Hermes race's mechanism), and on this build the
+  same second launch is refused naming the holder, a fresh folder is created
+  private and persists, and a relaunch after the holder ends adopts it.
+  Record: `results/T4b.jsonl`, transcripts in `results/transcripts/T4b/`.
+  Found on the way and filed: `future/0249` (an HCS degraded row destroyed
+  as `Killed` without a stop) and `future/0255` (stopping the Windows seat
+  task leaves its proxd running).
+
+*Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
+T9's block above: the item below is indexed by `results/T7d.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **REL-1 — the rootless-by-default follow-ups item: its parts (1), (2) and
+  (4) close and parts (3) and (5) carry accepted-risk lines (T7d batch (d);
+  REL-1 itself stays open for the follow-ups doc's other items)**
+  proxd reports the native-Linux container tier's posture.
+  - **Reporting.** One posture line per start names the mode and what holds
+    the sandbox rootfs read-only, and WARNs each caveat
+    (`backend/host_posture.rs`, `Posture::log`). `proxenos-doctor sandbox`
+    prints the same report from the same source, compiled in via `#[path]`.
+  - **Typed refusals.** A host missing a probed prerequisite refuses
+    `create` with `unavailable` naming the fix, before anything is
+    allocated: no cgroup v2 or `user.max_user_namespaces=0` in either mode;
+    no Landlock, systemd not booted, no session bus, no `busctl` or
+    `unprivileged_userns_clone=0` rootless.
+  - **The AppArmor userns restriction** WARNs. A libcontainer failure under
+    it reads `unavailable` with a hedged "likely cause" and both fixes
+    (option B; the decisive probe is `future/0279`, the packaged profile
+    `future/0278`, Gate RELEASE).
+  - **Root mode** is unsupported for this release and WARNs so at every
+    start (`future/0248`, `future/0276`).
+  - **The privilege audit and root-mode docs** are
+    `docs/architecture/linux-packaging.md` "Sandbox mode and privileges".
+  - **The normative text** is CLAUDE.md §Sandboxing, `invariants.md`, ADR
+    0008's as-built note and the follow-ups status, all in the operator's
+    words.
+
+  Deviations, the operator's (2026-10-15): no acknowledgement switch (Q1);
+  the logged-in-user units (Q2); the docs in `linux-packaging.md` (Q5); root
+  descoped; the shared-rootfs metadata-write gap (measured below) filed as
+  `future/0277`, Gate RELEASE, fixed in the next session, and named in the
+  guarantee text rather than WARNed. The builder's: `KernelFeatures` deleted,
+  so the live suites' skip predicates read the same `classify` as `create`
+  and fail under `PROXENOS_REQUIRE_LIVE_SANDBOX`; `tools/fleet/remote-gate`
+  forwards every `PROXENOS_REQUIRE_*` switch, which it used to drop.
+
+  Pinned by:
+  - `scenario_table` (fails with the no-Landlock refusal spliced out);
+  - `a_degraded_host_refuses_create_typed_before_allocating` (fails with the
+    create-time refusal spliced out, on odin);
+  - `the_apparmor_relabel_is_rootless_under_the_restriction_only`;
+  - `no_remedy_points_at_the_unsupported_root_mode`;
+  - `a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause`;
+  - `a_spec_env_landlock_entry_is_overridden_by_the_daemons`;
+  - `the_mode_comes_from_the_real_uid_not_the_effective_one`;
+  - the remote-gate forwarding arm of `test-remote-gate.sh`, which fails
+    with the forwarding removed and with `compgen -e` put back.
+
+  Measured on odin (rootless, uid 1000, 2026-10-15):
+  - `proxenos-doctor sandbox` reports rootless with Landlock ABI ≥ 3;
+  - the sandbox, daemon and doctor suites pass with both REQUIRE gates set
+    (952 passed; no Landlock or seccomp deferrals);
+  - a `chmod 000` and a `touch` from one live sandbox are seen by a second
+    (`future/0277`);
+  - inside an unprivileged user + mount namespace, youki's bare read-only
+    remount EPERMs only on a `nosuid,nodev` source, where restated flags and
+    `mount_setattr(MOUNT_ATTR_RDONLY)` both work.
+
+  Record: `results/T7d.jsonl`. Found on the way and filed: `future/0299`
+  (the sandbox suite's other self-skips ignore
+  `PROXENOS_REQUIRE_LIVE_SANDBOX`).
+
+*Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
+T9's block above: the items below are indexed by `results/T9r.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0183 — the Firecracker rootdisk's per-build difference: cause measured,
+  fixed on the host where it occurred** On odin the variance was
+  `mkfs.ext4 -d` copying the builder container's `security.selinux` label,
+  whose MCS categories podman picks at random per run, into every inode;
+  `diff -rq` cannot see xattrs. The entrypoint, 0183's recorded cause, was
+  identical build to build (`ce5b2a86…`, two hand builds and four images)
+  and its 2026-10-01 difference did not reproduce. Shipped (`98cbc0cc`):
+  `-E …,no_copy_xattrs` in the Firecracker and Windows guest scripts.
+  Proof on odin, same tree, warm layer cache: without the flag, rootdisks
+  `45d38e76…` / `1b0f5bf6…` and Windows raw ext4s `ddf29d07…` /
+  `cd3af445…`; with it, `7fcba271…` (three builds) and `b7d5cde3…` (three
+  builds); `debugfs ea_list` over every path finds 11,843 (FC) and 8,854
+  (Windows) `security.selinux` and no other xattr before, 0 after. Hosted CI
+  never had the variance: no SELinux; the 0.29.0 close bundle's guest
+  (`237e1bac…`) carries 0 xattrs, and `guest-image-firecracker` printed
+  `d869c867…` in six runs of three commits on 2026-10-16 and again on this
+  PR's head after the fix, with the kernel rebuilt from source equal to the
+  pin. Deviations: the fix covers the Windows guest too (same recipe, its
+  own measured pair); the macOS guest is untouched (no label there); the
+  seat-side benefit the kickoff assumed does not exist (CI-built bundles
+  never varied by this cause), so the changelog claims SELinux-host builds
+  only. Cross-host differences remain (owed t9/03). Dated, not replayed:
+  no CI lane builds the guest twice (owed t9/01).
+- **REL-5 — the byte-honesty control is run and recorded; REL-5 stays open**
+  The AVF control has run on thor (native arm64, Docker Desktop 29.8.2, tree
+  `36116b62`). Two `--no-cache` builds differ like CI's emulated pair did:
+  `initrd.img` `28622a15…` / `33e37c34…`, `rootdisk.raw` `5e78c7e6…` /
+  `0be6805a…`, `vmlinuz` `56c8140b…` both. A cache-warm pair is identical
+  (`5746d072…`). The cold pair differs in `/etc/machine-id` (the one
+  differing rootdisk file) and in the initrd's newc inode numbers
+  (`mkinitramfs` runs without `SOURCE_DATE_EPOCH`, so without `cpio
+  --reproducible`). So emulation is not the cause, and an arm64 runner
+  alone would not make a tag byte-honest. The tag procedure, the recipe fix
+  (owed t9/02) and an apt snapshot pin are the operator's (Q1, Q5), so
+  REL-5 stays open: DMG/AppImage from `release.yml` and the AppImage
+  signing are untouched. `docs/build/base-image.md` §Reproducibility states
+  the measured per-host contract.
+
+  Record: `results/T9r.jsonl`. Owed, never futures:
+  `owed/release-readiness/t9/01` (a CI double-build check),
+  `/02` (the AVF cold-build variance), `/03` (cross-host differences).
+
+  [Ruled by the operator, 2026-10-18 (paraphrased; after this block's rev):
+  Q1, dev builds take no apt snapshot pin, and a release tag either pins
+  `snapshot.debian.org` for its own build or publishes its shas within the
+  mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
+  the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
@@ -1419,26 +1742,32 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits) · 0102 (coordinator carriage of grant sets) · 0112
 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
-T7a) · 0129 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict
-rows lack `actor_sandbox`) · 0155 (a failed create leaves a running sandbox —
-T7a) · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny
-floor on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
+T7a fixed the native-Linux arm except its pidfd residual; the macOS and
+Windows arms are open) · 0129
+(a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
+`actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
+fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
+· 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
+on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503) · 0214 (an agent learns a
-refusal's reason only when its repository says where to look) · via T8:
+refusal's reason only when its repository says where to look) · 0277 (rootless
+sandboxes share one rootfs whose metadata any of them can change — filed by
+T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
+Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
-0068 (the phone half), 0131, 0173 · T4: 0065, 0068 (the seat half), 0141,
+0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,
 0142, 0213 · T5: 0063 (role 3) · T6: 0082, 0154, and 0090 in the successor · T7:
 0086, 0087,
 0181, 0182, 0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184. 0041 §1 stays
 open: the separate-app lean holds, and the beta is a second app record, not a
 rename.
 
-The coordinator owns scheduling the RELEASE items without a named session,
-with reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
-(0150, 0155, 0156), egress (0112, 0158), the SSH door (0129), refusal
-legibility (0214, beside F3's 0093), the sandbox lifecycle (0073, the
-ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
+The coordinator schedules these RELEASE items as track T13 (§Tracks), with
+reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
+(0150, 0155's AVF and HCS arms, 0156), egress (0112, 0158), the SSH door
+(0129), refusal legibility (0214, beside F3's 0093), the sandbox lifecycle
+(0073, the ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
 filter (0159, security-sensitive), the endpoint (0194), the grant plane
 (0056, 0102).

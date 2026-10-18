@@ -11,8 +11,11 @@ name: Branch bundles
 # proxd-artifact-macos, guest-image-windows, proxd-artifact-windows — same
 # order, same job ids, same artifact names, same hosted runners. Deliberate
 # deltas, and ONLY these:
-#   1. no `if: github.ref == 'refs/heads/main'` gates — the dispatch picks the
-#      ref (`gh workflow run branch-bundles.yml --ref <branch>`);
+#   1. no ref gates — neither the producers' `if: github.ref ==
+#      'refs/heads/main' && github.event_name == 'workflow_dispatch'` nor
+#      guest-image-firecracker's `if: github.event_name != 'workflow_dispatch'
+#      || github.ref == 'refs/heads/main'`; the dispatch picks the ref
+#      (`gh workflow run branch-bundles.yml --ref <branch>`);
 #   2. NO attest steps and NO id-token/attestations permissions ANYWHERE in
 #      this file — branch bundles are UNATTESTED by operator decision, enforced
 #      structurally (the workflow-level contents:read below is this file's only

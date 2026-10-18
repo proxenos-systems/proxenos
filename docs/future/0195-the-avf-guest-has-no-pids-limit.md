@@ -3,13 +3,13 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The VM is still
-> the containment boundary: a fork bomb in the guest stays in the guest. But
-> every seeded and registered recipe declares `pids_max: 512`, and on the AVF
-> and Firecracker tiers nothing applies it, so a declared limit is silently
-> absent. With PID 1 not reaping (future/0192), one runaway process tree leaves
-> the guest unable to fork until it is destroyed.
+> **Blocking:** The Windows-parity follow-up to gortyn/phase-8 (operator,
+> 2026-10-13). Since release-readiness T7b the Firecracker and macOS guests
+> apply a recipe's `pids_max` (a `pids` cgroup around every exec, with a
+> memory ceiling) and PID 1 reaps (future/0192); the HCS guest is the one tier
+> that still runs with the declared limit silently absent. That arm needs the
+> HCS command-line shape to carry the token, the HCS guest kernel's pids and
+> memory controllers confirmed, and a live run on a Windows seat.
 > **Trigger:** the next change to the guest init path (future/0192's trigger), or the next unattended
 > run that executes untrusted test code.
 > **Related:** [future/0192](0192-sandbox-pid-1-never-reaps-adopted-orphans.md) (fix together);
@@ -46,3 +46,42 @@ step still counted 5,838 processes: every killed process was a zombie under a PI
 
 Pinning test: a guest exec that forks past the limit gets `EAGAIN`, and the sandbox still runs an exec
 afterwards.
+
+## As built (release-readiness T7b, 2026-10-13): option 1 on Firecracker and macOS
+
+The backend passes the spec's `pids_max` as a `proxenos.pids_max=<n>` token in
+the guest command line's identity prefix (Firecracker and macOS shapes only).
+It is an internal carrier between one proxd and the guest image built into it:
+an older guest ignores the key and a guest without it applies no limit, so it
+is no cross-release promise (the operator's condition for guest-side
+enforcement). On both guests PID 1 mounts cgroup2 and creates `proxenos-exec`
+with `memory.max` = guest RAM less a reserve (256 MiB, or an eighth under
+2 GiB), plus `pids.max = n` when the token is present, and every exec child
+joins it in `pre_exec`. The ceiling does not wait for the token (operator,
+2026-10-13): a recipe without `pids_max` still cannot freeze its guest. PID 1
+stays outside, so a new exec still starts while a runaway holds the limit.
+
+Per tier: on Firecracker the limits are enforced, since an exec holds no
+capability (future/0182) and the in-guest landlock leaves `/sys` read-only, so
+it can neither raise them nor leave the cgroup (the live arm checks both). On
+macOS they are ADVISORY: an exec is guest root with every capability and no
+landlock or seccomp, so it can rewrite `pids.max` or `memory.max` or leave the
+cgroup. That is future/0011's deferred in-guest posture, which covers it; a
+runaway that does not go looking for the cgroup is still stopped, which is
+the case measured below.
+
+Measured before enforcing (operator, 2026-10-13). Peak tasks of a tokio
+1.53.2 build + nextest: 64 (FC, 2 vCPU), 111 (AVF, 2 vCPU), 580 (16 vCPU,
+both), 1,242 (a container, which sees every host core) and 1,248 on odin's 32
+cores; under the old 512 a container build there failed with EAGAIN. The
+seeded default became 4,096. A task limit alone does not keep a small guest
+alive: a runaway of ~2 MB processes at 4,096 froze a seeded 4 GiB AVF guest
+(an exec took 597 s); with the memory ceiling the same runaway was OOM-killed
+inside the cgroup, the slowest exec took 21 s, and the guest was back to one
+task 1.1 s after a kill. The core-relative limit and the container's view of
+the host's cores are future/0247.
+
+Pinned by the live arms on both tiers (the cgroup, the limit, a refused fork,
+an exec while the limit is held, recovery after a kill, the memory ceiling);
+proved to discriminate by splicing out the join and the ceiling on each tier.
+

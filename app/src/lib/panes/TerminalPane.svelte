@@ -7,6 +7,7 @@
      switch must never hang up a PTY. Each session's xterm DOM node is
      adopted into the host when it becomes active. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import "@xterm/xterm/css/xterm.css";
   import { attach, closeTerminal, terminalFor } from "../attach.svelte";
   import { ui } from "../ui.svelte";
@@ -65,15 +66,18 @@
 <div class="pane-head">
   <h1>Terminal</h1>
 </div>
-
-{#if attach.sessions.length === 0}
-  <p class="hint">
+<PaneLede pane="Terminal" lede="Sessions inside sandboxes. Closing one hangs it up.">
+  <p>
     Interactive sessions inside sandboxes, attached over the daemon's
     PTY channel. Launch a recipe with “Launch &amp; attach”, or attach
-    to a running sandbox, from the Sandbox Recipes pane. Closing a session
+    to a running sandbox, from the Sandboxes pane. Closing a session
     hangs it up (the in-sandbox process gets SIGHUP) — there is no
     reattach in v1.0.
   </p>
+</PaneLede>
+
+{#if attach.sessions.length === 0}
+  <p class="muted">No sessions open.</p>
 {:else}
   <div class="tabs">
     {#each attach.sessions as s (s.attachId)}
@@ -117,12 +121,6 @@
     gap: 12px;
   }
 
-  .hint {
-    max-width: 760px;
-    color: var(--fg-muted);
-    font-size: 13px;
-  }
-
   .tabs {
     display: flex;
     gap: 4px;
@@ -140,8 +138,8 @@
   }
 
   .tab.active {
-    background: #1c2730;
-    border-color: #1c2730;
+    background: var(--term-bg);
+    border-color: var(--term-bg);
   }
 
   .tab.exited {
@@ -159,7 +157,7 @@
   }
 
   .tab.active .tab-label {
-    color: #e6edf3;
+    color: var(--term-fg);
   }
 
   .exit-note {
@@ -186,8 +184,11 @@
   /* The terminal carries its own dark scheme regardless of app theme —
      it is a window into the sandbox, not an app surface. */
   .term-host {
-    height: calc(100vh - 150px);
-    background: #1c2730;
+    /* 150px of pane chrome + the always-present PaneLede row, which
+       moves the content below the head down 16px (measured: the head
+       block's bottom edge 87px -> 103px at the base and this change). */
+    height: calc(100vh - 166px);
+    background: var(--term-bg);
     border-radius: 0 8px 8px 8px;
     padding: 8px;
   }

@@ -1,0 +1,47 @@
+# owed/release-readiness/t9 — owed items
+
+> **Phase:** Open
+
+<!-- tracker:index:begin -->
+
+**[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
+
+**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Owed · defect · low · later-phase.
+
+**[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
+
+<!-- owed/release-readiness/t9/04: unfiled -->
+
+<!-- owed/release-readiness/t9/05: unfiled -->
+
+<!-- owed/release-readiness/t9/06: unfiled -->
+
+<!-- owed/release-readiness/t9/07: unfiled -->
+
+<!-- owed/release-readiness/t9/08: unfiled -->
+
+<!-- owed/release-readiness/t9/09: unfiled -->
+
+<!-- owed/release-readiness/t9/10: unfiled -->
+
+<!-- owed/release-readiness/t9/11: unfiled -->
+
+<!-- owed/release-readiness/t9/12: unfiled -->
+
+<!-- owed/release-readiness/t9/13: unfiled -->
+
+<!-- owed/release-readiness/t9/14: unfiled -->
+
+<!-- owed/release-readiness/t9/15: unfiled -->
+
+<!-- owed/release-readiness/t9/16: unfiled -->
+
+<!-- owed/release-readiness/t9/17: unfiled -->
+
+<!-- owed/release-readiness/t9/18: unfiled -->
+
+<!-- owed/release-readiness/t9/19: unfiled -->
+
+<!-- owed/release-readiness/t9/20: unfiled -->
+
+<!-- tracker:index:end -->

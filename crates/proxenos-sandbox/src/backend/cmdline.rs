@@ -112,21 +112,6 @@ pub(crate) fn guest_env_literals(
             EnvValue::Literal(v) => {
                 // R24: refuse before it can reach a kernel command line.
                 super::validate_cmdline_env_literal(&entry.name, v)?;
-                // Firecracker's loader (linux-loader's `Cmdline`) takes only
-                // printable ASCII, so a literal R24 admits (`José`) would fail
-                // later, at the VMM's boot-source call. Refuse it here, typed;
-                // the other VM tiers carry it whole (`future/0187`).
-                if shape == GuestCmdlineShape::Firecracker
-                    && let Some(c) = v.chars().find(|c| !c.is_ascii())
-                {
-                    return Err(SandboxError::InvalidLimits(format!(
-                        "env entry {:?} cannot ride the Firecracker kernel command line: \
-                         value contains U+{:04X}, and Firecracker's command-line loader \
-                         accepts only printable ASCII",
-                        entry.name,
-                        u32::from(c)
-                    )));
-                }
                 literal_env.push(format!("{}={v}", entry.name));
             }
             EnvValue::Credential {
@@ -486,6 +471,7 @@ pub(crate) fn assemble_guest_cmdline(
     shape: GuestCmdlineShape,
     sandbox_id: SandboxId,
     nonce_hex: &str,
+    pids_max: Option<u32>,
     literal_env: &[String],
     mount_tokens: &[String],
 ) -> Result<String, SandboxError> {
@@ -521,6 +507,18 @@ pub(crate) fn assemble_guest_cmdline(
              proxenos.transport=hvsock root=/dev/sda ro rootwait init=/sbin/proxenos-init",
         ),
     };
+    // future/0195: the spec's `pids_max`, which the guest's PID 1 applies as
+    // a `pids` cgroup around every exec. An internal carrier between this
+    // proxd and the guest image built into it (an older guest ignores it, a
+    // guest without it applies no limit), so it is no cross-release promise.
+    // In the identity prefix, ahead of every `proxenos.env.<i>`. The HCS
+    // guest is not wired yet (its arm rides the Windows-parity follow-up),
+    // so that shape carries nothing.
+    if let Some(n) = pids_max
+        && shape != GuestCmdlineShape::WindowsVm
+    {
+        cmdline.push_str(&format!(" proxenos.pids_max={n}"));
+    }
     for (i, lit) in literal_env.iter().enumerate() {
         cmdline.push(' ');
         cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
@@ -537,9 +535,9 @@ pub(crate) fn assemble_guest_cmdline(
 /// `channels` wired — the same three calls, with a fixed-width placeholder
 /// sandbox id and nonce (the real ones are a UUID and 32 random bytes in
 /// hex, so the length is exact). Applies the shared path, env-literal, mount
-/// serialization and line-budget checks, including Firecracker's ASCII-only
-/// literal transport. The run-dir guard, channel availability and live VMM
-/// validation remain outside this measurement helper.
+/// serialization and line-budget checks. The run-dir guard, channel
+/// availability and live VMM validation remain outside this measurement
+/// helper.
 ///
 /// For measurement: the seeded-recipe fit test builds each recipe's line
 /// with this, so a recipe that crosses the kernel's ceiling fails CI rather
@@ -565,6 +563,7 @@ pub fn guest_kernel_cmdline(
         shape,
         SandboxId(uuid::Uuid::max()),
         &"ff".repeat(32),
+        spec.limits.pids_max,
         &literal_env,
         &mount_tokens,
     )
@@ -597,7 +596,7 @@ mod tests {
             limits: ResourceLimits {
                 memory_bytes: 4 << 30,
                 cpu_millicores: 2000,
-                pids_max: Some(512),
+                pids_max: Some(4096),
                 wall_time: Duration::from_secs(4 * 60 * 60),
                 wasm_fuel: None,
                 wasm_epoch_deadline_ms: None,
@@ -659,23 +658,62 @@ mod tests {
         agent: false,
     };
 
+    /// future/0195: the spec's `pids_max` rides as ONE `proxenos.pids_max`
+    /// token in the identity prefix, ahead of every `proxenos.env.<i>`, on
+    /// the two shapes whose guest applies it; the HCS shape and an absent
+    /// limit carry none.
+    #[test]
+    fn the_pids_limit_rides_the_firecracker_and_macos_lines_only() {
+        let mut spec = brokered_claude_code_spec();
+        for shape in [GuestCmdlineShape::Firecracker, GuestCmdlineShape::MacOsVm] {
+            let line = guest_kernel_cmdline(shape, &spec, EGRESS_AND_INFERENCE).unwrap();
+            let toks: Vec<&str> = line.split_whitespace().collect();
+            let at = toks.iter().position(|t| *t == "proxenos.pids_max=4096");
+            let first_env = toks.iter().position(|t| t.starts_with("proxenos.env."));
+            assert!(
+                at.is_some_and(|a| first_env.is_some_and(|e| a < e)),
+                "{shape:?}: want the token before the env literals in {line:?}"
+            );
+            assert_eq!(
+                toks.iter()
+                    .filter(|t| t.starts_with("proxenos.pids_max="))
+                    .count(),
+                1,
+                "{shape:?}: exactly one pids token"
+            );
+        }
+        let windows = guest_kernel_cmdline(
+            GuestCmdlineShape::WindowsVm,
+            &spec,
+            GuestChannels::default(),
+        )
+        .unwrap();
+        assert!(!windows.contains("proxenos.pids_max"), "{windows:?}");
+        spec.limits.pids_max = None;
+        for shape in [GuestCmdlineShape::Firecracker, GuestCmdlineShape::MacOsVm] {
+            let line = guest_kernel_cmdline(shape, &spec, EGRESS_AND_INFERENCE).unwrap();
+            assert!(!line.contains("proxenos.pids_max"), "{shape:?}: {line:?}");
+        }
+    }
+
     /// The AVF line is byte-for-byte the one a live guest booted with: the
-    /// `/proc/cmdline` of the seeded `claude-code` recipe on mac-dev
-    /// (2026-10-12, 1,227 bytes, printed by
+    /// `/proc/cmdline` of the seeded `claude-code` recipe on thor
+    /// (2026-10-13, 1,250 bytes with future/0195's `proxenos.pids_max=4096`,
+    /// printed by
     /// `live_macos_recipe_launch_seeded_claude_code_install`), with its random
     /// sandbox id and nonce swapped for the placeholders and the launch's
     /// routing alias for the fixture's model.
     #[test]
     fn the_macos_vm_line_is_the_one_a_live_guest_booted() {
-        let booted = "proxenos.sandbox_id=57333b27-62db-4cad-8d8c-4b595598904f proxenos.nonce=b006e5dd2c494eee4c2062ee424134df8133f32fa77e2f69f0df1021f3dbcb7b proxenos.transport=vsock console=hvc0 root=/dev/vda ro init=/sbin/proxenos-init proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:52002 proxenos.env.1=ANTHROPIC_API_KEY=proxenos-keyless-local proxenos.env.2=ANTHROPIC_MODEL=proxenos/default proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=NODE_USE_ENV_PROXY=1 proxenos.env.15=YARN_HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.16=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.mount.0=proxenos_mount_0:/workspace:rw proxenos.mount.1=proxenos_mount_1:/harness:rw proxenos.tmpfs.0=/run/proxenos:16793600";
-        assert_eq!(booted.len(), 1227);
+        let booted = "proxenos.sandbox_id=c8e46df6-72c5-4219-ab41-508a7e2e3a77 proxenos.nonce=83e36b1912af6f95ca2d346bca0fcd257e38b0b14b003a270dbf9a7a167572cd proxenos.transport=vsock console=hvc0 root=/dev/vda ro init=/sbin/proxenos-init proxenos.pids_max=4096 proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:52002 proxenos.env.1=ANTHROPIC_API_KEY=proxenos-keyless-local proxenos.env.2=ANTHROPIC_MODEL=proxenos/default proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=NODE_USE_ENV_PROXY=1 proxenos.env.15=YARN_HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.16=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.mount.0=proxenos_mount_0:/workspace:rw proxenos.mount.1=proxenos_mount_1:/harness:rw proxenos.tmpfs.0=/run/proxenos:16793600";
+        assert_eq!(booted.len(), 1250);
         let observed = booted
             .replace(
-                "57333b27-62db-4cad-8d8c-4b595598904f",
+                "c8e46df6-72c5-4219-ab41-508a7e2e3a77",
                 &uuid::Uuid::max().to_string(),
             )
             .replace(
-                "b006e5dd2c494eee4c2062ee424134df8133f32fa77e2f69f0df1021f3dbcb7b",
+                "83e36b1912af6f95ca2d346bca0fcd257e38b0b14b003a270dbf9a7a167572cd",
                 &"ff".repeat(32),
             )
             .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m");
@@ -815,7 +853,7 @@ mod tests {
                 &spec,
                 GuestChannels::default(),
             ) {
-                Err(SandboxError::FeatureUnsupported(message))
+                Err(SandboxError::InvalidSpec(message))
                     if message.contains(&format!("{guest:?}")) && message.contains("':'") => {}
                 other => panic!(
                     "a {guest:?} tmpfs must be refused typed, naming the path and the rule; got \
@@ -873,6 +911,7 @@ mod tests {
                         shape,
                         SandboxId(uuid::Uuid::max()),
                         &"ff".repeat(32),
+                        None,
                         &[],
                         &tokens,
                     )
@@ -883,7 +922,7 @@ mod tests {
                     );
 
                     match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                        Err(SandboxError::FeatureUnsupported(message))
+                        Err(SandboxError::InvalidSpec(message))
                             if message.contains("whitespace") => {}
                         other => panic!(
                             "{shape:?}: a guest path holding {separator:?} must be refused typed; \
@@ -942,6 +981,7 @@ mod tests {
                 shape,
                 SandboxId(uuid::Uuid::max()),
                 &"ff".repeat(32),
+                None,
                 &[],
                 &tokens,
             )
@@ -960,8 +1000,7 @@ mod tests {
             );
 
             match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                Err(SandboxError::FeatureUnsupported(message)) if message.contains("not ASCII") => {
-                }
+                Err(SandboxError::InvalidSpec(message)) if message.contains("not ASCII") => {}
                 other => panic!(
                     "{shape:?}: a guest path the kernel splits must be refused typed; got {other:?}"
                 ),
@@ -1032,6 +1071,7 @@ mod tests {
                     shape,
                     SandboxId(uuid::Uuid::max()),
                     &"ff".repeat(32),
+                    None,
                     std::slice::from_ref(&literal),
                     &tokens,
                 )
@@ -1067,7 +1107,7 @@ mod tests {
                     ..spec_with_mounts(Vec::new())
                 };
                 match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                    Err(SandboxError::InvalidLimits(message)) if message.contains(rule) => {
+                    Err(SandboxError::InvalidSpec(message)) if message.contains(rule) => {
                         assert!(!message.contains("lsm=capability"), "never echo the value");
                     }
                     other => {
@@ -1083,12 +1123,13 @@ mod tests {
         );
     }
 
-    /// R24 admits non-ASCII text a kernel reads whole (`José`), but
-    /// Firecracker's command-line loader takes only printable ASCII, so such a
-    /// literal used to fail late, at the VMM. Firecracker's door refuses it
-    /// typed, naming the code point and never the value; AVF and HCS carry it.
+    /// R24 admits non-ASCII text a kernel reads whole (`José`), and every VM
+    /// shape carries it. Firecracker used to refuse it, citing an ASCII-only
+    /// loader; release-readiness T7c measured the shipped v1.16.2 carrying
+    /// `José` and `日本` whole to the guest kernel (`future/0187`), and the
+    /// live arm `live_fc_carries_a_non_ascii_env_literal` reads it back in an exec.
     #[test]
-    fn firecracker_refuses_a_literal_its_loader_cannot_carry() {
+    fn every_vm_shape_carries_a_non_ascii_literal() {
         for value in ["Jos\u{e9}", "\u{65e5}\u{672c}"] {
             let spec = SandboxSpec {
                 env: vec![EnvEntry {
@@ -1097,19 +1138,11 @@ mod tests {
                 }],
                 ..spec_with_mounts(Vec::new())
             };
-            match guest_kernel_cmdline(
+            for shape in [
                 GuestCmdlineShape::Firecracker,
-                &spec,
-                GuestChannels::default(),
-            ) {
-                Err(SandboxError::InvalidLimits(message)) => {
-                    assert!(message.contains("printable ASCII"), "{message}");
-                    assert!(message.contains("U+"), "names the code point: {message}");
-                    assert!(!message.contains(value), "never echo the value: {message}");
-                }
-                other => panic!("Firecracker must refuse {value:?} typed, got {other:?}"),
-            }
-            for shape in [GuestCmdlineShape::MacOsVm, GuestCmdlineShape::WindowsVm] {
+                GuestCmdlineShape::MacOsVm,
+                GuestCmdlineShape::WindowsVm,
+            ] {
                 let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default())
                     .unwrap_or_else(|e| panic!("{shape:?} carries {value:?}: {e:?}"));
                 assert!(line.contains(&format!("GIT_AUTHOR_NAME={value}")), "{line}");
@@ -1145,6 +1178,40 @@ mod tests {
                 "SSH_AUTH_SOCK={}",
                 crate::agent::AGENT_GUEST_SOCKET
             )]
+        );
+    }
+
+    /// The bundled Firecracker release on which non-ASCII literals were
+    /// measured to ride whole (release-readiness T7c, 2026-10-15,
+    /// `future/0187`; v1.16.1 was measured too).
+    const NON_ASCII_MEASURED_VMM: &str = "v1.16.2";
+
+    /// `future/0187`: Firecracker carries non-ASCII literals because the
+    /// bundled VMM was measured to. A re-pin of the bundled VMM fails here
+    /// until someone re-runs the live arm against it and bumps the const.
+    ///
+    /// This pins the BUNDLE, not every VMM the daemon accepts: an operator
+    /// override anywhere in the `v1.16.` line is presumed to carry it on the
+    /// same basis as every other feature of that line, and only v1.16.1 and
+    /// v1.16.2 were measured. If a VMM ever rejected the token, a configure
+    /// call (boot-source or InstanceStart) would return non-2xx and create
+    /// would fail loudly
+    /// (the VMM killed, `sandbox.create_failed` audited, `internal` on the
+    /// wire; `FirecrackerBackend`'s configure step), never pass silently.
+    #[test]
+    fn non_ascii_carry_is_measured_on_the_pinned_vmm() {
+        let script = include_str!("../../../../assets/firecracker-vmm/fetch.sh");
+        let pinned = script
+            .lines()
+            .find_map(|l| l.strip_prefix("FC_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
+        assert_eq!(
+            pinned, NON_ASCII_MEASURED_VMM,
+            "the bundled Firecracker moved off the release that was measured carrying \
+             non-ASCII env literals: run live_fc_carries_a_non_ascii_env_literal \
+             (PROXENOS_LIVE_FIRECRACKER_TESTS=1) against {pinned}, then set \
+             NON_ASCII_MEASURED_VMM to it (or restore a Firecracker refusal if it fails)"
         );
     }
 

@@ -1456,7 +1456,7 @@ mod tests {
              [[mesh.peers]]\n\
              endpoint_id = \"aa11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
              relay_url = \"https://fsn1.relay.proxenos.systems\"\n\
-             direct_hints = [\"192.168.1.10:52400\"]\n\
+             direct_hints = [\"192.0.2.10:52400\"]\n\
              \n\
              [[mesh.peers]]\n\
              endpoint_id = \"bb11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n",
@@ -1497,7 +1497,7 @@ mod tests {
         assert_eq!(peers.len(), 2);
         assert_eq!(
             peers[0].direct_hints.as_deref(),
-            Some(&["192.168.1.10:52400".to_string()][..])
+            Some(&["192.0.2.10:52400".to_string()][..])
         );
         assert!(peers[1].relay_url.is_none());
     }

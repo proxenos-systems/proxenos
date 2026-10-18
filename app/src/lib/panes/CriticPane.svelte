@@ -887,13 +887,13 @@
     cursor: pointer;
   }
   .pick:hover {
-    border-color: var(--brand);
+    border-color: var(--brand-text);
     color: var(--fg);
   }
   .pick.on {
-    border-color: var(--brand);
-    background: rgba(0, 123, 167, 0.12);
-    color: var(--brand);
+    border-color: var(--brand-text);
+    background: var(--brand-active);
+    color: var(--brand-text);
   }
   .ctrl select,
   .ctrl input,
@@ -994,7 +994,7 @@
     width: 11px;
     height: 11px;
     border: 2px solid var(--border);
-    border-top-color: var(--brand);
+    border-top-color: var(--brand-text);
     border-radius: 50%;
     animation: spin 0.7s linear infinite;
     flex: none;
@@ -1069,10 +1069,10 @@
     cursor: pointer;
   }
   .critic-table tbody tr:hover {
-    background: rgba(0, 123, 167, 0.05);
+    background: var(--brand-wash);
   }
   .critic-table tr.active {
-    background: rgba(0, 123, 167, 0.12);
+    background: var(--brand-active);
   }
   .critic-table tr.winner td.score {
     color: var(--ok);
@@ -1110,16 +1110,16 @@
     border-radius: 4px;
   }
   .badge.win {
-    background: rgba(46, 125, 50, 0.14);
+    background: var(--ok-tint);
     color: var(--ok);
   }
   .badge.err {
-    background: rgba(198, 40, 40, 0.14);
+    background: var(--err-tint);
     color: var(--err);
   }
   .badge.warn {
-    background: rgba(154, 103, 0, 0.14);
-    color: #9a6700;
+    background: var(--warn-tint);
+    color: var(--warn);
   }
   .metrics {
     display: flex;
@@ -1202,7 +1202,7 @@
     border-radius: 10px;
   }
   .editor::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
   .editor h3 {
     margin: 0 0 10px;

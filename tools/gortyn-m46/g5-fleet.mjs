@@ -397,7 +397,7 @@ async function selfTest() {
   const T_UUID = SEAT_UUIDS.frigg;
   const cfg = {
     testClient: "tc", stateDir: "sd", door: "door.sock", key: "k.pub",
-    targetUuid: T_UUID, peerUuid: K_UUID, peerHex: K_HEX, pingHost: "192.168.1.9",
+    targetUuid: T_UUID, peerUuid: K_UUID, peerHex: K_HEX, pingHost: "192.0.2.9",
     peerSsh: "odin-dev", peerUnit: "proxenos-dogfood",
     log: "log", outDir: "o", n: 3, intervalMs: 0, connectTimeout: 20,
     pathReportWindowS: 30, sshBin: "ssh", pingBin: "ping",
@@ -434,7 +434,7 @@ async function selfTest() {
 
   // parseConfig refusals.
   const base = ["--test-client", "tc", "--state-dir", "sd", "--door", "d", "--key", "k",
-    "--target-uuid", T_UUID, "--peer-uuid", K_UUID, "--peer-hex", K_HEX, "--peer-ssh", "odin-dev", "--ping-host", "192.168.1.9", "--log", "l", "--out-dir", "o"];
+    "--target-uuid", T_UUID, "--peer-uuid", K_UUID, "--peer-hex", K_HEX, "--peer-ssh", "odin-dev", "--ping-host", "192.0.2.9", "--log", "l", "--out-dir", "o"];
   assert.equal(parseConfig(base).peerUnit, "proxenos-dogfood"); checks++;
   assert.throws(() => parseConfig(base.slice(2)), /--test-client is required/); checks++;
   assert.throws(() => parseConfig(base.filter((a, i) => a !== "--peer-ssh" && base[i - 1] !== "--peer-ssh")), /--peer-ssh is required/); checks++;
@@ -531,7 +531,7 @@ async function selfTest() {
     process.stdout.write = () => true;
     let verdict;
     try {
-      verdict = await pilot({ log: "unused", "peer-hex": K_HEX, "ping-host": "192.168.1.9" }, { deps: { tail, now: clock, sleep: async () => {}, spawn: () => fakePing, settleMs: 0 } });
+      verdict = await pilot({ log: "unused", "peer-hex": K_HEX, "ping-host": "192.0.2.9" }, { deps: { tail, now: clock, sleep: async () => {}, spawn: () => fakePing, settleMs: 0 } });
     } finally { process.stdout.write = out; }
     assert.equal(verdict.go, true, verdict.problems.join("; ")); checks++;
     assert.equal(polls, 3, "the pilot polls until the reports land"); checks++;

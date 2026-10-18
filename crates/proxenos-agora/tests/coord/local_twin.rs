@@ -1436,3 +1436,53 @@ async fn a_matching_cached_voucher_rides_the_first_bind_with_the_issuer_offline(
     let _ = run.await;
     coordinator.stop().await;
 }
+
+/// `future/0188`: with the shipped subscriber at its DEFAULT filter, the
+/// relay's journal names no client — no client address, no endpoint id, no
+/// slot root — across an admission and a slot-less refusal.
+///
+/// It greps for the fixture VALUES, in every form a formatter could render
+/// them (hex, a hex prefix such as iroh's short form, and the `[u8]` debug
+/// array), never for field names: a renamed field must not turn the check
+/// green. Every captured line is judged, the in-process seats' included, and
+/// `crate::relay_journal` checks the allow-list's shape on each.
+///
+/// The subscriber is the thread-local `set_default` guard (the repo rule, F-51:
+/// never a global install in tests), so the runtime is current-thread: the
+/// relay's tasks and this test's run on the one thread the guard covers.
+#[tokio::test(flavor = "current_thread")]
+async fn the_journal_names_no_client() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+
+    let dir = tempfile::tempdir().unwrap();
+    let paid = seat_id(dir.path(), "paid");
+    let unpaid = seat_id(dir.path(), "unpaid");
+    let twin = GatedTwin::start(
+        dir.path(),
+        &[
+            (paid, "00000000-0000-4000-8000-706169640000"),
+            (unpaid, "00000000-0000-4000-8000-756e70616964"),
+        ],
+    )
+    .await;
+
+    let token = token_between(&twin.issuer, &twin.root, twin.now - 60, twin.now + 3_600);
+    let admitted = twin.seat(dir.path(), "paid", Some(&token)).await;
+    await_relay_connected(&admitted).await;
+    let refused = twin.seat(dir.path(), "unpaid", None).await;
+    await_relay_error(&refused).await;
+    // Both decisions happened, so every line they could write was written.
+    assert!(twin.recorded("allow", None) && twin.recorded("entitlement_deny", None));
+
+    let relay_lines = crate::relay_journal(&captured);
+    // The instrument fires: `relay::spawn` warns about plain HTTP at startup.
+    assert!(
+        relay_lines
+            .iter()
+            .any(|line| line.contains("plain-HTTP relay")),
+        "the capture must see the relay's own lines; got {relay_lines:?}"
+    );
+    let root_hash = proxenos_mesh_cert::root_pub_hash(&twin.root.root_public_sec1());
+    crate::assert_names_none(&relay_lines, &[&paid, &unpaid, &root_hash]);
+}

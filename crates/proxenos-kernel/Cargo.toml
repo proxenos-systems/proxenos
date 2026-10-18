@@ -49,6 +49,9 @@ tracing.workspace = true
 time.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+# geteuid (the harness folder's owner check) and statfs (its network-filesystem
+# warn), Unix only; already the store's and the daemon's.
+rustix.workspace = true
 
 [dev-dependencies]
 proxenos-store.workspace = true

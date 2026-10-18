@@ -1752,7 +1752,7 @@ async fn create_refuses_a_guest_path_that_would_inject() {
             }
             let err = created.unwrap_err();
             assert!(
-                matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                matches!(&err, proxenos_sandbox::SandboxError::InvalidSpec(m) if m.contains(rule)),
                 "{mount:?}: expected the typed refusal naming {rule}, got {err:?}"
             );
         }
@@ -1831,7 +1831,7 @@ async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
                     .unwrap();
             }
             assert!(
-                matches!(result, Err(proxenos_sandbox::SandboxError::FeatureUnsupported(ref message))
+                matches!(result, Err(proxenos_sandbox::SandboxError::InvalidSpec(ref message))
                     if message.contains(needle)),
                 "{guest}: expected the refusal naming {needle:?}"
             );
@@ -2500,14 +2500,24 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
 /// panic after 10s (shared by every live arm; byzantion/8.4 extracted
 /// it from the 8.2 boot test).
 async fn wait_for_handshake(fx: &Fixture, id: SandboxId) {
+    if let Err(e) = try_wait_for_handshake(fx, id).await {
+        panic!("{e}");
+    }
+}
+
+/// [`wait_for_handshake`] that reports a timeout instead of panicking, for a
+/// test that must destroy its VM before it asserts.
+async fn try_wait_for_handshake(fx: &Fixture, id: SandboxId) -> Result<(), String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         if fx.backend.has_live_control_channel(id).await {
-            return;
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("guest did not complete the vsock handshake within 10s (sandbox_id={id})");
+    Err(format!(
+        "guest did not complete the vsock handshake within 10s (sandbox_id={id})"
+    ))
 }
 
 /// Run `argv` in the live guest with an explicit wall budget,
@@ -2520,9 +2530,26 @@ async fn exec_with_wall(
     env: Vec<EnvEntry>,
     wall: Duration,
 ) -> ExecutionReport {
+    let pass = fx.mint_pass().await;
+    try_exec_with_wall(fx, pass, id, argv, env, wall)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`exec_with_wall`] with a caller-minted pass, reporting a timeout or an
+/// exec error instead of panicking, for a test that must destroy its VM
+/// before it asserts.
+async fn try_exec_with_wall(
+    fx: &Fixture,
+    pass: CapabilityCheckPass,
+    id: proxenos_types::SandboxId,
+    argv: &[&str],
+    env: Vec<EnvEntry>,
+    wall: Duration,
+) -> Result<ExecutionReport, String> {
     let argv_dbg = argv.join(" ");
     let fut = fx.backend.exec_in(
-        fx.mint_pass().await,
+        pass,
         id,
         ExecCommand {
             argv: argv.iter().map(|s| s.to_string()).collect(),
@@ -2537,15 +2564,14 @@ async fn exec_with_wall(
     // Host-side timeout so a non-responding guest daemon loop fails FAST with a
     // clear message instead of hanging to nextest's global cap.
     let host_cap = wall + Duration::from_secs(10);
-    tokio::time::timeout(host_cap, fut)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "exec_in({argv_dbg:?}) timed out after {}s (guest not responding)",
-                host_cap.as_secs()
-            )
-        })
-        .expect("exec_in in the live guest")
+    match tokio::time::timeout(host_cap, fut).await {
+        Err(_) => Err(format!(
+            "exec_in({argv_dbg:?}) timed out after {}s (guest not responding)",
+            host_cap.as_secs()
+        )),
+        Ok(Err(e)) => Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
+        Ok(Ok(report)) => Ok(report),
+    }
 }
 
 /// [`exec_with_wall`] at the 8.2 default 15s budget.
@@ -2846,6 +2872,75 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// `future/0187`: a non-ASCII spec env literal rides the Firecracker kernel
+/// command line whole and reaches an exec's environment, as on AVF and HCS.
+/// The refusal this replaced cited an ASCII-only loader that the shipped VMM
+/// (v1.16.2) does not have. The handshake and exec failures come back as
+/// values and the VM is destroyed before the assertion, so a red run leaks no
+/// VMM. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_carries_a_non_ascii_env_literal() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let spec = SandboxSpec {
+        env: vec![
+            EnvEntry {
+                name: "GIT_AUTHOR_NAME".into(),
+                value: EnvValue::Literal("Jos\u{e9}".into()),
+            },
+            EnvEntry {
+                name: "PROXENOS_T7C_CJK".into(),
+                value: EnvValue::Literal("\u{65e5}\u{672c}".into()),
+            },
+        ],
+        ..live_vm_spec()
+    };
+    // Both passes are minted before create, and the probe reports failures
+    // as values, so nothing between create and destroy may panic.
+    let exec_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create admits a non-ASCII literal on Firecracker");
+    let probe: Result<String, String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        let report = try_exec_with_wall(
+            &fx,
+            exec_pass,
+            sandbox.id,
+            &[
+                "sh",
+                "-c",
+                "printf '%s|%s' \"$GIT_AUTHOR_NAME\" \"$PROXENOS_T7C_CJK\"",
+            ],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await?;
+        Ok(out(&report))
+    }
+    .await;
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+    assert_eq!(
+        probe.as_deref(),
+        Ok("Jos\u{e9}|\u{65e5}\u{672c}"),
+        "the exec must see both literals whole"
+    );
 }
 
 /// The byzantion/8.4 live egress arms (the v1.0/3.8 E2E shape on the
@@ -3631,6 +3726,287 @@ async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
         out(&entries)
     );
 
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// T7 batch (b) on a REAL Firecracker guest, one boot:
+/// - future/0192: PID 1 collects an orphan (a background child whose parent
+///   exited), so its `/proc` entry goes away instead of staying a zombie;
+/// - future/0182: PID 1 serves with no capability in any set, so an exec
+///   inherits none (`CapEff`/`CapPrm`/`CapBnd` all zero);
+/// - future/0195: the spec's `pids_max` reaches the guest: a fork past it
+///   fails, a new exec still starts while the tree holds the limit, and the
+///   slots come back once the tree is killed and reaped.
+///
+/// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
+    const PIDS_MAX: u32 = 32;
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.limits.pids_max = Some(PIDS_MAX);
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    // The VMM's cgroup has no swap past its ceiling (read beside the VM).
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    let scope = cgroup_dir_of(handle.pid).expect("the VMM resolves to its cgroup");
+    let swap_max = scope.join("memory.swap.max");
+    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
+        assert_eq!(
+            std::fs::read_to_string(&swap_max).unwrap().trim(),
+            "0",
+            "the VMM's guest RAM must not reach host swap ({})",
+            scope.display()
+        );
+    } else {
+        // No per-cgroup swap accounting on this host: no cgroup has the file,
+        // proxd sets no swap ceiling, and the VMM's ceiling caps RAM only.
+        assert!(
+            !swap_max.exists(),
+            "a host the probe calls swap-accounting-free still has {}",
+            swap_max.display()
+        );
+        eprintln!(
+            "the host has no per-cgroup swap accounting: {} is absent, as expected",
+            swap_max.display()
+        );
+    }
+
+    // future/0192.
+    let spawn = exec_sh(
+        &fx,
+        sandbox.id,
+        "sleep 1 </dev/null >/dev/null 2>&1 & echo $!",
+    )
+    .await;
+    let orphan = out(&spawn).trim().to_string();
+    assert!(
+        orphan.parse::<u32>().is_ok(),
+        "the orphan's pid: {orphan:?}"
+    );
+    let probe = exec_sh(
+        &fx,
+        sandbox.id,
+        &format!(
+            "sleep 4; if [ -e /proc/{orphan} ]; then echo \"PRESENT $(cut -d' ' -f3 /proc/{orphan}/stat)\"; else echo GONE; fi"
+        ),
+    )
+    .await;
+    assert_eq!(
+        out(&probe).trim(),
+        "GONE",
+        "orphan {orphan} must be reaped by PID 1 (a zombie keeps /proc/<pid> in state Z)"
+    );
+
+    // future/0182: every set of PID 1 and of an exec is empty.
+    let caps = exec_sh(
+        &fx,
+        sandbox.id,
+        "grep -E '^Cap(Inh|Prm|Eff|Bnd|Amb):' /proc/1/status /proc/self/status",
+    )
+    .await;
+    let caps_out = out(&caps);
+    assert_eq!(
+        caps_out.lines().count(),
+        10,
+        "five sets for two processes: {caps_out:?}"
+    );
+    for line in caps_out.lines() {
+        assert!(
+            line.ends_with("\t0000000000000000"),
+            "a capability survived the FC drop: {line:?} (all: {caps_out:?})"
+        );
+    }
+
+    // future/0195: the cgroup exists with the spec's limit, this exec is in it.
+    let cg = exec_sh(
+        &fx,
+        sandbox.id,
+        "cat /sys/fs/cgroup/proxenos-exec/pids.max; cat /proc/self/cgroup",
+    )
+    .await;
+    assert!(
+        out(&cg).starts_with(&format!("{PIDS_MAX}\n")) && out(&cg).contains("0::/proxenos-exec"),
+        "want pids.max = {PIDS_MAX} and the exec in /proxenos-exec: {:?}; stderr {}",
+        out(&cg),
+        err(&cg)
+    );
+    // The memory ceiling rides the same cgroup: guest RAM less the reserve
+    // the kernel and PID 1 keep (256 MiB, or an eighth under 2 GiB); the
+    // kernel keeps memory.max in whole pages.
+    let mem = exec_sh(
+        &fx,
+        sandbox.id,
+        "read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+         t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+         r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+             echo \"$m $(( (t * 1024 - r) / 4096 * 4096 ))\"",
+    )
+    .await;
+    let mem_out = out(&mem).trim().to_string();
+    let mut pair = mem_out.split_whitespace();
+    assert!(
+        matches!((pair.next(), pair.next()), (Some(a), Some(b)) if a == b),
+        "want memory.max = MemTotal - reserve, got {mem_out:?}; stderr {}",
+        err(&mem)
+    );
+    // Enforced, not advisory, on this tier: a capless, landlocked exec can
+    // neither raise the limit nor move itself out of the cgroup.
+    let lift = exec_sh(
+        &fx,
+        sandbox.id,
+        "echo 99999 > /sys/fs/cgroup/proxenos-exec/pids.max 2>/dev/null; echo raise=$?; \
+         echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null; echo leave=$?; \
+         cat /sys/fs/cgroup/proxenos-exec/pids.max",
+    )
+    .await;
+    let lift_out = out(&lift);
+    assert!(
+        !lift_out.contains("raise=0\n")
+            && !lift_out.contains("leave=0\n")
+            && lift_out.trim_end().ends_with(&PIDS_MAX.to_string()),
+        "an exec must not lift its own limits: {lift_out:?}"
+    );
+    let bomb = exec_sh(
+        &fx,
+        sandbox.id,
+        "i=0; while [ $i -lt 200 ]; do i=$((i+1)); sleep 60 </dev/null >/dev/null 2>&1 & done",
+    )
+    .await;
+    assert!(
+        bomb.exit_code != Some(0) && err(&bomb).contains("fork"),
+        "a fork past pids.max must fail; exit {:?} stderr {:?}",
+        bomb.exit_code,
+        err(&bomb)
+    );
+    // No shell: the probe itself forks nothing.
+    let held = exec_full(
+        &fx,
+        sandbox.id,
+        &[
+            "/bin/cat",
+            "/sys/fs/cgroup/proxenos-exec/pids.events",
+            "/sys/fs/cgroup/proxenos-exec/pids.current",
+        ],
+        vec![],
+    )
+    .await;
+    eprintln!("FC-LIVE guest init: while held: {:?}", out(&held));
+    assert_eq!(
+        held.exit_code,
+        Some(0),
+        "an exec must start while the limit is held"
+    );
+    let refusals: u64 = out(&held)
+        .lines()
+        .find_map(|l| l.strip_prefix("max "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0);
+    assert!(
+        refusals > 0,
+        "pids.events must count the refused forks: {:?}",
+        out(&held)
+    );
+
+    let kill = exec_sh(&fx, sandbox.id, "kill -9 -1").await;
+    assert_eq!(kill.exit_code, Some(0), "kill -9 -1: {}", err(&kill));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut current = String::new();
+    while tokio::time::Instant::now() < deadline {
+        let r = exec_full(
+            &fx,
+            sandbox.id,
+            &["/bin/cat", "/sys/fs/cgroup/proxenos-exec/pids.current"],
+            vec![],
+        )
+        .await;
+        current = out(&r).trim().to_string();
+        if current == "1" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(
+        current, "1",
+        "the killed tree must be reaped and its slots released"
+    );
+    let after = exec_sh(
+        &fx,
+        sandbox.id,
+        "for i in 1 2 3 4 5 6 7 8; do sleep 0 & done; wait; echo forked-ok",
+    )
+    .await;
+    assert_eq!(out(&after).trim(), "forked-ok", "stderr {}", err(&after));
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// future/0195: a recipe without `pids_max` still gets the exec cgroup's
+/// memory ceiling (a runaway cannot freeze the guest), with no task limit.
+/// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_guest_without_pids_max_still_caps_exec_memory() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.limits.pids_max = None;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let r = exec_sh(
+        &fx,
+        sandbox.id,
+        "p=none; [ -e /sys/fs/cgroup/proxenos-exec/pids.max ] && read p < /sys/fs/cgroup/proxenos-exec/pids.max; \
+         read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+         t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+         r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+         echo \"$p $m $(( (t * 1024 - r) / 4096 * 4096 ))\"; grep -c proxenos-exec /proc/self/cgroup",
+    )
+    .await;
+    let o = out(&r);
+    let mut lines = o.lines();
+    let first: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    assert!(
+        first.len() == 3
+            && (first[0] == "none" || first[0] == "max")
+            && first[1] == first[2]
+            && lines.next() == Some("1"),
+        "want no task limit, memory.max = MemTotal - reserve, the exec in the cgroup; got {o:?} \
+         stderr {}",
+        err(&r)
+    );
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await

@@ -48,6 +48,8 @@ pub mod coord;
 #[cfg(feature = "mesh")]
 pub mod events;
 #[cfg(feature = "mesh")]
+pub mod logging;
+#[cfg(feature = "mesh")]
 pub mod relay;
 #[cfg(feature = "mesh")]
 pub mod slots;
@@ -199,7 +201,7 @@ mod run_loop {
                 .await?,
             );
             tracing::info!(
-                endpoint_id = %hex(&endpoint_id),
+                coordinator_id = %hex(&endpoint_id),
                 epoch = state.epoch(),
                 policy = ?policy,
                 "agora coordinator up (proxenos/coord/1, ordinary-member admission)"
@@ -261,7 +263,10 @@ mod run_loop {
                     if let Some(service) = &relay_service {
                         let swept = gate.sweep(service.clients());
                         if swept.iter().any(|(_, found)| *found) {
-                            tracing::info!(?swept, "install sweep disconnected revoked-live connection(s)");
+                            tracing::info!(
+                                count = swept.iter().filter(|(_, found)| *found).count(),
+                                "install sweep disconnected revoked-live connection(s)"
+                            );
                         }
                     }
                 }
@@ -271,7 +276,10 @@ mod run_loop {
                     if let Some(service) = &relay_service {
                         let swept = gate.sweep(service.clients());
                         if swept.iter().any(|(_, found)| *found) {
-                            tracing::info!(?swept, "periodic re-sweep disconnected revoked-live connection(s)");
+                            tracing::info!(
+                                count = swept.iter().filter(|(_, found)| *found).count(),
+                                "periodic re-sweep disconnected revoked-live connection(s)"
+                            );
                         }
                     }
                 }
@@ -441,7 +449,7 @@ mod run_loop {
             .await?,
         );
         tracing::info!(
-            endpoint_id = %hex(&endpoint_id),
+            coordinator_id = %hex(&endpoint_id),
             policy = ?policy,
             "agora coordinator up (hosted; slot-resolving router)"
         );

@@ -289,7 +289,7 @@ async fn pool_management_through_ipc() -> Result<()> {
     // ADR 0012 addendum: a non-loopback endpoint on a local backend (the
     // helper's config is kind mlx / sovereignty Local) -> bad_request naming
     // the rule. The hatch-admits twin is its own daemon spawn below.
-    match register_backend(&mut d, &cap, "http://192.168.1.107:8000/v1").await? {
+    match register_backend(&mut d, &cap, "http://192.0.2.107:8000/v1").await? {
         proto::server_frame::Body::Error(e) => {
             anyhow::ensure!(
                 e.code == "bad_request",
@@ -485,7 +485,7 @@ async fn loopback_guard_hatch_admits_nonlocal_backend() -> Result<()> {
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "pool_manage")?;
-    match register_backend(&mut d, &cap, "http://192.168.7.7:8000/v1").await? {
+    match register_backend(&mut d, &cap, "http://198.51.100.7:8000/v1").await? {
         proto::server_frame::Body::RegisterBackend(r) => {
             anyhow::ensure!(!r.backend_id.is_empty(), "hatch register returned no id");
         }

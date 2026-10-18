@@ -168,7 +168,7 @@ fn assert_rides_as_one_item(path: &str, shape: GuestCmdlineShape) -> Result<(), 
             shape.cmdline_ceiling()
         );
         prop_assert!(
-            matches!(&result, Err(SandboxError::InvalidLimits(message)) if message.starts_with(&expected)),
+            matches!(&result, Err(SandboxError::InvalidSpec(message)) if message.starts_with(&expected)),
             "expected line-budget refusal: {:?}",
             result
         );
@@ -259,7 +259,7 @@ fn long_paths_obey_the_path_limit_and_cmdline_budget_independently() {
                 let refusal = check_guest_mount_path(Path::new(&path)).unwrap_err();
                 assert!(refusal.contains(&format!("is {len} bytes, over the 4095-byte limit")));
                 assert!(
-                    matches!(tmpfs_line(shape, &path), Err(SandboxError::FeatureUnsupported(message)) if message == refusal)
+                    matches!(tmpfs_line(shape, &path), Err(SandboxError::InvalidSpec(message)) if message == refusal)
                 );
             }
         }

@@ -1,0 +1,25 @@
+== host: 7.2.9-201.fc44.x86_64 uid=1000 NAME="Aurora" VERSION="latest-44.20261013.1 (Kinoite)" 
+== arm (b): read-only remount of a bind inside an unprivileged user+mount ns
+uid_map: ['0', '1000', '1']  src=/home/dustin/fleet/t7d-measure/home-1792124856/src  src_mount=('/', 'ro,relatime')
+[bare] ro: ok -> now ro,relatime ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+[locked-flags-restated] ro: ok (restated ['relatime']) -> now ro,relatime ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+[mount_setattr] ro: ok -> now ro,relatime ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+uid_map: ['0', '1000', '1']  src=/tmp/t7d-measure-1792124856/src  src_mount=('/tmp', 'rw,nosuid,nodev')
+[bare] ro: Operation not permitted -> now rw,nosuid,nodev ; chmod=allowed utime=allowed write=allowed
+[locked-flags-restated] ro: ok (restated ['nosuid', 'nodev']) -> now ro,nosuid,nodev ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+[mount_setattr] ro: ok -> now ro,nosuid,nodev ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+== arm (a): metadata write across two rootless sandboxes (live youki)
+        PASS [  11.413s] (1/1) proxenos-sandbox::integration native_linux::t7d_measure_metadata_write_crosses_sandboxes
+    T7D-MEASURE sandbox A:
+    uid=0(root) gid=0(root) groups=0(root),65534(nogroup)
+    before mode=644 mtime=1 owner=0
+    chmod_rc=0
+    touch_rc=0
+    append_rc=2
+    unlink_rc=1
+    after mode=0 mtime=946684800
+    T7D-MEASURE sandbox B:
+    B sees mode=0 mtime=946684800
+    cat_rc=1
+    T7D-MEASURE host: uid=1000 
+== done
