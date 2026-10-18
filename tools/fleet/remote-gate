@@ -128,6 +128,10 @@ done < <(compgen -v)
 # Promotion and the gate are one locked child. Excluding target from the
 # stage->stable rsync both preserves the stable incremental cache and protects
 # it from --delete. The staging tree is removed on every child exit.
+# The mtime bump skips EVERY `target` dir, not just the workspace's: a nested
+# one (the seccomp-probe fixture's) bumped with its sources looks fresh to
+# cargo, and the gate ran a probe binary without the arm a test called
+# (T7e, 2026-10-18). The rsync excludes every `target/`, so none is source.
 promote="stage=\"\$PWD\"; stable=\"\${stage%.upload.*}\";
 cleanup_stage() { rm -rf \"\$stage\"; }
 trap cleanup_stage EXIT
@@ -137,7 +141,7 @@ rsync -a --delete --checksum \
   --exclude .git --exclude target/ --exclude 'third_party/*/target/' \
   --exclude app/src-tauri/gen/ \"\$stage/\" \"\$stable/\"
 cd \"\$stable\"
-find . -path ./target -prune -o -type f -print0 | xargs -0 touch
+find . -name target -type d -prune -o -type f -print0 | xargs -0 touch
 ${base_img}${require_env} scripts/gate.sh${remote_args}"
 promote_q="$(printf '%q' "$promote")"
 
