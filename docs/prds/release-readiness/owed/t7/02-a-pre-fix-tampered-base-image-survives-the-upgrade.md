@@ -2,7 +2,7 @@
 > **Status:** Owed
 > **Kind:** defect
 > **Severity:** low
-> **Owed-because:** later-phase
+> **Owed-because:** cost
 > **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
 
 ## The gap
@@ -32,5 +32,8 @@ the next image change, and the unpack errors.
   permanent mechanism under the plan template's Warrant: the operator's call.
 - Make the wipe robust: restore owner `rwx` on directories before
   `remove_dir_all`.
-- Tell operators in the release note to re-unpack (delete
-  `<state_dir>/base-image/.hash` and restart proxd).
+- Tell operators in the release note to re-unpack: stop proxd, run
+  `chmod -R u+rwX <state_dir>/base-image` (a `chmod 000` directory would
+  otherwise stop the delete), delete that directory, start proxd. The
+  operator chose this one (2026-10-18, paraphrased: a release-note remedy,
+  no forced re-unpack); the T7e changelog fragment carries it.

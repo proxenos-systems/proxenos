@@ -3,11 +3,11 @@
 
 <!-- tracker:index:begin -->
 
-**[01](./01-youki-mount-points-land-in-the-shared-base-image.md)** youki writes mount points into the shared base image — Owed · defect · low · later-phase.
+**[01](./01-youki-mount-points-land-in-the-shared-base-image.md)** youki writes mount points into the shared base image — Owed · defect · low · cost.
 
-**[02](./02-a-pre-fix-tampered-base-image-survives-the-upgrade.md)** a base image tampered before the fix survives the upgrade — Owed · defect · low · later-phase.
+**[02](./02-a-pre-fix-tampered-base-image-survives-the-upgrade.md)** a base image tampered before the fix survives the upgrade — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/03: unfiled -->
+**[03](./03-bump-libcontainer-to-0-7-before-release.md)** bump libcontainer/libcgroups 0.6.0 → 0.7.x before release — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t7/04: unfiled -->
 

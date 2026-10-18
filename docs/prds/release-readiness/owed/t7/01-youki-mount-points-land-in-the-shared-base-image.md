@@ -2,7 +2,7 @@
 > **Status:** Owed
 > **Kind:** defect
 > **Severity:** low
-> **Owed-because:** later-phase
+> **Owed-because:** cost
 > **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
 
 ## The gap

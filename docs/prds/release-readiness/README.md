@@ -948,7 +948,7 @@ false-passes the privileged sandbox tests):
   fallback; a privilege audit; system-unit and root-fallback docs (the Linux
   unit is already `systemd --user`).
 - **(e) the shared rootfs, read-only** (Gate RELEASE): 0277 — a rootless
-  sandbox's rootfs becomes a read-only mount (T7e, 2026-10-17).
+  sandbox's rootfs becomes a read-only mount (T7e, 2026-10-18).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
   unless a privileged lane appears.
@@ -1631,26 +1631,36 @@ record `results/T7e.jsonl` follows on a CI-accepted head.)*
     youki's own `root.readonly` remount EPERMs. The rootless posture reads
     `MountAndLandlock` at every Landlock ABI that admits a create;
     `Guarantee::Landlock`, `Guarantee::LandlockExceptTruncate` and
-    `Residual::TruncateNotDenied` are gone with their producer.
+    `Residual::TruncateNotDenied` are gone with their producer. A rootless
+    sandbox still exits 64 on a non-enforcing Landlock
+    (`PROXENOS_LANDLOCK_REQUIRED=1`, set by the daemon rootless only).
   - **Deviations.** The bind (option (c)) instead of the pre-authorized
     `createContainer` hook (b): the same primitive with no hook binary and no
-    pin change (arbiter ruling, 2026-10-17; an operator veto point). The
-    entrypoint's exit-64 backstop is unchanged and no longer fires rootless;
-    whether it should is an open operator question. `Refusal::NoLandlock`'s
-    text is a draft pending the operator.
-  - **Pinned by** `a_sandbox_cannot_change_the_shared_rootfs` and
-    `the_rootfs_refuses_xattr_and_inode_flag_writes` (each red with the bind
-    spliced out, on odin, by the verifier; the unit test
-    `build_spec_produces_valid_minimal_spec` red with them), with
-    `landlock_blocks_dev_create` green under the same splice (Landlock still
-    enforces beneath the mount).
-  - **Measured** on odin (rootless, uid 1000, kernel 7.2.9, 2026-10-17): the
-    native-Linux and daemon live suites pass with the state dir on a `/tmp`
-    tmpfs (`nosuid,nodev`) and on a btrfs home, every `PROXENOS_REQUIRE_*`
-    gate set, no deferrals.
+    pin change. The libcontainer 0.7.x bump, which restates locked flags in
+    youki's own remount, is deferred to before release
+    (`owed/release-readiness/t7/03`). Both by the operator's ruling of
+    2026-10-18.
+  - **Pinned by**, each red under the verifier's splice on odin:
+    `a_sandbox_cannot_change_the_shared_rootfs` and
+    `the_rootfs_refuses_xattr_and_inode_flag_writes` (bind removed; with the
+    mountinfo check also removed, chmod, chown and utime succeed and the pin
+    is still red); `build_spec_produces_valid_minimal_spec` (bind removed or
+    moved first: the only pin on "last");
+    `landlock_blocks_dev_create` (Landlock not applied, via a repacked image;
+    the EROFS pins stay green); and, for the rootless refusal,
+    `a_non_enforcing_landlock_is_refused_where_required_or_writable` and
+    `only_a_rootless_spec_requires_landlock` (unit pins only: a host with
+    Landlock cannot reach `NotEnforced` live).
+  - **Measured** on odin (rootless, uid 1000, kernel 7.2.9, 2026-10-17/18):
+    the native-Linux and daemon live suites pass with the state dir on a
+    `/tmp` tmpfs (`nosuid,nodev`) and on a btrfs home, every
+    `PROXENOS_REQUIRE_*` gate set, no deferrals; the full gate passes there.
+    The live suites run the prebuilt image's entrypoint; the new one ran live
+    in the verifier's repacked image (green).
   - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
-    points in the shared image) and `owed/release-readiness/t7/02` (an image
-    changed before the fix survives the upgrade).
+    points in the shared image), `owed/release-readiness/t7/02` (an image
+    changed before the fix survives the upgrade; the changelog carries the
+    manual remedy) and `owed/release-readiness/t7/03` (the 0.7.x bump).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

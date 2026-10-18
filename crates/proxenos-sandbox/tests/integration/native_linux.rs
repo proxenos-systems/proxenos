@@ -1499,7 +1499,8 @@ async fn seccomp_blocks_keyctl() {
 /// A write to the rootfs must be denied. Probe expects EROFS (the
 /// read-only rootfs mount, which the kernel checks first) or EACCES (the
 /// landlock rule beneath it) when opening `/etc/passwd` for writing; the
-/// landlock layer's own proof is [`landlock_blocks_dev_create`]. Skipped on
+/// landlock layer is checked on a writable mount by
+/// [`landlock_blocks_dev_create`]. Skipped on
 /// kernels too old for landlock V2 (<5.19).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_write() {
@@ -1549,10 +1550,11 @@ async fn landlock_blocks_etc_truncate() {
     );
 }
 
-/// Landlock still enforces beneath the read-only rootfs mount: `/dev` is a
-/// writable tmpfs, so only the landlock rule on `/` (no `MakeReg`) denies a
-/// create there, with `EACCES`. The rootfs probes above now see the mount's
-/// `EROFS` first (future/0277), so this is the landlock layer's own proof.
+/// Landlock enforces on the writable mounts beneath the read-only rootfs:
+/// `/dev` is a writable tmpfs, so only the landlock rule on `/` (no
+/// `MakeReg`) denies a create there, with `EACCES`. The rootfs probes above
+/// now see the mount's `EROFS` first (future/0277), so they no longer
+/// exercise landlock; this test does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_dev_create() {
     let _serial = serial_guard().await;

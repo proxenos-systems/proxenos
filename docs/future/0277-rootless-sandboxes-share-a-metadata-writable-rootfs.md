@@ -88,26 +88,33 @@ an OCI bind with `ro`, or our code), still unmeasured end to end.
   the read-only flag, so the bind holds where youki's own `root.readonly`
   remount EPERMs (a source with locked `nosuid,nodev`). `root.readonly` stays
   off rootless; root mode is unchanged. The rootless posture now reads
-  `MountAndLandlock` at every Landlock ABI that admits a create.
+  `MountAndLandlock` at every Landlock ABI that admits a create. A rootless
+  sandbox still exits 64 on a non-enforcing Landlock: the daemon sets
+  `PROXENOS_LANDLOCK_REQUIRED=1` (operator, 2026-10-18).
 - **Deviation.** The candidate above was "our code"; the kickoff's
   pre-authorized option was an OCI `createContainer` hook. The bind uses the
-  same flag-preserving primitive with no hook binary and no pin change.
-- **Pins.** `a_sandbox_cannot_change_the_shared_rootfs` (sandbox A's chmod,
-  chown, utime, truncate and create fail `EROFS`; sandbox B and the host see
-  the file unchanged; one `/` mount, read-only), and
-  `the_rootfs_refuses_xattr_and_inode_flag_writes` (setxattr and
-  `FS_IOC_SETFLAGS` fail `EROFS`). Both went red, and the unit test
-  `build_spec_produces_valid_minimal_spec` with them, when the verifier spliced the bind out
-  on odin; `landlock_blocks_dev_create` (Landlock still enforces beneath the
-  mount) stayed green.
-- **Measured** on odin (rootless, kernel 7.2.9, 2026-10-17) with the state dir
-  on a `/tmp` tmpfs (`nosuid,nodev`) and on a btrfs home: the native-Linux and
-  daemon live suites pass with every `PROXENOS_REQUIRE_*` gate set.
+  same flag-preserving primitive with no hook binary and no pin change
+  (accepted by the operator, 2026-10-18).
+- **Pins, each proved red by the verifier's splice on odin:**
+  - bind removed: `a_sandbox_cannot_change_the_shared_rootfs` (one `/`, read
+    only; with that check also removed, chmod, chown and utime SUCCEED and
+    the pin still goes red), `the_rootfs_refuses_xattr_and_inode_flag_writes`
+    and `build_spec_produces_valid_minimal_spec` red;
+  - bind moved first: only `build_spec_produces_valid_minimal_spec` pins
+    "last" (the live pin stays green, since every fixture mount point exists
+    in the image);
+  - Landlock not applied (a repacked image with the spliced entrypoint):
+    `landlock_blocks_dev_create` red, the EROFS pins green;
+  - the rootless refusal: `a_non_enforcing_landlock_is_refused_where_required_or_writable`
+    and `only_a_rootless_spec_requires_landlock` red. Unit pins only: a host
+    with Landlock cannot reach `NotEnforced` live.
+- **Measured** on odin (rootless, kernel 7.2.9, 2026-10-17/18) with the state
+  dir on a `/tmp` tmpfs (`nosuid,nodev`) and on a btrfs home: the native-Linux
+  and daemon live suites pass with every `PROXENOS_REQUIRE_*` gate set. The
+  live suites run the entrypoint baked into the prebuilt base image; the new
+  entrypoint ran live once, in the verifier's repacked image (green).
 - **Not closed here.** libcontainer still creates missing mount points in the
-  shared image at create (`owed/release-readiness/t7/01`), and an image changed
+  shared image at create (`owed/release-readiness/t7/01`); an image changed
   before this fix survives an upgrade that ships the same image
-  (`owed/release-readiness/t7/02`, with the manual remedy). The entrypoint's
-  exit-64 backstop no longer fires rootless, since `/` is read-only; whether a
-  rootless sandbox should still refuse on a non-enforcing Landlock is an open
-  operator question (T7e PR). The normative wording in `invariants.md` is
-  proposed in the T7e PR, not landed.
+  (`owed/release-readiness/t7/02`; the changelog carries the manual remedy);
+  the libcontainer 0.7.x bump (`owed/release-readiness/t7/03`).
