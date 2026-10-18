@@ -124,7 +124,8 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     // Wipe-and-recreate semantics: we never partially merge a new
     // rootfs over an old one. Old files stale, new files appear,
     // and the bind-mount inside containers always sees a coherent
-    // tree. The wipe is best-effort (ENOENT is fine).
+    // tree. A missing tree is simply created; any error inside the
+    // repair walk or the wipe is fatal, naming the path.
     if dir.exists() {
         // Before the read-only rootfs mount (future/0277) a sandbox could
         // chmod the shared image, and a directory it left without owner
@@ -207,8 +208,10 @@ fn enforce_perms(root: &Path) -> Result<(), SandboxError> {
 /// Never follows a symlink: the image's symlinks are absolute and would
 /// resolve to host paths. `set_mode` follows, so it is only ever handed a
 /// path `lstat` just saw as a directory. No sandbox can swap one for a
-/// symlink in between: Landlock's read-only rule on `/` denies making links
-/// and removing entries there.
+/// symlink in between: the daemon runs this after reconcile's kill pass over
+/// the restart survivors, and a pre-T7e rootless sandbox never ran without
+/// Landlock, whose read-only rule on `/` denies making links and removing
+/// entries there.
 #[cfg(target_os = "linux")]
 fn restore_owner_dir_access(root: &Path) -> Result<(), SandboxError> {
     use std::os::unix::fs::PermissionsExt;

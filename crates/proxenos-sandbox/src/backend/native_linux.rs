@@ -333,9 +333,9 @@ impl std::fmt::Debug for NativeLinuxBackend {
 
 impl NativeLinuxBackend {
     /// Construct a new backend rooted at `state_dir`. The
-    /// `rootfs_path` should be the path
-    /// [`crate::base_image::unpack_if_needed`] returned for the same
-    /// state dir; the daemon's main path computes both.
+    /// `rootfs_path` should be [`crate::base_image::rootfs_path`] for the
+    /// same state dir. The daemon builds the backend before it unpacks
+    /// the tree there: the unpack waits for reconcile's kill pass.
     pub fn new(deps: NativeLinuxBackendDeps) -> Self {
         super::warn_once_if_no_cgroup_swap_accounting();
         // ADR 0008 decision 3: say which mode this daemon runs the tier in

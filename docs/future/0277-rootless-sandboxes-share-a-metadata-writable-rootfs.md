@@ -115,8 +115,11 @@ an OCI bind with `ro`, or our code), still unmeasured end to end.
   and daemon live suites pass with every `PROXENOS_REQUIRE_*` gate set. The
   live suites run the entrypoint baked into the prebuilt base image; the new
   entrypoint ran live once, in the verifier's repacked image (green).
+- **Fixed here too.** An image changed before this fix is replaced on the
+  T7e upgrade (`owed/release-readiness/t7/02`): the release's image changed, so
+  every host re-unpacks, and the wipe runs after the native reconcile's
+  kill pass over the restart survivors and first restores owner access to any
+  directory a sandbox locked.
 - **Not closed here.** libcontainer still creates missing mount points in the
-  shared image at create (`owed/release-readiness/t7/01`); an image changed
-  before this fix survives an upgrade that ships the same image
-  (`owed/release-readiness/t7/02`; the changelog carries the manual remedy);
-  the libcontainer 0.7.x bump (`owed/release-readiness/t7/03`).
+  shared image at create (`owed/release-readiness/t7/01`); the libcontainer
+  0.7.x bump (`owed/release-readiness/t7/03`).

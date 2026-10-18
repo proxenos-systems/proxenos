@@ -4,7 +4,7 @@
 > **Severity:** low
 > **Owed-because:** cost
 > **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
-> **Fixed:** #682 (2026-10-18) — the wipe in `unpack_if_needed` first restores owner `rwx` on every directory (`restore_owner_dir_access`, never following a symlink), and T7e's changed image re-unpacks every upgraded host; deviation: the robust wipe in place of the release-note remedy first ruled, and no forced re-unpack (operator rulings, 2026-10-18); pinned by `a_locked_tree_re_unpacks` (red without the repair) and `the_wipe_leaves_a_symlinks_target_untouched` (red when the walk follows symlinks: both no-follow guards removed; either alone stays green), each under a verifier splice on odin.
+> **Fixed:** #682 (2026-10-18) — the wipe in `unpack_if_needed` first restores owner `rwx` on every directory (`restore_owner_dir_access`, never following a symlink), the daemon runs it only after the native reconcile's kill pass over the restart survivors, and T7e's changed image re-unpacks every upgraded host; deviation: the robust wipe and the reorder in place of the release-note remedy first ruled, and no forced re-unpack (operator rulings, 2026-10-18); pinned by `a_locked_tree_re_unpacks` (red without the repair; defers as root), `the_wipe_leaves_a_symlinks_target_untouched` (red when the walk follows symlinks: both no-follow guards removed; either alone stays green) and `main_wipes_the_base_image_after_the_native_reconcile` (red with the unpack moved back before the reconcile), each under a verifier splice; no live pin is possible for the order.
 
 ## The gap
 
@@ -18,7 +18,7 @@ that ships the same image keeps the tampered copy.
 A second effect: if a sandbox ran `chmod 000` on a DIRECTORY in the image, the
 re-unpack's `remove_dir_all` (run as the daemon's uid) fails with `EACCES` on
 the next image change, and the unpack errors. The daemon treats that as fatal
-(`crates/proxenos-daemon/src/main.rs:258-259`, `unpack bundled base image`), so
+(`crates/proxenos-daemon/src/main.rs:882-883`, `unpack bundled base image`), so
 proxd does not start.
 
 The T7e release itself ships a changed image: its entrypoint changed (the
@@ -36,8 +36,10 @@ write or search; a `000` file does not.
   (rootless container tier). A fresh install is unaffected.
 - The re-unpack failure needs a directory left without owner read, or a
   non-empty one without owner write or search; a file's mode does not block
-  `remove_dir_all`. On the T7e upgrade it stops proxd from starting until the
-  operator runs the remedy.
+  `remove_dir_all`.
+- A sandbox that survives the daemon restart (by design: its scope outlives
+  proxd, and reconcile kills it) could re-lock a directory DURING the wipe, if
+  the wipe ran first: the walk and `remove_dir_all` are two passes.
 
 ## Candidate fixes (unverified)
 
@@ -55,7 +57,18 @@ write or search; a `000` file does not.
 
 ## Resolution
 
-T7e ships the robust wipe. Its own changed image (the entrypoint is inside
-the archive) makes every upgraded host re-unpack once, so a tampered copy is
-replaced with no operator step. Nothing new can be tampered with after the
-read-only rootfs mount, so the "same image" case has no remaining input.
+T7e ships the robust wipe, and moves the base-image unpack to just after the
+native reconcile (`main.rs`), so reconcile's kill pass over the restart
+survivors (cgroup-scoped SIGKILL, best effort: it does not wait for the
+deaths) runs before the walk, and nothing is left alive to re-lock the tree. Its own changed
+image makes every upgraded host re-unpack once: a release build builds the
+image from the tree, the entrypoint binary is inside the archive
+(`assets/base-image/Containerfile:148`), and the entrypoint changed. So a
+tampered copy is replaced with no operator step. Nothing in code can pin a
+fact about the previous release's bytes; `results/T7e.jsonl` records the hash
+pair measured on odin (the 0.29.0 `.hash`, then the first T7e start's `base
+image unpacked hash=` line). Nothing new can be tampered with after the
+read-only rootfs mount, so the "same image" case has no remaining input. The
+one remaining failure is operator-made: an entry the daemon's user cannot
+chmod (created as root, say) still stops the wipe, and the changelog's
+fallback line covers it. That is not a defect and files no owed item.

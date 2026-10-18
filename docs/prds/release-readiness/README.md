@@ -1685,7 +1685,12 @@ record `results/T7e.jsonl` follows on a CI-accepted head.)*
   - **Fixed here:** `owed/release-readiness/t7/02` (an image changed before
     the fix survives an upgrade that ships the same image; this release ships
     a new one, and its re-unpack first restores owner access to any directory
-    a sandbox locked, so the tampered copy is replaced).
+    a sandbox locked, so the tampered copy is replaced). The wipe runs after
+    the native reconcile's kill pass over the restart survivors, pinned by
+    `main_wipes_the_base_image_after_the_native_reconcile` (red with the
+    unpack moved back first). No live pin is possible for the order: a T7e
+    sandbox cannot chmod the image, and a host-side re-locker is not killed
+    by reconcile, so it would fail both orders.
   - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
     points in the shared image), `owed/release-readiness/t7/03` (the 0.7.x
     bump) and `owed/release-readiness/t7/04` (the fleet gate's live suites
