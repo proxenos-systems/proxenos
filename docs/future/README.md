@@ -567,7 +567,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0267: unfiled -->
 
-**[0268](./0268-key-per-sandbox-names-by-a-stable-recipe-id.md)** Key per-sandbox names by a stable recipe id, not the recipe name — Open · deferred-refinement. not blocking; planned as a fast follow to the 2026-10-14 release-readiness burst, or the first wave whose prerequisites are met.
+**[0268](./0268-key-per-sandbox-names-by-a-stable-recipe-id.md)** Key per-sandbox names by a stable recipe id, not the recipe name — Open · deferred-refinement. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-18 by the operator; track T13, the recipe identity batch). The build also carries two additions ruled the same day: an audit row that says what a recipe change changed, and a virtualized-only mark (§Scope added 2026-10-18).
 
 <!-- future/0269: unfiled -->
 
