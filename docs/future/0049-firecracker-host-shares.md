@@ -154,3 +154,18 @@ The guest-side seam for any replacement is the cmdline-token mount path in
 `agent-entrypoint/src/linux.rs`: `proxenos.mount9p.<i>` (9p, byzantion/9.4) beside
 the older `proxenos.mount.<i>` (virtiofs-typed, used by the AVF backend). A VMM
 swap changes which token the backend emits, not the guest contract.
+
+**Cross-reference, 2026-10-18 (a harness HOME, not a workspace).** The
+`future/0141` §Deferred NativeVm measurement (Firecracker half, odin, a release
+`proxd`) measured a harness-HOME-shaped load on this share plane. The
+metadata clause's numbers are met: a Node stat walk of an installed HOME
+(~21k entries) took 40.2 s on the share against 0.06 s native (705×), and
+every `pi` start took 13.6 s (45×). The install clause is not met: the
+worst warm reinstall took 43 s, under 120 s. In-9p tuning has not been tried,
+so the trigger has NOT fired. That arm is `owed/release-readiness/t4/01`, and
+it starts from two measured facts: the server negotiates `msize` down to
+65560, and `cache=mmap` caches no lookups. The byzantion/9.6 numbers above
+came from a debug test build and a workspace-shaped load; the HOME numbers
+are in 0141 and the transcripts under
+`docs/prds/release-readiness/results/transcripts/NativeVm-HH-FC/`. This note
+changes no status.
