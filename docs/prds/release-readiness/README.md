@@ -204,7 +204,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the virtualized-only mark) |
 
 ### Rulings taken 2026-10-05
 
@@ -1847,7 +1847,9 @@ refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
 Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
-0188, 0189, 0190.
+0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
+with it, an audit row that says what a recipe change changed and a
+virtualized-only mark — hoisted 2026-10-18).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
 0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,
@@ -1863,4 +1865,4 @@ reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
 (0129), refusal legibility (0214, beside F3's 0093), the sandbox lifecycle
 (0073, the ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
 filter (0159, security-sensitive), the endpoint (0194), the grant plane
-(0056, 0102).
+(0056, 0102), the recipe identity (0268, its design review first).
