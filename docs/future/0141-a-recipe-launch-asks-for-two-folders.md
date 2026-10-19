@@ -213,7 +213,7 @@ The B/VM session must present the actual user wait times and an acceptance
 recommendation before changing this realization policy. No Firecracker
 queue run is added by this design.
 
-#### Measured: Firecracker half (2026-10-18, odin; HCS half still owed)
+#### Measured: Firecracker half (2026-10-18, odin; the HCS arm moved to the harness-image measurement)
 
 Measurement only; no realization or policy change. The rule above stands
 until the operator rules on the full (both-backend) report. Method,
@@ -305,11 +305,22 @@ home persisted. Persistence saves the login and config, not the install.
   trigger has not fired. A clause whose numbers are met is not acceptance
   of a HOME on the share either.
 
-**Provisional recommendation (Firecracker only; the operator rules after
-the HCS half):** keep guest tmpfs for the harness role (b), and tune 9p
-first (c) before any bind (a). The measured wait times and the correctness
-gaps (the socket, the cross-client lock, `TMPDIR` placement) are in the
-report. The owed items are `owed/release-readiness/t4/01`–`03`.
+**Provisional recommendation (Firecracker only):** keep guest tmpfs for the
+harness role (b), and tune 9p first (c) before any bind (a). The measured
+wait times and the correctness gaps (the socket, the cross-client lock,
+`TMPDIR` placement) are in the report. The owed items are
+`owed/release-readiness/t4/01`–`03`.
+
+**Direction after this measurement (operator, 2026-10-18/19; paraphrased).**
+A persistent harness home matters on the virtualized tiers, and a slower
+first run is acceptable. Since the host need not look inside a harness home
+at runtime, the operator directed a design for the harness home as a
+per-recipe disk image on every VM tier (the Linux container keeps its
+folder), keyed by the stable recipe id of future/0268. The separate HCS half
+of this measurement is folded into that design's measurement plan (VHDX
+image vs today's `Native` folder share vs `NativeVm` scratch). The
+workspace keeps its live share, so 9p tuning (`t4/01`) stays owed for it.
+Until that design lands, this note's rule above stands.
 
 ## Original planning questions (answered above where noted)
 
