@@ -11,7 +11,7 @@
 
 **[04](./04-the-fleet-gate-runs-a-cached-entrypoint.md)** the fleet gate's live suites run a cached image's entrypoint — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t7/05: unfiled -->
+**[05](./05-the-per-exec-wall-time-is-not-enforced.md)** the per-exec wall time is not enforced — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t7/06: unfiled -->
 
