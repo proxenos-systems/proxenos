@@ -1,0 +1,20 @@
+# owed/release-readiness/t4/03 — Locks do not exclude between a guest and the host across a 9p share
+> **Status:** Owed
+> **Kind:** limitation
+> **Owed-because:** later-phase
+> **Filed:** 2026-10-18 — the NativeVm harness-home measurement, Firecracker half (unattended builder)
+
+Measured on odin: inside one Firecracker guest, flock and OFD locks on a 9p
+file exclude, because the guest kernel takes the lock before it sends
+`Tlock`. Between the guest and the host they do not. With the guest holding
+an exclusive flock or OFD lock, the host acquires the same lock without
+waiting, and the reverse holds too. The vendored `p9` answers `Tlock` with
+success and takes no host lock (`third_party/p9/src/server/mod.rs`, `lock`).
+
+By the same mechanism, two sandboxes on one share would not exclude each
+other (inferred, not measured). For a harness home, that leaves
+proxd's one-sandbox-per-folder rule (B-lite, in memory) as the only guard,
+and `future/0250`'s durable lease as the planned one. A host-side tool
+editing the home while a sandbox runs gets no lock protection (the Hermes
+config race, `future/0141` §Concurrent launches).
+A harness-bind build must state this residual or take host locks in the server.
