@@ -5,7 +5,7 @@
 
 **[01](./01-carry-the-frozen-door-in-the-dial-hook.md)** carry the frozen `IdentityAgent` door in the `dial` hook line — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/02: unfiled -->
+**[02](./02-the-mesh-does-not-reconnect-after-a-network-move.md)** the mesh does not reconnect after a network move — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/03: unfiled -->
 
