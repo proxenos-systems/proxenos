@@ -1,0 +1,44 @@
+# NativeVm harness-home, Firecracker half — distributions, seconds
+# rounds 2-6 (n=5 fresh VMs per arm; W3/W4 n=10); method/analyze.py over hh.log ROUND 2..ROUNDS_DONE
+w1_cold_cc               | share: n=5 med=9.01s min=8.62 max=9.45 | tmpfs: n=5 med=3.57s min=3.46 max=4.01 | native: n=5 med=2.74s min=2.67 max=3.44 share/tmpfs=2.5x share/native=3.3x
+w1_cold_pi               | share: n=5 med=45.65s min=45.06 max=46.77 | tmpfs: n=5 med=5.68s min=5.40 max=5.81 | native: n=5 med=2.37s min=2.21 max=4.83 share/tmpfs=8.0x share/native=19.2x
+w2_warm_cc               | share: n=5 med=5.84s min=5.50 max=6.22 | tmpfs: n=5 med=1.59s min=1.56 max=1.62 | native: n=5 med=0.99s min=0.97 max=1.06 share/tmpfs=3.7x share/native=5.9x
+w2_warm_pi               | share: n=5 med=43.22s min=42.31 max=43.61 | tmpfs: n=5 med=3.35s min=3.34 max=3.41 | native: n=5 med=1.35s min=1.34 max=3.03 share/tmpfs=12.9x share/native=31.9x
+w3_first_claude          | share: n=10 med=0.06s min=0.06 max=0.06 IQR=0.06-0.06 | tmpfs: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 | native: n=10 med=0.00s min=0.00 max=0.02 IQR=0.00-0.00 share/tmpfs=11.7x share/native=16.7x
+w3_first_pi              | share: n=10 med=13.57s min=13.48 max=14.10 IQR=13.50-13.75 | tmpfs: n=10 med=0.36s min=0.34 max=0.36 IQR=0.35-0.36 | native: n=10 med=0.30s min=0.29 max=1.42 IQR=0.30-0.31 share/tmpfs=38.1x share/native=44.9x
+w3_rep_claude            | share: n=40 med=0.06s min=0.05 max=0.07 IQR=0.05-0.06 | tmpfs: n=40 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=40 med=0.00s min=0.00 max=0.01 IQR=0.00-0.00 share/tmpfs=19.0x share/native=19.0x
+w3_rep_pi                | share: n=40 med=13.73s min=13.32 max=14.31 IQR=13.53-14.02 | tmpfs: n=40 med=0.35s min=0.34 max=0.38 IQR=0.35-0.36 | native: n=40 med=0.30s min=0.29 max=1.41 IQR=0.29-0.30 share/tmpfs=38.8x share/native=46.3x
+w3p_claude_p_refused     | share: - FAILED=5 | tmpfs: - FAILED=5 | native: - FAILED=5
+w3s_setup_cc             | share: n=5 med=6.45s min=6.32 max=6.51 | tmpfs: n=5 med=3.50s min=3.35 max=5.55 | native: n=5 med=0.98s min=0.95 max=1.22 share/tmpfs=1.8x share/native=6.6x
+w3s_setup_pi             | share: n=5 med=50.82s min=48.77 max=51.20 | tmpfs: n=5 med=5.48s min=5.41 max=6.00 | native: n=5 med=1.62s min=1.60 max=2.65 share/tmpfs=9.3x share/native=31.4x
+w4a_atomic200            | share: n=10 med=0.33s min=0.33 max=0.36 IQR=0.33-0.33 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 share/tmpfs=164.2x share/native=24.3x
+w4a_atomic_fsync50       | share: n=10 med=0.22s min=0.21 max=0.32 IQR=0.21-0.22 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.12s min=0.12 max=0.22 IQR=0.12-0.15 share/native=1.8x
+w4b_append1000           | share: n=10 med=0.73s min=0.70 max=0.74 IQR=0.70-0.74 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 share/tmpfs=242.2x share/native=242.2x
+w4c_mkdirlock200         | share: n=10 med=0.30s min=0.28 max=0.32 IQR=0.29-0.31 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 share/native=148.0x
+w4d_symlink200           | share: n=10 med=0.83s min=0.81 max=0.88 IQR=0.82-0.86 | tmpfs: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.01 | native: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 share/tmpfs=236.9x share/native=138.2x
+w4e_du                   | share: n=10 med=5.32s min=5.16 max=5.47 IQR=5.17-5.43 | tmpfs: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 | native: n=10 med=0.01s min=0.01 max=0.02 IQR=0.01-0.01 share/tmpfs=355.0x share/native=380.3x
+w4e_find                 | share: n=10 med=1.53s min=1.48 max=1.62 IQR=1.50-1.58 | tmpfs: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 | native: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 share/tmpfs=109.3x share/native=170.0x
+w4e_statwalk             | share: n=10 med=40.19s min=39.91 max=41.14 IQR=40.05-40.41 | tmpfs: n=10 med=0.05s min=0.05 max=0.05 IQR=0.05-0.05 | native: n=10 med=0.06s min=0.06 max=0.07 IQR=0.06-0.06 share/tmpfs=828.6x share/native=705.0x
+w4f_npmls                | share: n=10 med=0.70s min=0.69 max=0.75 IQR=0.69-0.73 | tmpfs: n=10 med=0.18s min=0.17 max=0.19 IQR=0.17-0.18 | native: n=10 med=0.14s min=0.13 max=0.17 IQR=0.14-0.15 share/tmpfs=4.0x share/native=5.0x
+
+# pilot round 1 (before the W2 prefix + native-root fixes; excluded from the n=5; native W3 failed the resolve check there)
+w1_cold_cc               | share: n=1 med=8.58s min=8.58 max=8.58 | tmpfs: n=1 med=3.55s min=3.55 max=3.55 | native: n=1 med=2.75s min=2.75 max=2.75 share/tmpfs=2.4x share/native=3.1x
+w1_cold_pi               | share: n=1 med=46.52s min=46.52 max=46.52 | tmpfs: n=1 med=5.29s min=5.29 max=5.29 | native: n=1 med=2.39s min=2.39 max=2.39 share/tmpfs=8.8x share/native=19.5x
+w2_warm_cc               | share: n=1 med=5.90s min=5.90 max=5.90 | tmpfs: n=1 med=1.57s min=1.57 max=1.57 | native: n=1 med=0.97s min=0.97 max=0.97 share/tmpfs=3.7x share/native=6.1x
+w2_warm_pi               | share: n=1 med=43.54s min=43.54 max=43.54 | tmpfs: n=1 med=3.19s min=3.19 max=3.19 | native: n=1 med=1.35s min=1.35 max=1.35 share/tmpfs=13.6x share/native=32.3x
+w3_first_claude          | share: n=2 med=0.06s min=0.06 max=0.06 | tmpfs: n=2 med=0.01s min=0.01 max=0.01 | native: - FAILED=2 share/tmpfs=11.3x
+w3_first_pi              | share: n=2 med=13.93s min=13.53 max=14.34 | tmpfs: n=2 med=0.35s min=0.34 max=0.35 | native: - FAILED=2 share/tmpfs=40.2x
+w3_rep_claude            | share: n=18 med=0.06s min=0.05 max=0.06 IQR=0.06-0.06 | tmpfs: n=8 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: - share/tmpfs=18.7x
+w3_rep_pi                | share: n=18 med=13.70s min=13.43 max=14.16 IQR=13.54-13.89 | tmpfs: n=8 med=0.35s min=0.34 max=0.35 IQR=0.34-0.35 | native: - share/tmpfs=39.3x
+w3p_claude_p_refused     | share: - FAILED=1 | tmpfs: - FAILED=1 | native: - FAILED=1
+w3s_setup_cc             | share: n=1 med=6.26s min=6.26 max=6.26 | tmpfs: n=1 med=4.56s min=4.56 max=4.56 | native: n=1 med=3.23s min=3.23 max=3.23 share/tmpfs=1.4x share/native=1.9x
+w3s_setup_pi             | share: n=1 med=50.42s min=50.42 max=50.42 | tmpfs: n=1 med=5.69s min=5.69 max=5.69 | native: n=1 med=1.79s min=1.79 max=1.79 share/tmpfs=8.9x share/native=28.1x
+w4a_atomic200            | share: n=2 med=0.34s min=0.33 max=0.35 | tmpfs: n=2 med=0.00s min=0.00 max=0.00 | native: n=2 med=0.01s min=0.01 max=0.01 share/tmpfs=171.2x share/native=27.4x
+w4a_atomic_fsync50       | share: n=2 med=0.21s min=0.21 max=0.22 | tmpfs: n=2 med=0.00s min=0.00 max=0.00 | native: n=2 med=0.19s min=0.12 max=0.26 share/native=1.1x
+w4b_append1000           | share: n=2 med=0.74s min=0.73 max=0.74 | tmpfs: n=2 med=0.00s min=0.00 max=0.00 | native: n=2 med=0.00s min=0.00 max=0.00 share/tmpfs=245.5x share/native=245.5x
+w4c_mkdirlock200         | share: n=2 med=0.29s min=0.28 max=0.31 | tmpfs: n=2 med=0.00s min=0.00 max=0.00 | native: n=2 med=0.00s min=0.00 max=0.00 share/native=147.2x
+w4d_symlink200           | share: n=2 med=0.82s min=0.80 max=0.85 | tmpfs: n=2 med=0.00s min=0.00 max=0.01 | native: n=2 med=0.01s min=0.01 max=0.01 share/tmpfs=183.1x share/native=126.8x
+w4e_du                   | share: n=2 med=10.21s min=10.15 max=10.27 | tmpfs: n=2 med=0.02s min=0.01 max=0.02 | native: n=2 med=0.01s min=0.01 max=0.01 share/tmpfs=658.8x share/native=756.4x
+w4e_find                 | share: n=2 med=2.67s min=2.67 max=2.68 | tmpfs: n=2 med=0.01s min=0.01 max=0.01 | native: n=2 med=0.01s min=0.01 max=0.01 share/tmpfs=184.3x share/native=297.0x
+w4e_statwalk             | share: n=2 med=78.88s min=78.66 max=79.10 | tmpfs: n=2 med=0.05s min=0.05 max=0.05 | native: n=2 med=0.06s min=0.06 max=0.06 share/tmpfs=1643.3x share/native=1262.1x
+w4f_npmls                | share: n=2 med=0.70s min=0.70 max=0.71 | tmpfs: n=2 med=0.17s min=0.17 max=0.18 | native: n=2 med=0.13s min=0.13 max=0.13 share/tmpfs=4.0x share/native=5.5x
