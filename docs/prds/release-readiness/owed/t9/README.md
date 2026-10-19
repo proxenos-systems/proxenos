@@ -10,7 +10,7 @@
 
 **[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/04: unfiled -->
+**[04](./04-cited-test-run-records-have-no-durable-home.md)** cited test-run records have no durable home — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/05: unfiled -->
 
