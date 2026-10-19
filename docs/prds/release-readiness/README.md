@@ -198,7 +198,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and 0118's macOS and Windows arms); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, 0118's macOS and Windows arms, and `owed/release-readiness/t7/05`); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
