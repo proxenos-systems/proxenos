@@ -129,7 +129,8 @@ Every builder requests `NativeVm`, and `recipe register --tier` defaults to
 without it a `Native` launch refuses `unavailable` naming the key. A recipe with
 a **read-only bind** is the common case: the micro-VM tier serves read-write
 binds only, so on Linux it needs the key (and `--tier container`) or a
-read-write bind.
+read-write bind (read-only serving is owed:
+[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
 
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize

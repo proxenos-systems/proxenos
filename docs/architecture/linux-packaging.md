@@ -194,7 +194,8 @@ under `[sandbox]` in `<state_dir>/config.toml` and proxd restarts; only create i
 gated, so a running container sandbox keeps working. Set the key on a host
 without the virtualized tier (no `/dev/kvm`, VT-x off, a user outside the `kvm`
 group, WSL2), for a **read-only bind** (the Firecracker tier serves read-write
-binds only; the alternative is a read-write bind), or to keep an `--interactive`
+binds only; the alternative is a read-write bind; read-only serving is
+[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)), or to keep an `--interactive`
 subscription login across launches. Stored container-tier recipes from an
 earlier release refuse at launch until the key is set or the recipe is
 re-registered with `--tier virtualized`. An older proxd refuses a

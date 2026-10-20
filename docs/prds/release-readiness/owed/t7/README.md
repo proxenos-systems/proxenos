@@ -17,7 +17,7 @@
 
 **[07](./07-a-long-runtime-dir-fails-sandbox-create-untyped.md)** a long runtime directory fails sandbox create as an untyped error — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/08: unfiled -->
+**[08](./08-the-container-off-startup-line-is-not-pinned-end-to-end.md)** the container-off startup line is not pinned end to end — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t7/09: unfiled -->
 
