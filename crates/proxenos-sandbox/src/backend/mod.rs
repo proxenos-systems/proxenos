@@ -716,7 +716,10 @@ pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
 /// before any sandbox exists, so there is no `sandbox.create_failed` to file.
 pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), SandboxError> {
     for mount in mounts {
-        if let crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } = mount {
+        if let crate::Mount::Bind { guest, .. }
+        | crate::Mount::Tmpfs { guest, .. }
+        | crate::Mount::HarnessImage { guest, .. } = mount
+        {
             check_guest_mount_path(guest).map_err(SandboxError::InvalidSpec)?;
         }
     }

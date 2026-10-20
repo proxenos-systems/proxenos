@@ -1247,13 +1247,19 @@ mod tests {
                 if harness == MountRealization::HostBind {
                     host_paths.push((MountRole::Harness, abs("/home/operator/harness")));
                 }
-                let spec =
-                    resolve_launch(recipe, &LaunchParams { host_paths }, |role| match role {
+                let spec = resolve_launch(
+                    recipe,
+                    &LaunchParams {
+                        host_paths,
+                        harness_image: None,
+                    },
+                    |role| match role {
                         MountRole::Workspace => ws,
                         MountRole::Harness => harness,
-                    })
-                    .expect("resolves")
-                    .spec;
+                    },
+                )
+                .expect("resolves")
+                .spec;
                 for shape in [
                     GuestCmdlineShape::Firecracker,
                     GuestCmdlineShape::MacOsVm,
@@ -1577,6 +1583,7 @@ mod tests {
                 (MountRole::Workspace, abs("/h/proj")),
                 (MountRole::Harness, abs("/h/harness")),
             ],
+            harness_image: None,
         };
         let resolved = resolve_launch(&pi_broker_recipe(), &params, |_| MountRealization::HostBind)
             .expect("pi resolves");
@@ -2017,6 +2024,7 @@ mod tests {
                 (MountRole::Workspace, abs("/h/proj")),
                 (MountRole::Harness, abs("/h/harness")),
             ],
+            harness_image: None,
         };
         let resolved = resolve_launch(&hermes_broker_recipe(), &params, |_| {
             MountRealization::HostBind

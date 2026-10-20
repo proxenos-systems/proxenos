@@ -581,6 +581,10 @@
       parts.push(
         `The harness home is also shared, at ${h.guest_path}. Its tools, caches and logins are kept at ${p.harness_home} between launches; the CLI can launch with a different one.`,
       );
+    } else if (h?.image) {
+      parts.push(
+        `The harness home at ${h.guest_path} is this recipe's harness image: its tools, caches and logins are kept between launches in one file Proxenos manages. A host harness folder is refused.`,
+      );
     } else if (h?.temporary) {
       parts.push(
         "For this recipe, the harness home is temporary inside the sandbox. A host harness folder is refused; installed tools and logins are not kept between launches.",
@@ -1755,7 +1759,7 @@
       <p class="hint tight">
         {editingIsNew
           ? "Registering gives this recipe its id."
-          : "Saving keeps this recipe's id and its harness folder. If the recipe changed since you opened it, the save is refused: reload it and edit again."}
+          : "Saving keeps this recipe's id and its harness data: the harness folder or harness image its earlier launches wrote, installed tools and logins included, which the edited recipe uses as is. If the recipe changed since you opened it, the save is refused: reload it and edit again."}
       </p>
     </div>
     <div class="actions">

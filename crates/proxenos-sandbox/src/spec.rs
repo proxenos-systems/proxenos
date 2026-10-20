@@ -145,7 +145,26 @@ pub enum Mount {
         /// rechecked on each forwarded request, exactly as the presence one.
         forward_capability_id: Option<proxenos_types::CapabilityId>,
     },
+    /// The recipe's harness image (release-readiness harness image): one
+    /// file per recipe, attached as the guest's second writable block device
+    /// and mounted ext4 by the guest entrypoint at `guest`. The backend
+    /// creates or adopts, checks, locks and attaches the file; nothing on the
+    /// host mounts or interprets its filesystem. Launch-established: only
+    /// `resolve_launch` produces it and the spec decoder refuses it, so the
+    /// raw create door cannot name one. It opens no host path the host reads,
+    /// so it does not claim `allow_writable_binds`.
+    HarnessImage {
+        /// The image file: `<collection>/<recipe id>/harness_image`
+        /// (`.vhdx` on HCS).
+        image: PathBuf,
+        /// Mount point inside the guest.
+        guest: PathBuf,
+    },
 }
+
+/// The logical size of a harness image: 8 GiB, sparse (allocated on write),
+/// with no growth in the first build (`owed/release-readiness/t4/06`).
+pub const HARNESS_IMAGE_BYTES: u64 = 8 << 30;
 
 /// One environment variable injected into a native sandbox or a
 /// WASI module's environment.

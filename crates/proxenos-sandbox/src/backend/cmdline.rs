@@ -377,6 +377,11 @@ pub(crate) fn firecracker_mount_tokens(
                 ));
                 tmpfs_n += 1;
             }
+            Mount::HarnessImage { .. } => {
+                return Err(SandboxError::FeatureUnsupported(
+                    crate::registry_impl::HARNESS_IMAGE_NOT_ATTACHED.into(),
+                ));
+            }
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
     }
@@ -450,6 +455,10 @@ pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<Virti
                 ));
                 tmpfs_n += 1;
             }
+            // Refused before this point by the registry's platform door
+            // (`harness_image_refused_by_platform`): AVF attaches no image
+            // until its own build.
+            Mount::HarnessImage { .. } => {}
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
     }

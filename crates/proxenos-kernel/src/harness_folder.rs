@@ -165,6 +165,32 @@ pub enum HarnessFolderError {
         holder: SandboxId,
     },
 
+    /// A sandbox this daemon started on the recipe's harness image is still
+    /// running (release-readiness harness image; H1: the refusal names the
+    /// holder and the command that frees the image — an image tier takes no
+    /// explicit harness path, so there is no other way out).
+    #[error(
+        "harness image {} is in use by sandbox {holder}: destroy it first \
+         (`proxenos-test-client sandbox destroy {holder}`)",
+        path.display()
+    )]
+    ImageInUse {
+        /// The image path.
+        path: PathBuf,
+        /// The holding sandbox.
+        holder: SandboxId,
+    },
+
+    /// A refusal on the harness image's directory or reservation
+    /// (release-readiness harness image): the folder refusal's own text,
+    /// without its "explicit harness path" way out, which an image tier
+    /// refuses. Its wire code is the inner refusal's.
+    #[error("{}", image_message(inner))]
+    ForImage {
+        /// The refusal the folder path would have given.
+        inner: Box<HarnessFolderError>,
+    },
+
     /// The holder's row could not be read, so whether it still runs is
     /// unknown — a conflict, never a silent share.
     #[error(
@@ -216,6 +242,81 @@ pub(crate) fn plan_payload(
         });
     }
     Ok(pure::payload_path(collection, id))
+}
+
+/// The recipe `id`'s harness image in `collection` (release-readiness harness
+/// image), after the same placement check as the folder: the image's
+/// directory is the folder's parent, so the collection must not overlap the
+/// state or runtime directory either. Pure: creates and lists nothing.
+pub(crate) fn plan_image(
+    collection: &Path,
+    id: &RecipeId,
+    windows: bool,
+    state_dir: Option<&Path>,
+    runtime_dirs: &[PathBuf],
+) -> Result<PathBuf, HarnessFolderError> {
+    plan_payload(collection, id, state_dir, runtime_dirs)?;
+    Ok(pure::image_path(windows, collection, id))
+}
+
+/// Re-cast a folder refusal for the image arm: a holder becomes
+/// [`HarnessFolderError::ImageInUse`], anything else [`HarnessFolderError::ForImage`].
+pub(crate) fn for_image(err: HarnessFolderError) -> HarnessFolderError {
+    match err {
+        HarnessFolderError::InUse { path, holder } => {
+            HarnessFolderError::ImageInUse { path, holder }
+        }
+        e @ (HarnessFolderError::ImageInUse { .. } | HarnessFolderError::ForImage { .. }) => e,
+        e => HarnessFolderError::ForImage { inner: Box::new(e) },
+    }
+}
+
+/// The folder refusals' "explicit harness path" ways out, in the spellings
+/// they use. An image tier refuses a supplied harness path, so
+/// [`HarnessFolderError::ForImage`] drops them (a test pins that no variant
+/// keeps one).
+const EXPLICIT_PATH_WAYS_OUT: [&str; 4] = [
+    ", or launch with an explicit harness path on a local filesystem",
+    "; or launch with an explicit harness path",
+    ", or launch with an explicit harness path",
+    "; launch with an explicit harness path instead",
+];
+
+fn image_message(inner: &HarnessFolderError) -> String {
+    let mut text = inner.to_string();
+    for way_out in EXPLICIT_PATH_WAYS_OUT {
+        text = text.replace(way_out, "");
+    }
+    format!("{text} (the recipe's harness image)")
+}
+
+/// Create or adopt the harness image's directory, `<collection>/<recipe id>/`,
+/// no-follow at both levels (the folder's checks: a real directory, owned by
+/// this uid, private); the image FILE is the backend's to create or adopt,
+/// because its format and lock are per tier. Returns whether a level was
+/// created.
+pub(crate) fn prepare_image_dir(image: &Path) -> Result<bool, HarnessFolderError> {
+    let recipe_dir = image.parent().ok_or(HarnessFolderError::NotAdoptable {
+        path: image.to_owned(),
+        why: "it has no parent directory",
+    })?;
+    let collection = recipe_dir
+        .parent()
+        .ok_or(HarnessFolderError::NotAdoptable {
+            path: recipe_dir.to_owned(),
+            why: "it has no parent directory",
+        })?;
+    if let Some(parent) = collection.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| HarnessFolderError::Io {
+            path: parent.to_owned(),
+            source,
+        })?;
+    }
+    let mut created = false;
+    for level in [collection, recipe_dir] {
+        created |= create_or_adopt(level)?;
+    }
+    Ok(created)
 }
 
 /// The collection refusal (release-readiness T13, R-12 with Q2, Q3 and Q5):
@@ -715,6 +816,127 @@ mod tests {
                 .join("00000000-0000-0000-0000-000000000001")
                 .join("harness")
         );
+    }
+
+    /// release-readiness harness image: the image sits in the recipe's own
+    /// directory, behind the folder's placement check, `.vhdx` on Windows.
+    #[test]
+    fn plan_image_places_the_image_beside_the_folder() {
+        let tmp = TempDir::new().unwrap();
+        let collection = tmp.path().join(".proxenos").join("recipes");
+        let image = plan_image(&collection, &rid(1), false, None, &[]).unwrap();
+        assert_eq!(
+            image,
+            collection
+                .join("00000000-0000-0000-0000-000000000001")
+                .join("harness_image")
+        );
+        assert!(
+            plan_image(&collection, &rid(1), true, None, &[])
+                .unwrap()
+                .ends_with("harness_image.vhdx")
+        );
+        let err = plan_image(&collection, &rid(1), false, Some(&collection), &[]).unwrap_err();
+        assert!(matches!(err, HarnessFolderError::Placement { .. }), "{err}");
+    }
+
+    /// The image's directory is created private, two levels, and the image
+    /// FILE is never created here (the backend's, per tier); a later launch
+    /// adopts the directory and leaves what is in it alone.
+    #[test]
+    fn prepare_image_dir_creates_the_directory_never_the_file() {
+        let tmp = TempDir::new().unwrap();
+        let image = tmp.path().join("home/.proxenos/recipes/rid/harness_image");
+        assert!(prepare_image_dir(&image).unwrap(), "first launch creates");
+        assert!(!image.exists(), "the file is the backend's");
+        std::fs::write(&image, b"").unwrap();
+        assert!(!prepare_image_dir(&image).unwrap(), "a later launch adopts");
+        assert!(image.exists(), "the image is kept as is");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for level in [
+                image.parent().unwrap(),
+                image.parent().unwrap().parent().unwrap(),
+            ] {
+                let mode = std::fs::metadata(level).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "{}", level.display());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_image_dir_refuses_a_linked_recipe_directory() {
+        let tmp = TempDir::new().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        private_dirs(&elsewhere);
+        let collection = tmp.path().join("recipes");
+        private_dirs(&collection);
+        std::os::unix::fs::symlink(&elsewhere, collection.join("rid")).unwrap();
+        let err = prepare_image_dir(&collection.join("rid/harness_image")).unwrap_err();
+        assert!(
+            matches!(err, HarnessFolderError::NotAdoptable { .. }),
+            "{err}"
+        );
+    }
+
+    /// H1 for the image: the in-use refusal names the holder and the destroy
+    /// command; every other re-cast refusal drops the folder's "explicit
+    /// harness path" way out, which an image tier refuses.
+    #[test]
+    fn image_refusals_name_the_destroy_command_and_never_an_explicit_path() {
+        let holder = SandboxId(uuid::Uuid::from_u128(9));
+        let path = PathBuf::from("/c/rid/harness_image");
+        let in_use = for_image(HarnessFolderError::InUse {
+            path: path.clone(),
+            holder,
+        });
+        let text = in_use.to_string();
+        assert!(
+            matches!(in_use, HarnessFolderError::ImageInUse { .. }),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("proxenos-test-client sandbox destroy {holder}")),
+            "{text}"
+        );
+        let every_folder_refusal = [
+            HarnessFolderError::CollectionUnavailable(CollectionUnavailable::NoHome),
+            HarnessFolderError::Placement {
+                collection: path.clone(),
+                which: "state directory",
+                dir: path.clone(),
+            },
+            HarnessFolderError::NotAdoptable {
+                path: path.clone(),
+                why: "it is a link",
+            },
+            HarnessFolderError::NotPrivate {
+                path: path.clone(),
+                mode: 0o755,
+                created_here: false,
+            },
+            HarnessFolderError::NotPrivate {
+                path: path.clone(),
+                mode: 0o755,
+                created_here: true,
+            },
+            HarnessFolderError::LaunchInProgress { path: path.clone() },
+            HarnessFolderError::InUse {
+                path: path.clone(),
+                holder,
+            },
+            HarnessFolderError::HolderUnconfirmed {
+                path: path.clone(),
+                holder,
+                reason: "store".into(),
+            },
+        ];
+        for err in every_folder_refusal {
+            let text = for_image(err).to_string();
+            assert!(!text.contains("explicit harness path"), "{text}");
+        }
     }
 
     #[test]

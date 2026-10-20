@@ -437,6 +437,10 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
                 .map(|id| id.0.to_string())
                 .unwrap_or_default(),
         }),
+        Mount::HarnessImage { image, guest } => M::HarnessImage(proto::HarnessImageMountProto {
+            image: image.to_string_lossy().into_owned(),
+            guest: guest.to_string_lossy().into_owned(),
+        }),
     };
     proto::MountProto { mount: Some(inner) }
 }
@@ -446,7 +450,8 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
 ///
 /// `bind_realization` names the calling backend's `Bind` vehicle
 /// (`"bind"` | `"virtiofs"` | `"9p"` — the realization strings are
-/// append-only); `Tmpfs` always records `"tmpfs"`.
+/// append-only); `Tmpfs` always records `"tmpfs"`, `HarnessImage` always
+/// `"image"` (release-readiness harness image; `host_path` the image file).
 /// `DaemonSocket`/`InferenceSocket`/`AgentSocket` are channels, not
 /// filesystem mounts — skipped (so are the gortyn/3.2 ssh_config and
 /// known_hosts files, which are config riding the control-directory
@@ -475,6 +480,13 @@ pub fn mount_records(
                 host_path: String::new(),
                 read_write: true,
                 realization: "tmpfs".to_string(),
+                role: String::new(),
+            }),
+            Mount::HarnessImage { image, guest } => Some(proxenos_proto::audit::MountRecordProto {
+                guest_path: guest.to_string_lossy().into_owned(),
+                host_path: image.to_string_lossy().into_owned(),
+                read_write: true,
+                realization: "image".to_string(),
                 role: String::new(),
             }),
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => None,
@@ -575,6 +587,11 @@ pub(crate) fn translate_windows_mounts(
                     WINDOWS_AGENT_SOCKET_REFUSAL.into(),
                 ));
             }
+            Mount::HarnessImage { .. } => {
+                return Err(SandboxError::FeatureUnsupported(
+                    crate::registry_impl::HARNESS_IMAGE_NOT_ATTACHED.into(),
+                ));
+            }
             Mount::DaemonSocket | Mount::InferenceSocket => {}
         }
     }
@@ -642,6 +659,13 @@ fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
                 ))
             },
         }),
+        // Launch-established (the proto's tag-6 comment): a decoded spec is
+        // a raw caller's, and a raw caller cannot attach a host FILE as a
+        // writable block device. Refusing here, not at one door, means no
+        // future decode path can admit one.
+        Some(M::HarnessImage(_)) => Err(SandboxError::Backend(
+            "a harness image is launch-established: only a recipe launch attaches one".into(),
+        )),
         None => Err(SandboxError::Backend("MountProto.mount missing".into())),
     }
 }
@@ -877,6 +901,46 @@ mod tests {
         assert_eq!(records[2].host_path, "");
         assert!(records[2].read_write);
         assert_eq!(records[2].realization, "tmpfs");
+    }
+
+    /// release-readiness harness image: the image records realization
+    /// `image`, its host path the image file, read-write.
+    #[test]
+    fn mount_records_maps_the_harness_image() {
+        let records = mount_records(
+            &[Mount::HarnessImage {
+                image: PathBuf::from("/c/rid/harness_image"),
+                guest: PathBuf::from("/harness"),
+            }],
+            "9p",
+        );
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].guest_path, "/harness");
+        assert_eq!(records[0].host_path, "/c/rid/harness_image");
+        assert!(records[0].read_write);
+        assert_eq!(records[0].realization, "image");
+    }
+
+    /// The persisted spec carries the image (tag 6), and the decoder — the
+    /// raw create door's only way in — refuses it: a raw caller can never
+    /// attach a host file as a writable block device.
+    #[test]
+    fn a_harness_image_encodes_for_persistence_but_never_decodes() {
+        let mount = Mount::HarnessImage {
+            image: PathBuf::from("/c/rid/harness_image"),
+            guest: PathBuf::from("/harness"),
+        };
+        let wire = mount_to_proto(&mount);
+        assert!(matches!(
+            &wire.mount,
+            Some(proto::mount_proto::Mount::HarnessImage(p))
+                if p.image == "/c/rid/harness_image" && p.guest == "/harness"
+        ));
+        let err = proto_to_mount(wire).unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::Backend(m) if m.contains("launch-established")),
+            "got {err:?}"
+        );
     }
 
     #[test]
