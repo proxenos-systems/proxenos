@@ -1,4 +1,4 @@
-# owed/release-readiness/t7/06 — a per-exec stop signal that beats the exec's registration is dropped
+# owed/release-readiness/t7/08 — a per-exec stop signal that beats the exec's registration is dropped
 > **Status:** Owed
 > **Kind:** defect
 > **Severity:** low
