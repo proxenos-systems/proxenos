@@ -113,7 +113,8 @@ pub(crate) fn recipe_error_wire_code(err: &RecipeError) -> (&'static str, String
         | RecipeError::InvalidEncoding(m)
         | RecipeError::InvalidLaunchParams(m)
         | RecipeError::Unsupported(m)
-        | RecipeError::Conflict(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
+        | RecipeError::Conflict(m)
+        | RecipeError::Stale(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
         RecipeError::InvalidGuestPath(m) => (error_codes::BAD_REQUEST, m.clone()),
         RecipeError::NotFound(m) => (error_codes::NOT_FOUND, format!("{m} not found")),
         // A bad embedded NetworkPolicy / CredentialOperation in the

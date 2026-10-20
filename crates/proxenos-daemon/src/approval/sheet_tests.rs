@@ -780,6 +780,14 @@ impl proxenos_recipes::RecipeRegistry for Recipes {
     ) -> Result<proxenos_types::RecipeId, proxenos_recipes::RecipeError> {
         unreachable!()
     }
+    async fn update_recipe(
+        &self,
+        _: proxenos_recipes::HarnessRecipe,
+        _: &str,
+        _: proxenos_types::SessionId,
+    ) -> Result<String, proxenos_recipes::RecipeError> {
+        unreachable!()
+    }
     async fn remove_recipe(
         &self,
         _: &proxenos_types::RecipeId,
