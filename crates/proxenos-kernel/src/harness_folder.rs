@@ -5,17 +5,20 @@
 //! B-lite): where an omitted harness path on a binding tier lands, and the
 //! rule that only one sandbox per daemon uses it at a time.
 //!
-//! The pure half — the name guard, the collection's location, the
-//! case-sibling test — is `proxenos_recipes::harness_folder`. This half
+//! The pure half — the collection's location and the per-recipe path,
+//! `<collection>/<recipe id>/harness` — is `proxenos_recipes::harness_folder`
+//! (keyed by the stable recipe id since release-readiness T13, `future/0268`,
+//! which retired the name guard and the case-sibling checks). This half
 //! touches the filesystem and the sandbox registry:
 //!
 //! - **Placement.** The collection must not overlap the daemon's ACTUAL state
 //!   or runtime directory (0141 §Ruled contract): `--state-dir` is
 //!   configurable, so `--state-dir ~/.proxenos` would otherwise put payloads
 //!   in the store's directory.
-//! - **Collision.** A name differing only in case from a registered recipe
-//!   (enabled or not — the unique index is partial) or a kept folder is
-//!   refused: a case-insensitive filesystem would give both ONE folder.
+//! - **The collection refusal** (release-readiness T13, R-12). A recipe
+//!   launch refuses any role's supplied host path inside or containing the
+//!   collection, unless it is the HARNESS role's path to the recipe's own
+//!   folder ([`check_supplied_paths`]).
 //! - **Create / adopt, no-follow.** Each level (collection, recipe folder,
 //!   payload) must be a real directory, never a link or a Windows
 //!   name-surrogate reparse point; on Unix it must be owned by the daemon's
@@ -28,9 +31,10 @@
 //!   operator's 2026-10-13 ruling: a second daemon on the same account and
 //!   sandboxes surviving a restart are NOT covered (`future/0250`).
 
-use proxenos_recipes::harness_folder::{self as pure, CollectionUnavailable, NameRefusal};
+use proxenos_recipes::MountRole;
+use proxenos_recipes::harness_folder::{self as pure, CollectionUnavailable};
 use proxenos_sandbox::SandboxRegistry;
-use proxenos_types::SandboxId;
+use proxenos_types::{RecipeId, SandboxId};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,18 +45,6 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum HarnessFolderError {
-    /// The recipe's name fails the folder-name guard.
-    #[error(
-        "recipe name {name:?} cannot name a harness folder: {reason}; launch it with an \
-         explicit harness path instead"
-    )]
-    Name {
-        /// The recipe name as registered.
-        name: String,
-        /// The guard's reason.
-        reason: NameRefusal,
-    },
-
     /// The collection has no location in this daemon's environment.
     #[error("{0}; launch with an explicit harness path instead")]
     CollectionUnavailable(CollectionUnavailable),
@@ -71,21 +63,6 @@ pub enum HarnessFolderError {
         which: &'static str,
         /// The overlapped directory.
         dir: PathBuf,
-    },
-
-    /// A case-insensitive filesystem would give two names one folder.
-    #[error(
-        "recipe {name:?} would share a harness folder with {other:?} ({whose}) on a \
-         case-insensitive filesystem; rename one of them, or launch with an explicit \
-         harness path"
-    )]
-    CaseCollision {
-        /// The launching recipe's name.
-        name: String,
-        /// The case sibling.
-        other: String,
-        /// `a registered recipe` or `a kept harness folder`.
-        whose: &'static str,
     },
 
     /// A level of the folder exists but is not a directory this daemon may
@@ -125,7 +102,7 @@ pub enum HarnessFolderError {
     },
 
     /// A supplied harness path inside the collection that is not this
-    /// recipe's own folder.
+    /// recipe's own folder (by the collection's configured spelling).
     #[error(
         "a harness path inside the managed collection must be this recipe's own folder, {}",
         expected.display()
@@ -133,6 +110,39 @@ pub enum HarnessFolderError {
     ForeignManagedPath {
         /// This recipe's payload path.
         expected: PathBuf,
+    },
+
+    /// A supplied host path for a role other than HARNESS inside the
+    /// collection (release-readiness T13, R-12): only the harness role may
+    /// name a managed folder, its own.
+    #[error(
+        "a {role} path inside the managed harness collection {} is refused; choose a folder \
+         outside it",
+        collection.display()
+    )]
+    ManagedCollectionPath {
+        /// The role's append-only string.
+        role: &'static str,
+        /// The collection, in the spelling the path is inside.
+        collection: PathBuf,
+    },
+
+    /// A supplied host path, for any role, that CONTAINS the collection — a
+    /// home-directory workspace above all — and so would bind every recipe's
+    /// harness data (release-readiness T13, R-12 with Q3).
+    #[error(
+        "the {role} path {} contains the managed harness collection; choose a folder that does \
+         not contain {}",
+        path.display(),
+        collection.display()
+    )]
+    ContainsCollection {
+        /// The role's append-only string.
+        role: &'static str,
+        /// The supplied path.
+        path: PathBuf,
+        /// The collection, in the spelling the path contains.
+        collection: PathBuf,
     },
 
     /// Another launch of this folder is still in progress on this daemon.
@@ -181,22 +191,14 @@ pub enum HarnessFolderError {
     },
 }
 
-/// The managed folder's payload path for `name` in `collection`, after the
-/// name guard, the placement check and the collision check. Creates nothing.
-///
-/// `registered` is every recipe name in the registry, DISABLED rows
-/// included.
+/// The managed folder's payload path for the recipe `id` in `collection`,
+/// after the placement check. Pure: creates and lists nothing.
 pub(crate) fn plan_payload(
     collection: &Path,
-    name: &str,
-    registered: &[String],
+    id: &RecipeId,
     state_dir: Option<&Path>,
     runtime_dirs: &[PathBuf],
 ) -> Result<PathBuf, HarnessFolderError> {
-    let segment = pure::segment(name).map_err(|reason| HarnessFolderError::Name {
-        name: name.to_owned(),
-        reason,
-    })?;
     let overlapping = state_dir
         .map(|d| ("state directory", d))
         .into_iter()
@@ -213,58 +215,95 @@ pub(crate) fn plan_payload(
             dir: dir.to_owned(),
         });
     }
-    if let Some(other) = pure::case_sibling(segment, registered.iter().map(String::as_str)) {
-        return Err(HarnessFolderError::CaseCollision {
-            name: name.to_owned(),
-            other: other.to_owned(),
-            whose: "a registered recipe",
-        });
-    }
-    let kept = kept_folder_names(collection)?;
-    if let Some(other) = pure::case_sibling(segment, kept.iter().map(String::as_str)) {
-        return Err(HarnessFolderError::CaseCollision {
-            name: name.to_owned(),
-            other: other.to_owned(),
-            whose: "a kept harness folder",
-        });
-    }
-    Ok(pure::payload_path(collection, segment))
+    Ok(pure::payload_path(collection, id))
 }
 
-/// The names of the folders already in the collection (none if it does not
-/// exist yet). Entries that are not valid UTF-8 cannot collide with a
-/// guarded name and are skipped.
-fn kept_folder_names(collection: &Path) -> Result<Vec<String>, HarnessFolderError> {
-    let entries = match std::fs::read_dir(collection) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) if e.kind() == io::ErrorKind::NotADirectory => {
-            return Err(HarnessFolderError::NotAdoptable {
-                path: collection.to_owned(),
-                why: "it is not a directory",
+/// The collection refusal (release-readiness T13, R-12 with Q2, Q3 and Q5):
+/// every supplied `(role, path)` of a recipe launch, read-only included, is
+/// refused when it is inside the collection or CONTAINS it, under any of the
+/// collection's `spellings` (the configured one first, then the canonical
+/// one when it differs) — unless it is the HARNESS role's path to this
+/// recipe's own folder, `own` (mutual [`inside`], configured spelling only:
+/// the path the launch plans and reserves).
+///
+/// Lexical, like [`inside`] (whose fold it keeps): a collection-side alias is
+/// caught by the second spelling, a caller-side one (a symlink, a Windows
+/// short name, …) is not. Stricter than N12's WARN on purpose: these paths
+/// are the daemon's own and the operator's, and the message names the way
+/// out. Not a boundary against the owner session, which can raw-create the
+/// same bind.
+pub(crate) fn check_supplied_paths(
+    spellings: &[PathBuf],
+    own: &Path,
+    host_paths: &[(MountRole, PathBuf)],
+) -> Result<(), HarnessFolderError> {
+    for (role, path) in host_paths {
+        // The one exemption, by the configured spelling of the own folder;
+        // the same folder named through another spelling is refused below.
+        if *role == MountRole::Harness && inside(path, own) && inside(own, path) {
+            continue;
+        }
+        for collection in spellings {
+            let within = inside(path, collection);
+            if !within && !inside(collection, path) {
+                continue;
+            }
+            let role_str = proxenos_recipes::types::mount_role_str(*role);
+            if !within {
+                return Err(HarnessFolderError::ContainsCollection {
+                    role: role_str,
+                    path: path.clone(),
+                    collection: collection.clone(),
+                });
+            }
+            if *role != MountRole::Harness {
+                return Err(HarnessFolderError::ManagedCollectionPath {
+                    role: role_str,
+                    collection: collection.clone(),
+                });
+            }
+            return Err(HarnessFolderError::ForeignManagedPath {
+                expected: own.to_owned(),
             });
         }
-        Err(source) => {
-            return Err(HarnessFolderError::Io {
-                path: collection.to_owned(),
-                source,
-            });
+    }
+    Ok(())
+}
+
+/// The collection's other spelling, if it has one: its canonical form, which
+/// [`check_supplied_paths`] tests beside the configured one (the runtime-dir
+/// precedent). The collection may not exist yet (it is made on first
+/// launch), so this canonicalizes its deepest existing ancestor and appends
+/// the rest. Recorded ONCE at daemon startup, never a probe per launch; a
+/// failure records nothing (the configured spelling alone).
+pub fn canonical_spelling(collection: &Path) -> Option<PathBuf> {
+    let mut existing = collection;
+    let mut rest = Vec::new();
+    let canonical = loop {
+        if let Ok(c) = std::fs::canonicalize(existing) {
+            break c;
         }
+        rest.push(existing.file_name()?);
+        existing = existing.parent()?;
     };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| HarnessFolderError::Io {
-            path: collection.to_owned(),
-            source,
-        })?;
-        if let Ok(name) = entry.file_name().into_string() {
-            names.push(name);
-        }
-    }
-    Ok(names)
+    let spelled = rest
+        .iter()
+        .rev()
+        .fold(canonical, |acc, part| acc.join(part));
+    (spelled != collection).then_some(spelled)
 }
 
-/// Create or adopt `payload` = `<collection>/<name>/harness`, no-follow at
+/// The recipe `id`'s harness folder in `collection` if it exists as a real
+/// directory — what a remove reports as kept (the daemon never deletes it).
+pub(crate) fn kept_payload(collection: &Path, id: &RecipeId) -> Option<PathBuf> {
+    let payload = pure::payload_path(collection, id);
+    std::fs::symlink_metadata(&payload)
+        .ok()
+        .filter(std::fs::Metadata::is_dir)
+        .map(|_| payload)
+}
+
+/// Create or adopt `payload` = `<collection>/<recipe id>/harness`, no-follow at
 /// each of the three levels; returns whether any level was created.
 pub(crate) fn prepare(payload: &Path) -> Result<bool, HarnessFolderError> {
     let recipe_dir = payload.parent().ok_or(HarnessFolderError::NotAdoptable {
@@ -652,51 +691,8 @@ mod tests {
         builder.create(path).unwrap();
     }
 
-    fn names(n: &[&str]) -> Vec<String> {
-        n.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn plan_refuses_a_case_sibling_of_any_registered_recipe() {
-        let tmp = TempDir::new().unwrap();
-        let collection = tmp.path().join("recipes");
-        // A disabled `Hermes` row is in `registered` too: the partial unique
-        // index lets it coexist with an enabled `hermes`.
-        let err = plan_payload(
-            &collection,
-            "hermes",
-            &names(&["Hermes", "hermes"]),
-            None,
-            &[],
-        )
-        .unwrap_err();
-        assert!(
-            matches!(err, HarnessFolderError::CaseCollision { ref other, whose: "a registered recipe", .. } if other == "Hermes"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn plan_refuses_a_case_sibling_of_a_kept_folder() {
-        let tmp = TempDir::new().unwrap();
-        let collection = tmp.path().join("recipes");
-        std::fs::create_dir_all(collection.join("Hermes")).unwrap();
-        let err = plan_payload(&collection, "hermes", &names(&["hermes"]), None, &[]).unwrap_err();
-        assert!(
-            matches!(
-                err,
-                HarnessFolderError::CaseCollision {
-                    whose: "a kept harness folder",
-                    ..
-                }
-            ),
-            "{err}"
-        );
-        // The exact name reuses its folder.
-        assert_eq!(
-            plan_payload(&collection, "Hermes", &names(&["Hermes"]), None, &[]).unwrap(),
-            collection.join("Hermes").join("harness")
-        );
+    fn rid(n: u128) -> RecipeId {
+        RecipeId(uuid::Uuid::from_u128(n))
     }
 
     #[test]
@@ -708,27 +704,16 @@ mod tests {
             (Some(collection.join("x")), vec![]),
             (None, vec![tmp.path().join(".proxenos/recipes/../recipes")]),
         ] {
-            let err = plan_payload(&collection, "pi", &[], state.as_deref(), &runtime).unwrap_err();
+            let err = plan_payload(&collection, &rid(1), state.as_deref(), &runtime).unwrap_err();
             assert!(matches!(err, HarnessFolderError::Placement { .. }), "{err}");
         }
         // A sibling state dir (selfhost's `~/.proxenos/selfhost/state`) is fine.
         let selfhost = tmp.path().join(".proxenos/selfhost/state");
-        assert!(plan_payload(&collection, "pi", &[], Some(&selfhost), &[]).is_ok());
-    }
-
-    #[test]
-    fn plan_refuses_a_guarded_name() {
-        let tmp = TempDir::new().unwrap();
-        let err = plan_payload(tmp.path(), "con.txt", &[], None, &[]).unwrap_err();
-        assert!(
-            matches!(
-                err,
-                HarnessFolderError::Name {
-                    reason: NameRefusal::DeviceName,
-                    ..
-                }
-            ),
-            "{err}"
+        assert_eq!(
+            plan_payload(&collection, &rid(1), Some(&selfhost), &[]).unwrap(),
+            collection
+                .join("00000000-0000-0000-0000-000000000001")
+                .join("harness")
         );
     }
 
@@ -938,14 +923,161 @@ mod tests {
     }
 
     #[test]
-    fn plan_refuses_a_collection_that_is_a_file() {
+    fn prepare_refuses_a_collection_that_is_a_file() {
         let tmp = TempDir::new().unwrap();
         let collection = tmp.path().join("recipes");
         std::fs::write(&collection, b"").unwrap();
-        let err = plan_payload(&collection, "pi", &[], None, &[]).unwrap_err();
+        let err = prepare(&pure::payload_path(&collection, &rid(1))).unwrap_err();
         assert!(
             matches!(err, HarnessFolderError::NotAdoptable { .. }),
             "{err}"
         );
+    }
+
+    // ---- release-readiness T13 (R-12): the collection refusal ----------
+
+    fn refusal(paths: &[(MountRole, &str)]) -> Result<(), HarnessFolderError> {
+        let spellings = [
+            PathBuf::from("/home/op/.proxenos/recipes"),
+            PathBuf::from("/var/home/op/.proxenos/recipes"),
+        ];
+        let own = pure::payload_path(&spellings[0], &rid(7));
+        let host_paths: Vec<(MountRole, PathBuf)> = paths
+            .iter()
+            .map(|(role, p)| (*role, PathBuf::from(p)))
+            .collect();
+        check_supplied_paths(&spellings, &own, &host_paths)
+    }
+
+    const OWN: &str = "/home/op/.proxenos/recipes/00000000-0000-0000-0000-000000000007/harness";
+    const OTHER: &str = "/home/op/.proxenos/recipes/00000000-0000-0000-0000-000000000008/harness";
+
+    #[test]
+    fn a_path_outside_the_collection_and_the_own_folder_pass() {
+        assert!(refusal(&[(MountRole::Workspace, "/home/op/code")]).is_ok());
+        assert!(refusal(&[(MountRole::Workspace, "/home/op/.proxenos/selfhost")]).is_ok());
+        assert!(refusal(&[(MountRole::Harness, OWN), (MountRole::Workspace, "/srv/w")]).is_ok());
+    }
+
+    #[test]
+    fn any_role_inside_the_collection_is_refused_but_the_own_harness() {
+        // Another recipe's folder, through the workspace role or the harness one.
+        assert!(matches!(
+            refusal(&[(MountRole::Workspace, OTHER)]),
+            Err(HarnessFolderError::ManagedCollectionPath {
+                role: "workspace",
+                ..
+            })
+        ));
+        assert!(matches!(
+            refusal(&[(MountRole::Harness, OTHER)]),
+            Err(HarnessFolderError::ForeignManagedPath { .. })
+        ));
+        // Q2: the OWN folder through a role other than harness.
+        assert!(matches!(
+            refusal(&[(MountRole::Workspace, OWN)]),
+            Err(HarnessFolderError::ManagedCollectionPath { .. })
+        ));
+        // Below or beside the own folder (a planted link, the lease/image).
+        for near in [
+            "/home/op/.proxenos/recipes/00000000-0000-0000-0000-000000000007/harness/x",
+            "/home/op/.proxenos/recipes/00000000-0000-0000-0000-000000000007",
+            "/home/op/.proxenos/recipes",
+        ] {
+            assert!(
+                matches!(
+                    refusal(&[(MountRole::Harness, near)]),
+                    Err(HarnessFolderError::ForeignManagedPath { .. })
+                ),
+                "{near}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_containing_the_collection_is_refused_for_every_role() {
+        for ancestor in ["/home/op", "/home/op/.proxenos", "/home", "/"] {
+            for role in [MountRole::Workspace, MountRole::Harness] {
+                let err = refusal(&[(role, ancestor)]).unwrap_err();
+                assert!(
+                    matches!(err, HarnessFolderError::ContainsCollection { .. }),
+                    "{ancestor}: {err}"
+                );
+                assert!(
+                    err.to_string()
+                        .contains("choose a folder that does not contain"),
+                    "{err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_canonical_spelling_is_tested_and_never_exempts() {
+        // Inside, and containing, the collection by its OTHER spelling only.
+        assert!(matches!(
+            refusal(&[(MountRole::Workspace, "/var/home/op/.proxenos/recipes/x")]),
+            Err(HarnessFolderError::ManagedCollectionPath { .. })
+        ));
+        assert!(matches!(
+            refusal(&[(MountRole::Workspace, "/var/home/op")]),
+            Err(HarnessFolderError::ContainsCollection { .. })
+        ));
+        // The own folder named by the canonical spelling: refused with the
+        // expected (configured) path, never bound unreserved.
+        let err = refusal(&[(
+            MountRole::Harness,
+            "/var/home/op/.proxenos/recipes/00000000-0000-0000-0000-000000000007/harness",
+        )])
+        .unwrap_err();
+        assert!(
+            matches!(&err, HarnessFolderError::ForeignManagedPath { expected } if expected == Path::new(OWN)),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_refusal_is_lexical() {
+        // `..` collapses lexically into the collection, then is refused.
+        assert!(matches!(
+            refusal(&[(MountRole::Workspace, "/home/op/x/../.proxenos/recipes/y")]),
+            Err(HarnessFolderError::ManagedCollectionPath { .. })
+        ));
+    }
+
+    #[test]
+    fn the_canonical_spelling_resolves_the_deepest_existing_ancestor() {
+        let tmp = TempDir::new().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        #[cfg(unix)]
+        {
+            let link = tmp.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            // The collection does not exist yet: its existing ancestor is
+            // resolved and the rest appended.
+            let collection = link.join(".proxenos").join("recipes");
+            let canonical = canonical_spelling(&collection).expect("an alias");
+            assert_eq!(
+                canonical,
+                std::fs::canonicalize(&real)
+                    .unwrap()
+                    .join(".proxenos")
+                    .join("recipes")
+            );
+        }
+        // A spelling that is already canonical has no other.
+        let plain = std::fs::canonicalize(&real).unwrap().join("recipes");
+        assert_eq!(canonical_spelling(&plain), None);
+    }
+
+    #[test]
+    fn a_kept_payload_is_reported_only_when_it_is_a_directory() {
+        let tmp = TempDir::new().unwrap();
+        let collection = tmp.path().join("recipes");
+        assert_eq!(kept_payload(&collection, &rid(3)), None);
+        let payload = pure::payload_path(&collection, &rid(3));
+        std::fs::create_dir_all(&payload).unwrap();
+        assert_eq!(kept_payload(&collection, &rid(3)), Some(payload));
     }
 }

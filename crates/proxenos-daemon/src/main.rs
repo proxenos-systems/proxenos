@@ -1340,17 +1340,24 @@ async fn main() -> anyhow::Result<()> {
     // collection, from this daemon's environment (`HOME`; `LOCALAPPDATA` on
     // Windows, never the roaming profile). An unavailable location is kept as
     // the reason, which a launch that needs the folder reports.
-    let _ = kernel
-        .harness_collection
-        .set(proxenos_recipes::harness_folder::collection_dir(
-            cfg!(windows),
-            std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
-                .as_deref(),
-            std::env::var_os("LOCALAPPDATA")
-                .map(std::path::PathBuf::from)
-                .as_deref(),
-        ));
+    let collection = proxenos_recipes::harness_folder::collection_dir(
+        cfg!(windows),
+        std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .as_deref(),
+        std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .as_deref(),
+    );
+    // release-readiness T13 (Q5): the collection's canonical spelling too,
+    // once, so the launch's collection refusal catches a collection-side
+    // alias (`/home` -> `/var/home`) — the runtime-dir precedent below.
+    if let Ok(collection) = &collection
+        && let Some(canonical) = proxenos_kernel::harness_folder::canonical_spelling(collection)
+    {
+        let _ = kernel.harness_collection_canonical.set(canonical);
+    }
+    let _ = kernel.harness_collection.set(collection);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no

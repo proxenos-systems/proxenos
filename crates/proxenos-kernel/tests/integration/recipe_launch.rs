@@ -1980,9 +1980,14 @@ async fn an_omitted_harness_path_binds_the_managed_folder() {
         .await
         .unwrap();
 
-    let payload = collection.join("claude-code").join("harness");
+    let payload = own_folder(&collection, id);
     assert_eq!(bound_harness(&fake, 0), payload);
     assert!(payload.is_dir(), "created on first launch");
+}
+
+/// release-readiness T13: the folder is keyed by the stable id.
+fn own_folder(collection: &std::path::Path, id: RecipeId) -> PathBuf {
+    collection.join(id.0.to_string()).join("harness")
 }
 
 #[tokio::test]
@@ -2039,8 +2044,8 @@ async fn a_supplied_path_that_is_the_managed_folder_takes_the_same_rule() {
         .await
         .unwrap();
 
-    // The T4 app's explicit conventional path is the managed folder.
-    let explicit = collection.join("pi").join("harness");
+    // An explicit spelling of the recipe's own path is the managed folder.
+    let explicit = own_folder(&collection, id);
     let err = recipe_launch(&h.kernel, h.user, h.session, id, with_harness(explicit))
         .await
         .expect_err("same folder, same rule");
@@ -2062,10 +2067,13 @@ async fn another_path_inside_the_collection_is_refused() {
         .register_recipe(two_roles("pi"), h.session)
         .await
         .unwrap();
+    let other = collection
+        .join("00000000-0000-4000-8000-0000000000ff")
+        .join("harness");
     for foreign in [
-        collection.join("hermes").join("harness"),
-        collection.join("pi"),
-        collection.join("pi").join("harness").join("sub"),
+        other,
+        collection.join(id.0.to_string()),
+        own_folder(&collection, id).join("sub"),
     ] {
         let err = recipe_launch(
             &h.kernel,
@@ -2077,7 +2085,7 @@ async fn another_path_inside_the_collection_is_refused() {
         .await
         .expect_err("not this recipe's folder");
         assert!(
-            matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ForeignManagedPath { expected }) if *expected == collection.join("pi").join("harness")),
+            matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ForeignManagedPath { expected }) if *expected == own_folder(&collection, id)),
             "{}: {err}",
             foreign.display()
         );
@@ -2108,69 +2116,225 @@ async fn an_explicit_path_outside_the_collection_keeps_the_override() {
     assert_eq!(bound_harness(&fake, 1), host_harness());
 }
 
+/// release-readiness T13 (0268): a RENAME is an in-place update, so it
+/// moves nothing on disk — the next launch binds the same folder. Splice:
+/// keying the folder by name (or re-minting the id on update) turns this red.
 #[tokio::test]
-async fn a_case_sibling_recipe_is_refused_even_when_disabled() {
+async fn a_rename_moves_nothing_on_disk() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
-    let (h, _home, _collection) = managed_rig(fake.clone()).await;
-    let mut disabled = two_roles("Hermes");
-    disabled.enabled = false;
-    h.recipes
-        .register_recipe(disabled, h.session)
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
         .await
         .unwrap();
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    let folder = bound_harness(&fake, 0);
+    std::fs::write(folder.join(".credentials.json"), b"signed-in").unwrap();
+    fake.terminate(first.sandbox.id);
+
+    let loaded = h.recipes.get_recipe(&id).await.unwrap().unwrap();
+    let mut renamed = loaded.clone();
+    renamed.name = "pi-renamed".into();
+    h.recipes
+        .update_recipe(
+            renamed,
+            &proxenos_recipes::content_hash(&loaded).unwrap(),
+            h.session,
+        )
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    assert_eq!(bound_harness(&fake, 1), folder);
+    assert_eq!(folder, own_folder(&collection, id));
+    assert_eq!(
+        std::fs::read(folder.join(".credentials.json")).unwrap(),
+        b"signed-in"
+    );
+}
+
+/// release-readiness T13 (0268): a SAVE (any in-place edit) keeps the
+/// harness folder, its sign-in included. Splice: the app's old
+/// remove-then-register (a new id) turns this red.
+#[tokio::test]
+async fn a_save_keeps_the_harness_folder() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
     let id = h
         .recipes
         .register_recipe(two_roles("hermes"), h.session)
         .await
         .unwrap();
-
-    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
-        .expect_err("case sibling");
-    assert!(
-        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::CaseCollision { other, .. }) if other == "Hermes"),
-        "{err}"
-    );
-    // The explicit path is the way out.
-    recipe_launch(
-        &h.kernel,
-        h.user,
-        h.session,
-        id,
-        with_harness(host_harness()),
-    )
-    .await
-    .unwrap();
+        .unwrap();
+    let folder = bound_harness(&fake, 0);
+    std::fs::write(folder.join("login"), b"token-file").unwrap();
+    fake.terminate(first.sandbox.id);
+
+    let loaded = h.recipes.get_recipe(&id).await.unwrap().unwrap();
+    let mut edited = loaded.clone();
+    edited.recipe_version = "2".into();
+    edited.limits.memory_bytes /= 2;
+    h.recipes
+        .update_recipe(
+            edited,
+            &proxenos_recipes::content_hash(&loaded).unwrap(),
+            h.session,
+        )
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    assert_eq!(bound_harness(&fake, 1), folder);
+    assert_eq!(std::fs::read(folder.join("login")).unwrap(), b"token-file");
 }
 
+/// release-readiness T13: a name the retired folder-name guard refused now
+/// launches into its id folder.
 #[tokio::test]
-async fn a_guarded_name_is_refused_but_launches_with_an_explicit_path() {
+async fn any_recipe_name_launches_into_its_id_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
-    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
     let id = h
         .recipes
         .register_recipe(two_roles("my recipe"), h.session)
         .await
         .unwrap();
-    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
-        .expect_err("a space");
-    assert!(
-        matches!(
-            err,
-            RecipeLaunchError::HarnessFolder(HarnessFolderError::Name { .. })
+        .unwrap();
+    assert_eq!(bound_harness(&fake, 0), own_folder(&collection, id));
+}
+
+/// release-readiness T13 (R-12, Q2, Q3): every role's supplied path is
+/// tested against the collection BEFORE any mint — inside another recipe's
+/// folder, the own folder through a non-harness role, and a path CONTAINING
+/// the collection (a home-directory workspace) are each refused — even for a recipe that declares no harness mount, so the
+/// harness-role early returns do not skip it. Splice: running the check only
+/// for the harness role (today's) turns the workspace rows red.
+#[tokio::test]
+async fn a_launch_refuses_any_role_inside_or_containing_the_collection() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, home, collection) = managed_rig(fake.clone()).await;
+    let workspace_only = h
+        .recipes
+        .register_recipe(recipe("ws-only"), h.session)
+        .await
+        .unwrap();
+    let both = h
+        .recipes
+        .register_recipe(two_roles("both"), h.session)
+        .await
+        .unwrap();
+    let issued = count_kind(&h.audit, "capability.issued").await;
+    let other_folder = own_folder(&collection, both);
+    let workspace = |path: PathBuf| LaunchParams {
+        host_paths: vec![(MountRole::Workspace, path)],
+    };
+    let cases: Vec<(RecipeId, LaunchParams, &str)> = vec![
+        (workspace_only, workspace(other_folder.clone()), "inside"),
+        (
+            workspace_only,
+            workspace(home.path().to_path_buf()),
+            "contains",
         ),
-        "{err}"
+        (
+            workspace_only,
+            workspace(home.path().join(".proxenos")),
+            "contains",
+        ),
+        (
+            both,
+            LaunchParams {
+                host_paths: vec![(MountRole::Workspace, own_folder(&collection, both))],
+            },
+            "inside",
+        ),
+    ];
+    for (id, launch, shape) in cases {
+        let shown = format!("{:?}", launch.host_paths);
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, launch)
+            .await
+            .expect_err("refused");
+        let ok = match shape {
+            "inside" => matches!(
+                &err,
+                RecipeLaunchError::HarnessFolder(HarnessFolderError::ManagedCollectionPath {
+                    role: "workspace",
+                    ..
+                })
+            ),
+            _ => matches!(
+                &err,
+                RecipeLaunchError::HarnessFolder(HarnessFolderError::ContainsCollection { .. })
+            ),
+        };
+        // (bad_request on the wire: the dispatch table's own test.)
+        assert!(ok, "{shown}: {err}");
+    }
+    assert!(fake.creates.lock().unwrap().is_empty());
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        issued,
+        "refused before any mint"
     );
-    recipe_launch(
+}
+
+/// release-readiness T13 (Q5): the collection's canonical spelling, recorded
+/// beside the configured one, catches a collection-side alias; the own
+/// folder through that spelling is refused with the expected path.
+#[tokio::test]
+async fn the_canonical_collection_spelling_is_tested_too() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, home, collection) = managed_rig(fake.clone()).await;
+    let alias = home.path().join("alias-of-recipes");
+    h.kernel
+        .harness_collection_canonical
+        .set(alias.clone())
+        .unwrap();
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(
         &h.kernel,
         h.user,
         h.session,
         id,
-        with_harness(host_harness()),
+        LaunchParams {
+            host_paths: vec![(MountRole::Workspace, alias.join("x"))],
+        },
     )
     .await
-    .unwrap();
+    .expect_err("inside the alias");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::ManagedCollectionPath { .. })
+        ),
+        "{err}"
+    );
+    let err = recipe_launch(
+        &h.kernel,
+        h.user,
+        h.session,
+        id,
+        with_harness(alias.join(id.0.to_string()).join("harness")),
+    )
+    .await
+    .expect_err("the own folder by the other spelling");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ForeignManagedPath { expected }) if *expected == own_folder(&collection, id)),
+        "{err}"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -2302,7 +2466,7 @@ async fn a_launch_refused_elsewhere_creates_no_folder() {
         .await
         .expect_err("no workspace path");
     assert!(matches!(err, RecipeLaunchError::Recipe(_)), "{err}");
-    assert!(!collection.join("pi").exists());
+    assert!(!collection.join(id.0.to_string()).exists());
     // ...and the refusal released its reservation.
     recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
@@ -2320,14 +2484,15 @@ async fn a_dotted_spelling_of_the_managed_path_binds_the_canonical_one() {
         .register_recipe(two_roles("pi"), h.session)
         .await
         .unwrap();
-    let dotted = collection.join("x").join("..").join("pi").join("harness");
+    let dotted = collection
+        .join("x")
+        .join("..")
+        .join(id.0.to_string())
+        .join("harness");
     recipe_launch(&h.kernel, h.user, h.session, id, with_harness(dotted))
         .await
         .unwrap();
-    assert_eq!(
-        bound_harness(&fake, 0),
-        collection.join("pi").join("harness")
-    );
+    assert_eq!(bound_harness(&fake, 0), own_folder(&collection, id));
 }
 
 /// A holder whose row cannot be read is a conflict, never a silent share.

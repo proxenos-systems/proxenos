@@ -380,10 +380,29 @@ pub(crate) async fn handle_remove_recipe(
     };
     match registry.remove_recipe(&id, session_id).await {
         Ok(()) => {
+            // release-readiness T13 (R-8): name the folder the remove leaves
+            // behind, by THIS daemon's collection. A stat, possibly on a
+            // network mount: off the async worker (the launch's rule).
+            let kept_harness_folder = match kernel.harness_collection.get() {
+                Some(Ok(collection)) => {
+                    let collection = collection.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::harness_folder::kept_payload(&collection, &id)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+                }
+                _ => String::new(),
+            };
             conn.send(&proto::ServerFrame {
                 request_id,
                 body: Some(proto::server_frame::Body::RemoveRecipe(
-                    proto::RemoveRecipeResponse {},
+                    proto::RemoveRecipeResponse {
+                        kept_harness_folder,
+                    },
                 )),
             })
             .await?;
@@ -718,17 +737,28 @@ mod tests {
         // The managed harness folder's refusals (0141 B-lite): client-correctable
         // ones are bad_request; the host's own state is unavailable/internal.
         use crate::harness_folder::HarnessFolderError as H;
-        use proxenos_recipes::harness_folder::{CollectionUnavailable, NameRefusal};
+        use proxenos_recipes::harness_folder::CollectionUnavailable;
         let folder = std::path::PathBuf::from("/h/.proxenos/recipes/pi/harness");
         let holder = proxenos_types::SandboxId(Uuid::nil());
         let folder_cases: Vec<(H, &str, &str)> = vec![
+            // release-readiness T13 (R-12): the collection refusal's two
+            // new shapes are the caller's to fix.
             (
-                H::Name {
-                    name: "con".into(),
-                    reason: NameRefusal::DeviceName,
+                H::ManagedCollectionPath {
+                    role: "workspace",
+                    collection: "/h/.proxenos/recipes".into(),
                 },
                 error_codes::BAD_REQUEST,
-                "explicit harness path",
+                "a workspace path inside the managed harness collection",
+            ),
+            (
+                H::ContainsCollection {
+                    role: "workspace",
+                    path: "/h".into(),
+                    collection: "/h/.proxenos/recipes".into(),
+                },
+                error_codes::BAD_REQUEST,
+                "choose a folder that does not contain /h/.proxenos/recipes",
             ),
             (
                 H::InUse {

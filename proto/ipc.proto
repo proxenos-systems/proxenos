@@ -1226,7 +1226,13 @@ message RemoveRecipeRequest {
   string capability_id = 1;
   string recipe_id = 2;
 }
-message RemoveRecipeResponse {}
+message RemoveRecipeResponse {
+  // release-readiness T13 (0268 R-8): the removed recipe's harness folder,
+  // `<collection>/<recipe id>/harness`, when proxd's collection holds one.
+  // The daemon never deletes it, and no later recipe reaches it (except a
+  // re-seeded default, which carries the same fixed id). Empty = none.
+  string kept_harness_folder = 1;
+}
 
 // release-readiness T13 (0268): update a recipe IN PLACE. `recipe.id` names
 // the target (REQUIRED, never changed). `expected_content_hash` is the

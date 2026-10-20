@@ -2586,7 +2586,7 @@ mod tests {
             Some(C::RemoveRecipe(r)) => {
                 st.rpcs.push("remove");
                 st.rows.retain(|x| x.id.0.to_string() != r.recipe_id);
-                S::RemoveRecipe(proto::RemoveRecipeResponse {})
+                S::RemoveRecipe(proto::RemoveRecipeResponse::default())
             }
             Some(C::RegisterRecipe(r)) => {
                 st.rpcs.push("register");

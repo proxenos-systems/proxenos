@@ -617,3 +617,56 @@ async fn update_recipe_over_the_wire() {
     drop(conn);
     h.shutdown().await;
 }
+
+/// release-readiness T13 (R-8): a remove names the harness folder it leaves
+/// behind — by this daemon's collection, and only when one exists.
+#[tokio::test]
+async fn remove_names_the_kept_harness_folder() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let home = tempfile::TempDir::new().unwrap();
+    let collection = home.path().join(".proxenos").join("recipes");
+    h.kernel
+        .harness_collection
+        .set(Ok(collection.clone()))
+        .unwrap();
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    let mut kept = Vec::new();
+    for (i, name) in ["with-folder", "without-folder"].into_iter().enumerate() {
+        let req = 3 + 2 * i as u64;
+        conn.send(&register_frame(req, &cap, name)).await.unwrap();
+        let recipe_id = match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+            other => panic!("expected RegisterRecipe, got {other:?}"),
+        };
+        let folder = collection.join(&recipe_id).join("harness");
+        if i == 0 {
+            std::fs::create_dir_all(&folder).unwrap();
+        }
+        conn.send(&proto::ClientFrame {
+            request_id: req + 1,
+            body: Some(proto::client_frame::Body::RemoveRecipe(
+                proto::RemoveRecipeRequest {
+                    capability_id: cap.clone(),
+                    recipe_id,
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::RemoveRecipe(r)) => {
+                kept.push((r.kept_harness_folder, folder));
+            }
+            other => panic!("expected RemoveRecipe, got {other:?}"),
+        }
+    }
+    assert_eq!(kept[0].0, kept[0].1.display().to_string());
+    assert!(kept[0].1.is_dir(), "never deleted");
+    assert_eq!(kept[1].0, "", "no folder, nothing named");
+
+    drop(conn);
+    h.shutdown().await;
+}
