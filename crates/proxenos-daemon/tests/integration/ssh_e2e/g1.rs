@@ -462,8 +462,8 @@ impl Exec {
 /// sandbox with its plumbing written (container) or delivered (VM) by the
 /// backend.
 /// The daemon's grant-plane posture a G1 run boots (gortyn/3.4). `Off` is
-/// the M3.2/M3.3 shape: no `config.toml`, so no `[mesh]` table and no
-/// verdict. `On` arms the daemon as a one-seat dev-software mesh member
+/// the M3.2/M3.3 shape: no `[mesh]` table, so no verdict (the container
+/// arm's `config.toml` carries only the T7f `[sandbox]` opt-in). `On` arms the daemon as a one-seat dev-software mesh member
 /// (`[mesh]` + `[grants] enforce = "on"`) with a seq-1 set covering the
 /// rig key for `sshsig`/`git` only — the armed G3 leg, where every served
 /// signature is a verdict the plane computed and honoured.
@@ -650,8 +650,8 @@ impl G1Rig {
 
         // The daemon, with the two operator-side facts in its env: HOME for
         // the known_hosts derivation, SSH_AUTH_SOCK for the broker's
-        // upstream. At `Off` there is no config.toml (no [mesh] table, so no
-        // verdict); at `On` the state dir is prepared the way the two-proxd
+        // upstream. At `Off` there is no [mesh] table, so no verdict (the
+        // container arm's config.toml holds only the `[sandbox]` opt-in); at `On` the state dir is prepared the way the two-proxd
         // rig prepares a seat (transport key → one-member snapshot → [mesh])
         // plus `[grants] enforce = "on"`, and the seq-1 signing set lands
         // AFTER the first session latches the plane's subject user.

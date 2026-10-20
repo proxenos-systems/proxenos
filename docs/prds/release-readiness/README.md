@@ -1607,6 +1607,12 @@ registered in `results/evidence-registry.json`.)*
     it reads `unavailable` with a hedged "likely cause" and both fixes
     (option B; the decisive probe is `future/0279`, the packaged profile
     `future/0278`, Gate RELEASE).
+    Superseded in part by release-readiness T7f (ADR 0038), 2026-10-20, for
+    this and the Reporting bullet: with the container tier off (no
+    `allow_container = true` under `[sandbox]`, the default), the posture line
+    is ONE line naming the opt-in (INFO; WARN as root) and the caveats, the
+    AppArmor restriction included, are `proxenos-doctor sandbox`'s; with the
+    key set, the reporting above holds unchanged.
   - **Root mode** is unsupported for this release and WARNs so at every
     start (`future/0248`, `future/0276`).
   - **The privilege audit and root-mode docs** are

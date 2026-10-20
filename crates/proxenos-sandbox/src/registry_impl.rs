@@ -279,11 +279,15 @@ pub(crate) fn vm_absent_message(reason: Option<&str>, opt_in: Option<&ContainerO
             .to_string(),
     };
     if opt_in.is_some_and(|o| o.allowed) {
-        format!("{head}. The container tier is enabled here: request `--tier container`")
+        format!(
+            "{head}. The container tier is enabled here: request `--tier container` for a \
+             recipe, `--kind native` for a raw create"
+        )
     } else {
         format!(
             "{head}. The container tier (the host's shared kernel) is opt-in: set \
-             {OPT_IN_KEY} in {}, restart proxd, and request `--tier container`",
+             {OPT_IN_KEY} in {}, restart proxd, and request `--tier container` for a \
+             recipe, `--kind native` for a raw create",
             config_path_shown(opt_in)
         )
     }
@@ -561,16 +565,18 @@ mod tests {
         for needle in [
             "`allow_container = true` under `[sandbox]`",
             "/state/config.toml",
-            "--tier container",
+            "`--tier container` for a recipe",
+            "`--kind native` for a raw create",
         ] {
             assert!(off.contains(needle), "{needle:?} missing from {off:?}");
         }
         let on = vm_absent_message(None, Some(&opt_in(true)));
         assert!(on.contains("proxenos-doctor virtualization"), "{on:?}");
         assert!(
-            on.contains("enabled here: request `--tier container`"),
+            on.contains("enabled here: request `--tier container` for a recipe"),
             "{on:?}"
         );
+        assert!(on.contains("`--kind native` for a raw create"), "{on:?}");
         assert!(!on.contains("allow_container"), "{on:?}");
     }
 
