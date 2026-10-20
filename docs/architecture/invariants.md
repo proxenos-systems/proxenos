@@ -2410,7 +2410,8 @@ See also `docs/architecture/sandboxing.md`,
   pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
   container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
   operator widened the subscription runbook to the VM tier as its own decision
-  (`harness-recipes.md` §`claude-code-subscription`); the widening is pinned by
+  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the refusal had
+  been a normative choice, not a capability limit; the widening is pinned by
   `register_tier_lands_on_every_branch_including_interactive`.) Seeding is
   insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
   builder reaches fresh installs and new registrations only. The three reseed generations
