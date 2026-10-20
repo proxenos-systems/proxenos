@@ -19,8 +19,8 @@ entrypoint before the exec's spawn has registered — the request queued behind
 other frames, or a spawn stalled before `execve` (a stalled share in
 `current_dir`) — both are dropped. The host still releases the caller after
 two graces (`WallClockExceeded`, detail `exit not observed: no exit frame after
-SIGTERM and SIGKILL`), but the exec then runs unbounded until the sandbox's own
-lifetime limit.
+SIGTERM and SIGKILL; the exec may still be running`), but the exec then runs
+unbounded until the sandbox's own lifetime limit.
 
 ## Bounds
 

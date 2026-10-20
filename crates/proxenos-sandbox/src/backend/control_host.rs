@@ -490,15 +490,14 @@ impl ControlHost {
     /// fired the outcome is `WallClockExceeded` even if a natural exit
     /// frame lands during the stop, and the one audit row is
     /// `sandbox.exec_failed{reason: "wall_clock"}`. A request the channel
-    /// never took before the deadline is an ERROR instead (the command
-    /// never started; the fault is the channel), with the same row.
+    /// never took before the deadline gets the same report; its row's
+    /// detail says the command never started.
     ///
     /// Errors:
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
     ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures,
-    ///   including a request not taken before its wall time.
+    /// - `SandboxError::Backend` on connection / channel failures.
     pub(crate) async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
@@ -616,23 +615,32 @@ impl ControlHost {
                 ));
             }
             None => {
-                // The request never reached the guest: the command never
-                // started, and the fault is the channel, not the command — an
-                // error, not a wall-clock report. The deadline is still what
-                // ended the wait, so the row says `wall_clock`. The slot goes
-                // through the channel already held, not a fresh lookup a
-                // concurrent destroy could miss.
+                // The request never reached the guest, so there is nothing to
+                // stop: the wall time still ended the wait, so the caller gets
+                // the same `WallClockExceeded` report (recipe launch keeps its
+                // `SetupCommandFailed{sandbox_id}`), and the row's detail says
+                // the command never started. The slot goes through the channel
+                // already held, not a fresh lookup a concurrent destroy could
+                // miss.
                 ch.active_execs.lock().await.remove(&exec_id);
                 self.audit_exec_failed(
                     sandbox_id,
                     &argv_hash,
                     "wall_clock",
-                    &format!("wall_time_ms={wall_time_ms}; exec_request not delivered"),
+                    &format!(
+                        "wall_time_ms={wall_time_ms}; exec_request not delivered: the command \
+                         never started (the control channel is not draining)"
+                    ),
                 )
                 .await;
-                return Err(SandboxError::Backend(
-                    "the control channel did not take the exec request before its wall time".into(),
-                ));
+                return Ok(ExecutionReport {
+                    exit_code: None,
+                    termination: Some(TerminationReason::WallClockExceeded),
+                    stdout: want_stdout.then(Vec::new),
+                    stderr: want_stderr.then(Vec::new),
+                    wall_time_elapsed: started_at.elapsed(),
+                    peak_memory_bytes: 0,
+                });
             }
         }
 
@@ -3140,9 +3148,10 @@ mod tests {
     }
 
     /// A guest whose `outgoing` queue is already full never takes the
-    /// request: the caller is released at the wall time with a channel
-    /// fault (the command never started — not `WallClockExceeded`), no stop
-    /// is sent, one `wall_clock` row, and the routing slot gone.
+    /// request: the caller is released at the wall time with
+    /// `WallClockExceeded` (no stop is attempted: nothing was delivered), one
+    /// `wall_clock` row saying the command never started, and the routing
+    /// slot gone.
     #[tokio::test]
     async fn a_request_the_guest_never_drains_is_released_at_the_wall_time() {
         let mut rig = exec_rig(1).await;
@@ -3155,18 +3164,18 @@ mod tests {
             .unwrap();
         let wall = std::time::Duration::from_millis(200);
         let begun = std::time::Instant::now();
-        let err = rig
+        let report = rig
             .th
             .host
             .exec_in(rig.pass, rig.sandbox_id, sleep_exec(wall))
             .await
-            .unwrap_err();
+            .unwrap();
         // Released at the wall time: any stop attempt (a send parked on the
         // full queue for a grace) would cost at least one more grace.
         assert!(begun.elapsed() >= wall && begun.elapsed() < wall + EXEC_STOP_GRACE);
-        assert!(
-            matches!(&err, SandboxError::Backend(m) if m.contains("did not take the exec request")),
-            "a channel fault, not a wall-clock report: {err:?}"
+        assert_eq!(
+            (report.exit_code, report.termination),
+            (None, Some(TerminationReason::WallClockExceeded))
         );
         // Nothing but the primer ever entered the queue: the request's send
         // was cancelled at the deadline, never enqueued.
@@ -3177,5 +3186,10 @@ mod tests {
         assert!(rig.guest_rx.try_recv().is_err());
         assert!(rig.active_execs.lock().await.is_empty(), "slot released");
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
+        assert_eq!(
+            exec_failed_detail(&rig.th.pool).await,
+            "wall_time_ms=200; exec_request not delivered: the command never started (the \
+             control channel is not draining)"
+        );
     }
 }

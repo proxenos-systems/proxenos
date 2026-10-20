@@ -4971,25 +4971,37 @@ mod tests {
             &exec_frame(3, &["sh", "-c", "echo $$; sleep 30 &"]),
         )
         .unwrap();
-        let leader: libc::pid_t = loop {
+        // Stdout only, buffered to the newline: a stderr chunk or a split
+        // write must not be parsed as the pid.
+        let stdout_disc = proxenos_proto::sandbox_control::exec_output::Stream::Stdout as i32;
+        let mut line = Vec::new();
+        while !line.contains(&b'\n') {
             let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
             match frame.body {
-                Some(Body::ExecOutput(out)) if out.exec_id == 3 => {
-                    break String::from_utf8(out.chunk)
-                        .unwrap()
-                        .trim()
-                        .parse()
-                        .unwrap();
+                Some(Body::ExecOutput(out)) if out.exec_id == 3 && out.stream == stdout_disc => {
+                    line.extend_from_slice(&out.chunk);
                 }
                 Some(Body::ExitFrame(exit)) => panic!("exit before the pid: {exit:?}"),
                 _ => {}
             }
-        };
+        }
+        let leader: libc::pid_t = String::from_utf8(line).unwrap().trim().parse().unwrap();
         // Synchronise on the leader being gone (exited and reaped by the
         // worker's wait), not on a sleep: only then is the sleep a member
-        // that outlives its leader.
+        // that outlives its leader. Keyed on the leader's start time, so a
+        // recycled pid reads as gone rather than as the shell still running.
+        let start_time = |pid: libc::pid_t| -> Option<String> {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // Field 22 (starttime) is the 20th after the `)` that ends comm.
+            stat.rsplit_once(')')?
+                .1
+                .split_whitespace()
+                .nth(19)
+                .map(str::to_owned)
+        };
+        let leader_start = start_time(leader);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::path::Path::new(&format!("/proc/{leader}")).exists() {
+        while leader_start.is_some() && start_time(leader) == leader_start {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the shell never exited"
