@@ -1785,8 +1785,10 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
    capability — e.g. `claude -p 'hello' --output-format text` for a
    non-interactive probe. NOTE: launch-returned capabilities are
    session-bound — a one-shot CLI invocation's session closes on exit and
-   cascade-revokes them (including the sandbox's egress re-check); drive
-   launch + exec from one session (the e2e harness shape) or issue
+   cascade-revokes them (the sandbox's egress re-check then refuses every
+   later connection, but a connection already open keeps running until it
+   closes, `owed/release-readiness/t13/04`); drive launch + exec from one
+   session (the e2e harness shape) or issue
    user-bound capabilities for cross-invocation operation. A sandbox whose
    launcher exited is ended with `sandbox destroy <id>` from any owner
    session.

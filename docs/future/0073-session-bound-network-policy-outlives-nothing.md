@@ -11,7 +11,9 @@
 > `NetworkPolicy` capability does not, so the VM keeps running and keeps
 > computing while every egress attempt is refused `capability_revoked`. Nothing
 > warns at launch, nothing warns at exec, and the harness sees only a generic
-> connection failure.
+> connection failure. Discharged under REL-9 by the accepted-risk line
+> (operator, 2026-10-18; §Accepted risk); the owed items t13/03 and t13/04
+> carry what it does not cover.
 
 ## What happens
 
@@ -154,10 +156,14 @@ Four shapes, all on the AVF tier, recorded in
   (§S1b). `sandbox destroy` needs that session's lifecycle capability, and
   the CLI cannot mint its own the way `sandbox attach` now mints an exec one.
   Every orphan above was ended from the app.
+  *As built (release-readiness T13, 2026-10-19):* `sandbox destroy` and
+  `sandbox signal` with no `--lifecycle-cap` now use the calling session's
+  own owner lifecycle capability, so the CLI ends such an orphan from any
+  owner session (`4c587e32`, `b934dd48`).
 
-The owner-scoped destroy above would cover the last two. The first is a
-lifetime question: an attached harness that dies with its client leaves a
-sandbox no one is using, and nothing notices.
+The owner-session destroy T13 shipped covers the last two from the CLI. The
+first is a lifetime question: an attached harness that dies with its client
+leaves a sandbox no one is using, and nothing notices.
 
 ## Accepted risk (operator, 2026-10-18)
 

@@ -1833,8 +1833,9 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 
 **Gate RELEASE:** 0056 (the composer's silent-mint default; a skipped
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
-launcher exits — accepted risk 2026-10-18; owner destroy shipped, T13) · 0102 (coordinator carriage of grant sets) · 0112
-(noncanonical host names) · 0118 (a stop failure retires a live sandbox —
+launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
+from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
+0112 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
 T7a fixed the native-Linux arm except its pidfd residual; the macOS and
 Windows arms are open) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
