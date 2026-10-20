@@ -7,7 +7,7 @@
 
 **[02](./02-the-mesh-does-not-reconnect-after-a-network-move.md)** the mesh does not reconnect after a network move — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/03: unfiled -->
+**[03](./03-a-dead-clients-session-waits-on-its-in-flight-exec.md)** a dead client's session waits on its in-flight exec — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/04: unfiled -->
 
