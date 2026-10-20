@@ -1393,7 +1393,7 @@
         Require virtualized<Info
           text={editing.kind_requested === "wasm"
             ? "This recipe requests the WASM host, which was set outside this editor and is kept as stored."
-            : "Requests a virtualized sandbox, the default for new recipes. When off, the seat's default applies: on macOS and Windows that is virtualized too; on Linux it is a container, which the seat refuses unless its operator has enabled containers. This is a request; it does not name the backend."}
+            : "Requests a virtualized sandbox, the default for new recipes. When off, the seat's default applies: on macOS and Windows that is virtualized too, and on Windows it also keeps the harness home's tools and logins between launches; on Linux it is a container, which the seat refuses unless its operator has enabled containers. This is a request; it does not name the backend."}
         />
       </label>
       <label>

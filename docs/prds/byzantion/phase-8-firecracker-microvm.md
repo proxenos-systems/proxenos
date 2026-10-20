@@ -310,6 +310,13 @@ the same milestone (8.3). The interactive-broker variant
 Rejected: keeping seeds `Native` (the phase's stated purpose unrealized);
 per-platform seed forks (one seed value has per-platform floor semantics by
 construction).
+Superseded in part by release-readiness T7f (ADR 0038), 2026-10-20: on Linux
+the container tier is opt-in, so the recorded remedy `recipe register --tier
+container` (and any `Native` row) refuses `unavailable` unless
+`allow_container = true` is set under `[sandbox]` in `<state_dir>/config.toml`;
+the interactive-broker variant and the `recipe register` shape now request
+`NativeVm` too (`every_builder_requests_the_vm_floor`), and ledger 11's
+"keeps `Native`" holds only for rows stored before T7f.
 
 **13 — Data planes: the AVF wiring on muxes.** Egress: the guest's
 `HTTPS_PROXY` relay dials CID2:52001 → `<uds>_52001` → the per-sandbox

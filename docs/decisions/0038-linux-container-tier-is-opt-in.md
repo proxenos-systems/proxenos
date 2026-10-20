@@ -58,6 +58,12 @@ no container tier: both kinds run the platform VM.
 - **Accepted cost (operator ruling, 2026-10-19):** on Linux's Firecracker tier the harness role is
   guest tmpfs, so an `--interactive` subscription login lasts one launch until harness images
   land. The key plus `--tier container` buys persistence back.
+- **Accepted cost on Windows (operator ruling, 2026-10-20):** decision 3's defaults apply on every
+  platform, and the key alone is inert off Linux. On Windows both kinds run the same HCS VM, but
+  they realize the harness role differently: `NativeVm` as guest tmpfs, `Native` as the recipe's
+  managed harness folder (`launch_realization`). So a new `--interactive` or app recipe there
+  also logs in on each launch until harness images land; `--tier container` (no key needed)
+  restores the managed folder. macOS realizes both kinds alike, so nothing changes there.
 - **Who needs the key:** KVM-less hosts (VPSes without nested virtualization, VT-x off, a user
   outside the `kvm` group, WSL2), read-only binds, login persistence, and stored container-tier
   rows from earlier releases, which refuse at launch until the key is set or the row is

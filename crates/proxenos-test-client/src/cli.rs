@@ -759,7 +759,9 @@ pub enum RecipeCommand {
         /// is opt-in (`[sandbox] allow_container` in the daemon's
         /// config.toml) and refused `unavailable` at launch without it. On
         /// macOS/Windows the platform sandbox is already a VM, so both values
-        /// run the same VM there.
+        /// run the same VM there; on Windows `virtualized` makes the harness
+        /// VM scratch (an `--interactive` login lasts one launch) while
+        /// `container` binds the recipe's managed harness folder.
         #[arg(long, value_enum, default_value = "virtualized")]
         tier: TierArg,
         /// Broker the operator's SSH agent into this recipe's sandbox (every

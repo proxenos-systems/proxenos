@@ -847,15 +847,18 @@ depends on how the tier realizes the `harness` role:
 
 | Tier | `harness` folder | The login |
 |---|---|---|
-| Linux container, macOS AVF | a host folder (bind / virtio-fs) | persists across launches |
-| Linux Firecracker, Windows HCS | VM-private scratch, always | per launch — `/login` again each time |
+| Linux container, macOS AVF, Windows HCS with `--tier container` | a host folder (bind / virtio-fs / vp9fs) | persists across launches |
+| Linux Firecracker, Windows HCS with `--tier virtualized` | VM-private scratch, always | per launch — `/login` again each time |
 
 **Since release-readiness T7f (2026-10-19, ADR 0038)** `recipe register
 --interactive` defaults to `--tier virtualized` like every other shape, so on
-Linux the login lasts one launch until harness images land (a cost the operator
-accepted). To keep it across launches on Linux, opt the daemon into the container
-tier (`allow_container = true` under `[sandbox]` in its `config.toml`, then
-restart proxd) and register with `--tier container`.
+Linux and Windows the login lasts one launch until harness images land (a cost
+the operator accepted, for Linux on 2026-10-19 and for Windows on 2026-10-20).
+To keep it across launches on Linux, opt the daemon into the container tier
+(`allow_container = true` under `[sandbox]` in its `config.toml`, then restart
+proxd) and register with `--tier container`. On Windows, register with `--tier
+container`: the same HCS VM, with the recipe's managed harness folder bound in
+(no key; it is inert off Linux).
 
 **The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
 recorded run below):
