@@ -1,4 +1,4 @@
-# owed/release-readiness/t7/08 — the container-off startup line is not pinned end to end
+# owed/release-readiness/t7/10 — the container-off startup line is not pinned end to end
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
