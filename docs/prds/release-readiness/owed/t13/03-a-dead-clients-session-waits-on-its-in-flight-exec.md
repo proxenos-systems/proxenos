@@ -32,10 +32,15 @@ client.
 
 ## Bounds
 
-- The window ends when the exec ends: its own exit, a destroy, or the
-  sandbox's `wall_time`. The per-exec `wall_time_ms` is not enforced today
-  (`owed/release-readiness/t7/05`), so a hung exec holds it up to the
-  sandbox's lifetime.
+- The window ends when the exec ends: its own exit, the per-exec
+  `wall_time_ms`, a destroy, or the sandbox's `wall_time`, whichever comes
+  first. The per-exec wall clock is enforced host-side since #690 (merge
+  `437f1f5f`, `owed/release-readiness/t7/05`), so the window is 30 s under
+  the test-client's default (`sandbox exec --wall-time-ms`, and
+  `recipe launch --exec-wall-ms` for its `--exec` steps) and 600 s for a sync recipe launch's setup
+  command (`SETUP_COMMAND_WALL_TIME`). The per-exec value is client-chosen
+  and `0` disables it, so a client that sets `0` still leaves the window
+  open up to the sandbox's lifetime.
 - No authority is gained: the grants are the session's own, and nothing new
   can reach them once the client is gone (the connection is dead, and a
   sandbox cannot open a session, ADR 0007 D1). What the in-sandbox process
@@ -49,10 +54,13 @@ client.
   awaiting the exec, also watch the connection for EOF; on EOF, signal the
   exec, await its exit frame for a bounded grace, and let the session close.
   The stop needs a host-side way to end one in-flight exec in
-  `ControlHost::exec_in` (the existing `SignalRequest` frame carries an
-  `exec_id`), which is exactly what t7/05's host-side deadline needs: build
-  them together, one mechanism at one site for every backend, with a live leg
-  per tier.
+  `ControlHost::exec_in`; #690 built it for the per-exec wall clock
+  (`stop_timed_out_exec`: `SignalRequest{exec_id}` with SIGTERM, then
+  SIGKILL, a bounded grace after each, then the slot removal), so (b) reuses
+  that stop at the same site for every backend, with a live leg per tier.
+  The 2026-10-19 plan to build it together with t7/05 lapsed when t7/05
+  shipped alone (#690); the operator asked 2026-10-19 that this item be
+  rescheduled on its own (dated paraphrase).
 - **(a) Close the session and let the exec run on, detached.** A
   dispatch-only change at the two awaited doors (exec, the launch's setup
   command): revocation lands at the kill, the command keeps running inside
