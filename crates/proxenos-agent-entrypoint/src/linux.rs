@@ -276,13 +276,18 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // and silently dropped (not an error) on older kernels. The one that
     // matters for rootfs-RO is `AccessFs::Truncate` (landlock ABI 3 /
     // kernel 6.2): without it, `truncate(path, 0)` can modify a file that
-    // is otherwise "read-only" by ruleset. A root daemon also mounts the
-    // rootfs read-only, so this gap is moot there; a ROOTLESS daemon
-    // relies on landlock alone, so honouring Truncate where available
-    // closes the data-write gap (ABI >= 3). It is NOT mount-RO parity:
-    // landlock cannot restrict metadata writes (chmod, chown, utime,
-    // xattrs), which a read-only mount denies (docs/future/0277).
-    // See docs/architecture/invariants.md (rootless RO).
+    // is otherwise "read-only" by ruleset. The container rootfs is a
+    // read-only mount in both modes (docs/future/0277), which denies that
+    // truncate and the metadata writes landlock cannot restrict (chmod,
+    // chown, utime, xattrs) before landlock is asked. Truncate (like
+    // WriteFile) still applies on the writable mounts beneath `/` that the
+    // ruleset holds read-only, `/proc` and `/dev`; `landlock_blocks_proc_truncate`
+    // pins it on `/proc`. Below ABI 3 a truncate there is not denied; the
+    // posture names no caveat for it on the ASSUMPTION (not measured per
+    // file) that those mounts hold only procfs and device files, whose
+    // truncate changes no stored data (the spec mounts no `/dev/shm`).
+    // See docs/architecture/invariants.md ("The sandbox rootfs is a read-only
+    // mount in both modes").
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
     let rw_access = rw_path_access(abi);
@@ -356,19 +361,37 @@ fn apply_landlock_from_env() -> Result<(), String> {
 
     // Fail closed. A ruleset error already returned above; this catches
     // the remaining hole: best-effort mode yields `NotEnforced` when the
-    // kernel lacks landlock entirely. A root daemon's read-only rootfs
-    // mount still confines the filesystem, so that is acceptable there —
-    // but a rootless daemon has no such mount and would run with a fully
-    // writable rootfs and no FS confinement. Refuse to proceed in that
-    // case rather than silently serve execs unconfined.
-    if status.ruleset == RulesetStatus::NotEnforced && !rootfs_is_read_only() {
-        return Err(
-            "landlock not enforced (kernel lacks it) and rootfs is writable; \
-             refusing to serve execs without filesystem confinement"
-                .to_string(),
-        );
+    // kernel lacks landlock entirely. A read-only rootfs mount still
+    // confines the rootfs, so that is acceptable for root and the VM
+    // tiers. A rootless container's rootfs is read-only too
+    // (docs/future/0277), but its daemon sets PROXENOS_LANDLOCK_REQUIRED:
+    // its writable mounts (`/dev`) rest on landlock, so it keeps refusing
+    // (operator, 2026-10-18).
+    let required = std::env::var("PROXENOS_LANDLOCK_REQUIRED").is_ok_and(|v| v == "1");
+    let rootfs_ro = rootfs_is_read_only();
+    if refuses_unenforced_landlock(
+        status.ruleset == RulesetStatus::NotEnforced,
+        required,
+        rootfs_ro,
+    ) {
+        return Err(format!(
+            "landlock not enforced (kernel lacks it), {}; refusing to serve execs \
+             without filesystem confinement",
+            if rootfs_ro {
+                "and this rootless sandbox requires it"
+            } else {
+                "and rootfs is writable"
+            }
+        ));
     }
     Ok(())
+}
+
+/// The backstop's decision, apart from the syscalls that feed it: a
+/// non-enforcing ruleset is refused where the daemon requires landlock
+/// (rootless) or the rootfs is writable.
+fn refuses_unenforced_landlock(not_enforced: bool, required: bool, rootfs_ro: bool) -> bool {
+    not_enforced && (required || !rootfs_ro)
 }
 
 /// The rights a `PROXENOS_LANDLOCK_RW_PATHS` entry gets: every right `abi`
@@ -405,9 +428,10 @@ fn landlock_path_fd(path: &str) -> io::Result<std::os::fd::OwnedFd> {
     Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
 }
 
-/// True if `/` is mounted read-only — the root daemon's rootfs-RO
-/// backstop. Used by [`apply_landlock_from_env`] to decide whether a
-/// non-enforced landlock ruleset is acceptable.
+/// True if `/` is mounted read-only — the rootfs-RO backstop (every
+/// container rootfs since docs/future/0277). Used by
+/// [`apply_landlock_from_env`] to decide whether a non-enforced landlock
+/// ruleset is acceptable where the daemon does not require landlock.
 fn rootfs_is_read_only() -> bool {
     // SAFETY: `statvfs` fills a zeroed struct from a valid C path; we only
     // read the resulting `f_flag` bitfield on success.
@@ -3059,6 +3083,32 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The landlock backstop's table (operator, 2026-10-18): a non-enforcing
+    /// ruleset is refused on a writable rootfs, and on a read-only one where
+    /// the daemon requires landlock (rootless); only root and the VM tiers'
+    /// read-only rootfs without the requirement run on.
+    #[test]
+    fn a_non_enforcing_landlock_is_refused_where_required_or_writable() {
+        // (not_enforced, required, rootfs_ro) -> refused
+        let rows = [
+            ((true, true, true), true),   // rootless container
+            ((true, true, false), true),  // rootless, rootfs mount lost
+            ((true, false, true), false), // root container, FC guest
+            ((true, false, false), true), // writable rootfs, no landlock
+            ((false, true, true), false), // enforcing: always runs
+            ((false, true, false), false),
+            ((false, false, true), false),
+            ((false, false, false), false),
+        ];
+        for ((not_enforced, required, rootfs_ro), refused) in rows {
+            assert_eq!(
+                refuses_unenforced_landlock(not_enforced, required, rootfs_ro),
+                refused,
+                "not_enforced={not_enforced} required={required} rootfs_ro={rootfs_ro}"
+            );
+        }
+    }
 
     /// The controller enables: pids first (a failure fails the setup), memory
     /// best-effort, so a refused memory controller leaves the pids limit on.

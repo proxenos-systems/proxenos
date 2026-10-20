@@ -1496,23 +1496,16 @@ async fn seccomp_blocks_keyctl() {
     );
 }
 
-/// 4.4b's landlock ruleset must deny writes to the read-only
-/// rootfs. Probe expects EACCES (or EROFS on some kernels) when
-/// opening `/etc/passwd` for writing. Skipped on kernels too old
-/// for landlock V2 (<5.19).
+/// A write to the rootfs must be denied. Probe expects EROFS (the
+/// read-only rootfs mount, which the kernel checks first) or EACCES (the
+/// landlock rule beneath it) when opening `/etc/passwd` for writing; the
+/// landlock layer is checked on a writable mount by
+/// [`landlock_blocks_dev_create`]. Skipped on
+/// kernels too old for landlock V2 (<5.19).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_write() {
     let _serial = serial_guard().await;
-    use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
-    if probe_landlock_support() == LandlockSupport::Unavailable {
-        // Same deferral contract as the 9p share tests (fc_shares.rs):
-        // greppable, and a hard failure on lanes that must not defer.
-        assert!(
-            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
-            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
-             ruleset — refusing to defer landlock_blocks_etc_write"
-        );
-        eprintln!("DEFERRED[landlock-unenforceable]: landlock_blocks_etc_write");
+    if landlock_defers("landlock_blocks_etc_write", false) {
         return;
     }
     let Some(report) = exec_probe("etc-write", |_spec| {}).await else {
@@ -1526,13 +1519,10 @@ async fn landlock_blocks_etc_write() {
     );
 }
 
-/// Landlock's `AccessFs::Truncate` (ABI 3 / kernel 6.2) must deny
-/// `truncate("/etc/passwd", 0)`. This is the right whose ABSENCE lets a
-/// "read-only" rootfs file be modified, so it is the test that proves
-/// rootless rootfs-RO (landlock-only — there is no mount-RO when the
-/// daemon runs unprivileged) reaches mount-RO parity. Skipped below
-/// kernel 6.2, where the right does not exist (documented residual gap;
-/// see invariants.md, rootless RO).
+/// `truncate("/etc/passwd", 0)` must be denied: the read-only rootfs mount
+/// answers EROFS first, and landlock's `AccessFs::Truncate` (ABI 3 / kernel
+/// 6.2) would answer EACCES beneath it. Skipped below kernel 6.2, where the
+/// landlock right does not exist.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_truncate() {
     let _serial = serial_guard().await;
@@ -1547,8 +1537,112 @@ async fn landlock_blocks_etc_truncate() {
     assert_eq!(
         report.exit_code,
         Some(0),
-        "expected probe exit 0 (truncate denied with EACCES); stderr: {stderr}"
+        "expected probe exit 0 (truncate denied with EROFS or EACCES); stderr: {stderr}"
     );
+}
+
+/// Landlock enforces on the writable mounts beneath the read-only rootfs:
+/// `/dev` is a writable tmpfs, so only the landlock rule on `/` (no
+/// `MakeReg`) denies a create there, with `EACCES`. The rootfs probes above
+/// now see the mount's `EROFS` first (future/0277), so they no longer
+/// exercise landlock; this test does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_dev_create() {
+    let _serial = serial_guard().await;
+    if landlock_defers("landlock_blocks_dev_create", false) {
+        return;
+    }
+    let Some(report) = exec_probe("dev-create", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EACCES from landlock); stderr: {stderr}"
+    );
+}
+
+/// Landlock's `WriteFile` beneath the read-only rootfs: `/proc` is a
+/// writable mount, and the sandbox's uid owns `/proc/self/oom_score_adj`, so
+/// only the landlock rule on `/` denies a write-open of it, with `EACCES`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_proc_write() {
+    let _serial = serial_guard().await;
+    if landlock_defers("landlock_blocks_proc_write", false) {
+        return;
+    }
+    let Some(report) = exec_probe("proc-write", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EACCES from landlock); stderr: {stderr}"
+    );
+}
+
+/// Landlock's `Truncate` (ABI 3 / kernel 6.2) beneath the read-only rootfs,
+/// on the same `/proc` file as [`landlock_blocks_proc_write`]: the rootfs
+/// truncate probe now sees the mount's `EROFS` first, so this is where the
+/// right is exercised.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_proc_truncate() {
+    let _serial = serial_guard().await;
+    if landlock_defers("landlock_blocks_proc_truncate", true) {
+        return;
+    }
+    let Some(report) = exec_probe("proc-truncate", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EACCES from landlock TRUNCATE); stderr: {stderr}"
+    );
+}
+
+/// The writes Landlock cannot restrict at any ABI, xattrs and inode flags,
+/// fail `EROFS` on the shared rootfs (future/0277).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_rootfs_refuses_xattr_and_inode_flag_writes() {
+    let _serial = serial_guard().await;
+    let Some(report) = exec_probe("rootfs-xattr", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EROFS for both); stderr: {stderr}"
+    );
+}
+
+/// Whether a landlock pin must defer on this host, and the deferral if so:
+/// greppable, and a hard failure under `PROXENOS_REQUIRE_LANDLOCK` when no
+/// ruleset can be armed at all (the 9p share tests' contract, fc_shares.rs).
+/// `truncate`: the pin needs `AccessFs::Truncate` (ABI 3), read from the
+/// LSM's own answer, never the kernel version.
+fn landlock_defers(test: &str, truncate: bool) -> bool {
+    use proxenos_sandbox::backend::host_posture::{LandlockLevel, probe::landlock_level};
+    match landlock_level() {
+        LandlockLevel::Unavailable => {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+                "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
+                 ruleset — refusing to defer {test}"
+            );
+            eprintln!("DEFERRED[landlock-unenforceable]: {test}");
+            true
+        }
+        LandlockLevel::NoTruncate if truncate => {
+            defer_probe(&format!("{test}: landlock ABI < 3 (no TRUNCATE)"));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Parse `<major>.<minor>` from `/proc/sys/kernel/osrelease` and compare
@@ -2232,4 +2326,142 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
         .destroy(pass, sandbox.id, "test done".into())
         .await
         .expect("destroy");
+}
+
+/// future/0277's pin. Every container sandbox shares ONE base-image
+/// directory, and landlock cannot restrict metadata writes, so before the fix
+/// a rootless sandbox's `chmod 000` reached every later sandbox (measured on
+/// odin, 2026-10-16). Now the rootfs is a read-only mount in every mode:
+/// sandbox A's chmod, chown, utime, truncate and create on the rootfs all fail
+/// `EROFS`, and sandbox B and the host see the file unchanged. The harness
+/// state dir is a tempdir, so on a `/tmp` tmpfs (`nosuid,nodev`) this also
+/// covers the locked-flag source youki's own remount EPERMs on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sandbox_cannot_change_the_shared_rootfs() {
+    use std::os::unix::fs::MetadataExt as _;
+    let _serial = serial_guard().await;
+    const TEST: &str = "a_sandbox_cannot_change_the_shared_rootfs";
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping {TEST}: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping {TEST}: no prebuilt rootfs");
+        return;
+    };
+    let target = "/etc/debian_version";
+    let on_host = harness.rootfs_path.join(target.trim_start_matches('/'));
+    let stat_of = |p: &Path| {
+        let m = std::fs::metadata(p).unwrap_or_else(|e| panic!("stat {}: {e}", p.display()));
+        (m.mode() & 0o7777, m.uid(), m.mtime())
+    };
+    let before = stat_of(&on_host);
+
+    // A create failure is the regression this test exists for (a host the
+    // read-only mount cannot reach), so it fails rather than skips.
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+        let sb = harness
+            .backend
+            .create(
+                pass,
+                fixture_spec(),
+                user_id,
+                None,
+                session_id,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{TEST}: create: {e}"));
+        ids.push(sb.id);
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    // Every exec runs first and the sandboxes are destroyed BEFORE any
+    // assertion, so a failing ASSERTION leaks no container. A panic in a
+    // create, an exec or a destroy still can.
+    let (_, mountinfo) = sh_in(
+        &harness,
+        ids[0],
+        "awk '{ print $5, $6 }' /proc/self/mountinfo",
+    )
+    .await;
+    let mut writes = Vec::new();
+    for (what, cmd) in [
+        ("chmod", format!("chmod 000 {target}")),
+        ("chown", format!("chown 0:0 {target}")),
+        ("utime", format!("touch -d 2000-01-01T00:00:00Z {target}")),
+        ("truncate", format!("truncate -s 0 {target}")),
+        ("create", "touch /etc/proxenos-t7e".to_string()),
+    ] {
+        let (_, out) = sh_in(&harness, ids[0], &format!("{cmd} 2>&1; echo rc=$?")).await;
+        writes.push((what, out));
+    }
+    let (_, seen) = sh_in(
+        &harness,
+        ids[1],
+        &format!("stat -c '%a %u %Y' {target} && cat {target} >/dev/null && echo readable"),
+    )
+    .await;
+    for id in ids {
+        let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+        harness
+            .backend
+            .destroy(pass, id, "test done".into())
+            .await
+            .expect("destroy");
+    }
+
+    // Mount point and per-mount options of every mount the sandbox saw.
+    let opts_at = |point: &str| -> Vec<Vec<&str>> {
+        mountinfo
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .filter(|(p, _)| *p == point)
+            .map(|(_, o)| o.split(',').collect())
+            .collect()
+    };
+    let root = opts_at("/");
+    assert!(
+        root.len() == 1 && root[0].contains(&"ro"),
+        "the sandbox must see ONE `/`, mounted read-only; mountinfo:\n{mountinfo}"
+    );
+    // The recursive clone keeps each submount's own flags.
+    assert!(
+        opts_at("/sys").iter().all(|o| o.contains(&"ro")) && !opts_at("/sys").is_empty(),
+        "/sys stays read-only; mountinfo:\n{mountinfo}"
+    );
+    for writable in ["/tmp", "/dev"] {
+        let o = opts_at(writable);
+        assert!(
+            o.len() == 1 && o[0].contains(&"rw"),
+            "{writable} stays writable; mountinfo:\n{mountinfo}"
+        );
+    }
+    for (what, out) in &writes {
+        assert!(
+            !out.contains("rc=0") && out.contains("Read-only file system"),
+            "sandbox A's {what} on the shared rootfs must fail EROFS; got {out:?}"
+        );
+    }
+
+    let mut seen = seen.split_whitespace();
+    let (mode, uid, mtime) = before;
+    assert_eq!(
+        (seen.next(), seen.next(), seen.next(), seen.next()),
+        (
+            Some(format!("{mode:o}").as_str()),
+            // The container's uid 0 is the daemon's uid on the host.
+            Some("0"),
+            Some(mtime.to_string().as_str()),
+            Some("readable")
+        ),
+        "sandbox B must see {target} as the image shipped it (host owner uid {uid})"
+    );
+    assert_eq!(
+        stat_of(&on_host),
+        before,
+        "the host's copy must be unchanged"
+    );
 }

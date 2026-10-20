@@ -89,6 +89,10 @@ root as a genuine auto-fallback means the systemd/old-kernel constraints become
   "likely cause" (`future/0278`, `future/0279`).
 - **Decision 4:** unchanged (no kernel floor).
 
+*As built (release-readiness T7e, 2026-10-18).* The rootless rootfs is a
+read-only mount too (`oci_spec::rootfs_ro_mount`, future/0277); the "Against
+rootless" weaker-headline-RO argument no longer holds.
+
 ## What this change includes vs. defers
 
 **This ADR (now):** records the decision; flips the invariants/CLAUDE.md framing

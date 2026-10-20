@@ -126,6 +126,14 @@ pub fn build_spec(
         "PROXENOS_LANDLOCK_RW_PATHS={}",
         join_paths_colon(&rw_paths)
     ));
+    // A rootless sandbox's rootfs is mount-RO (`rootfs_ro_mount`), which
+    // would satisfy the entrypoint's "a non-enforcing ruleset is fine on a
+    // read-only `/`" backstop; but its writable mounts (`/dev`) still rest on
+    // Landlock, so it keeps refusing (operator, 2026-10-18). Root and the VM
+    // tiers never set it.
+    if ctx.host_uid != 0 {
+        env_with_landlock.push(format!("{LANDLOCK_REQUIRED_ENV}=1"));
+    }
 
     // Egress proxy env (v1.0/3.4): for `DnsAllowList`, point
     // the harness's HTTP clients at the in-sandbox relay the entrypoint
@@ -196,16 +204,22 @@ pub fn build_spec(
     }
 
     let process = build_process(spec, &ctx, &env_with_landlock)?;
-    // Mount-level read-only rootfs only for a root daemon. youki 0.6.0's
-    // root remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) drops the source
-    // mount's `nosuid`/`nodev`/atime flags, which the kernel locks into
-    // a user namespace — so the remount EPERMs rootless. A rootless
-    // daemon instead relies on landlock (the entrypoint applies RO on
-    // `/` before any user code runs; the flagship landlock-escape test
-    // proves writes get EACCES). Production runs as root and keeps both
-    // layers. See docs/future/0005.
-    let root = build_root(ctx.rootfs_path, ctx.host_uid == 0)?;
-    let mounts = build_mounts(spec, ctx.daemon_socket_path)?;
+    // The rootfs is a read-only mount in both modes; landlock sits beneath
+    // it. A root daemon uses OCI `root.readonly`. A rootless daemon cannot:
+    // youki 0.6.0's root remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) does
+    // not restate the source mount's `nosuid`/`nodev`, which the kernel
+    // locks into a user namespace, so it EPERMs wherever the base image
+    // sits on such a mount (a `/tmp` tmpfs). It gets [`rootfs_ro_mount`]
+    // instead: youki binds by `open_tree` + `mount_setattr`, which only
+    // ADDS the read-only flag. Landlock alone cannot stop chmod, chown,
+    // utime or xattr writes to the base image every sandbox shares
+    // (docs/future/0277).
+    let rootless = ctx.host_uid != 0;
+    let root = build_root(ctx.rootfs_path, !rootless)?;
+    let mut mounts = build_mounts(spec, ctx.daemon_socket_path)?;
+    if rootless {
+        mounts.push(rootfs_ro_mount(ctx.rootfs_path)?);
+    }
     let linux = build_linux(spec, &ctx)?;
 
     SpecBuilder::default()
@@ -340,15 +354,36 @@ fn empty_capabilities() -> LinuxCapabilities {
         .expect("LinuxCapabilities builder with empty sets cannot fail")
 }
 
-/// Root: the bundled base image. Mounted read-only for a root daemon;
-/// writable-at-mount-level but landlock-RO for a rootless daemon (see
-/// the call site and docs/future/0005).
+/// Set (to `1`) for a rootless sandbox: the entrypoint then refuses a
+/// non-enforcing Landlock ruleset even on a read-only rootfs.
+const LANDLOCK_REQUIRED_ENV: &str = "PROXENOS_LANDLOCK_REQUIRED";
+
+/// Root: the bundled base image. `readonly` is OCI `root.readonly`, set for
+/// a root daemon only; a rootless daemon's rootfs is made read-only by
+/// [`rootfs_ro_mount`] (see the call site).
 fn build_root(rootfs: &Path, readonly: bool) -> Result<Root, SandboxError> {
     RootBuilder::default()
         .path(rootfs.to_path_buf())
         .readonly(readonly)
         .build()
         .map_err(|e| SandboxError::Backend(format!("root spec: {e}")))
+}
+
+/// A rootless sandbox's read-only rootfs: a recursive bind of the rootfs onto
+/// `/`, `ro` on the top mount only. It must be the LAST mount: youki applies
+/// mounts in order, so the recursive clone carries every earlier submount
+/// (`/proc`, `/dev`, `/tmp`, the user binds) with its own flags, and youki's
+/// mount-point creation for the earlier mounts has already run on the
+/// writable self-bind. youki pivots into this clone, which leaves the
+/// writable self-bind beneath it unreachable.
+fn rootfs_ro_mount(rootfs: &Path) -> Result<OciMount, SandboxError> {
+    MountBuilder::default()
+        .destination(PathBuf::from("/"))
+        .source(rootfs.to_path_buf())
+        .typ("bind".to_string())
+        .options(vec!["rbind".to_string(), "ro".to_string()])
+        .build()
+        .map_err(|e| SandboxError::Backend(format!("rootfs read-only mount: {e}")))
 }
 
 /// The devpts instance's `max=`: the most ptys one container can hold.
@@ -860,14 +895,37 @@ mod tests {
         let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &nonce), &[]).unwrap();
         // Root path matches.
         assert_eq!(oci.root().as_ref().unwrap().path(), rootfs);
-        // Rootless fixture (host_uid 1000): rootfs is NOT mount-RO
-        // (landlock enforces RO instead; docs/future/0005). A root
-        // daemon keeps mount-level RO — checked below.
+        // Rootless fixture (host_uid 1000): youki's `root.readonly` remount
+        // would EPERM on a locked-flag source, so it stays off and the
+        // rootfs is read-only by a recursive `ro` bind onto `/`, which must
+        // be the LAST mount (future/0277). A root daemon uses
+        // `root.readonly` and gets no such bind — checked below.
         assert_eq!(oci.root().as_ref().unwrap().readonly(), Some(false));
+        let rootfs_binds = |oci: &oci_spec::runtime::Spec| {
+            oci.mounts()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.destination() == Path::new("/"))
+                .map(|(i, m)| (i, m.clone()))
+                .collect::<Vec<_>>()
+        };
+        let binds = rootfs_binds(&oci);
+        assert_eq!(binds.len(), 1, "one rootfs bind: {binds:?}");
+        let (index, bind) = &binds[0];
+        assert_eq!(*index, oci.mounts().as_ref().unwrap().len() - 1);
+        assert_eq!(bind.source().as_deref(), Some(rootfs));
+        assert_eq!(bind.typ().as_deref(), Some("bind"));
+        assert_eq!(
+            bind.options().as_deref(),
+            Some(&["rbind".to_string(), "ro".to_string()][..])
+        );
         let mut root_ctx = fixture_ctx(rootfs, bundle, &nonce);
         root_ctx.host_uid = 0;
         let oci_root = build_spec(&spec, root_ctx, &[]).unwrap();
         assert_eq!(oci_root.root().as_ref().unwrap().readonly(), Some(true));
+        assert!(rootfs_binds(&oci_root).is_empty());
         // Process default argv is the entrypoint binary.
         let argv = oci.process().as_ref().unwrap().args().as_ref().unwrap();
         assert_eq!(argv[0], "/usr/local/bin/proxenos-agent-entrypoint");
@@ -1209,6 +1267,7 @@ mod tests {
         let spec_env = [
             "PROXENOS_LANDLOCK_RO_PATHS=".to_string(),
             "PROXENOS_LANDLOCK_RW_PATHS=/".to_string(),
+            "PROXENOS_LANDLOCK_REQUIRED=0".to_string(),
         ];
         let oci = build_spec(
             &spec,
@@ -1232,6 +1291,35 @@ mod tests {
             last("PROXENOS_LANDLOCK_RW_PATHS="),
             "PROXENOS_LANDLOCK_RW_PATHS=/tmp"
         );
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_REQUIRED="),
+            "PROXENOS_LANDLOCK_REQUIRED=1"
+        );
+    }
+
+    /// Only a rootless spec asks the entrypoint to refuse a non-enforcing
+    /// Landlock on a read-only rootfs (operator, 2026-10-18): a root
+    /// daemon's spec, like the VM tiers' cmdline, never carries it.
+    #[test]
+    fn only_a_rootless_spec_requires_landlock() {
+        let nonce = "0".repeat(64);
+        let required = |host_uid: u32| {
+            let mut ctx = fixture_ctx(Path::new("/x"), Path::new("/y"), &nonce);
+            ctx.host_uid = host_uid;
+            let oci = build_spec(&fixture_spec(), ctx, &[]).unwrap();
+            oci.process()
+                .as_ref()
+                .unwrap()
+                .env()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|e| e.starts_with("PROXENOS_LANDLOCK_REQUIRED="))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(required(1000), ["PROXENOS_LANDLOCK_REQUIRED=1"]);
+        assert!(required(0).is_empty());
     }
 
     // -- v1.0/3.4: egress proxy-env injection --

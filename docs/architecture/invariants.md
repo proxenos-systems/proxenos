@@ -1084,21 +1084,25 @@ See also `docs/architecture/sandboxing.md`,
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
   failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
   causes still fail late.
-- **A root daemon mounts the rootfs read-only; a rootless daemon relies on
-  landlock.** `oci_spec::build_root(rootfs, host_uid == 0)` sets OCI
-  `root.readonly` only for a root daemon. youki 0.6.0's root RO-remount drops the
-  source mount's kernel-locked `nosuid`/`nodev`/atime flags, which EPERMs in a
-  user namespace — so a rootless daemon cannot mount-RO the rootfs and instead
-  relies SOLELY on the entrypoint's landlock RO partitioning
-  (`apply_landlock_from_env`, applied unconditionally before any exec, fail-closed
-  on error AND on `NotEnforced`-with-writable-rootfs). Rootless rootfs-RO is
-  NOT mount-RO parity at any Landlock ABI: Landlock cannot restrict metadata
-  writes (chmod, chown, utime, xattrs), which a read-only mount denies, and every
-  container sandbox shares one base-image directory owned by the daemon's user
-  (`docs/future/0277`). On ABI ≥ 3 data writes, creates, unlinks, renames and
-  `truncate()` are denied; on 5.19–6.1 `truncate()` is not (WARNed). A host with
-  no Landlock refuses rootless create `unavailable` (the entrypoint's
-  `NotEnforced && !rootfs_is_read_only()` exit 64 remains the runtime backstop).
+- **The sandbox rootfs is a read-only mount in both modes, with Landlock
+  beneath it.** A root daemon sets OCI `root.readonly`
+  (`oci_spec::build_root`). A rootless daemon cannot: youki 0.6.0's root
+  remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) does not restate the source
+  mount's kernel-locked `nosuid`/`nodev`, so it EPERMs in a user namespace
+  wherever the base image sits on such a mount. A rootless spec therefore
+  ends with `oci_spec::rootfs_ro_mount`, a recursive bind of the rootfs onto
+  `/` with `ro`, LAST in the mount list; youki binds by `open_tree` +
+  `mount_setattr`, which only adds the read-only flag. Every container
+  sandbox shares one base-image directory, and the mount is what denies
+  metadata writes (chmod, chown, utime, xattrs, inode flags) that Landlock
+  cannot restrict at any ABI (`docs/future/0277`); data writes, creates,
+  unlinks, renames and `truncate()` fail `EROFS` before Landlock is asked.
+  The entrypoint's Landlock ruleset (`apply_landlock_from_env`, applied
+  unconditionally before any exec, fail-closed on error AND on
+  `NotEnforced`-with-writable-rootfs) still holds the writable mounts it does
+  not grant (`/dev`). A rootless host with no Landlock refuses create
+  `unavailable` (`host_posture::Refusal::NoLandlock`). A rootless sandbox
+  also exits 64 on `NotEnforced`.
   The entrypoint additionally grants landlock **file-RW (+ truncate + device-ioctl)**
   on the standard OCI default device nodes plus the devpts instance (`/dev/null`,
   `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
@@ -1421,6 +1425,12 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
+  The daemon wipes and re-unpacks the base image only after this kill pass, so
+  every survivor the pass can identify, including one from before the read-only
+  rootfs mount (`docs/future/0277`) that can still chmod the tree, has been
+  signalled before the wipe begins
+  (`main_wipes_the_base_image_after_the_native_reconcile`;
+  `owed/release-readiness/t7/02`).
 - **`destroy()`, `reconcile_at_startup` and the native-Linux wall-clock arm
   share one kill-addressing rule (`reconcile_kill_target`).** All three reach
   the identity-checked `cgroup.kill` fallback only when `Container::load` fails,
