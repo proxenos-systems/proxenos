@@ -124,6 +124,7 @@ fn spec(mounts: Vec<Mount>) -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: String::new(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: String::new(),
     }

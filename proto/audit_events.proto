@@ -435,6 +435,11 @@ message RecipeRegisteredPayload {
   string recipe_id = 1;
   string name = 2;
   string recipe_version = 3;
+  // release-readiness T13 (0268): the registered revision and its declared
+  // kind (`kind_request_str`: native / native_vm / wasm). Legacy events
+  // decode empty.
+  string recipe_content_hash = 4;
+  string kind_requested = 5;
 }
 
 // AUDITED: kind = "recipe.removed"
@@ -444,6 +449,44 @@ message RecipeRegisteredPayload {
 message RecipeRemovedPayload {
   string recipe_id = 1;
   string name = 2;
+  // release-readiness T13 (0268 R-8): the final revision removed. Legacy
+  // events decode empty.
+  string recipe_content_hash = 3;
+}
+
+// AUDITED: kind = "recipe.updated"
+// release-readiness T13 (0268). Emitted when an operator updates a recipe IN
+// PLACE (UpdateRecipe, IPC tag 104): the id is unchanged; the revision moves
+// from prior_content_hash to recipe_content_hash. A DIFF only: it names every
+// changed descriptor field from an append-only vocabulary (nested names
+// dotted, e.g. `network_policy.allow_http`) and carries old -> new values for
+// the fields classified value-recorded. It carries NO verdict on whether the
+// edit widened anything; one may be added later as append-only fields, and
+// the recorded values let a reader derive it for earlier rows. Appended after
+// the update commits (the window every recipe.* kind has). Carries the acting
+// session like the other recipe.* kinds.
+message RecipeUpdatedPayload {
+  string recipe_id = 1;
+  string name = 2;                          // the NEW name (a rename changes `name`)
+  string prior_content_hash = 3;
+  string recipe_content_hash = 4;
+  repeated string changed_fields = 5;       // the vocabulary; sorted, no duplicates
+  // The value-recorded fields' old -> new values, plus `extra_env`'s changed
+  // NAMES (never values: a pasted literal can be a token). Sorted by field.
+  repeated RecipeFieldChange changes = 6;
+}
+
+// One field's change inside a RecipeUpdatedPayload.
+message RecipeFieldChange {
+  string field = 1;                 // the vocabulary name
+  // Scalar fields: canonical text, "" = absent.
+  string old_value = 2;
+  string new_value = 3;
+  // Set-valued fields: canonical member texts, each sorted. A member text is
+  // one-to-one with its record: every component is written
+  // `<byte length>:<text>` and components are joined by `;`.
+  repeated string added = 4;
+  repeated string removed = 5;
 }
 
 // AUDITED: kind = "recipe.launched"
@@ -468,6 +511,9 @@ message RecipeLaunchedPayload {
   // empty.
   repeated MountRecordProto mounts = 7;
   string recipe_content_hash = 8;
+  // release-readiness T13 (0268): the launched recipe's declared kind
+  // (`kind_request_str`). Legacy events decode empty.
+  string kind_requested = 9;
 }
 
 // v1.0/phase-6 routing — the route-alias registry kinds (6.1). Both carry the

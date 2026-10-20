@@ -40,7 +40,6 @@ mod fleet;
 #[cfg(feature = "desktop")]
 mod grants;
 #[cfg(feature = "desktop")]
-mod harness_home;
 #[cfg(feature = "desktop")]
 mod jobs;
 #[cfg(feature = "desktop")]

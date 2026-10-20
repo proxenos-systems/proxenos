@@ -3,9 +3,9 @@ import type { LaunchRoleView } from "./LaunchRoleView";
 
 /**
  * The launch dialog's plan for one recipe (PRD ux.md D6, 0141 A+), decided
- * in the app core: how each declared role is realized on this host, the
- * app-supplied harness home (or why there is none), and the remembered
- * workspace. A read: nothing is created until the launch itself.
+ * in the app core: how each declared role is realized on this host, where
+ * proxd's managed harness folder is, and the remembered workspace. A read:
+ * nothing is created until the launch itself.
  */
 export type LaunchPlanView = { 
 /**
@@ -13,24 +13,20 @@ export type LaunchPlanView = {
  */
 roles: Array<LaunchRoleView>, 
 /**
- * The harness home the launch will bind, as a display path; `None` when
- * the recipe has no binding harness role or the name is refused.
+ * proxd's managed harness folder for this recipe,
+ * `<collection>/<recipe id>/harness`, as a display path; `None` when the
+ * recipe has no binding harness role or this account has no home.
+ * proxd creates and checks it at launch (release-readiness T13).
  */
 harness_home: string | null, 
 /**
- * The plain line naming why no home can be supplied (a refused name, a
- * case collision, an unusable folder); Launch is disabled while set.
- */
-harness_refusal: string | null, 
-/**
- * The harness home this recipe NAME already holds on disk, independent
- * of `harness_refusal` (the remove sheet's "kept" path); `None` when
- * there is none or the name has no conventional path.
+ * That folder when it already exists on disk (the remove sheet's "kept"
+ * path); `None` when there is none.
  */
 kept_home: string | null, 
 /**
- * The workspace folder remembered for this recipe name, only while it
- * is still a folder on this seat.
+ * The workspace folder remembered for this recipe (by its id), only
+ * while it is still a folder on this seat.
  */
 remembered_workspace: string | null, 
 /**

@@ -481,6 +481,18 @@ impl ControlHost {
     /// does not re-check (the engine.check return value is the
     /// proof).
     ///
+    /// The per-exec wall clock (`command.wall_time`; zero disables it,
+    /// `owed/release-readiness/t7/05`) is enforced HERE, host-side, so a
+    /// stuck guest cannot hold the caller past it: at the deadline the
+    /// exec is stopped ([`stop_timed_out_exec`]) and the report says
+    /// [`TerminationReason::WallClockExceeded`] with no exit code — a
+    /// result, not an error, like a signal kill. Once the deadline has
+    /// fired the outcome is `WallClockExceeded` even if a natural exit
+    /// frame lands during the stop, and the one audit row is
+    /// `sandbox.exec_failed{reason: "wall_clock"}`. A request the channel
+    /// never took before the deadline gets the same report; its row's
+    /// detail says the command never started.
+    ///
     /// Errors:
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
@@ -494,7 +506,10 @@ impl ControlHost {
     ) -> Result<ExecutionReport, SandboxError> {
         let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
         let argv_hash = sha256_argv_hash(&command.argv);
-        let wall_time_ms = command.wall_time.as_millis() as u64;
+        // Rounded UP, so a sub-millisecond wall time (still a deadline,
+        // below) never rides the wire or the audit as `0` ("disabled").
+        let wall_time_ms =
+            u64::try_from(command.wall_time.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX);
 
         // Register active-exec slot BEFORE sending the request.
         // Lift the channel out and drop the read guard BEFORE taking
@@ -509,7 +524,7 @@ impl ControlHost {
         let Some(ch) = ch else {
             return Err(SandboxError::NotFound);
         };
-        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
+        let (sender, mut stdout_rx, mut stderr_rx, mut exit_rx) = {
             let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
             let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
             let (exit_tx, exit_rx) = oneshot::channel();
@@ -569,17 +584,66 @@ impl ControlHost {
             })),
         };
         let started_at = std::time::Instant::now();
-        if sender.send(frame).await.is_err() {
-            self.cleanup_active_exec(sandbox_id, exec_id).await;
-            self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
-                .await;
-            return Err(SandboxError::Backend(
-                "control channel closed before exec_request send".into(),
-            ));
-        }
-
+        // Zero disables the per-exec wall clock; a wall time too large to
+        // add to the clock (the wire carries any u64) is no deadline.
+        // (`is_zero`, not `wall_time_ms == 0`: a sub-millisecond wall time
+        // is a deadline, never a silently disabled one.)
+        let deadline = if command.wall_time.is_zero() {
+            None
+        } else {
+            tokio::time::Instant::now().checked_add(command.wall_time)
+        };
         let want_stdout = command.capture_stdout;
         let want_stderr = command.capture_stderr;
+        // The request's own send is under the deadline too: a guest that
+        // stopped draining `outgoing` would otherwise hold the caller here,
+        // before the clock below ever starts.
+        let sent = match deadline {
+            None => Some(sender.send(frame).await),
+            Some(deadline) => tokio::time::timeout_at(deadline, sender.send(frame))
+                .await
+                .ok(),
+        };
+        match sent {
+            Some(Ok(())) => {}
+            Some(Err(_)) => {
+                ch.active_execs.lock().await.remove(&exec_id);
+                self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
+                    .await;
+                return Err(SandboxError::Backend(
+                    "control channel closed before exec_request send".into(),
+                ));
+            }
+            None => {
+                // The request never reached the guest, so there is nothing to
+                // stop: the wall time still ended the wait, so the caller gets
+                // the same `WallClockExceeded` report (recipe launch keeps its
+                // `SetupCommandFailed{sandbox_id}`), and the row's detail says
+                // the command never started. The slot goes through the channel
+                // already held, not a fresh lookup a concurrent destroy could
+                // miss.
+                ch.active_execs.lock().await.remove(&exec_id);
+                self.audit_exec_failed(
+                    sandbox_id,
+                    &argv_hash,
+                    "wall_clock",
+                    &format!(
+                        "wall_time_ms={wall_time_ms}; exec_request not delivered: the command \
+                         never started (the control channel is not draining)"
+                    ),
+                )
+                .await;
+                return Ok(ExecutionReport {
+                    exit_code: None,
+                    termination: Some(TerminationReason::WallClockExceeded),
+                    stdout: want_stdout.then(Vec::new),
+                    stderr: want_stderr.then(Vec::new),
+                    wall_time_elapsed: started_at.elapsed(),
+                    peak_memory_bytes: 0,
+                });
+            }
+        }
+
         let stdout_collector = tokio::spawn(async move {
             let mut buf = Vec::new();
             while let Some(chunk) = stdout_rx.recv().await {
@@ -599,10 +663,42 @@ impl ControlHost {
             buf
         });
 
-        let exit_frame = match exit_rx.await {
+        let exited = match deadline {
+            None => Some((&mut exit_rx).await),
+            Some(deadline) => tokio::time::timeout_at(deadline, &mut exit_rx).await.ok(),
+        };
+        let Some(exited) = exited else {
+            let stopped = stop_timed_out_exec(&sender, exec_id, &mut exit_rx).await;
+            // The slot goes whether or not the exit was seen: that drops
+            // the output senders, so both collectors end. A late exit
+            // frame for this id then finds no slot and is dropped. Removed
+            // through the channel already held (as above).
+            ch.active_execs.lock().await.remove(&exec_id);
+            let elapsed = started_at.elapsed();
+            let stdout_bytes = stdout_collector.await.unwrap_or_default();
+            let stderr_bytes = stderr_collector.await.unwrap_or_default();
+            let detail = match stopped {
+                Ok(exit) => format!(
+                    "wall_time_ms={wall_time_ms}; exit observed: exit_code={} signal={}",
+                    exit.exit_code, exit.signal
+                ),
+                Err(why) => format!("wall_time_ms={wall_time_ms}; exit not observed: {why}"),
+            };
+            self.audit_exec_failed(sandbox_id, &argv_hash, "wall_clock", &detail)
+                .await;
+            return Ok(ExecutionReport {
+                exit_code: None,
+                termination: Some(TerminationReason::WallClockExceeded),
+                stdout: want_stdout.then_some(stdout_bytes),
+                stderr: want_stderr.then_some(stderr_bytes),
+                wall_time_elapsed: elapsed,
+                peak_memory_bytes: 0,
+            });
+        };
+        let exit_frame = match exited {
             Ok(f) => f,
             Err(_) => {
-                self.cleanup_active_exec(sandbox_id, exec_id).await;
+                ch.active_execs.lock().await.remove(&exec_id);
                 self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
                     .await;
                 return Err(SandboxError::Backend(
@@ -709,7 +805,10 @@ impl ControlHost {
     }
 
     /// Best-effort signal delivery to a sandbox's entrypoint
-    /// (4.4c-1). The entrypoint propagates to all its children.
+    /// (4.4c-1). The entrypoint propagates it to every process in the
+    /// sandbox (`kill(-1)`, then itself): exec children, a finished exec's
+    /// leftovers, PTY attach sessions and `setsid`'d processes alike — so a
+    /// HUP/USR1/USR2 also ends any of them that has no handler for it.
     pub(crate) async fn signal(
         &self,
         pass: CapabilityCheckPass,
@@ -755,19 +854,63 @@ impl ControlHost {
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
         self.audit.append_or_log(event).await;
     }
+}
 
-    /// Drop an exec's routing slot. The channel is lifted out and the
-    /// read guard dropped before `active_execs` is taken — same
-    /// reasoning as `exec_in` (R21).
-    async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let ch = {
-            let channels = self.live_control_channels.read().await;
-            channels.get(&sandbox_id).cloned()
+/// How long a timed-out exec gets after each stop signal for its exit
+/// frame (send included, so a guest that stopped draining the channel
+/// cannot hold the caller either). Five seconds is the sandbox wall
+/// clock's SIGTERM grace (`supervisor_task.rs` `WALL_CLOCK_GRACE`).
+#[cfg(not(test))]
+const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+// One second under test: wide enough that a test's own audit appends never
+// reach it, so a bound of `wall + EXEC_STOP_GRACE` separates "no stop
+// attempted" from any stop (each attempt costs at least one grace).
+#[cfg(test)]
+const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Stop an exec past its wall time: `SignalRequest{exec_id}` with SIGTERM,
+/// then SIGKILL, each followed by up to [`EXEC_STOP_GRACE`] for the exit
+/// frame. The entrypoint signals that exec's process group only — never
+/// the sandbox-wide `exec_id = 0`, whose SIGTERM would end the sandbox.
+/// Returns the exit frame if one arrived, else what happened instead: the
+/// guest never confirmed either signal (an entrypoint without per-exec
+/// signals, a stuck guest), or the channel closed mid-stop. Daemon-driven: no capability pass and no
+/// `sandbox.signal_sent` row; the caller's `sandbox.exec_failed` carries
+/// the outcome.
+async fn stop_timed_out_exec(
+    sender: &mpsc::Sender<SandboxControlFrame>,
+    exec_id: i64,
+    exit_rx: &mut oneshot::Receiver<proxenos_proto::sandbox_control::ExitFrame>,
+) -> Result<proxenos_proto::sandbox_control::ExitFrame, &'static str> {
+    for signal in [Signal::Term, Signal::Kill] {
+        // An exit frame that already arrived wins over sending a stop that
+        // could park on a full queue (or fail on a closed one) for a grace.
+        match exit_rx.try_recv() {
+            Ok(exit) => return Ok(exit),
+            Err(oneshot::error::TryRecvError::Closed) => {
+                return Err("the control channel closed during the stop");
+            }
+            Err(oneshot::error::TryRecvError::Empty) => {}
+        }
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::SignalRequest(ScSignalRequest {
+                exec_id,
+                signal: super::signal_to_int(signal),
+            })),
         };
-        if let Some(ch) = ch {
-            ch.active_execs.lock().await.remove(&exec_id);
+        let step = async {
+            sender.send(frame).await.ok()?;
+            (&mut *exit_rx).await.ok()
+        };
+        match tokio::time::timeout(EXEC_STOP_GRACE, step).await {
+            Ok(Some(exit)) => return Ok(exit),
+            Ok(None) => return Err("the control channel closed during the stop"),
+            Err(_) => continue,
         }
     }
+    // An entrypoint older than per-exec signals ignores both, as does a
+    // stuck guest: the exec may still be running.
+    Err("no exit frame after SIGTERM and SIGKILL; the exec may still be running")
 }
 
 /// Result of a backend's `reconcile_at_startup` pass.
@@ -2687,5 +2830,420 @@ mod tests {
             .encoded_len();
             assert_eq!(computed, real, "size {size}");
         }
+    }
+
+    // ============================================================
+    // owed/release-readiness/t7/05: the per-exec wall clock. A fake
+    // guest holds the far end of the live channel's `outgoing` queue and
+    // answers through the exec's routing slot, as `route_exit_frame` does.
+    // ============================================================
+
+    struct ExecRig {
+        _tmp: TempDir,
+        th: TestHost,
+        sandbox_id: SandboxId,
+        pass: CapabilityCheckPass,
+        active_execs: Arc<tokio::sync::Mutex<HashMap<i64, ActiveExec>>>,
+        guest_rx: mpsc::Receiver<SandboxControlFrame>,
+    }
+
+    /// `capacity` sizes the live channel's `outgoing` queue: 1 lets a
+    /// test model a guest that stopped draining it.
+    async fn exec_rig(capacity: usize) -> ExecRig {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let pass = exec_pass(&th, user_id, session_id).await;
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &pass.capability_id().to_string(),
+        )
+        .await;
+        let (outgoing, guest_rx) = mpsc::channel(capacity);
+        let active_execs = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+        th.host.live_control_channels.write().await.insert(
+            sandbox_id,
+            LiveControlChannel {
+                outgoing,
+                active_execs: active_execs.clone(),
+                active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            },
+        );
+        ExecRig {
+            _tmp: tmp,
+            th,
+            sandbox_id,
+            pass,
+            active_execs,
+            guest_rx,
+        }
+    }
+
+    fn sleep_exec(wall_time: std::time::Duration) -> ExecCommand {
+        ExecCommand {
+            argv: vec!["sleep".into(), "30".into()],
+            env: vec![],
+            cwd: None,
+            stdin: None,
+            capture_stdout: true,
+            capture_stderr: true,
+            wall_time,
+        }
+    }
+
+    /// The guest's next frame, which must be the exec's request; its id.
+    async fn recv_exec_request(guest_rx: &mut mpsc::Receiver<SandboxControlFrame>) -> (i64, u64) {
+        match guest_rx.recv().await.map(|f| f.body) {
+            Some(Some(ScfBody::ExecRequest(req))) => (req.exec_id, req.wall_time_ms),
+            other => panic!("expected an ExecRequest, got {other:?}"),
+        }
+    }
+
+    async fn recv_signal(guest_rx: &mut mpsc::Receiver<SandboxControlFrame>) -> (i64, i32) {
+        match guest_rx.recv().await.map(|f| f.body) {
+            Some(Some(ScfBody::SignalRequest(req))) => (req.exec_id, req.signal),
+            other => panic!("expected a SignalRequest, got {other:?}"),
+        }
+    }
+
+    /// Deliver an exit frame the way `route_exit_frame` does.
+    async fn guest_exit(
+        active_execs: &tokio::sync::Mutex<HashMap<i64, ActiveExec>>,
+        exec_id: i64,
+        exit_code: i32,
+        signal: i32,
+    ) {
+        let mut slot = active_execs
+            .lock()
+            .await
+            .remove(&exec_id)
+            .expect("the exec's slot is live");
+        let _ = slot
+            .exit_tx
+            .take()
+            .unwrap()
+            .send(proxenos_proto::sandbox_control::ExitFrame {
+                exec_id,
+                exit_code,
+                signal,
+            });
+    }
+
+    /// The `sandbox.exec_*` rows after `exec_started`, as (kind, reason).
+    async fn exec_outcome_rows(pool: &sqlx::SqlitePool) -> Vec<(String, String)> {
+        use prost::Message;
+        let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+            "SELECT event_kind, payload FROM audit_entries \
+             WHERE event_kind IN ('sandbox.exec_completed', 'sandbox.exec_failed') \
+             ORDER BY sequence",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        rows.into_iter()
+            .map(|(kind, payload)| {
+                let reason = if kind == "sandbox.exec_failed" {
+                    proxenos_proto::audit::SandboxExecFailedPayload::decode(payload.as_slice())
+                        .unwrap()
+                        .reason
+                } else {
+                    String::new()
+                };
+                (kind, reason)
+            })
+            .collect()
+    }
+
+    /// The one `sandbox.exec_failed` row's detail.
+    async fn exec_failed_detail(pool: &sqlx::SqlitePool) -> String {
+        use prost::Message;
+        let payload: Vec<u8> = sqlx::query_scalar(
+            "SELECT payload FROM audit_entries WHERE event_kind = 'sandbox.exec_failed'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        proxenos_proto::audit::SandboxExecFailedPayload::decode(payload.as_slice())
+            .unwrap()
+            .detail
+    }
+
+    fn wall_clock_row() -> Vec<(String, String)> {
+        vec![("sandbox.exec_failed".into(), "wall_clock".into())]
+    }
+
+    /// A guest that never answers, and has stopped draining the channel:
+    /// the caller is still released at the deadline plus two graces,
+    /// with `WallClockExceeded`, the SIGTERM then SIGKILL addressed to
+    /// THIS exec (never `exec_id = 0`), one `wall_clock` row, and the
+    /// routing slot gone.
+    #[tokio::test]
+    async fn a_silent_guest_is_released_at_the_wall_time_with_wall_clock() {
+        let mut rig = exec_rig(1).await;
+        let wall = std::time::Duration::from_millis(200);
+        let host = &rig.th.host;
+        let begun = std::time::Instant::now();
+        let exec = host.exec_in(rig.pass, rig.sandbox_id, sleep_exec(wall));
+        let guest = async {
+            let id = recv_exec_request(&mut rig.guest_rx).await;
+            // Read nothing more: the queue (capacity 1) takes the SIGTERM,
+            // and the SIGKILL's send parks until its grace runs out.
+            id
+        };
+        let (report, (exec_id, wall_time_ms)) = tokio::join!(exec, guest);
+        let report = report.unwrap();
+        assert_eq!(wall_time_ms, 200);
+        assert_eq!(report.exit_code, None);
+        assert_eq!(
+            report.termination,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        assert!(begun.elapsed() >= wall + 2 * EXEC_STOP_GRACE);
+        assert_eq!(recv_signal(&mut rig.guest_rx).await, (exec_id, 15));
+        assert!(rig.active_execs.lock().await.is_empty(), "slot released");
+        assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
+        assert_eq!(
+            exec_failed_detail(&rig.th.pool).await,
+            "wall_time_ms=200; exit not observed: no exit frame after SIGTERM and SIGKILL; \
+             the exec may still be running"
+        );
+    }
+
+    /// The channel closing mid-stop (the owner task's teardown drops the
+    /// slot) ends the stop at once, and the row says so rather than
+    /// claiming a SIGKILL that was never sent.
+    #[tokio::test]
+    async fn a_channel_closing_mid_stop_is_named_in_the_row() {
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let exec = host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::from_millis(100)),
+        );
+        let active_execs = rig.active_execs.clone();
+        let guest_rx = &mut rig.guest_rx;
+        let guest = async {
+            let (exec_id, _) = recv_exec_request(guest_rx).await;
+            assert_eq!(recv_signal(guest_rx).await, (exec_id, 15));
+            active_execs.lock().await.clear();
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        assert_eq!(
+            report.unwrap().termination,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        assert!(rig.guest_rx.try_recv().is_err(), "no SIGKILL was sent");
+        assert_eq!(
+            exec_failed_detail(&rig.th.pool).await,
+            "wall_time_ms=100; exit not observed: the control channel closed during the stop"
+        );
+    }
+
+    /// A guest that exits on the SIGTERM: one grace at most, no SIGKILL,
+    /// the same `wall_clock` outcome.
+    #[tokio::test]
+    async fn an_exec_that_stops_on_sigterm_reports_wall_clock_without_a_sigkill() {
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let exec = host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::from_millis(100)),
+        );
+        let active_execs = rig.active_execs.clone();
+        let guest_rx = &mut rig.guest_rx;
+        let guest = async {
+            let (exec_id, _) = recv_exec_request(guest_rx).await;
+            assert_eq!(recv_signal(guest_rx).await, (exec_id, 15));
+            guest_exit(&active_execs, exec_id, -1, 15).await;
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        let report = report.unwrap();
+        assert_eq!(
+            report.termination,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        assert_eq!(report.exit_code, None);
+        assert!(
+            rig.guest_rx.try_recv().is_err(),
+            "no SIGKILL after an observed exit"
+        );
+        assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
+    }
+
+    /// The stop checks for an exit that already arrived before each send:
+    /// with the queue full (a send would park for a whole grace), a frame
+    /// already in the slot is returned at once, and a slot already closed
+    /// is named at once.
+    #[tokio::test]
+    async fn the_stop_takes_an_exit_that_already_arrived_without_sending() {
+        let (sender, mut guest_rx) = mpsc::channel::<SandboxControlFrame>(1);
+        sender
+            .send(SandboxControlFrame { body: None })
+            .await
+            .unwrap();
+
+        let (exit_tx, mut exit_rx) = oneshot::channel();
+        exit_tx
+            .send(proxenos_proto::sandbox_control::ExitFrame {
+                exec_id: 7,
+                exit_code: 0,
+                signal: 0,
+            })
+            .unwrap();
+        let begun = std::time::Instant::now();
+        let exit = stop_timed_out_exec(&sender, 7, &mut exit_rx).await.unwrap();
+        assert_eq!((exit.exec_id, exit.exit_code), (7, 0));
+        assert!(
+            begun.elapsed() < EXEC_STOP_GRACE,
+            "no send parked on the full queue"
+        );
+
+        let (exit_tx, mut exit_rx) = oneshot::channel();
+        drop(exit_tx);
+        let begun = std::time::Instant::now();
+        assert_eq!(
+            stop_timed_out_exec(&sender, 7, &mut exit_rx)
+                .await
+                .unwrap_err(),
+            "the control channel closed during the stop"
+        );
+        assert!(begun.elapsed() < EXEC_STOP_GRACE);
+        assert!(matches!(
+            guest_rx.try_recv(),
+            Ok(SandboxControlFrame { body: None })
+        ));
+        assert!(guest_rx.try_recv().is_err(), "no stop was sent");
+    }
+
+    /// Ordering 1 of 2: the exit frame lands AFTER the deadline fired
+    /// (the guest answers the SIGTERM with a clean exit). The deadline
+    /// won: `wall_clock`, no `exec_completed`.
+    #[tokio::test]
+    async fn an_exit_just_after_the_deadline_is_still_wall_clock() {
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let exec = host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::from_millis(100)),
+        );
+        let active_execs = rig.active_execs.clone();
+        let guest_rx = &mut rig.guest_rx;
+        let guest = async {
+            let (exec_id, _) = recv_exec_request(guest_rx).await;
+            recv_signal(guest_rx).await;
+            guest_exit(&active_execs, exec_id, 0, 0).await;
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        let report = report.unwrap();
+        assert_eq!(
+            report.termination,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        assert_eq!(report.exit_code, None);
+        assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
+    }
+
+    /// Ordering 2 of 2: the exit frame lands BEFORE the deadline. A
+    /// normal completion: exit code 0, `exec_completed`, no signal sent.
+    #[tokio::test]
+    async fn an_exit_just_before_the_deadline_completes_normally() {
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let exec = host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::from_secs(5)),
+        );
+        let active_execs = rig.active_execs.clone();
+        let guest_rx = &mut rig.guest_rx;
+        let guest = async {
+            let (exec_id, _) = recv_exec_request(guest_rx).await;
+            guest_exit(&active_execs, exec_id, 0, 0).await;
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        let report = report.unwrap();
+        assert_eq!((report.exit_code, report.termination), (Some(0), None));
+        assert!(rig.guest_rx.try_recv().is_err(), "no signal was sent");
+        assert_eq!(
+            exec_outcome_rows(&rig.th.pool).await,
+            vec![("sandbox.exec_completed".to_string(), String::new())]
+        );
+    }
+
+    /// `wall_time = 0` disables the per-exec clock: an exec that outlives
+    /// several graces is never signalled and completes normally.
+    #[tokio::test]
+    async fn a_zero_wall_time_sets_no_deadline() {
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let exec = host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::ZERO),
+        );
+        let active_execs = rig.active_execs.clone();
+        let guest_rx = &mut rig.guest_rx;
+        let guest = async {
+            let (exec_id, wall_time_ms) = recv_exec_request(guest_rx).await;
+            assert_eq!(wall_time_ms, 0);
+            tokio::time::sleep(3 * EXEC_STOP_GRACE).await;
+            assert!(guest_rx.try_recv().is_err(), "no signal while running");
+            guest_exit(&active_execs, exec_id, 0, 0).await;
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        assert_eq!(report.unwrap().exit_code, Some(0));
+    }
+
+    /// A guest whose `outgoing` queue is already full never takes the
+    /// request: the caller is released at the wall time with
+    /// `WallClockExceeded` (no stop is attempted: nothing was delivered), one
+    /// `wall_clock` row saying the command never started, and the routing
+    /// slot gone.
+    #[tokio::test]
+    async fn a_request_the_guest_never_drains_is_released_at_the_wall_time() {
+        let mut rig = exec_rig(1).await;
+        let outgoing = rig.th.host.live_control_channels.read().await[&rig.sandbox_id]
+            .outgoing
+            .clone();
+        outgoing
+            .send(SandboxControlFrame { body: None })
+            .await
+            .unwrap();
+        let wall = std::time::Duration::from_millis(200);
+        let begun = std::time::Instant::now();
+        let report = rig
+            .th
+            .host
+            .exec_in(rig.pass, rig.sandbox_id, sleep_exec(wall))
+            .await
+            .unwrap();
+        // Released at the wall time: any stop attempt (a send parked on the
+        // full queue for a grace) would cost at least one more grace.
+        assert!(begun.elapsed() >= wall && begun.elapsed() < wall + EXEC_STOP_GRACE);
+        assert_eq!(
+            (report.exit_code, report.termination),
+            (None, Some(TerminationReason::WallClockExceeded))
+        );
+        // Nothing but the primer ever entered the queue: the request's send
+        // was cancelled at the deadline, never enqueued.
+        assert!(matches!(
+            rig.guest_rx.try_recv(),
+            Ok(SandboxControlFrame { body: None })
+        ));
+        assert!(rig.guest_rx.try_recv().is_err());
+        assert!(rig.active_execs.lock().await.is_empty(), "slot released");
+        assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
+        assert_eq!(
+            exec_failed_detail(&rig.th.pool).await,
+            "wall_time_ms=200; exec_request not delivered: the command never started (the \
+             control channel is not draining)"
+        );
     }
 }

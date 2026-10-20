@@ -627,6 +627,7 @@ mod forwarding_tests {
                 daemon_host_functions: false,
             },
             label: "gate".into(),
+            recipe_id: String::new(),
             recipe_content_hash: "hash".into(),
             name_hint: "gate".into(),
         };

@@ -1,0 +1,39 @@
+warning: ignoring --success-output because --no-capture is specified
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+────────────
+ Nextest run ID 7720f230-5142-4e11-b782-2794637d08da with nextest profile: default
+    Starting 1 test across 1 binary (140 tests skipped)
+       START [         ] (1/1) proxenos-sandbox::integration native_linux::exec_per_exec_wall_clock
+
+running 1 test
+
+thread 'native_linux::exec_per_exec_wall_clock' (1029094) panicked at crates/proxenos-sandbox/tests/integration/exec_wall_clock.rs:89:21:
+called `Result::unwrap()` on an `Err` value: "exec_in([\"sh\", \"-c\", \"sleep 30; true\"]) never returned"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
+test native_linux::exec_per_exec_wall_clock ... FAILED
+
+failures:
+
+failures:
+    native_linux::exec_per_exec_wall_clock
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 140 filtered out; finished in 35.40s
+
+        FAIL [  35.402s] (1/1) proxenos-sandbox::integration native_linux::exec_per_exec_wall_clock
+  Cancelling due to test failure
+────────────
+     Summary [  35.402s] 1 test run: 0 passed, 1 failed, 140 skipped
+        FAIL [  35.402s] (1/1) proxenos-sandbox::integration native_linux::exec_per_exec_wall_clock
+error: test run failed

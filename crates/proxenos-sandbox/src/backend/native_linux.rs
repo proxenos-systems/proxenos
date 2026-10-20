@@ -2842,6 +2842,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "gate".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "gate".into(),
         }
