@@ -2487,10 +2487,10 @@ async fn sandbox_signal(
 /// session holds its own lifecycle capability, and destroy and signal check
 /// the owner plus SOME held lifecycle capability, not the creator's: this adds
 /// no authority — the app's Destroy has always used its own session's. It
-/// takes the first live one, the rule the app's `session_cap`,
-/// `pool_manage_cap` and `recipe_manage_cap` use; a one-shot CLI process's
-/// session holds exactly the seeded owner capabilities, so that is the
-/// owner's.
+/// takes the first live one, the rule the app's `session_cap` and this
+/// client's `pool_manage_cap` and `recipe_manage_cap` use; a one-shot CLI
+/// process's session holds exactly the seeded owner capabilities, so that is
+/// the owner's.
 async fn sandbox_lifecycle_cap(conn: &mut Connection) -> anyhow::Result<String> {
     let frame = proto::ClientFrame {
         request_id: 49,

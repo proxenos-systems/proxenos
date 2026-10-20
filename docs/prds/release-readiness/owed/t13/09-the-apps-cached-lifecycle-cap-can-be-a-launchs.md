@@ -21,8 +21,9 @@ pre-issues a session-bound, tier-scoped `SandboxLifecycle` labelled
 sits in the same listing as the seeded `owner.sandbox_lifecycle.session.*`.
 The listing has no defined order (`list_by_session`, no `ORDER BY`), so the
 first lifecycle lookup after a launch can pick and cache the launch's
-capability. If that capability is later revoked, every later app Destroy or
-Signal sends the cached, revoked id and is refused `revoked` until the app
+capability. If that capability is later revoked, every later app Destroy
+(`app/src-tauri/src/recipes.rs::sandbox_destroy`, the app's only lifecycle
+door) sends the cached, revoked id and is refused `revoked` until the app
 reconnects. Two ways it can be revoked: the failed-create revocation of a
 launch's pre-issues, or an operator's `RevokeCapability`.
 

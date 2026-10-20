@@ -1795,8 +1795,8 @@ registered in `results/evidence-registry.json`.)*
   the sandbox-lifecycle batch)** `sandbox destroy` and `sandbox signal` with
   no `--lifecycle-cap` look up the calling session's first live
   `sandbox_lifecycle` capability (`ListCapabilities{scope: "session"}`, the
-  rule of the app's `session_cap` and `pool_manage_cap`); a one-shot CLI
-  process's session holds exactly the seeded
+  rule of the app's `session_cap` and the client's `pool_manage_cap`); a
+  one-shot CLI process's session holds exactly the seeded
   `owner.sandbox_lifecycle.session.*`. No daemon, proto or audit change:
   destroy and signal already check the owner plus SOME lifecycle capability
   the calling session holds, never the creator's, and record it in the
