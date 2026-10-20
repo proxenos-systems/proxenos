@@ -13,6 +13,18 @@
 > the Linux packaging work for the first tagged release.
 > **Owner:** founder
 
+## Scope after T7f (2026-10-19)
+
+Release-readiness T7f ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md))
+made the container tier opt-in on Linux, so the "default posture" above no longer
+includes it: a default Ubuntu 24.04 install with KVM runs every sandbox on the
+Firecracker tier, and this profile now serves only hosts that set
+`[sandbox] allow_container`. The operator ruled the same day that it stays Gate
+RELEASE, to be revisited once the inference that the Firecracker tier creates no
+user namespace (so the restriction never blocks it) is measured. Until then the
+startup posture line no longer WARNs about the sysctl on a container-off daemon;
+`proxenos-doctor sandbox` still reports it.
+
 ## What it is
 
 An AppArmor profile, shipped in the Linux package and attached to the

@@ -115,7 +115,7 @@ not yet filed, so PRs filing ADRs at the same time don't conflict
 
 **[0037](./0037-ssh-egress-rides-connect.md)** SSH egress rides the CONNECT path; the protocol label is a declaration — Accepted.
 
-<!-- ADR 0038: unfiled -->
+**[0038](./0038-linux-container-tier-is-opt-in.md)** The Linux container tier is opt-in — Proposed.
 
 <!-- ADR 0039: unfiled -->
 

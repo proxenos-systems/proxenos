@@ -337,8 +337,10 @@ pub(crate) fn firecracker_mount_tokens(
                     return Err(SandboxError::FeatureUnsupported(format!(
                         "read-only host Bind mounts are not supported under the Linux \
                          micro-VM 9p tier (byzantion/phase-9 PRD): the request binds {} \
-                         read-only. Writable Binds are served as 9p shares; keep read-only \
-                         Bind recipes on the container tier.",
+                         read-only. Writable Binds are served as 9p shares: make the Bind \
+                         read-write, or run it on the container tier, which is opt-in \
+                         (`allow_container = true` under `[sandbox]` in the daemon's \
+                         config.toml, then `--tier container`).",
                         host.display()
                     )));
                 }
@@ -358,8 +360,9 @@ pub(crate) fn firecracker_mount_tokens(
                          landlock_create_ruleset(2) failed on this host — the LSM is \
                          compiled out, absent from the boot `lsm=` list, or blocked by an \
                          outer sandbox's seccomp filter. Run `proxenos-doctor` for the \
-                         specific cause; keep writable-Bind recipes on the container tier \
-                         until it is resolved"
+                         specific cause; until it is resolved, writable-Bind recipes need the \
+                         container tier, which is opt-in (`allow_container = true` under \
+                         `[sandbox]` in the daemon's config.toml)"
                             .to_string(),
                     ));
                 }

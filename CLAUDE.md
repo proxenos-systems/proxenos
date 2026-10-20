@@ -239,10 +239,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
   create; non-ASCII rides whole on every VM tier, Firecracker included.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
-- Rootless is the shipped mode (ADR 0008); root is unsupported for this release.
-  A host missing a probed prerequisite is reported at startup and refuses create
-  typed (`unavailable` + the fix); a known gap is named in the startup posture
-  line (a WARN where the host is degraded) — never a silent unconfined run.
+- Rootless is the shipped mode (ADR 0008); root is unsupported for this release;
+  the Linux container tier is OFF unless opted in (ADR 0038). A host missing a
+  probed prerequisite refuses create typed (`unavailable` + the fix), named in
+  the startup posture line (WARN if degraded) — never a silent unconfined run.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `destroy()` and the native-Linux (container) wall-clock arm close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
@@ -313,8 +313,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
   a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
   CAS on the loaded content hash); the default seed is silent + sentinel-gated.
-- Tier-aware role mounts are per-ROLE; the seeded brokered recipes request the
-  VM floor, the interactive + `register` variants pin container.
+- Tier-aware role mounts are per-ROLE; every builder requests the VM floor; on
+  Linux the container tier is opt-in (`[sandbox] allow_container`), refused
+  typed without it.
 
 ### Routing & inference endpoint
 (Full text: invariants.md §Routing + §Inference endpoint; deep-dives

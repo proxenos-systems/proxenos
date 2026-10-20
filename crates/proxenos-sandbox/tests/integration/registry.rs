@@ -57,6 +57,12 @@ struct Fixture {
 }
 
 async fn build_fixture() -> Fixture {
+    build_fixture_with(None).await
+}
+
+/// The fixture with the container-tier opt-in stated (release-readiness T7f);
+/// `None` is the registry the daemon never configured, which refuses `Native`.
+async fn build_fixture_with(container: Option<proxenos_sandbox::ContainerOptIn>) -> Fixture {
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
     let store = Store::open(&state_dir).await.unwrap();
@@ -129,11 +135,14 @@ async fn build_fixture() -> Fixture {
         seat_pins: None,
     }));
 
-    let registry = SandboxRegistryImpl::new(
+    let mut registry = SandboxRegistryImpl::new(
         backend.clone(),
         SandboxStore::new(pool.clone()),
         attribution.clone(),
     );
+    if let Some(opt_in) = container {
+        registry = registry.with_container_tier(opt_in);
+    }
 
     Fixture {
         _tmp: tmp,
@@ -295,6 +304,77 @@ async fn create_native_vm_request_refuses_tier_unavailable() {
     assert!(
         matches!(err, SandboxError::TierUnavailable(_)),
         "expected TierUnavailable, got {err:?}"
+    );
+}
+
+/// release-readiness T7f (ADR 0038) at the real registry door: without the
+/// opt-in a `Native` create refuses `TierUnavailable` naming the key and the
+/// file, before the container backend runs (nothing allocated); with it, the
+/// same spec reaches the backend, whose own first refusal answers instead.
+/// The spec carries an agent directive without the control directory, a
+/// refusal ONLY the container backend issues, so the second leg proves the
+/// backend ran rather than merely that the gate stayed quiet.
+#[tokio::test]
+async fn the_registry_gates_native_create_on_the_opt_in() {
+    use proxenos_sandbox::{ContainerOptIn, Mount};
+
+    let spec = || SandboxSpec {
+        kind_requested: SandboxKindRequest::Native,
+        mounts: vec![Mount::AgentSocket {
+            capability_id: None,
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
+        }],
+        ..wasm_spec()
+    };
+    for (allowed, label) in [(None, "never stated"), (Some(false), "key unset")] {
+        let fx = build_fixture_with(allowed.map(|allowed| ContainerOptIn {
+            allowed,
+            config_path: "/state/config.toml".into(),
+        }))
+        .await;
+        let err = fx
+            .registry
+            .create(
+                fx.mint_pass().await,
+                spec(),
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::TierUnavailable(m)
+                if m.contains("`allow_container = true` under `[sandbox]`")),
+            "{label}: expected the opt-in refusal, got {err:?}"
+        );
+        assert!(!fx.state_dir.join("sandboxes").exists(), "{label}");
+        assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
+    }
+
+    let fx = build_fixture_with(Some(ContainerOptIn {
+        allowed: true,
+        config_path: "/state/config.toml".into(),
+    }))
+    .await;
+    let err = fx
+        .registry
+        .create(
+            fx.mint_pass().await,
+            spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, SandboxError::FeatureUnsupported(m)
+            if m == "agent socket requires the sandbox control directory"),
+        "with the opt-in the container backend answers, got {err:?}"
     );
 }
 

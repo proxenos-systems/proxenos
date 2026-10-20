@@ -2,6 +2,9 @@
 
 > **Status:** Accepted
 > **Date:** 2026-06-03
+> **Note:** [ADR 0038](0038-linux-container-tier-is-opt-in.md) (Proposed, 2026-10-19,
+> release-readiness T7f) makes this container tier opt-in on Linux: off unless
+> `[sandbox] allow_container = true` in `<state_dir>/config.toml`.
 > **Related:** [ADR 0007](0007-sandbox-session-authority-hardening.md) (sandbox containment), [Amendment 06](../architecture/amendments/06-platform-with-sandboxed-harnesses.md) (sandboxed harnesses), [principles.md](../architecture/principles.md) (Principle 7 containment, least privilege), [architecture/invariants.md](../architecture/invariants.md) (rootless cgroup / rootfs-RO rules), [docs/future/0005](../future/0005-rootless-linux-cgroups.md) (rootless cgroups, Resolved). Follows the 4.9 rootless bring-up (commit landing the live `native_linux` suite).
 
 ## Context

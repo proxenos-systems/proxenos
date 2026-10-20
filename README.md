@@ -288,9 +288,13 @@ One Linux *runtime* prerequisite is separate from the build: the virtualized
 (micro-VM) tier runs an external `firecracker` binary (v1.16.x — version-checked at
 daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
-`PATH`). Without it — or without `/dev/kvm` — micro-VM launches refuse with a typed
-error and the container tier still works. The container tier expects a cgroups-v2
-host; full rootless isolation parity needs Landlock (kernel ≥ 6.2).
+`PATH`). Recipes and the CLI request this virtualized tier by default; without the
+binary — or without `/dev/kvm` — a micro-VM launch refuses with a typed error. The
+container tier (the host's shared kernel) is opt-in: set `allow_container = true`
+under `[sandbox]` in `<state_dir>/config.toml`, restart proxd, and request
+`--tier container` ([ADR 0038](docs/decisions/0038-linux-container-tier-is-opt-in.md)).
+It expects a cgroups-v2 host; full rootless isolation parity needs Landlock
+(kernel ≥ 6.2).
 
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 

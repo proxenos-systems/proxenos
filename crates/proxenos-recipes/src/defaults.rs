@@ -286,13 +286,11 @@ pub fn claude_code_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
-    // byzantion/8.3: registered variants default to the CONTAINER tier —
-    // the cloned base requests the VM floor (the seeds' posture), but an
-    // operator-registered recipe is an explicit choice and `--tier
-    // container` re-registration is ledger 12's recorded remedy on
-    // VM-less hosts. The CLI's `--tier virtualized` opts back in by
-    // setting this field after the build.
-    r.kind_requested = SandboxKindRequest::Native;
+    // release-readiness T7f (ADR 0038): every builder requests the VM
+    // floor, the seeds' posture. On Linux the container tier is opt-in
+    // (`[sandbox] allow_container`); the CLI's `--tier container` sets this
+    // field after the build, and a daemon without the key refuses it.
+    r.kind_requested = SandboxKindRequest::NativeVm;
     // The endpoint defaults to the broker (the cloned base); an explicit
     // base_url may redirect it at a direct backend. `None` stays brokered.
     let base = base_url.unwrap_or(crate::types::BROKER_BASE_URL);
@@ -381,13 +379,13 @@ pub fn claude_code_interactive_broker_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
-    // byzantion/8.3 (ledger 11): the interactive variant DEFAULTS to the
-    // container tier, pinned explicitly so the clone never silently
-    // inherits the base's VM floor. The VM tier is an explicit opt-in
-    // (`recipe register --interactive --tier virtualized`): the runbook was
-    // recorded container-only until the operator widened it on 2026-09-24
-    // (harness-recipes.md §`claude-code-subscription`).
-    r.kind_requested = SandboxKindRequest::Native;
+    // release-readiness T7f (ADR 0038): the VM floor, like every builder.
+    // On Linux's Firecracker tier the harness role is guest tmpfs, so a
+    // subscription login lasts one launch until harness images land; the
+    // opt-in container tier (`--tier container` + `[sandbox]
+    // allow_container`) keeps it (harness-recipes.md
+    // §`claude-code-subscription`).
+    r.kind_requested = SandboxKindRequest::NativeVm;
     // The brokered base's npm+github policy, plus the two hosts interactive
     // claude's hardcoded startup preflight + auth gate require (HTTPS — v1.0
     // egress is CONNECT-passthrough only). Inference still rides the
@@ -1046,14 +1044,11 @@ mod tests {
         );
     }
 
-    /// byzantion/8.3 (ledger 12): the three brokered SEEDS request the
-    /// separate-kernel floor; the registered variants stay container-tier
-    /// — the interactive one because its runbook is the Bind-mount
-    /// pattern (ledger 11), the register shape because `--tier` is the
-    /// operator's explicit choice. Pinned so a clone of the flipped base
-    /// can never silently inherit the VM floor.
+    /// release-readiness T7f (ADR 0038): the three brokered SEEDS and both
+    /// registered variants request the VM floor — on Linux the container
+    /// tier is opt-in, so no builder may produce it by default.
     #[test]
-    fn seed_tiers_are_vm_floor_and_variants_stay_container() {
+    fn every_builder_requests_the_vm_floor() {
         for seed in [
             claude_code_broker_recipe(),
             pi_broker_recipe(),
@@ -1069,14 +1064,14 @@ mod tests {
         let registered =
             claude_code_variant("cc-api", Some("https://api.anthropic.com"), None, None)
                 .expect("variant builds");
-        assert_eq!(registered.kind_requested, SandboxKindRequest::Native);
+        assert_eq!(registered.kind_requested, SandboxKindRequest::NativeVm);
         let interactive = claude_code_interactive_broker_variant(
             "cc-interactive",
             None,
             CredentialId(Uuid::from_u128(9)),
         )
         .expect("interactive variant builds");
-        assert_eq!(interactive.kind_requested, SandboxKindRequest::Native);
+        assert_eq!(interactive.kind_requested, SandboxKindRequest::NativeVm);
     }
 
     /// The v1.0/7.4 brokered seed: sentinel base URL, alias model default,

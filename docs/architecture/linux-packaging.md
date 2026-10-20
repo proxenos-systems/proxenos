@@ -186,6 +186,22 @@ distinct-unit / shared-socket caveat above is unchanged.
 
 ## Sandbox mode and privileges (ADR 0008)
 
+**The container tier is opt-in ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md),
+release-readiness T7f).** Recipes, the CLI and the app request the virtualized
+(Firecracker) tier by default, and the bundle ships its VMM and guest. A
+container create refuses `unavailable` until `allow_container = true` is set
+under `[sandbox]` in `<state_dir>/config.toml` and proxd restarts; only create is
+gated, so a running container sandbox keeps working. Set the key on a host
+without the virtualized tier (no `/dev/kvm`, VT-x off, a user outside the `kvm`
+group, WSL2), for a **read-only bind** (the Firecracker tier serves read-write
+binds only; the alternative is a read-write bind; read-only serving is
+[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)), or to keep an `--interactive`
+subscription login across launches. Stored container-tier recipes from an
+earlier release refuse at launch until the key is set or the recipe is
+re-registered with `--tier virtualized`. An older proxd refuses a
+`config.toml` that contains the key, so remove it before a downgrade. The rest
+of this section describes the container tier as it runs once opted in.
+
 Both shipped units, the app's `proxd.service` and selfhost's
 `proxenos-dogfood.service`, are systemd **user** units, so `proxd` runs as the
 logged-in user and the container tier is **rootless**, the ADR 0008 default. The
@@ -196,10 +212,13 @@ sets `AmbientCapabilities=`, so real and effective uid agree.
 
 `proxd` says which mode it runs, and what that mode guarantees, in ONE line per
 start: INFO `native-Linux sandbox posture`, or a WARN naming each caveat and
-refusal. `proxenos-doctor sandbox` prints the same report from the same source
-(`backend/host_posture.rs`, compiled into the doctor via `#[path]`), and
-`--mode root|rootless` checks the other mode's prerequisites from a user shell.
-The doctor checks host facts; it does not run a sandbox.
+refusal. With the container tier off, that line instead says it is off and names
+the opt-in (INFO, or WARN under root mode), and the caveats are the doctor's.
+`proxenos-doctor sandbox` prints the same report from the same source
+(`backend/host_posture.rs`, compiled into the doctor via `#[path]`) plus the
+opt-in rule, without reading `config.toml`, and `--mode root|rootless` checks
+the other mode's prerequisites from a user shell. The doctor checks host facts;
+it does not run a sandbox.
 
 **Why the logged-in user, not a dedicated service account.** ADR 0008 decision 1
 names a dedicated non-root user; the shipped units run as the logged-in user
