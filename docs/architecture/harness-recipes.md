@@ -159,24 +159,22 @@ Off the VM floor the **harness** path is optional (release-readiness
 `future/0141` B-lite, 2026-10-13; ADR 0026 decision 6 as amended). An omitted
 path realizes as the recipe's managed harness folder:
 
-- **Where:** `<collection>/<recipe name>/harness`. The collection is
+- **Where:** `<collection>/<recipe id>/harness`. The collection is
   `~/.proxenos/recipes` on Linux and macOS, and `%LOCALAPPDATA%\proxenos-recipes`
   on Windows (an unset `LOCALAPPDATA` refuses; the roaming profile is never
   used). The `recipes/` level keeps the folders out of `~/.proxenos` itself,
   which selfhost shares.
-- **Keyed by NAME,** never id: ids change on every app save (`future/0142`). The
-  name must pass one guard (`proxenos_recipes::harness_folder::segment`):
-  `[A-Za-z0-9._-]`, not `.` or `..`, no Windows device basename with or without
-  an extension, no trailing period, at most 255 bytes. A refused name, a
-  case sibling of any registered recipe (disabled ones included) or of a kept
-  folder, and a collection overlapping the daemon's actual state or runtime
-  directory are all refused before any capability is minted. Each refusal
-  names the way out: an explicit `--harness`.
+- **Keyed by the recipe id**, which is stable for the recipe's life (an edit is an
+  in-place update). The per-recipe directory `<collection>/<recipe id>/` holds the
+  recipe's harness data; a canonical UUID needs no name guard. A collection
+  overlapping the daemon's actual state or runtime directory is refused before any
+  capability is minted, naming the way out: an explicit `--harness`.
 - **Kept:** created on first launch (`0700` on Unix; on Windows it inherits
   `%LOCALAPPDATA%`'s per-user ACL), adopted by every later launch, and kept when
-  the recipe is removed. A recipe registered later with the same name reuses
-  it. This is what lets a subscription login (`claude /login`) and the
-  installed CLI persist between launches.
+  the recipe is removed. A removed recipe's folder is unreachable by any later
+  recipe, except a re-seeded default, which carries the same fixed id. This is
+  what lets a subscription login (`claude /login`) and the installed CLI persist
+  between launches.
 - **No-follow, private:** each of the three levels must be a real directory
   owned by the daemon's user with no group or other access (Unix). A level
   other users can reach is refused, never repaired: Proxenos creates every
@@ -192,9 +190,7 @@ path realizes as the recipe's managed harness folder:
   the same account, sandboxes surviving a daemon restart, and a backend that
   fails after starting its sandbox.
 - **Overrides:** an explicit `--harness` outside the collection is today's
-  override, with no coordination. A path inside the collection must be that
-  recipe's own folder (the T4 app's explicit conventional path is exactly
-  that, so it gets the same rule); any other inside path is refused.
+  override, with no coordination. A host path supplied on a recipe launch for any role that is inside the collection, or that contains it, is refused (`bad_request`) unless it is the HARNESS role's path to this recipe's own folder. So a recipe launch cannot name another recipe's harness data, sign-in or installed tools through the collection, nor bind the whole collection through an ancestor such as a home-directory workspace (`~`, `~/.proxenos`, `/`; on Windows `C:\Users\<you>`, `%LOCALAPPDATA%`); the refusal names the fix: choose a folder that does not contain the collection. This is stricter than N12, which only warns on a bind that contains the state directory. The test is lexical and runs against both the configured and the canonical spelling of the collection, so a collection-side alias (`/home` ↔ `/var/home`) is caught; a caller-side spelling of the collection or of an ancestor (a symlink, a Windows short name, trailing dot, admin share or junction, a non-ASCII case or normalization variant, a `/proc/self/root` path, the macOS `/System/Volumes/Data` firmlink spelling) is not. Raw create is not checked: the lifecycle capability already admits any host path, and the owner session holds both, so this guards a mistaken launch path and a future launch-only principal, not the session holder.
 - **Filesystems that do not keep modes** (CIFS without unix extensions, WSL
   drvfs, FAT/exFAT), network or not: a level proxd just created `0700` reads
   back as the mount's mode (`dir_mode`, 0755 by default for CIFS), and the
@@ -231,8 +227,10 @@ does not mint them. So `recipe_launch`
 (`proxenos-kernel/src/recipe_launch.rs`), gated on `RecipeManage` at dispatch,
 **pre-issues** before calling create:
 
-1. `SandboxLifecycle` via `issue_from_template` from the seeded owner template
-   — provenance-identical to a session-open-instantiated one.
+1. `SandboxLifecycle` via direct scoped `issue`, pinned to EXACTLY the recipe's
+   declared tier (`allowed_tiers: [tier_of(kind_requested)]`, byzantion/8.3;
+   `recipe_launch.rs`), so a VM-floor recipe's holder cannot create under the
+   floor and a wider supplied lifecycle capability cannot widen the launch.
 2. `NetworkPolicy` via direct scoped `issue` whose grant is EXACTLY the
    recipe's declared policy — create's `requested ⊆ grant` lattice check then
    holds by construction; the caller cannot widen the policy beyond the
@@ -391,9 +389,14 @@ seat and user is signed for (`future/0162`).
 ## The IPC surface and the CLI
 
 Recipe RPCs sit at ClientFrame/ServerFrame tags **80–84** (register / remove /
-list / get / launch), all gated on `RecipeManage` (grant tag 24; reads, manage,
-and launch share the grant in v1 but gate at distinguishable dispatch sites for
-a future split). Tag **60** (`get_network_policy_for_recipe`, reserved by
+list / get / launch) and **104** (`UpdateRecipe`, release-readiness T13: an
+in-place update that keeps the id, a compare-and-swap on the content hash the
+caller loaded, appending `recipe.updated`), all gated on `RecipeManage` (grant
+tag 24; reads, manage, and launch share the grant in v1 but gate at
+distinguishable dispatch sites for a future split). Get and List carry no hash:
+a client hashes the descriptor it decoded, so one whose decode dropped a field
+it does not know is refused rather than allowed to reset that field. A remove
+names the harness folder it leaves behind (`RemoveRecipeResponse.kept_harness_folder`). Tag **60** (`get_network_policy_for_recipe`, reserved by
 phase-3) resolves a recipe's declared policy — the same descriptor field
 launches use, so they can never diverge. `LaunchRecipeRequest` carries the
 recipe id plus one `(role, host_path)` pair per mount role;
@@ -1806,7 +1809,7 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
   `resolve_launch`.
 - `crates/proxenos-kernel/src/recipe_launch.rs` — pre-issuance + the launch
   flow; `src/sandbox_create.rs` — the shared create core.
-- `crates/proxenos-kernel/src/dispatch.rs` — tags 80–84 + tag-60 handlers.
+- `crates/proxenos-kernel/src/dispatch/recipes.rs` — tags 80–84, 104 + tag-60 handlers.
 - `crates/proxenos-daemon/tests/integration/recipes_e2e.rs` (IPC),
   `recipes_cli_e2e.rs` (CLI), `recipes_live_e2e{,_macos}.rs` (live, incl.
   the 5.5 `claude-code-api` flagship drive in `common/mod.rs`).

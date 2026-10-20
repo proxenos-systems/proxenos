@@ -85,7 +85,8 @@ impl RecipeStore {
     /// index rejects a duplicate enabled name as [`RecipeError::Conflict`].
     ///
     /// gortyn/5.1 P5-1a: a WRITER door for the fleet-seat shape rule —
-    /// registration (CLI and app) and default seeding all land here. The
+    /// registration (CLI and app) and default seeding all land here, and
+    /// [`Self::update_recipe`] is the second door (release-readiness T13). The
     /// rule is deliberately not in `validate()`, which decode runs too: a
     /// stored pre-rule row must keep decoding and listing, refused only
     /// where it would be used.
