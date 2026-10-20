@@ -3831,11 +3831,22 @@ async fn recipe_remove(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
         frame,
         "RemoveRecipe",
         proto::server_frame::Body::RemoveRecipe,
-        _r => Ok(json!({
-            "ok": true,
-            "note": "the recipe's harness folder, if it has one, is kept; a recipe with the same name reuses it"
-        }))
+        r => Ok(remove_json(&r))
     )
+}
+
+/// `recipe remove`'s output (release-readiness T13, R-8): the harness folder
+/// the daemon kept, by its OWN collection, when it has one.
+fn remove_json(r: &proto::RemoveRecipeResponse) -> Value {
+    if r.kept_harness_folder.is_empty() {
+        json!({ "ok": true })
+    } else {
+        json!({
+            "ok": true,
+            "kept_harness_folder": r.kept_harness_folder,
+            "note": "the recipe's harness folder is kept on disk; delete it yourself when it is no longer wanted"
+        })
+    }
 }
 
 async fn recipe_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Result<Value> {
@@ -6180,6 +6191,19 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
         assert_eq!(v["kind_requested"], "native_vm");
+    }
+
+    #[test]
+    fn recipe_remove_names_the_kept_harness_folder() {
+        let kept = remove_json(&proto::RemoveRecipeResponse {
+            kept_harness_folder: "/h/.proxenos/recipes/x/harness".into(),
+        });
+        assert_eq!(
+            kept["kept_harness_folder"],
+            "/h/.proxenos/recipes/x/harness"
+        );
+        let none = remove_json(&proto::RemoveRecipeResponse::default());
+        assert_eq!(none, json!({ "ok": true }));
     }
 
     #[test]

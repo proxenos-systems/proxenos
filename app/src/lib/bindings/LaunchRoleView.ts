@@ -24,9 +24,9 @@ pickable: boolean,
  */
 required: boolean, 
 /**
- * The app core supplies the folder (a binding harness role).
+ * proxd supplies its managed folder (a binding harness role).
  */
-app_supplied: boolean, 
+managed: boolean, 
 /**
  * Guest scratch: the harness always on the virtualized Linux/Windows
  * floor; the workspace there when none is chosen.
