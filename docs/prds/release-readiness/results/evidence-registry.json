@@ -25,6 +25,10 @@
     },
     "T7e": {
       "anchor": "*Close texts (2026-10-18, release-readiness/T7e — "
+    },
+    "T7g": {
+      "id_pattern": "t7/\\d{2}",
+      "anchor": "*Close texts (2026-10-19, release-readiness/T7g — "
     }
   }
 }
