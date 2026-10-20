@@ -81,7 +81,10 @@ the operator beside its cheapest alternative and the cheapest won
    new IPC body. The core checks the current connected session before the
    first mutation on **every descriptor write**: new/edit Save and
    `recipe_set_enabled`, which also removes and re-registers the entire
-   descriptor (`app/src-tauri/src/recipes.rs:493-508`). Disabling the
+   descriptor (`app/src-tauri/src/recipes.rs:493-508`). (As built since
+   release-readiness T13 (0268), 2026-10-19: the toggle and Save are ONE
+   in-place `UpdateRecipe`, a compare-and-swap on the loaded revision;
+   nothing is removed or re-registered.) Disabling the
    frontend Save button alone leaves that destructive toggle unguarded.
    Keep the check and writes on the same locked session. A reconnect or
    daemon switch invalidates an open editor snapshot: keep the draft
@@ -593,7 +596,9 @@ app behavior checks; 0045's live reload remains deferred.
 ## Warrant
 
 T4 adds one retained operator-data promise: the harness payload at
-`<homes_dir>/<recipe name>/harness` using D6's platform roots. Installed
+`<homes_dir>/<recipe name>/harness` using D6's platform roots (as built since
+release-readiness T13 (0268), 2026-10-19: `<collection>/<recipe id>/harness`,
+owned by proxd). Installed
 tools, caches and login state must survive the transition to B; the accepted
 default is adoption in place (CX-Q01/05). App preferences are disposable
 convenience state, not a second migration contract. Losing or clearing them
@@ -665,7 +670,8 @@ from UUIDs and public keys already read. One credential the change relocates: a
 harness's own login state (the subscription mount pattern,
 `harness-recipes.md` §`claude-code-subscription`) lives in its `HOME`,
 which D6 places at its platform's `<homes_dir>/<recipe name>/harness`
-instead of a folder the operator picks. Treat everything in that payload as
+instead of a folder the operator picks (as built since release-readiness T13
+(0268), 2026-10-19: `<collection>/<recipe id>/harness`, owned by proxd). Treat everything in that payload as
 untrusted, including symlinks; the app never parses its login/config files.
 
 | Step | Where it lives | Form | Who can reach it |
