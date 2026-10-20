@@ -1701,6 +1701,81 @@ registered in `results/evidence-registry.json`.)*
     run a cached image's entrypoint; CI's `linux` job builds the image
     fresh).
 
+*Close texts (2026-10-19, release-readiness/T7g — the referenced form, as
+T9's block above: the item below is indexed by `results/T7g.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **t7/05 — the per-exec wall time is enforced (owed/release-readiness/t7/05,
+  Gate RELEASE)**
+  - **What shipped.** `ControlHost::exec_in`, the one exec site on every
+    backend, races the exit frame against `ExecCommand.wall_time` (zero
+    disables it), with the request's own send counted in the same budget. At
+    the deadline it sends that exec SIGTERM, then SIGKILL, waiting up to 5 s
+    after each (`EXEC_STOP_GRACE`, the sandbox wall clock's grace). An exit
+    frame that has already arrived is taken before any send. The caller is
+    released either way with `TerminationReason::WallClockExceeded` and no
+    exit code, and the audit gets one
+    `sandbox.exec_failed{reason: "wall_clock"}`; the proto had declared that
+    reason, but nothing emitted it before. The row's detail says whether the
+    exit was observed, and names the case where the request was never
+    delivered. No IPC code is added: the timeout is a report, and recipe
+    setup maps it to `SetupCommandFailed{sandbox_id, termination}`. In the
+    entrypoint, each pipe exec now leads its own process group, and
+    `SignalRequest{exec_id}` signals that group only. The group's entry
+    lives until the exec's pipes close, so it also reaches a backgrounded
+    member that is still holding them. The sandbox-wide arm (`exec_id = 0`)
+    is now `kill(-1)` followed by the entrypoint itself.
+  - **Deviations.** The kickoff's "send the existing `ControlHost::signal`"
+    was dropped. That path is `exec_id = 0`, a `kill(0)` on the entrypoint's
+    own group, and the entrypoint's SIGTERM handler exits, so it would have
+    ended the sandbox. The operator ruled design A (2026-10-19): the host
+    deadline plus a per-exec stop in the entrypoint. In review the operator
+    ruled the sandbox-wide signal to be `kill(-1)` plus self, documented as
+    now reaching attach sessions and `setsid`'d processes, and the group
+    entry to live until the pipes close. The test-client's 30 s default is
+    kept and now enforced (changelog). An undelivered request is a
+    wall-clock report, not an error: the coordinator ruled this on the
+    operator's delegation, superseding the round-1 change.
+  - **Pinned by**: the `control_host` unit tests (a silent guest, an exit
+    on SIGTERM, the exit frame just before and just after the deadline, a
+    zero wall time, a channel closing mid-stop, an undelivered request, an
+    exit that arrived before the stop); the entrypoint's Linux tests (a
+    per-exec signal ends that exec's tree and spares a sibling; it reaches a
+    member that outlives its leader; an unknown id is ignored; the entry's
+    lifetime, including its removal on unwind); and the live arm
+    `exec_wall_clock::assert_per_exec_wall_clock` on each tier (past the wall
+    stopped within one grace, a sibling exec survives, no leftover, one
+    `wall_clock` row, and a sandbox-wide SIGKILL reaches a finished exec's
+    leftover). The non-author verifiers' splices
+    (`transcripts/T7g/results-*.md`) each turned the live arm red. With the
+    host deadline spliced out (S1), the past-wall exec ran into each tier's
+    host-side test cap: on AVF at `e8e94c11` and `cad77539`, and on odin's
+    container and Firecracker arms at `cad77539`. The two odin arms failed
+    at the same assertion, `exec_wall_clock.rs:89`, with the adapters'
+    differing timeout texts. With the entrypoint's per-exec signal made a
+    no-op (S2), the stop was confirmed only after two graces (13.0 s). With
+    the sandbox-wide `kill(-1)` reverted to `kill(0)` (S3), the leftover
+    survived (count 1). S2 and S3 ran at `e8e94c11`; the entrypoint's
+    non-test code is identical at `cad77539`. Each splice had green controls
+    on either side.
+  - **Measured** at `cad77539`, the last code head, with the deadline to
+    the observed exit on a 3 s wall: AVF (the Mac) 1.9 ms; container (odin,
+    rootless youki, the base image built from that tree) 1.0 ms;
+    Firecracker (odin) 1.8 ms; HCS (mjolnir, from `git archive cad77539`,
+    the guest's hashes matching odin's build) 16.7 ms. Every arm also showed
+    the sibling surviving, no leftover, one `wall_clock` row, and the
+    sandbox-wide SIGKILL. The HCS log's "skipping orphan cleanup" line is
+    the guest kernel's EXT4 message about the read-only rootdisk, not a test
+    skip.
+  - **Residuals** (each one releases the caller, with an honest row):
+    `owed/release-readiness/t7/08` (a stop that reaches the entrypoint
+    before the exec registered is dropped); an entrypoint older than per-exec
+    signals cannot confirm the stop ("the exec may still be running"; only
+    the fleet gate's cached image can pair one with this daemon,
+    `owed/release-readiness/t7/04`); a process that left its exec's group
+    (`setsid`) is out of the per-exec stop's reach, though the sandbox-wide
+    signal reaches it.
+
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,
 registered in `results/evidence-registry.json`.)*
