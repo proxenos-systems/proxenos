@@ -257,9 +257,11 @@ pub async fn recipe_launch(
 
 /// [`recipe_launch`] for a caller that may go away mid-launch (the sync
 /// door, `owed/release-readiness/t13/03`): a fired `stop` ends the
-/// setup command ([`SandboxRegistry::exec_in_until`]) or the wait for it
-/// to become ready. It never interrupts the create, which runs to its end
-/// either way.
+/// setup command ([`SandboxRegistry::exec_in_until`]; one
+/// `sandbox.exec_failed` names the cause) or the wait for the sandbox to
+/// become ready (no row: no command started, so there is no
+/// `sandbox.exec_started` to close). It never interrupts the create, which
+/// runs to its end either way.
 pub async fn recipe_launch_until(
     kernel: &Kernel,
     user_id: UserId,
@@ -675,7 +677,11 @@ pub async fn recipe_launch_until(
                 Err(SandboxError::NotFound)
                     if tokio::time::Instant::now() < deadline && !stop.is_stopped() =>
                 {
-                    tokio::time::sleep(SETUP_READY_POLL).await;
+                    // The stop ends the wait at once, not a poll later.
+                    tokio::select! {
+                        _ = tokio::time::sleep(SETUP_READY_POLL) => {}
+                        _ = stop.stopped() => {}
+                    }
                 }
                 other => break other,
             }

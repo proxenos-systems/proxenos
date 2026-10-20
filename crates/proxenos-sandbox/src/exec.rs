@@ -17,9 +17,11 @@ use tokio_util::sync::CancellationToken;
 /// `owed/release-readiness/t13/03`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecStopCause {
-    /// The client disconnected (EOF, a closed peer, an unreadable frame).
+    /// The client disconnected (EOF or a closed peer; a client that
+    /// half-closes its write side looks the same and counts as gone).
     ClientDisconnected,
-    /// The client sent a request while its sync exec was in flight.
+    /// The client sent a frame, readable or not, while its sync exec was in
+    /// flight.
     RequestDuringExec,
     /// The daemon began shutting down.
     DaemonShutdown,
@@ -67,10 +69,11 @@ impl ExecStop {
     pub async fn stopped(&self) -> ExecStopCause {
         self.token.cancelled().await;
         // Always set: only `stop` cancels the private token, after setting.
-        self.cause
-            .get()
-            .copied()
-            .unwrap_or(ExecStopCause::ClientDisconnected)
+        // A debug build fails loudly if that ever breaks; a release build
+        // never panics on the exec path.
+        let cause = self.cause.get().copied();
+        debug_assert!(cause.is_some(), "an ExecStop fired without a cause");
+        cause.unwrap_or(ExecStopCause::ClientDisconnected)
     }
 }
 

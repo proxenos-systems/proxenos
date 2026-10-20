@@ -615,9 +615,21 @@ pub(crate) async fn handle_launch_recipe(
     )
     .await;
     if gone.is_some() {
-        // Nobody reads the answer now; a kernel fault is still worth a line.
-        if let Err(e) = &outcome {
-            tracing::warn!(error = %e, "launch_recipe: kernel error after its client went away");
+        // A gone client gets nothing; a kernel fault is still worth a line.
+        // On shutdown the client is still there: a launch that completed
+        // anyway still answers (a retry would launch twice).
+        match &outcome {
+            Err(e) => {
+                tracing::warn!(error = %e, "launch_recipe: kernel error after its client went away");
+            }
+            Ok(Ok(resp)) if gone == Some(ExecStopCause::DaemonShutdown) => {
+                conn.send(&proto::ServerFrame {
+                    request_id,
+                    body: Some(proto::server_frame::Body::LaunchRecipe(resp.clone())),
+                })
+                .await?;
+            }
+            Ok(_) => {}
         }
         return Ok(gone);
     }

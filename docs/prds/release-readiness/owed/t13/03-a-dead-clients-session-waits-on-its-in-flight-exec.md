@@ -61,6 +61,8 @@ client.
   The 2026-10-19 plan to build it together with t7/05 lapsed when t7/05
   shipped alone (#690); the operator asked 2026-10-19 that this item be
   rescheduled on its own (dated paraphrase).
+  Built as (b) in PR #699 (2026-10-20) for both sync doors; the close
+  triage records this item's fate.
 - **(a) Close the session and let the exec run on, detached.** A
   dispatch-only change at the two awaited doors (exec, the launch's setup
   command): revocation lands at the kill, the command keeps running inside

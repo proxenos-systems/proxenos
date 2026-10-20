@@ -610,21 +610,21 @@ impl ControlHost {
         };
         let want_stdout = command.capture_stdout;
         let want_stderr = command.capture_stderr;
-        // The request's own send is under the deadline too: a guest that
-        // stopped draining `outgoing` would otherwise hold the caller here,
-        // before the clock below ever starts. A stop already cancelled wins
-        // (biased), so a caller gone before the send never starts the command.
-        let deadline_or_never = async {
+        let deadline_or_never = || async move {
             match deadline {
                 Some(deadline) => tokio::time::sleep_until(deadline).await,
                 None => std::future::pending().await,
             }
         };
+        // The request's own send is under the deadline too: a guest that
+        // stopped draining `outgoing` would otherwise hold the caller here,
+        // before the clock below ever starts. A stop already cancelled wins
+        // (biased), so a caller gone before the send never starts the command.
         let sent = tokio::select! {
             biased;
             cause = stop.stopped() => Err(cause),
             r = sender.send(frame) => Ok(Some(r)),
-            _ = deadline_or_never => Ok(None),
+            _ = deadline_or_never() => Ok(None),
         };
         match sent {
             Err(cause) => {
@@ -697,44 +697,17 @@ impl ControlHost {
         });
 
         // An exit frame already there wins over both stops (biased), so a
-        // finished command keeps its own report and row.
-        enum Waited<T> {
-            Exited(T),
-            WallClock,
-            Stopped(crate::exec::ExecStopCause),
-        }
-        let deadline_or_never = async {
-            match deadline {
-                Some(deadline) => tokio::time::sleep_until(deadline).await,
-                None => std::future::pending().await,
-            }
-        };
-        let exited = match tokio::select! {
+        // finished command keeps its own report and row. `Err(None)` is the
+        // wall clock, `Err(Some(cause))` the caller's stop.
+        let waited = tokio::select! {
             biased;
-            exited = &mut exit_rx => Waited::Exited(exited),
-            _ = deadline_or_never => Waited::WallClock,
-            cause = stop.stopped() => Waited::Stopped(cause),
-        } {
-            Waited::Exited(exited) => exited,
-            Waited::Stopped(cause) => {
-                let stopped = stop_timed_out_exec(&sender, exec_id, &mut exit_rx).await;
-                // The same slot removal as the wall clock below: it drops the
-                // output senders, so both collectors end.
-                ch.active_execs.lock().await.remove(&exec_id);
-                let _ = stdout_collector.await;
-                let _ = stderr_collector.await;
-                let detail = match stopped {
-                    Ok(exit) => format!(
-                        "exit observed: exit_code={} signal={}",
-                        exit.exit_code, exit.signal
-                    ),
-                    Err(why) => format!("exit not observed: {why}"),
-                };
-                self.audit_exec_failed(sandbox_id, &argv_hash, cause.reason_str(), &detail)
-                    .await;
-                return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
-            }
-            Waited::WallClock => {
+            exited = &mut exit_rx => Ok(exited),
+            _ = deadline_or_never() => Err(None),
+            cause = stop.stopped() => Err(Some(cause)),
+        };
+        let exited = match waited {
+            Ok(exited) => exited,
+            Err(stopped_by) => {
                 let stopped = stop_timed_out_exec(&sender, exec_id, &mut exit_rx).await;
                 // The slot goes whether or not the exit was seen: that drops
                 // the output senders, so both collectors end. A late exit
@@ -744,15 +717,25 @@ impl ControlHost {
                 let elapsed = started_at.elapsed();
                 let stdout_bytes = stdout_collector.await.unwrap_or_default();
                 let stderr_bytes = stderr_collector.await.unwrap_or_default();
-                let detail = match stopped {
+                let observed = match stopped {
                     Ok(exit) => format!(
-                        "wall_time_ms={wall_time_ms}; exit observed: exit_code={} signal={}",
+                        "exit observed: exit_code={} signal={}",
                         exit.exit_code, exit.signal
                     ),
-                    Err(why) => format!("wall_time_ms={wall_time_ms}; exit not observed: {why}"),
+                    Err(why) => format!("exit not observed: {why}"),
                 };
-                self.audit_exec_failed(sandbox_id, &argv_hash, "wall_clock", &detail)
-                    .await;
+                if let Some(cause) = stopped_by {
+                    self.audit_exec_failed(sandbox_id, &argv_hash, cause.reason_str(), &observed)
+                        .await;
+                    return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
+                }
+                self.audit_exec_failed(
+                    sandbox_id,
+                    &argv_hash,
+                    "wall_clock",
+                    &format!("wall_time_ms={wall_time_ms}; {observed}"),
+                )
+                .await;
                 return Ok(ExecutionReport {
                     exit_code: None,
                     termination: Some(TerminationReason::WallClockExceeded),

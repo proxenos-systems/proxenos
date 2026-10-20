@@ -756,3 +756,61 @@ async fn a_client_gone_during_the_setup_command_stops_it_and_closes_the_session(
     assert_eq!(live, 0, "no launch grant outlives the client");
     h.shutdown().await;
 }
+
+/// owed/release-readiness/t13/03, the sync launch door while the sandbox is
+/// not yet ready: a client gone during the setup-ready wait ends that wait
+/// (no command started) instead of polling to SETUP_READY_WAIT (30 s).
+#[tokio::test]
+async fn a_client_gone_during_the_setup_ready_wait_ends_it() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(u32::MAX));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "never-ready"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    // Let the create land and the ready-wait begin.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+    drop(conn);
+    let gone_at = std::time::Instant::now();
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    let reason = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let row: (Option<String>, Option<String>) =
+                sqlx::query_as("SELECT closed_at, close_reason FROM sessions")
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if row.0.is_some() {
+                return row.1;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session closed within 5 s, not after the 30 s ready-wait");
+    assert_eq!(reason.as_deref(), Some("client_disconnect"));
+    assert!(gone_at.elapsed() < std::time::Duration::from_secs(5));
+    h.shutdown().await;
+}

@@ -22,17 +22,6 @@ pub(crate) struct DispatchCtx<'a> {
     pub(crate) shutdown: &'a CancellationToken,
 }
 
-/// The session's close reason (`session.closed`, `capability.revoked`;
-/// append-only) when a sync door's exec was stopped for `cause`. A
-/// disconnect keeps the loop's existing `client_disconnect`.
-pub(crate) fn stop_close_reason(cause: ExecStopCause) -> &'static str {
-    match cause {
-        ExecStopCause::ClientDisconnected => "client_disconnect",
-        ExecStopCause::RequestDuringExec => "request_during_exec",
-        ExecStopCause::DaemonShutdown => "daemon_shutdown",
-    }
-}
-
 /// Await a sync door's operation (`SandboxExec`, `LaunchRecipe`'s setup
 /// command) while watching the connection it answers on, so a client that
 /// is gone does not hold its session, and the session's grants, until the
@@ -58,7 +47,10 @@ pub(crate) async fn await_watching_client<T>(
             out = &mut op => return (out, gone),
             _ = shutdown.cancelled(), if gone.is_none() => ExecStopCause::DaemonShutdown,
             frame = conn.recv::<proto::ClientFrame>(), if gone.is_none() => match frame {
-                Ok(Some(_)) => ExecStopCause::RequestDuringExec,
+                // A frame arrived (readable or not): no client sends one.
+                Ok(Some(_)) | Err(IpcError::Decode(_) | IpcError::FrameTooLarge { .. }) => {
+                    ExecStopCause::RequestDuringExec
+                }
                 Ok(None) | Err(_) => ExecStopCause::ClientDisconnected,
             },
         };
@@ -287,23 +279,5 @@ mod tests {
         let id = Uuid::new_v4();
         assert_eq!(parse_optional_task(&id.to_string()), Ok(Some(TaskId(id))));
         assert_eq!(parse_optional_task("not-a-uuid"), Err(()));
-    }
-}
-
-#[cfg(test)]
-mod exec_stop_tests {
-    use super::*;
-
-    /// Session close reasons are append-only: each stop cause's is pinned.
-    #[test]
-    fn stop_close_reasons_are_the_pinned_table() {
-        let table = [
-            (ExecStopCause::ClientDisconnected, "client_disconnect"),
-            (ExecStopCause::RequestDuringExec, "request_during_exec"),
-            (ExecStopCause::DaemonShutdown, "daemon_shutdown"),
-        ];
-        for (cause, reason) in table {
-            assert_eq!(stop_close_reason(cause), reason, "{cause:?}");
-        }
     }
 }

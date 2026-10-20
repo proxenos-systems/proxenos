@@ -20,9 +20,12 @@ the future mid-request, so its teardown never runs: no
 
 The dispatch loop sees the shutdown token only between frames
 (`run_dispatch`, mod.rs ~480-492), so any request still in flight 30 s after
-shutdown begins hits this. The likeliest is a sync `SandboxExec` or a sync
-`LaunchRecipe` setup command (`owed/release-readiness/t13/03`'s doors), whose
-walls run to 600 s; the in-flight exec is also left without a stop.
+shutdown begins hits this. The two sync exec doors (a sync `SandboxExec`, a
+sync `LaunchRecipe`'s setup command) are covered since PR #699
+(`owed/release-readiness/t13/03`): they watch the shutdown token while the
+exec runs, stop it, and let the teardown run inside the drain. Every other
+request is not, and neither is a sync launch whose sandbox create alone
+outlasts the drain (the create is not interrupted).
 
 No startup path repairs it: nothing closes sessions left open by a previous
 run, and nothing revokes their session-bound grants.
@@ -41,9 +44,9 @@ run, and nothing revokes their session-bound grants.
 ## Candidate fixes (unverified)
 
 - Watch the shutdown token while a long request runs, so the request ends and
-  the normal teardown runs inside the drain. For the exec doors this is
-  t13/03's watcher plus one arm (its plan's Q4); other long requests would
-  need the same.
+  the normal teardown runs inside the drain. PR #699 does this for the two
+  sync exec doors (t13/03's watcher, `await_watching_client`); other long
+  requests would need the same.
 - Or, at startup, close every session the store still holds open and revoke
   its session-bound grants, with a close reason that names the abort (an
   appended reason string; the repair needs the plan template's Warrant).

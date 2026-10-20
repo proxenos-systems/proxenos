@@ -78,6 +78,9 @@ pub(crate) struct ExecHold {
     pub(crate) finished: Arc<std::sync::atomic::AtomicU32>,
     /// The cause the stop fired with.
     pub(crate) cause: Arc<Mutex<Option<proxenos_sandbox::ExecStopCause>>>,
+    /// Return a normal report after the release, as an exec whose exit
+    /// won the race against the stop does.
+    pub(crate) finish_ok: bool,
 }
 
 pub(crate) struct FakeSandboxRegistry {
@@ -292,6 +295,16 @@ impl SandboxRegistry for FakeSandboxRegistry {
             hold.release.notified().await;
             hold.finished
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if hold.finish_ok {
+                return Ok(ExecutionReport {
+                    exit_code: Some(0),
+                    termination: None,
+                    stdout: Some(Vec::new()),
+                    stderr: Some(Vec::new()),
+                    wall_time_elapsed: Duration::from_millis(5),
+                    peak_memory_bytes: 0,
+                });
+            }
             return Err(SandboxError::Backend(
                 "exec stopped: its caller is gone".into(),
             ));

@@ -475,10 +475,12 @@ fn end_after_exec(
     gone: ExecStopCause,
     close_reason: &mut &'static str,
 ) -> Option<Result<(), KernelError>> {
-    if gone == ExecStopCause::DaemonShutdown {
-        return None;
-    }
-    *close_reason = stop_close_reason(gone);
+    // The session close reasons (append-only).
+    *close_reason = match gone {
+        ExecStopCause::DaemonShutdown => return None,
+        ExecStopCause::ClientDisconnected => "client_disconnect",
+        ExecStopCause::RequestDuringExec => "request_during_exec",
+    };
     Some(Ok(()))
 }
 

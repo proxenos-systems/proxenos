@@ -1387,6 +1387,7 @@ async fn raw_create_refuses_a_fleet_seat_destination() {
 async fn start_held_exec(
     h: &Harness,
     fake: &FakeSandboxRegistry,
+    finish_ok: bool,
 ) -> (proxenos_ipc::Connection, crate::recipe_launch::ExecHold) {
     let mut conn = h.connect().await;
     open_session(&mut conn).await;
@@ -1407,7 +1408,10 @@ async fn start_held_exec(
         "exec",
     )
     .await;
-    let hold = crate::recipe_launch::ExecHold::default();
+    let hold = crate::recipe_launch::ExecHold {
+        finish_ok,
+        ..Default::default()
+    };
     fake.hold_next_exec(hold.clone());
     let command = ExecCommand {
         argv: vec!["sleep".into(), "120".into()],
@@ -1517,7 +1521,7 @@ async fn assert_stopped_then_closed(
 async fn a_client_gone_mid_exec_stops_it_and_closes_the_session() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
     let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
-    let (conn, hold) = start_held_exec(&h, &fake).await;
+    let (conn, hold) = start_held_exec(&h, &fake, false).await;
     drop(conn);
     assert_stopped_then_closed(
         &h,
@@ -1536,7 +1540,7 @@ async fn a_client_gone_mid_exec_stops_it_and_closes_the_session() {
 async fn a_request_mid_exec_stops_it_and_closes_the_session() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
     let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
-    let (mut conn, hold) = start_held_exec(&h, &fake).await;
+    let (mut conn, hold) = start_held_exec(&h, &fake, false).await;
     conn.send(&proto::ClientFrame {
         request_id: 6,
         body: Some(proto::client_frame::Body::Ping(proto::PingRequest {})),
@@ -1567,7 +1571,7 @@ async fn a_request_mid_exec_stops_it_and_closes_the_session() {
 async fn a_shutdown_mid_exec_stops_it_and_closes_the_session() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
     let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
-    let (mut conn, hold) = start_held_exec(&h, &fake).await;
+    let (mut conn, hold) = start_held_exec(&h, &fake, false).await;
     h.shutdown.cancel();
     assert_stopped_then_closed(
         &h,
@@ -1576,6 +1580,31 @@ async fn a_shutdown_mid_exec_stops_it_and_closes_the_session() {
         "daemon_shutdown",
     )
     .await;
+    let msg = expect_error(&mut conn, 0, error_codes::UNAVAILABLE).await;
+    assert_eq!(msg, "daemon shutting down");
+    h.shutdown().await;
+}
+
+/// Shutdown mid-exec, but the exec finishes anyway (its exit won the race
+/// against the stop): the still-connected client gets its report for its
+/// own request id, then the loop's `unavailable` (request id 0), so a retry
+/// never runs a finished command twice.
+#[tokio::test]
+async fn a_shutdown_mid_exec_still_answers_an_exec_that_finished() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let (mut conn, hold) = start_held_exec(&h, &fake, true).await;
+    h.shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), hold.stopped.notified())
+        .await
+        .expect("the exec's stop fired");
+    hold.release.notify_one();
+    let frame = recv_frame(&mut conn).await;
+    assert_eq!(frame.request_id, 5, "the exec's own request id");
+    assert!(
+        matches!(frame.body, Some(proto::server_frame::Body::SandboxExec(_))),
+        "the finished exec's report: {frame:?}"
+    );
     let msg = expect_error(&mut conn, 0, error_codes::UNAVAILABLE).await;
     assert_eq!(msg, "daemon shutting down");
     h.shutdown().await;
