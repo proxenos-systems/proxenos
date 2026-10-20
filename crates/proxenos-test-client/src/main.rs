@@ -3636,7 +3636,7 @@ fn build_registered_recipe(
         r.name = name.to_string();
         // The seeded builders request the VM floor (byzantion/8.3); a
         // REGISTERED copy carries the operator's explicit `--tier` choice
-        // (default: container — the escape-hatch posture).
+        // (default: virtualized; `container` needs the daemon's Linux opt-in).
         r.kind_requested = kind_for_tier;
         if let Some(m) = model {
             r.endpoint_config.model_override = Some(m.to_string());
@@ -3673,8 +3673,8 @@ fn build_registered_recipe(
         let mut r =
             proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
                 .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?;
-        // The variant pins the container tier; `--tier virtualized` opts in
-        // to the VM floor, as for the other registered copies.
+        // `--tier` decides (default `virtualized`, the builder's own floor);
+        // `--tier container` needs the daemon's opt-in on Linux.
         r.kind_requested = kind_for_tier;
         r.validate()
             .map_err(|e| anyhow!("the interactive recipe variant is invalid: {e}"))?;
@@ -3682,8 +3682,8 @@ fn build_registered_recipe(
     } else {
         let mut r = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
             .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
-        // The builder pins the container tier; `--tier virtualized`
-        // opts a registered claude-code copy back onto the VM floor.
+        // `--tier` decides (default `virtualized`, the builder's own floor);
+        // `--tier container` needs the daemon's opt-in on Linux.
         r.kind_requested = kind_for_tier;
         r.validate()
             .map_err(|e| anyhow!("the recipe variant is invalid: {e}"))?;

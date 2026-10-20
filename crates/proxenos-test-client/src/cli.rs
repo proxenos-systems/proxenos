@@ -374,12 +374,16 @@ pub enum SandboxCommand {
         /// create.
         #[arg(long)]
         lifecycle_cap: String,
-        /// Requested kind: "native" | "native-vm" | "wasm". `native-vm`
-        /// requests the virtualized floor (byzantion/8.3 — Linux:
-        /// Firecracker, or `unavailable` on a KVM-less host; macOS/Windows:
-        /// resolves to the platform VM). (wasm is rejected until milestone
-        /// 4.6 — useful for exercising the FeatureUnsupported path.)
-        #[arg(long, default_value = "native")]
+        /// Requested kind: "native-vm" (the default) | "native" | "wasm".
+        /// `native-vm` requests the virtualized floor (byzantion/8.3 —
+        /// Linux: Firecracker, or `unavailable` on a KVM-less host;
+        /// macOS/Windows: resolves to the platform VM). `native` is the
+        /// platform primitive — on Linux the container tier, which is opt-in
+        /// (`[sandbox] allow_container` in the daemon's config.toml) and
+        /// refused `unavailable` without it (release-readiness T7f). (wasm is
+        /// rejected until milestone 4.6 — useful for exercising the
+        /// FeatureUnsupported path.)
+        #[arg(long, default_value = "native-vm")]
         kind: String,
         /// Optional owning-task UUID; empty = session-scoped.
         #[arg(long, default_value = "")]
@@ -742,17 +746,18 @@ pub enum RecipeCommand {
         #[arg(long, default_value_t = false)]
         interactive: bool,
         /// Isolation tier the registered recipe requests (byzantion/8.3).
-        /// `container` (the default) is the platform's default primitive —
-        /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
-        /// Linux hosts. `virtualized` requests the VM floor (the seeded
-        /// defaults' posture): on Linux it requires the Firecracker micro-VM
-        /// tier (the workspace is guest tmpfs scratch unless `--workspace`
-        /// supplies a host path at launch, and the harness always is —
-        /// byzantion/9.5); on
+        /// `virtualized` (the default, release-readiness T7f) requests the VM
+        /// floor, the seeded defaults' posture: on Linux it requires the
+        /// Firecracker micro-VM tier (the workspace is guest tmpfs scratch
+        /// unless `--workspace` supplies a host path at launch, and the
+        /// harness always is — byzantion/9.5, so an `--interactive`
+        /// subscription login lasts one launch). `container` is the
+        /// platform's default primitive — on Linux the youki container, which
+        /// is opt-in (`[sandbox] allow_container` in the daemon's
+        /// config.toml) and refused `unavailable` at launch without it. On
         /// macOS/Windows the platform sandbox is already a VM, so both values
-        /// run the same VM there. Applies to `--interactive` too (the
-        /// subscription runbook was widened to the VM tier on 2026-09-24).
-        #[arg(long, value_enum, default_value = "container")]
+        /// run the same VM there.
+        #[arg(long, value_enum, default_value = "virtualized")]
         tier: TierArg,
         /// Broker the operator's SSH agent into this recipe's sandbox (every
         /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
@@ -870,10 +875,11 @@ pub enum RecipeCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TierArg {
     /// The platform's default sandbox primitive (Linux: the youki
-    /// container) — the register default.
+    /// container, opt-in via `[sandbox] allow_container`).
     Container,
     /// The VM floor ("at least a separate kernel"; Linux: a Firecracker
-    /// micro-VM — refused `unavailable` on a KVM-less host).
+    /// micro-VM — refused `unavailable` on a KVM-less host) — the register
+    /// default (release-readiness T7f).
     #[value(name = "virtualized")]
     SeparateKernel,
 }
@@ -1424,7 +1430,7 @@ mod tests {
                 ..
             }) => {
                 assert_eq!(lifecycle_cap, "00000000-0000-0000-0000-000000000001");
-                assert_eq!(kind, "native");
+                assert_eq!(kind, "native-vm");
                 assert_eq!(task, "");
                 assert_eq!(cpu_millicores, 1000);
             }
@@ -1641,8 +1647,8 @@ mod tests {
         }
     }
 
-    /// `--tier virtualized` selects the VM floor, the default stays
-    /// `container`, and the pre-rename value `separate-kernel` is REFUSED —
+    /// `--tier virtualized` selects the VM floor and is the default
+    /// (release-readiness T7f), `container` still parses, and the pre-rename value `separate-kernel` is REFUSED —
     /// the rename took no alias. The refusal's KIND is pinned: `is_err()`
     /// alone would also pass on a typo in the argv.
     #[test]
@@ -1666,7 +1672,7 @@ mod tests {
             tier_of(register(Some("container")).unwrap()),
             TierArg::Container
         );
-        assert_eq!(tier_of(register(None).unwrap()), TierArg::Container);
+        assert_eq!(tier_of(register(None).unwrap()), TierArg::SeparateKernel);
         assert_eq!(
             register(Some("separate-kernel"))
                 .expect_err("the old value must not parse")

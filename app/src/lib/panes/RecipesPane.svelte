@@ -289,7 +289,9 @@
       recipe_version: "0.1.0",
       setup_command: null,
       entrypoint: [],
-      kind_requested: "native",
+      // Require virtualized starts ON (release-readiness T7f): on Linux the
+      // container tier is a seat-side opt-in the app cannot set.
+      kind_requested: "native_vm",
       limits: {
         memory_bytes: 4 * 1024 ** 3,
         cpu_millicores: 2000,
@@ -1389,7 +1391,7 @@
         Require virtualized<Info
           text={editing.kind_requested === "wasm"
             ? "This recipe requests the WASM host, which was set outside this editor and is kept as stored."
-            : "Requests a virtualized sandbox. When off, the seat's default applies, and it can also run virtualized. This is a request; it does not name the backend."}
+            : "Requests a virtualized sandbox, the default for new recipes. When off, the seat's default applies: on macOS and Windows that is virtualized too; on Linux it is a container, which the seat refuses unless its operator has enabled containers. This is a request; it does not name the backend."}
         />
       </label>
       <label>
