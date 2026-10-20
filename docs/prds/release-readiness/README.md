@@ -204,7 +204,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the virtualized-only mark) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
 
 ### Rulings taken 2026-10-05
 
