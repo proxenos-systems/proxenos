@@ -59,13 +59,17 @@ Resolved (T7f, 2026-10-20): the Linux container tier is opt-in via `[sandbox] al
 (a bool in `<state_dir>/config.toml`, default off, parsed on every platform, inert off Linux).
 Without it a `Native` (or UNSPECIFIED) create refuses `unavailable` at the shared registry door,
 after the capability checks, naming the key, the file and `--tier virtualized`; only create is
-gated. Every recipe builder and the CLI default to the virtualized tier (option (a): the
-`recipe register` and `--interactive` variants re-pinned too). Deviations: none from the
-operator's rulings (2026-10-19); as ruled, a read-only bind on Linux now needs the key or a
-read-write bind (the micro-VM tier refuses read-only binds, `owed/release-readiness/t7/06`), and
-Linux `--interactive` logs in each launch until harness images land. Pinned by
+gated; a container-tier recipe launch refuses the same way before it mints anything. Every
+recipe builder and the CLI default to the virtualized tier (option (a): the `recipe register`
+and `--interactive` variants re-pinned too). Deviations: none from the operator's rulings
+(2026-10-19, 2026-10-20). As ruled, a read-only bind on Linux now needs the key or a read-write
+bind (the micro-VM tier refuses read-only binds, `owed/release-readiness/t7/06`). Linux
+`--interactive` logs in each launch until harness images land, and so does a new Windows
+`--interactive` or app recipe on the default tier (ADR 0038's accepted cost). Pinned by
 `a_native_create_refuses_typed_without_the_opt_in` and
 `the_registry_gates_native_create_on_the_opt_in` (red with the gate call spliced out, odin) and
 the daemon e2e `sandbox_management_through_ipc` (its keyless leg; red with the refusal moved
-before the capability check, odin). Record `results/T7f.jsonl`; the decision is
+before the capability check, odin), and
+`a_container_recipe_without_the_opt_in_refuses_before_any_mint` (red with the launch's gate
+result discarded, odin). Record `results/T7f.jsonl`; the decision is
 [ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md) (Proposed until ratified).

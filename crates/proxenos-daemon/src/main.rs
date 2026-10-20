@@ -811,6 +811,13 @@ async fn main() -> anyhow::Result<()> {
     // sandbox-management RPCs. Its control-channel handshake is served
     // by a per-sandbox, control-channel-only listener the backend owns
     // (ADR 0007), not via the shared host socket.
+    // release-readiness T7f (ADR 0038): the container-tier opt-in, built
+    // once so the registry's create gate and the launch's pre-mint refusal
+    // read one value.
+    let container_opt_in = proxenos_sandbox::ContainerOptIn {
+        allowed: launch.allow_container,
+        config_path: state_dir.join("config.toml"),
+    };
     #[cfg(target_os = "linux")]
     let native_linux_registry = {
         use proxenos_sandbox::backend::NativeLinuxBackend;
@@ -904,10 +911,7 @@ async fn main() -> anyhow::Result<()> {
         // release-readiness T7f (ADR 0038): the container tier shares the
         // host kernel and is opt-in; without the key a `Native` create
         // refuses `unavailable` naming it and this file.
-        .with_container_tier(proxenos_sandbox::ContainerOptIn {
-            allowed: launch.allow_container,
-            config_path: state_dir.join("config.toml"),
-        });
+        .with_container_tier(container_opt_in.clone());
         backend.log_posture(launch.allow_container);
 
         // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
@@ -1367,13 +1371,8 @@ async fn main() -> anyhow::Result<()> {
     }
     let _ = kernel.harness_collection.set(collection);
     // release-readiness T7f: the launch's pre-mint copy of the registry's
-    // container-tier gate, from the same resolved key.
-    let _ = kernel
-        .container_opt_in
-        .set(proxenos_sandbox::ContainerOptIn {
-            allowed: launch.allow_container,
-            config_path: state_dir.join("config.toml"),
-        });
+    // container-tier gate, the same value.
+    let _ = kernel.container_opt_in.set(container_opt_in);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
