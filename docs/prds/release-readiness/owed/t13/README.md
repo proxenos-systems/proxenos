@@ -21,7 +21,7 @@
 
 **[09](./09-the-apps-cached-lifecycle-cap-can-be-a-launchs.md)** the app's cached lifecycle capability can be a launch's — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/10: unfiled -->
+**[10](./10-a-shutdown-abort-skips-the-session-teardown.md)** a shutdown abort skips the session teardown — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/11: unfiled -->
 
@@ -42,5 +42,25 @@
 <!-- owed/release-readiness/t13/19: unfiled -->
 
 <!-- owed/release-readiness/t13/20: unfiled -->
+
+<!-- owed/release-readiness/t13/21: unfiled -->
+
+<!-- owed/release-readiness/t13/22: unfiled -->
+
+<!-- owed/release-readiness/t13/23: unfiled -->
+
+<!-- owed/release-readiness/t13/24: unfiled -->
+
+<!-- owed/release-readiness/t13/25: unfiled -->
+
+<!-- owed/release-readiness/t13/26: unfiled -->
+
+<!-- owed/release-readiness/t13/27: unfiled -->
+
+<!-- owed/release-readiness/t13/28: unfiled -->
+
+<!-- owed/release-readiness/t13/29: unfiled -->
+
+<!-- owed/release-readiness/t13/30: unfiled -->
 
 <!-- tracker:index:end -->
