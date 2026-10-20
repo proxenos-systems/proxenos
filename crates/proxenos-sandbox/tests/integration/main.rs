@@ -12,6 +12,7 @@ mod base_image;
 mod cmdline_env_literal_proptest;
 mod codec;
 mod egress_uds;
+mod exec_wall_clock;
 mod firecracker;
 mod guest_mount_path_proptest;
 mod guest_mount_path_table;

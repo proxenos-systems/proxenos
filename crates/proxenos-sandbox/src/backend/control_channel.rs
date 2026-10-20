@@ -541,7 +541,7 @@ mod tests {
     /// `outgoing_rx`, `outgoing` (bounded 64) fills, and every
     /// `exec_in`/`attach_in`/`signal` on that sandbox parks on the
     /// send. Holding the mutex additionally blocks `exec_in`'s slot
-    /// registration and `cleanup_active_exec`, so a single stalled
+    /// registration and slot removal, so a single stalled
     /// consumer freezes the channel's whole bookkeeping surface.
     ///
     /// Saturate a slot's stream sender, park the router on it, and
@@ -590,7 +590,7 @@ mod tests {
         assert!(
             locked.is_ok(),
             "a router parked on a full stream channel must not hold active_execs — exec_in's \
-             registration and cleanup_active_exec both take it"
+             registration and slot removal both take it"
         );
 
         routing.abort();

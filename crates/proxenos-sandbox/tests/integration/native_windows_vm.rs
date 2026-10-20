@@ -1353,3 +1353,76 @@ fn cat_os_release() -> ExecCommand {
         wall_time: Duration::from_secs(15),
     }
 }
+
+/// owed/release-readiness/t7/05: the per-exec wall clock on a REAL HCS UVM
+/// (the shared arm, `exec_wall_clock`). Opt-in: PROXENOS_RUN_WINDOWS_HCS_TESTS=1
+/// and a guest image built with the per-exec-signal entrypoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_per_exec_wall_clock() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_per_exec_wall_clock: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mut spec = minimal_spec();
+    spec.limits.wall_time = Duration::from_secs(120);
+    let sandbox = harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a UVM");
+    wait_for_hvsock_handshake(&harness, sandbox.id).await;
+    let id = sandbox.id;
+    let harness_ref = &harness;
+    crate::exec_wall_clock::assert_per_exec_wall_clock(
+        "HCS",
+        &harness.audit,
+        id,
+        &|argv: &'static [&'static str], wall: Duration| {
+            let pass = pass.clone();
+            Box::pin(async move {
+                let fut = harness_ref.backend.exec_in(
+                    pass,
+                    id,
+                    ExecCommand {
+                        argv: argv.iter().map(|a| a.to_string()).collect(),
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: true,
+                        capture_stderr: true,
+                        wall_time: wall,
+                    },
+                );
+                crate::exec_wall_clock::capped(argv, wall, fut).await
+            })
+        },
+        &|| {
+            let pass = pass.clone();
+            Box::pin(async move {
+                harness_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
+    )
+    .await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .expect("destroy");
+}
