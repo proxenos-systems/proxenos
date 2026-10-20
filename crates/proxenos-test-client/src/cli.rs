@@ -508,18 +508,21 @@ pub enum SandboxCommand {
         /// One of: term | kill | int | hup | usr1 | usr2.
         #[arg(long)]
         signal: String,
-        /// CapabilityId of the `SandboxLifecycle` cap.
+        /// CapabilityId of the `SandboxLifecycle` cap. Default: this
+        /// session's own owner lifecycle cap (`main.rs::sandbox_lifecycle_cap`).
         #[arg(long)]
-        lifecycle_cap: String,
+        lifecycle_cap: Option<String>,
     },
-    /// Destroy a sandbox.
+    /// Destroy a sandbox — any of the caller's, including one whose
+    /// launching session has closed (future/0073's orphan).
     Destroy {
         sandbox_id: String,
         #[arg(long, default_value = "client_requested")]
         reason: String,
-        /// CapabilityId of the `SandboxLifecycle` cap.
+        /// CapabilityId of the `SandboxLifecycle` cap. Default: this
+        /// session's own owner lifecycle cap (`main.rs::sandbox_lifecycle_cap`).
         #[arg(long)]
-        lifecycle_cap: String,
+        lifecycle_cap: Option<String>,
     },
     /// List the calling user's sandboxes.
     List {
@@ -1406,6 +1409,39 @@ mod tests {
                 assert_eq!(use_cap, "00000000-0000-0000-0000-000000000002");
             }
             other => panic!("expected Handle Issue, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sandbox_destroy_and_signal_take_an_optional_lifecycle_cap() {
+        let parse = |argv: &[&str]| {
+            Args::try_parse_from(["proxenos-test-client", "sandbox"].iter().chain(argv))
+                .unwrap()
+                .command
+        };
+        match parse(&["destroy", "sbx"]) {
+            Command::Sandbox(SandboxCommand::Destroy {
+                sandbox_id,
+                reason,
+                lifecycle_cap,
+            }) => {
+                assert_eq!(sandbox_id, "sbx");
+                assert_eq!(reason, "client_requested");
+                assert_eq!(lifecycle_cap, None);
+            }
+            other => panic!("expected Sandbox Destroy, got {other:?}"),
+        }
+        match parse(&["destroy", "sbx", "--lifecycle-cap", "lc"]) {
+            Command::Sandbox(SandboxCommand::Destroy { lifecycle_cap, .. }) => {
+                assert_eq!(lifecycle_cap.as_deref(), Some("lc"));
+            }
+            other => panic!("expected Sandbox Destroy, got {other:?}"),
+        }
+        match parse(&["signal", "sbx", "--signal", "term"]) {
+            Command::Sandbox(SandboxCommand::Signal { lifecycle_cap, .. }) => {
+                assert_eq!(lifecycle_cap, None);
+            }
+            other => panic!("expected Sandbox Signal, got {other:?}"),
         }
     }
 

@@ -1872,6 +1872,49 @@ registered in `results/evidence-registry.json`.)*
 
   Record: `results/T13.jsonl`.
 
+*Close texts (2026-10-19, release-readiness/T13b — the referenced form, as
+T9's block above: the item below is indexed by `results/T13b.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0073 — a sandbox whose launching session closed is ended from the CLI by
+  any owner session; the authority fork carries an accepted-risk line (T13,
+  the sandbox-lifecycle batch)** `sandbox destroy` and `sandbox signal` with
+  no `--lifecycle-cap` look up the calling session's first live
+  `sandbox_lifecycle` capability (`ListCapabilities{scope: "session"}`, the
+  rule of the app's `session_cap` and the client's `pool_manage_cap`); a
+  one-shot CLI process's session holds exactly the seeded
+  `owner.sandbox_lifecycle.session.*`. No daemon, proto or audit change:
+  destroy and signal already check the owner plus SOME lifecycle capability
+  the calling session holds, never the creator's, and record it in the
+  existing `capability.checked` and `sandbox.destroyed` rows, which name the
+  destroying session's capability (operator's plan answers, 2026-10-19). The
+  authority fork (0073's options 1 and 2) is not built: an accepted-risk
+  line under REL-9 (operator, 2026-10-18; wording corrected 2026-10-19).
+
+  Deviation: the plan's shared `session_cap` helper became a per-kind
+  `sandbox_lifecycle_cap`, the client's idiom; a round-1 owner-label filter
+  (`654af9bb`) was reverted after the delta review (`f6e8161b`, rule F,
+  operator 2026-10-19). Owed: `owed/release-readiness/t13/03` (a dead
+  client's session waits on its in-flight exec), `/04` (a revoke does not
+  end an open egress tunnel), `/09` (the app's cached lifecycle capability
+  can be a launch's).
+
+  Pinned by `a_later_owner_session_destroys_an_orphan_with_its_own_lifecycle_capability`
+  (kernel integration), red under a hand splice that also requires the
+  calling session to be the sandbox's `created_by_session`; and by the CLI's
+  `without_the_flag_both_doors_use_the_sessions_live_lifecycle_capability`,
+  `without_a_held_lifecycle_capability_nothing_is_sent`,
+  `an_explicit_flag_is_sent_as_given_without_discovery` and
+  `sandbox_destroy_and_signal_take_an_optional_lifecycle_cap`, red under
+  hand splices (the `!revoked` filter dropped, the explicit flag ignored,
+  the flag required) — all @7a365f09, by a non-author verifier, on the Mac.
+  Live on AVF (mac-dev, the CLI built at 7a365f09): a `--keep` launch's
+  orphan refused its own launch capability `revoked`, then a fresh
+  process's no-flag destroy closed it, with `sandbox.destroyed` naming that
+  session's owner capability.
+
+  Record: `results/T13b.jsonl`.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -1919,8 +1962,9 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 
 **Gate RELEASE:** 0056 (the composer's silent-mint default; a skipped
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
-launcher exits) · 0102 (coordinator carriage of grant sets) · 0112
-(noncanonical host names) · 0118 (a stop failure retires a live sandbox —
+launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
+from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
+0112 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
 T7a fixed the native-Linux arm except its pidfd residual; the macOS and
 Windows arms are open) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
