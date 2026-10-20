@@ -116,8 +116,10 @@ pub(crate) async fn handle_sandbox_create(
         }
     };
     // A raw caller cannot assert recipe provenance. recipe_launch computes
-    // this field over the stored descriptor before entering the shared core.
+    // the hash over the stored descriptor, and sets the id, before entering
+    // the shared core.
     spec.recipe_content_hash.clear();
+    spec.recipe_id.clear();
     let owning_task = match parse_optional_task(&req.owning_task) {
         Ok(t) => t,
         Err(()) => {

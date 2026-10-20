@@ -65,7 +65,10 @@ pub enum TerminationReason {
     MemoryLimitExceeded,
     /// CPU quota exhausted past the operator's tolerance.
     CpuLimitExceeded,
-    /// The sandbox outlived [`ResourceLimits::wall_time`].
+    /// The sandbox outlived [`ResourceLimits::wall_time`]; in an
+    /// [`crate::ExecutionReport`], the exec's
+    /// [`crate::ExecCommand::wall_time`] elapsed before its exit was
+    /// observed (or before its request was delivered).
     WallClockExceeded,
     /// Wasmtime fuel ran out (WASM-only).
     FuelExhausted,

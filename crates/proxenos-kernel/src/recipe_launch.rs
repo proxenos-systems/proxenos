@@ -67,8 +67,8 @@ use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant,
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
-    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, RecipeRegistry,
-    launch_realization, resolve_launch,
+    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, launch_realization,
+    resolve_launch,
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
@@ -275,15 +275,18 @@ pub async fn recipe_launch(
     // supplied (`launch_realization`'s Harness arm), so `false` is exact.
     let harness_binds = launch_realization(linux, windows, kind, MountRole::Harness, false)
         == MountRealization::HostBind;
-    let managed = managed_harness(
-        kernel,
-        recipes.as_ref(),
-        sandboxes,
-        &recipe,
-        harness_binds,
-        &mut params,
-    )
-    .await?;
+    // release-readiness T13 (R-12): the collection refusal, its own step —
+    // on every tier, for every supplied role, whatever the recipe mounts,
+    // and before any mint. Skipped only when the collection has no location
+    // (kernel-level rigs; an unset HOME/LOCALAPPDATA).
+    if let Some(Ok(collection)) = kernel.harness_collection.get() {
+        let own = proxenos_recipes::harness_folder::payload_path(collection, &recipe.id);
+        let spellings: Vec<PathBuf> = std::iter::once(collection.clone())
+            .chain(kernel.harness_collection_canonical.get().cloned())
+            .collect();
+        harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
+    }
+    let managed = managed_harness(kernel, sandboxes, &recipe, harness_binds, &mut params).await?;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
         launch_realization(linux, windows, kind, role, supplied(role))
@@ -668,6 +671,7 @@ pub async fn recipe_launch(
     // ---- recipe.launched --------------------------------------------------
     let payload = audit_proto::RecipeLaunchedPayload {
         recipe_content_hash: proxenos_recipes::content_hash(&recipe)?,
+        kind_requested: sandbox_codec::kind_request_str(recipe.kind_requested).to_string(),
         recipe_id: recipe_id.0.to_string(),
         name: recipe.name.clone(),
         sandbox_id: sandbox.id.0.to_string(),
@@ -692,27 +696,22 @@ pub async fn recipe_launch(
 }
 
 /// The managed harness folder for this launch, if it takes one: supplies
-/// the path when the harness role binds and none was given, applies the
-/// same coordination to a supplied path that IS this recipe's folder, and
-/// refuses any other path inside the collection. A path outside the
-/// collection is today's explicit override, untouched.
+/// the path when the harness role binds and none was given, and applies the
+/// same coordination to a supplied path that IS this recipe's folder. A path
+/// outside the collection is today's explicit override, untouched. (Any
+/// other path inside or containing the collection was already refused by
+/// the launch's collection step.)
 ///
 /// With no collection configured (kernel-level rigs), an omitted path falls
 /// through to `resolve_launch`'s missing-path refusal.
 async fn managed_harness(
     kernel: &Kernel,
-    recipes: &dyn RecipeRegistry,
     sandboxes: &dyn SandboxRegistry,
     recipe: &HarnessRecipe,
     harness_binds: bool,
     params: &mut LaunchParams,
 ) -> Result<Option<(Reservation, PathBuf)>, RecipeLaunchError> {
-    if !harness_binds
-        || !recipe
-            .mount_spec
-            .iter()
-            .any(|m| m.role == MountRole::Harness)
-    {
+    if !harness_binds || !declares_harness(recipe) {
         return Ok(None);
     }
     let supplied: Option<PathBuf> = params
@@ -725,7 +724,7 @@ async fn managed_harness(
         (Some(Err(unavailable)), None) => {
             return Err(HarnessFolderError::CollectionUnavailable(*unavailable).into());
         }
-        (Some(Err(_)) | None, _) => return Ok(None),
+        _ => return Ok(None),
     };
     if supplied
         .as_deref()
@@ -733,33 +732,16 @@ async fn managed_harness(
     {
         return Ok(None);
     }
-    // Disabled rows included: the unique index is partial (`WHERE enabled =
-    // 1`), so a disabled `Hermes` can sit beside an enabled `hermes`.
-    let registered = recipes.list_recipe_names().await?;
-    // The collection listing is filesystem work, possibly on a network
-    // mount: off the async worker.
-    let payload = {
-        let collection = collection.clone();
-        let name = recipe.name.clone();
-        let state_dir = kernel.state_dir.get().cloned();
-        let runtime_dirs = kernel.runtime_dir.get().cloned().unwrap_or_default();
-        let at = collection.clone();
-        blocking("listing the collection", at, move || {
-            harness_folder::plan_payload(
-                &collection,
-                &name,
-                &registered,
-                state_dir.as_deref(),
-                &runtime_dirs,
-            )
-        })
-        .await?
-    };
-    if let Some(path) = &supplied
-        && !(harness_folder::inside(path, &payload) && harness_folder::inside(&payload, path))
-    {
-        return Err(HarnessFolderError::ForeignManagedPath { expected: payload }.into());
-    }
+    let payload = harness_folder::plan_payload(
+        collection,
+        &recipe.id,
+        kernel.state_dir.get().map(PathBuf::as_path),
+        kernel
+            .runtime_dir
+            .get()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    )?;
     // Reserve BEFORE touching the folder: a folder in use is not adopted.
     let reservation = kernel.harness_folders.reserve(&payload, sandboxes).await?;
     // Bind the canonical spelling `prepare` checks, never the caller's (a
@@ -771,6 +753,13 @@ async fn managed_harness(
         .host_paths
         .push((MountRole::Harness, payload.clone()));
     Ok(Some((reservation, payload)))
+}
+
+fn declares_harness(recipe: &HarnessRecipe) -> bool {
+    recipe
+        .mount_spec
+        .iter()
+        .any(|m| m.role == MountRole::Harness)
 }
 
 /// Create or adopt the reserved folder — after every other refusal, so a

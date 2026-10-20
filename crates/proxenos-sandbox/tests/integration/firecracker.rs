@@ -614,6 +614,7 @@ fn native_vm_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "fc".into(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: "fc".into(),
     }
@@ -4011,4 +4012,55 @@ async fn live_guest_without_pids_max_still_caps_exec_memory() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// owed/release-readiness/t7/05: the per-exec wall clock on a REAL
+/// Firecracker micro-VM (the shared arm, `exec_wall_clock`). Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_per_exec_wall_clock() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let id = sandbox.id;
+    let fx_ref = &fx;
+    crate::exec_wall_clock::assert_per_exec_wall_clock(
+        "FC",
+        &fx.audit,
+        id,
+        &|argv: &'static [&'static str], wall: Duration| {
+            Box::pin(async move {
+                let pass = fx_ref.mint_pass().await;
+                try_exec_with_wall(fx_ref, pass, id, argv, vec![], wall).await
+            })
+        },
+        &|| {
+            Box::pin(async move {
+                let pass = fx_ref.mint_pass().await;
+                fx_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
+    )
+    .await;
+    fx.backend
+        .destroy(fx.mint_pass().await, id, "test done".into())
+        .await
+        .unwrap();
 }

@@ -56,6 +56,7 @@ fn spec(name_hint: &str) -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "wire-sandbox".into(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: name_hint.into(),
     }
@@ -642,6 +643,108 @@ async fn lifecycle_doors_work_for_the_owner_and_stay_opaque_across_users() {
     h.shutdown().await;
 }
 
+/// future/0073's orphan (release-readiness T13): a sandbox whose creating
+/// session has closed is ended by a LATER session of the same owner with
+/// that session's own seeded `owner.sandbox_lifecycle.session.*` capability,
+/// found through `ListCapabilities{scope: "session"}` — the app's path and,
+/// since T13, the CLI's. The dead session's lifecycle capability is refused
+/// `revoked` (the hermes-daily §S1b shape). Destroy is gated on the owner
+/// plus SOME held lifecycle capability, never on the creator's.
+#[tokio::test]
+async fn a_later_owner_session_destroys_an_orphan_with_its_own_lifecycle_capability() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let pool = h.store.as_ref().unwrap().pool().clone();
+
+    // Session A launches and goes away, as a one-shot CLI does.
+    let mut a = h.connect().await;
+    open_session(&mut a).await;
+    let a_lifecycle = wire_issue(&mut a, 2, &lifecycle_grant(), "launch-lc").await;
+    a.send(&create_frame(3, &a_lifecycle, "", "orphan"))
+        .await
+        .unwrap();
+    let orphan_id = match recv_frame(&mut a).await.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => r.sandbox_id,
+        other => panic!("expected SandboxCreate, got {other:?}"),
+    };
+    drop(a);
+
+    // A's cleanup runs after its connection ends; wait for its cascade so
+    // the refusal below is the revoked one, not a binding mismatch.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let revoked: Option<String> =
+            sqlx::query_scalar("SELECT revoked_at FROM capabilities WHERE id = ?")
+                .bind(&a_lifecycle)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if revoked.is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session A's capabilities were never revoked"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut b = h.connect().await;
+    open_session(&mut b).await;
+    let destroy = |req_id: u64, cap: &str| proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::SandboxDestroy(
+            proto::SandboxDestroyRequest {
+                sandbox_id: orphan_id.clone(),
+                reason: "orphan".into(),
+                lifecycle_capability_id: cap.into(),
+            },
+        )),
+    };
+
+    b.send(&destroy(10, &a_lifecycle)).await.unwrap();
+    expect_error(&mut b, 10, error_codes::REVOKED).await;
+    assert!(fake.destroys.lock().unwrap().is_empty());
+
+    b.send(&proto::ClientFrame {
+        request_id: 11,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".into(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let b_lifecycle = match recv_frame(&mut b).await.body {
+        Some(proto::server_frame::Body::ListCapabilities(r)) => {
+            r.capabilities
+                .into_iter()
+                .find(|c| {
+                    c.grant_kind == "sandbox_lifecycle"
+                        && c.label.starts_with("owner.sandbox_lifecycle.session.")
+                        && !c.revoked
+                })
+                .expect("an owner session holds its seeded lifecycle capability")
+                .id
+        }
+        other => panic!("expected ListCapabilities, got {other:?}"),
+    };
+    assert_ne!(b_lifecycle, a_lifecycle);
+
+    b.send(&destroy(12, &b_lifecycle)).await.unwrap();
+    assert!(matches!(
+        recv_frame(&mut b).await.body,
+        Some(proto::server_frame::Body::SandboxDestroy(_))
+    ));
+    let destroys = fake.destroys.lock().unwrap().clone();
+    assert_eq!(destroys.len(), 1);
+    assert_eq!(destroys[0].0.0.to_string(), orphan_id);
+
+    drop(b);
+    h.shutdown().await;
+}
+
 /// The attach refusals — every one answers an Error frame BEFORE any mode
 /// switch, and the connection stays in RPC mode afterwards (the follow-up
 /// request still answers).
@@ -881,6 +984,9 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
     {
         let mut spec = spec("agent");
         spec.recipe_content_hash = "untrusted-recipe-claim".into();
+        // release-readiness T13: nor by id (the sheet names a sandbox's
+        // recipe by it).
+        spec.recipe_id = "00000000-0000-0000-0000-00000000c1a1".into();
         let capability_id = match index {
             0 => None,
             1 => Some(proxenos_types::CapabilityId(lifecycle.parse().unwrap())),
@@ -927,6 +1033,7 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
                 let creates = fake.creates.lock().unwrap();
                 assert_eq!(creates.len(), 1);
                 assert!(creates[0].recipe_content_hash.is_empty());
+                assert!(creates[0].recipe_id.is_empty());
             }
             // gortyn/3.2 (tag 13): the metadata read agrees — a raw create
             // has no provenance to answer.

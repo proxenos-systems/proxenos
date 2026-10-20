@@ -134,7 +134,12 @@ pub(crate) enum RecipeFacts {
     NoRecipe,
     /// The store holds a recipe whose CURRENT content hash is the stored one.
     Current { hash: String, name: String },
-    /// No recipe in the store has the stored hash: removed or replaced.
+    /// The launching recipe (by its stable id) is still in the store, but
+    /// edited since the launch: its current hash is not the stored one
+    /// (release-readiness T13, `future/0268` R-5).
+    Edited { hash: String, name: String },
+    /// No recipe in the store has the stored id (or, for a spec written
+    /// before ids, the stored hash): removed or replaced.
     Gone { hash: String },
     /// The row's spec, or the store, could not be read.
     Unknown { hash: String },
@@ -220,8 +225,8 @@ impl SheetSources {
     }
 
     /// The sandbox's label and recipe, from its row and the recipe store. The
-    /// stored hash is read off the spec's wire form alone: whatever else the
-    /// spec holds is not the sheet's to judge.
+    /// stored hash and id are read off the spec's wire form alone: whatever
+    /// else the spec holds is not the sheet's to judge.
     async fn row(&self, sandbox: SandboxId) -> Option<RowFacts> {
         use prost::Message as _;
         let record = self.sandboxes.get_sandbox(sandbox).await.ok()??;
@@ -231,9 +236,16 @@ impl SheetSources {
                 Err(_) => RecipeFacts::Unknown {
                     hash: String::new(),
                 },
-                // Only `recipe_launch` sets it; a raw create's is cleared.
+                // Only `recipe_launch` sets them; a raw create's are cleared.
                 Ok(spec) if spec.recipe_content_hash.is_empty() => RecipeFacts::NoRecipe,
-                Ok(spec) => self.recipe(spec.recipe_content_hash).await,
+                // A spec written before recipe ids carries the hash alone.
+                Ok(spec) if spec.recipe_id.is_empty() => {
+                    self.recipe(spec.recipe_content_hash).await
+                }
+                Ok(spec) => {
+                    self.recipe_by_id(&spec.recipe_id, spec.recipe_content_hash)
+                        .await
+                }
             };
         Some(RowFacts {
             label: record.label,
@@ -241,8 +253,35 @@ impl SheetSources {
         })
     }
 
+    /// The launching recipe, by the stable `id` the spec stores
+    /// (release-readiness T13): named whether or not it was edited since
+    /// (an edit keeps the id), and told apart by the stored `hash`. One row
+    /// decoded, so another undecodable row cannot hide it. A recipe that
+    /// merely shares the name or the hash under another id is not this one.
+    async fn recipe_by_id(&self, id: &str, hash: String) -> RecipeFacts {
+        let Ok(id) = uuid::Uuid::parse_str(id) else {
+            return RecipeFacts::Unknown { hash };
+        };
+        match self.recipes.get_recipe(&proxenos_types::RecipeId(id)).await {
+            Ok(Some(recipe)) => match proxenos_recipes::content_hash(&recipe) {
+                Ok(current) if current == hash => RecipeFacts::Current {
+                    hash,
+                    name: recipe.name,
+                },
+                Ok(_) => RecipeFacts::Edited {
+                    hash,
+                    name: recipe.name,
+                },
+                Err(_) => RecipeFacts::Unknown { hash },
+            },
+            Ok(None) => RecipeFacts::Gone { hash },
+            Err(_) => RecipeFacts::Unknown { hash },
+        }
+    }
+
     /// The recipe whose CURRENT content hash is the stored `hash` — looked up
-    /// by that hash and nothing else.
+    /// by that hash and nothing else: the fallback for a spec stored before
+    /// recipe ids.
     async fn recipe(&self, hash: String) -> RecipeFacts {
         let Ok(recipes) = self.recipes.list_recipes(true).await else {
             return RecipeFacts::Unknown { hash };
@@ -468,6 +507,12 @@ impl SheetDraft {
                     RecipeFacts::Current { hash, name } => match shown(name, RECIPE_CAP) {
                         Some(name) => format!("recipe {name} #{}…", prefix(hash)),
                         None => format!("recipe #{}…", prefix(hash)),
+                    },
+                    RecipeFacts::Edited { hash, name } => match shown(name, RECIPE_CAP) {
+                        Some(name) => {
+                            format!("recipe {name} #{}…, edited since launch", prefix(hash))
+                        }
+                        None => format!("recipe #{}…, edited since launch", prefix(hash)),
                     },
                     RecipeFacts::Gone { hash } => format!("recipe #{}…", prefix(hash)),
                     RecipeFacts::Unknown { .. } => "recipe unknown".to_owned(),

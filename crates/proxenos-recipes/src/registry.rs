@@ -33,11 +33,6 @@ pub trait RecipeRegistry: Send + Sync {
     async fn list_recipes(&self, include_disabled: bool)
     -> Result<Vec<HarnessRecipe>, RecipeError>;
 
-    /// Every recipe's NAME, disabled ones included, without decoding the
-    /// descriptors — the managed harness folder's case-collision scan
-    /// (release-readiness `future/0141` B-lite) needs only names.
-    async fn list_recipe_names(&self) -> Result<Vec<String>, RecipeError>;
-
     // ---- MANAGEMENT (4.5 gates on RecipeManage; the impl records `actor`) ----
 
     /// Register a recipe, returning its **server-assigned** id — the
@@ -52,7 +47,23 @@ pub trait RecipeRegistry: Send + Sync {
         actor: SessionId,
     ) -> Result<RecipeId, RecipeError>;
 
+    /// Update the recipe `descriptor.id` names IN PLACE (release-readiness
+    /// T13, `future/0268`): the id is kept and the descriptor replaced, only
+    /// while the stored bytes still hash to `expected_content_hash` (the
+    /// revision the caller loaded), else [`RecipeError::Stale`] with nothing
+    /// written. Runs the register door's validation and writer rules. A
+    /// descriptor byte-equal to the stored one writes nothing and emits
+    /// nothing; any other update emits `recipe.updated`, the diff. Returns
+    /// the (new) content hash. [`RecipeError::NotFound`] if no such recipe.
+    async fn update_recipe(
+        &self,
+        descriptor: HarnessRecipe,
+        expected_content_hash: &str,
+        actor: SessionId,
+    ) -> Result<String, RecipeError>;
+
     /// Remove a recipe. Emits `recipe.removed`. [`RecipeError::NotFound`]
-    /// if no such recipe exists.
+    /// if no such recipe exists. The delete is a compare-and-swap on the
+    /// bytes read for it: a change in between is [`RecipeError::Stale`].
     async fn remove_recipe(&self, id: &RecipeId, actor: SessionId) -> Result<(), RecipeError>;
 }

@@ -57,6 +57,13 @@ pub enum RecipeError {
     #[error("recipe registry conflict: {0}")]
     Conflict(&'static str),
 
+    /// A compare-and-swap lost: the stored recipe is not the revision the
+    /// caller loaded (another session changed it, or the caller's client
+    /// dropped a descriptor field it does not know, so its hash differs).
+    /// Nothing was written (release-readiness T13).
+    #[error("recipe registry: {0}")]
+    Stale(&'static str),
+
     /// An underlying storage failure from the SQLite layer.
     #[error("recipe registry storage error: {0}")]
     Storage(#[from] sqlx::Error),

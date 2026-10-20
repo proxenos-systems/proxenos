@@ -200,20 +200,22 @@ pub async fn prefs_set_show_uuids(
     apply(&app, &state, |p| p.show_uuids = show).await
 }
 
-/// Remember (or forget) the workspace folder for a recipe NAME.
+/// Remember (or forget) the workspace folder for a recipe, by its stable id
+/// (release-readiness T13: an edit keeps the id, so the memory survives a
+/// rename; an entry from before ids is simply never looked up).
 #[tauri::command]
 pub async fn prefs_set_workspace(
     app: tauri::AppHandle,
     state: tauri::State<'_, PrefsState>,
-    recipe_name: String,
+    recipe_id: String,
     path: Option<String>,
 ) -> Result<AppPrefsView, AppError> {
     apply(&app, &state, |p| match path {
         Some(path) => {
-            p.workspaces.insert(recipe_name, path);
+            p.workspaces.insert(recipe_id, path);
         }
         None => {
-            p.workspaces.remove(&recipe_name);
+            p.workspaces.remove(&recipe_id);
         }
     })
     .await

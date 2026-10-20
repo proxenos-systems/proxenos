@@ -901,7 +901,43 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "network_policy_capability_id": p.network_policy_capability_id,
                 "exec_capability_id": p.exec_capability_id,
                 "recipe_content_hash": p.recipe_content_hash,
+                "kind_requested": p.kind_requested,
                 "mounts": mount_records_to_json(&p.mounts),
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "recipe.registered" => match audit_proto::RecipeRegisteredPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "recipe_version": p.recipe_version,
+                "recipe_content_hash": p.recipe_content_hash,
+                "kind_requested": p.kind_requested,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "recipe.removed" => match audit_proto::RecipeRemovedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "recipe_content_hash": p.recipe_content_hash,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "recipe.updated" => match audit_proto::RecipeUpdatedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "prior_content_hash": p.prior_content_hash,
+                "recipe_content_hash": p.recipe_content_hash,
+                "changed_fields": p.changed_fields,
+                "changes": p.changes.iter().map(|c| json!({
+                    "field": c.field,
+                    "old_value": c.old_value,
+                    "new_value": c.new_value,
+                    "added": c.added,
+                    "removed": c.removed,
+                })).collect::<Vec<_>>(),
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -1743,12 +1779,24 @@ async fn sandbox_dispatch(
             sandbox_id,
             signal,
             lifecycle_cap,
-        } => sandbox_signal(conn, sandbox_id, signal, lifecycle_cap).await,
+        } => {
+            let cap = match lifecycle_cap {
+                Some(c) => c.clone(),
+                None => sandbox_lifecycle_cap(conn).await?,
+            };
+            sandbox_signal(conn, sandbox_id, signal, &cap).await
+        }
         cli::SandboxCommand::Destroy {
             sandbox_id,
             reason,
             lifecycle_cap,
-        } => sandbox_destroy(conn, sandbox_id, reason, lifecycle_cap).await,
+        } => {
+            let cap = match lifecycle_cap {
+                Some(c) => c.clone(),
+                None => sandbox_lifecycle_cap(conn).await?,
+            };
+            sandbox_destroy(conn, sandbox_id, reason, &cap).await
+        }
         cli::SandboxCommand::List { include_terminated } => {
             sandbox_list(conn, *include_terminated).await
         }
@@ -1811,6 +1859,7 @@ fn build_spec_payload(
         wasi_features: None,
         label: label.to_string(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: name_hint.to_string(),
         policy: None,
     };
@@ -2466,6 +2515,46 @@ async fn sandbox_signal(
         proto::server_frame::Body::SandboxSignal,
         _r => Ok(json!({"ok": true}))
     )
+}
+
+/// Discover the calling session's owner `sandbox_lifecycle` capability id,
+/// the `pool_manage_cap` pattern. A launch's lifecycle capability is bound to
+/// the launching session and dies with it, so a one-shot CLI could not end a
+/// sandbox whose launcher had exited (future/0073's orphan). Every owner
+/// session holds its own lifecycle capability, and destroy and signal check
+/// the owner plus SOME held lifecycle capability, not the creator's: this adds
+/// no authority — the app's Destroy has always used its own session's. It
+/// takes the first live one, the rule the app's `session_cap` and this
+/// client's `pool_manage_cap` and `recipe_manage_cap` use; a one-shot CLI
+/// process's session holds exactly the seeded owner capabilities, so that is
+/// the owner's.
+async fn sandbox_lifecycle_cap(conn: &mut Connection) -> anyhow::Result<String> {
+    let frame = proto::ClientFrame {
+        request_id: 49,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    };
+    conn.send(&frame)
+        .await
+        .context("send ListCapabilities (sandbox_lifecycle discovery)")?;
+    let resp = recv_or_eof(conn, "ListCapabilities").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListCapabilities(r)) => r
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == "sandbox_lifecycle" && !c.revoked)
+            .map(|c| c.id.clone())
+            .ok_or_else(|| {
+                anyhow!("no sandbox_lifecycle capability in this session (are you the owner?)")
+            }),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to ListCapabilities: {other:?}"
+        )),
+    }
 }
 
 async fn sandbox_destroy(
@@ -3794,11 +3883,22 @@ async fn recipe_remove(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
         frame,
         "RemoveRecipe",
         proto::server_frame::Body::RemoveRecipe,
-        _r => Ok(json!({
-            "ok": true,
-            "note": "the recipe's harness folder, if it has one, is kept; a recipe with the same name reuses it"
-        }))
+        r => Ok(remove_json(&r))
     )
+}
+
+/// `recipe remove`'s output (release-readiness T13, R-8): the harness folder
+/// the daemon kept, by its OWN collection, when it has one.
+fn remove_json(r: &proto::RemoveRecipeResponse) -> Value {
+    if r.kept_harness_folder.is_empty() {
+        json!({ "ok": true })
+    } else {
+        json!({
+            "ok": true,
+            "kept_harness_folder": r.kept_harness_folder,
+            "note": "the recipe's harness folder is kept on disk; delete it yourself when it is no longer wanted"
+        })
+    }
 }
 
 async fn recipe_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Result<Value> {
@@ -6132,6 +6232,7 @@ mod audit_payload_tests {
                 role: "harness".into(),
             }],
             recipe_content_hash: "abc".into(),
+            kind_requested: "native_vm".into(),
         };
         let v = decode_payload("recipe.launched", &launched.encode_to_vec());
         no_stub(&v);
@@ -6141,6 +6242,65 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["role"], "harness");
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
+        assert_eq!(v["kind_requested"], "native_vm");
+    }
+
+    #[test]
+    fn recipe_remove_names_the_kept_harness_folder() {
+        let kept = remove_json(&proto::RemoveRecipeResponse {
+            kept_harness_folder: "/h/.proxenos/recipes/x/harness".into(),
+        });
+        assert_eq!(
+            kept["kept_harness_folder"],
+            "/h/.proxenos/recipes/x/harness"
+        );
+        let none = remove_json(&proto::RemoveRecipeResponse::default());
+        assert_eq!(none, json!({ "ok": true }));
+    }
+
+    #[test]
+    fn decode_payload_renders_the_recipe_registry_kinds() {
+        let registered = audit_proto::RecipeRegisteredPayload {
+            recipe_id: "r-1".into(),
+            name: "cc".into(),
+            recipe_version: "1".into(),
+            recipe_content_hash: "h1".into(),
+            kind_requested: "native_vm".into(),
+        };
+        let v = decode_payload("recipe.registered", &registered.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["recipe_content_hash"], "h1");
+        assert_eq!(v["kind_requested"], "native_vm");
+
+        let removed = audit_proto::RecipeRemovedPayload {
+            recipe_id: "r-1".into(),
+            name: "cc".into(),
+            recipe_content_hash: "h2".into(),
+        };
+        let v = decode_payload("recipe.removed", &removed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["recipe_content_hash"], "h2");
+
+        let updated = audit_proto::RecipeUpdatedPayload {
+            recipe_id: "r-1".into(),
+            name: "cc".into(),
+            prior_content_hash: "h1".into(),
+            recipe_content_hash: "h2".into(),
+            changed_fields: vec!["kind_requested".into(), "name".into()],
+            changes: vec![audit_proto::RecipeFieldChange {
+                field: "kind_requested".into(),
+                old_value: "native_vm".into(),
+                new_value: "native".into(),
+                added: vec![],
+                removed: vec![],
+            }],
+        };
+        let v = decode_payload("recipe.updated", &updated.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["prior_content_hash"], "h1");
+        assert_eq!(v["changed_fields"][1], "name");
+        assert_eq!(v["changes"][0]["old_value"], "native_vm");
+        assert_eq!(v["changes"][0]["new_value"], "native");
     }
 }
 
@@ -6300,5 +6460,138 @@ mod attach_tests {
         assert_eq!(guest_term("xterm-256color"), "xterm-256color");
         assert_eq!(guest_term("alacritty"), "alacritty");
         assert_eq!(guest_term(""), "");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod sandbox_lifecycle_cap_tests {
+    //! future/0073's orphan (release-readiness T13): with no
+    //! `--lifecycle-cap`, `sandbox destroy` and `sandbox signal` use this
+    //! session's own lifecycle capability, so a sandbox whose launcher exited
+    //! can be ended from a later invocation.
+
+    use super::*;
+
+    fn cap(id: &str, kind: &str, revoked: bool) -> proto::CapabilitySummary {
+        proto::CapabilitySummary {
+            id: id.into(),
+            grant_kind: kind.into(),
+            binding: "session".into(),
+            revoked,
+            ..Default::default()
+        }
+    }
+
+    /// Serve one `sandbox_dispatch` call: answer a `ListCapabilities` (when
+    /// `held` is `Some`) with that list, then return the lifecycle capability
+    /// id the destroy or signal request carried, or `None` if none came.
+    async fn serve(
+        mut peer: Connection,
+        held: Option<Vec<proto::CapabilitySummary>>,
+    ) -> Option<String> {
+        if let Some(capabilities) = held {
+            let request: proto::ClientFrame = peer.recv().await.unwrap().unwrap();
+            assert!(matches!(
+                request.body,
+                Some(proto::client_frame::Body::ListCapabilities(ref r)) if r.scope == "session"
+            ));
+            peer.send(&proto::ServerFrame {
+                request_id: request.request_id,
+                body: Some(proto::server_frame::Body::ListCapabilities(
+                    proto::ListCapabilitiesResponse { capabilities },
+                )),
+            })
+            .await
+            .unwrap();
+        }
+        let request: proto::ClientFrame = peer.recv().await.ok()??;
+        let (cap, body) = match request.body {
+            Some(proto::client_frame::Body::SandboxDestroy(r)) => (
+                r.lifecycle_capability_id,
+                proto::server_frame::Body::SandboxDestroy(proto::SandboxDestroyResponse {}),
+            ),
+            Some(proto::client_frame::Body::SandboxSignal(r)) => (
+                r.lifecycle_capability_id,
+                proto::server_frame::Body::SandboxSignal(proto::SandboxSignalResponse {}),
+            ),
+            other => panic!("expected a destroy or a signal, got {other:?}"),
+        };
+        peer.send(&proto::ServerFrame {
+            request_id: request.request_id,
+            body: Some(body),
+        })
+        .await
+        .unwrap();
+        Some(cap)
+    }
+
+    fn destroy(lifecycle_cap: Option<&str>) -> cli::SandboxCommand {
+        cli::SandboxCommand::Destroy {
+            sandbox_id: "11111111-1111-1111-1111-111111111111".into(),
+            reason: "client_requested".into(),
+            lifecycle_cap: lifecycle_cap.map(str::to_string),
+        }
+    }
+
+    fn signal(lifecycle_cap: Option<&str>) -> cli::SandboxCommand {
+        cli::SandboxCommand::Signal {
+            sandbox_id: "11111111-1111-1111-1111-111111111111".into(),
+            signal: "term".into(),
+            lifecycle_cap: lifecycle_cap.map(str::to_string),
+        }
+    }
+
+    async fn run(
+        cmd: cli::SandboxCommand,
+        held: Option<Vec<proto::CapabilitySummary>>,
+    ) -> (anyhow::Result<Value>, Option<String>) {
+        let (client, server) = tokio::net::UnixStream::pair().unwrap();
+        let mut conn = Connection::from_uds_server(client).unwrap();
+        let peer = Connection::from_uds_server(server).unwrap();
+        let serving = tokio::spawn(serve(peer, held));
+        let result = sandbox_dispatch(&mut conn, &cmd).await;
+        drop(conn);
+        (result, serving.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn without_the_flag_both_doors_use_the_sessions_live_lifecycle_capability() {
+        let held = || {
+            Some(vec![
+                cap("revoked-lc", "sandbox_lifecycle", true),
+                cap("pool", "pool_manage", false),
+                cap("live-lc", "sandbox_lifecycle", false),
+            ])
+        };
+        for cmd in [destroy(None), signal(None)] {
+            let (result, sent) = run(cmd, held()).await;
+            result.unwrap();
+            assert_eq!(sent.as_deref(), Some("live-lc"));
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_held_lifecycle_capability_nothing_is_sent() {
+        let held = || {
+            Some(vec![
+                cap("revoked-lc", "sandbox_lifecycle", true),
+                cap("pool", "pool_manage", false),
+            ])
+        };
+        for cmd in [destroy(None), signal(None)] {
+            let (result, sent) = run(cmd, held()).await;
+            let err = result.unwrap_err().to_string();
+            assert!(err.contains("no sandbox_lifecycle capability"), "{err}");
+            assert_eq!(sent, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_explicit_flag_is_sent_as_given_without_discovery() {
+        for cmd in [destroy(Some("given")), signal(Some("given"))] {
+            let (result, sent) = run(cmd, None).await;
+            result.unwrap();
+            assert_eq!(sent.as_deref(), Some("given"));
+        }
     }
 }

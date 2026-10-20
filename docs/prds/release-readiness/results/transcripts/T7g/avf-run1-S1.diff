@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-sandbox/src/backend/control_host.rs b/crates/proxenos-sandbox/src/backend/control_host.rs
+index b6b7769b..f336e933 100644
+--- a/crates/proxenos-sandbox/src/backend/control_host.rs
++++ b/crates/proxenos-sandbox/src/backend/control_host.rs
+@@ -589,11 +589,7 @@ impl ControlHost {
+         // add to the clock (the wire carries any u64) is no deadline.
+         // (`is_zero`, not `wall_time_ms == 0`: a sub-millisecond wall time
+         // is a deadline, never a silently disabled one.)
+-        let deadline = if command.wall_time.is_zero() {
+-            None
+-        } else {
+-            tokio::time::Instant::now().checked_add(command.wall_time)
+-        };
++        let deadline: Option<tokio::time::Instant> = None;
+         let want_stdout = command.capture_stdout;
+         let want_stderr = command.capture_stderr;
+         // The request's own send is under the deadline too: a guest that

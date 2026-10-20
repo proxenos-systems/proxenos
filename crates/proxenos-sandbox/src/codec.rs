@@ -227,6 +227,7 @@ fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
         wasi_features: Some(features_to_proto(&spec.wasi_features)),
         label: spec.label.clone(),
         recipe_content_hash: spec.recipe_content_hash.clone(),
+        recipe_id: spec.recipe_id.clone(),
         name_hint: spec.name_hint.clone(),
         policy,
     }
@@ -277,6 +278,7 @@ fn proto_to_spec(p: proto::SandboxSpecProto) -> Result<SandboxSpec, SandboxError
         wasi_features,
         label: p.label,
         recipe_content_hash: p.recipe_content_hash,
+        recipe_id: p.recipe_id,
         name_hint: p.name_hint,
     })
 }

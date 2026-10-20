@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/linux.rs b/crates/proxenos-agent-entrypoint/src/linux.rs
+index 63718d71..8956a52d 100644
+--- a/crates/proxenos-agent-entrypoint/src/linux.rs
++++ b/crates/proxenos-agent-entrypoint/src/linux.rs
+@@ -1334,7 +1334,7 @@ fn control_loop(
+                     // every process this one may signal, which in the
+                     // sandbox's PID namespace (or VM) is the sandbox.
+                     unsafe {
+-                        libc::kill(-1, req.signal);
++                        libc::kill(0, req.signal);
+                         libc::kill(libc::getpid(), req.signal);
+                     }
+                 } else {

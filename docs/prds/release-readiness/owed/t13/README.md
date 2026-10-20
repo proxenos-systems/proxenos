@@ -7,19 +7,19 @@
 
 **[02](./02-the-mesh-does-not-reconnect-after-a-network-move.md)** the mesh does not reconnect after a network move — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/03: unfiled -->
+**[03](./03-a-dead-clients-session-waits-on-its-in-flight-exec.md)** a dead client's session waits on its in-flight exec — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/04: unfiled -->
+**[04](./04-a-revoke-does-not-end-an-open-egress-tunnel.md)** a revoke does not end an open egress tunnel — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/05: unfiled -->
+**[05](./05-no-revisions-table-for-a-launched-recipes-values.md)** no revisions table for a launched recipe's values — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/06: unfiled -->
+**[06](./06-recipe-updated-is-appended-after-the-update-commits.md)** `recipe.updated` is appended after the update commits — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/07: unfiled -->
+**[07](./07-the-collection-refusal-is-lexical.md)** the collection refusal is lexical — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/08: unfiled -->
 
-<!-- owed/release-readiness/t13/09: unfiled -->
+**[09](./09-the-apps-cached-lifecycle-cap-can-be-a-launchs.md)** the app's cached lifecycle capability can be a launch's — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/10: unfiled -->
 
