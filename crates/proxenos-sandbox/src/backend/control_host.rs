@@ -854,8 +854,11 @@ impl ControlHost {
 /// clock's SIGTERM grace (`supervisor_task.rs` `WALL_CLOCK_GRACE`).
 #[cfg(not(test))]
 const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+// One second under test: wide enough that a test's own audit appends never
+// reach it, so a bound of `wall + EXEC_STOP_GRACE` separates "no stop
+// attempted" from any stop (each attempt costs at least one grace).
 #[cfg(test)]
-const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Stop an exec past its wall time: `SignalRequest{exec_id}` with SIGTERM,
 /// then SIGKILL, each followed by up to [`EXEC_STOP_GRACE`] for the exit
@@ -3158,13 +3161,15 @@ mod tests {
             .exec_in(rig.pass, rig.sandbox_id, sleep_exec(wall))
             .await
             .unwrap_err();
-        assert!(begun.elapsed() >= wall);
+        // Released at the wall time: any stop attempt (a send parked on the
+        // full queue for a grace) would cost at least one more grace.
+        assert!(begun.elapsed() >= wall && begun.elapsed() < wall + EXEC_STOP_GRACE);
         assert!(
             matches!(&err, SandboxError::Backend(m) if m.contains("did not take the exec request")),
             "a channel fault, not a wall-clock report: {err:?}"
         );
-        // Nothing but the primer ever entered the queue: no request, and no
-        // stop for a command that never started.
+        // Nothing but the primer ever entered the queue: the request's send
+        // was cancelled at the deadline, never enqueued.
         assert!(matches!(
             rig.guest_rx.try_recv(),
             Ok(SandboxControlFrame { body: None })

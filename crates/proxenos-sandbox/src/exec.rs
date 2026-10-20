@@ -35,7 +35,10 @@ pub struct ExecCommand {
     /// After this elapses, the daemon sends the exec [`Signal::Term`]
     /// then [`Signal::Kill`] (with a brief grace each) and reports
     /// [`TerminationReason::WallClockExceeded`](crate::TerminationReason::WallClockExceeded),
-    /// whether or not the guest confirms the exit.
+    /// whether or not the guest confirms the exit. A request the control
+    /// channel never took before the wall time is an error instead
+    /// ([`SandboxError::Backend`](crate::SandboxError::Backend); IPC
+    /// `internal`): the command never started.
     pub wall_time: Duration,
 }
 
