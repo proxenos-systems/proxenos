@@ -22,7 +22,7 @@ but leaves every open one running:
   was opened under a live `SshDial` outlives that grant's revocation.
 
 Neither the revocation's audit rows nor option 3's WARN
-(`warn_if_revoked`, proxy.rs ~560) says a tunnel is still open; the WARN
+(`warn_if_revoked`, proxy.rs ~570) says a tunnel is still open; the WARN
 fires only on a later refused CONNECT.
 
 Nearby mechanisms that do cover their case, for contrast:
