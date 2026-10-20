@@ -2,8 +2,9 @@
 
 This run measures the harness-image design (the coordinator's design copy, `rr-harness-image-design.md`
 §8) on Firecracker (odin) and AVF (mac-dev). It is a measurement only. Product changes lived on a
-scratch splice branch that was never pushed. The HCS tier was **not run (no go)**: the operator was
-away, and mjolnir writes need their `!` lines.
+scratch splice branch that was never pushed. The HCS tier was not run in this session; a separate
+session measured it on mjolnir on 2026-10-20 (`hcs/README.md`). The operator's rulings on both
+halves are in `RULINGS.md`.
 
 Every arm is reported against the design's PROPOSED margin as a reference, not a gate:
 - FC: image ≤ max(1.5× tmpfs, tmpfs + 1.0 s).
