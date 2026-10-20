@@ -1957,6 +1957,27 @@ fn lock_exec_groups(groups: &ExecGroups) -> std::sync::MutexGuard<'_, HashMap<i6
     groups.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// An exec's `ExecGroups` entry, removed when this drops — on every exit
+/// path of `handle_exec_request`, a panic's unwind included (a reader
+/// thread that cannot be created), so no entry outlives its exec.
+struct ExecGroupEntry<'a> {
+    groups: &'a ExecGroups,
+    exec_id: i64,
+}
+
+impl<'a> ExecGroupEntry<'a> {
+    fn insert(groups: &'a ExecGroups, exec_id: i64, pgid: libc::pid_t) -> Self {
+        lock_exec_groups(groups).insert(exec_id, pgid);
+        Self { groups, exec_id }
+    }
+}
+
+impl Drop for ExecGroupEntry<'_> {
+    fn drop(&mut self) {
+        lock_exec_groups(self.groups).remove(&self.exec_id);
+    }
+}
+
 fn signal_exec_group(groups: &ExecGroups, exec_id: i64, signal: i32) {
     let groups = lock_exec_groups(groups);
     if let Some(&pgid) = groups.get(&exec_id) {
@@ -2023,8 +2044,8 @@ fn handle_exec_request(
             return send_exit(&writer, req.exec_id, -1, 0);
         }
     };
-    let pid = child.id() as libc::pid_t;
-    lock_exec_groups(&exec_groups).insert(req.exec_id, pid);
+    // Declared after `claim`, so an unwind drops the entry first.
+    let group_entry = ExecGroupEntry::insert(&exec_groups, req.exec_id, child.id() as libc::pid_t);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -2058,9 +2079,9 @@ fn handle_exec_request(
     drop(claim);
     let _ = stdout_handle.join();
     let _ = stderr_handle.join();
-    // Only now, with the pipes closed (see `ExecGroups`); on every path,
-    // the wait's error one included.
-    lock_exec_groups(&exec_groups).remove(&req.exec_id);
+    // Only now, with the pipes closed (see `ExecGroups`); the wait's error
+    // path included.
+    drop(group_entry);
     let status = waited.map_err(|e| format!("wait: {e}"))?;
 
     let (exit_code, signal) = match status.code() {
@@ -4917,6 +4938,20 @@ mod tests {
             "removed before the exit frame"
         );
         assert_eq!(worker.join().unwrap(), Ok(()));
+    }
+
+    /// The entry goes on an unwind too (a reader thread that cannot be
+    /// created panics inside `handle_exec_request`).
+    #[test]
+    fn an_exec_group_entry_is_removed_when_its_holder_unwinds() {
+        let groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _entry = ExecGroupEntry::insert(&groups, 4, 12345);
+            assert_eq!(lock_exec_groups(&groups).get(&4), Some(&12345));
+            panic!("test: a reader thread that cannot be created");
+        }));
+        assert!(unwound.is_err());
+        assert!(lock_exec_groups(&groups).is_empty());
     }
 
     /// After the leader exits, a backgrounded member still holding the
