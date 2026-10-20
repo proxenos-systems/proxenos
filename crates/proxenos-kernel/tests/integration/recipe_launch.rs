@@ -2286,6 +2286,43 @@ async fn a_launch_refuses_any_role_inside_or_containing_the_collection() {
     );
 }
 
+/// release-readiness T13 (R-12): the collection refusal holds on a tier
+/// where the harness role does NOT bind (a NativeVm launch on the VM-floor
+/// tiers), for a recipe that declares a harness, so the managed-folder
+/// guard's tier arm does not skip it either. Splice: the step placed behind
+/// `if !harness_binds { return }` turns this red.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn the_collection_refusal_holds_where_the_harness_does_not_bind() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let mut vm = two_roles("vm-both");
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+    let err = recipe_launch(
+        &h.kernel,
+        h.user,
+        h.session,
+        id,
+        LaunchParams {
+            host_paths: vec![(MountRole::Workspace, own_folder(&collection, id))],
+        },
+    )
+    .await
+    .expect_err("refused on the VM tier");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::ManagedCollectionPath {
+                role: "workspace",
+                ..
+            })
+        ),
+        "{err}"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty());
+}
+
 /// release-readiness T13 (Q5): the collection's canonical spelling, recorded
 /// beside the configured one, catches a collection-side alias; the own
 /// folder through that spelling is refused with the expected path.

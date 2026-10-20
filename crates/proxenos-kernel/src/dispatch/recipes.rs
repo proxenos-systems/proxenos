@@ -647,6 +647,13 @@ mod tests {
                 error_codes::BAD_REQUEST,
                 "recipe name taken",
             ),
+            // release-readiness T13: a lost compare-and-swap is the caller's
+            // to retry, never a server fault.
+            (
+                E::Stale("the recipe changed since it was loaded"),
+                error_codes::BAD_REQUEST,
+                "the recipe changed since it was loaded",
+            ),
             (
                 E::NotFound("recipe"),
                 error_codes::NOT_FOUND,

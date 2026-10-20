@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 const mod = await import(process.env.LP_PATH ?? "../src/lib/launchPlan.ts");
 
 const role = (o) => ({ role: "workspace", guest_path: "/workspace", read_write: true, known: true,
-  pickable: true, required: true, app_supplied: false, temporary: false, ...o });
+  pickable: true, required: true, managed: false, temporary: false, ...o });
 
 test("an unknown role that binds refuses the launch, naming it", () => {
   const roles = [role(), role({ role: "cache-v9", guest_path: "/cache", known: false, pickable: false })];
@@ -25,7 +25,7 @@ test("an unknown role that is scratch is named, not refused", () => {
 
 test("a KNOWN non-pickable required role is never called unknown", () => {
   // e.g. a future known role the app cannot pick: the refusal keys on
-  // `known`, never on the inferred required && !pickable && !app_supplied.
+  // `known`, never on the inferred required && !pickable && !managed.
   const roles = [role({ role: "future", pickable: false, required: true, known: true })];
   assert.equal(mod.unknownRoleRefusal(roles), null);
 });

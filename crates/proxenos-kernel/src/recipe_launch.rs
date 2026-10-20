@@ -275,6 +275,17 @@ pub async fn recipe_launch(
     // supplied (`launch_realization`'s Harness arm), so `false` is exact.
     let harness_binds = launch_realization(linux, windows, kind, MountRole::Harness, false)
         == MountRealization::HostBind;
+    // release-readiness T13 (R-12): the collection refusal, its own step —
+    // on every tier, for every supplied role, whatever the recipe mounts,
+    // and before any mint. Skipped only when the collection has no location
+    // (kernel-level rigs; an unset HOME/LOCALAPPDATA).
+    if let Some(Ok(collection)) = kernel.harness_collection.get() {
+        let own = proxenos_recipes::harness_folder::payload_path(collection, &recipe.id);
+        let spellings: Vec<PathBuf> = std::iter::once(collection.clone())
+            .chain(kernel.harness_collection_canonical.get().cloned())
+            .collect();
+        harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
+    }
     let managed = managed_harness(kernel, sandboxes, &recipe, harness_binds, &mut params).await?;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
@@ -687,16 +698,12 @@ pub async fn recipe_launch(
 /// The managed harness folder for this launch, if it takes one: supplies
 /// the path when the harness role binds and none was given, and applies the
 /// same coordination to a supplied path that IS this recipe's folder. A path
-/// outside the collection is today's explicit override, untouched.
+/// outside the collection is today's explicit override, untouched. (Any
+/// other path inside or containing the collection was already refused by
+/// the launch's collection step.)
 ///
-/// FIRST, on every tier and whatever the recipe mounts, the collection
-/// refusal (release-readiness T13, R-12): any role's supplied path inside or
-/// containing the collection is refused unless it is the HARNESS role's path
-/// to this recipe's own folder ([`harness_folder::check_supplied_paths`]).
-///
-/// With no collection configured (kernel-level rigs), the refusal has
-/// nothing to test against and an omitted path falls through to
-/// `resolve_launch`'s missing-path refusal.
+/// With no collection configured (kernel-level rigs), an omitted path falls
+/// through to `resolve_launch`'s missing-path refusal.
 async fn managed_harness(
     kernel: &Kernel,
     sandboxes: &dyn SandboxRegistry,
@@ -704,6 +711,9 @@ async fn managed_harness(
     harness_binds: bool,
     params: &mut LaunchParams,
 ) -> Result<Option<(Reservation, PathBuf)>, RecipeLaunchError> {
+    if !harness_binds || !declares_harness(recipe) {
+        return Ok(None);
+    }
     let supplied: Option<PathBuf> = params
         .host_paths
         .iter()
@@ -711,19 +721,11 @@ async fn managed_harness(
         .map(|(_, path)| path.clone());
     let collection = match (kernel.harness_collection.get(), &supplied) {
         (Some(Ok(collection)), _) => collection,
-        (Some(Err(unavailable)), None) if harness_binds && declares_harness(recipe) => {
+        (Some(Err(unavailable)), None) => {
             return Err(HarnessFolderError::CollectionUnavailable(*unavailable).into());
         }
         _ => return Ok(None),
     };
-    let own = proxenos_recipes::harness_folder::payload_path(collection, &recipe.id);
-    let spellings: Vec<PathBuf> = std::iter::once(collection.clone())
-        .chain(kernel.harness_collection_canonical.get().cloned())
-        .collect();
-    harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
-    if !harness_binds || !declares_harness(recipe) {
-        return Ok(None);
-    }
     if supplied
         .as_deref()
         .is_some_and(|path| !harness_folder::inside(path, collection))

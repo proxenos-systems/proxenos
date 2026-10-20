@@ -146,7 +146,7 @@ impl RecipeStore {
         .await
         .map_err(|e| map_unique(e, "an enabled recipe with this name already exists"))?;
         if done.rows_affected() == 0 {
-            return Err(self.lost_race(&r.id).await?);
+            return Err(self.lost_race(&r.id, STALE).await?);
         }
         Ok(crate::hash_of_encoded(&blob))
     }
@@ -170,15 +170,20 @@ impl RecipeStore {
         .await?;
         match row {
             Some((name,)) => Ok((name, crate::hash_of_encoded(expected))),
-            None => Err(self.lost_race(id).await?),
+            None => Err(self.lost_race(id, STALE_REMOVE).await?),
         }
     }
 
-    /// Why a compare-and-swap on `id` matched no row: gone, or changed.
-    async fn lost_race(&self, id: &RecipeId) -> Result<RecipeError, RecipeError> {
+    /// Why a compare-and-swap on `id` matched no row: gone, or changed
+    /// (reported with `stale`, the door's own way out).
+    async fn lost_race(
+        &self,
+        id: &RecipeId,
+        stale: &'static str,
+    ) -> Result<RecipeError, RecipeError> {
         Ok(match self.get_stored(id).await? {
             None => RecipeError::NotFound("recipe"),
-            Some(_) => RecipeError::Stale(STALE),
+            Some(_) => RecipeError::Stale(stale),
         })
     }
 }
@@ -187,6 +192,13 @@ impl RecipeStore {
 /// out.
 pub(crate) const STALE: &str = "the recipe changed since it was loaded, or this client does not \
      know all of its fields; reload it and try again";
+
+/// A remove's lost compare-and-swap: the caller loaded nothing, so the way
+/// out is to send the remove again. The delete stays a compare-and-swap on
+/// the bytes it read (design R-8): it is what makes PR 2's check of those
+/// bytes atomic with the delete.
+pub(crate) const STALE_REMOVE: &str =
+    "the recipe changed while it was being removed; send the remove again";
 
 /// Map a SQLite `UNIQUE`-constraint violation to a typed
 /// [`RecipeError::Conflict`]; any other database error stays a
@@ -228,7 +240,11 @@ mod tests {
         changed.recipe_version = "2".into();
         recipes.update_recipe(&changed, &read).await.unwrap();
         let err = recipes.remove_recipe(&r.id, &read).await.unwrap_err();
-        assert!(matches!(err, RecipeError::Stale(_)), "{err}");
+        // Its own way out: the remove loaded nothing, so "reload" is wrong.
+        assert!(
+            matches!(err, RecipeError::Stale(m) if m == STALE_REMOVE),
+            "{err}"
+        );
         assert_eq!(recipes.get_recipe(&r.id).await.unwrap(), Some(changed));
 
         let now = recipes.get_stored(&r.id).await.unwrap().unwrap();

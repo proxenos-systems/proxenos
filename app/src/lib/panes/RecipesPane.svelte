@@ -4,9 +4,10 @@
      The recipes pane (v1.0/8.5): list/edit/disable over the recipe
      RPCs, async launch via the 8.2 submit door (job-changed events
      drive progress), and the sandbox status section joined through
-     the recipe.launched audit stream. Edit/disable is remove+register
-     daemon-side (no update RPC exists); the form is validated into a
-     domain value BEFORE any mutation, Rust-side. -->
+     the recipe.launched audit stream. Edit/disable is ONE in-place
+     update (tag 104, release-readiness T13) that keeps the recipe's id, a
+     compare-and-swap on the revision the editor loaded; the form is
+     validated into a domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
