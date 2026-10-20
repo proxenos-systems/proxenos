@@ -1150,7 +1150,8 @@ non-interactive `-p` mode through `proxenos://broker` to a local backend:
 proxenos-test-client recipe list | jq -r '.[] | select(.name=="pi") | .id'
 
 # Launch (the returned caps are session-bound — drive launch + exec from ONE
-# session, the e2e-harness shape).
+# session, the e2e-harness shape). A sandbox whose launcher exited is ended
+# with `sandbox destroy <id>` from any owner session.
 proxenos-test-client recipe launch <pi id> --workspace <dir> --harness <dir>
 
 # Exec the entrypoint in non-interactive mode (the operator drives the e2e).
@@ -1786,7 +1787,9 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
    session-bound — a one-shot CLI invocation's session closes on exit and
    cascade-revokes them (including the sandbox's egress re-check); drive
    launch + exec from one session (the e2e harness shape) or issue
-   user-bound capabilities for cross-invocation operation.
+   user-bound capabilities for cross-invocation operation. A sandbox whose
+   launcher exited is ended with `sandbox destroy <id>` from any owner
+   session.
 
 ## Deferred
 
