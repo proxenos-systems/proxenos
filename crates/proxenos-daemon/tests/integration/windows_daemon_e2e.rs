@@ -838,6 +838,7 @@ fn build_dns_inference_spec(policy: &NetworkPolicy, name_hint: &str) -> Vec<u8> 
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: name_hint.to_string(),
         policy: Some(proxenos_capabilities::network_policy_to_proto(policy)),
     }

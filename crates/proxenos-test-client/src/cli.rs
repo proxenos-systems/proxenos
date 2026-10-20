@@ -790,8 +790,9 @@ pub enum RecipeCommand {
         #[arg(long = "ssh", value_name = "HOST[:PORT]")]
         ssh: Vec<String>,
     },
-    /// Remove a recipe by id. Its harness folder, if it has one, is kept: a
-    /// recipe registered later with the same name reuses it.
+    /// Remove a recipe by id. Its harness folder, if it has one, is kept on
+    /// disk and named in the output; no later recipe reaches it (except a
+    /// re-seeded default, which carries the same fixed id).
     Remove { recipe_id: String },
     /// List recipes. Disabled recipes are hidden unless asked for.
     List {
@@ -813,10 +814,13 @@ pub enum RecipeCommand {
     /// container tier, macOS (either tier), Windows `container` —
     /// `--workspace` is required when the recipe declares it, and an omitted
     /// `--harness` uses the recipe's harness folder, which proxd creates on
-    /// first launch and keeps: `~/.proxenos/recipes/<name>/harness`
-    /// (`%LOCALAPPDATA%\proxenos-recipes\<name>\harness` on Windows). One
-    /// sandbox at a time uses it on this daemon; `--harness` with another
-    /// folder is the override.
+    /// first launch and keeps: `~/.proxenos/recipes/<recipe id>/harness`
+    /// (`%LOCALAPPDATA%\proxenos-recipes\<recipe id>\harness` on Windows),
+    /// kept across edits of the recipe. One sandbox at a time uses it on this
+    /// daemon; `--harness` with a folder outside that collection is the
+    /// override. Any path inside the collection other than the recipe's own
+    /// harness folder, or one CONTAINING the collection (such as `~` as the
+    /// workspace), is refused.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,

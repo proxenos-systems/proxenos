@@ -40,7 +40,7 @@ so the certs-only re-mint before the certs lapse 2026-11-14 (owed by
 2026-11-07; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.29.0** (the
+Registered audit kinds total **61**; workspace version **0.29.0** (the
 gortyn/phase-6 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
@@ -138,7 +138,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **60** (test `proto_audited_markers_match_registered_kinds`; the
+  total **61** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
@@ -227,9 +227,13 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
 - Every guest mount path is validated at create (registry + each backend door;
-  recipes at register and launch): absolute, normal form, not `/` nor at or
-  under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
+  recipes at register, update and launch): absolute, normal form, not `/` nor at
+  or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
   whitespace — refused, never rewritten.
+- A recipe launch refuses any role's host path inside or containing the
+  managed harness collection, unless it is the HARNESS role's path to the
+  recipe's own folder (lexical; configured + canonical collection spelling).
+  Stricter than N12's warn on purpose; raw create is unchecked (not a boundary).
 - A VM-tier env literal is ONE kernel-cmdline token to both readers (R24): no
   whitespace, control, `"`, or character whose UTF-8 holds a byte the guest
   kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
@@ -306,8 +310,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `allow_hosted` (guard tests each); per-adapter probe rules are normative in
   invariants.md.
 - Harness recipes: `recipe_launch` pre-issues EXACTLY the recipe's declared
-  grants — never an unbounded factory; the 3 `recipe.*` kinds are append-only;
-  the default seed is silent + sentinel-gated.
+  grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
+  a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
+  CAS on the loaded content hash); the default seed is silent + sentinel-gated.
 - Tier-aware role mounts are per-ROLE; the seeded brokered recipes request the
   VM floor, the interactive + `register` variants pin container.
 

@@ -1405,6 +1405,10 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   (fails when every `native_vm` is temporary) and `a_case_twin_is_refused_and_the_exact_name_is_reused`
   plus `the_target_refuses_before_it_builds_and_reuses_the_exact_name` (both
   fail with the case fold replaced by equality).
+  Superseded by release-readiness T13 (0268), 2026-10-19: proxd owns the
+  harness folder, `<collection>/<recipe id>/harness` (the app supplies none
+  and keeps no name rule, case check or creation code), and the remembered
+  workspace is keyed by the recipe id.
 - **0142, the cheapest + option C (T4 panes, 2026-10-13):** the editor edits
   SSH destinations, Require virtualized and Signing approval, says beside
   Save that a save re-registers under a new id, and both descriptor writes
@@ -1417,6 +1421,8 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   toggle door's guard removed, which reaches the daemon), and
   `recipe_json_prints_limits_and_extra_env` (fails with `pids_max` printed
   raw).
+  Superseded by release-readiness T13 (0268), 2026-10-19: the hint says a
+  save keeps the id and refuses a stale load.
 - **0213, the records half (T4 panes, 2026-10-13):** a Signing keys table at
   the top of Grants pivots decoded ssh-signing bindings by fingerprint,
   keeping each record whole, with "Would it ask here?" in the matrix words;
@@ -1574,6 +1580,11 @@ registered in `results/evidence-registry.json`.)*
   Found on the way and filed: `future/0249` (an HCS degraded row destroyed
   as `Killed` without a stop) and `future/0255` (stopping the Windows seat
   task leaves its proxd running).
+  Superseded by release-readiness T13 (0268), 2026-10-19: the folder is
+  keyed by the stable recipe id, and R-12's collection refusal (any role's
+  path inside or containing the collection, except the HARNESS role's own
+  folder) replaces the name guard and the case-collision refusals; the
+  placement refusal stands.
 
 *Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
 T9's block above: the item below is indexed by `results/T7d.jsonl`,

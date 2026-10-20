@@ -164,8 +164,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `agent.request` and `agent.connection_closed`, gortyn/3.2 — parsed request
   metadata and connection termination, never protocol bodies). gortyn/phase-6
   added NO kind (the total stays 60): it appended fields to `grant.allowed`
-  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet). New
-  kinds extend the registry; they never rename or renumber.
+  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet) → **61** (+1
+  `recipe.updated`, release-readiness T13: the diff of an in-place recipe update; no verdict
+  field). New kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
   all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
@@ -510,7 +511,11 @@ See also `docs/architecture/capabilities.md`,
   mode-switching RPC, the tag-91 contract verbatim: every refusal answers in
   RPC mode before any switch; `SshKnownHosts`=103 — the `KnownHostsCommand`
   read of the pin store, `SystemMetadata`-gated like the local audit read, a
-  LOCAL read absent from the a2a vocabulary; full text in the mesh section).
+  LOCAL read absent from the a2a vocabulary; full text in the mesh section);
+  **release-readiness T13's in-place recipe update occupies 104**
+  (`UpdateRecipe`=104 — `RecipeManage`-gated like 80–84, a compare-and-swap on
+  the content hash the caller loaded, appending `recipe.updated`; full text in
+  the recipe section).
   The network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
@@ -613,9 +618,15 @@ See also `docs/architecture/capabilities.md`,
   append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
-  `SandboxSpecProto.recipe_content_hash = 11`, `RecipeProto.agent_brokering = 25`
+  `SandboxSpecProto.recipe_content_hash = 11`, `SandboxSpecProto.recipe_id = 12`
+  (release-readiness T13) — launch-established provenance like field 11: only
+  `recipe_launch` sets it, and the raw create door clears both before the shared core;
+  the approval sheet looks a sandbox's recipe up by it — `RecipeProto.agent_brokering = 25`
   after `reserved 15 to 24`, `SandboxCreatedPayload.recipe_content_hash = 9`,
-  `RecipeLaunchedPayload.recipe_content_hash = 8`, and the metadata READ
+  `RecipeLaunchedPayload.recipe_content_hash = 8`, release-readiness T13's
+  `RecipeRegisteredPayload.recipe_content_hash = 4` / `kind_requested = 5`,
+  `RecipeLaunchedPayload.kind_requested = 9` and `RecipeRemovedPayload.recipe_content_hash = 3`,
+  and the metadata READ
   `SandboxSummary.recipe_content_hash = 13` — a read-time projection of the
   spec BLOB's field 11 on List and Get, never a column, empty for raw
   creates; pinned by `sandbox_summary_carries_the_recipe_hash_on_get_and_list`
@@ -1183,7 +1194,7 @@ See also `docs/architecture/sandboxing.md`,
   so an admitted path can still reach a reserved directory through the image
   (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
   Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
-  at the writer door (`insert_recipe`) and at
+  at the writer doors (`insert_recipe` and the in-place update) and at
   `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
   `validate()` and a pre-rule row must still list (the P5-1a pattern); the
   refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
@@ -1198,6 +1209,35 @@ See also `docs/architecture/sandboxing.md`,
   `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- **A recipe launch refuses a host path inside or containing the managed harness
+  collection, except the HARNESS role's own folder.** `recipe_launch` tests every supplied
+  `(role, path)`, read-only included, before any capability is minted. A path inside
+  `<collection>/` (`~/.proxenos/recipes`; `%LOCALAPPDATA%\proxenos-recipes` on Windows) or
+  an ancestor of it (`~`, `~/.proxenos`, `/`, `/Users` (macOS), `/home` (Linux);
+  `C:\Users\<you>`, `%LOCALAPPDATA%`) is refused `bad_request`, the message naming the
+  fix ("choose a folder that does not contain <collection>"), unless it is the HARNESS
+  role's path to this recipe's own folder `<collection>/<recipe id>/harness` (mutual
+  `inside`, configured spelling only: the path the launch plans and reserves). Any other
+  role naming that folder is refused, which keeps the one-sandbox-per-folder reservation
+  whole.
+  The comparison folds as `harness_folder::inside` does and runs against the collection's
+  configured AND canonical spellings (the runtime-dir precedent), so a collection-side alias
+  is caught; a caller-side one (a symlink, a Windows short name, a `/proc/self/root` path,
+  …) is not, and an identity test is owed for when a launch-only principal is built
+  (`owed/release-readiness/t13/07`). It is deliberately stricter than N12, which only WARNS
+  on a bind containing the state directory: here the paths are the daemon's own and the
+  operator's, and a spurious refusal names its way out. The collection follows proxd's own
+  `HOME`/`LOCALAPPDATA`, so a relocated collection widens what is refused; with no location
+  the check is skipped. Raw create (`CreateSandbox`) is not checked: the lifecycle
+  capability already admits any host path and the owner session holds both, so this is a
+  safety rail against a mistaken launch path (a home-directory workspace above all) and a
+  future launch-only principal, not a boundary against the session holder. Pinned by
+  `check_supplied_paths`' unit table in `proxenos-kernel/src/harness_folder.rs`
+  (`any_role_inside_the_collection_is_refused_but_the_own_harness`,
+  `a_path_containing_the_collection_is_refused_for_every_role`,
+  `the_canonical_spelling_is_tested_and_never_exempts`, `the_refusal_is_lexical`) and at
+  the launch by `a_launch_refuses_any_role_inside_or_containing_the_collection` and
+  `the_canonical_collection_spelling_is_tested_too`.
 - **A literal env entry rides a VM guest's kernel command line only as ONE token to
   both of its readers (R24).** The Firecracker, AVF and HCS backends carry each
   `EnvValue::Literal` as a `proxenos.env.<i>=NAME=value` token on the guest kernel
@@ -2419,14 +2459,22 @@ See also `docs/architecture/sandboxing.md`,
   unit-tested in `proxenos-capabilities`), and `map_recipe_error_to_wire` /
   `map_recipe_launch_error_to_wire` are explicit matches whose catch-alls warn and map to
   `internal` (the `map_pool_error_to_wire` precedent).
-- **The three `recipe.*` audit kinds and their semantics are append-only.**
-  `recipe.registered` / `recipe.removed` (operator-driven, session-attributed) and
-  `recipe.launched` (links recipe id → name → sandbox id → the three issued capability ids).
-  Parity with the `sandbox.*` / `network.*` / `backend.*` / `pool.*` kind rules; these three
-  are the recipe slice of the audit-kind total. The daemon's default-recipe seed is
-  deliberately SILENT (no audit — a startup system action, the capability-template-seed
-  precedent) and gated on the `<state_dir>/default-recipes.seeded` sentinel so an
-  operator-deleted default never returns on restart.
+- **The four `recipe.*` audit kinds and their semantics are append-only.**
+  `recipe.registered` / `recipe.updated` / `recipe.removed` (operator-driven,
+  session-attributed) and `recipe.launched` (links recipe id → name → sandbox id → the three
+  issued capability ids). `recipe.updated` is the DIFF of one in-place update (`UpdateRecipe`,
+  tag 104; the id never changes): the prior and new content hash, every changed descriptor
+  field named from an append-only vocabulary, and old → new values for the fields classified
+  value-recorded — set fields as added/removed member texts, one-to-one; `extra_env` by NAME
+  only. It carries no verdict on whether the edit widened anything; one may be added later as
+  append-only fields. Every descriptor field is classified value-recorded or changed-only,
+  and a field without a classification fails the build. Parity with the `sandbox.*` /
+  `network.*` / `backend.*` / `pool.*` kind rules; these four are the recipe slice of the
+  audit-kind total. The daemon's default-recipe seed is deliberately SILENT (no audit — a
+  startup system action, the capability-template-seed precedent) and gated per seed
+  generation on its own `<state_dir>/default-recipes*.seeded` sentinel, so an
+  operator-deleted default never returns on restart (a NEW generation in a later build seeds
+  its defaults once more).
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.

@@ -270,4 +270,9 @@ pub struct SandboxSpec {
     /// SHA-256 of the canonical recipe descriptor at launch. Empty for legacy
     /// or direct creates. Only recipe_launch establishes this provenance.
     pub recipe_content_hash: String,
+    /// The launching recipe's stable id (release-readiness T13, `future/0268`
+    /// R-5): what the approval sheet looks the recipe up by. Empty for legacy
+    /// or direct creates; only recipe_launch sets it, and the raw create door
+    /// clears it with the hash.
+    pub recipe_id: String,
 }
