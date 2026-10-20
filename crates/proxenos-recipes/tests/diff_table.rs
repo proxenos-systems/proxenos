@@ -213,6 +213,38 @@ fn destinations_record_one_member_per_record() {
     assert_eq!(d.changes[0].removed.len(), 1, "{d:?}");
 }
 
+/// One-to-one inside a record: the same ports (or protocols) in another
+/// order are a distinct record, so a reorder reads as removed + added and is
+/// never an empty diff. The deterministic twin of the proptest's
+/// `distinct_destinations_never_share_a_text` (which samples this pair too
+/// rarely to catch a sorted member text at its case count). Splice: sorting
+/// the ports in `destination_text` turns this red.
+#[test]
+fn a_reorder_inside_a_destination_is_a_distinct_member() {
+    let reordered = |ports: Vec<u16>, protocols: Vec<Protocol>| {
+        AllowedDestination::new(DnsHostPattern::parse("a.com").unwrap(), ports, protocols).unwrap()
+    };
+    for (old, new) in [
+        (
+            reordered(vec![80, 443], vec![Protocol::Https]),
+            reordered(vec![443, 80], vec![Protocol::Https]),
+        ),
+        (
+            reordered(vec![443], vec![Protocol::Https, Protocol::Http]),
+            reordered(vec![443], vec![Protocol::Http, Protocol::Https]),
+        ),
+    ] {
+        let d = diff(
+            &edited(|r| r.network_policy.allowed_destinations = vec![old.clone()]),
+            &edited(|r| r.network_policy.allowed_destinations = vec![new.clone()]),
+        );
+        only(&d, "network_policy.allowed_destinations");
+        assert_eq!(d.changes[0].added.len(), 1, "{d:?}");
+        assert_eq!(d.changes[0].removed.len(), 1, "{d:?}");
+        assert_ne!(d.changes[0].added, d.changes[0].removed, "{d:?}");
+    }
+}
+
 #[test]
 fn credentials_record_id_operation_and_env_name() {
     let id = CredentialId(Uuid::from_u128(7));
