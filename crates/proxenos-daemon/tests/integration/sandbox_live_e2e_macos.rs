@@ -1972,3 +1972,33 @@ async fn live_macos_guest_without_pids_max_still_caps_exec_memory() -> Result<()
     sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
     Ok(())
 }
+
+/// owed/release-readiness/t13/03 end to end on a real daemon: the shipped
+/// CLI's sync exec (`sleep 120`, no wall time) is killed mid-run, and its
+/// session closes within seconds (`common::assert_killed_cli_closes_its_session`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_killed_cli_closes_its_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping live_macos_killed_cli_closes_its_session: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![],
+        vec![],
+        minimal_limits(),
+        "live-macos-dead-cli",
+        "live_macos_killed_cli_closes_its_session",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    // The control channel is up before the CLI's exec (a VM boots first).
+    sandbox_exec_when_ready(&mut d, &sandbox_id, &sh_check("true"), &exec_cap).await?;
+    assert_killed_cli_closes_its_session(&mut d, &sandbox_id, "AVF").await
+}

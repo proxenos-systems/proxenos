@@ -81,7 +81,10 @@ fn next_id() -> u64 {
 /// proxd's sibling in target/<profile>/; `cargo build -p proxenos-hcs-helper`
 /// must have run first (the Mjolnir runbook builds the whole chain).
 struct DaemonProcs {
-    helper: Child,
+    /// `None` when the run uses the installed `proxenos-hcs-helper` service
+    /// (`PROXENOS_E2E_USE_INSTALLED_HELPER=1`), which already serves the
+    /// default helper pipe.
+    helper: Option<Child>,
     proxd: Child,
     _state_dir: TempDir,
 }
@@ -90,19 +93,17 @@ impl DaemonProcs {
     /// Force-terminate both children regardless of outcome (no SIGTERM on Windows).
     async fn kill(mut self) {
         let _ = self.proxd.kill().await;
-        let _ = self.helper.kill().await;
+        if let Some(mut helper) = self.helper {
+            let _ = helper.kill().await;
+        }
     }
 }
 
-async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
-    let daemon_bin = env!("CARGO_BIN_EXE_proxd");
-    let helper_bin = Path::new(daemon_bin)
-        .parent()
-        .expect("proxd bin has a parent dir")
-        .join("proxenos-hcs-helper.exe");
+/// The privileged helper as a console child, ACL'd to the test user's SID.
+async fn spawn_console_helper(helper_bin: &Path) -> Result<Child> {
     let helper_sid =
         proxenos_hcs::current_user_sid().context("resolve current user SID for the helper ACL")?;
-    let helper = Command::new(&helper_bin)
+    let helper = Command::new(helper_bin)
         .arg("console")
         .arg("--allow-sid")
         .arg(&helper_sid)
@@ -117,6 +118,20 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
         })?;
     // Let the helper bind its pipe before proxd first delegates (at create()).
     tokio::time::sleep(Duration::from_secs(1)).await;
+    Ok(helper)
+}
+
+async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
+    let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+    let helper_bin = Path::new(daemon_bin)
+        .parent()
+        .expect("proxd bin has a parent dir")
+        .join("proxenos-hcs-helper.exe");
+    let helper = if std::env::var_os("PROXENOS_E2E_USE_INSTALLED_HELPER").is_some() {
+        None
+    } else {
+        Some(spawn_console_helper(&helper_bin).await?)
+    };
 
     // A FRESH state-dir so this test account's named-pipe peer is seeded as the
     // owner (a dir already holding a user with a different uid_or_sid refuses
@@ -1238,4 +1253,155 @@ async fn wait_for_pool(
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// owed/release-readiness/t13/03 end to end on Windows (the named-pipe
+/// peer): the shipped CLI's sync exec (`sleep 120`, no wall time) is killed
+/// mid-run, and its session closes `client_disconnect` within seconds, with
+/// `sandbox.exec_failed{client_disconnected}` before `capability.revoked`
+/// before that `session.closed`. Same opt-in as the suite; with
+/// PROXENOS_E2E_USE_INSTALLED_HELPER=1 it uses the installed helper service.
+#[tokio::test]
+async fn windows_daemon_killed_cli_closes_its_session() -> Result<()> {
+    if !opt_in() {
+        eprintln!(
+            "skipping windows_daemon_killed_cli_closes_its_session: set \
+             PROXENOS_RUN_WINDOWS_DAEMON_E2E=1 on an HCS host"
+        );
+        return Ok(());
+    }
+    let procs = spawn_helper_and_proxd().await?;
+    let outcome = run_killed_cli().await;
+    procs.kill().await;
+    outcome
+}
+
+async fn run_killed_cli() -> Result<()> {
+    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+    send_open_session(&mut conn).await?;
+    let caps = send_list_capabilities(&mut conn, "session").await?;
+    let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        limits: Some(minimal_limits()),
+        mounts: vec![],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: String::new(),
+        recipe_content_hash: String::new(),
+        recipe_id: String::new(),
+        name_hint: "windows-dead-cli".into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let sandbox_id = send_sandbox_create(&mut conn, &spec, &lifecycle_cap, "")
+        .await?
+        .sandbox_id;
+    // Each CLI invocation is its own session: a user-bound exec grant.
+    let body = round_trip(
+        &mut conn,
+        proto::client_frame::Body::IssueCapability(proto::IssueCapabilityRequest {
+            grant_payload: encode_grant(&CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec!["*".into()],
+            }),
+            binding: "user".into(),
+            expires_at: String::new(),
+            label: "t13-03-e2e".into(),
+        }),
+    )
+    .await?;
+    let exec_cap = match body {
+        proto::server_frame::Body::IssueCapability(r) => r.capability_id,
+        other => bail!("unexpected: {other:?}"),
+    };
+    wait_until_ready(&mut conn, &sandbox_id, &exec_cap, Duration::from_secs(60)).await?;
+
+    let count = |r: &proto::QueryAuditLogResponse| r.entries.len();
+    let started_before = count(&send_query_audit(&mut conn, "sandbox.exec_started").await?);
+    let closed_before = count(&send_query_audit(&mut conn, "session.closed").await?);
+    let cli = Path::new(env!("CARGO_BIN_EXE_proxd"))
+        .parent()
+        .expect("proxd bin has a parent dir")
+        .join("proxenos-test-client.exe");
+    let mut child = Command::new(&cli)
+        .args([
+            "sandbox",
+            "exec",
+            &sandbox_id,
+            "--exec-cap",
+            &exec_cap,
+            "--arg=/bin/sh",
+            "--arg=-c",
+            "--arg=sleep 120",
+            "--wall-time-ms",
+            "0",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("spawn {} (build proxenos-test-client first)", cli.display()))?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count(&send_query_audit(&mut conn, "sandbox.exec_started").await?) == started_before {
+        if let Some(status) = child.try_wait()? {
+            bail!("HCS: the CLI exited before its exec started ({status})");
+        }
+        if Instant::now() >= deadline {
+            bail!("HCS: the CLI's exec never started");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    child.kill().await.context("kill the CLI")?;
+    let killed_at = Instant::now();
+    let closed = loop {
+        let r = send_query_audit(&mut conn, "session.closed").await?;
+        if count(&r) > closed_before {
+            break r.entries.last().cloned().expect("a new session.closed");
+        }
+        if killed_at.elapsed() >= Duration::from_secs(60) {
+            bail!("HCS: the killed CLI's session is still open 60 s later");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let took = killed_at.elapsed();
+    eprintln!("HCS-E2E-DEAD-CLI: kill -> session.closed in {took:?} (exec: sleep 120, no wall)");
+    let reason = audit_proto::SessionClosedPayload::decode(closed.payload.as_slice())?.close_reason;
+    anyhow::ensure!(
+        reason == "client_disconnect",
+        "HCS: close reason {reason:?}"
+    );
+    anyhow::ensure!(
+        took < Duration::from_secs(15),
+        "HCS: the session closed {took:?} after the kill, not well before the command's end"
+    );
+
+    let all = send_query_audit(&mut conn, "").await?.entries;
+    let failed = all
+        .iter()
+        .filter(|e| e.event_kind == "sandbox.exec_failed")
+        .find(|e| {
+            audit_proto::SandboxExecFailedPayload::decode(e.payload.as_slice())
+                .is_ok_and(|p| p.reason == "client_disconnected")
+        })
+        .context("HCS: no exec_failed{client_disconnected} row")?;
+    let revoked_between = all
+        .iter()
+        .filter(|e| {
+            e.event_kind == "capability.revoked"
+                && e.sequence > failed.sequence
+                && e.sequence < closed.sequence
+        })
+        .count();
+    anyhow::ensure!(
+        failed.sequence < closed.sequence && revoked_between > 0,
+        "HCS: expected exec_failed (#{}) < capability.revoked x N ({revoked_between}) < \
+         session.closed (#{})",
+        failed.sequence,
+        closed.sequence
+    );
+    send_sandbox_destroy(&mut conn, &sandbox_id, &lifecycle_cap).await?;
+    Ok(())
 }
