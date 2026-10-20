@@ -1754,7 +1754,7 @@
       <p class="hint tight">
         {editingIsNew
           ? "Registering gives this recipe its id."
-          : "Saving re-registers this recipe under a new id. Anything changed from the CLI since you opened this is replaced by what you see here."}
+          : "Saving keeps this recipe's id and its harness folder. If the recipe changed since you opened it, the save is refused: reload it and edit again."}
       </p>
     </div>
     <div class="actions">
