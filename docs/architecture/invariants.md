@@ -3110,6 +3110,8 @@ following are normative. *Amended 2026-09-28 (gortyn/phase-5, by the operator's 
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
   composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
@@ -3305,6 +3307,8 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
