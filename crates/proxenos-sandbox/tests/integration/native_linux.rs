@@ -2540,10 +2540,7 @@ async fn exec_per_exec_wall_clock() {
                         wall_time: wall,
                     },
                 );
-                match tokio::time::timeout(wall + Duration::from_secs(20), fut).await {
-                    Err(_) => Err(format!("exec_in({argv:?}) never returned")),
-                    Ok(r) => r.map_err(|e| format!("exec_in({argv:?}): {e:?}")),
-                }
+                crate::exec_wall_clock::capped(argv, wall, fut).await
             })
         },
         &|| {

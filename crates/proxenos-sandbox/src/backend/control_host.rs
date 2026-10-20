@@ -504,7 +504,10 @@ impl ControlHost {
     ) -> Result<ExecutionReport, SandboxError> {
         let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
         let argv_hash = sha256_argv_hash(&command.argv);
-        let wall_time_ms = command.wall_time.as_millis() as u64;
+        // Rounded UP, so a sub-millisecond wall time (still a deadline,
+        // below) never rides the wire or the audit as `0` ("disabled").
+        let wall_time_ms =
+            u64::try_from(command.wall_time.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX);
 
         // Register active-exec slot BEFORE sending the request.
         // Lift the channel out and drop the read guard BEFORE taking
@@ -519,7 +522,7 @@ impl ControlHost {
         let Some(ch) = ch else {
             return Err(SandboxError::NotFound);
         };
-        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
+        let (sender, mut stdout_rx, mut stderr_rx, mut exit_rx) = {
             let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
             let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
             let (exit_tx, exit_rx) = oneshot::channel();
@@ -602,7 +605,7 @@ impl ControlHost {
         match sent {
             Some(Ok(())) => {}
             Some(Err(_)) => {
-                self.cleanup_active_exec(sandbox_id, exec_id).await;
+                ch.active_execs.lock().await.remove(&exec_id);
                 self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
                     .await;
                 return Err(SandboxError::Backend(
@@ -621,14 +624,11 @@ impl ControlHost {
                     &format!("wall_time_ms={wall_time_ms}; exec_request not delivered"),
                 )
                 .await;
-                return Ok(ExecutionReport {
-                    exit_code: None,
-                    termination: Some(TerminationReason::WallClockExceeded),
-                    stdout: want_stdout.then(Vec::new),
-                    stderr: want_stderr.then(Vec::new),
-                    wall_time_elapsed: started_at.elapsed(),
-                    peak_memory_bytes: 0,
-                });
+                return Ok(wall_clock_report(
+                    want_stdout.then(Vec::new),
+                    want_stderr.then(Vec::new),
+                    started_at.elapsed(),
+                ));
             }
         }
 
@@ -651,7 +651,6 @@ impl ControlHost {
             buf
         });
 
-        let mut exit_rx = exit_rx;
         let exited = match deadline {
             None => Some((&mut exit_rx).await),
             Some(deadline) => tokio::time::timeout_at(deadline, &mut exit_rx).await.ok(),
@@ -675,19 +674,16 @@ impl ControlHost {
             };
             self.audit_exec_failed(sandbox_id, &argv_hash, "wall_clock", &detail)
                 .await;
-            return Ok(ExecutionReport {
-                exit_code: None,
-                termination: Some(TerminationReason::WallClockExceeded),
-                stdout: want_stdout.then_some(stdout_bytes),
-                stderr: want_stderr.then_some(stderr_bytes),
-                wall_time_elapsed: elapsed,
-                peak_memory_bytes: 0,
-            });
+            return Ok(wall_clock_report(
+                want_stdout.then_some(stdout_bytes),
+                want_stderr.then_some(stderr_bytes),
+                elapsed,
+            ));
         };
         let exit_frame = match exited {
             Ok(f) => f,
             Err(_) => {
-                self.cleanup_active_exec(sandbox_id, exec_id).await;
+                ch.active_execs.lock().await.remove(&exec_id);
                 self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
                     .await;
                 return Err(SandboxError::Backend(
@@ -840,18 +836,22 @@ impl ControlHost {
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
         self.audit.append_or_log(event).await;
     }
+}
 
-    /// Drop an exec's routing slot. The channel is lifted out and the
-    /// read guard dropped before `active_execs` is taken — same
-    /// reasoning as `exec_in` (R21).
-    async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let ch = {
-            let channels = self.live_control_channels.read().await;
-            channels.get(&sandbox_id).cloned()
-        };
-        if let Some(ch) = ch {
-            ch.active_execs.lock().await.remove(&exec_id);
-        }
+/// An exec's report once its wall clock fired: no exit code, whether or
+/// not the guest confirmed the stop.
+fn wall_clock_report(
+    stdout: Option<Vec<u8>>,
+    stderr: Option<Vec<u8>>,
+    wall_time_elapsed: std::time::Duration,
+) -> ExecutionReport {
+    ExecutionReport {
+        exit_code: None,
+        termination: Some(TerminationReason::WallClockExceeded),
+        stdout,
+        stderr,
+        wall_time_elapsed,
+        peak_memory_bytes: 0,
     }
 }
 

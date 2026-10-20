@@ -46,6 +46,19 @@ pub type SignalAllFn<'a> =
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const WALL: Duration = Duration::from_secs(3);
 
+/// One tier's `exec_in`, bounded host-side past the wall time so a guest
+/// that never answers fails the test fast instead of hanging it.
+pub async fn capped<E: std::fmt::Debug>(
+    argv: &[&str],
+    wall: Duration,
+    fut: impl Future<Output = Result<ExecutionReport, E>>,
+) -> Result<ExecutionReport, String> {
+    match tokio::time::timeout(wall + Duration::from_secs(20), fut).await {
+        Err(_) => Err(format!("exec_in({argv:?}) never returned")),
+        Ok(r) => r.map_err(|e| format!("exec_in({argv:?}): {e:?}")),
+    }
+}
+
 fn stdout(r: &ExecutionReport) -> String {
     String::from_utf8_lossy(r.stdout.as_deref().unwrap_or_default()).into_owned()
 }
