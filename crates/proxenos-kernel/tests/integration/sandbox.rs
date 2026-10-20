@@ -56,6 +56,7 @@ fn spec(name_hint: &str) -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "wire-sandbox".into(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: name_hint.into(),
     }
@@ -881,6 +882,9 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
     {
         let mut spec = spec("agent");
         spec.recipe_content_hash = "untrusted-recipe-claim".into();
+        // release-readiness T13: nor by id (the sheet names a sandbox's
+        // recipe by it).
+        spec.recipe_id = "00000000-0000-0000-0000-00000000c1a1".into();
         let capability_id = match index {
             0 => None,
             1 => Some(proxenos_types::CapabilityId(lifecycle.parse().unwrap())),
@@ -927,6 +931,7 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
                 let creates = fake.creates.lock().unwrap();
                 assert_eq!(creates.len(), 1);
                 assert!(creates[0].recipe_content_hash.is_empty());
+                assert!(creates[0].recipe_id.is_empty());
             }
             // gortyn/3.2 (tag 13): the metadata read agrees — a raw create
             // has no provenance to answer.

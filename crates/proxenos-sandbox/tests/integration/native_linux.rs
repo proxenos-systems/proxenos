@@ -366,6 +366,7 @@ fn fixture_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "native_linux integration test".into(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: "test-sandbox".into(),
     }

@@ -522,6 +522,10 @@ fn the_longest_sheet_fits_and_ends_with_the_allowance() {
     let labels = ["l".repeat(LABEL_CAP), "bad label".into()];
     let recipes = [
         current(&"r".repeat(RECIPE_CAP)),
+        RecipeFacts::Edited {
+            hash: "f".repeat(64),
+            name: "r".repeat(RECIPE_CAP),
+        },
         RecipeFacts::Gone {
             hash: "f".repeat(64),
         },
@@ -584,6 +588,7 @@ fn any_string() -> impl Strategy<Value = String> {
 fn any_facts() -> impl Strategy<Value = Facts> {
     let recipe = prop_oneof![
         (any_string(), any_string()).prop_map(|(hash, name)| RecipeFacts::Current { hash, name }),
+        (any_string(), any_string()).prop_map(|(hash, name)| RecipeFacts::Edited { hash, name }),
         any_string().prop_map(|hash| RecipeFacts::Gone { hash }),
         Just(RecipeFacts::NoRecipe),
         Just(RecipeFacts::Unknown {
@@ -751,8 +756,9 @@ fn the_known_hosts_table() {
 // Q05 and the destination, against real records
 // ============================================================================
 
-/// A recipe registry that answers `list_recipes` from a list the test sets
-/// (the store's own table is the kernel's; the sheet reads only this).
+/// A recipe registry that answers `list_recipes` and `get_recipe` from a list
+/// the test sets (the store's own table is the kernel's; the sheet reads only
+/// this).
 #[derive(Default)]
 struct Recipes(std::sync::Mutex<Vec<proxenos_recipes::HarnessRecipe>>);
 
@@ -760,9 +766,9 @@ struct Recipes(std::sync::Mutex<Vec<proxenos_recipes::HarnessRecipe>>);
 impl proxenos_recipes::RecipeRegistry for Recipes {
     async fn get_recipe(
         &self,
-        _: &proxenos_types::RecipeId,
+        id: &proxenos_types::RecipeId,
     ) -> Result<Option<proxenos_recipes::HarnessRecipe>, proxenos_recipes::RecipeError> {
-        unreachable!("the sheet looks recipes up by content hash only")
+        Ok(self.0.lock().unwrap().iter().find(|r| r.id == *id).cloned())
     }
     async fn list_recipes(
         &self,
@@ -861,6 +867,12 @@ impl Rig {
     /// A sandbox row with `label`, launched from a recipe with `hash` (empty:
     /// a raw create), with the capability its foreign key needs.
     async fn sandbox(&self, label: &str, hash: &str) -> SandboxId {
+        self.sandbox_of(label, hash, "").await
+    }
+
+    /// [`Self::sandbox`] launched from the recipe `recipe_id` (the spec's
+    /// field 12, release-readiness T13); empty = a spec from before ids.
+    async fn sandbox_of(&self, label: &str, hash: &str, recipe_id: &str) -> SandboxId {
         use prost::Message as _;
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
@@ -870,6 +882,7 @@ impl Rig {
         let sandbox = SandboxId(uuid::Uuid::new_v4());
         let spec = proxenos_proto::sandbox::SandboxSpecProto {
             recipe_content_hash: hash.to_owned(),
+            recipe_id: recipe_id.to_owned(),
             ..Default::default()
         }
         .encode_to_vec();
@@ -979,6 +992,73 @@ async fn a_recipe_is_named_only_by_its_stored_hash() {
     assert!(
         sheet.contains(&format!("(recipe #{}…)", &hostile_hash[..12])),
         "a name the rule refuses: the hash: {sheet}"
+    );
+}
+
+/// release-readiness T13 (R-5): a spec carrying the recipe id names the
+/// recipe BY ID — still named after an in-place edit (with the stored hash's
+/// prefix and "edited since launch"), Gone once the id is
+/// removed even while another recipe holds the same name, and never named
+/// after a recipe that merely shares the hash under another id. Splice:
+/// falling back to the hash scan for an id-carrying spec turns the edited
+/// case red ("Gone").
+#[tokio::test]
+async fn a_recipe_is_named_by_its_stable_id() {
+    let rig = Rig::new().await;
+    let key_fp = fp(1);
+    let launched = recipe("claude-code", "1");
+    let launched_hash = hash_of(&launched);
+    let id = launched.id.0.to_string();
+    let sandbox = rig.sandbox_of("demo-agent", &launched_hash, &id).await;
+
+    *rig.recipes.0.lock().unwrap() = vec![launched.clone()];
+    let sheet = rig.sheet(sandbox, sshsig(&key_fp), false).await;
+    assert!(
+        sheet.contains(&format!(
+            "for sandbox \"demo-agent\" (recipe claude-code #{}…)",
+            &launched_hash[..12]
+        )),
+        "unedited: {sheet}"
+    );
+
+    // Edited in place: the same id, a new revision.
+    let edited = recipe("claude-code", "2");
+    assert_eq!(edited.id, launched.id);
+    *rig.recipes.0.lock().unwrap() = vec![edited];
+    let sheet = rig.sheet(sandbox, sshsig(&key_fp), false).await;
+    assert!(
+        sheet.contains(&format!(
+            "for sandbox \"demo-agent\" (recipe claude-code #{}…, edited since launch)",
+            &launched_hash[..12]
+        )),
+        "edited: {sheet}"
+    );
+
+    // Removed; a NEW recipe (another id) under the same name, even with the
+    // launched bytes otherwise, is not this one.
+    let impostor = proxenos_recipes::HarnessRecipe {
+        id: proxenos_types::RecipeId(uuid::Uuid::new_v4()),
+        ..launched.clone()
+    };
+    *rig.recipes.0.lock().unwrap() = vec![impostor];
+    let sheet = rig.sheet(sandbox, sshsig(&key_fp), false).await;
+    assert!(
+        sheet.contains(&format!(
+            "for sandbox \"demo-agent\" (recipe #{}…)",
+            &launched_hash[..12]
+        )),
+        "removed: the stored hash only: {sheet}"
+    );
+    assert!(!sheet.contains("claude-code"), "{sheet}");
+
+    // An id that does not parse names nothing.
+    let bad = rig
+        .sandbox_of("demo-agent", &launched_hash, "not-a-uuid")
+        .await;
+    assert!(
+        rig.sheet(bad, sshsig(&key_fp), false)
+            .await
+            .contains("(recipe unknown)")
     );
 }
 

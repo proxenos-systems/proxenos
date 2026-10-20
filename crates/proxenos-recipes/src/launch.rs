@@ -342,6 +342,7 @@ pub fn resolve_launch(
             daemon_host_functions: false,
         },
         label: format!("recipe:{}", recipe.name),
+        recipe_id: recipe.id.0.to_string(),
         recipe_content_hash: crate::content_hash(recipe)?,
         name_hint: recipe.name.clone(),
     };

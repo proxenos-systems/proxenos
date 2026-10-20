@@ -162,6 +162,7 @@ fn make_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "fixture-sandbox".into(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: "task-fixture-agent-0".into(),
     }

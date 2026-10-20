@@ -96,6 +96,7 @@ fn macos_workspace_credential_spec(workspace: &std::path::Path, handle_id: &str)
         wasi_features: None,
         label: "live-e2e macos workspace+credential".into(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: "live-macos-ws-cred".into(),
         policy: None,
     }
@@ -863,6 +864,7 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
             wasi_features: None,
             label: "live-e2e macos egress deny".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-macos-egress".into(),
             policy: Some(policy_proto),
         }
@@ -993,6 +995,7 @@ async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
             wasi_features: None,
             label: "live-e2e macos egress allow".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-macos-egress-allow".into(),
             policy: Some(policy_proto),
         }
@@ -1150,6 +1153,7 @@ async fn live_macos_real_internet_git_clone_allows() -> Result<()> {
             wasi_features: None,
             label: "live-e2e macos real-internet git clone allow".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-macos-git-clone".into(),
             policy: Some(policy_proto),
         }
@@ -1311,6 +1315,7 @@ async fn live_macos_real_internet_git_clone_denies() -> Result<()> {
             wasi_features: None,
             label: "live-e2e macos real-internet git clone deny".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-macos-git-deny".into(),
             policy: Some(policy_proto),
         }
@@ -1571,6 +1576,7 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
             wasi_features: None,
             label: format!("egress-group smoke {}", case.id),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: format!("egress-smoke-{}", case.id.replace('_', "-")),
             policy: Some(policy_proto),
         }

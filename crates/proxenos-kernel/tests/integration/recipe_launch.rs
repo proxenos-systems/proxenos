@@ -55,6 +55,7 @@ pub(crate) struct CreateCall {
     spec_label: String,
     spec_name_hint: String,
     pub(crate) recipe_content_hash: String,
+    pub(crate) recipe_id: String,
     owner: UserId,
     owning_task: Option<TaskId>,
     by_session: SessionId,
@@ -225,6 +226,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
             spec_label: spec.label.clone(),
             spec_name_hint: spec.name_hint.clone(),
             recipe_content_hash: spec.recipe_content_hash.clone(),
+            recipe_id: spec.recipe_id.clone(),
             owner,
             owning_task,
             by_session,
@@ -1333,6 +1335,8 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
         let creates = fake.creates.lock().unwrap();
         assert_eq!(creates.len(), 1);
         assert_eq!(creates[0].recipe_content_hash, hash);
+        // release-readiness T13 (R-5): and the recipe's stable id.
+        assert_eq!(creates[0].recipe_id, id.0.to_string());
         creates[0]
             .spec_mounts
             .iter()
@@ -1381,6 +1385,7 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
     assert_eq!(rows.len(), 1);
     let row = audit_proto::RecipeLaunchedPayload::decode(rows[0].payload.as_slice()).unwrap();
     assert_eq!(row.recipe_content_hash, hash);
+    assert_eq!(row.kind_requested, "native");
 
     // gortyn/3.2 (PRD decision 9): the registry's lifecycle view carries the
     // same hash the two audit rows do (the fake copies it from the spec at

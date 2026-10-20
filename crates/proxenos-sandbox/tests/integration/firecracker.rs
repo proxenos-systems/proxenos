@@ -614,6 +614,7 @@ fn native_vm_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "fc".into(),
+        recipe_id: String::new(),
         recipe_content_hash: String::new(),
         name_hint: "fc".into(),
     }

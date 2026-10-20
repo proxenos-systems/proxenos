@@ -1847,6 +1847,7 @@ fn build_spec_payload(
         wasi_features: None,
         label: label.to_string(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: name_hint.to_string(),
         policy: None,
     };

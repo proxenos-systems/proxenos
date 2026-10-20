@@ -764,6 +764,10 @@ async fn run_dispatch(
             Some(proto::client_frame::Body::LaunchRecipe(req)) => {
                 handle_launch_recipe(&mut ctx, req).await?;
             }
+            // release-readiness T13 (0268): the in-place update, tag 104.
+            Some(proto::client_frame::Body::UpdateRecipe(req)) => {
+                handle_update_recipe(&mut ctx, req).await?;
+            }
             // ---- v1.0/phase-6 (routing engine) ----
             // route_dry_run (read-gated) + alias CRUD (read/manage-gated).
             // PoolManage-gated via the existing pool wrappers (no new grant).

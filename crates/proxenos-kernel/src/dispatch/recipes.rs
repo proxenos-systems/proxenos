@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4).
+//! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4), and the
+//! in-place update, tag 104 (release-readiness T13).
 
 use super::*;
 use crate::harness_folder::HarnessFolderError;
@@ -383,6 +384,82 @@ pub(crate) async fn handle_remove_recipe(
                 request_id,
                 body: Some(proto::server_frame::Body::RemoveRecipe(
                     proto::RemoveRecipeResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+/// Handles `UpdateRecipe` (tag 104, release-readiness T13): a
+/// `RecipeManage`-gated write updating the recipe `recipe.id` names IN PLACE,
+/// a compare-and-swap on `expected_content_hash`. The decode here is
+/// structural; the registry runs the full validation and the writer rules,
+/// and appends `recipe.updated`.
+pub(crate) async fn handle_update_recipe(
+    ctx: &mut DispatchCtx<'_>,
+    req: proto::UpdateRecipeRequest,
+) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
+    if !gate_recipe_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "update_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    let Some(recipe_proto) = req.recipe else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe is required",
+        )
+        .await?;
+        return Ok(());
+    };
+    if req.expected_content_hash.is_empty() {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "expected_content_hash is required: the content hash of the recipe as loaded",
+        )
+        .await?;
+        return Ok(());
+    }
+    // The id names the target and must parse (an empty one does not); the
+    // registry finds the row by it, so it cannot differ from the row's.
+    let recipe = match recipe_codec::proto_to_recipe(recipe_proto) {
+        Ok(r) => r,
+        Err(e) => return map_recipe_error_to_wire(conn, request_id, e).await,
+    };
+    match registry
+        .update_recipe(recipe, &req.expected_content_hash, session_id)
+        .await
+    {
+        Ok(recipe_content_hash) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::UpdateRecipe(
+                    proto::UpdateRecipeResponse {
+                        recipe_content_hash,
+                    },
                 )),
             })
             .await?;

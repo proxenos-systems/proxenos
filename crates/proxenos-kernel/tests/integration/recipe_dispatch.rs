@@ -487,3 +487,133 @@ async fn register_refuses_a_malformed_seat_over_the_wire() {
     drop(conn);
     h.shutdown().await;
 }
+
+fn update_frame(
+    req_id: u64,
+    cap: &str,
+    recipe: Option<proxenos_proto::recipes::HarnessRecipeProto>,
+    expected: &str,
+) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::UpdateRecipe(
+            proto::UpdateRecipeRequest {
+                capability_id: cap.into(),
+                recipe,
+                expected_content_hash: expected.into(),
+            },
+        )),
+    }
+}
+
+/// release-readiness T13: tag 104 over the wire — the gate, the two
+/// required fields, the in-place update (same id, the new revision's hash
+/// back), the stale-token refusal through the recipe-error mapper, and an
+/// unknown id.
+#[tokio::test]
+async fn update_recipe_over_the_wire() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    conn.send(&register_frame(3, &cap, "wire-recipe"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&get_frame(4, &cap, &recipe_id)).await.unwrap();
+    let loaded = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => {
+            proxenos_recipes::codec::proto_to_recipe(r.recipe.unwrap()).unwrap()
+        }
+        other => panic!("expected GetRecipe, got {other:?}"),
+    };
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+    let mut next = loaded.clone();
+    next.recipe_version = "2".into();
+
+    // The gate runs first: an unknown capability is opaque.
+    conn.send(&update_frame(
+        5,
+        &Uuid::new_v4().to_string(),
+        Some(recipe_to_proto(&next)),
+        &loaded_hash,
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "capability not found");
+
+    conn.send(&update_frame(6, &cap, None, &loaded_hash))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 6, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "recipe is required");
+
+    conn.send(&update_frame(7, &cap, Some(recipe_to_proto(&next)), ""))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 7, error_codes::BAD_REQUEST).await;
+    assert!(
+        msg.starts_with("expected_content_hash is required"),
+        "{msg}"
+    );
+
+    conn.send(&update_frame(
+        8,
+        &cap,
+        Some(recipe_to_proto(&next)),
+        &loaded_hash,
+    ))
+    .await
+    .unwrap();
+    let new_hash = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::UpdateRecipe(r)) => r.recipe_content_hash,
+        other => panic!("expected UpdateRecipe, got {other:?}"),
+    };
+    assert_eq!(new_hash, proxenos_recipes::content_hash(&next).unwrap());
+    conn.send(&get_frame(9, &cap, &recipe_id)).await.unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => {
+            let got = proxenos_recipes::codec::proto_to_recipe(r.recipe.unwrap()).unwrap();
+            assert_eq!(got, next, "same id, the new descriptor");
+        }
+        other => panic!("expected GetRecipe, got {other:?}"),
+    }
+
+    // The same save again, from the now-stale token.
+    conn.send(&update_frame(
+        10,
+        &cap,
+        Some(recipe_to_proto(&next)),
+        &loaded_hash,
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 10, error_codes::BAD_REQUEST).await;
+    assert!(
+        msg.starts_with("the recipe changed since it was loaded"),
+        "{msg}"
+    );
+
+    let ghost = proxenos_recipes::HarnessRecipe {
+        id: proxenos_recipes::RecipeId(Uuid::new_v4()),
+        ..next.clone()
+    };
+    conn.send(&update_frame(
+        11,
+        &cap,
+        Some(recipe_to_proto(&ghost)),
+        &new_hash,
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 11, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "recipe not found");
+
+    drop(conn);
+    h.shutdown().await;
+}
