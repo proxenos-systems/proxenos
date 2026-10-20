@@ -13,11 +13,11 @@
 
 **[05](./05-the-per-exec-wall-time-is-not-enforced.md)** the per-exec wall time is not enforced — Owed · defect · medium · cost.
 
-**[06](./06-a-stop-signal-that-beats-the-exec-registration-is-dropped.md)** a per-exec stop signal that beats the exec's registration is dropped — Owed · defect · low · second-opinion.
+**[06](./06-the-micro-vm-tier-refuses-read-only-binds.md)** the micro-VM tier refuses read-only binds — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t7/07: unfiled -->
+**[07](./07-a-long-runtime-dir-fails-sandbox-create-untyped.md)** a long runtime directory fails sandbox create as an untyped error — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/08: unfiled -->
+**[08](./08-a-stop-signal-that-beats-the-exec-registration-is-dropped.md)** a per-exec stop signal that beats the exec's registration is dropped — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t7/09: unfiled -->
 
