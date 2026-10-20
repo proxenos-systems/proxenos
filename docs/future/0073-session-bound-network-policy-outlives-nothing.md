@@ -12,8 +12,8 @@
 > computing while every egress attempt is refused `capability_revoked`. Nothing
 > warns at launch, nothing warns at exec, and the harness sees only a generic
 > connection failure. Discharged under REL-9 by the accepted-risk line
-> (operator, 2026-10-18; §Accepted risk); the owed items t13/03 and t13/04
-> carry what it does not cover.
+> (operator, 2026-10-18; wording corrected 2026-10-19; §Accepted risk); the
+> owed items t13/03 and t13/04 carry what it does not cover.
 
 ## What happens
 
@@ -159,13 +159,15 @@ Four shapes, all on the AVF tier, recorded in
   *As built (release-readiness T13, 2026-10-19):* `sandbox destroy` and
   `sandbox signal` with no `--lifecycle-cap` now use the calling session's
   own owner lifecycle capability, so the CLI ends such an orphan from any
-  owner session (`4c587e32`, `b934dd48`, `654af9bb`).
+  owner session (`4c587e32`, `b934dd48`).
 
 The owner-session destroy T13 shipped covers the last two from the CLI. The
 first is a lifetime question: an attached harness that dies with its client
-leaves a sandbox no one is using, and nothing notices.
+leaves a sandbox no one is using, and nothing notices. The second, a killed
+client's session waiting on its in-flight exec, is
+`owed/release-readiness/t13/03`.
 
-## Accepted risk (operator, 2026-10-18)
+## Accepted risk (operator, 2026-10-18; wording corrected 2026-10-19)
 
 A sandbox's pre-issued grants stay bound to the session that launched it.
 When that session closes, the sandbox runs on: every later egress CONNECT

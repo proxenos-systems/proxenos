@@ -19,7 +19,7 @@
 
 <!-- owed/release-readiness/t13/08: unfiled -->
 
-<!-- owed/release-readiness/t13/09: unfiled -->
+**[09](./09-the-apps-cached-lifecycle-cap-can-be-a-launchs.md)** the app's cached lifecycle capability can be a launch's — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/10: unfiled -->
 
