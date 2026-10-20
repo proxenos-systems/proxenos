@@ -31,9 +31,11 @@ pub struct ExecCommand {
     pub capture_stdout: bool,
     /// Whether the supervisor captures stderr into the report.
     pub capture_stderr: bool,
-    /// Hard wall-clock for this exec invocation. After this
-    /// elapses, the supervisor sends [`Signal::Term`] then
-    /// [`Signal::Kill`] (with a brief grace).
+    /// Hard wall-clock for this exec invocation; zero disables it.
+    /// After this elapses, the daemon sends the exec [`Signal::Term`]
+    /// then [`Signal::Kill`] (with a brief grace each) and reports
+    /// [`TerminationReason::WallClockExceeded`](crate::TerminationReason::WallClockExceeded),
+    /// whether or not the guest confirms the exit.
     pub wall_time: Duration,
 }
 
