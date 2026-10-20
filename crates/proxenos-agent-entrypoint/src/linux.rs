@@ -4965,14 +4965,37 @@ mod tests {
         use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
         let dir = scratch_dir("exec-signal-leaderless");
         let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        // The shell prints its own pid, forks the sleep and exits.
         send_framed(
             &mut daemon,
-            &exec_frame(3, &["sh", "-c", "echo up; sleep 30 &"]),
+            &exec_frame(3, &["sh", "-c", "echo $$; sleep 30 &"]),
         )
         .unwrap();
-        await_up(&mut daemon, 3);
-        // Let the shell exit (it returns right after the fork).
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let leader: libc::pid_t = loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            match frame.body {
+                Some(Body::ExecOutput(out)) if out.exec_id == 3 => {
+                    break String::from_utf8(out.chunk)
+                        .unwrap()
+                        .trim()
+                        .parse()
+                        .unwrap();
+                }
+                Some(Body::ExitFrame(exit)) => panic!("exit before the pid: {exit:?}"),
+                _ => {}
+            }
+        };
+        // Synchronise on the leader being gone (exited and reaped by the
+        // worker's wait), not on a sleep: only then is the sleep a member
+        // that outlives its leader.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::path::Path::new(&format!("/proc/{leader}")).exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the shell never exited"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let sent = std::time::Instant::now();
         send_framed(&mut daemon, &signal_frame(3, libc::SIGTERM)).unwrap();
         let exit = loop {

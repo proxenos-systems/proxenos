@@ -489,13 +489,16 @@ impl ControlHost {
     /// result, not an error, like a signal kill. Once the deadline has
     /// fired the outcome is `WallClockExceeded` even if a natural exit
     /// frame lands during the stop, and the one audit row is
-    /// `sandbox.exec_failed{reason: "wall_clock"}`.
+    /// `sandbox.exec_failed{reason: "wall_clock"}`. A request the channel
+    /// never took before the deadline is an ERROR instead (the command
+    /// never started; the fault is the channel), with the same row.
     ///
     /// Errors:
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
     ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures.
+    /// - `SandboxError::Backend` on connection / channel failures,
+    ///   including a request not taken before its wall time.
     pub(crate) async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
@@ -613,9 +616,12 @@ impl ControlHost {
                 ));
             }
             None => {
-                // The request never reached the guest, so there is nothing
-                // to stop. The slot goes through the channel already held,
-                // not a fresh lookup a concurrent destroy could miss.
+                // The request never reached the guest: the command never
+                // started, and the fault is the channel, not the command — an
+                // error, not a wall-clock report. The deadline is still what
+                // ended the wait, so the row says `wall_clock`. The slot goes
+                // through the channel already held, not a fresh lookup a
+                // concurrent destroy could miss.
                 ch.active_execs.lock().await.remove(&exec_id);
                 self.audit_exec_failed(
                     sandbox_id,
@@ -624,10 +630,8 @@ impl ControlHost {
                     &format!("wall_time_ms={wall_time_ms}; exec_request not delivered"),
                 )
                 .await;
-                return Ok(wall_clock_report(
-                    want_stdout.then(Vec::new),
-                    want_stderr.then(Vec::new),
-                    started_at.elapsed(),
+                return Err(SandboxError::Backend(
+                    "the control channel did not take the exec request before its wall time".into(),
                 ));
             }
         }
@@ -674,11 +678,14 @@ impl ControlHost {
             };
             self.audit_exec_failed(sandbox_id, &argv_hash, "wall_clock", &detail)
                 .await;
-            return Ok(wall_clock_report(
-                want_stdout.then_some(stdout_bytes),
-                want_stderr.then_some(stderr_bytes),
-                elapsed,
-            ));
+            return Ok(ExecutionReport {
+                exit_code: None,
+                termination: Some(TerminationReason::WallClockExceeded),
+                stdout: want_stdout.then_some(stdout_bytes),
+                stderr: want_stderr.then_some(stderr_bytes),
+                wall_time_elapsed: elapsed,
+                peak_memory_bytes: 0,
+            });
         };
         let exit_frame = match exited {
             Ok(f) => f,
@@ -790,7 +797,10 @@ impl ControlHost {
     }
 
     /// Best-effort signal delivery to a sandbox's entrypoint
-    /// (4.4c-1). The entrypoint propagates to all its children.
+    /// (4.4c-1). The entrypoint propagates it to every process in the
+    /// sandbox (`kill(-1)`, then itself): exec children, a finished exec's
+    /// leftovers, PTY attach sessions and `setsid`'d processes alike — so a
+    /// HUP/USR1/USR2 also ends any of them that has no handler for it.
     pub(crate) async fn signal(
         &self,
         pass: CapabilityCheckPass,
@@ -838,23 +848,6 @@ impl ControlHost {
     }
 }
 
-/// An exec's report once its wall clock fired: no exit code, whether or
-/// not the guest confirmed the stop.
-fn wall_clock_report(
-    stdout: Option<Vec<u8>>,
-    stderr: Option<Vec<u8>>,
-    wall_time_elapsed: std::time::Duration,
-) -> ExecutionReport {
-    ExecutionReport {
-        exit_code: None,
-        termination: Some(TerminationReason::WallClockExceeded),
-        stdout,
-        stderr,
-        wall_time_elapsed,
-        peak_memory_bytes: 0,
-    }
-}
-
 /// How long a timed-out exec gets after each stop signal for its exit
 /// frame (send included, so a guest that stopped draining the channel
 /// cannot hold the caller either). Five seconds is the sandbox wall
@@ -895,7 +888,9 @@ async fn stop_timed_out_exec(
             Err(_) => continue,
         }
     }
-    Err("no exit frame after SIGTERM and SIGKILL")
+    // An entrypoint older than per-exec signals ignores both, as does a
+    // stuck guest: the exec may still be running.
+    Err("no exit frame after SIGTERM and SIGKILL; the exec may still be running")
 }
 
 /// Result of a backend's `reconcile_at_startup` pass.
@@ -2993,7 +2988,8 @@ mod tests {
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
         assert_eq!(
             exec_failed_detail(&rig.th.pool).await,
-            "wall_time_ms=200; exit not observed: no exit frame after SIGTERM and SIGKILL"
+            "wall_time_ms=200; exit not observed: no exit frame after SIGTERM and SIGKILL; \
+             the exec may still be running"
         );
     }
 
@@ -3141,12 +3137,12 @@ mod tests {
     }
 
     /// A guest whose `outgoing` queue is already full never takes the
-    /// request: the caller is still released at the wall time (not two
-    /// graces later — nothing was delivered to stop), `WallClockExceeded`,
-    /// one `wall_clock` row, and the routing slot gone.
+    /// request: the caller is released at the wall time with a channel
+    /// fault (the command never started — not `WallClockExceeded`), no stop
+    /// is sent, one `wall_clock` row, and the routing slot gone.
     #[tokio::test]
     async fn a_request_the_guest_never_drains_is_released_at_the_wall_time() {
-        let rig = exec_rig(1).await;
+        let mut rig = exec_rig(1).await;
         let outgoing = rig.th.host.live_control_channels.read().await[&rig.sandbox_id]
             .outgoing
             .clone();
@@ -3156,17 +3152,24 @@ mod tests {
             .unwrap();
         let wall = std::time::Duration::from_millis(200);
         let begun = std::time::Instant::now();
-        let report = rig
+        let err = rig
             .th
             .host
             .exec_in(rig.pass, rig.sandbox_id, sleep_exec(wall))
             .await
-            .unwrap();
-        assert!(begun.elapsed() >= wall && begun.elapsed() < wall + EXEC_STOP_GRACE);
-        assert_eq!(
-            (report.exit_code, report.termination),
-            (None, Some(TerminationReason::WallClockExceeded))
+            .unwrap_err();
+        assert!(begun.elapsed() >= wall);
+        assert!(
+            matches!(&err, SandboxError::Backend(m) if m.contains("did not take the exec request")),
+            "a channel fault, not a wall-clock report: {err:?}"
         );
+        // Nothing but the primer ever entered the queue: no request, and no
+        // stop for a command that never started.
+        assert!(matches!(
+            rig.guest_rx.try_recv(),
+            Ok(SandboxControlFrame { body: None })
+        ));
+        assert!(rig.guest_rx.try_recv().is_err());
         assert!(rig.active_execs.lock().await.is_empty(), "slot released");
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
     }
