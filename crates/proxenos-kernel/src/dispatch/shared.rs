@@ -289,3 +289,21 @@ mod tests {
         assert_eq!(parse_optional_task("not-a-uuid"), Err(()));
     }
 }
+
+#[cfg(test)]
+mod exec_stop_tests {
+    use super::*;
+
+    /// Session close reasons are append-only: each stop cause's is pinned.
+    #[test]
+    fn stop_close_reasons_are_the_pinned_table() {
+        let table = [
+            (ExecStopCause::ClientDisconnected, "client_disconnect"),
+            (ExecStopCause::RequestDuringExec, "request_during_exec"),
+            (ExecStopCause::DaemonShutdown, "daemon_shutdown"),
+        ];
+        for (cause, reason) in table {
+            assert_eq!(stop_close_reason(cause), reason, "{cause:?}");
+        }
+    }
+}

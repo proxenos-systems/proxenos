@@ -148,3 +148,22 @@ pub enum Signal {
     /// SIGUSR2 (user-defined).
     Usr2,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `sandbox.exec_failed` reasons are append-only: each cause's string
+    /// is pinned here, so a rename cannot ship green.
+    #[test]
+    fn exec_stop_cause_reason_strs_are_the_pinned_table() {
+        let table = [
+            (ExecStopCause::ClientDisconnected, "client_disconnected"),
+            (ExecStopCause::RequestDuringExec, "request_during_exec"),
+            (ExecStopCause::DaemonShutdown, "daemon_shutdown"),
+        ];
+        for (cause, reason) in table {
+            assert_eq!(cause.reason_str(), reason, "{cause:?}");
+        }
+    }
+}

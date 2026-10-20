@@ -501,8 +501,9 @@ impl ControlHost {
     /// `sandbox.exec_failed` whose reason is the stop's cause
     /// ([`ExecStopCause::reason_str`](crate::exec::ExecStopCause::reason_str));
     /// a stop already fired before the request is sent never starts the command. An
-    /// exit frame that is already there wins over the stop, and a deadline
-    /// that fired first keeps its `wall_clock` outcome. The caller is gone,
+    /// exit frame that is already there wins over the stop, and while the
+    /// exit is awaited a deadline that fired first keeps its `wall_clock`
+    /// outcome (before the send, a stop ready at the same moment wins). The caller is gone,
     /// so the result is an error nobody reads.
     ///
     /// Errors:
@@ -3465,6 +3466,48 @@ mod tests {
             .await;
         assert_stopped(result);
         assert!(rig.guest_rx.try_recv().is_err(), "no request was sent");
+        assert!(rig.active_execs.lock().await.is_empty(), "slot released");
+        assert_eq!(exec_outcome_rows(&rig.th.pool).await, stopped_row());
+        assert_eq!(
+            exec_failed_detail(&rig.th.pool).await,
+            "exec_request not sent: the command never started"
+        );
+    }
+
+    /// A stop that fires while the request's send is parked on a full queue
+    /// cancels the send: the request is never enqueued, the slot is gone,
+    /// and the row says the command never started.
+    #[tokio::test]
+    async fn a_stop_during_a_parked_send_never_starts_the_command() {
+        let mut rig = exec_rig(1).await;
+        let outgoing = rig.th.host.live_control_channels.read().await[&rig.sandbox_id]
+            .outgoing
+            .clone();
+        outgoing
+            .send(SandboxControlFrame { body: None })
+            .await
+            .unwrap();
+        let stop = ExecStop::new();
+        let exec = rig.th.host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::ZERO),
+            stop.clone(),
+        );
+        let fire = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            stop.stop(ExecStopCause::ClientDisconnected);
+        };
+        let (result, ()) = tokio::join!(exec, fire);
+        assert_stopped(result);
+        assert!(matches!(
+            rig.guest_rx.try_recv(),
+            Ok(SandboxControlFrame { body: None })
+        ));
+        assert!(
+            rig.guest_rx.try_recv().is_err(),
+            "the request was never enqueued"
+        );
         assert!(rig.active_execs.lock().await.is_empty(), "slot released");
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, stopped_row());
         assert_eq!(

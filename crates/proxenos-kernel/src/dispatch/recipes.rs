@@ -615,6 +615,10 @@ pub(crate) async fn handle_launch_recipe(
     )
     .await;
     if gone.is_some() {
+        // Nobody reads the answer now; a kernel fault is still worth a line.
+        if let Err(e) = &outcome {
+            tracing::warn!(error = %e, "launch_recipe: kernel error after its client went away");
+        }
         return Ok(gone);
     }
     match outcome? {

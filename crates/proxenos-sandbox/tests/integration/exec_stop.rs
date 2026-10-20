@@ -90,12 +90,25 @@ pub async fn assert_exec_stop(
     exec_until: &ExecUntilFn<'_>,
 ) {
     let before = exec_failed_rows(audit, sandbox_id).await.len();
+    let count_120 = &[
+        "sh",
+        "-c",
+        "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done \
+         | grep -c '^sleep 120 ' || true",
+    ];
     // The forked `sleep 120` (the trailing `true` keeps the shell from
     // exec-ing it) is the tree the stop must reach.
     let stop = ExecStop::new();
     let run = exec_until(&["sh", "-c", "sleep 120; true"], stop.clone());
     let fire = async {
         tokio::time::sleep(RUN_BEFORE_STOP).await;
+        // Positive control for the scan below: the tree is there to stop.
+        let running = exec_until(count_120, ExecStop::new()).await.unwrap();
+        assert_eq!(
+            stdout(&running).trim(),
+            "1",
+            "{tier}: the exec's sleep runs"
+        );
         stop.stop(ExecStopCause::ClientDisconnected);
         Instant::now()
     };
@@ -121,17 +134,7 @@ pub async fn assert_exec_stop(
     assert_eq!(row.reason, "client_disconnected", "{tier}: {row:?}");
     assert!(row.detail.starts_with("exit observed"), "{tier}: {row:?}");
 
-    let left = exec_until(
-        &[
-            "sh",
-            "-c",
-            "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done \
-             | grep -c '^sleep 120 ' || true",
-        ],
-        ExecStop::new(),
-    )
-    .await
-    .unwrap();
+    let left = exec_until(count_120, ExecStop::new()).await.unwrap();
     assert_eq!(
         stdout(&left).trim(),
         "0",

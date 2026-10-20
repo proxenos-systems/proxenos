@@ -1320,7 +1320,7 @@ async fn run_killed_cli() -> Result<()> {
 
     let count = |r: &proto::QueryAuditLogResponse| r.entries.len();
     let started_before = count(&send_query_audit(&mut conn, "sandbox.exec_started").await?);
-    let closed_before = count(&send_query_audit(&mut conn, "session.closed").await?);
+    let opened_before = count(&send_query_audit(&mut conn, "session.opened").await?);
     let cli = Path::new(env!("CARGO_BIN_EXE_proxd"))
         .parent()
         .expect("proxd bin has a parent dir")
@@ -1354,12 +1354,21 @@ async fn run_killed_cli() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
+    // The CLI's session: the one session opened since the harness's own.
+    let opened = send_query_audit(&mut conn, "session.opened").await?.entries;
+    let [cli_opened] = &opened[opened_before..] else {
+        bail!(
+            "HCS: expected exactly one new session, got {}",
+            opened.len() - opened_before
+        );
+    };
+    let cli_session = cli_opened.actor_session.clone();
     child.kill().await.context("kill the CLI")?;
     let killed_at = Instant::now();
     let closed = loop {
         let r = send_query_audit(&mut conn, "session.closed").await?;
-        if count(&r) > closed_before {
-            break r.entries.last().cloned().expect("a new session.closed");
+        if let Some(e) = r.entries.iter().find(|e| e.actor_session == cli_session) {
+            break e.clone();
         }
         if killed_at.elapsed() >= Duration::from_secs(60) {
             bail!("HCS: the killed CLI's session is still open 60 s later");

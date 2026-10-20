@@ -5087,6 +5087,12 @@ pub async fn assert_killed_cli_closes_its_session(
         }
     };
     let started_before = count("sandbox.exec_started").await?;
+    // The sessions open before the CLI connects (the harness's own): the
+    // CLI's is the one open session not among them.
+    let open_before: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM sessions WHERE closed_at IS NULL")
+            .fetch_all(&pool)
+            .await?;
 
     let mut child = Command::new(&cli)
         .arg("--state-dir")
@@ -5125,11 +5131,17 @@ pub async fn assert_killed_cli_closes_its_session(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let cli_session: String = sqlx::query_scalar(
-        "SELECT id FROM sessions WHERE closed_at IS NULL ORDER BY opened_at DESC LIMIT 1",
-    )
-    .fetch_one(&pool)
-    .await?;
+    let cli_sessions: Vec<String> =
+        sqlx::query_scalar::<_, String>("SELECT id FROM sessions WHERE closed_at IS NULL")
+            .fetch_all(&pool)
+            .await?
+            .into_iter()
+            .filter(|id| !open_before.contains(id))
+            .collect();
+    let [cli_session] = cli_sessions.as_slice() else {
+        anyhow::bail!("{tier}: expected exactly one new open session, got {cli_sessions:?}");
+    };
+    let cli_session = cli_session.clone();
     child.kill().await.context("kill the CLI")?;
     let killed_at = Instant::now();
     let (close_reason, took) = loop {
@@ -5158,8 +5170,8 @@ pub async fn assert_killed_cli_closes_its_session(
     );
 
     // The trail after the kill, in order.
-    let rows: Vec<(i64, String, Vec<u8>)> = sqlx::query_as(
-        "SELECT sequence, event_kind, payload FROM audit_entries \
+    let rows: Vec<(i64, String, Vec<u8>, Option<String>)> = sqlx::query_as(
+        "SELECT sequence, event_kind, payload, actor_session FROM audit_entries \
          WHERE event_kind IN ('sandbox.exec_failed', 'capability.revoked', 'session.closed') \
          ORDER BY sequence",
     )
@@ -5167,8 +5179,8 @@ pub async fn assert_killed_cli_closes_its_session(
     .await?;
     let failed = rows
         .iter()
-        .filter(|(_, k, _)| k == "sandbox.exec_failed")
-        .map(|(seq, _, p)| {
+        .filter(|(_, k, _, _)| k == "sandbox.exec_failed")
+        .map(|(seq, _, p, _)| {
             (
                 *seq,
                 audit_proto::SandboxExecFailedPayload::decode(p.as_slice()),
@@ -5179,13 +5191,14 @@ pub async fn assert_killed_cli_closes_its_session(
         .with_context(|| format!("{tier}: no exec_failed{{client_disconnected}} row"))?;
     let closed_seq = rows
         .iter()
-        .rev()
-        .find(|(_, k, _)| k == "session.closed")
-        .map(|(seq, _, _)| *seq)
-        .with_context(|| format!("{tier}: no session.closed row"))?;
+        .find(|(_, k, _, actor)| {
+            k == "session.closed" && actor.as_deref() == Some(cli_session.as_str())
+        })
+        .map(|(seq, _, _, _)| *seq)
+        .with_context(|| format!("{tier}: no session.closed row for the CLI's session"))?;
     let revoked_between = rows
         .iter()
-        .filter(|(seq, k, _)| k == "capability.revoked" && *seq > failed.0 && *seq < closed_seq)
+        .filter(|(seq, k, _, _)| k == "capability.revoked" && *seq > failed.0 && *seq < closed_seq)
         .count();
     anyhow::ensure!(
         failed.0 < closed_seq && revoked_between > 0,
