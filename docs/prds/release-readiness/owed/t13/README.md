@@ -23,7 +23,7 @@
 
 **[10](./10-a-shutdown-abort-skips-the-session-teardown.md)** a shutdown abort skips the session teardown — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/11: unfiled -->
+**[11](./11-an-async-launch-mints-grants-after-its-session-closed.md)** an async launch mints live grants after its session closed — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/12: unfiled -->
 
