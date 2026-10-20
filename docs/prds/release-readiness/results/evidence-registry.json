@@ -32,9 +32,6 @@
     "T7g": {
       "id_pattern": "t7/\\d{2}",
       "anchor": "*Close texts (2026-10-19, release-readiness/T7g — "
-    },
-    "T7f": {
-      "anchor": "*Close texts (2026-10-20, release-readiness/T7f — "
     }
   }
 }
