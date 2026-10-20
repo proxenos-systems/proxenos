@@ -9,7 +9,7 @@
 
 **[03](./03-a-dead-clients-session-waits-on-its-in-flight-exec.md)** a dead client's session waits on its in-flight exec — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/04: unfiled -->
+**[04](./04-a-revoke-does-not-end-an-open-egress-tunnel.md)** a revoke does not end an open egress tunnel — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/05: unfiled -->
 
