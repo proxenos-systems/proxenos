@@ -81,11 +81,14 @@ the operator beside its cheapest alternative and the cheapest won
    new IPC body. The core checks the current connected session before the
    first mutation on **every descriptor write**: new/edit Save and
    `recipe_set_enabled`, which also removes and re-registers the entire
-   descriptor (`app/src-tauri/src/recipes.rs:493-508`). (As built since
-   release-readiness T13 (0268), 2026-10-19: the toggle and Save are ONE
-   in-place `UpdateRecipe`, a compare-and-swap on the loaded revision;
-   nothing is removed or re-registered.) Disabling the
+   descriptor (`app/src-tauri/src/recipes.rs:493-508`). Disabling the
    frontend Save button alone leaves that destructive toggle unguarded.
+   (As built since release-readiness T13 (0268), 2026-10-19: the toggle
+   and Save are ONE in-place `UpdateRecipe`, a compare-and-swap on the
+   loaded revision; nothing is removed or re-registered, so the toggle is
+   no longer destructive and the remove-and-re-register code the cited
+   lines held is gone. The session and version check on both writes
+   stands.)
    Keep the check and writes on the same locked session. A reconnect or
    daemon switch invalidates an open editor snapshot: keep the draft
    visible, disable Save and offer Reload; do not bless it merely because

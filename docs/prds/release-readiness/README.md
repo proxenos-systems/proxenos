@@ -1580,16 +1580,16 @@ registered in `results/evidence-registry.json`.)*
   Found on the way and filed: `future/0249` (an HCS degraded row destroyed
   as `Killed` without a stop) and `future/0255` (stopping the Windows seat
   task leaves its proxd running).
-
-*Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
-T9's block above: the item below is indexed by `results/T7d.jsonl`,
-registered in `results/evidence-registry.json`.)*
-
   Superseded by release-readiness T13 (0268), 2026-10-19: the folder is
   keyed by the stable recipe id, and R-12's collection refusal (any role's
   path inside or containing the collection, except the HARNESS role's own
   folder) replaces the name guard and the case-collision refusals; the
   placement refusal stands.
+
+*Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
+T9's block above: the item below is indexed by `results/T7d.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
 - **REL-1 — the rootless-by-default follow-ups item: its parts (1), (2) and
   (4) close and parts (3) and (5) carry accepted-risk lines (T7d batch (d);
   REL-1 itself stays open for the follow-ups doc's other items)**

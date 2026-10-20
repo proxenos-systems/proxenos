@@ -654,6 +654,13 @@ mod tests {
                 error_codes::BAD_REQUEST,
                 "the recipe changed since it was loaded",
             ),
+            // The remove door's own text (`STALE_REMOVE`), through the same
+            // mapping both doors call.
+            (
+                E::Stale("the recipe changed while it was being removed; send the remove again"),
+                error_codes::BAD_REQUEST,
+                "the recipe changed while it was being removed; send the remove again",
+            ),
             (
                 E::NotFound("recipe"),
                 error_codes::NOT_FOUND,
