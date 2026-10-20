@@ -1,0 +1,13 @@
+CTL d=1 mode=off
+daemon 1 pid 42979 up: yes
+CTL d=1 mode=on image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image attach=path lazy=1 lock=off
+PROBE vz_lock_while_running=held vms=1
+LAUNCH label=P1-lockoff d=1 rc=0 host_ms=27637 setup_ms=7483 setup_rc=0 load=1.60 2.89 3.88 vms=0 err=
+P1-lockoff HH_FS arm=img rep=p /dev/vdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+P1-lockoff HH_BLK arm=img rep=p write_cache=write_back discard_max=8589934592
+P1-lockoff HH_DISK arm=img rep=p dev=/dev/vdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=4204 fsck_rc=0 fsck_ms=12 mount_ms=60
+P1-lockoff HH arm=img rep=p w=df used_kib=224168 avail_kib=7494608
+P1-lockoff HH_P ok
+STEPRC label=P1-lockoff 0/null destroyed=true ok=true
+PROBE after_destroy=free
+2026-10-20T04:31:54.029361Z  INFO splice_image: harness image planned image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image created=false blocks=0 mode="new"
