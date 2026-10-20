@@ -747,6 +747,62 @@ async fn an_update_runs_the_writer_door_rules_and_the_name_index() {
     assert!(updated_rows(&audit).await.is_empty());
 }
 
+/// The base URL's no-userinfo rule, one row per URL: `true` = refused. A
+/// user name alone, a password alone and both are refused; a URL without
+/// userinfo and the broker sentinel are admitted.
+const BASE_URL_ROWS: [(&str, bool); 5] = [
+    ("https://me:sk-live-1@proxy.example/v1", true),
+    ("https://me@proxy.example/v1", true),
+    ("https://:sk-live-1@proxy.example/v1", true),
+    ("https://proxy.example/v1", false),
+    (proxenos_recipes::BROKER_BASE_URL, false),
+];
+
+fn is_userinfo_refusal(err: &RecipeError) -> bool {
+    matches!(err, RecipeError::InvalidDescriptor(m) if m.contains("user name or password"))
+}
+
+/// The register door refuses a base URL carrying userinfo before writing:
+/// nothing persisted, nothing audited.
+#[tokio::test]
+async fn register_refuses_a_base_url_carrying_userinfo() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for (i, (url, refused)) in BASE_URL_ROWS.into_iter().enumerate() {
+        let mut r = sample_recipe(&format!("r{i}"));
+        r.endpoint_config.base_url = url.into();
+        match reg.register_recipe(r, actor).await {
+            Err(e) => assert!(refused && is_userinfo_refusal(&e), "{url}: {e}"),
+            Ok(_) => assert!(!refused, "{url}: registered"),
+        }
+    }
+    let admitted = BASE_URL_ROWS.iter().filter(|(_, r)| !r).count();
+    assert_eq!(reg.list_recipes(true).await.unwrap().len(), admitted);
+    assert_eq!(count_kind(&audit, "recipe.registered").await, admitted);
+}
+
+/// The update door refuses the same rows with nothing written and nothing
+/// recorded, so an edit cannot put a credential into `recipe.updated`.
+#[tokio::test]
+async fn an_update_refuses_a_base_url_carrying_userinfo() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for (url, refused) in BASE_URL_ROWS {
+        let loaded = registered(&reg, actor, "cc").await;
+        let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+        let mut next = loaded.clone();
+        next.endpoint_config.base_url = url.into();
+        match reg.update_recipe(next, &loaded_hash, actor).await {
+            Err(e) => {
+                assert!(refused && is_userinfo_refusal(&e), "{url}: {e}");
+                assert_eq!(reg.get_recipe(&loaded.id).await.unwrap().unwrap(), loaded);
+            }
+            Ok(_) => assert!(!refused, "{url}: updated"),
+        }
+        reg.remove_recipe(&loaded.id, actor).await.unwrap();
+    }
+    let admitted = BASE_URL_ROWS.iter().filter(|(_, r)| !r).count();
+    assert_eq!(updated_rows(&audit).await.len(), admitted);
+}
+
 #[tokio::test]
 async fn an_update_of_an_unknown_id_is_not_found() {
     let (_tmp, _store, _audit, reg, actor) = open_registry().await;

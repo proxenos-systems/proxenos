@@ -92,8 +92,10 @@ impl RecipeStore {
     /// where it would be used.
     pub async fn insert_recipe(&self, r: &HarnessRecipe) -> Result<String, RecipeError> {
         r.network_policy.check_mesh_shape()?;
-        // The guest-path rules' writer door, by the same reasoning.
+        // The guest-path and base-URL rules' writer door, by the same
+        // reasoning.
         r.check_guest_mount_paths()?;
+        r.check_base_url_userinfo()?;
         let blob = encode_recipe(r)?;
         let now = now_ts()?;
         sqlx::query(
@@ -117,10 +119,11 @@ impl RecipeStore {
     /// compare and the write are ONE statement. Returns the stored-bytes
     /// hash of the new descriptor.
     ///
-    /// The writer door for the same two rules [`Self::insert_recipe`] runs
-    /// (gortyn/5.1 P5-1a's fleet-seat shape and the guest-path rules), so an
-    /// update is never a way around them. A rename onto, or a re-enable
-    /// beside, another enabled recipe's name is [`RecipeError::Conflict`];
+    /// The writer door for the same three rules [`Self::insert_recipe`] runs
+    /// (gortyn/5.1 P5-1a's fleet-seat shape, the guest-path rules and the
+    /// base URL's no-userinfo rule), so an update is never a way around them.
+    /// A rename onto, or a re-enable beside, another enabled recipe's name is
+    /// [`RecipeError::Conflict`];
     /// a lost race is [`RecipeError::Stale`]; a row gone meanwhile is
     /// [`RecipeError::NotFound`].
     pub async fn update_recipe(
@@ -130,6 +133,7 @@ impl RecipeStore {
     ) -> Result<String, RecipeError> {
         r.network_policy.check_mesh_shape()?;
         r.check_guest_mount_paths()?;
+        r.check_base_url_userinfo()?;
         let blob = encode_recipe(r)?;
         let now = now_ts()?;
         let done = sqlx::query(
