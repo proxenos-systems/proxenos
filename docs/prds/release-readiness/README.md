@@ -1787,6 +1787,66 @@ registered in `results/evidence-registry.json`.)*
     (`setsid`) is out of the per-exec stop's reach, though the sandbox-wide
     signal reaches it.
 
+*Close texts (2026-10-20, release-readiness/T7f — the referenced form, as
+T9's block above: the item below is indexed by `results/T7f.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0237 — the Linux container tier is opt-in (future/0237, Gate RELEASE;
+  ADR 0038, Proposed)**
+  - **What shipped.** A file-only key, `allow_container` under `[sandbox]` in
+    `<state_dir>/config.toml`: a bool, absent means `false`, parsed on every
+    platform and inert off Linux. On Linux without it, a `Native` (or
+    UNSPECIFIED) create refuses `unavailable` at the shared registry door,
+    after the capability checks, naming the key, the file and
+    `--tier virtualized`. Only create is gated: exec, attach, destroy and
+    list on an existing container row are untouched, and the refusal is
+    never a silent move to the VM tier. Every recipe builder (the seeds, the
+    interactive-broker variant, the `recipe register` shape) requests the
+    VM floor, and the CLI defaults to `--tier virtualized` /
+    `--kind native-vm`. With the key off, proxd's startup posture is one
+    line naming the opt-in (INFO; WARN as root); `proxenos-doctor sandbox`
+    prints the rule without reading `config.toml`. The app's "Require
+    virtualized" switch defaults on for a new recipe (display only; no new
+    config write surface). The tier map, the wire, the 8 error codes and
+    the audit kinds do not change.
+  - **Deviations.** None from the operator's rulings (2026-10-19). As ruled,
+    a read-only bind on Linux needs the key or a read-write bind (the
+    micro-VM tier refuses read-only binds, `owed/release-readiness/t7/06`),
+    and Linux `--interactive` logs in each launch until harness images land
+    (changelog, `harness-recipes.md`). The config key, the gate and the test
+    rigs' per-test opt-in landed as one commit, since a key-only commit
+    fails Linux clippy and a gate-only commit reds every container e2e.
+  - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
+    `a_tierless_refusal_names_the_opt_in`,
+    `the_registry_gates_native_create_on_the_opt_in`,
+    `sandbox_table_resolves_allow_container_and_refuses_unknown_keys`,
+    `the_startup_line_follows_the_opt_in`,
+    `every_builder_requests_the_vm_floor`, the doctor's
+    `report_per_outcome`, the CLI's `parses_sandbox_create_defaults`, and
+    the daemon e2e `sandbox_management_through_ipc` and
+    `fc_vm_floor_launch_refusals_bad_request_and_unavailable`. A non-author
+    verifier's splices each turned a pin red, green on restore: on the Mac
+    the platform-neutral ones (the key's default and its table presence,
+    `deny_unknown_fields`, the gate's arms, the refusal text's both arms,
+    the posture line's level, the doctor's rule, each builder variant, both
+    CLI defaults); on odin the Linux-only ones (the gate call discarded and
+    the opt-in clause dropped; the refusal moved before the capability
+    check, red at the e2e's permission-denied step; `main.rs` wiring
+    `allowed: true` instead of the key).
+  - **Measured** on odin (rootless youki): `tools/fleet/remote-gate fast`
+    keyless located the 16 container drives that needed the per-test
+    opt-in (every red was the new refusal), then passed with them; a grep
+    audit found 10 more that self-skip on odin. odin's gate builds without
+    the Firecracker tier, so it proves the container path and the refusals,
+    not that the new virtualized default boots a VM: the PR's self-hosted
+    KVM lanes carry that claim.
+  - **Residuals.** `owed/release-readiness/t7/10` (the container-off
+    startup line is not pinned end to end); the "Firecracker creates no
+    user namespace" inference was not measured, so `future/0278` stays
+    Gate RELEASE; Linux seats holding container-tier recipe rows refuse
+    after the upgrade until the key is set or the rows are re-registered
+    (an operator step after merge).
+
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,
 registered in `results/evidence-registry.json`.)*
