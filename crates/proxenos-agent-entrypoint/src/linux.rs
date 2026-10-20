@@ -1279,6 +1279,7 @@ fn control_loop(
     client_files_dir: &std::path::Path,
 ) -> Result<(), String> {
     let pty_registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let exec_groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
     loop {
         let frame: proxenos_proto::sandbox_control::SandboxControlFrame = match recv_framed(stream)
         {
@@ -1299,8 +1300,9 @@ fn control_loop(
                     // blocking half spawns its own worker.
                     handle_tty_exec_request(req, writer, pty_registry.clone());
                 } else {
+                    let exec_groups = exec_groups.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = handle_exec_request(req, writer) {
+                        if let Err(e) = handle_exec_request(req, writer, exec_groups) {
                             eprintln!("proxenos-agent-entrypoint: exec_request error: {e}");
                         }
                     });
@@ -1316,17 +1318,23 @@ fn control_loop(
                 pty_close(&pty_registry, pc.exec_id);
             }
             Some(ScfBody::SignalRequest(req)) => {
-                // exec_id == 0 means "signal the entrypoint
-                // (and propagate to children)". For 4.4c-1 we
-                // forward to all known children by signaling
-                // process group. Per-exec_id signaling lives in
-                // a future milestone if we add a child registry.
+                // exec_id == 0 means "signal the entrypoint (and
+                // propagate to children)": the pipe-mode exec groups
+                // first, since they left this process group and a
+                // SIGTERM to it ends this process before kill returns;
+                // then the calling process group. Any other exec_id
+                // signals that exec's group only (the daemon's per-exec
+                // wall clock, owed/release-readiness/t7/05); an id with
+                // no live group is ignored.
                 if req.exec_id == 0 {
+                    signal_all_exec_groups(&exec_groups, req.signal);
                     // SAFETY: kill(0, signal) signals the calling
                     // process group; safe FFI.
                     unsafe {
                         libc::kill(0, req.signal);
                     }
+                } else {
+                    signal_exec_group(&exec_groups, req.exec_id, req.signal);
                 }
             }
             Some(ScfBody::ShutdownRequest(_)) => {
@@ -1925,10 +1933,76 @@ fn send_control_frame(
     send_framed(&mut *guard, &frame)
 }
 
+/// Live pipe-mode execs, keyed by exec_id, to their process group: each
+/// exec child leads its own group (its pid), so a per-exec signal reaches
+/// the child's whole tree (an `npm install`'s scripts, a shell's
+/// pipeline) and nothing else. An entry exists only while its leader is
+/// unreaped — inserted after the spawn, removed after the leader has
+/// exited but before `Child::wait` collects it — so the pgid cannot be
+/// recycled under a signal. A group member that outlives its leader is
+/// out of reach of the per-exec signal (the sandbox-wide one still
+/// reaches it).
+type ExecGroups = std::sync::Arc<std::sync::Mutex<HashMap<i64, libc::pid_t>>>;
+
+fn lock_exec_groups(groups: &ExecGroups) -> std::sync::MutexGuard<'_, HashMap<i64, libc::pid_t>> {
+    // Every critical section is one map step, so poison is ignored.
+    groups.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn signal_exec_group(groups: &ExecGroups, exec_id: i64, signal: i32) {
+    let groups = lock_exec_groups(groups);
+    if let Some(&pgid) = groups.get(&exec_id) {
+        // SAFETY: kill(2) with a negative pid signals that process group;
+        // scalar arguments only. The entry's leader is unreaped while the
+        // lock is held (see `ExecGroups`), so the group is this exec's.
+        unsafe {
+            libc::kill(-pgid, signal);
+        }
+    }
+}
+
+fn signal_all_exec_groups(groups: &ExecGroups, signal: i32) {
+    let groups = lock_exec_groups(groups);
+    for &pgid in groups.values() {
+        // SAFETY: as in `signal_exec_group`.
+        unsafe {
+            libc::kill(-pgid, signal);
+        }
+    }
+}
+
+/// Block until `pid` (a child of this process) has exited, leaving it
+/// unreaped: `WNOWAIT` makes this a look, so the pid stays reserved until
+/// the caller's `Child::wait` collects it.
+fn wait_exited_unreaped(pid: libc::pid_t) -> std::io::Result<()> {
+    loop {
+        // SAFETY: an all-zero siginfo_t is a valid out-parameter.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid writes only into `info`, which outlives the call.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::EINTR) {
+            return Err(e);
+        }
+    }
+}
+
 fn handle_exec_request(
     req: proxenos_proto::sandbox_control::ExecRequest,
     writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    exec_groups: ExecGroups,
 ) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
     if req.argv.is_empty() {
@@ -1944,6 +2018,8 @@ fn handle_exec_request(
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    // Its own process group, so a per-exec signal reaches its tree only.
+    cmd.process_group(0);
     join_exec_cgroup(&mut cmd);
 
     // The claim keeps the reaper off this child's status until `wait`.
@@ -1975,6 +2051,8 @@ fn handle_exec_request(
             return send_exit(&writer, req.exec_id, -1, 0);
         }
     };
+    let pid = child.id() as libc::pid_t;
+    lock_exec_groups(&exec_groups).insert(req.exec_id, pid);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -2004,6 +2082,12 @@ fn handle_exec_request(
         }
     });
 
+    // Leave the group's entry before the leader is collected (see
+    // `ExecGroups`). Removed on the error path too: a failed look leaves
+    // no entry for a pid this function no longer vouches for.
+    let exited = wait_exited_unreaped(pid);
+    lock_exec_groups(&exec_groups).remove(&req.exec_id);
+    exited.map_err(|e| format!("waitid: {e}"))?;
     let status = child.wait().map_err(|e| format!("wait: {e}"))?;
     drop(claim);
     let _ = stdout_handle.join();
@@ -4689,5 +4773,203 @@ mod tests {
         assert!(text.contains("spawn"), "missing spawn error text: {text:?}");
         assert_eq!((exit.exit_code, exit.signal), (-1, 0));
         assert!(registry.lock().unwrap().is_empty());
+    }
+
+    // ============================================================
+    // owed/release-readiness/t7/05: the per-exec signal. Each pipe-mode
+    // exec leads its own process group; `SignalRequest{exec_id}` signals
+    // that group and nothing else. Never `exec_id = 0` here: that arm's
+    // `kill(0, ..)` would signal the test runner's own process group.
+    // ============================================================
+
+    fn exec_frame(
+        exec_id: i64,
+        argv: &[&str],
+    ) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::ExecRequest(
+                proxenos_proto::sandbox_control::ExecRequest {
+                    exec_id,
+                    argv: argv.iter().map(|a| a.to_string()).collect(),
+                    env: vec![],
+                    working_dir: String::new(),
+                    wall_time_ms: 0,
+                    tty: false,
+                    init_rows: 0,
+                    init_cols: 0,
+                },
+            )),
+        }
+    }
+
+    fn signal_frame(
+        exec_id: i64,
+        signal: i32,
+    ) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::SignalRequest(
+                proxenos_proto::sandbox_control::SignalRequest { exec_id, signal },
+            )),
+        }
+    }
+
+    /// A shell that announces itself on stdout, then waits on a forked
+    /// `sleep` (the trailing `true` stops the shell exec-ing it): the
+    /// `up` chunk proves the exec's group is registered (the entry goes in
+    /// before the reader threads start), and the forked `sleep` holds the
+    /// stdout pipe, so the exit frame comes only once the whole group is
+    /// gone.
+    const ANNOUNCED_TREE: [&str; 3] = ["sh", "-c", "echo up; sleep 30; true"];
+
+    /// Read frames until `exec_id`'s `up` chunk; an exit frame first fails.
+    fn await_up(daemon: &mut std::os::unix::net::UnixStream, exec_id: i64) {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        loop {
+            let frame: SandboxControlFrame = recv_framed(daemon).unwrap();
+            match frame.body {
+                Some(Body::ExecOutput(out)) if out.exec_id == exec_id => {
+                    assert_eq!(out.chunk, b"up\n");
+                    return;
+                }
+                Some(Body::ExitFrame(exit)) => panic!("exit before up: {exit:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_per_exec_signal_ends_that_execs_tree_and_spares_its_sibling() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        let dir = scratch_dir("exec-signal");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &exec_frame(1, &ANNOUNCED_TREE)).unwrap();
+        await_up(&mut daemon, 1);
+        send_framed(&mut daemon, &exec_frame(2, &ANNOUNCED_TREE)).unwrap();
+        await_up(&mut daemon, 2);
+
+        // SIGTERM to exec 1: the shell AND its forked sleep must go (the
+        // sleep holds the pipe, so a shell-only kill sends no exit frame
+        // for 30 s, past the rig's 20 s read timeout).
+        let sent = std::time::Instant::now();
+        send_framed(&mut daemon, &signal_frame(1, libc::SIGTERM)).unwrap();
+        let exit = loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                break exit;
+            }
+        };
+        assert_eq!(
+            (exit.exec_id, exit.exit_code, exit.signal),
+            (1, -1, libc::SIGTERM),
+            "the signalled exec ends, by that signal"
+        );
+        assert!(sent.elapsed() < std::time::Duration::from_secs(10));
+
+        // Exec 2 is still running: its exit frame comes only from its own
+        // signal, and by that signal.
+        send_framed(&mut daemon, &signal_frame(2, libc::SIGKILL)).unwrap();
+        let exit = loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                break exit;
+            }
+        };
+        assert_eq!((exit.exec_id, exit.signal), (2, libc::SIGKILL));
+        assert_loop_still_serves(&mut daemon, loop_thread);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An id with no live exec (never started, or already exited) is a
+    /// no-op: no group is signalled and the loop goes on serving.
+    #[test]
+    fn a_signal_for_an_unknown_exec_is_ignored() {
+        let dir = scratch_dir("exec-signal-unknown");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &signal_frame(77, libc::SIGKILL)).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn proc_pgrp(pid: libc::pid_t) -> Option<libc::pid_t> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // `pid (comm) state ppid pgrp ...`: fields after the last ')'.
+        stat.rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(2)?
+            .parse()
+            .ok()
+    }
+
+    /// The group entry's lifetime: present while the exec runs, naming a
+    /// group the child leads; gone by the time its exit frame is sent.
+    #[test]
+    fn an_execs_group_is_registered_while_it_runs_and_gone_at_its_exit() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        let (a, mut daemon) = std::os::unix::net::UnixStream::pair().unwrap();
+        daemon
+            .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let writer = std::sync::Arc::new(std::sync::Mutex::new(DaemonStream::Unix(a)));
+        let groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let req = match exec_frame(5, &["sh", "-c", "echo up; sleep 0.5; true"]).body {
+            Some(Body::ExecRequest(req)) => req,
+            _ => unreachable!(),
+        };
+        let worker = {
+            let groups = groups.clone();
+            std::thread::spawn(move || handle_exec_request(req, writer, groups))
+        };
+        await_up(&mut daemon, 5);
+        let pgid = *lock_exec_groups(&groups)
+            .get(&5)
+            .expect("registered while running");
+        assert_eq!(
+            proc_pgrp(pgid),
+            Some(pgid),
+            "the exec child leads its own group"
+        );
+        loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                assert_eq!((exit.exec_id, exit.exit_code), (5, 0));
+                break;
+            }
+        }
+        assert!(
+            lock_exec_groups(&groups).is_empty(),
+            "removed before the exit frame"
+        );
+        assert_eq!(worker.join().unwrap(), Ok(()));
+    }
+
+    /// The `exec_id = 0` arm's first half: every registered exec group is
+    /// signalled (they left the entrypoint's group, which `kill(0, ..)`
+    /// alone no longer reaches).
+    #[test]
+    fn the_sandbox_wide_signal_reaches_every_exec_group() {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let mut children: Vec<std::process::Child> = (0..2)
+            .map(|_| {
+                std::process::Command::new("sleep")
+                    .arg("30")
+                    .process_group(0)
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for (i, c) in children.iter().enumerate() {
+            lock_exec_groups(&groups).insert(i as i64 + 1, c.id() as libc::pid_t);
+        }
+        signal_all_exec_groups(&groups, libc::SIGKILL);
+        for c in &mut children {
+            assert_eq!(c.wait().unwrap().signal(), Some(libc::SIGKILL));
+        }
     }
 }
