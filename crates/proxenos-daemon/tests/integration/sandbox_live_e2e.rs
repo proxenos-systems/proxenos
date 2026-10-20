@@ -439,8 +439,8 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
 
 /// landlock-escape + seccomp-deny, exact-errno via the probe, driven through
 /// `SandboxExec`. The probe exits 0 only when it observed the EXPECTED denial
-/// (`EACCES` for landlock — rootless, so landlock is the sole rootfs-RO
-/// enforcer; `EPERM` for seccomp). A clean audit trail (exec_completed, no
+/// (`EROFS` or `EACCES` for a rootfs write — the read-only rootfs mount,
+/// then landlock beneath it; `EPERM` for seccomp). A clean audit trail (exec_completed, no
 /// internal failure) satisfies the PRD's "fails gracefully" requirement.
 ///
 /// Also asserts the PERMITTED side of the landlock partition: writing
@@ -477,25 +477,54 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         return Ok(());
     };
 
-    // landlock-escape: write /etc/passwd -> EACCES (probe exits 0).
+    // rootfs-escape: write /etc/passwd -> EROFS/EACCES (probe exits 0).
     let report =
         sandbox_exec_when_ready(&mut d, &sandbox_id, &probe_cmd("etc-write"), &exec_cap).await?;
     let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
     assert_eq!(
         report.exit_code, 0,
-        "landlock should deny the /etc/passwd write with EACCES; probe stderr: {stderr}"
+        "the /etc/passwd write must be denied (EROFS or EACCES); probe stderr: {stderr}"
     );
-    // On kernel >= 6.2, the stricter TRUNCATE proof (EACCES, not a RO mount).
+    // On kernel >= 6.2, truncate too (EROFS from the mount, else landlock's EACCES).
     if kernel_at_least(6, 2) {
         let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("etc-truncate"), &exec_cap).await?;
         assert_eq!(
             r.exit_code,
             0,
-            "landlock should deny truncate with EACCES on kernel >= 6.2; stderr: {}",
+            "truncate must be denied (EROFS or EACCES) on kernel >= 6.2; stderr: {}",
             String::from_utf8_lossy(&r.stderr)
         );
     } else {
         defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, etc-truncate not checked");
+    }
+    // landlock-escape beneath the read-only mount: a create on the writable
+    // /dev tmpfs -> EACCES, which only landlock gives (probe exits 0).
+    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("dev-create"), &exec_cap).await?;
+    assert_eq!(
+        r.exit_code,
+        0,
+        "landlock should deny a create under /dev with EACCES; stderr: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    // landlock beneath the read-only mount, on a file the sandbox owns on the
+    // writable /proc: a write-open, and on kernel >= 6.2 a truncate -> EACCES.
+    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-write"), &exec_cap).await?;
+    assert_eq!(
+        r.exit_code,
+        0,
+        "landlock should deny a /proc write-open with EACCES; stderr: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    if kernel_at_least(6, 2) {
+        let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-truncate"), &exec_cap).await?;
+        assert_eq!(
+            r.exit_code,
+            0,
+            "landlock should deny a /proc truncate with EACCES on kernel >= 6.2; stderr: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    } else {
+        defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, proc-truncate not checked");
     }
     // seccomp-deny: keyctl -> EPERM (probe exits 0).
     let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;

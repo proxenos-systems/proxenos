@@ -249,26 +249,6 @@ async fn main() -> anyhow::Result<()> {
         .context("resolve node identity")?;
     tracing::info!(node = %node, "resolved node identity");
 
-    // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
-    // if the embedded archive's hash differs from the on-disk
-    // `.hash`. The native-Linux backend (4.4+) bind-mounts the
-    // resulting `${state_dir}/base-image/` tree read-only into
-    // every sandbox it spawns. On non-Linux daemons this is a
-    // no-op (the macOS AVF backend in 4.5 brings its own image).
-    let unpack =
-        proxenos_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
-    match &unpack {
-        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
-            tracing::info!(hash = %hash, "base image unpacked");
-        }
-        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-            tracing::info!("base image up-to-date");
-        }
-        proxenos_sandbox::UnpackOutcome::NotApplicable => {
-            tracing::debug!("base image: skipped on non-Linux target");
-        }
-    }
-
     // Phase 4 / milestone 4.5d: unpack the bundled macOS AVF guest
     // image (kernel + initrd + rootdisk) if the embedded archive's
     // hash differs from the on-disk `.hash`. The macOS AVF backend
@@ -890,6 +870,28 @@ async fn main() -> anyhow::Result<()> {
             orphaned_terminated = report.orphaned_terminated,
             "native sandbox backend reconcile complete"
         );
+        // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
+        // if the embedded archive's hash differs from the on-disk
+        // `.hash`; the backend bind-mounts `${state_dir}/base-image/`
+        // into every sandbox it spawns. This runs only after reconcile's
+        // kill pass over the daemon-restart survivors: a pre-T7e survivor
+        // can chmod the tree, so it could re-lock a directory under the
+        // wipe, and a failed wipe stops startup before reconcile would
+        // ever kill it (owed/release-readiness/t7/02). Nothing above
+        // reads the tree; the backend takes only its path.
+        let unpack =
+            proxenos_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
+        match &unpack {
+            proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+                tracing::info!(hash = %hash, "base image unpacked");
+            }
+            proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+                tracing::info!("base image up-to-date");
+            }
+            proxenos_sandbox::UnpackOutcome::NotApplicable => {
+                tracing::debug!("base image: not applicable on this target");
+            }
+        }
         // 4.7: compose the registry over the same backend, a store on
         // the shared pool, and the SAME attribution the backend
         // registers PIDs into. The sandbox-management IPC RPCs (4.8)
@@ -2403,6 +2405,40 @@ mod nofile_tests {
             }
             assert_eq!(set.map(|set| set.current), expected.map(Some), "{case}");
         }
+    }
+
+    /// The base-image wipe runs inside the Linux block, after the native
+    /// reconcile's kill pass over the daemon-restart survivors, so a survivor
+    /// cannot re-lock a directory under it (owed/release-readiness/t7/02).
+    #[test]
+    fn main_wipes_the_base_image_after_the_native_reconcile() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        // Up to main's closing brace, so this test's own literals don't count.
+        let body = &body[..body.find("\n}\n").expect("the end of main")];
+        let linux = body
+            .find("let native_linux_registry = {")
+            .expect("main builds the native Linux backend");
+        let reconcile = body
+            .find(".context(\"reconcile native sandbox backend on startup\")")
+            .expect("main reconciles the native backend");
+        let unpack = body
+            .find("proxenos_sandbox::unpack_if_needed(&state_dir)")
+            .expect("main unpacks the base image");
+        assert_eq!(
+            body.matches("proxenos_sandbox::unpack_if_needed(").count(),
+            1,
+            "one base-image unpack"
+        );
+        // The block's closing `};` is the first at its own 4-space indent.
+        let linux_end = linux
+            + body[linux..]
+                .find("\n    };")
+                .expect("the native Linux block ends");
+        assert!(
+            linux < reconcile && reconcile < unpack && unpack < linux_end,
+            "the unpack follows the native reconcile, inside the Linux block"
+        );
     }
 
     /// The raise runs before the store opens and before the IPC listener

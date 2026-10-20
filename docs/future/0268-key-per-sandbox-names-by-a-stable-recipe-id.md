@@ -2,8 +2,11 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** not blocking; planned as a fast follow to the 2026-10-14
-> release-readiness burst, or the first wave whose prerequisites are met.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-18 by the
+> operator; track T13, the recipe identity batch). The build also carries
+> two additions ruled the same day: an audit row that says what a recipe
+> change changed, and a virtualized-only mark (§Scope added 2026-10-18).
 > **First flagged:** the operator, 2026-10-14, while ruling on gortyn/8.3's
 > narrowed review (#648, finding N6); filed by the release-readiness
 > coordinator.
@@ -48,6 +51,25 @@ re-registered. No migration, no dual-read.
 The folder is name-keyed on purpose. Every save is remove-then-register and
 mints a new `RecipeId` (`future/0142`), so a folder keyed by id would be
 orphaned by each save, losing the harness's sign-in and settings.
+
+## Scope added 2026-10-18 (operator, via the release-readiness coordinator)
+
+- **The audit trail says what changed.** Today `recipe.registered` carries
+  only the id, name and version, and an edit is a `recipe.removed` plus a
+  `recipe.registered` under a new id, so a loosening edit (say, the
+  isolation tier lowered) reads like any other. With a stable id a save is
+  one event: the coordinator's proposed shape is a new append-only
+  `recipe.updated` kind with the prior and new `recipe_content_hash`, the
+  changed field names, and old and new values for the security-relevant
+  fields, plus `recipe_content_hash` on `recipe.registered` and
+  `recipe.launched`. The exact shape is for the design review and the
+  operator's words (a new kind moves the CI-checked registered-kind count).
+- **A virtualized-only mark.** Launch is already pinned to a recipe's
+  declared tier (the lifecycle grant is scoped to exactly that tier), so a
+  downgrade can only come from editing the recipe. Once set, the mark
+  refuses an update that lowers the tier unless a separate, audited step
+  clears it, one the app cannot take silently. It guards against accidents
+  and a careless or compromised composer, not against a same-user attacker.
 
 ## Option A, the preferred shape: a stable recipe id, the content hash as the revision
 

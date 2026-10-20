@@ -40,8 +40,8 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   at `/run/proxenos/agent.sock` and the backend sets `SSH_AUTH_SOCK` to it (a
   recipe env entry naming `SSH_AUTH_SOCK` conflicts and refuses `bad_request`).
   The backend also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's
-  landlock pass confines the rootless container's writable rootfs to the
-  declared paths.
+  landlock pass confines the container to the declared writable paths,
+  beneath its read-only rootfs mount (`docs/future/0277`).
 - **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
   `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.

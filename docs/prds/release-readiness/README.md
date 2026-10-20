@@ -198,13 +198,13 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and 0118's macOS and Windows arms); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278 |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, 0118's macOS and Windows arms, and `owed/release-readiness/t7/05`); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
 
 ### Rulings taken 2026-10-05
 
@@ -969,7 +969,8 @@ false-passes the privileged sandbox tests):
   unit is already `systemd --user`).
 - **(e) the shared-rootfs metadata gap** (Gate RELEASE): 0277, rootless
   sandboxes share one base image whose metadata any of them can change (filed
-  by T7d; T7e dispatched 2026-10-17, outside the wave table below).
+  by T7d; T7e dispatched 2026-10-17, outside the wave table below). Built by
+  T7e (2026-10-18): a rootless sandbox's rootfs becomes a read-only mount.
 - **0278** (Gate RELEASE, no batch or wave yet): an AppArmor profile granting proxd
   `userns` on Ubuntu 24.04+ (filed by T7d).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
@@ -1641,6 +1642,68 @@ registered in `results/evidence-registry.json`.)*
   (the sandbox suite's other self-skips ignore
   `PROXENOS_REQUIRE_LIVE_SANDBOX`).
 
+*Close texts (2026-10-18, release-readiness/T7e — the referenced form, as
+T9's block above: the item below is indexed by `results/T7e.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0277 — a rootless sandbox's rootfs is a read-only mount (T7 batch (e),
+  Gate RELEASE)**
+  - **What shipped.** A rootless daemon's OCI spec ends with one
+    backend-internal mount: a recursive bind of the rootfs onto `/`, `ro` on
+    the top mount only (`oci_spec.rs` `rootfs_ro_mount`). libcontainer 0.6.0
+    binds by `open_tree` + `mount_setattr` + `move_mount`, which only adds the
+    read-only flag, so it holds on a source with locked `nosuid,nodev`, where
+    youki's own `root.readonly` remount EPERMs. The rootless posture reads
+    `MountAndLandlock` at every Landlock ABI that admits a create;
+    `Guarantee::Landlock`, `Guarantee::LandlockExceptTruncate` and
+    `Residual::TruncateNotDenied` are gone with their producer. A rootless
+    sandbox still exits 64 on a non-enforcing Landlock
+    (`PROXENOS_LANDLOCK_REQUIRED=1`, set by the daemon rootless only).
+  - **Deviations.** The bind (option (c)) instead of the pre-authorized
+    `createContainer` hook (b): the same primitive with no hook binary and no
+    pin change. The libcontainer 0.7.x bump, which restates locked flags in
+    youki's own remount, is deferred to before release
+    (`owed/release-readiness/t7/03`). Both by the operator's ruling of
+    2026-10-18.
+  - **Pinned by**, each red under the verifier's splice on odin:
+    `a_sandbox_cannot_change_the_shared_rootfs` and
+    `the_rootfs_refuses_xattr_and_inode_flag_writes` (bind removed; with the
+    mountinfo check also removed, chmod, chown and utime succeed and the pin
+    is still red); `build_spec_produces_valid_minimal_spec` (bind removed or
+    moved first: the only pin on "last");
+    `landlock_blocks_dev_create`, `landlock_blocks_proc_write` and
+    `landlock_blocks_proc_truncate` (Landlock not applied, via a repacked
+    image: the create, write-open and truncate then succeed on odin; the
+    EROFS pins stay green); the flagship e2e's `/proc` write-open arm went red
+    on its own, its truncate arm was not proved alone; and, for the rootless
+    refusal,
+    `a_non_enforcing_landlock_is_refused_where_required_or_writable` and
+    `only_a_rootless_spec_requires_landlock` (unit pins only: a host with
+    Landlock cannot reach `NotEnforced` live).
+  - **Measured** on odin (rootless, uid 1000, kernel 7.2.9, 2026-10-17/18):
+    the native-Linux and daemon live suites pass with the state dir on a
+    `/tmp` tmpfs (`nosuid,nodev`) and on a btrfs home, every
+    `PROXENOS_REQUIRE_*` gate set, no deferrals; the full gate passes there.
+    The live suites run the prebuilt image's entrypoint; the new one ran live
+    in the verifier's repacked image (green).
+  - **Fixed here:** `owed/release-readiness/t7/02` (an image changed before
+    the fix survives an upgrade that ships the same image; this release ships
+    a new one, and its re-unpack first restores owner access to any directory
+    a sandbox locked, so the tampered copy is replaced). The wipe runs after
+    the native reconcile's kill pass over the restart survivors it can
+    identify, pinned by the source-order pin
+    `main_wipes_the_base_image_after_the_native_reconcile` (red with the
+    unpack moved back first; not a behavioural proof). No live pin is
+    possible for the order: a T7e sandbox cannot chmod the image, and a
+    host-side re-locker is not killed by reconcile, so it would fail both
+    orders. Residual, fail-closed: a survivor reconcile cannot identify is
+    orphaned without a kill and can still block the first start.
+  - **Not closed:** `owed/release-readiness/t7/01` (libcontainer's mount
+    points in the shared image), `owed/release-readiness/t7/03` (the 0.7.x
+    bump) and `owed/release-readiness/t7/04` (the fleet gate's live suites
+    run a cached image's entrypoint; CI's `linux` job builds the image
+    fresh).
+
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,
 registered in `results/evidence-registry.json`.)*
@@ -1692,6 +1755,39 @@ registered in `results/evidence-registry.json`.)*
   `snapshot.debian.org` for its own build or publishes its shas within the
   mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
   the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
+
+*Close texts (2026-10-18, release-readiness/T13 — the referenced form, as
+T9's block above: the item below is indexed by `results/T13.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0129 — a moved door no longer leaves the frozen `IdentityAgent` line
+  pointing at nothing unannounced (T13, the SSH door batch)** On Unix,
+  `dial` derives the door from the socket path it is about to dial (the
+  derivation `enable` wrote the line from) and compares it with the live
+  `IdentityAgent` value of `$HOME/.ssh/config.d/proxenos`. On a mismatch it
+  prints one stderr line naming both paths, `enable --force
+  --identity-agent` with the hook's flags, and `enable --force` to drop the
+  line. Compared as paths, never resolved, and only an absolute value (a
+  hand-set `none` is silent). Best effort: no failure, no exit-code change,
+  `known-hosts` silent. A co-firing stale-template line gains `--force`.
+  Windows compares nothing.
+
+  Deviation: the comparison is `dial`-side over the `HOME` include (#565's
+  read), not the future's hook-carried door, which is owed
+  (`owed/release-readiness/t13/01`). Residuals: future/0139's other
+  include, an earlier operator `IdentityAgent`, a closed door at the same
+  path. Design rulings Q1–Q5 by the rr-arbiter, 2026-10-18, accepted by the
+  operator the same day with the line's wording.
+
+  Pinned by `moved_door_table`, `moved_door_never_follows_a_symlink`,
+  `a_stale_include_asks_for_force_only_when_its_door_moved` and
+  `dial_warns_about_a_moved_door_and_proceeds`, each red under a hand
+  splice: S1–S5 and S6b @5a3a16a7, S6a @ebe04039, S7 @60560571, S3 again
+  @55d2d769 (the comparison removed, inverted, the `--force` clause
+  dropped, the door not passed, the stale line dropped, both canonicalizing
+  forms, the absolute-value filter dropped), on the Mac.
+
+  Record: `results/T13.jsonl`.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
@@ -1754,7 +1850,9 @@ refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
 Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
-0188, 0189, 0190.
+0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
+with it, an audit row that says what a recipe change changed and a
+virtualized-only mark — hoisted 2026-10-18).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
 0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,
@@ -1770,4 +1868,4 @@ reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
 (0129), refusal legibility (0214, beside F3's 0093), the sandbox lifecycle
 (0073, the ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
 filter (0159, security-sensitive), the endpoint (0194), the grant plane
-(0056, 0102).
+(0056, 0102), the recipe identity (0268, its design review first).
