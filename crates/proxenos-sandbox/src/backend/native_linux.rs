@@ -31,7 +31,7 @@ use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext, wait_for_death};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
 use crate::spec::{EnvEntry, EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
@@ -1061,7 +1061,20 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        self.control.exec_in(pass, sandbox_id, command).await
+        self.exec_in_until(pass, sandbox_id, command, ExecStop::new())
+            .await
+    }
+
+    /// [`Self::exec_in`] that also ends the exec when `stop` fires
+    /// (`owed/release-readiness/t13/03`; `ControlHost::exec_in` has the rules).
+    pub async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.control.exec_in(pass, sandbox_id, command, stop).await
     }
 
     /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach

@@ -71,7 +71,7 @@ use proxenos_recipes::{
     resolve_launch,
 };
 use proxenos_sandbox::{
-    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
+    EnvEntry, EnvValue, ExecCommand, ExecStop, ExecutionReport, Mount, Sandbox, SandboxError,
     SandboxRegistry, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
@@ -243,6 +243,30 @@ pub async fn recipe_launch(
     session_id: SessionId,
     recipe_id: RecipeId,
     params: LaunchParams,
+) -> Result<LaunchOutcome, RecipeLaunchError> {
+    recipe_launch_until(
+        kernel,
+        user_id,
+        session_id,
+        recipe_id,
+        params,
+        ExecStop::new(),
+    )
+    .await
+}
+
+/// [`recipe_launch`] for a caller that may go away mid-launch (the sync
+/// door, `owed/release-readiness/t13/03`): a fired `stop` ends the
+/// setup command ([`SandboxRegistry::exec_in_until`]) or the wait for it
+/// to become ready. It never interrupts the create, which runs to its end
+/// either way.
+pub async fn recipe_launch_until(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    recipe_id: RecipeId,
+    params: LaunchParams,
+    stop: ExecStop,
 ) -> Result<LaunchOutcome, RecipeLaunchError> {
     // Fail fast on missing infrastructure BEFORE issuing anything: a
     // doomed launch must not leave orphan capabilities.
@@ -645,10 +669,12 @@ pub async fn recipe_launch(
         let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
         let report = loop {
             match registry
-                .exec_in(pass.clone(), sandbox.id, command.clone())
+                .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
                 .await
             {
-                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
+                Err(SandboxError::NotFound)
+                    if tokio::time::Instant::now() < deadline && !stop.is_stopped() =>
+                {
                     tokio::time::sleep(SETUP_READY_POLL).await;
                 }
                 other => break other,

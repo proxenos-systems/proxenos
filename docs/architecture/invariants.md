@@ -1528,7 +1528,10 @@ See also `docs/architecture/sandboxing.md`,
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
   `libcontainer_start`, `credential_injection`, `mount_setup`, `nonce_collision`,
   `nonce_mismatch`. `sandbox.exec_failed` reasons: `wall_clock`,
-  `entrypoint_disconnected`, `child_spawn`, `internal`. `sandbox.signal_sent`
+  `entrypoint_disconnected`, `child_spawn`, `internal`, and the three causes
+  of a stopped sync exec (`ExecStopCause::reason_str`, 2026-10-20,
+  `owed/release-readiness/t13/03`): `client_disconnected`,
+  `request_during_exec`, `daemon_shutdown`. `sandbox.signal_sent`
   discriminants: `term`, `kill`, `int`, `hup`, `usr1`, `usr2`.
   `sandbox.unexpected_termination` reason strings come from
   `codec::termination_reason_str`: `graceful`, `killed:<signal>`,

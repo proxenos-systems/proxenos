@@ -22,6 +22,51 @@ pub(crate) struct DispatchCtx<'a> {
     pub(crate) shutdown: &'a CancellationToken,
 }
 
+/// The session's close reason (`session.closed`, `capability.revoked`;
+/// append-only) when a sync door's exec was stopped for `cause`. A
+/// disconnect keeps the loop's existing `client_disconnect`.
+pub(crate) fn stop_close_reason(cause: ExecStopCause) -> &'static str {
+    match cause {
+        ExecStopCause::ClientDisconnected => "client_disconnect",
+        ExecStopCause::RequestDuringExec => "request_during_exec",
+        ExecStopCause::DaemonShutdown => "daemon_shutdown",
+    }
+}
+
+/// Await a sync door's operation (`SandboxExec`, `LaunchRecipe`'s setup
+/// command) while watching the connection it answers on, so a client that
+/// is gone does not hold its session, and the session's grants, until the
+/// exec ends (`owed/release-readiness/t13/03`). On EOF, a mid-exec request
+/// frame (no client sends one: each waits for its reply), or daemon
+/// shutdown, `stop` fires with that cause and `op` is still awaited
+/// to its end: the exec's stop is bounded by its graces, and dropping `op`
+/// instead would skip the stop, the slot removal and the audit row. The
+/// watch runs in place (no task outlives the request); `recv` is
+/// cancel-safe, so a partial frame stays buffered. Returns `op`'s output
+/// and, if the watch fired, why; the caller then writes nothing.
+pub(crate) async fn await_watching_client<T>(
+    conn: &mut Connection,
+    shutdown: &CancellationToken,
+    stop: &ExecStop,
+    op: impl std::future::Future<Output = T>,
+) -> (T, Option<ExecStopCause>) {
+    tokio::pin!(op);
+    let mut gone = None;
+    loop {
+        let cause = tokio::select! {
+            biased;
+            out = &mut op => return (out, gone),
+            _ = shutdown.cancelled(), if gone.is_none() => ExecStopCause::DaemonShutdown,
+            frame = conn.recv::<proto::ClientFrame>(), if gone.is_none() => match frame {
+                Ok(Some(_)) => ExecStopCause::RequestDuringExec,
+                Ok(None) | Err(_) => ExecStopCause::ClientDisconnected,
+            },
+        };
+        gone = Some(cause);
+        stop.stop(cause);
+    }
+}
+
 pub(crate) async fn send_error(
     conn: &mut Connection,
     request_id: u64,

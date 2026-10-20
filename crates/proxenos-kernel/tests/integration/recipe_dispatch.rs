@@ -670,3 +670,89 @@ async fn remove_names_the_kept_harness_folder() {
     drop(conn);
     h.shutdown().await;
 }
+
+/// owed/release-readiness/t13/03, the sync launch door: a client that
+/// disconnects while the recipe's setup command runs stops it, writes
+/// nothing, and the session closes `client_disconnect` once the setup has
+/// ended, with the launch's pre-issued grants revoked.
+#[tokio::test]
+async fn a_client_gone_during_the_setup_command_stops_it_and_closes_the_session() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "held-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    let hold = crate::recipe_launch::ExecHold::default();
+    fake.hold_next_exec(hold.clone());
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the setup command started");
+    drop(conn);
+    tokio::time::timeout(wait, hold.stopped.notified())
+        .await
+        .expect("the setup command's stop fired");
+    assert_eq!(
+        *hold.cause.lock().unwrap(),
+        Some(proxenos_sandbox::ExecStopCause::ClientDisconnected)
+    );
+
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    let session_row = || async {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT closed_at, close_reason FROM sessions",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        session_row().await,
+        (None, None),
+        "closed before the setup ended"
+    );
+    hold.release.notify_one();
+    let row = tokio::time::timeout(wait, async {
+        loop {
+            let row = session_row().await;
+            if row.0.is_some() {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session closed after the setup ended");
+    assert_eq!(row.1.as_deref(), Some("client_disconnect"));
+    assert_eq!(hold.finished.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM capabilities WHERE bound_to_session IS NOT NULL AND revoked_at IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0, "no launch grant outlives the client");
+    h.shutdown().await;
+}

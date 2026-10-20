@@ -592,16 +592,32 @@ pub(crate) async fn handle_get_recipe(
 /// `launch_recipe_operation` (`RecipeManage` gate + capability pre-issuance
 /// included, at execution) and answers on the connection; tag 92 is the
 /// submit door over the same operation.
+///
+/// The setup command is awaited inline, so the connection is watched
+/// meanwhile ([`await_watching_client`], `owed/release-readiness/t13/03`):
+/// returns `Some` when the client went away (or the daemon is shutting
+/// down) before the launch ended, having written nothing.
 pub(crate) async fn handle_launch_recipe(
     ctx: &mut DispatchCtx<'_>,
     req: proto::LaunchRecipeRequest,
-) -> Result<(), KernelError> {
+) -> Result<Option<ExecStopCause>, KernelError> {
     let kernel: &Kernel = ctx.kernel;
     let conn = &mut *ctx.conn;
     let request_id = ctx.request_id;
     let user_id = ctx.user.id;
     let session_id = ctx.session_id;
-    match launch_recipe_operation(kernel, user_id, session_id, req).await? {
+    let stop = ExecStop::new();
+    let (outcome, gone) = await_watching_client(
+        conn,
+        ctx.shutdown,
+        &stop,
+        launch_recipe_operation(kernel, user_id, session_id, req, stop.clone()),
+    )
+    .await;
+    if gone.is_some() {
+        return Ok(gone);
+    }
+    match outcome? {
         Ok(resp) => {
             conn.send(&proto::ServerFrame {
                 request_id,
@@ -611,7 +627,7 @@ pub(crate) async fn handle_launch_recipe(
         }
         Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

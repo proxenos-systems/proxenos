@@ -8,7 +8,71 @@
 
 use crate::spec::EnvEntry;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// Why a caller stopped its in-flight exec
+/// ([`SandboxRegistry::exec_in_until`](crate::registry::SandboxRegistry::exec_in_until),
+/// `owed/release-readiness/t13/03`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecStopCause {
+    /// The client disconnected (EOF, a closed peer, an unreadable frame).
+    ClientDisconnected,
+    /// The client sent a request while its sync exec was in flight.
+    RequestDuringExec,
+    /// The daemon began shutting down.
+    DaemonShutdown,
+}
+
+impl ExecStopCause {
+    /// The `sandbox.exec_failed` reason (append-only set,
+    /// `proto/audit_events.proto`); the ONE mapping for this enum.
+    pub fn reason_str(self) -> &'static str {
+        match self {
+            Self::ClientDisconnected => "client_disconnected",
+            Self::RequestDuringExec => "request_during_exec",
+            Self::DaemonShutdown => "daemon_shutdown",
+        }
+    }
+}
+
+/// A caller's stop for one in-flight exec: fired at most once, with its
+/// cause, which the exec's `sandbox.exec_failed` row names.
+#[derive(Clone, Debug, Default)]
+pub struct ExecStop {
+    token: CancellationToken,
+    cause: Arc<OnceLock<ExecStopCause>>,
+}
+
+impl ExecStop {
+    /// A stop that has not fired; never firing it is plain `exec_in`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fire the stop. The first cause wins; later calls are no-ops.
+    pub fn stop(&self, cause: ExecStopCause) {
+        // Set before the cancel, so every waiter woken by it sees a cause.
+        let _ = self.cause.set(cause);
+        self.token.cancel();
+    }
+
+    /// Whether the stop has fired.
+    pub fn is_stopped(&self) -> bool {
+        self.token.is_cancelled()
+    }
+
+    /// Resolves once the stop fires, with its cause.
+    pub async fn stopped(&self) -> ExecStopCause {
+        self.token.cancelled().await;
+        // Always set: only `stop` cancels the private token, after setting.
+        self.cause
+            .get()
+            .copied()
+            .unwrap_or(ExecStopCause::ClientDisconnected)
+    }
+}
 
 /// One command to execute inside an existing native sandbox via
 /// `exec_in`. The supervisor enforces the wall-clock independently

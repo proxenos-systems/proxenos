@@ -43,7 +43,7 @@
 
 use crate::error_codes;
 use crate::jobs::{JobFailure, JobSnapshot, job_state_str};
-use crate::recipe_launch::{RecipeLaunchError, recipe_launch};
+use crate::recipe_launch::{RecipeLaunchError, recipe_launch_until};
 use crate::sandbox_create::{
     CreateOrigin, CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value,
     create_sandbox_in_process,
@@ -74,7 +74,8 @@ use proxenos_routing::{
     codec as routing_codec, decide,
 };
 use proxenos_sandbox::{
-    NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
+    ExecStop, ExecStopCause, NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal,
+    codec as sandbox_codec,
 };
 use proxenos_types::{
     BackendInstanceId, CapabilityId, CredentialId, HandleId, JobId, NodeId, PoolId, RecipeId,
@@ -466,6 +467,21 @@ async fn run_session(
     run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
 }
 
+/// After a sync door stopped its exec ([`await_watching_client`]): a gone
+/// client ends the loop with its close reason, so the teardown revokes the
+/// session's grants now; a shutdown returns `None` and the loop's own
+/// shutdown arm answers it (`unavailable`, `daemon_shutdown`).
+fn end_after_exec(
+    gone: ExecStopCause,
+    close_reason: &mut &'static str,
+) -> Option<Result<(), KernelError>> {
+    if gone == ExecStopCause::DaemonShutdown {
+        return None;
+    }
+    *close_reason = stop_close_reason(gone);
+    Some(Ok(()))
+}
+
 /// Inner request loop, separated so the cleanup in
 /// [`handle_connection`] always runs.
 async fn run_dispatch(
@@ -609,7 +625,11 @@ async fn run_dispatch(
                 handle_sandbox_get(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxExec(req)) => {
-                handle_sandbox_exec(&mut ctx, req).await?;
+                if let Some(gone) = handle_sandbox_exec(&mut ctx, req).await?
+                    && let Some(end) = end_after_exec(gone, close_reason)
+                {
+                    return end;
+                }
             }
             Some(proto::client_frame::Body::SandboxAttach(req)) => {
                 // v1.0/8.1 — the one mode-switching RPC: on success the
@@ -762,7 +782,11 @@ async fn run_dispatch(
                 handle_get_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::LaunchRecipe(req)) => {
-                handle_launch_recipe(&mut ctx, req).await?;
+                if let Some(gone) = handle_launch_recipe(&mut ctx, req).await?
+                    && let Some(end) = end_after_exec(gone, close_reason)
+                {
+                    return end;
+                }
             }
             // release-readiness T13 (0268): the in-place update, tag 104.
             Some(proto::client_frame::Body::UpdateRecipe(req)) => {

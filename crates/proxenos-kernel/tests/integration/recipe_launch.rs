@@ -66,6 +66,20 @@ pub(crate) struct CreateCall {
     lifecycle_cap: CapabilityId,
 }
 
+/// The checkpoints of a held exec ([`FakeSandboxRegistry::hold_next_exec`]):
+/// `entered` once it runs, `stopped` once its stop is cancelled; it returns
+/// only after `release`, and `finished` then counts it, so a test can tell
+/// an exec awaited to its end from one whose future was dropped.
+#[derive(Clone, Default)]
+pub(crate) struct ExecHold {
+    pub(crate) entered: Arc<tokio::sync::Notify>,
+    pub(crate) stopped: Arc<tokio::sync::Notify>,
+    pub(crate) release: Arc<tokio::sync::Notify>,
+    pub(crate) finished: Arc<std::sync::atomic::AtomicU32>,
+    /// The cause the stop fired with.
+    pub(crate) cause: Arc<Mutex<Option<proxenos_sandbox::ExecStopCause>>>,
+}
+
 pub(crate) struct FakeSandboxRegistry {
     pub(crate) creates: Mutex<Vec<CreateCall>>,
     pub(crate) execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
@@ -92,6 +106,9 @@ pub(crate) struct FakeSandboxRegistry {
     /// waits for the second before returning — a launch held mid-create, so
     /// a concurrent launch meets its in-flight harness-folder reservation.
     create_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// When set, the next exec waits for its caller's stop
+    /// (`owed/release-readiness/t13/03`): see [`ExecHold`].
+    exec_hold: Mutex<Option<ExecHold>>,
     /// When set, `get` fails — a holder whose row cannot be read.
     fail_get: Mutex<bool>,
 }
@@ -109,8 +126,17 @@ impl FakeSandboxRegistry {
             network_events: Mutex::new(Vec::new()),
             fail_create: Mutex::new(None),
             create_gate: Mutex::new(None),
+            exec_hold: Mutex::new(None),
             fail_get: Mutex::new(false),
         }
+    }
+
+    /// Hold the next exec until its `stop` is cancelled, then until the
+    /// test releases it: a running exec whose caller may go away. (Its
+    /// callers are the `cfg(unix)` wire tests.)
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn hold_next_exec(&self, hold: ExecHold) {
+        *self.exec_hold.lock().unwrap() = Some(hold);
     }
 
     /// Hold the next `create` until `release` is notified; `entered` is
@@ -243,10 +269,33 @@ impl SandboxRegistry for FakeSandboxRegistry {
 
     async fn exec_in(
         &self,
-        _pass: CapabilityCheckPass,
+        pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
+        self.exec_in_until(pass, sandbox_id, command, proxenos_sandbox::ExecStop::new())
+            .await
+    }
+
+    async fn exec_in_until(
+        &self,
+        _pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: proxenos_sandbox::ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        let hold = self.exec_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.entered.notify_one();
+            *hold.cause.lock().unwrap() = Some(stop.stopped().await);
+            hold.stopped.notify_one();
+            hold.release.notified().await;
+            hold.finished
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Err(SandboxError::Backend(
+                "exec stopped: its caller is gone".into(),
+            ));
+        }
         {
             let mut not_ready = self.exec_not_ready_first.lock().unwrap();
             if *not_ready > 0 {

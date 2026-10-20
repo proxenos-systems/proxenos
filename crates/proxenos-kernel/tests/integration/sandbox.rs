@@ -1373,3 +1373,210 @@ async fn raw_create_refuses_a_fleet_seat_destination() {
     drop(conn);
     h.shutdown().await;
 }
+
+// ============================================================
+// owed/release-readiness/t13/03: a sync exec's client goes away. The
+// fake holds the exec until its stop fires, then until the test releases
+// it, so each pin sees (1) the stop fire, (2) the session still open while
+// the stopped exec winds down (the door awaited it, never dropped it),
+// (3) the teardown after it, with the right close reason.
+// ============================================================
+
+/// Open a session, create a sandbox, issue its exec grant, and send a
+/// `SandboxExec` the fake holds; returns once the exec is running.
+async fn start_held_exec(
+    h: &Harness,
+    fake: &FakeSandboxRegistry,
+) -> (proxenos_ipc::Connection, crate::recipe_launch::ExecHold) {
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    conn.send(&create_frame(3, &lifecycle, "", "held"))
+        .await
+        .unwrap();
+    let sandbox_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => r.sandbox_id,
+        other => panic!("expected SandboxCreate, got {other:?}"),
+    };
+    let exec_cap = wire_issue(
+        &mut conn,
+        4,
+        &CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["held-0".into()],
+        },
+        "exec",
+    )
+    .await;
+    let hold = crate::recipe_launch::ExecHold::default();
+    fake.hold_next_exec(hold.clone());
+    let command = ExecCommand {
+        argv: vec!["sleep".into(), "120".into()],
+        env: vec![],
+        cwd: None,
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: false,
+        wall_time: Duration::ZERO,
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 5,
+        body: Some(proto::client_frame::Body::SandboxExec(
+            proto::SandboxExecRequest {
+                sandbox_id,
+                command_payload: sandbox_codec::encode_exec_command(&command),
+                exec_capability_id: exec_cap,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), hold.entered.notified())
+        .await
+        .expect("the exec started");
+    (conn, hold)
+}
+
+/// The one session's `(closed_at, close_reason)`.
+async fn session_row(h: &Harness) -> (Option<String>, Option<String>) {
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    sqlx::query_as("SELECT closed_at, close_reason FROM sessions")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn revoked_rows(h: &Harness) -> usize {
+    h.kernel
+        .audit
+        .query(proxenos_audit::AuditQuery {
+            event_kind: Some("capability.revoked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .len()
+}
+
+/// Steps (1)-(3) above, after the test's trigger: the stop fires, the
+/// session waits for the stopped exec, then closes with `reason` and no
+/// session grant left live.
+async fn assert_stopped_then_closed(
+    h: &Harness,
+    hold: &crate::recipe_launch::ExecHold,
+    cause: proxenos_sandbox::ExecStopCause,
+    reason: &str,
+) {
+    tokio::time::timeout(Duration::from_secs(5), hold.stopped.notified())
+        .await
+        .expect("the exec's stop fired");
+    assert_eq!(*hold.cause.lock().unwrap(), Some(cause), "the stop's cause");
+    // Still winding down: nothing revoked, the session still open.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        session_row(h).await,
+        (None, None),
+        "closed before the exec ended"
+    );
+    assert_eq!(revoked_rows(h).await, 0);
+
+    hold.release.notify_one();
+    let row = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let row = session_row(h).await;
+            if row.0.is_some() {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session closed after the exec ended");
+    assert_eq!(row.1.as_deref(), Some(reason));
+    assert_eq!(
+        hold.finished.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the exec was awaited to its end, not dropped"
+    );
+    assert!(
+        revoked_rows(h).await > 0,
+        "the session's grants were revoked"
+    );
+    let pool = h.store.as_ref().unwrap().pool();
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM capabilities WHERE bound_to_session IS NOT NULL AND revoked_at IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0, "no session grant outlives the client");
+}
+
+/// A client that disconnects mid-exec: the exec is stopped and the session
+/// closes `client_disconnect` once it has ended.
+#[tokio::test]
+async fn a_client_gone_mid_exec_stops_it_and_closes_the_session() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let (conn, hold) = start_held_exec(&h, &fake).await;
+    drop(conn);
+    assert_stopped_then_closed(
+        &h,
+        &hold,
+        proxenos_sandbox::ExecStopCause::ClientDisconnected,
+        "client_disconnect",
+    )
+    .await;
+    h.shutdown().await;
+}
+
+/// A request frame mid-exec is a protocol violation: the exec is stopped,
+/// nothing is written for either request, and the session closes
+/// `request_during_exec`.
+#[tokio::test]
+async fn a_request_mid_exec_stops_it_and_closes_the_session() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let (mut conn, hold) = start_held_exec(&h, &fake).await;
+    conn.send(&proto::ClientFrame {
+        request_id: 6,
+        body: Some(proto::client_frame::Body::Ping(proto::PingRequest {})),
+    })
+    .await
+    .unwrap();
+    assert_stopped_then_closed(
+        &h,
+        &hold,
+        proxenos_sandbox::ExecStopCause::RequestDuringExec,
+        "request_during_exec",
+    )
+    .await;
+    let next = tokio::time::timeout(Duration::from_secs(5), conn.recv::<proto::ServerFrame>())
+        .await
+        .expect("the connection ended");
+    assert!(
+        matches!(next, Ok(None) | Err(_)),
+        "no answer to either request: {next:?}"
+    );
+    h.shutdown().await;
+}
+
+/// Daemon shutdown mid-exec: the exec is stopped, the client is told
+/// `unavailable` (request id 0, the loop's own shutdown answer), and the
+/// session closes `daemon_shutdown` inside the drain.
+#[tokio::test]
+async fn a_shutdown_mid_exec_stops_it_and_closes_the_session() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let (mut conn, hold) = start_held_exec(&h, &fake).await;
+    h.shutdown.cancel();
+    assert_stopped_then_closed(
+        &h,
+        &hold,
+        proxenos_sandbox::ExecStopCause::DaemonShutdown,
+        "daemon_shutdown",
+    )
+    .await;
+    let msg = expect_error(&mut conn, 0, error_codes::UNAVAILABLE).await;
+    assert_eq!(msg, "daemon shutting down");
+    h.shutdown().await;
+}
