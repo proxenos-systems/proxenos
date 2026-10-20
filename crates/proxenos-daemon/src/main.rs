@@ -908,6 +908,7 @@ async fn main() -> anyhow::Result<()> {
             allowed: launch.allow_container,
             config_path: state_dir.join("config.toml"),
         });
+        backend.log_posture(launch.allow_container);
 
         // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
         // first runtime two-backend composition. The startup probe

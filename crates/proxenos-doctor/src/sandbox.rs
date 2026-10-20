@@ -33,6 +33,14 @@ pub(crate) enum ModeArg {
 fn render(posture: &Posture, mode_source: &str) -> (String, bool) {
     let mut out = String::new();
     out.push_str("Linux container sandbox tier (ADR 0008):\n");
+    // release-readiness T7f: the rule, not this seat's setting — the doctor
+    // does not read config.toml; proxd's startup line says which applies.
+    out.push_str(&format!(
+        "  enabled: {}. This report does not read config.toml; proxd's startup line says \
+         whether the tier is on. The default state dir is $XDG_DATA_HOME/proxenos, else \
+         ~/.local/share/proxenos.\n",
+        host_posture::CONTAINER_OPT_IN_RULE
+    ));
     out.push_str(&format!(
         "  mode: {} ({mode_source})\n",
         posture.mode.as_str()
@@ -182,6 +190,24 @@ mod tests {
                 "OK: this host meets the container tier's prerequisites in this mode (a check of host facts, not a sandbox run).\n"
             ),
             "{ok}"
+        );
+
+        // release-readiness T7f: every report prints the opt-in rule, in the
+        // daemon's own words (one const), and says it did not read the file.
+        for report in [&ok, &abi2] {
+            assert!(
+                report.contains(&format!(
+                    "  enabled: {}. This report does not read config.toml",
+                    super::host_posture::CONTAINER_OPT_IN_RULE
+                )),
+                "{report}"
+            );
+        }
+        assert!(
+            super::host_posture::CONTAINER_OPT_IN_RULE
+                .contains("`allow_container = true` under `[sandbox]`")
+                && super::host_posture::CONTAINER_OPT_IN_RULE.contains("<state_dir>/config.toml"),
+            "the rule names the key and the file"
         );
 
         let (warn, refused) = render(
