@@ -2486,10 +2486,11 @@ async fn sandbox_signal(
 /// sandbox whose launcher had exited (future/0073's orphan). Every owner
 /// session holds its own lifecycle capability, and destroy and signal check
 /// the owner plus SOME held lifecycle capability, not the creator's: this adds
-/// no authority — the app's Destroy has always used its own session's. Only
-/// the seeded owner capability is taken (its label prefix, the kernel pin's
-/// selection): a session that also holds an issued or launch-attenuated
-/// lifecycle capability never sends that one instead.
+/// no authority — the app's Destroy has always used its own session's. Only a
+/// capability carrying the seeded owner label prefix is taken (the kernel
+/// pin's selection), so a launch-attenuated `recipe_launch.*` lifecycle
+/// capability in the same session is skipped. The label is the issuer's to
+/// choose, so it selects, it never authorizes: the daemon's check decides.
 async fn sandbox_lifecycle_cap(conn: &mut Connection) -> anyhow::Result<String> {
     let frame = proto::ClientFrame {
         request_id: 49,
@@ -6477,7 +6478,7 @@ mod sandbox_lifecycle_cap_tests {
     }
 
     #[tokio::test]
-    async fn without_a_held_lifecycle_capability_nothing_is_sent() {
+    async fn without_a_held_owner_lifecycle_capability_nothing_is_sent() {
         let held = || {
             Some(vec![
                 cap("revoked-lc", "sandbox_lifecycle", OWNER_LC, true),

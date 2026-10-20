@@ -159,7 +159,7 @@ Four shapes, all on the AVF tier, recorded in
   *As built (release-readiness T13, 2026-10-19):* `sandbox destroy` and
   `sandbox signal` with no `--lifecycle-cap` now use the calling session's
   own owner lifecycle capability, so the CLI ends such an orphan from any
-  owner session (`4c587e32`, `b934dd48`).
+  owner session (`4c587e32`, `b934dd48`, `654af9bb`).
 
 The owner-session destroy T13 shipped covers the last two from the CLI. The
 first is a lifetime question: an attached harness that dies with its client
