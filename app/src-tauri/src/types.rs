@@ -573,8 +573,15 @@ fn default_agent_approval() -> String {
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct RecipeView {
     /// Recipe id (UUID). Empty for a not-yet-registered recipe; the
-    /// daemon assigns ids server-side (a save returns the new id).
+    /// daemon assigns ids server-side at register, and an edit keeps it
+    /// (release-readiness T13).
     pub id: String,
+    /// The content hash of the descriptor this view was projected from
+    /// (release-readiness T13): the compare-and-swap token a save sends with
+    /// the in-place update, so a save from a stale load is refused. Empty
+    /// for a not-yet-registered recipe.
+    #[serde(default)]
+    pub content_hash: String,
     /// Operator-facing name; unique among enabled recipes.
     pub name: String,
     /// The recipe's own version string.
@@ -649,26 +656,24 @@ pub struct RecipeWriteCheck {
 }
 
 /// The launch dialog's plan for one recipe (PRD ux.md D6, 0141 A+), decided
-/// in the app core: how each declared role is realized on this host, the
-/// app-supplied harness home (or why there is none), and the remembered
-/// workspace. A read: nothing is created until the launch itself.
+/// in the app core: how each declared role is realized on this host, where
+/// proxd's managed harness folder is, and the remembered workspace. A read:
+/// nothing is created until the launch itself.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct LaunchPlanView {
     /// One entry per declared role, in declaration order, first mount wins.
     pub roles: Vec<LaunchRoleView>,
-    /// The harness home the launch will bind, as a display path; `None` when
-    /// the recipe has no binding harness role or the name is refused.
+    /// proxd's managed harness folder for this recipe,
+    /// `<collection>/<recipe id>/harness`, as a display path; `None` when the
+    /// recipe has no binding harness role or this account has no home.
+    /// proxd creates and checks it at launch (release-readiness T13).
     pub harness_home: Option<String>,
-    /// The plain line naming why no home can be supplied (a refused name, a
-    /// case collision, an unusable folder); Launch is disabled while set.
-    pub harness_refusal: Option<String>,
-    /// The harness home this recipe NAME already holds on disk, independent
-    /// of `harness_refusal` (the remove sheet's "kept" path); `None` when
-    /// there is none or the name has no conventional path.
+    /// That folder when it already exists on disk (the remove sheet's "kept"
+    /// path); `None` when there is none.
     pub kept_home: Option<String>,
-    /// The workspace folder remembered for this recipe name, only while it
-    /// is still a folder on this seat.
+    /// The workspace folder remembered for this recipe (by its id), only
+    /// while it is still a folder on this seat.
     pub remembered_workspace: Option<String>,
     /// A workspace was remembered but is no longer a folder: re-select.
     pub remembered_missing: bool,
@@ -691,8 +696,8 @@ pub struct LaunchRoleView {
     pub pickable: bool,
     /// A launch without a folder for this role is refused (binding paths).
     pub required: bool,
-    /// The app core supplies the folder (a binding harness role).
-    pub app_supplied: bool,
+    /// proxd supplies its managed folder (a binding harness role).
+    pub managed: bool,
     /// Guest scratch: the harness always on the virtualized Linux/Windows
     /// floor; the workspace there when none is chosen.
     pub temporary: bool,

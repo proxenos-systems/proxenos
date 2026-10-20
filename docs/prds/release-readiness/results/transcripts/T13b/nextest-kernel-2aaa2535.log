@@ -1,0 +1,18 @@
+# HEAD 2aaa2535249da4dbef562a9f90651170c521972c, no tracked change; collected 2026-10-20T03:34:21Z, after CI run 39362787427 accepted 2aaa2535
+$ cargo nextest run -p proxenos-kernel --test integration a_later_owner_session_destroys_an_orphan --success-output immediate --no-fail-fast
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID cd3b348d-9060-4e14-95fb-61d207ed97b3 with nextest profile: default
+    Starting 1 test across 1 binary (150 tests skipped)
+        PASS [   0.058s] (1/1) proxenos-kernel::integration sandbox::a_later_owner_session_destroys_an_orphan_with_its_own_lifecycle_capability
+  stdout ───
+
+    running 1 test
+    test sandbox::a_later_owner_session_destroys_an_orphan_with_its_own_lifecycle_capability ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 150 filtered out; finished in 0.05s
+
+
+────────────
+     Summary [   0.059s] 1 test run: 1 passed, 150 skipped
+exit=0

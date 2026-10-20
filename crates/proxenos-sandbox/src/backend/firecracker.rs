@@ -2339,6 +2339,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "placement-test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "placement-test".into(),
         };
@@ -2920,6 +2921,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "landlock-table".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "landlock-table".into(),
         };

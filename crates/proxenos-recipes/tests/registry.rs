@@ -228,6 +228,12 @@ async fn register_then_get_round_trips_and_emits() {
     assert_eq!(payload.recipe_id, id.0.to_string());
     assert_eq!(payload.name, "claude-code");
     assert_eq!(payload.recipe_version, "1");
+    // release-readiness T13: the registered revision and its declared kind.
+    assert_eq!(
+        payload.recipe_content_hash,
+        proxenos_recipes::content_hash(&got).unwrap()
+    );
+    assert_eq!(payload.kind_requested, "native");
 }
 
 #[tokio::test]
@@ -294,6 +300,8 @@ async fn remove_deletes_frees_name_and_emits() {
         .register_recipe(sample_recipe("claude-code"), actor)
         .await
         .unwrap();
+    let final_hash =
+        proxenos_recipes::content_hash(&reg.get_recipe(&id).await.unwrap().unwrap()).unwrap();
 
     reg.remove_recipe(&id, actor).await.unwrap();
     assert!(reg.get_recipe(&id).await.unwrap().is_none());
@@ -309,6 +317,8 @@ async fn remove_deletes_frees_name_and_emits() {
     let payload = audit_proto::RecipeRemovedPayload::decode(removed[0].payload.as_slice()).unwrap();
     assert_eq!(payload.recipe_id, id.0.to_string());
     assert_eq!(payload.name, "claude-code");
+    // release-readiness T13 (R-8): the final revision removed.
+    assert_eq!(payload.recipe_content_hash, final_hash);
 
     // Removal frees the enabled name for re-registration.
     reg.register_recipe(sample_recipe("claude-code"), actor)
@@ -535,4 +545,271 @@ async fn a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch() {
         matches!(&err, RecipeError::InvalidGuestPath(m) if m.contains("\"/x:/\"")),
         "{err}"
     );
+}
+
+// =============================================================================
+// release-readiness T13 (0268) — the in-place update door
+// =============================================================================
+
+async fn registered(reg: &SqliteRecipeRegistry, actor: SessionId, name: &str) -> HarnessRecipe {
+    let id = reg
+        .register_recipe(sample_recipe(name), actor)
+        .await
+        .unwrap();
+    reg.get_recipe(&id).await.unwrap().unwrap()
+}
+
+async fn updated_rows(audit: &Arc<dyn AuditLog>) -> Vec<audit_proto::RecipeUpdatedPayload> {
+    audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.updated".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| audit_proto::RecipeUpdatedPayload::decode(e.payload.as_slice()).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_update_keeps_the_id_and_records_the_diff() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let loaded = registered(&reg, actor, "cc").await;
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+    let mut next = loaded.clone();
+    next.kind_requested = SandboxKindRequest::NativeVm;
+    next.name = "cc2".into();
+
+    let new_hash = reg
+        .update_recipe(next.clone(), &loaded_hash, actor)
+        .await
+        .unwrap();
+
+    // Same id, the new descriptor, the returned hash is the stored one's.
+    let got = reg.get_recipe(&loaded.id).await.unwrap().unwrap();
+    assert_eq!(got, next);
+    assert_eq!(new_hash, proxenos_recipes::content_hash(&got).unwrap());
+    assert_eq!(reg.list_recipes(true).await.unwrap().len(), 1);
+    // No remove/register pair: the trace is ONE recipe.updated row.
+    assert_eq!(count_kind(&audit, "recipe.removed").await, 0);
+    assert_eq!(count_kind(&audit, "recipe.registered").await, 1);
+    let rows = updated_rows(&audit).await;
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.recipe_id, loaded.id.0.to_string());
+    assert_eq!(row.name, "cc2");
+    assert_eq!(row.prior_content_hash, loaded_hash);
+    assert_eq!(row.recipe_content_hash, new_hash);
+    assert_eq!(row.changed_fields, vec!["kind_requested", "name"]);
+    assert_eq!(row.changes[0].field, "kind_requested");
+    assert_eq!(row.changes[0].old_value, "native");
+    assert_eq!(row.changes[0].new_value, "native_vm");
+    assert_eq!(row.changes[1].old_value, "cc");
+    assert_eq!(row.changes[1].new_value, "cc2");
+}
+
+#[tokio::test]
+async fn a_toggle_is_an_update_with_a_new_revision() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let loaded = registered(&reg, actor, "cc").await;
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+    let mut off = loaded.clone();
+    off.enabled = false;
+    let off_hash = reg.update_recipe(off, &loaded_hash, actor).await.unwrap();
+    assert_ne!(off_hash, loaded_hash, "enabled is part of the revision");
+    let got = reg.get_recipe(&loaded.id).await.unwrap().unwrap();
+    assert!(!got.enabled);
+    assert_eq!(reg.list_recipes(false).await.unwrap().len(), 0);
+    let rows = updated_rows(&audit).await;
+    assert_eq!(rows[0].changed_fields, vec!["enabled"]);
+}
+
+#[tokio::test]
+async fn a_stale_load_is_refused_with_no_write() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let loaded = registered(&reg, actor, "cc").await;
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+    // Another session disables it after this caller loaded it.
+    let mut other = loaded.clone();
+    other.enabled = false;
+    reg.update_recipe(other.clone(), &loaded_hash, actor)
+        .await
+        .unwrap();
+    // This caller's save from the stale load (an unrelated edit, enabled
+    // still true) must not silently re-enable it.
+    let mut stale = loaded.clone();
+    stale.recipe_version = "2".into();
+    let err = reg
+        .update_recipe(stale, &loaded_hash, actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::Stale(_)), "{err}");
+    assert_eq!(reg.get_recipe(&loaded.id).await.unwrap().unwrap(), other);
+    assert_eq!(updated_rows(&audit).await.len(), 1);
+    // An empty token never matches.
+    let err = reg
+        .update_recipe(loaded.clone(), "", actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::Stale(_)), "{err}");
+}
+
+/// A client whose decode DROPPED a field it does not know (prost keeps no
+/// unknown fields) computes another hash and cannot write back the
+/// descriptor it saw — so a version-skewed client never silently resets a
+/// field (design §3.1: field 28 before PR 2 is exactly this case).
+#[tokio::test]
+async fn a_client_that_dropped_an_unknown_field_cannot_update() {
+    let (_tmp, store, audit, reg, actor) = open_registry().await;
+    let loaded = registered(&reg, actor, "cc").await;
+    // A newer writer's field 28 (varint, value 2), appended to the stored row.
+    let mut blob: Vec<u8> = sqlx::query_scalar("SELECT descriptor_blob FROM recipes WHERE id = ?")
+        .bind(loaded.id.0.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    blob.extend_from_slice(&[0xE0, 0x01, 0x02]);
+    sqlx::query("UPDATE recipes SET descriptor_blob = ? WHERE id = ?")
+        .bind(&blob)
+        .bind(loaded.id.0.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    // The client decodes (dropping field 28) and hashes what it decoded.
+    let seen = reg.get_recipe(&loaded.id).await.unwrap().unwrap();
+    assert_eq!(seen, loaded, "the unknown field is invisible to this build");
+    let seen_hash = proxenos_recipes::content_hash(&seen).unwrap();
+    let mut next = seen.clone();
+    next.recipe_version = "2".into();
+    let err = reg
+        .update_recipe(next, &seen_hash, actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::Stale(_)), "{err}");
+    let after: Vec<u8> = sqlx::query_scalar("SELECT descriptor_blob FROM recipes WHERE id = ?")
+        .bind(loaded.id.0.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(after, blob, "nothing was written");
+    assert!(updated_rows(&audit).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_byte_equal_update_writes_and_records_nothing() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let loaded = registered(&reg, actor, "cc").await;
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+    let hash = reg
+        .update_recipe(loaded.clone(), &loaded_hash, actor)
+        .await
+        .unwrap();
+    assert_eq!(hash, loaded_hash);
+    assert!(updated_rows(&audit).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_update_runs_the_writer_door_rules_and_the_name_index() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let loaded = registered(&reg, actor, "cc").await;
+    let other = registered(&reg, actor, "pi").await;
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+
+    // The guest-path rule (the insert door's, `check_guest_mount_paths`).
+    let mut bad = loaded.clone();
+    bad.mount_spec[0].guest_path = PathBuf::from("/x:/");
+    let err = reg
+        .update_recipe(bad, &loaded_hash, actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::InvalidGuestPath(_)), "{err}");
+
+    // A rename onto another enabled recipe's name.
+    let mut clash = loaded.clone();
+    clash.name = other.name.clone();
+    let err = reg
+        .update_recipe(clash, &loaded_hash, actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::Conflict(_)), "{err}");
+
+    // Validation (the register door's `validate`, via the encode).
+    let mut invalid = loaded.clone();
+    invalid.entrypoint.clear();
+    let err = reg
+        .update_recipe(invalid, &loaded_hash, actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::InvalidDescriptor(_)), "{err}");
+
+    assert_eq!(reg.get_recipe(&loaded.id).await.unwrap().unwrap(), loaded);
+    assert!(updated_rows(&audit).await.is_empty());
+}
+
+/// The base URL's no-userinfo rule, one row per URL: `true` = refused. A
+/// user name alone, a password alone and both are refused; a URL without
+/// userinfo and the broker sentinel are admitted.
+const BASE_URL_ROWS: [(&str, bool); 5] = [
+    ("https://me:sk-live-1@proxy.example/v1", true),
+    ("https://me@proxy.example/v1", true),
+    ("https://:sk-live-1@proxy.example/v1", true),
+    ("https://proxy.example/v1", false),
+    (proxenos_recipes::BROKER_BASE_URL, false),
+];
+
+fn is_userinfo_refusal(err: &RecipeError) -> bool {
+    matches!(err, RecipeError::InvalidDescriptor(m) if m.contains("user name or password"))
+}
+
+/// The register door refuses a base URL carrying userinfo before writing:
+/// nothing persisted, nothing audited.
+#[tokio::test]
+async fn register_refuses_a_base_url_carrying_userinfo() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for (i, (url, refused)) in BASE_URL_ROWS.into_iter().enumerate() {
+        let mut r = sample_recipe(&format!("r{i}"));
+        r.endpoint_config.base_url = url.into();
+        match reg.register_recipe(r, actor).await {
+            Err(e) => assert!(refused && is_userinfo_refusal(&e), "{url}: {e}"),
+            Ok(_) => assert!(!refused, "{url}: registered"),
+        }
+    }
+    let admitted = BASE_URL_ROWS.iter().filter(|(_, r)| !r).count();
+    assert_eq!(reg.list_recipes(true).await.unwrap().len(), admitted);
+    assert_eq!(count_kind(&audit, "recipe.registered").await, admitted);
+}
+
+/// The update door refuses the same rows with nothing written and nothing
+/// recorded, so an edit cannot put a credential into `recipe.updated`.
+#[tokio::test]
+async fn an_update_refuses_a_base_url_carrying_userinfo() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for (url, refused) in BASE_URL_ROWS {
+        let loaded = registered(&reg, actor, "cc").await;
+        let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+        let mut next = loaded.clone();
+        next.endpoint_config.base_url = url.into();
+        match reg.update_recipe(next, &loaded_hash, actor).await {
+            Err(e) => {
+                assert!(refused && is_userinfo_refusal(&e), "{url}: {e}");
+                assert_eq!(reg.get_recipe(&loaded.id).await.unwrap().unwrap(), loaded);
+            }
+            Ok(_) => assert!(!refused, "{url}: updated"),
+        }
+        reg.remove_recipe(&loaded.id, actor).await.unwrap();
+    }
+    let admitted = BASE_URL_ROWS.iter().filter(|(_, r)| !r).count();
+    assert_eq!(updated_rows(&audit).await.len(), admitted);
+}
+
+#[tokio::test]
+async fn an_update_of_an_unknown_id_is_not_found() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ghost = HarnessRecipe {
+        id: RecipeId(Uuid::new_v4()),
+        ..sample_recipe("ghost")
+    };
+    let err = reg.update_recipe(ghost, "00", actor).await.unwrap_err();
+    assert!(matches!(err, RecipeError::NotFound(_)), "{err}");
 }

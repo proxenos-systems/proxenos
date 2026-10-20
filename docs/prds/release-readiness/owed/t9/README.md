@@ -12,7 +12,7 @@
 
 **[04](./04-cited-test-run-records-have-no-durable-home.md)** cited test-run records have no durable home — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/05: unfiled -->
+**[05](./05-windows-binaries-are-unsigned.md)** Windows binaries are unsigned, and Defender flags the helper — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/06: unfiled -->
 

@@ -577,6 +577,7 @@ fn build_spec_payload(kind: &str) -> Vec<u8> {
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: String::new(),
         policy: None,
     }
@@ -609,6 +610,7 @@ fn build_bind_spec_payload(kind: &str, host: &Path, readonly: bool) -> Vec<u8> {
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: String::new(),
         policy: None,
     }
@@ -628,6 +630,7 @@ fn build_dns_spec_payload(policy: &NetworkPolicy) -> Vec<u8> {
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: String::new(),
         policy: Some(proxenos_capabilities::network_policy_to_proto(policy)),
     }

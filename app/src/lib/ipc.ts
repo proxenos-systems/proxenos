@@ -480,22 +480,23 @@ export function recipesList(): Promise<RecipeView[]> {
   return invoke<RecipeView[]>("recipes_list");
 }
 
-/** Create (`recipe.id === ""`) or replace (non-empty id) a recipe;
- * resolves to the (new) recipe id. A replace is remove→register with
- * a compensating restore — the audited record of an edit. Refused unless
+/** Create (`recipe.id === ""`) or update in place (non-empty id) a recipe;
+ * resolves to its id (an update keeps it). An update is a compare-and-swap
+ * on `recipe.content_hash`, the revision the editor loaded: a stale load is
+ * refused. The daemon records `recipe.updated`, the diff. Refused unless
  * `sessionId` is still the connected session and the versions match. */
 export function recipeSave(recipe: RecipeView, sessionId: string): Promise<string> {
   return invoke<string>("recipe_save", { recipe, sessionId });
 }
 
-/** Toggle the operator kill-switch; resolves to the recipe's NEW id
- * (the replace round-trip re-registers). Guarded like `recipeSave`. */
+/** Toggle the operator kill-switch in place (the id is kept). Guarded
+ * like `recipeSave`. */
 export function recipeSetEnabled(
   recipeId: string,
   enabled: boolean,
   sessionId: string,
-): Promise<string> {
-  return invoke<string>("recipe_set_enabled", { recipeId, enabled, sessionId });
+): Promise<void> {
+  return invoke<void>("recipe_set_enabled", { recipeId, enabled, sessionId });
 }
 
 /** Whether a descriptor write is allowed now on `sessionId`: exact app/daemon
@@ -512,8 +513,9 @@ export function recipeRemove(recipeId: string): Promise<void> {
 
 /** Submit an async recipe launch; resolves to the job id. Completion
  * arrives as a `job-changed` event whose result carries the sandbox
- * id. `mounts` carries the operator's picks only: the app core supplies
- * the harness home itself (PRD ux.md D6) and refuses one sent from here. */
+ * id. `mounts` carries the operator's picks only: proxd supplies its
+ * managed harness folder itself, and the app core refuses one sent from
+ * here. */
 export function recipeLaunchSubmit(
   recipeId: string,
   mounts: LaunchMountArg[],
@@ -522,8 +524,8 @@ export function recipeLaunchSubmit(
 }
 
 /** The launch dialog's plan, decided in the app core: each role's
- * realization on this host, the app-supplied harness home or why there is
- * none, and the remembered workspace. A read; nothing is created. */
+ * realization on this host, where proxd's managed harness folder is, and
+ * the remembered workspace. A read; nothing is created. */
 export function recipeLaunchPlan(recipeId: string): Promise<LaunchPlanView> {
   return invoke<LaunchPlanView>("recipe_launch_plan", { recipeId });
 }
@@ -546,12 +548,13 @@ export function prefsSetShowUuids(show: boolean): Promise<AppPrefsView> {
   return invoke<AppPrefsView>("prefs_set_show_uuids", { show });
 }
 
-/** Remember (or forget, with `null`) a recipe name's workspace folder. */
+/** Remember (or forget, with `null`) a recipe's workspace folder, by the
+ * recipe's stable id. */
 export function prefsSetWorkspace(
-  recipeName: string,
+  recipeId: string,
   path: string | null,
 ): Promise<AppPrefsView> {
-  return invoke<AppPrefsView>("prefs_set_workspace", { recipeName, path });
+  return invoke<AppPrefsView>("prefs_set_workspace", { recipeId, path });
 }
 
 /** Move an unreadable preferences file aside and start a new one. */

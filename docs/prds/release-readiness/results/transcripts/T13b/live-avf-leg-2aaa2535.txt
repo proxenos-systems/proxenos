@@ -1,0 +1,37 @@
+# T13b live AVF leg — future/0073's orphan, ended by a fresh CLI process with no --lifecycle-cap
+# host: mac-dev (macOS 27.0.1 arm64, uid 501), dogfood proxd (state dir ~/.proxenos/selfhost/state; not rebuilt or restarted).
+# CLI: proxenos-test-client built at 2aaa2535 (HEAD detached there, no tracked change), after CI run 39362787427 accepted 2aaa2535.
+# Driven by hand from the builder session; the workspace and harness dirs were fresh scratch dirs. Collected 2026-10-20 03:34–03:35Z.
+
+## 1. launch (one CLI process; it exits, closing its session)
+$ proxenos-test-client --state-dir $SD recipe launch 5049c0de-0000-4000-8000-000000000001 --workspace <scratch>/ws --harness <scratch>/harness --exec true --keep   # the seeded pi recipe
+sandbox_id d3a42658-a9f6-4c66-b39a-c07719a125a1
+lifecycle_capability_id (launch-issued, session-bound) fa12a9b9-e303-4a55-a9ef-da27a51f7971
+setup_report.exit_code 0
+steps [('true', 0)]
+
+## 2. the sandbox before destroy
+{'id': 'd3a42658-a9f6-4c66-b39a-c07719a125a1', 'kind': 'native_macos_vm', 'created_by_session': '97e79d0f-9155-41d9-97c2-c7ec96b16b6f', 'terminated_at': None, 'termination_reason': None}
+
+## 3. a NEW CLI process, with the launch's own lifecycle capability
+$ proxenos-test-client --state-dir $SD sandbox destroy d3a42658-a9f6-4c66-b39a-c07719a125a1 --lifecycle-cap fa12a9b9-e303-4a55-a9ef-da27a51f7971 --reason t13b-leg-old-cap
+Error: daemon error: code=revoked message=capability revoked
+(exit 1)
+
+## 4. a NEW CLI process, NO --lifecycle-cap
+$ proxenos-test-client --state-dir $SD sandbox destroy d3a42658-a9f6-4c66-b39a-c07719a125a1 --reason t13b-live-leg
+{
+  "ok": true
+}
+(exit 0)
+
+## 5. the sandbox after
+{'id': 'd3a42658-a9f6-4c66-b39a-c07719a125a1', 'terminated_at': '2026-10-20T03:35:19.81716Z', 'termination_reason': 'killed:9'}
+
+## 6. audit and capability rows (read-only sqlite on state.db; payload strings extracted from the protobuf)
+capabilities: fa12a9b9… recipe_launch.pi.sandbox_lifecycle, bound 97e79d0f…, revoked_at 2026-10-20T03:35:02.231001Z
+capabilities: 7e06522a… owner.sandbox_lifecycle.session.45e94f39…, bound 45e94f39…, revoked_at 03:35:19.818444Z (that session's own close)
+seq 1689189 2026-10-20T03:35:02.239854Z session.closed user=656beaca session=97e79d0f ['client_requested']
+seq 1689214 2026-10-20T03:35:19.69946Z capability.denied user= session=b2791a47 ['$fa12a9b9-e303-4a55-a9ef-da27a51f7971', 'sandbox_lifecycle', 'revoked*$b2791a47-bb75-4208-b883-27add916dba5']
+seq 1689231 2026-10-20T03:35:19.714635Z capability.checked user=656beaca session=45e94f39 ['$7e06522a-da6e-4c8e-880b-59e1324a9628', 'sandbox_lifecycle"$45e94f39-f1d8-442a-a3e9-4b0321ca8cfc2', 'sandbox_destroy']
+seq 1689232 2026-10-20T03:35:19.81757Z sandbox.destroyed user=656beaca session='' ['$d3a42658-a9f6-4c66-b39a-c07719a125a1', 't13b-live-leg', '$7e06522a-da6e-4c8e-880b-59e1324a9628']

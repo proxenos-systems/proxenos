@@ -4,9 +4,10 @@
      The recipes pane (v1.0/8.5): list/edit/disable over the recipe
      RPCs, async launch via the 8.2 submit door (job-changed events
      drive progress), and the sandbox status section joined through
-     the recipe.launched audit stream. Edit/disable is remove+register
-     daemon-side (no update RPC exists); the form is validated into a
-     domain value BEFORE any mutation, Rust-side. -->
+     the recipe.launched audit stream. Edit/disable is ONE in-place
+     update (tag 104, release-readiness T13) that keeps the recipe's id, a
+     compare-and-swap on the revision the editor loaded; the form is
+     validated into a domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
@@ -184,6 +185,9 @@
   const sandboxRecipeName = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_name])),
   );
+  const sandboxRecipeId = $derived(
+    new Map(launches.map((l) => [l.sandbox_id, l.recipe_id])),
+  );
   const liveSandboxes = $derived(
     sandboxes.filter((s) => s.terminated_at === null),
   );
@@ -285,6 +289,7 @@
   function blankRecipe(): RecipeView {
     return {
       id: "",
+      content_hash: "",
       name: "",
       recipe_version: "0.1.0",
       setup_command: null,
@@ -481,18 +486,15 @@
     error = null;
     try {
       await recipeRemove(r.id);
-      const reread = await load();
+      await load();
       // Retention per the data inventory: removal through the app forgets
-      // the remembered workspace. The memory is keyed by NAME (ids change on
-      // every save, 0142), so it is forgotten only when no recipe of that
-      // name remains — a disabled twin keeps it (#632 F2). An unconfirmed
-      // re-read keeps it too. The harness home itself is kept. After the
-      // re-read, whose `error = null` would otherwise wipe this line.
-      if (reread && !recipes.some((x) => x.name === r.name)) {
-        await prefsSetWorkspace(r.name, null).catch((e) => {
-          error = `the remembered workspace was not cleared: ${describeError(e)}`;
-        });
-      }
+      // the remembered workspace. The memory is keyed by the recipe's id
+      // (release-readiness T13), which a removal ends for good. The harness
+      // home itself is kept. After the re-read, whose `error = null` would
+      // otherwise wipe this line.
+      await prefsSetWorkspace(r.id, null).catch((e) => {
+        error = `the remembered workspace was not cleared: ${describeError(e)}`;
+      });
     } catch (e) {
       error = describeError(e);
     }
@@ -544,7 +546,6 @@
   const pathLine = $derived.by(() => {
     const p: LaunchPlanView | null = plan;
     if (!p) return "";
-    if (p.harness_refusal) return p.harness_refusal;
     const unknown = unknownRoleRefusal(p.roles);
     if (unknown) return unknown;
     if (workspaceRole?.required && !workspacePath) {
@@ -555,13 +556,14 @@
     return "";
   });
   const launchReady = $derived(plan !== null && pathLine === "");
-  /** A live sandbox of the same recipe NAME, from the launch history and the
-   * sandbox list already loaded; only where the home is shared. A missing
-   * observation is not a claim that the folder is free. */
+  /** A live sandbox of the same recipe (by its id, which keys the harness
+   * folder), from the launch history and the sandbox list already loaded;
+   * only where the home is shared. A missing observation is not a claim
+   * that the folder is free. */
   const sharingSandbox = $derived.by(() => {
-    if (!launching || !harnessRole?.app_supplied) return null;
-    const name = launching.name;
-    return liveSandboxes.find((s) => sandboxRecipeName.get(s.id) === name) ?? null;
+    if (!launching || !harnessRole?.managed) return null;
+    const id = launching.id;
+    return liveSandboxes.find((s) => sandboxRecipeId.get(s.id) === id) ?? null;
   });
   /** The dialog title's (i): only the roles this recipe actually realizes. */
   const launchInfo = $derived.by(() => {
@@ -577,7 +579,7 @@
           : `The chosen folder is shared at ${ws.guest_path}.`,
       );
     }
-    if (h?.app_supplied && p.harness_home) {
+    if (h?.managed && p.harness_home) {
       parts.push(
         `The harness home is also shared, at ${h.guest_path}. Its tools, caches and logins are kept at ${p.harness_home} between launches; the CLI can launch with a different one.`,
       );
@@ -634,7 +636,7 @@
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
       if (thenAttach) attachAfter.add(jobId);
-      const name = launching.name;
+      const recipeId = launching.id;
       const chosen = workspacePath;
       const cleared = workspaceCleared;
       launchEl?.close();
@@ -643,7 +645,7 @@
       // explicit Clear (a cleared folder is never re-proposed, #632 F1),
       // never because a remembered folder is missing today.
       if (ws && (chosen !== null || cleared)) {
-        void prefsSetWorkspace(name, chosen).catch((e) => {
+        void prefsSetWorkspace(recipeId, chosen).catch((e) => {
           error = `the workspace folder was not remembered: ${describeError(e)}`;
         });
       }
@@ -1235,7 +1237,7 @@
     <h3>Remove <span class="mono">{removing.name}</span>?</h3>
     <p>The recipe is removed from this daemon. This cannot be undone.</p>
     {#if removeHome}
-      <p>The harness home is kept; a recipe with the same name reuses it.</p>
+      <p>The harness home is kept on disk.</p>
       <div class="pick-row">
         <span class="mono home-path">{removeHome}</span>
         <CopyButton value={removeHome} name="harness folder path" />
@@ -1755,7 +1757,7 @@
       <p class="hint tight">
         {editingIsNew
           ? "Registering gives this recipe its id."
-          : "Saving re-registers this recipe under a new id. Anything changed from the CLI since you opened this is replaced by what you see here."}
+          : "Saving keeps this recipe's id and its harness folder. If the recipe changed since you opened it, the save is refused: reload it and edit again."}
       </p>
     </div>
     <div class="actions">

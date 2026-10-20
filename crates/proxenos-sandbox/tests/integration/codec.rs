@@ -80,7 +80,8 @@ fn populated_spec() -> SandboxSpec {
             daemon_host_functions: true,
         },
         label: "round-trip".into(),
-        recipe_content_hash: String::new(),
+        recipe_id: "00000000-0000-4000-8000-0000000000aa".into(),
+        recipe_content_hash: "ab".repeat(32),
         name_hint: "hint".into(),
     }
 }
@@ -94,6 +95,8 @@ fn spec_round_trip_preserves_every_field() {
     assert_eq!(back.kind_requested, spec.kind_requested);
     assert_eq!(back.label, spec.label);
     assert_eq!(back.name_hint, spec.name_hint);
+    assert_eq!(back.recipe_content_hash, spec.recipe_content_hash);
+    assert_eq!(back.recipe_id, spec.recipe_id);
     assert_eq!(back.networking, spec.networking);
     assert_eq!(back.wasm_module, spec.wasm_module);
     assert_eq!(back.mounts.len(), spec.mounts.len());

@@ -651,6 +651,7 @@ mod tests {
             },
             label: String::new(),
             name_hint: String::new(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
         }
     }

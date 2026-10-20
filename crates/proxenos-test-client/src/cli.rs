@@ -512,18 +512,21 @@ pub enum SandboxCommand {
         /// One of: term | kill | int | hup | usr1 | usr2.
         #[arg(long)]
         signal: String,
-        /// CapabilityId of the `SandboxLifecycle` cap.
+        /// CapabilityId of the `SandboxLifecycle` cap. Default: this
+        /// session's own owner lifecycle cap (`main.rs::sandbox_lifecycle_cap`).
         #[arg(long)]
-        lifecycle_cap: String,
+        lifecycle_cap: Option<String>,
     },
-    /// Destroy a sandbox.
+    /// Destroy a sandbox — any of the caller's, including one whose
+    /// launching session has closed (future/0073's orphan).
     Destroy {
         sandbox_id: String,
         #[arg(long, default_value = "client_requested")]
         reason: String,
-        /// CapabilityId of the `SandboxLifecycle` cap.
+        /// CapabilityId of the `SandboxLifecycle` cap. Default: this
+        /// session's own owner lifecycle cap (`main.rs::sandbox_lifecycle_cap`).
         #[arg(long)]
-        lifecycle_cap: String,
+        lifecycle_cap: Option<String>,
     },
     /// List the calling user's sandboxes.
     List {
@@ -795,8 +798,9 @@ pub enum RecipeCommand {
         #[arg(long = "ssh", value_name = "HOST[:PORT]")]
         ssh: Vec<String>,
     },
-    /// Remove a recipe by id. Its harness folder, if it has one, is kept: a
-    /// recipe registered later with the same name reuses it.
+    /// Remove a recipe by id. Its harness folder, if it has one, is kept on
+    /// disk and named in the output; no later recipe reaches it (except a
+    /// re-seeded default, which carries the same fixed id).
     Remove { recipe_id: String },
     /// List recipes. Disabled recipes are hidden unless asked for.
     List {
@@ -818,10 +822,13 @@ pub enum RecipeCommand {
     /// container tier, macOS (either tier), Windows `container` —
     /// `--workspace` is required when the recipe declares it, and an omitted
     /// `--harness` uses the recipe's harness folder, which proxd creates on
-    /// first launch and keeps: `~/.proxenos/recipes/<name>/harness`
-    /// (`%LOCALAPPDATA%\proxenos-recipes\<name>\harness` on Windows). One
-    /// sandbox at a time uses it on this daemon; `--harness` with another
-    /// folder is the override.
+    /// first launch and keeps: `~/.proxenos/recipes/<recipe id>/harness`
+    /// (`%LOCALAPPDATA%\proxenos-recipes\<recipe id>\harness` on Windows),
+    /// kept across edits of the recipe. One sandbox at a time uses it on this
+    /// daemon; `--harness` with a folder outside that collection is the
+    /// override. Any path inside the collection other than the recipe's own
+    /// harness folder, or one CONTAINING the collection (such as `~` as the
+    /// workspace), is refused.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
@@ -1408,6 +1415,39 @@ mod tests {
                 assert_eq!(use_cap, "00000000-0000-0000-0000-000000000002");
             }
             other => panic!("expected Handle Issue, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sandbox_destroy_and_signal_take_an_optional_lifecycle_cap() {
+        let parse = |argv: &[&str]| {
+            Args::try_parse_from(["proxenos-test-client", "sandbox"].iter().chain(argv))
+                .unwrap()
+                .command
+        };
+        match parse(&["destroy", "sbx"]) {
+            Command::Sandbox(SandboxCommand::Destroy {
+                sandbox_id,
+                reason,
+                lifecycle_cap,
+            }) => {
+                assert_eq!(sandbox_id, "sbx");
+                assert_eq!(reason, "client_requested");
+                assert_eq!(lifecycle_cap, None);
+            }
+            other => panic!("expected Sandbox Destroy, got {other:?}"),
+        }
+        match parse(&["destroy", "sbx", "--lifecycle-cap", "lc"]) {
+            Command::Sandbox(SandboxCommand::Destroy { lifecycle_cap, .. }) => {
+                assert_eq!(lifecycle_cap.as_deref(), Some("lc"));
+            }
+            other => panic!("expected Sandbox Destroy, got {other:?}"),
+        }
+        match parse(&["signal", "sbx", "--signal", "term"]) {
+            Command::Sandbox(SandboxCommand::Signal { lifecycle_cap, .. }) => {
+                assert_eq!(lifecycle_cap, None);
+            }
+            other => panic!("expected Sandbox Signal, got {other:?}"),
         }
     }
 

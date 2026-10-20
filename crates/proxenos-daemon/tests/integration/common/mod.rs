@@ -1384,6 +1384,7 @@ pub fn live_spec_with_credential(workspace: &Path, handle_id: &str) -> Vec<u8> {
         wasi_features: None,
         label: "live-e2e happy path".into(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: "live-happy".into(),
         policy: None,
     }
@@ -1432,6 +1433,7 @@ pub async fn create_live(
         wasi_features: None,
         label: format!("live-e2e {name_hint}"),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: name_hint.into(),
         policy: None,
     }
@@ -4187,6 +4189,7 @@ pub async fn drive_live_tmux_reattach(
         wasi_features: None,
         label: format!("live-e2e {test_name}"),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: "tmux-reattach".into(),
         policy: None,
     }
@@ -4403,6 +4406,7 @@ pub async fn drive_live_pty_tty_hardening(
         wasi_features: None,
         label: format!("live-e2e {test_name}"),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: "tty-hardening".into(),
         policy: None,
     }

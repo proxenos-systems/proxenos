@@ -1994,6 +1994,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "vm-config-test".into(),
         };
@@ -2632,6 +2633,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "plan-test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "plan-test".into(),
         }

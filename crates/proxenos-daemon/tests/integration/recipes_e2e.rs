@@ -114,7 +114,7 @@ async fn list_recipes(
     })
 }
 
-/// All six recipe RPC frames carrying `cap` — for the gate-denial sweep. The
+/// All seven recipe RPC frames carrying `cap` — for the gate-denial sweep. The
 /// non-capability fields are dummies: the gate runs first, before any decode.
 fn all_recipe_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)> {
     use proto::client_frame::Body;
@@ -154,6 +154,14 @@ fn all_recipe_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)
                 capability_id: cap.into(),
                 recipe_id: uuid.into(),
                 mounts: vec![],
+            }),
+        ),
+        (
+            "update_recipe",
+            Body::UpdateRecipe(proto::UpdateRecipeRequest {
+                capability_id: cap.into(),
+                recipe: Some(valid_recipe_proto("gated", true)),
+                expected_content_hash: "00".into(),
             }),
         ),
         (

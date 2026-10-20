@@ -16,9 +16,17 @@ import type { RecipeMountView } from "./RecipeMountView";
 export type RecipeView = { 
 /**
  * Recipe id (UUID). Empty for a not-yet-registered recipe; the
- * daemon assigns ids server-side (a save returns the new id).
+ * daemon assigns ids server-side at register, and an edit keeps it
+ * (release-readiness T13).
  */
 id: string, 
+/**
+ * The content hash of the descriptor this view was projected from
+ * (release-readiness T13): the compare-and-swap token a save sends with
+ * the in-place update, so a save from a stale load is refused. Empty
+ * for a not-yet-registered recipe.
+ */
+content_hash: string, 
 /**
  * Operator-facing name; unique among enabled recipes.
  */
