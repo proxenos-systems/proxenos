@@ -2465,3 +2465,100 @@ async fn a_sandbox_cannot_change_the_shared_rootfs() {
         "the host's copy must be unchanged"
     );
 }
+
+/// owed/release-readiness/t7/05: the per-exec wall clock on the container
+/// tier (the shared arm, `exec_wall_clock`). Needs a base image built with
+/// the per-exec-signal entrypoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_per_exec_wall_clock() {
+    let _serial = serial_guard().await;
+    use proxenos_sandbox::ExecCommand;
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping exec_per_exec_wall_clock: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping exec_per_exec_wall_clock: no prebuilt rootfs available");
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = harness
+        .backend
+        .create(
+            pass,
+            fixture_spec(),
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a container sandbox");
+    let backend = harness.backend.clone();
+    let id = sandbox.id;
+    let (_u, _s, ready_pass) = issue_sandbox_lifecycle(&harness).await;
+    let ready = await_handshake_then(&backend, id, Duration::from_secs(10), || async {
+        backend
+            .exec_in(
+                ready_pass,
+                id,
+                ExecCommand {
+                    argv: vec!["true".into()],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: false,
+                    capture_stderr: false,
+                    wall_time: Duration::from_secs(10),
+                },
+            )
+            .await
+    })
+    .await;
+    assert!(
+        matches!(ready, Some(Ok(_))),
+        "the container's control channel never came up"
+    );
+    let harness_ref = &harness;
+    crate::exec_wall_clock::assert_per_exec_wall_clock(
+        "CONTAINER",
+        &harness.audit,
+        id,
+        &|argv: &'static [&'static str], wall: Duration| {
+            Box::pin(async move {
+                let (_u, _s, pass) = issue_sandbox_lifecycle(harness_ref).await;
+                let fut = harness_ref.backend.exec_in(
+                    pass,
+                    id,
+                    ExecCommand {
+                        argv: argv.iter().map(|a| a.to_string()).collect(),
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: true,
+                        capture_stderr: true,
+                        wall_time: wall,
+                    },
+                );
+                crate::exec_wall_clock::capped(argv, wall, fut).await
+            })
+        },
+        &|| {
+            Box::pin(async move {
+                let (_u, _s, pass) = issue_sandbox_lifecycle(harness_ref).await;
+                harness_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
+    )
+    .await;
+    let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .unwrap();
+}

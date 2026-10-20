@@ -461,3 +461,97 @@ async fn vm_wall_clock_exit_cancels_agent_listener() {
     crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
     baseline.assert_returned("native_macos_vm supervisor").await;
 }
+
+/// owed/release-readiness/t7/05: the per-exec wall clock on a REAL AVF VM
+/// (the shared arm, `exec_wall_clock`). Opt-in: PROXENOS_LIVE_AVF_TESTS=1, a
+/// guest image built with the per-exec-signal entrypoint, and an entitled
+/// test binary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vm_per_exec_wall_clock() {
+    use proxenos_sandbox::ExecCommand;
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+        return;
+    }
+    let Some(harness) = build_harness(None).await else {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "embedded guest image is empty");
+        return;
+    };
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mut spec = minimal_spec();
+    spec.limits.wall_time = Duration::from_secs(120);
+    let sandbox = match harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+    {
+        Ok(sandbox) => sandbox,
+        Err(SandboxError::Backend(message))
+            if message.contains("com.apple.security.virtualization") =>
+        {
+            crate::lifecycle_parity::parity_skip(
+                "native_macos_vm",
+                "test binary lacks virtualization entitlement",
+            );
+            return;
+        }
+        Err(error) => panic!("create failed: {error}"),
+    };
+    let id = sandbox.id;
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !harness.backend.has_live_control_channel(id).await {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no vsock handshake within 15s"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let harness_ref = &harness;
+    crate::exec_wall_clock::assert_per_exec_wall_clock(
+        "AVF",
+        &harness.audit,
+        id,
+        &|argv: &'static [&'static str], wall: Duration| {
+            let pass = pass.clone();
+            Box::pin(async move {
+                let fut = harness_ref.backend.exec_in(
+                    pass,
+                    id,
+                    ExecCommand {
+                        argv: argv.iter().map(|a| a.to_string()).collect(),
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: true,
+                        capture_stderr: true,
+                        wall_time: wall,
+                    },
+                );
+                crate::exec_wall_clock::capped(argv, wall, fut).await
+            })
+        },
+        &|| {
+            let pass = pass.clone();
+            Box::pin(async move {
+                harness_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
+    )
+    .await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .expect("destroy");
+}

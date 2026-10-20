@@ -1,0 +1,40 @@
+# owed/release-readiness/t7/08 — a per-exec stop signal that beats the exec's registration is dropped
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** low
+> **Owed-because:** second-opinion
+> **Filed:** 2026-10-19 — release-readiness t7/05 builder, local review round 2 (the fixer's finding 1)
+
+## The gap
+
+The per-exec wall clock (`owed/release-readiness/t7/05`) stops a timed-out exec
+with `SignalRequest{exec_id}`; the entrypoint signals the exec's process group
+from its `ExecGroups` entry, inserted right after the child is spawned
+(`crates/proxenos-agent-entrypoint/src/linux.rs`, `ExecGroupEntry::insert` in
+`handle_exec_request`). A signal for an exec id with no entry is ignored by
+design (it cannot tell "not yet spawned" from "already finished").
+
+So if the host's SIGTERM and, one grace later, its SIGKILL both reach the
+entrypoint before the exec's spawn has registered — the request queued behind
+other frames, or a spawn stalled before `execve` (a stalled share in
+`current_dir`) — both are dropped. The host still releases the caller after
+two graces (`WallClockExceeded`, detail `exit not observed: no exit frame after
+SIGTERM and SIGKILL; the exec may still be running`), but the exec then runs
+unbounded until the sandbox's own lifetime limit.
+
+## Bounds
+
+- Needs the spawn to take longer than the wall time plus one 5 s grace; with
+  the walls in use (recipe setup 600 s, the test-client's 30 s default) that is
+  a stalled spawn, which already breaks that sandbox's exec path (the reaper
+  WARNs on a spawn in flight past 10 s, `reaper.rs` `STALL_WARN_AFTER`).
+- The audit row is honest (`exit not observed`); the caller is released.
+
+## Candidate fixes (unverified)
+
+- Remember a per-exec signal for an id the entrypoint has not seen yet (a
+  bounded set of pending ids, since a finished id looks the same) and apply it
+  at registration.
+- Or have the entrypoint enforce `ExecRequest.wall_time_ms` itself from the
+  moment it reads the request (the defence in depth the t7/05 kickoff left
+  optional), which needs no cross-frame state.

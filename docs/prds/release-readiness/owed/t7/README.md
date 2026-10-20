@@ -17,7 +17,7 @@
 
 **[07](./07-a-long-runtime-dir-fails-sandbox-create-untyped.md)** a long runtime directory fails sandbox create as an untyped error — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/08: unfiled -->
+**[08](./08-a-stop-signal-that-beats-the-exec-registration-is-dropped.md)** a per-exec stop signal that beats the exec's registration is dropped — Owed · defect · low · second-opinion.
 
 **[09](./09-the-firecracker-api-socket-stays-live-after-boot.md)** The Firecracker API socket stays live after boot — Owed · defect · medium · cost.
 
