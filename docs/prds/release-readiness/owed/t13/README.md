@@ -11,11 +11,11 @@
 
 <!-- owed/release-readiness/t13/04: unfiled -->
 
-<!-- owed/release-readiness/t13/05: unfiled -->
+**[05](./05-no-revisions-table-for-a-launched-recipes-values.md)** no revisions table for a launched recipe's values — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/06: unfiled -->
+**[06](./06-recipe-updated-is-appended-after-the-update-commits.md)** `recipe.updated` is appended after the update commits — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/07: unfiled -->
+**[07](./07-the-collection-refusal-is-lexical.md)** the collection refusal is lexical — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/08: unfiled -->
 
