@@ -19,7 +19,7 @@
 
 <!-- owed/release-readiness/t7/08: unfiled -->
 
-<!-- owed/release-readiness/t7/09: unfiled -->
+**[09](./09-the-firecracker-api-socket-stays-live-after-boot.md)** The Firecracker API socket stays live after boot — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t7/10: unfiled -->
 

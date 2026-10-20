@@ -9,15 +9,15 @@
 
 **[03](./03-locks-do-not-exclude-across-a-9p-share.md)** Locks do not exclude between a guest and the host across a 9p share — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t4/04: unfiled -->
+**[04](./04-authenticated-encryption-of-the-harness-image.md)** Authenticated encryption of the harness image — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t4/05: unfiled -->
+**[05](./05-a-daemon-reset-harness-data-action.md)** A daemon "Reset harness data" action — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t4/06: unfiled -->
+**[06](./06-harness-image-growth.md)** Harness image growth — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t4/07: unfiled -->
+**[07](./07-a-read-only-helper-vm-to-inspect-a-harness-image.md)** A read-only helper VM to inspect or export a harness image — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t4/08: unfiled -->
+**[08](./08-telemetry-file-growth-in-a-persisted-home.md)** Telemetry file growth in a persisted harness home — Owed · deferred-refinement · later-phase.
 
 <!-- owed/release-readiness/t4/09: unfiled -->
 
