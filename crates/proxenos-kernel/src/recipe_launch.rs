@@ -266,6 +266,19 @@ pub async fn recipe_launch(
     let linux = cfg!(target_os = "linux");
     let windows = cfg!(target_os = "windows");
     let kind = recipe.kind_requested;
+    // release-readiness T7f (ADR 0038): on Linux the container tier is
+    // opt-in, and the registry refuses a `Native` create without the key.
+    // Refuse a container-tier recipe here first, with the registry's own
+    // refusal, before any mint or folder reservation (the
+    // backend-availability precedent above), so a launch that cannot succeed
+    // issues and revokes nothing.
+    #[cfg(target_os = "linux")]
+    if kind == proxenos_sandbox::SandboxKindRequest::Native
+        && let Some(opt_in) = kernel.container_opt_in.get()
+    {
+        proxenos_sandbox::container_gate(Some(opt_in))
+            .map_err(|e| RecipeLaunchError::Create(CreateRefusal::Sandbox(e)))?;
+    }
     // release-readiness future/0141 B-lite: an omitted harness path on a
     // tier where that role binds realizes as the managed harness folder,
     // reserved for this launch on this daemon. Before any mint (the

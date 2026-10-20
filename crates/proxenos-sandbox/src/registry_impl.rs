@@ -252,9 +252,9 @@ pub struct ContainerOptIn {
 const OPT_IN_KEY: &str = "`allow_container = true` under `[sandbox]`";
 
 /// The `Native` create gate: `Ok` iff the opt-in is stated AND set. Pure, and
-/// compiled on every lane so its table runs everywhere; only Linux calls it.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn container_gate(opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxError> {
+/// compiled on every lane so its table runs everywhere; only Linux calls it
+/// (here, and `recipe_launch`'s pre-mint refusal, which reuses its text).
+pub fn container_gate(opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxError> {
     if opt_in.is_some_and(|o| o.allowed) {
         return Ok(());
     }

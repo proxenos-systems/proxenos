@@ -1366,6 +1366,14 @@ async fn main() -> anyhow::Result<()> {
         let _ = kernel.harness_collection_canonical.set(canonical);
     }
     let _ = kernel.harness_collection.set(collection);
+    // release-readiness T7f: the launch's pre-mint copy of the registry's
+    // container-tier gate, from the same resolved key.
+    let _ = kernel
+        .container_opt_in
+        .set(proxenos_sandbox::ContainerOptIn {
+            allowed: launch.allow_container,
+            config_path: state_dir.join("config.toml"),
+        });
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
