@@ -18,7 +18,7 @@
 //! - **The collection refusal** (release-readiness T13, R-12). A recipe
 //!   launch refuses any role's supplied host path inside or containing the
 //!   collection, unless it is the HARNESS role's path to the recipe's own
-//!   folder ([`check_supplied_paths`]).
+//!   folder (`check_supplied_paths`).
 //! - **Create / adopt, no-follow.** Each level (collection, recipe folder,
 //!   payload) must be a real directory, never a link or a Windows
 //!   name-surrogate reparse point; on Unix it must be owned by the daemon's
@@ -271,7 +271,7 @@ pub(crate) fn check_supplied_paths(
 }
 
 /// The collection's other spelling, if it has one: its canonical form, which
-/// [`check_supplied_paths`] tests beside the configured one (the runtime-dir
+/// `check_supplied_paths` tests beside the configured one (the runtime-dir
 /// precedent). The collection may not exist yet (it is made on first
 /// launch), so this canonicalizes its deepest existing ancestor and appends
 /// the rest. Recorded ONCE at daemon startup, never a probe per launch; a
