@@ -2486,11 +2486,11 @@ async fn sandbox_signal(
 /// sandbox whose launcher had exited (future/0073's orphan). Every owner
 /// session holds its own lifecycle capability, and destroy and signal check
 /// the owner plus SOME held lifecycle capability, not the creator's: this adds
-/// no authority — the app's Destroy has always used its own session's. Only a
-/// capability carrying the seeded owner label prefix is taken (the kernel
-/// pin's selection), so a launch-attenuated `recipe_launch.*` lifecycle
-/// capability in the same session is skipped. The label is the issuer's to
-/// choose, so it selects, it never authorizes: the daemon's check decides.
+/// no authority — the app's Destroy has always used its own session's. It
+/// takes the first live one, the rule the app's `session_cap`,
+/// `pool_manage_cap` and `recipe_manage_cap` use; a one-shot CLI process's
+/// session holds exactly the seeded owner capabilities, so that is the
+/// owner's.
 async fn sandbox_lifecycle_cap(conn: &mut Connection) -> anyhow::Result<String> {
     let frame = proto::ClientFrame {
         request_id: 49,
@@ -2508,16 +2508,10 @@ async fn sandbox_lifecycle_cap(conn: &mut Connection) -> anyhow::Result<String> 
         Some(proto::server_frame::Body::ListCapabilities(r)) => r
             .capabilities
             .iter()
-            .find(|c| {
-                c.grant_kind == "sandbox_lifecycle"
-                    && c.label.starts_with("owner.sandbox_lifecycle.session.")
-                    && !c.revoked
-            })
+            .find(|c| c.grant_kind == "sandbox_lifecycle" && !c.revoked)
             .map(|c| c.id.clone())
             .ok_or_else(|| {
-                anyhow!(
-                    "no owner sandbox_lifecycle capability in this session (are you the owner?)"
-                )
+                anyhow!("no sandbox_lifecycle capability in this session (are you the owner?)")
             }),
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!(
@@ -6370,18 +6364,15 @@ mod sandbox_lifecycle_cap_tests {
 
     use super::*;
 
-    fn cap(id: &str, kind: &str, label: &str, revoked: bool) -> proto::CapabilitySummary {
+    fn cap(id: &str, kind: &str, revoked: bool) -> proto::CapabilitySummary {
         proto::CapabilitySummary {
             id: id.into(),
             grant_kind: kind.into(),
             binding: "session".into(),
             revoked,
-            label: label.into(),
             ..Default::default()
         }
     }
-
-    const OWNER_LC: &str = "owner.sandbox_lifecycle.session.s1";
 
     /// Serve one `sandbox_dispatch` call: answer a `ListCapabilities` (when
     /// `held` is `Some`) with that list, then return the lifecycle capability
@@ -6459,15 +6450,9 @@ mod sandbox_lifecycle_cap_tests {
     async fn without_the_flag_both_doors_use_the_sessions_live_lifecycle_capability() {
         let held = || {
             Some(vec![
-                cap("revoked-lc", "sandbox_lifecycle", OWNER_LC, true),
-                cap("pool", "pool_manage", "owner.pool_manage.session.s1", false),
-                cap(
-                    "launch-lc",
-                    "sandbox_lifecycle",
-                    "recipe_launch.pi.sandbox_lifecycle",
-                    false,
-                ),
-                cap("live-lc", "sandbox_lifecycle", OWNER_LC, false),
+                cap("revoked-lc", "sandbox_lifecycle", true),
+                cap("pool", "pool_manage", false),
+                cap("live-lc", "sandbox_lifecycle", false),
             ])
         };
         for cmd in [destroy(None), signal(None)] {
@@ -6478,26 +6463,17 @@ mod sandbox_lifecycle_cap_tests {
     }
 
     #[tokio::test]
-    async fn without_a_held_owner_lifecycle_capability_nothing_is_sent() {
+    async fn without_a_held_lifecycle_capability_nothing_is_sent() {
         let held = || {
             Some(vec![
-                cap("revoked-lc", "sandbox_lifecycle", OWNER_LC, true),
-                cap("pool", "pool_manage", "owner.pool_manage.session.s1", false),
-                cap(
-                    "launch-lc",
-                    "sandbox_lifecycle",
-                    "recipe_launch.pi.sandbox_lifecycle",
-                    false,
-                ),
+                cap("revoked-lc", "sandbox_lifecycle", true),
+                cap("pool", "pool_manage", false),
             ])
         };
         for cmd in [destroy(None), signal(None)] {
             let (result, sent) = run(cmd, held()).await;
             let err = result.unwrap_err().to_string();
-            assert!(
-                err.contains("no owner sandbox_lifecycle capability"),
-                "{err}"
-            );
+            assert!(err.contains("no sandbox_lifecycle capability"), "{err}");
             assert_eq!(sent, None);
         }
     }
