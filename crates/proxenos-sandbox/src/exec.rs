@@ -35,8 +35,9 @@ pub struct ExecCommand {
     /// After this elapses, the daemon sends the exec [`Signal::Term`]
     /// then [`Signal::Kill`] (with a brief grace each) and reports
     /// [`TerminationReason::WallClockExceeded`](crate::TerminationReason::WallClockExceeded),
-    /// whether or not the guest confirms the exit (or ever received the
-    /// request: the audit row's detail says which).
+    /// whether or not the guest confirms the exit. A request the control
+    /// channel never took before then gets the same report with no signal
+    /// sent; the audit row's detail says which case happened.
     pub wall_time: Duration,
 }
 

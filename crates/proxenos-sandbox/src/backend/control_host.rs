@@ -883,6 +883,15 @@ async fn stop_timed_out_exec(
     exit_rx: &mut oneshot::Receiver<proxenos_proto::sandbox_control::ExitFrame>,
 ) -> Result<proxenos_proto::sandbox_control::ExitFrame, &'static str> {
     for signal in [Signal::Term, Signal::Kill] {
+        // An exit frame that already arrived wins over sending a stop that
+        // could park on a full queue (or fail on a closed one) for a grace.
+        match exit_rx.try_recv() {
+            Ok(exit) => return Ok(exit),
+            Err(oneshot::error::TryRecvError::Closed) => {
+                return Err("the control channel closed during the stop");
+            }
+            Err(oneshot::error::TryRecvError::Empty) => {}
+        }
         let frame = SandboxControlFrame {
             body: Some(ScfBody::SignalRequest(ScSignalRequest {
                 exec_id,
@@ -3065,6 +3074,51 @@ mod tests {
             "no SIGKILL after an observed exit"
         );
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
+    }
+
+    /// The stop checks for an exit that already arrived before each send:
+    /// with the queue full (a send would park for a whole grace), a frame
+    /// already in the slot is returned at once, and a slot already closed
+    /// is named at once.
+    #[tokio::test]
+    async fn the_stop_takes_an_exit_that_already_arrived_without_sending() {
+        let (sender, mut guest_rx) = mpsc::channel::<SandboxControlFrame>(1);
+        sender
+            .send(SandboxControlFrame { body: None })
+            .await
+            .unwrap();
+
+        let (exit_tx, mut exit_rx) = oneshot::channel();
+        exit_tx
+            .send(proxenos_proto::sandbox_control::ExitFrame {
+                exec_id: 7,
+                exit_code: 0,
+                signal: 0,
+            })
+            .unwrap();
+        let begun = std::time::Instant::now();
+        let exit = stop_timed_out_exec(&sender, 7, &mut exit_rx).await.unwrap();
+        assert_eq!((exit.exec_id, exit.exit_code), (7, 0));
+        assert!(
+            begun.elapsed() < EXEC_STOP_GRACE,
+            "no send parked on the full queue"
+        );
+
+        let (exit_tx, mut exit_rx) = oneshot::channel();
+        drop(exit_tx);
+        let begun = std::time::Instant::now();
+        assert_eq!(
+            stop_timed_out_exec(&sender, 7, &mut exit_rx)
+                .await
+                .unwrap_err(),
+            "the control channel closed during the stop"
+        );
+        assert!(begun.elapsed() < EXEC_STOP_GRACE);
+        assert!(matches!(
+            guest_rx.try_recv(),
+            Ok(SandboxControlFrame { body: None })
+        ));
+        assert!(guest_rx.try_recv().is_err(), "no stop was sent");
     }
 
     /// Ordering 1 of 2: the exit frame lands AFTER the deadline fired
