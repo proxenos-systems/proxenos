@@ -22,6 +22,7 @@
 
 pub mod codec;
 pub mod defaults;
+pub mod diff;
 pub mod error;
 pub mod harness_folder;
 pub mod launch;
