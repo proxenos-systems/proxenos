@@ -21,6 +21,7 @@ use crate::types::HarnessRecipe;
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
+use proxenos_sandbox::codec::kind_request_str;
 use proxenos_types::{RecipeId, SessionId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -62,7 +63,7 @@ impl SqliteRecipeRegistry {
         let mut inserted = 0;
         for recipe in recipes {
             match self.store.insert_recipe(recipe).await {
-                Ok(()) => inserted += 1,
+                Ok(_) => inserted += 1,
                 // Already present (an enabled recipe of that name exists) —
                 // idempotent, not an error.
                 Err(RecipeError::Conflict(_)) => {}
@@ -105,11 +106,13 @@ impl RecipeRegistry for SqliteRecipeRegistry {
             id: RecipeId(Uuid::new_v4()),
             ..descriptor
         };
-        self.store.insert_recipe(&recipe).await?;
+        let recipe_content_hash = self.store.insert_recipe(&recipe).await?;
         let payload = audit_proto::RecipeRegisteredPayload {
             recipe_id: recipe.id.0.to_string(),
             name: recipe.name.clone(),
             recipe_version: recipe.recipe_version.clone(),
+            recipe_content_hash,
+            kind_requested: kind_request_str(recipe.kind_requested).to_string(),
         };
         self.audit
             .append(build_event(payload, None, Some(actor), None, None))
@@ -118,10 +121,11 @@ impl RecipeRegistry for SqliteRecipeRegistry {
     }
 
     async fn remove_recipe(&self, id: &RecipeId, actor: SessionId) -> Result<(), RecipeError> {
-        let name = self.store.remove_recipe(id).await?;
+        let (name, recipe_content_hash) = self.store.remove_recipe(id).await?;
         let payload = audit_proto::RecipeRemovedPayload {
             recipe_id: id.0.to_string(),
             name,
+            recipe_content_hash,
         };
         self.audit
             .append(build_event(payload, None, Some(actor), None, None))

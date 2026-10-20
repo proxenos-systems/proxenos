@@ -164,8 +164,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `agent.request` and `agent.connection_closed`, gortyn/3.2 — parsed request
   metadata and connection termination, never protocol bodies). gortyn/phase-6
   added NO kind (the total stays 60): it appended fields to `grant.allowed`
-  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet). New
-  kinds extend the registry; they never rename or renumber.
+  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet) → **61** (+1
+  `recipe.updated`, release-readiness T13: the diff of an in-place recipe update; no verdict
+  field). New kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
   all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —

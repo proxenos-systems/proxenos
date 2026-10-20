@@ -901,7 +901,43 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "network_policy_capability_id": p.network_policy_capability_id,
                 "exec_capability_id": p.exec_capability_id,
                 "recipe_content_hash": p.recipe_content_hash,
+                "kind_requested": p.kind_requested,
                 "mounts": mount_records_to_json(&p.mounts),
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "recipe.registered" => match audit_proto::RecipeRegisteredPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "recipe_version": p.recipe_version,
+                "recipe_content_hash": p.recipe_content_hash,
+                "kind_requested": p.kind_requested,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "recipe.removed" => match audit_proto::RecipeRemovedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "recipe_content_hash": p.recipe_content_hash,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "recipe.updated" => match audit_proto::RecipeUpdatedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "prior_content_hash": p.prior_content_hash,
+                "recipe_content_hash": p.recipe_content_hash,
+                "changed_fields": p.changed_fields,
+                "changes": p.changes.iter().map(|c| json!({
+                    "field": c.field,
+                    "old_value": c.old_value,
+                    "new_value": c.new_value,
+                    "added": c.added,
+                    "removed": c.removed,
+                })).collect::<Vec<_>>(),
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -6132,6 +6168,7 @@ mod audit_payload_tests {
                 role: "harness".into(),
             }],
             recipe_content_hash: "abc".into(),
+            kind_requested: "native_vm".into(),
         };
         let v = decode_payload("recipe.launched", &launched.encode_to_vec());
         no_stub(&v);
@@ -6141,6 +6178,52 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["role"], "harness");
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
+        assert_eq!(v["kind_requested"], "native_vm");
+    }
+
+    #[test]
+    fn decode_payload_renders_the_recipe_registry_kinds() {
+        let registered = audit_proto::RecipeRegisteredPayload {
+            recipe_id: "r-1".into(),
+            name: "cc".into(),
+            recipe_version: "1".into(),
+            recipe_content_hash: "h1".into(),
+            kind_requested: "native_vm".into(),
+        };
+        let v = decode_payload("recipe.registered", &registered.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["recipe_content_hash"], "h1");
+        assert_eq!(v["kind_requested"], "native_vm");
+
+        let removed = audit_proto::RecipeRemovedPayload {
+            recipe_id: "r-1".into(),
+            name: "cc".into(),
+            recipe_content_hash: "h2".into(),
+        };
+        let v = decode_payload("recipe.removed", &removed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["recipe_content_hash"], "h2");
+
+        let updated = audit_proto::RecipeUpdatedPayload {
+            recipe_id: "r-1".into(),
+            name: "cc".into(),
+            prior_content_hash: "h1".into(),
+            recipe_content_hash: "h2".into(),
+            changed_fields: vec!["kind_requested".into(), "name".into()],
+            changes: vec![audit_proto::RecipeFieldChange {
+                field: "kind_requested".into(),
+                old_value: "native_vm".into(),
+                new_value: "native".into(),
+                added: vec![],
+                removed: vec![],
+            }],
+        };
+        let v = decode_payload("recipe.updated", &updated.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["prior_content_hash"], "h1");
+        assert_eq!(v["changed_fields"][1], "name");
+        assert_eq!(v["changes"][0]["old_value"], "native_vm");
+        assert_eq!(v["changes"][0]["new_value"], "native");
     }
 }
 

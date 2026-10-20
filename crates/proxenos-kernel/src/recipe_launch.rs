@@ -668,6 +668,7 @@ pub async fn recipe_launch(
     // ---- recipe.launched --------------------------------------------------
     let payload = audit_proto::RecipeLaunchedPayload {
         recipe_content_hash: proxenos_recipes::content_hash(&recipe)?,
+        kind_requested: sandbox_codec::kind_request_str(recipe.kind_requested).to_string(),
         recipe_id: recipe_id.0.to_string(),
         name: recipe.name.clone(),
         sandbox_id: sandbox.id.0.to_string(),

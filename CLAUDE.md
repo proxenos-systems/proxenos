@@ -40,7 +40,7 @@ so the certs-only re-mint before the certs lapse 2026-11-14 (owed by
 2026-11-07; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.29.0** (the
+Registered audit kinds total **61**; workspace version **0.29.0** (the
 gortyn/phase-6 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
@@ -138,7 +138,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **60** (test `proto_audited_markers_match_registered_kinds`; the
+  total **61** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.

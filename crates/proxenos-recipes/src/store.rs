@@ -79,16 +79,16 @@ impl RecipeStore {
     // ---- writes -------------------------------------------------------------
 
     /// Persist a freshly-assembled recipe (the caller — the registry —
-    /// assigns the id). Encoding validates the descriptor; the migration's
-    /// partial unique index rejects a duplicate enabled name as
-    /// [`RecipeError::Conflict`].
+    /// assigns the id), returning the content hash of the bytes stored.
+    /// Encoding validates the descriptor; the migration's partial unique
+    /// index rejects a duplicate enabled name as [`RecipeError::Conflict`].
     ///
     /// gortyn/5.1 P5-1a: a WRITER door for the fleet-seat shape rule —
     /// registration (CLI and app) and default seeding all land here. The
     /// rule is deliberately not in `validate()`, which decode runs too: a
     /// stored pre-rule row must keep decoding and listing, refused only
     /// where it would be used.
-    pub async fn insert_recipe(&self, r: &HarnessRecipe) -> Result<(), RecipeError> {
+    pub async fn insert_recipe(&self, r: &HarnessRecipe) -> Result<String, RecipeError> {
         r.network_policy.check_mesh_shape()?;
         // The guest-path rules' writer door, by the same reasoning.
         r.check_guest_mount_paths()?;
@@ -107,18 +107,19 @@ impl RecipeStore {
         .execute(&self.pool)
         .await
         .map_err(|e| map_unique(e, "an enabled recipe with this name already exists"))?;
-        Ok(())
+        Ok(crate::hash_of_encoded(&blob))
     }
 
-    /// Delete a recipe, returning its name for the `recipe.removed` audit
-    /// payload. [`RecipeError::NotFound`] if the row does not exist.
-    pub async fn remove_recipe(&self, id: &RecipeId) -> Result<String, RecipeError> {
-        let row: Option<(String,)> =
-            sqlx::query_as("DELETE FROM recipes WHERE id = ? RETURNING name")
+    /// Delete a recipe, returning its name and the content hash of its final
+    /// stored bytes for the `recipe.removed` audit payload.
+    /// [`RecipeError::NotFound`] if the row does not exist.
+    pub async fn remove_recipe(&self, id: &RecipeId) -> Result<(String, String), RecipeError> {
+        let row: Option<(String, Vec<u8>)> =
+            sqlx::query_as("DELETE FROM recipes WHERE id = ? RETURNING name, descriptor_blob")
                 .bind(id.0.to_string())
                 .fetch_optional(&self.pool)
                 .await?;
-        row.map(|(name,)| name)
+        row.map(|(name, blob)| (name, crate::hash_of_encoded(&blob)))
             .ok_or(RecipeError::NotFound("recipe"))
     }
 }

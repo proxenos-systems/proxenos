@@ -228,6 +228,12 @@ async fn register_then_get_round_trips_and_emits() {
     assert_eq!(payload.recipe_id, id.0.to_string());
     assert_eq!(payload.name, "claude-code");
     assert_eq!(payload.recipe_version, "1");
+    // release-readiness T13: the registered revision and its declared kind.
+    assert_eq!(
+        payload.recipe_content_hash,
+        proxenos_recipes::content_hash(&got).unwrap()
+    );
+    assert_eq!(payload.kind_requested, "native");
 }
 
 #[tokio::test]
@@ -294,6 +300,8 @@ async fn remove_deletes_frees_name_and_emits() {
         .register_recipe(sample_recipe("claude-code"), actor)
         .await
         .unwrap();
+    let final_hash =
+        proxenos_recipes::content_hash(&reg.get_recipe(&id).await.unwrap().unwrap()).unwrap();
 
     reg.remove_recipe(&id, actor).await.unwrap();
     assert!(reg.get_recipe(&id).await.unwrap().is_none());
@@ -309,6 +317,8 @@ async fn remove_deletes_frees_name_and_emits() {
     let payload = audit_proto::RecipeRemovedPayload::decode(removed[0].payload.as_slice()).unwrap();
     assert_eq!(payload.recipe_id, id.0.to_string());
     assert_eq!(payload.name, "claude-code");
+    // release-readiness T13 (R-8): the final revision removed.
+    assert_eq!(payload.recipe_content_hash, final_hash);
 
     // Removal frees the enabled name for re-registration.
     reg.register_recipe(sample_recipe("claude-code"), actor)
