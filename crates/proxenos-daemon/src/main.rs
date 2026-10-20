@@ -900,7 +900,14 @@ async fn main() -> anyhow::Result<()> {
             backend.clone(),
             SandboxStore::new(store.pool().clone()),
             attribution.clone(),
-        );
+        )
+        // release-readiness T7f (ADR 0038): the container tier shares the
+        // host kernel and is opt-in; without the key a `Native` create
+        // refuses `unavailable` naming it and this file.
+        .with_container_tier(proxenos_sandbox::ContainerOptIn {
+            allowed: launch.allow_container,
+            config_path: state_dir.join("config.toml"),
+        });
 
         // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
         // first runtime two-backend composition. The startup probe

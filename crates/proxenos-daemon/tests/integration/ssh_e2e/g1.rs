@@ -668,8 +668,23 @@ impl G1Rig {
             ),
         ];
         let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        // release-readiness T7f: the container tier is opt-in, so the
+        // container arm's daemon carries the key; the VM arms never do.
+        let opt_in = |dir: &Path| -> Result<()> {
+            if tier == Tier::Container {
+                crate::common::write_container_opt_in(dir)?;
+            }
+            Ok(())
+        };
         let (mut daemon, root) = match posture {
-            Posture::Off => (LiveDaemon::spawn_with_env(&env_refs).await?, None),
+            Posture::Off => {
+                let state_dir = TempDir::new().context("state dir")?;
+                opt_in(state_dir.path())?;
+                (
+                    LiveDaemon::spawn_prepared(state_dir, &env_refs).await?,
+                    None,
+                )
+            }
             Posture::On => {
                 let state_dir = TempDir::new().context("armed state dir")?;
                 let mesh_dir = state_dir.path().join("mesh");
@@ -691,6 +706,7 @@ impl G1Rig {
                          lan_discovery = false\n\n[grants]\nenforce = \"on\"\n"
                     ),
                 )?;
+                opt_in(state_dir.path())?;
                 (
                     LiveDaemon::spawn_prepared(state_dir, &env_refs).await?,
                     Some(root),

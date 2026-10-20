@@ -600,6 +600,15 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
                 "the refusal names the absent tier + the probe finding: {}",
                 e.message
             );
+            // release-readiness T7f: with no key, the one other tier is named
+            // as the opt-in it is.
+            anyhow::ensure!(
+                e.message
+                    .contains("`allow_container = true` under `[sandbox]`")
+                    && e.message.contains("--tier container"),
+                "the tier-less refusal names the container opt-in: {}",
+                e.message
+            );
             eprintln!(
                 "{test_name}: tier-less VM-floor launch refused: {} {}",
                 e.code, e.message

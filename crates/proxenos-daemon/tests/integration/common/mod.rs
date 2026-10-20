@@ -329,6 +329,22 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Opt `state_dir` into the Linux container tier (release-readiness T7f) by
+/// APPENDING `[sandbox] allow_container = true` to its `config.toml`: a
+/// trailing table is valid after anything a `spawn_prepared` caller already
+/// wrote, provided it wrote no `[sandbox]` table itself.
+pub fn write_container_opt_in(state_dir: &Path) -> Result<()> {
+    use std::io::Write as _;
+    let path = state_dir.join("config.toml");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .with_context(|| format!("open {}", path.display()))?;
+    file.write_all(b"\n[sandbox]\nallow_container = true\n")
+        .with_context(|| format!("append the container opt-in to {}", path.display()))
+}
+
 /// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
 /// daemon so a panicking test never leaks it.
 pub struct LiveDaemon {
@@ -372,6 +388,28 @@ impl LiveDaemon {
     /// [`spawn`](Self::spawn).
     pub async fn spawn_prepared(state_dir: TempDir, extra_env: &[(&str, &str)]) -> Result<Self> {
         Self::spawn_on(state_dir, 86_400, extra_env).await
+    }
+
+    /// Spawn with the Linux container tier opted in (release-readiness T7f):
+    /// `[sandbox] allow_container = true` in the state dir's `config.toml`.
+    /// For the tests that need the container tier; every other spawn runs the
+    /// shipped default, where a container create refuses.
+    /// The probe interval is [`spawn_with_probe_interval`](Self::spawn_with_probe_interval)'s.
+    pub async fn spawn_with_container_opt_in(probe_interval_secs: u64) -> Result<Self> {
+        let state_dir = TempDir::new().context("create tempdir")?;
+        write_container_opt_in(state_dir.path())?;
+        Self::spawn_on(state_dir, probe_interval_secs, &[]).await
+    }
+
+    /// Spawn for a live drive that expects sandboxes of `expected_kind`: the
+    /// container opt-in iff that kind is `native_linux` (the youki lane), so a
+    /// VM-lane drive that strays onto the container tier still refuses.
+    pub async fn spawn_for_kind(expected_kind: &str, probe_interval_secs: u64) -> Result<Self> {
+        if expected_kind == "native_linux" {
+            Self::spawn_with_container_opt_in(probe_interval_secs).await
+        } else {
+            Self::spawn_with_probe_interval(probe_interval_secs).await
+        }
     }
 
     async fn spawn_inner(probe_interval_secs: u64, extra_env: &[(&str, &str)]) -> Result<Self> {
@@ -1008,6 +1046,24 @@ pub fn require_live_sandbox(test_name: &str, why: &str) {
     );
 }
 
+/// The head of the daemon's container opt-in refusal (release-readiness T7f,
+/// `registry_impl::container_gate`).
+pub const CONTAINER_OPT_IN_REFUSAL: &str = "the container tier is off on this daemon";
+
+/// The opt-in refusal is never a missing host prerequisite: it means the test
+/// asked for the container tier from a daemon spawned without
+/// `spawn_with_container_opt_in`. Failing here on every lane, whatever the
+/// `PROXENOS_REQUIRE_*` gates say, keeps a container test from skipping
+/// forever on a lane that does not set them.
+#[track_caller]
+pub fn refuse_opt_in_skip(test_name: &str, why: &str) {
+    assert!(
+        !why.contains(CONTAINER_OPT_IN_REFUSAL),
+        "{test_name} asked for the container tier from a daemon without the opt-in \
+         (spawn it with `LiveDaemon::spawn_with_container_opt_in`): {why}"
+    );
+}
+
 /// A container-tier live test gives up here: a failure under
 /// `PROXENOS_REQUIRE_LIVE_SANDBOX`, else a `skipping <test>:
 /// DEFERRED[live-sandbox]: <why>` line on stderr. The `skipping <test>` head
@@ -1016,6 +1072,7 @@ pub fn require_live_sandbox(test_name: &str, why: &str) {
 /// call, so a new give-up cannot print its skip line and miss the gate.
 #[track_caller]
 pub fn defer_live_sandbox(test_name: &str, why: &str) {
+    refuse_opt_in_skip(test_name, why);
     require_live_sandbox(test_name, why);
     eprintln!("skipping {test_name}: DEFERRED[live-sandbox]: {why}");
 }
@@ -1032,6 +1089,7 @@ pub fn defer_live_sandbox(test_name: &str, why: &str) {
 /// the `DEFERRED[...]` tag after it.
 #[track_caller]
 pub fn defer_firecracker_tier(test_name: &str, why: &str) {
+    refuse_opt_in_skip(test_name, why);
     assert!(
         std::env::var_os("PROXENOS_REQUIRE_FIRECRACKER_TIER").is_none(),
         "PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but {test_name} could not run on the \
@@ -1524,6 +1582,10 @@ pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessReci
         proxenos_recipes::claude_code_variant(name, Some("http://127.0.0.1:8000"), None, None)
             .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
+    // The CONTAINER-tier launch recipe (its VM twin is below): pinned, since
+    // the builder now requests the VM floor (release-readiness T7f). A daemon
+    // launching it on Linux needs the opt-in (`spawn_with_container_opt_in`).
+    r.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
     proxenos_recipes::codec::recipe_to_proto(&r)
 }
 
@@ -1826,7 +1888,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     let marker = b"proxenos recipe project marker\n";
     std::fs::write(project.path().join("marker.txt"), marker).context("write marker.txt")?;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2043,7 +2105,7 @@ pub async fn drive_live_seeded_claude_code_install(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2180,7 +2242,7 @@ pub async fn drive_live_claude_code_api_flagship(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2192,13 +2254,16 @@ pub async fn drive_live_claude_code_api_flagship(
     // handle REF — the recipe row carries the credential's UUID, never bytes.
     let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
     let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
-    let recipe = proxenos_recipes::claude_code_variant(
+    let mut recipe = proxenos_recipes::claude_code_variant(
         "claude-code-api",
         Some("https://api.anthropic.com"),
         Some("claude-haiku-4-5"),
         Some(proxenos_recipes::CredentialId(cred_uuid)),
     )
     .context("build the claude-code-api variant")?;
+    // A container-tier drive: pinned, since the builder now requests the VM
+    // floor (release-readiness T7f); the daemon above holds the opt-in.
+    recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
@@ -2645,7 +2710,7 @@ async fn drive_live_claude_code_broker_local_engine(
 
     // A short probe interval so the just-registered backend's pools appear
     // promptly (the immediate first tick fires pre-registration, a no-op).
-    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2996,7 +3061,7 @@ async fn drive_live_claude_code_workspace_share(
     // through 9p).
     let workspace = TempDir::new().context("workspace share tempdir")?;
 
-    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -3330,7 +3395,7 @@ async fn drive_live_harness_broker_local_engine(
     )
     .context("seed the project README")?;
 
-    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -3659,7 +3724,7 @@ pub async fn drive_live_claude_code_broker_hosted(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -3740,13 +3805,16 @@ pub async fn drive_live_claude_code_broker_hosted(
     eprintln!("{test_name}: hosted pool {pool_id} + allow_hosted alias {HOSTED_ALIAS} ready");
 
     // ---- a broker variant pinned to the hosted alias ------------------------
-    let recipe = proxenos_recipes::claude_code_variant(
+    let mut recipe = proxenos_recipes::claude_code_variant(
         "claude-code-broker-hosted",
         Some(proxenos_recipes::BROKER_BASE_URL),
         Some(HOSTED_ALIAS),
         None,
     )
     .context("build the brokered hosted variant")?;
+    // A container-tier drive: pinned, since the builder now requests the VM
+    // floor (release-readiness T7f); the daemon above holds the opt-in.
+    recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
@@ -4105,7 +4173,7 @@ pub async fn drive_live_tmux_reattach(
     socket: [&str; 2],
     test_name: &str,
 ) -> Result<()> {
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 180_000;
@@ -4321,7 +4389,7 @@ pub async fn drive_live_pty_tty_hardening(
     tty_ioctls_denied: bool,
     test_name: &str,
 ) -> Result<()> {
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 180_000;
@@ -4493,7 +4561,7 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
         eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
     // (open_owner_lifecycle opens the session itself.)
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
 
@@ -4806,7 +4874,7 @@ pub async fn drive_live_claude_code_interactive_broker(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -4828,12 +4896,15 @@ pub async fn drive_live_claude_code_interactive_broker(
     // ---- the interactive-broker recipe (the Item-1 builder) ----------------
     let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
     let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
-    let recipe = proxenos_recipes::claude_code_interactive_broker_variant(
+    let mut recipe = proxenos_recipes::claude_code_interactive_broker_variant(
         "claude-code-interactive",
         None,
         proxenos_recipes::CredentialId(cred_uuid),
     )
     .context("build the interactive-broker variant")?;
+    // A container-tier drive: pinned, since the builder now requests the VM
+    // floor (release-readiness T7f); the daemon above holds the opt-in.
+    recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
