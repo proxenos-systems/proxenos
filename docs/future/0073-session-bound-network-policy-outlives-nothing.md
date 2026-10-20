@@ -162,13 +162,17 @@ sandbox no one is using, and nothing notices.
 ## Accepted risk (operator, 2026-10-18)
 
 A sandbox's pre-issued grants stay bound to the session that launched it.
-When that session closes, the sandbox runs on without egress, SSH dial or
-exec authority. Each `capability_revoked` refusal WARNs once per capability
-(option 3, gortyn/5.3 P5-14). `sandbox attach` re-mints its own exec
-capability. Its lifetime is bounded by the recipe's `wall_time` and by any
-owner session's destroy, which the CLI can now reach without a capability id
-(release-readiness T13, this PR). Options 1 and 2 stay held with the
-durable-sandbox track (hermes-daily §S5, 2026-10-04) until a measurement
-shows the cost in hours, not minutes. The supported shape for a networked
-harness is launch and drive from ONE session: `recipe launch --exec`,
-`sandbox attach`, or the app.
+When that session closes, the sandbox runs on: every later egress CONNECT
+and `.mesh` SSH dial is refused `capability_revoked`, and so is a new exec
+with a launch capability. The first such egress refusal of its
+`NetworkPolicy` and of its `SshDial` each WARNs once (option 3, gortyn/5.3
+P5-14). It keeps what is not session-bound: a tunnel already open at the
+close runs until it ends (`owed/release-readiness/t13/04`), its mounts,
+and, for a recipe targeting `proxenos://broker`, its inference channel.
+`sandbox attach` mints its own exec capability. Its lifetime is bounded by
+the recipe's `wall_time` and by any owner session's destroy, which the CLI
+can now reach without a capability id (release-readiness T13). Options 1
+and 2 stay held with the durable-sandbox track (hermes-daily §S5,
+2026-10-04) until a measurement shows the cost in hours, not minutes. The
+supported shape for a networked harness is launch and drive from ONE
+session: `recipe launch --exec`, `sandbox attach`, or the app.
