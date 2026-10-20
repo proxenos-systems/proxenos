@@ -4046,6 +4046,16 @@ async fn live_fc_per_exec_wall_clock() {
                 try_exec_with_wall(fx_ref, pass, id, argv, vec![], wall).await
             })
         },
+        &|| {
+            Box::pin(async move {
+                let pass = fx_ref.mint_pass().await;
+                fx_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
     )
     .await;
     fx.backend

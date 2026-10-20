@@ -540,6 +540,16 @@ async fn vm_per_exec_wall_clock() {
                 }
             })
         },
+        &|| {
+            let pass = pass.clone();
+            Box::pin(async move {
+                harness_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
     )
     .await;
     harness

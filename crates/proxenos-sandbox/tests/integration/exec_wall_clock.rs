@@ -13,7 +13,10 @@
 //! reported `WallClockExceeded` within one stop grace of the deadline (so the
 //! guest confirmed the SIGTERM; an unconfirmed stop takes two graces); a
 //! sibling exec running alongside survives; the sandbox still serves; and the
-//! one `sandbox.exec_failed` row says `wall_clock`.
+//! one `sandbox.exec_failed` row says `wall_clock`. Then the sandbox-wide
+//! signal (`exec_id = 0`, `kill(-1)` in the guest): a SIGKILL reaches a
+//! finished exec's leftover background process — which sits in that exec's
+//! own process group, out of the entrypoint's — and the sandbox survives it.
 
 #![allow(dead_code)] // each tier's module uses it under its own cfg
 
@@ -34,6 +37,10 @@ pub type ExecFn<'a> = dyn Fn(
     + Sync
     + 'a;
 
+/// Send the sandbox-wide SIGKILL (`Signal` RPC, `exec_id = 0`).
+pub type SignalAllFn<'a> =
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> + Sync + 'a;
+
 /// The daemon's per-signal stop grace (`control_host.rs` `EXEC_STOP_GRACE`,
 /// production value).
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -48,6 +55,7 @@ pub async fn assert_per_exec_wall_clock(
     audit: &Arc<dyn AuditLog>,
     sandbox_id: SandboxId,
     exec: &ExecFn<'_>,
+    kill_all: &SignalAllFn<'_>,
 ) {
     let under = exec(&["sh", "-c", "sleep 1"], WALL).await.unwrap();
     assert_eq!(
@@ -131,5 +139,45 @@ pub async fn assert_per_exec_wall_clock(
     assert!(
         payloads[0].detail.contains("exit observed"),
         "{tier}: {payloads:?}"
+    );
+
+    // A finished exec's leftover: the shell exits 0 at once, its
+    // `sleep 300` (stdio closed, so the exec completes) stays in the shell's
+    // process group.
+    let leftover = exec(
+        &[
+            "sh",
+            "-c",
+            "sleep 300 </dev/null >/dev/null 2>&1 & echo started",
+        ],
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap();
+    assert_eq!(leftover.exit_code, Some(0), "{tier}: the leftover's exec");
+    let count_300 = &[
+        "sh",
+        "-c",
+        "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done \
+         | grep -c '^sleep 300 ' || true",
+    ];
+    let before = exec(count_300, Duration::from_secs(10)).await.unwrap();
+    assert_eq!(stdout(&before).trim(), "1", "{tier}: the leftover runs");
+    kill_all().await.unwrap();
+    // The entrypoint survives its own sandbox-wide SIGKILL (PID 1 ignores
+    // SIGKILL from inside), so the probe below also proves the sandbox
+    // still serves.
+    let mut after = String::new();
+    for _ in 0..20 {
+        let r = exec(count_300, Duration::from_secs(10)).await.unwrap();
+        after = stdout(&r).trim().to_string();
+        if after == "0" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(
+        after, "0",
+        "{tier}: the sandbox-wide SIGKILL reaches a finished exec's leftover"
     );
 }

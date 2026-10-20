@@ -2546,6 +2546,16 @@ async fn exec_per_exec_wall_clock() {
                 }
             })
         },
+        &|| {
+            Box::pin(async move {
+                let (_u, _s, pass) = issue_sandbox_lifecycle(harness_ref).await;
+                harness_ref
+                    .backend
+                    .signal(pass, id, proxenos_sandbox::Signal::Kill)
+                    .await
+                    .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
     )
     .await;
     let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
