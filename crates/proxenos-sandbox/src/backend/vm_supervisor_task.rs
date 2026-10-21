@@ -265,31 +265,38 @@ where
             return;
         }
 
-        let mut trigger = match event {
-            Event::Observed(Outcome::Paused) => Trigger::Paused,
+        let polled_pause = match event {
+            Event::Observed(Outcome::Paused) => true,
             Event::Observed(Outcome::Stopped) => {
                 return close(&ctx, observed_reason(false, enforcing, stop_sent)).await;
             }
             Event::Observed(Outcome::Error) => {
                 return close(&ctx, observed_reason(true, enforcing, stop_sent)).await;
             }
-            Event::Deadline => enforcing.unwrap_or(Trigger::WallClock),
+            Event::Deadline => false,
         };
         // Read again under the gate: a VM that stopped since the last
         // poll is an observation, not a stop target.
-        match state() {
+        let state_now = state();
+        match state_now {
             VirtualMachineState::Stopped => {
                 return close(&ctx, observed_reason(false, enforcing, stop_sent)).await;
             }
             VirtualMachineState::Error => {
                 return close(&ctx, observed_reason(true, enforcing, stop_sent)).await;
             }
-            // Paused since the last poll, at the wall clock: the pause is the
-            // stop's first cause (the precedence puts its reason above
-            // `WallClockExceeded`). Only the first attempt decides.
-            VirtualMachineState::Paused if enforcing.is_none() => trigger = Trigger::Paused,
             _ => {}
         }
+        // The first attempt's cause decides, and later attempts keep it. A
+        // pause, polled or seen here at the wall clock, outranks the wall
+        // clock (the precedence puts its reason above `WallClockExceeded`).
+        let trigger = enforcing.unwrap_or(
+            if polled_pause || state_now == VirtualMachineState::Paused {
+                Trigger::Paused
+            } else {
+                Trigger::WallClock
+            },
+        );
 
         match stop().await {
             Ok(()) => return close(&ctx, trigger.reason()).await,
