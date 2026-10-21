@@ -43,9 +43,9 @@
 
 **[20](./20-the-startup-caveat-names-a-profile-file-that-may-not-exist.md)** the startup caveat names a profile file that may not exist — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t7/21: unfiled -->
+**[21](./21-a-stale-profile-outlives-a-switch-to-an-external-proxd.md)** a stale AppArmor profile outlives a switch to an external proxd — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t7/22: unfiled -->
+**[22](./22-the-binary-copy-writes-through-a-symlinked-tmp.md)** the app's binary copy writes through a symlinked `.tmp` — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t7/23: unfiled -->
 

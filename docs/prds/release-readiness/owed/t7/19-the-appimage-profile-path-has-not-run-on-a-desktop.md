@@ -18,3 +18,5 @@ On a desktop Ubuntu 24.04+ host with the sysctl at its default 1: launch the rel
 enable launch-at-login, confirm `~/.local/share/proxenos/apparmor/proxd` holds the resolved stable
 path, load it with the two printed lines, set `[sandbox] allow_container = true`, restart proxd,
 and create a container sandbox. 24.04 itself also covers the unmeasured `abi <abi/4.0>` parse.
+Also run it once with a stable path that holds a space (a custom `XDG_DATA_HOME`): the fill accepts
+it and the parser reads it whole (T7h), but its attachment by exec is unmeasured.
