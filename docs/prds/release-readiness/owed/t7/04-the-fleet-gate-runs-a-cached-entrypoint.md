@@ -14,12 +14,53 @@ the entrypoint passes the fleet gate's live suites without being run: T7e's
 `PROXENOS_LANDLOCK_REQUIRED` refusal did (its verifier ran the new entrypoint
 live only in a hand-repacked image).
 
+The same pin also turns the gate RED on a test that needs a newer entrypoint
+than the cached one (measured 2026-10-21, below).
+
+## Measured (2026-10-21, release-readiness odin-gate-cache)
+
+On odin, `native_linux::exec_caller_stop` (#699) and
+`native_linux::exec_per_exec_wall_clock` (#690) failed deterministically in
+the fleet gate's tree and in a copy of it, with a 10.0 s stop (two 5 s stop
+graces: neither stop signal was confirmed within its grace), and passed in a
+fresh export of the same commit. The cause is the image, not the build:
+each tree's test binary was run directly against each tarball, two runs per
+arm, and the image alone decided the outcome.
+
+| test binary | base image | `exec_caller_stop` |
+|---|---|---|
+| stale tree | the 2026-10-14 cached image (`7c9d5b5c…`) | FAIL, stop → return 10.003 s |
+| stale tree | the tree's image (`f4a607b9…`) | PASS, 0.36–0.55 ms |
+| fresh tree | the tree's image | PASS, 0.29–0.30 ms |
+| fresh tree | the cached image | FAIL, 10.002 s |
+
+`exec_per_exec_wall_clock` on the fresh binary, one run each: the tree's image
+PASS (the exit observed 1.7 ms after the 3 s wall), the cached image FAIL
+(10.003 s after it). The cached image predates #690's entrypoint changes (from
+`f65f72ef`, 2026-10-19, which signals each pipe-mode exec's own process
+group), and both tests exercise them; the decisive commit was not isolated.
+This is the odin red that T7f's record attributed, unproven, to this item
+(`results/T7f.jsonl`, its notes): now measured.
+
 ## Bounds
 
-- Fleet gate only. CI's `linux` job sets no `PROXENOS_PREBUILT_BASE_IMAGE`, so
-  `build.rs` builds the real base image, the current entrypoint included
-  (`.github/workflows/ci.yml`, the `linux` job).
+- Fleet gate, and any run that sets `PROXENOS_PREBUILT_BASE_IMAGE` to an image
+  older than the tree's entrypoint. Both directions: a false green (an
+  entrypoint change never run) and a false red (a test that needs a newer
+  entrypoint).
+- CI's `linux` job sets no `PROXENOS_PREBUILT_BASE_IMAGE`, so `build.rs` builds
+  the real base image from the tree (`.github/workflows/ci.yml`, the `linux`
+  job). That alone does not make CI's live suites run it: the native-Linux
+  fixture resolves its tarball from `target/` without the variable, and a warm
+  `target/` can hand it a stale one (`owed/release-readiness/t7/17`).
 - Daemon-side changes (the OCI spec, the posture) are exercised either way.
+
+## Note: stopping a fleet gate from the Mac (2026-10-21)
+
+Killing the local `remote-gate` (TERM to it and to its `ssh -tt`) did not
+stop the gate on odin: `fleet-lock.sh` was reparented to pid 1 and kept the
+lock and the running `cargo clippy` until its process group was killed on
+odin. A gate stopped from the Mac keeps building and holding the lock.
 
 ## Candidate fixes (unverified)
 
@@ -28,3 +69,5 @@ live only in a hand-repacked image).
 - Splice the tree's freshly built entrypoint into a copy of the cached image
   before the live suites (what the T7e verifier did by hand), or print a loud
   line naming the cached image's age and entrypoint hash.
+- Drop `FLEET_BASE_IMAGE` from the fleet gate and let `build.rs` build the
+  image from the tree, as CI does (costs the podman build on a cold target).
