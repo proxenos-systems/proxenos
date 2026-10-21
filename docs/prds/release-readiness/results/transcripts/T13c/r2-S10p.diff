@@ -1,0 +1,11 @@
+--- .claude/r2-pristine/crates/proxenos-kernel/src/dispatch/shared.rs	2026-10-20 16:54:25
++++ crates/proxenos-kernel/src/dispatch/shared.rs	2026-10-20 16:59:05
+@@ -73,7 +73,7 @@
+ ) -> Result<Option<ExecStopCause>, KernelError> {
+     match gone {
+         None => answer.await.map(|()| None),
+-        Some(ExecStopCause::DaemonShutdown) if !stop.ended() => {
++        Some(ExecStopCause::DaemonShutdown) if true => {
+             if let Err(e) = answer.await {
+                 tracing::warn!(error = %e, "a sync door's answer during shutdown was not sent");
+             }

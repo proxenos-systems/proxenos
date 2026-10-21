@@ -1,0 +1,32 @@
+   Compiling proxenos-sandbox v0.29.0 (<worktree>/crates/proxenos-sandbox)
+   Compiling proxenos-recipes v0.29.0 (<worktree>/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.29.0 (<worktree>/crates/proxenos-kernel)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.91s
+────────────
+ Nextest run ID 8fb5a798-28b9-4ef9-9141-21ab527a0476 with nextest profile: default
+    Starting 1 test across 1 binary (161 tests skipped)
+        FAIL [   0.049s] (1/1) proxenos-kernel::integration sandbox::a_shutdown_mid_exec_still_answers_an_exec_that_finished
+  stdout ───
+
+    running 1 test
+    test sandbox::a_shutdown_mid_exec_still_answers_an_exec_that_finished ... FAILED
+
+    failures:
+
+    failures:
+        sandbox::a_shutdown_mid_exec_still_answers_an_exec_that_finished
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 161 filtered out; finished in 0.04s
+
+  stderr ───
+
+    thread 'sandbox::a_shutdown_mid_exec_still_answers_an_exec_that_finished' (27588653) panicked at crates/proxenos-kernel/tests/integration/sandbox.rs:1603:5:
+    assertion `left == right` failed: the exec's own request id
+      left: 0
+     right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.050s] 1 test run: 0 passed, 1 failed, 161 skipped
+        FAIL [   0.049s] (1/1) proxenos-kernel::integration sandbox::a_shutdown_mid_exec_still_answers_an_exec_that_finished
+error: test run failed

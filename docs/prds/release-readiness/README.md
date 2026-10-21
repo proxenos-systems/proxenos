@@ -2062,9 +2062,11 @@ registered in `results/evidence-registry.json`.)*
     and 8.3 ms. The window measured on 2026-10-02, 2 min 15 s until a destroy
     ended the command, now closes in tens of milliseconds.
   - **Residuals**: a stop that reaches the entrypoint before the exec
-    registered is still `owed/release-readiness/t7/08` (stops at 0–20 ms after
-    the request: 18 of 18 caught on odin's container tier); shutdown's 30 s
-    drain still aborts any other request in flight
+    registered is still `owed/release-readiness/t7/08`. Stops sent 0–20 ms
+    after the request on odin's container tier, two sweeps, 36 runs: at 0 ms
+    one lost its SIGTERM and was ended by the SIGKILL one grace later, and two
+    never started; 30 of 30 at 2–20 ms were caught by SIGTERM. Also,
+    shutdown's 30 s drain still aborts any other request in flight
     (`owed/release-readiness/t13/10`); the async launch door (`t13/11`); and
     the Windows end to end falls through to a live seat that serves the
     default pipe (`owed/release-readiness/t7/12`; one run on 2026-10-20

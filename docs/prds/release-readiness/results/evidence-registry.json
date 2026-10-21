@@ -35,6 +35,10 @@
     },
     "T7f": {
       "anchor": "*Close texts (2026-10-20, release-readiness/T7f — "
+    },
+    "T13c": {
+      "id_pattern": "t13/\\d{2}",
+      "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "
     }
   }
 }

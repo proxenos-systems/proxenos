@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-kernel/src/dispatch/shared.rs b/crates/proxenos-kernel/src/dispatch/shared.rs
+index 1416edf5..21659726 100644
+--- a/crates/proxenos-kernel/src/dispatch/shared.rs
++++ b/crates/proxenos-kernel/src/dispatch/shared.rs
+@@ -50,6 +50,8 @@ pub(crate) async fn await_watching_client<T>(
+     stop: &ExecStop,
+     op: impl std::future::Future<Output = T>,
+ ) -> (T, Option<ExecStopCause>) {
++    #[allow(unreachable_code)]
++    return (op.await, None);
+     tokio::pin!(op);
+     let mut gone = None;
+     loop {
