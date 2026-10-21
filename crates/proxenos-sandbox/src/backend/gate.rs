@@ -17,6 +17,7 @@
 //! cross-platform.
 
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 /// Shared state between a sandbox's supervisor task and the
 /// backend's `destroy()` path. Either arm can drive cleanup:
@@ -51,4 +52,56 @@ pub struct ExitGate {
     /// every supervisor outcome acquire it before claiming that ownership;
     /// backend-specific stop/reap/host-state work may be split around it.
     pub cleanup_in_progress: tokio::sync::Mutex<()>,
+}
+
+/// The first retry after an unconfirmed wall-clock stop, and the cap the
+/// doubling stops at. Chosen, not measured: what bounds the cost is each
+/// attempt's gate hold, and at the cap an attempt runs once in every 300 s.
+const WALL_CLOCK_RETRY_FIRST: Duration = Duration::from_secs(10);
+const WALL_CLOCK_RETRY_CAP: Duration = Duration::from_secs(300);
+
+/// The wait before retry number `failed_attempts + 1` of a supervisor's
+/// wall-clock stop (future/0118): 10 s, doubling, capped at 300 s; unlimited
+/// attempts — the sandbox stays enforced until a stop is observed or
+/// `destroy()` claims it. One schedule for every backend's wall-clock arm.
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(
+        dead_code,
+        reason = "the macOS and Windows wall-clock arms adopt it next (future/0118)"
+    )
+)]
+pub(crate) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {
+    let doublings = failed_attempts.saturating_sub(1).min(31);
+    WALL_CLOCK_RETRY_FIRST
+        .saturating_mul(1u32 << doublings)
+        .min(WALL_CLOCK_RETRY_CAP)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// future/0118: the retry schedule — 10 s, doubling, capped at 300 s,
+    /// never zero and never overflowing.
+    #[test]
+    fn wall_clock_retry_backoff_table() {
+        for (failed, want) in [
+            (0, 10),
+            (1, 10),
+            (2, 20),
+            (3, 40),
+            (4, 80),
+            (5, 160),
+            (6, 300),
+            (40, 300),
+            (u32::MAX, 300),
+        ] {
+            assert_eq!(
+                wall_clock_retry_backoff(failed),
+                Duration::from_secs(want),
+                "after {failed} failed attempts"
+            );
+        }
+    }
 }

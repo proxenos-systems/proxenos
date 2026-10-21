@@ -4645,30 +4645,6 @@ mod tests {
         );
     }
 
-    /// future/0118: the retry schedule — 10 s, doubling, capped at 300 s,
-    /// never zero and never overflowing.
-    #[test]
-    fn wall_clock_retry_backoff_table() {
-        use std::time::Duration;
-        for (failed, want) in [
-            (0, 10),
-            (1, 10),
-            (2, 20),
-            (3, 40),
-            (4, 80),
-            (5, 160),
-            (6, 300),
-            (40, 300),
-            (u32::MAX, 300),
-        ] {
-            assert_eq!(
-                supervisor_task::wall_clock_retry_backoff(failed),
-                Duration::from_secs(want),
-                "after {failed} failed attempts"
-            );
-        }
-    }
-
     /// ADR 0007 security property: the per-sandbox control listener
     /// accepts ONLY the `SandboxControlHello` handshake. An
     /// `OpenSession` first frame is rejected and installs no live
