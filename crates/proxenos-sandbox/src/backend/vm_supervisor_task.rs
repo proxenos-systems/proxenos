@@ -23,15 +23,23 @@
 //!
 //! ## Termination-reason decision tree (Decision 7, brief)
 //!
-//! - Wall-clock arm fired → `WallClockExceeded` (stop the VM,
-//!   then update the row).
-//! - VM state → `Stopped` AND `gate.destroy_owns_cleanup == true`
-//!   → no audit, exit silently (destroy() owns the row).
-//! - VM state → `Stopped` (graceful) → `Graceful`.
-//! - VM state → `Error` → `BackendError { msg: "avf error
-//!   state" }`.
-//! - VM state → `Paused` (unexpected) → `BackendError { msg: "vm
-//!   entered paused state unexpectedly" }`.
+//! - `gate.destroy_owns_cleanup == true` → no audit, exit silently
+//!   (destroy() owns the row).
+//! - Wall-clock arm fired, or the VM entered `Paused` (unexpected —
+//!   we never call `pause`) → stop the VM. Only an OBSERVED stop
+//!   (`stop()` returned `Ok`: it polled `Stopped`) closes the row:
+//!   `WallClockExceeded`, or `BackendError { msg: "vm entered paused
+//!   state unexpectedly" }`. An unconfirmed stop records and
+//!   releases nothing and is retried on the shared backoff
+//!   (future/0118, the native-Linux arm's rule).
+//! - VM state → `Error` → `BackendError { msg: "avf error state" }`.
+//! - VM state → `Stopped` → after an unconfirmed attempt, the
+//!   attempt's reason: the Paused reason if a Paused VM started the
+//!   stop, else `WallClockExceeded` if any attempt SENT the stop (a
+//!   timeout: AVF may have delivered it), else `Graceful`.
+//!
+//! Precedence for any close the supervisor records: `Error` state >
+//! the Paused reason > `WallClockExceeded` (sent) > `Graceful`.
 //!
 //! No memory-limit / OOM branch: AVF doesn't expose the guest's
 //! cgroup state to the host. If the guest exhausts its memory,
@@ -42,7 +50,7 @@
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
@@ -69,13 +77,9 @@ use tokio::sync::RwLock;
 pub(super) struct Context {
     /// Sandbox ID the task is responsible for.
     pub sandbox_id: SandboxId,
-    /// Shared AVF VM handle. The supervisor only reads state +
-    /// calls `stop` on it; the create() path and destroy() path
-    /// hold their own Arc clones.
-    pub vm: Arc<VirtualMachine>,
     /// Maximum wall-clock lifetime of the sandbox. After this
-    /// elapses, the supervisor calls `stop` and marks termination
-    /// reason `WallClockExceeded`.
+    /// elapses, the supervisor stops the VM and, once the stop is
+    /// observed, marks termination reason `WallClockExceeded`.
     pub wall_time: Duration,
     /// Gate shared with `destroy()` per
     /// [`crate::backend::gate::ExitGate`].
@@ -134,43 +138,185 @@ impl std::fmt::Debug for Context {
     }
 }
 
-/// Spawn the supervisor task and return its join handle. The
-/// handle is held by the backend's `ActiveVm` and aborted by
+/// Spawn the supervisor task over `vm` and return its join handle.
+/// The handle is held by the backend's `ActiveVm` and aborted by
 /// `destroy()` after taking the cleanup mutex.
-pub(super) fn spawn(ctx: Context) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(ctx))
+pub(super) fn spawn(ctx: Context, vm: Arc<VirtualMachine>) -> tokio::task::JoinHandle<()> {
+    let polled = Arc::clone(&vm);
+    tokio::spawn(run(
+        ctx,
+        move || polled.state(),
+        move || {
+            let vm = Arc::clone(&vm);
+            async move { super::native_macos_vm::NativeMacOsVmBackend::stop_vm_classified(&vm).await }
+        },
+        wall_clock_retry_backoff,
+    ))
 }
 
-async fn run(ctx: Context) {
-    let outcome = wait_for_terminal(ctx.vm.clone(), ctx.wall_time).await;
-    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
+/// [`spawn`] over an injected state source, stop and retry schedule —
+/// the native-Linux `spawn_with_stop` pattern: AVF builds no VM in an
+/// unsigned test binary, so the hermetic tests hand in the VM's states
+/// and the stops' outcomes, and the loop, the gate and the recording
+/// stay the production code.
+#[cfg(test)]
+pub(super) fn spawn_with<S, F, Fut>(
+    ctx: Context,
+    state: S,
+    stop: F,
+    backoff: fn(u32) -> Duration,
+) -> tokio::task::JoinHandle<()>
+where
+    S: Fn() -> VirtualMachineState + Send + Sync + 'static,
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), StopFailure>> + Send + 'static,
+{
+    tokio::spawn(run(ctx, state, stop, backoff))
+}
 
-    // If destroy() already claimed cleanup, exit silently.
-    if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
-        tracing::debug!(
-            sandbox_id = %ctx.sandbox_id,
-            "supervisor exiting silently: destroy() owns cleanup"
-        );
-        return;
+/// Why an AVF stop returned without observing `Stopped`, and whether
+/// it SENT the stop to the VM (future/0118). Not sent: `can_stop` was
+/// false (`InvalidState`), or the dispatch threw; nothing reached the
+/// VM. Sent: the dispatch ran but `Stopped` was not seen within the
+/// bound — arcbox-vz's 10 s poll, or the outer 12 s timeout — so the
+/// stop may still take effect.
+#[derive(Debug)]
+pub(super) struct StopFailure {
+    pub(super) sent: bool,
+    pub(super) message: String,
+}
+
+/// What a supervisor stop is enforcing — the reason an observed stop
+/// records.
+#[derive(Debug, Clone, Copy)]
+enum Trigger {
+    WallClock,
+    Paused,
+}
+
+impl Trigger {
+    fn reason(self) -> TerminationReason {
+        match self {
+            Self::WallClock => TerminationReason::WallClockExceeded,
+            Self::Paused => paused_reason(),
+        }
     }
+}
 
-    let (reason, stop_first) = match outcome {
-        Outcome::WallClock => (TerminationReason::WallClockExceeded, true),
-        Outcome::Stopped => (TerminationReason::Graceful, false),
-        Outcome::Error => (
-            TerminationReason::BackendError("avf error state".into()),
-            false,
-        ),
-        Outcome::Paused => (
-            TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
-            true,
-        ),
-    };
+fn paused_reason() -> TerminationReason {
+    TerminationReason::BackendError("vm entered paused state unexpectedly".into())
+}
 
-    if stop_first {
-        let _ = super::native_macos_vm::NativeMacOsVmBackend::stop_vm_async(&ctx.vm).await;
+/// The reason for a `Stopped` or `Error` state the supervisor
+/// OBSERVED, given the attempts before it (the module doc's
+/// precedence).
+fn observed_reason(
+    errored: bool,
+    enforcing: Option<Trigger>,
+    stop_sent: bool,
+) -> TerminationReason {
+    if errored {
+        return TerminationReason::BackendError("avf error state".into());
     }
+    match enforcing {
+        Some(Trigger::Paused) => paused_reason(),
+        Some(Trigger::WallClock) if stop_sent => TerminationReason::WallClockExceeded,
+        _ => TerminationReason::Graceful,
+    }
+}
 
+/// What woke the loop.
+enum Event {
+    /// The poll saw a terminal state (`Paused` only before enforcing).
+    Observed(Outcome),
+    /// The wall clock, or the retry after an unconfirmed attempt.
+    Deadline,
+}
+
+async fn run<S, F, Fut>(ctx: Context, state: S, mut stop: F, backoff: fn(u32) -> Duration)
+where
+    S: Fn() -> VirtualMachineState,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), StopFailure>>,
+{
+    // future/0118: the stop is ENFORCED until it is observed, not
+    // issued once. `enforcing` is set by the first unconfirmed attempt
+    // and keeps its trigger; `stop_sent` is sticky across attempts.
+    let mut deadline = tokio::time::Instant::now() + ctx.wall_time;
+    let mut enforcing: Option<Trigger> = None;
+    let mut stop_sent = false;
+    let mut failed_attempts: u32 = 0;
+    loop {
+        // `biased`: a VM the poll sees stopped is recorded as stopped,
+        // never stopped again into `InvalidState` at the deadline.
+        let event = tokio::select! {
+            biased;
+            observed = state_poll_loop(&state, enforcing.is_some()) => Event::Observed(observed),
+            _ = tokio::time::sleep_until(deadline) => Event::Deadline,
+        };
+        let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
+
+        // If destroy() already claimed cleanup, exit silently.
+        if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+            tracing::debug!(
+                sandbox_id = %ctx.sandbox_id,
+                "supervisor exiting silently: destroy() owns cleanup"
+            );
+            return;
+        }
+
+        let trigger = match event {
+            Event::Observed(Outcome::Paused) => Trigger::Paused,
+            Event::Observed(Outcome::Stopped) => {
+                return close(&ctx, observed_reason(false, enforcing, stop_sent)).await;
+            }
+            Event::Observed(Outcome::Error) => {
+                return close(&ctx, observed_reason(true, enforcing, stop_sent)).await;
+            }
+            Event::Deadline => enforcing.unwrap_or(Trigger::WallClock),
+        };
+        // Read again under the gate: a VM that stopped since the last
+        // poll is an observation, not a stop target.
+        match state() {
+            VirtualMachineState::Stopped => {
+                return close(&ctx, observed_reason(false, enforcing, stop_sent)).await;
+            }
+            VirtualMachineState::Error => {
+                return close(&ctx, observed_reason(true, enforcing, stop_sent)).await;
+            }
+            _ => {}
+        }
+
+        match stop().await {
+            Ok(()) => return close(&ctx, trigger.reason()).await,
+            Err(failure) => {
+                // Nothing recorded, nothing released: the entry, the
+                // observer, the channels and the egress policy all stay,
+                // and a destroy() between attempts is the ordinary call.
+                enforcing = Some(trigger);
+                stop_sent |= failure.sent;
+                failed_attempts = failed_attempts.saturating_add(1);
+                let retry_in = backoff(failed_attempts);
+                tracing::warn!(
+                    sandbox_id = %ctx.sandbox_id,
+                    attempt = failed_attempts,
+                    retry_in_secs = retry_in.as_secs(),
+                    trigger = ?trigger,
+                    stop_sent = failure.sent,
+                    error = %failure.message,
+                    "supervisor: VM stop unconfirmed; the sandbox stays ACTIVE with its entry, \
+                     observer and egress policy — retrying (future/0118)"
+                );
+                deadline = tokio::time::Instant::now() + retry_in;
+            }
+        }
+    }
+}
+
+/// Close the row the supervisor owns: walk back the per-sandbox state,
+/// record `reason`, emit `sandbox.unexpected_termination`. Called under
+/// the gate, after a stop or a terminal state was OBSERVED.
+async fn close(ctx: &Context, reason: TerminationReason) {
     // Walk-back of all per-sandbox state. Match destroy()'s
     // cleanup order so post-condition is identical regardless of
     // which path won.
@@ -223,10 +369,7 @@ async fn run(ctx: Context) {
 
 #[derive(Debug)]
 enum Outcome {
-    /// Wall-clock budget exceeded; the supervisor decided to
-    /// stop the VM.
-    WallClock,
-    /// VM transitioned to `Stopped` on its own.
+    /// VM transitioned to `Stopped`.
     Stopped,
     /// VM transitioned to `Error`.
     Error,
@@ -235,18 +378,13 @@ enum Outcome {
     Paused,
 }
 
-async fn wait_for_terminal(vm: Arc<VirtualMachine>, wall_time: Duration) -> Outcome {
-    tokio::select! {
-        observed = state_poll_loop(vm) => observed,
-        _ = tokio::time::sleep(wall_time) => Outcome::WallClock,
-    }
-}
-
-/// Poll `vm.state()` every 100ms (Decision 6). Returns when a
-/// terminal state is observed.
-async fn state_poll_loop(vm: Arc<VirtualMachine>) -> Outcome {
+/// Poll the VM's state every 100ms (Decision 6). Returns when a
+/// terminal state is observed. While `enforcing` a stop, `Paused` is
+/// not terminal: the poll would otherwise return at once on every
+/// pass, and the retry is the deadline's.
+async fn state_poll_loop<S: Fn() -> VirtualMachineState>(state: &S, enforcing: bool) -> Outcome {
     loop {
-        match vm.state() {
+        match state() {
             VirtualMachineState::Running
             | VirtualMachineState::Starting
             | VirtualMachineState::Stopping
@@ -254,6 +392,9 @@ async fn state_poll_loop(vm: Arc<VirtualMachine>) -> Outcome {
             | VirtualMachineState::Resuming
             | VirtualMachineState::Saving
             | VirtualMachineState::Restoring => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            VirtualMachineState::Paused if enforcing => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             VirtualMachineState::Stopped => return Outcome::Stopped,
