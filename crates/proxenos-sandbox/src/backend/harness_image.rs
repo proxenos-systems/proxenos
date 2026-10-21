@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The recipe's harness image, host side (release-readiness harness image).
+//!
+//! One file per recipe, `<collection>/<recipe id>/harness_image`, attached
+//! as the guest's second writable block device and formatted/mounted ext4 by
+//! the guest entrypoint. The host creates, checks, locks and attaches the
+//! file and NOTHING else: no host code mounts, parses, fscks or
+//! format-probes its contents. Whether a launch formats it is decided here,
+//! from the host's own facts (it created the file now, or the file has no
+//! allocated block), never from the bytes.
+//!
+//! The open discipline (the design's Review 2 M2): open no-follow; create
+//! exclusive and no-follow at 0600; the opened file must be a regular file
+//! owned by this uid with one link and mode 0600, so a planted link or a
+//! swapped name lands on a refusal, never on another file. The backend then
+//! attaches THROUGH the descriptor where it can (Firecracker's
+//! `/proc/self/fd/<n>`), so the attach and the lock name the same inode.
+
+#[cfg(unix)]
+use crate::error::SandboxError;
+#[cfg(unix)]
+use crate::spec::HARNESS_IMAGE_BYTES;
+use std::path::Path;
+use uuid::Uuid;
+
+/// What a `new` image's format takes from the host: the filesystem UUID and
+/// the directory hash seed, minted here so the guest's `mke2fs` needs no
+/// early-boot entropy (4.2 s → 29 ms on AVF, R2's finding) and so the guest
+/// can recognize its own format after an in-place reboot (D18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ImageFormat {
+    pub(crate) fs_uuid: Uuid,
+    pub(crate) hash_seed: Uuid,
+}
+
+impl ImageFormat {
+    pub(crate) fn fresh() -> Self {
+        Self {
+            fs_uuid: Uuid::new_v4(),
+            hash_seed: Uuid::new_v4(),
+        }
+    }
+}
+
+/// The guest's mount instruction for one image:
+/// `proxenos.disk.<i>=<dev>:<guest>:old` or `…:new:<fs-uuid>:<hash-seed>`.
+/// `dev` is the node the host's attach order gives the device (the guest
+/// never probes for one); the guest path carries no `:` (the create doors'
+/// guest-path validation), and a UUID is hex and `-`, so the token is one
+/// kernel-cmdline word.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+pub(crate) fn disk_token(
+    index: usize,
+    dev: &str,
+    guest: &Path,
+    format: Option<&ImageFormat>,
+) -> String {
+    match format {
+        None => format!("proxenos.disk.{index}={dev}:{}:old", guest.display()),
+        Some(f) => format!(
+            "proxenos.disk.{index}={dev}:{}:new:{}:{}",
+            guest.display(),
+            f.fs_uuid.hyphenated(),
+            f.hash_seed.hyphenated()
+        ),
+    }
+}
+
+/// How Firecracker attaches the harness image: a virtio-blk drive, or a
+/// virtio-pmem device mounted DAX — the operator's conditional window-shrink
+/// rule of 2026-10-20 picks one from R2's cost round (the pmem form only if
+/// all five conditions hold, and then pending the operator's confirmation).
+/// One constant, so either outcome is a one-line change and its pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum FirecrackerAttach {
+    Block,
+    Pmem,
+}
+
+/// This build's Firecracker attach: the virtio-blk drive (B2a+B1b), until the
+/// rule's verdict lands.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const FIRECRACKER_ATTACH: FirecrackerAttach = FirecrackerAttach::Block;
+
+impl FirecrackerAttach {
+    /// The guest device node the attach order gives the image: the second
+    /// virtio-blk drive after the root's `/dev/vda`, or the first pmem
+    /// device.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn guest_device(self) -> &'static str {
+        match self {
+            Self::Block => "/dev/vdb",
+            Self::Pmem => "/dev/pmem0",
+        }
+    }
+}
+
+/// An opened, checked and locked harness image (Firecracker and AVF).
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Debug)]
+pub(crate) struct OpenedImage {
+    /// The descriptor holding the exclusive `flock`. Closing it — never
+    /// `LOCK_UN`, which would also drop a copy a child inherited — is the
+    /// only release.
+    pub(crate) fd: std::os::fd::OwnedFd,
+    /// `Some` when this launch must format: the file was created now, or
+    /// it has no allocated block (a create that crashed before the guest's
+    /// format). Decided after the lock, so no other holder can race it.
+    pub(crate) format: Option<ImageFormat>,
+}
+
+/// Open `path` (or create it), check it and take `flock(LOCK_EX | LOCK_NB)`.
+/// A held lock is `ResourceUnavailable` ("in use by another sandbox or
+/// another proxd"); a file that is not this daemon's image to adopt is
+/// `InvalidSpec`, naming the path and "delete it to reset".
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
+    use rustix::fs::{FileType, FlockOperation, Mode, OFlags};
+    let not_adoptable = |why: &str| {
+        SandboxError::InvalidSpec(format!(
+            "the harness image {} cannot be used: {why}; delete it to reset",
+            path.display()
+        ))
+    };
+    let io = |what: &str, e: rustix::io::Errno| {
+        SandboxError::Backend(format!("harness image {}: {what}: {e}", path.display()))
+    };
+    let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let (fd, created) = match rustix::fs::open(path, flags, Mode::empty()) {
+        Ok(fd) => (fd, false),
+        Err(rustix::io::Errno::NOENT) => (
+            rustix::fs::open(
+                path,
+                flags | OFlags::CREATE | OFlags::EXCL,
+                Mode::from_raw_mode(0o600),
+            )
+            .map_err(|e| io("create", e))?,
+            true,
+        ),
+        // `O_NOFOLLOW` on a symbolic link.
+        Err(rustix::io::Errno::LOOP) => return Err(not_adoptable("it is a symbolic link")),
+        Err(e) => return Err(io("open", e)),
+    };
+    let stat = rustix::fs::fstat(&fd).map_err(|e| io("fstat", e))?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+        return Err(not_adoptable("it is not a regular file"));
+    }
+    if stat.st_uid != rustix::process::geteuid().as_raw() {
+        return Err(not_adoptable("another user owns it"));
+    }
+    if stat.st_nlink != 1 {
+        return Err(not_adoptable("it has more than one link"));
+    }
+    if stat.st_mode & 0o7777 != 0o600 {
+        return Err(not_adoptable("its mode is not 0600"));
+    }
+    match rustix::fs::flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            return Err(SandboxError::ResourceUnavailable(format!(
+                "the harness image {} is in use by another sandbox or another proxd",
+                path.display()
+            )));
+        }
+        Err(e) => return Err(io("flock", e)),
+    }
+    // Under the lock, from the host's own facts: created now, or never
+    // written (no allocated block). A zero-block file is (re)sized to the
+    // image's logical size; any other file must already be exactly it.
+    let fresh = created || stat.st_blocks == 0;
+    if fresh {
+        rustix::fs::ftruncate(&fd, HARNESS_IMAGE_BYTES).map_err(|e| io("ftruncate", e))?;
+    } else if stat.st_size as u64 != HARNESS_IMAGE_BYTES {
+        return Err(not_adoptable("its size is not the harness image's"));
+    }
+    Ok(OpenedImage {
+        fd,
+        format: fresh.then(ImageFormat::fresh),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disk_token_is_one_cmdline_word() {
+        let f = ImageFormat {
+            fs_uuid: Uuid::from_u128(0x0f2e4c6a_8b1d_4e3f_9a5b_7c9d1e2f3a4b),
+            hash_seed: Uuid::from_u128(0x11111111_2222_4333_8444_555555555555),
+        };
+        assert_eq!(
+            disk_token(0, "/dev/vdb", Path::new("/harness"), None),
+            "proxenos.disk.0=/dev/vdb:/harness:old"
+        );
+        let new = disk_token(0, "/dev/sdb", Path::new("/harness"), Some(&f));
+        assert_eq!(
+            new,
+            "proxenos.disk.0=/dev/sdb:/harness:new:0f2e4c6a-8b1d-4e3f-9a5b-7c9d1e2f3a4b:\
+             11111111-2222-4333-8444-555555555555"
+        );
+        assert!(!new.chars().any(char::is_whitespace));
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use tempfile::TempDir;
+
+        fn image(tmp: &TempDir) -> std::path::PathBuf {
+            tmp.path().join("harness_image")
+        }
+
+        /// First launch creates the file 0600 at the image's size and asks
+        /// for a format; a later launch on a written file adopts it, no
+        /// format; the file is never read.
+        #[test]
+        fn create_then_adopt() {
+            let tmp = TempDir::new().unwrap();
+            let path = image(&tmp);
+            let first = open_and_lock(&path).unwrap();
+            assert!(first.format.is_some(), "a created image is formatted");
+            let meta = std::fs::metadata(&path).unwrap();
+            assert_eq!(meta.len(), HARNESS_IMAGE_BYTES);
+            assert_eq!(meta.permissions().mode() & 0o7777, 0o600);
+            drop(first);
+            // Something wrote a block: a later launch adopts as `old`.
+            {
+                use std::io::{Seek, Write};
+                let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+                f.seek(std::io::SeekFrom::Start(4096)).unwrap();
+                f.write_all(&[1u8; 4096]).unwrap();
+                f.sync_all().unwrap();
+            }
+            let again = open_and_lock(&path).unwrap();
+            assert!(
+                again.format.is_none(),
+                "a written image is adopted, never reformatted"
+            );
+        }
+
+        /// A zero-block file (a create that crashed before the guest's
+        /// format) is formatted again; the decision is the allocation, never
+        /// the content.
+        #[test]
+        fn a_never_written_image_is_formatted_again() {
+            let tmp = TempDir::new().unwrap();
+            let path = image(&tmp);
+            drop(open_and_lock(&path).unwrap());
+            assert!(open_and_lock(&path).unwrap().format.is_some());
+        }
+
+        /// The lock is exclusive across opens (a second daemon's open is a
+        /// separate open file description) and dies with its descriptor.
+        #[test]
+        fn a_held_image_is_refused_until_its_holder_closes() {
+            let tmp = TempDir::new().unwrap();
+            let path = image(&tmp);
+            let held = open_and_lock(&path).unwrap();
+            let err = open_and_lock(&path).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::ResourceUnavailable(m) if m.contains("another proxd")),
+                "{err}"
+            );
+            drop(held);
+            open_and_lock(&path).expect("free once the holder closed");
+        }
+
+        /// M2: a planted symbolic link or hard link, a directory, a loose
+        /// mode or a wrong size at the image name is refused, never
+        /// followed, adopted or repaired.
+        #[test]
+        fn a_planted_or_altered_image_is_refused() {
+            let tmp = TempDir::new().unwrap();
+            let target = tmp.path().join("elsewhere");
+            std::fs::write(&target, b"victim").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+            let link = image(&tmp);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let err = open_and_lock(&link).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("symbolic link")),
+                "{err}"
+            );
+            std::fs::remove_file(&link).unwrap();
+
+            std::fs::hard_link(&target, &link).unwrap();
+            let err = open_and_lock(&link).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("more than one link")),
+                "{err}"
+            );
+            std::fs::remove_file(&link).unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"victim", "never written");
+
+            std::fs::create_dir(&link).unwrap();
+            assert!(open_and_lock(&link).is_err(), "a directory is no image");
+            std::fs::remove_dir(&link).unwrap();
+
+            drop(open_and_lock(&link).unwrap());
+            std::fs::set_permissions(&link, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let err = open_and_lock(&link).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("0600")),
+                "{err}"
+            );
+            std::fs::set_permissions(&link, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+            {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().write(true).open(&link).unwrap();
+                f.write_all(&[1u8; 4096]).unwrap();
+                f.set_len(1 << 20).unwrap();
+                f.sync_all().unwrap();
+            }
+            let err = open_and_lock(&link).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("size")),
+                "{err}"
+            );
+        }
+    }
+}

@@ -104,12 +104,25 @@ async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<
         anyhow::bail!("vm_id {vm_id} already created");
     }
     let document = c.document_json;
+    // M5 (release-readiness harness image, defense in depth): this process is
+    // LocalSystem, so it refuses a document whose disks the connecting
+    // principal does not own before HCS sees it — the attachment set is read
+    // back from the document itself, never trusted from its builder.
+    let attachments =
+        proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
+    let peer_sid = peer.sid.clone();
     // HcsCreateComputeSystem is blocking and needs the elevated token the helper
-    // holds; spawn_blocking keeps the accept loop responsive.
-    let cs = tokio::task::spawn_blocking(move || ComputeSystem::create(vm_id, &document))
-        .await
-        .context("join create task")?
-        .context("HcsCreateComputeSystem")?;
+    // holds; spawn_blocking keeps the accept loop responsive. The owner reads
+    // are file I/O too, so they ride the same task.
+    let cs = tokio::task::spawn_blocking(move || {
+        crate::attachment_policy::check_disk_owners(&attachments, peer_sid.as_deref(), |path| {
+            proxenos_hcs::file_owner_sid(std::path::Path::new(path)).map_err(|e| e.to_string())
+        })
+        .map_err(|e| anyhow::anyhow!(e))?;
+        ComputeSystem::create(vm_id, &document).context("HcsCreateComputeSystem")
+    })
+    .await
+    .context("join create task")??;
     vms.lock()
         .expect("vm map poisoned")
         .insert(vm_id, Arc::new(cs));

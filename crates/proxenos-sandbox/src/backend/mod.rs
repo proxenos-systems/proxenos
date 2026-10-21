@@ -75,6 +75,9 @@ pub mod fc_supervisor_task;
 #[cfg(target_os = "linux")]
 pub mod firecracker;
 pub mod gate;
+// The recipe's harness image, host side (release-readiness harness image):
+// the shared format/token half and the Unix open/check/lock.
+pub(crate) mod harness_image;
 // T7d (ADR 0008 decision 3): the container tier's mode/guarantee classifier.
 // Platform-neutral so every lane pins its table; `proxenos-doctor` compiles
 // the same file via `#[path]`.

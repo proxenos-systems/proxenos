@@ -237,6 +237,7 @@ pub struct ComputeSystemDocument {
     services: BTreeMap<String, ServiceConfig>,
     plan9_shares: Vec<Plan9Share>,
     scsi_rootdisk: Option<String>,
+    scsi_harness_image: Option<String>,
 }
 
 impl ComputeSystemDocument {
@@ -254,6 +255,7 @@ impl ComputeSystemDocument {
             services: BTreeMap::new(),
             plan9_shares: Vec::new(),
             scsi_rootdisk: None,
+            scsi_harness_image: None,
         }
     }
 
@@ -354,6 +356,17 @@ impl ComputeSystemDocument {
         self
     }
 
+    /// Attach the recipe's harness image `vhdx_path` READ-WRITE at SCSI
+    /// controller 0, LUN 1 (release-readiness harness image): behind the
+    /// LUN-0 rootdisk, so the guest enumerates it as `/dev/sdb` — the node the
+    /// `proxenos.disk` token names. Materializes as
+    /// `Devices.Scsi["0"].Attachments["1"] = {Type:"VirtualDisk", Path,
+    /// ReadOnly: false}`.
+    pub fn scsi_harness_image(mut self, vhdx_path: impl Into<String>) -> Self {
+        self.scsi_harness_image = Some(vhdx_path.into());
+        self
+    }
+
     /// Serialize to the HCS compute-system-document JSON.
     pub fn to_json(&self) -> String {
         let mut com_ports = BTreeMap::new();
@@ -404,16 +417,7 @@ impl ComputeSystemDocument {
                     plan9: (!self.plan9_shares.is_empty()).then(|| Plan9 {
                         shares: self.plan9_shares.clone(),
                     }),
-                    scsi: self.scsi_rootdisk.as_ref().map(|path| {
-                        let mut attachments = BTreeMap::new();
-                        attachments.insert(
-                            "0".to_string(),
-                            Attachment {
-                                attachment_type: "VirtualDisk".to_string(),
-                                path: path.clone(),
-                                read_only: true,
-                            },
-                        );
+                    scsi: self.scsi_attachments().map(|attachments| {
                         let mut scsi = BTreeMap::new();
                         scsi.insert("0".to_string(), Scsi { attachments });
                         scsi
@@ -425,6 +429,84 @@ impl ComputeSystemDocument {
         // serialization is infallible.
         serde_json::to_string(&doc).expect("compute-system document always serializes")
     }
+
+    /// Controller 0's LUN map: the read-only rootdisk at LUN 0, the writable
+    /// harness image at LUN 1; `None` (no `Scsi` device) when neither is set.
+    fn scsi_attachments(&self) -> Option<BTreeMap<String, Attachment>> {
+        let mut attachments = BTreeMap::new();
+        for (lun, path, read_only) in [
+            ("0", &self.scsi_rootdisk, true),
+            ("1", &self.scsi_harness_image, false),
+        ] {
+            if let Some(path) = path {
+                attachments.insert(
+                    lun.to_string(),
+                    Attachment {
+                        attachment_type: "VirtualDisk".to_string(),
+                        path: path.clone(),
+                        read_only,
+                    },
+                );
+            }
+        }
+        (!attachments.is_empty()).then_some(attachments)
+    }
+}
+
+/// One SCSI disk attachment a compute-system document names, as the helper
+/// reads it back (the M5 check: it never trusts the daemon's document shape).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskAttachment {
+    /// The SCSI controller key (`"0"`).
+    pub controller: String,
+    /// The LUN key (`"0"`, `"1"`, …).
+    pub lun: String,
+    /// The host file the worker will open.
+    pub path: String,
+    /// Whether the attachment is read-only.
+    pub read_only: bool,
+}
+
+/// Every `VirtualMachine.Devices.Scsi.<controller>.Attachments.<lun>` entry
+/// of a compute-system document. A malformed `Scsi` section (a non-object,
+/// an attachment without a string `Path`, a non-boolean `ReadOnly`) is an
+/// `Err`, never a silently skipped disk; an absent `ReadOnly` reads as
+/// writable (the stricter reading); a document without `Scsi` has none.
+pub fn document_disk_attachments(document_json: &str) -> Result<Vec<DiskAttachment>, String> {
+    let doc: serde_json::Value =
+        serde_json::from_str(document_json).map_err(|e| format!("document is not JSON: {e}"))?;
+    let Some(scsi) = doc.pointer("/VirtualMachine/Devices/Scsi") else {
+        return Ok(Vec::new());
+    };
+    let controllers = scsi.as_object().ok_or("Devices.Scsi is not an object")?;
+    let mut out = Vec::new();
+    for (controller, body) in controllers {
+        let Some(attachments) = body.get("Attachments") else {
+            continue;
+        };
+        let attachments = attachments
+            .as_object()
+            .ok_or_else(|| format!("Scsi.{controller}.Attachments is not an object"))?;
+        for (lun, attachment) in attachments {
+            let path = attachment
+                .get("Path")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| format!("Scsi.{controller}.Attachments.{lun} has no string Path"))?;
+            let read_only = match attachment.get("ReadOnly") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    format!("Scsi.{controller}.Attachments.{lun}.ReadOnly is not a boolean")
+                })?,
+            };
+            out.push(DiskAttachment {
+                controller: controller.clone(),
+                lun: lun.clone(),
+                path: path.to_string(),
+                read_only,
+            });
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -594,6 +676,68 @@ mod tests {
         assert_eq!(att["ReadOnly"], true);
         // The Windows path is backslash-escaped on the wire.
         assert!(json.contains(r"C:\\Users\\Public\\rootdisk.vhdx"));
+    }
+
+    /// Release-readiness harness image: the image rides controller 0 LUN 1,
+    /// read-write, beside the read-only LUN-0 rootdisk (so the guest sees
+    /// `/dev/sdb`), and the helper's reader returns both, exactly.
+    #[test]
+    fn harness_image_attaches_read_write_at_lun_1() {
+        let json = ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\k", "console=ttyS0")
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .scsi_harness_image(r"C:\r\id\harness_image.vhdx")
+            .to_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let atts = &v["VirtualMachine"]["Devices"]["Scsi"]["0"]["Attachments"];
+        assert_eq!(atts["0"]["Path"], r"C:\g\rootdisk.vhdx");
+        assert_eq!(atts["0"]["ReadOnly"], true);
+        assert_eq!(atts["1"]["Type"], "VirtualDisk");
+        assert_eq!(atts["1"]["Path"], r"C:\r\id\harness_image.vhdx");
+        assert_eq!(atts["1"]["ReadOnly"], false);
+        assert_eq!(atts.as_object().unwrap().len(), 2);
+        assert_eq!(
+            document_disk_attachments(&json).unwrap(),
+            vec![
+                DiskAttachment {
+                    controller: "0".into(),
+                    lun: "0".into(),
+                    path: r"C:\g\rootdisk.vhdx".into(),
+                    read_only: true,
+                },
+                DiskAttachment {
+                    controller: "0".into(),
+                    lun: "1".into(),
+                    path: r"C:\r\id\harness_image.vhdx".into(),
+                    read_only: false,
+                },
+            ]
+        );
+        // Without the image, LUN 0 alone — the existing rootdisk shape.
+        let json = ComputeSystemDocument::new("proxenos")
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .to_json();
+        assert_eq!(document_disk_attachments(&json).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_attachment_reader_fails_closed_on_a_malformed_scsi_section() {
+        assert_eq!(document_disk_attachments("{}").unwrap(), vec![]);
+        for bad in [
+            "not json",
+            r#"{"VirtualMachine":{"Devices":{"Scsi":[]}}}"#,
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":[]}}}}}"#,
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Type":"VirtualDisk"}}}}}}}"#,
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\x","ReadOnly":"no"}}}}}}}"#,
+        ] {
+            assert!(document_disk_attachments(bad).is_err(), "{bad}");
+        }
+        // An absent ReadOnly is writable (the stricter reading).
+        let atts = document_disk_attachments(
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\x"}}}}}}}"#,
+        )
+        .unwrap();
+        assert!(!atts[0].read_only);
     }
 
     #[test]

@@ -8,7 +8,9 @@
 //!
 //! The VMM is an **external process** driven over its Unix-socket JSON
 //! API — process spawn + UDS + serde_json, all safe Rust (ADR 0023
-//! decision 1; this module adds no `unsafe`). The control channel is
+//! decision 1) but for ONE `pre_exec` that keeps the harness image's lock
+//! descriptor open across the VMM's exec (the operator's D13 ruling,
+//! 2026-10-20). The control channel is
 //! Firecracker's hybrid vsock: the guest entrypoint dials `AF_VSOCK`
 //! CID 2 port 52000 exactly as under AVF/HCS (`proxenos.transport=vsock`,
 //! the unchanged in-guest ABI), and the connection surfaces host-side
@@ -388,6 +390,9 @@ pub(super) struct ActiveVm {
     _p9_fd_reservation: Option<tokio::sync::OwnedSemaphorePermit>,
     /// The per-sandbox socket dir, removed on teardown.
     sandbox_dir: PathBuf,
+    /// Whether the VM has the recipe's harness image attached, so every
+    /// stop flushes it before the kill (R1).
+    harness_image: bool,
 }
 
 impl ActiveVm {
@@ -739,10 +744,26 @@ impl FirecrackerBackend {
         // client files land there. Then `/tmp`, this tier's twin of the
         // container tier's `/tmp` tmpfs (where `attach --tmux` keeps its
         // socket), unless a spec mount is at or under `/tmp`.
+        // release-readiness harness image: open (or create), check and lock
+        // the recipe's image before anything else exists, so a held or a
+        // planted image refuses with nothing to roll back. The format
+        // decision rides the guest's `proxenos.disk` token. proxd's copy of
+        // the locked descriptor is closed right after the VMM is spawned:
+        // the VMM inherits it and is then the image lock's ONLY holder, so
+        // the lock lives exactly as long as the writer (R6), through a
+        // daemon crash and an unconfirmed destroy alike.
+        let mut opened_image = match spec.mounts.iter().find_map(|m| match m {
+            Mount::HarnessImage { image, .. } => Some(image),
+            _ => None,
+        }) {
+            Some(path) => Some(super::harness_image::open_and_lock(path)?),
+            None => None,
+        };
         let (mount_tokens, p9_shares) = super::cmdline::firecracker_mount_tokens(
             &spec.mounts,
             spec.limits.memory_bytes,
             landlock_for_shares,
+            opened_image.as_ref().map(|o| o.format.as_ref()),
         )?;
 
         let p9_fd_reservation = if p9_shares.is_empty() {
@@ -995,6 +1016,26 @@ impl FirecrackerBackend {
             .stderr(std::process::Stdio::piped())
             .process_group(0)
             .kill_on_drop(false);
+        if let Some(opened) = &opened_image {
+            use std::os::fd::AsRawFd;
+            let fd = opened.fd.as_raw_fd();
+            // SAFETY: the closure runs in the forked child before `execve`,
+            // where only async-signal-safe calls are allowed; it makes two
+            // `fcntl(2)` calls (async-signal-safe) on `fd`, a descriptor the
+            // parent keeps open across the spawn, clearing FD_CLOEXEC on it
+            // in the CHILD only so the VMM inherits the image's flock (R6;
+            // the operator's D13 ruling, 2026-10-20). The parent's
+            // descriptor flags are untouched.
+            unsafe {
+                command.pre_exec(move || {
+                    let flags = libc::fcntl(fd, libc::F_GETFD);
+                    if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -1008,6 +1049,12 @@ impl FirecrackerBackend {
                 return Err(err);
             }
         };
+        // R6: the VMM now holds the image's lock through the descriptor it
+        // inherited under the same number; proxd closes its own copy.
+        let image_fd = opened_image.take().map(|opened| {
+            use std::os::fd::AsRawFd;
+            opened.fd.as_raw_fd()
+        });
         let pid = child.id().unwrap_or_default() as i32;
         let pgid = pid; // process_group(0): the child leads its own group
         let handle = FcHandle {
@@ -1080,7 +1127,7 @@ impl FirecrackerBackend {
         let api = FcApiClient::new(api_sock.clone());
         let (vcpu_count, effective_cpu_millicores) =
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
-        let puts: [(&str, serde_json::Value); 5] = [
+        let mut puts: Vec<(&str, serde_json::Value)> = vec![
             (
                 "/machine-config",
                 serde_json::json!({
@@ -1113,6 +1160,37 @@ impl FirecrackerBackend {
                 serde_json::json!({ "action_type": "InstanceStart" }),
             ),
         ];
+        // The harness image, read-write, never root, attached THROUGH the
+        // VMM's own inherited, locked descriptor so the attach and the lock
+        // name one inode (M2). As a drive (the guest's `/dev/vdb`),
+        // `Writeback` advertises flush to the guest, so its `syncfs` reaches
+        // the host (R3); as a virtio-pmem device (`/dev/pmem0`, mounted DAX)
+        // the guest's writes land in the host's mapping of the file.
+        if let Some(fd) = image_fd {
+            let path_on_host = format!("/proc/self/fd/{fd}");
+            let attach = match super::harness_image::FIRECRACKER_ATTACH {
+                super::harness_image::FirecrackerAttach::Block => (
+                    "/drives/harness",
+                    serde_json::json!({
+                        "drive_id": "harness",
+                        "path_on_host": path_on_host,
+                        "is_root_device": false,
+                        "is_read_only": false,
+                        "cache_type": "Writeback",
+                    }),
+                ),
+                super::harness_image::FirecrackerAttach::Pmem => (
+                    "/pmem/harness",
+                    serde_json::json!({
+                        "id": "harness",
+                        "path_on_host": path_on_host,
+                        "root_device": false,
+                        "read_only": false,
+                    }),
+                ),
+            };
+            puts.insert(3, attach);
+        }
         let configure = async {
             api.wait_ready(Duration::from_secs(5)).await?;
             for (path, body) in &puts {
@@ -1131,6 +1209,19 @@ impl FirecrackerBackend {
             self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
                 .await;
             return Err(err);
+        }
+        // proxd never uses the API socket after `InstanceStart`, and a live
+        // one lets any holder of its path re-point a running VM's drives
+        // (`PATCH /drives/{id}`, measured: F4; owed t7/09, closed by the
+        // operator's D8 ruling, 2026-10-20). Unlinked, a later `connect`
+        // fails; the VMM keeps serving the VM. Best effort: a failure only
+        // leaves today's exposure, so it WARNs.
+        if let Err(error) = std::fs::remove_file(&api_sock) {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                %error,
+                "could not unlink the firecracker API socket after InstanceStart"
+            );
         }
 
         let now = OffsetDateTime::now_utc();
@@ -1189,6 +1280,9 @@ impl FirecrackerBackend {
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
             vmm_cgroup,
+            harness_image_flush_ids: image_fd
+                .is_some()
+                .then(|| self.control.next_flush_id.clone()),
         });
         let control_accept_task = tokio::spawn(run_control_accept_loop(
             control_listener,
@@ -1294,6 +1388,7 @@ impl FirecrackerBackend {
                 p9_share_tasks,
                 _p9_fd_reservation: p9_fd_reservation,
                 sandbox_dir: dir,
+                harness_image: image_fd.is_some(),
             },
         );
 
@@ -1474,6 +1569,18 @@ impl FirecrackerBackend {
                 return Ok(false);
             }
         };
+        // R1: flush the harness image before the kill, OUTSIDE the gate, so
+        // the bound never holds a concurrent destroy or the supervisor. A VM
+        // that exits meanwhile ends the flush at once (its channel closes).
+        let harness_image = self
+            .active_vms
+            .read()
+            .await
+            .get(&sandbox_id)
+            .is_some_and(|active| active.harness_image);
+        if harness_image {
+            self.control.flush_harness_image(sandbox_id).await;
+        }
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let handle = {
             let active_vms = self.active_vms.read().await;
@@ -2273,6 +2380,7 @@ mod tests {
                 active_vms: backend.active_vms.clone(),
                 sandbox_dir: dir.clone(),
                 vmm_cgroup: None,
+                harness_image_flush_ids: None,
             });
         backend.active_vms.write().await.insert(
             sandbox_id,
@@ -2288,6 +2396,7 @@ mod tests {
                 p9_share_tasks: Vec::new(),
                 _p9_fd_reservation: None,
                 sandbox_dir: dir.clone(),
+                harness_image: false,
             },
         );
         DestroyFixture {

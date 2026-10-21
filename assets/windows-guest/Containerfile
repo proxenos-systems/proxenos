@@ -66,12 +66,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 # allow path completes a real HTTPS handshake. This mirrors the macOS/Linux
 # guests' package set; `kmod` is intentionally omitted (the pinned kernel ships
 # hv_sock built-in, so the trampoline does no modprobe) and so is the Debian
-# kernel package (build-kernel.sh builds the kernel separately).
+# kernel package (build-kernel.sh builds the kernel separately). `e2fsprogs`
+# (release-readiness harness image): the entrypoint formats (`mke2fs`, on the
+# host's `new` only) and checks (`e2fsck -p`) the recipe's harness image before
+# mounting it.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         git \
+        e2fsprogs \
  && rm -rf /var/lib/apt/lists/*
 
 # Node.js 24 LTS runtime from the donor stage: the `node` binary plus the

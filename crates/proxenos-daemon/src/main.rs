@@ -1160,6 +1160,24 @@ async fn main() -> anyhow::Result<()> {
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),
                 helper,
+                // release-readiness harness image: the reconcile's ACE sweep
+                // reads the collection the kernel launches from (the same
+                // derivation as `kernel.harness_collection` below, from
+                // `LOCALAPPDATA`) and the image name inside each recipe folder.
+                harness_images: proxenos_recipes::harness_folder::collection_dir(
+                    true,
+                    None,
+                    std::env::var_os("LOCALAPPDATA")
+                        .map(std::path::PathBuf::from)
+                        .as_deref(),
+                )
+                .ok()
+                .map(|collection| {
+                    (
+                        collection,
+                        proxenos_recipes::harness_folder::IMAGE_FILE_VHDX,
+                    )
+                }),
             }));
             let report = backend
                 .reconcile_at_startup()

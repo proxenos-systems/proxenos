@@ -44,7 +44,13 @@ message SandboxControlFrame {
     // tiers, daemon -> entrypoint. The container tier gets the same file
     // through its read-only control-directory bind.
     AgentRefusalNotice agent_refusal_notice = 18;
-    // Tags 19+ unallocated.
+    // release-readiness harness image: before a stop's kill, the daemon
+    // asks the entrypoint to `syncfs` every harness-image mount and waits,
+    // bounded, for the reply carrying the same `flush_id`. Sent only when
+    // the spec carries a harness image.
+    FlushRequest flush_request = 19;
+    FlushReply flush_reply = 20;
+    // Tags 21+ unallocated.
     //
     // Rationale: on macOS, the AVF backend exposes a single
     // per-VM `VZVirtioSocketListener` on port 52000. New
@@ -128,6 +134,23 @@ message ExitFrame {
 message SignalRequest {
   int64 exec_id = 1;
   int32 signal = 2;
+}
+
+// Daemon → entrypoint (release-readiness harness image): `syncfs` every
+// harness-image mount, then answer with a `FlushReply` carrying this id.
+// Ids start at 1 and are unique per sandbox, so a late reply to a flush
+// that timed out never satisfies a later one.
+message FlushRequest {
+  uint64 flush_id = 1;
+}
+
+// Entrypoint → daemon: the outcome of the `FlushRequest` with `flush_id`.
+// `error` is the guest's own text: the daemon bounds its length, logs it
+// escaped and never parses it.
+message FlushReply {
+  uint64 flush_id = 1;
+  bool ok = 2;
+  string error = 3;
 }
 
 // Daemon → entrypoint: graceful shutdown. The entrypoint reaps
