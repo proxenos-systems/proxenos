@@ -72,8 +72,10 @@ STALE_GRACE="${FLEET_LOCK_STALE_GRACE:-30}"
 POLL_SECS=5
 EX_TEMPFAIL=75
 
-say()  { printf 'fleet-lock: %s\n' "$*" >&2; }
-warn() { printf 'fleet-lock: WARNING: %s\n' "$*" >&2; }
+# Best effort: under `set -e` a write to a terminal that hung up (EIO) would
+# otherwise end the script, on the signal path in the middle of a release.
+say()  { printf 'fleet-lock: %s\n' "$*" >&2 || true; }
+warn() { printf 'fleet-lock: WARNING: %s\n' "$*" >&2 || true; }
 
 usage() {
   sed -n '2,40p' "$SELF" | sed 's/^# \{0,1\}//'
@@ -299,10 +301,15 @@ release() {
   # Only remove a lock we still own. If a stale-breaker took ours away and
   # another holder now owns the path, deleting it would hand the box to two
   # processes at once.
-  if [ "$(read_field pid)" = "$$" ]; then
+  # `read`, not `$(read_field pid)`: after a failed write to a hung-up terminal,
+  # bash 3.2 keeps the text buffered and a command substitution's subshell
+  # flushes it into its own output (adversarial read, 2026-10-21).
+  release_pid=''
+  read -r release_pid < "$LOCK_DIR/pid" 2>/dev/null || true
+  if [ "$release_pid" = "$$" ]; then
     rm -rf "$LOCK_DIR" 2>/dev/null || true
   else
-    warn "not releasing ${LOCK_DIR}: it is no longer ours (pid $(read_field pid) != $$)"
+    warn "not releasing ${LOCK_DIR}: it is no longer ours (pid ${release_pid} != $$)"
   fi
 }
 
@@ -891,6 +898,54 @@ self_test() {
     bad "9f the wrapper released with the command's background work still running (exit $st_rc, pid ${st_gcpid:-<unknown>} $(pid_alive "$st_gcpid" && echo alive || echo gone))"
     kill -9 "$st_gcpid" 2>/dev/null || true
   fi
+
+  # A group stopped by SIGTTIN (a member opened the terminal to read): the
+  # signal stays pending, and a member that traps it never runs its trap, so
+  # the wrapper's wait would never end. SIGSTOP plays the terminal here.
+  rm -rf "$st_lock" "$st_gc"
+  hold --wait 0 --name stopped -- bash -c "trap 'exit 130' INT TERM HUP; $st_gc_cmd" "$st_gc"
+  wait_for_file "$st_gc"
+  st_child="$(cat "$st_lock/child_pid" 2>/dev/null || printf '')"
+  kill -STOP -- "-$st_child" 2>/dev/null || true
+  kill -TERM "$st_holder" 2>/dev/null || true
+  if watch_release 2>/dev/null; then
+    pass "9g SIGTERM to the wrapper of a STOPPED group (a trapping member included) still stops it and releases"
+  else
+    bad "9g a stopped group: ${WATCH_WHY} — the wrapper waits on a group nothing resumes"
+    kill -CONT -- "-$st_child" 2>/dev/null || true
+  fi
+  wait "$st_holder" 2>/dev/null || true
+
+  # The signal path with a dead stderr (a hung-up terminal gives EIO; a closed
+  # descriptor fails the same way): a failed message must not end the wrapper
+  # before the group is empty. The grandchild ignores TERM and outlives the
+  # child by 3 s, so the wrapper must say it is waiting, and fail to.
+  rm -rf "$st_lock" "$st_gc"
+  # shellcheck disable=SC2016  # $0/$$ belong to the inner shells, by design
+  "$SELF" --lock-dir "$st_lock" --wait 0 --name dead-stderr -- \
+    bash -c 'sh -c "trap \"\" TERM; echo \$\$ > \"\$0\"; exec sleep 3" "$0"; true' "$st_gc" >/dev/null 2>&- &
+  st_holder=$!
+  wait_for_file "$st_gc"
+  kill -TERM "$st_holder" 2>/dev/null || true
+  if watch_release 2>/dev/null; then
+    pass "9h with stderr gone, the signal path still holds the lock until the group is empty"
+  else
+    bad "9h with stderr gone: ${WATCH_WHY}"
+  fi
+  wait "$st_holder" 2>/dev/null || true
+
+  # The same on a normal exit, where errexit is still on: 9f with stderr gone.
+  rm -rf "$st_lock" "$st_gc"
+  st_rc=0
+  # shellcheck disable=SC2016  # $0/$! belong to the inner sh, by design
+  run_locked --wait 0 --name leaves-work-quietly -- sh -c 'sleep 2 & echo $! > "$0"' "$st_gc" >/dev/null 2>&- || st_rc=$?
+  st_gcpid="$(cat "$st_gc" 2>/dev/null || printf '')"
+  if [ "$st_rc" = 0 ] && [ -n "$st_gcpid" ] && ! pid_alive "$st_gcpid" && [ ! -d "$st_lock" ]; then
+    pass "9i with stderr gone, a normal exit still holds the lock until the leftover work ends"
+  else
+    bad "9i with stderr gone, a normal exit released early or failed (exit $st_rc, pid ${st_gcpid:-<unknown>} $(pid_alive "$st_gcpid" && echo alive || echo gone))"
+    kill -9 "$st_gcpid" 2>/dev/null || true
+  fi
   rm -rf "$st_lock" "$st_gc"
 
   printf '\n'
@@ -1004,16 +1059,29 @@ wait_for_group() {
 }
 # shellcheck disable=SC2329  # invoked from the traps installed just below
 on_signal() {
+  # Nothing on this path may end the script before `release` but the release.
+  set +e
+  # A hangup means the terminal is gone: every write to it fails with EIO.
+  [ "$1" != HUP ] || exec >/dev/null 2>&1
   # Caught between the fork and `CHILD=$!`: replay it once the pid is known,
   # rather than release with the child already started.
-  if [ -z "${CHILD:-}" ]; then PENDING_SIGNAL="$1"; return 0; fi
-  kill -"$1" -- "-$CHILD" 2>/dev/null || kill -"$1" "$CHILD" 2>/dev/null || true
-  wait "$CHILD" 2>/dev/null || true
+  if [ -z "$CHILD" ]; then PENDING_SIGNAL="$1"; set -e; return 0; fi
+  # The group only, never the bare pid: once the group is gone, CHILD names
+  # a reaped, reusable pid. CONT after it, as a shell does for a stopped job:
+  # a member stopped by SIGTTIN (it opened the terminal to read) would hold
+  # the signal pending, and a member that traps it would never run the trap.
+  kill -"$1" -- "-$CHILD" 2>/dev/null
+  kill -CONT -- "-$CHILD" 2>/dev/null
+  wait "$CHILD" 2>/dev/null
   wait_for_group
   release
   trap - "$1"
   kill -"$1" $$
 }
+# Set here, never inherited: a CHILD or PENDING_SIGNAL from the environment
+# would aim on_signal at another process group, or replay a signal never sent.
+CHILD=''
+PENDING_SIGNAL=''
 trap 'on_signal INT'  INT
 trap 'on_signal TERM' TERM
 trap 'on_signal HUP'  HUP
@@ -1052,7 +1120,7 @@ FLEET_LOCK_HELD_DIRS="${FLEET_LOCK_HELD_DIRS:+$FLEET_LOCK_HELD_DIRS:}$LOCK_DIR" 
 ' fleet-lock-child "$LOCK_DIR" "$@" </dev/null &
 CHILD=$!
 set +m
-[ -z "${PENDING_SIGNAL:-}" ] || on_signal "$PENDING_SIGNAL"
+[ -z "$PENDING_SIGNAL" ] || on_signal "$PENDING_SIGNAL"
 STATUS=0
 wait "$CHILD" || STATUS=$?
 # A normal exit too: anything the command left running in its group (a

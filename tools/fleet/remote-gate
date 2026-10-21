@@ -177,9 +177,15 @@ echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}$([[ "$FLEET_
 # SIGKILLed, the laptop asleep, the VPN gone) — the box may see no hangup, and
 # its gate holds the lock until it ends (fleet-lock's busy message says so).
 set +e
+# The forwarding trap goes in BEFORE the fork: a signal that lands between the
+# `&` and `ssh_pid=$!` is held and sent once the pid is known, rather than
+# hitting the earlier `exit 130` and orphaning a running ssh.
+ssh_pid=''
+cancel=''
+trap 'cancel=1; [ -z "$ssh_pid" ] || kill -TERM "$ssh_pid" 2>/dev/null' INT TERM HUP
 ssh -tt "$FLEET_LINUX_HOST" "cd ${stage_q}; ${toolchain} exec ${runner}" 0<&0 &
 ssh_pid=$!
-trap 'kill -TERM "$ssh_pid" 2>/dev/null' INT TERM HUP
+[ -z "$cancel" ] || kill -TERM "$ssh_pid" 2>/dev/null
 wait "$ssh_pid"
 gate_status=$?
 # A trapped signal returns `wait` early; keep waiting for ssh's own status. The
@@ -188,6 +194,8 @@ while jobs -p | grep -qx "$ssh_pid"; do
   wait "$ssh_pid"
   gate_status=$?
 done
+# ssh is reaped: its pid must not be signalled again.
+trap 'exit 130' INT TERM HUP
 set -e
 cleanup_staged_upload
 trap - EXIT INT TERM HUP
