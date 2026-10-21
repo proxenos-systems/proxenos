@@ -306,6 +306,8 @@ pub(crate) fn prepare_image_dir(image: &Path) -> Result<bool, HarnessFolderError
             path: recipe_dir.to_owned(),
             why: "it has no parent directory",
         })?;
+    // The collection's own ancestors (`~`, `~/.proxenos`) are the operator's,
+    // created as needed; only the managed levels are checked.
     if let Some(parent) = collection.parent() {
         std::fs::create_dir_all(parent).map_err(|source| HarnessFolderError::Io {
             path: parent.to_owned(),
@@ -405,31 +407,12 @@ pub(crate) fn kept_payload(collection: &Path, id: &RecipeId) -> Option<PathBuf> 
 }
 
 /// Create or adopt `payload` = `<collection>/<recipe id>/harness`, no-follow at
-/// each of the three levels; returns whether any level was created.
+/// each of the three levels; returns whether any level was created. The two
+/// upper levels are the image directory's ([`prepare_image_dir`]).
 pub(crate) fn prepare(payload: &Path) -> Result<bool, HarnessFolderError> {
-    let recipe_dir = payload.parent().ok_or(HarnessFolderError::NotAdoptable {
-        path: payload.to_owned(),
-        why: "it has no parent directory",
-    })?;
-    let collection = recipe_dir
-        .parent()
-        .ok_or(HarnessFolderError::NotAdoptable {
-            path: recipe_dir.to_owned(),
-            why: "it has no parent directory",
-        })?;
-    // The collection's own ancestors (`~`, `~/.proxenos`) are the operator's,
-    // created as needed; only the three managed levels are checked.
-    if let Some(parent) = collection.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| HarnessFolderError::Io {
-            path: parent.to_owned(),
-            source,
-        })?;
-    }
-    let mut created = false;
-    for level in [collection, recipe_dir, payload] {
-        created |= create_or_adopt(level)?;
-    }
-    Ok(created)
+    let upper = prepare_image_dir(payload)?;
+    let leaf = create_or_adopt(payload)?;
+    Ok(upper || leaf)
 }
 
 fn create_or_adopt(level: &Path) -> Result<bool, HarnessFolderError> {

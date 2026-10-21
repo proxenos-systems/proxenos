@@ -519,6 +519,14 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "fc_vm_floor_launch_refusals_bad_request_and_unavailable";
+    // Leg (iii) reaches the launch's harness-image directory step before the
+    // tier refusal, under the rig's own temp HOME; the host paths are temp
+    // dirs of their own, since `/tmp` (or `/var/tmp`, wherever TMPDIR is)
+    // would contain that collection and be refused first.
+    let workspace = tempfile::TempDir::new()?;
+    let workspace_path = workspace.path().to_str().expect("a UTF-8 temp path");
+    let harness = tempfile::TempDir::new()?;
+    let harness_path = harness.path().to_str().expect("a UTF-8 temp path");
     let mut d = LiveDaemon::spawn_with_env(&[(
         "PROXENOS_FIRECRACKER_BINARY",
         "/nonexistent/proxenos-stubbed-firecracker",
@@ -553,11 +561,11 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
             mounts: vec![
                 proto::RecipeLaunchMount {
                     role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                    host_path: "/tmp".into(),
+                    host_path: workspace_path.into(),
                 },
                 proto::RecipeLaunchMount {
                     role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
-                    host_path: "/var/tmp".into(),
+                    host_path: harness_path.into(),
                 },
             ],
         }),
@@ -640,7 +648,7 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
             recipe_id: seed.id.clone(),
             mounts: vec![proto::RecipeLaunchMount {
                 role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                host_path: "/tmp".into(),
+                host_path: workspace_path.into(),
             }],
         }),
     )

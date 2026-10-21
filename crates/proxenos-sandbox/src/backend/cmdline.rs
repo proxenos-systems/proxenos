@@ -588,14 +588,14 @@ pub fn guest_kernel_cmdline(
 ) -> Result<String, SandboxError> {
     super::validate_guest_mount_paths(&spec.mounts)?;
     let (literal_env, _) = guest_env_literals(shape, spec, channels)?;
+    // A harness image measured in its longest form, `new` (the two UUIDs'
+    // length does not depend on their value).
+    let longest = super::harness_image::ImageFormat {
+        fs_uuid: uuid::Uuid::nil(),
+        hash_seed: uuid::Uuid::nil(),
+    };
     let mount_tokens = match shape {
         GuestCmdlineShape::Firecracker => {
-            // A harness image measured in its longest form, `new` (the two
-            // UUIDs' length does not depend on their value).
-            let longest = super::harness_image::ImageFormat {
-                fs_uuid: uuid::Uuid::nil(),
-                hash_seed: uuid::Uuid::nil(),
-            };
             firecracker_mount_tokens(
                 &spec.mounts,
                 spec.limits.memory_bytes,
@@ -606,11 +606,6 @@ pub fn guest_kernel_cmdline(
         }
         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
         GuestCmdlineShape::WindowsVm => {
-            // The image measured in its longest form, `new`, as above.
-            let longest = super::harness_image::ImageFormat {
-                fs_uuid: uuid::Uuid::nil(),
-                hash_seed: uuid::Uuid::nil(),
-            };
             crate::codec::translate_windows_mounts(
                 &spec.mounts,
                 HCS_PLAN9_PORT,

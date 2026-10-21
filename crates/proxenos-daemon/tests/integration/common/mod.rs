@@ -351,6 +351,10 @@ pub struct LiveDaemon {
     child: Child,
     pid: u32,
     pub state_dir: TempDir,
+    /// The daemon's HOME on Linux: a temp dir BESIDE the state dir, never
+    /// inside it (a harness collection under the state or runtime dir is
+    /// refused at launch), kept across [`restart`](Self::restart).
+    home: TempDir,
     pub conn: Connection,
     next_req: u64,
 }
@@ -429,6 +433,7 @@ impl LiveDaemon {
         #[cfg(target_os = "macos")]
         ensure_proxd_signed(Path::new(daemon_bin))?;
         link_shared_firecracker_guest(state_dir.path())?;
+        let home = TempDir::new().context("create the daemon's home tempdir")?;
         let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
@@ -467,6 +472,11 @@ impl LiveDaemon {
             .env("TMPDIR", state_dir.path())
             .env("XDG_RUNTIME_DIR", state_dir.path())
             .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
+            // A recipe launch on Linux's VM tier prepares the recipe's
+            // harness-image directory under `$HOME/.proxenos/recipes` before
+            // the tier check, so the daemon's HOME is the test's own, never
+            // the real home of whoever runs the suite. (macOS keeps its HOME.)
+            .envs(cfg!(target_os = "linux").then(|| ("HOME", home.path())))
             .envs(extra_env.iter().copied())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -482,6 +492,7 @@ impl LiveDaemon {
             child,
             pid,
             state_dir,
+            home,
             conn,
             next_req: 1,
         })
@@ -562,6 +573,7 @@ impl LiveDaemon {
             .env("TMPDIR", self.state_dir.path())
             .env("XDG_RUNTIME_DIR", self.state_dir.path())
             .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
+            .envs(cfg!(target_os = "linux").then(|| ("HOME", self.home.path())))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()

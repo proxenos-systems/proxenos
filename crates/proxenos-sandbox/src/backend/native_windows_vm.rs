@@ -200,10 +200,23 @@ impl HarnessImageHold {
             Err(e) if e.is_not_found() => {
                 proxenos_hcs::create_virtual_disk(path, HARNESS_IMAGE_BYTES, owner_sid)
                     .map_err(refuse)?;
-                (
-                    proxenos_hcs::ImageLock::acquire(path).map_err(refuse)?,
-                    true,
-                )
+                // A file this call created but cannot lock has no hold to
+                // reset it, and a later launch would adopt it unformatted
+                // (D7): delete it, best-effort. A handle another proxd
+                // opened in between shares no delete, so the delete then
+                // fails and the file is theirs.
+                let lock = proxenos_hcs::ImageLock::acquire(path).map_err(|e| {
+                    if let Err(delete) = std::fs::remove_file(path) {
+                        tracing::warn!(
+                            image = %path.display(),
+                            error = %delete,
+                            "could not delete the harness image this launch created and could \
+                             not lock; a later launch fails its check until it is deleted"
+                        );
+                    }
+                    refuse(e)
+                })?;
+                (lock, true)
             }
             Err(e) => return Err(refuse(e)),
         };
@@ -772,9 +785,11 @@ impl NativeWindowsVmBackend {
                 self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                     .await;
             }
-            self.audit_create_failed(&spec, "hcs_create", &e.to_string(), pass)
+            // `{e:#}`: the helper's reason (an M5 refusal, HCS's HRESULT)
+            // is the anyhow chain's inner context, which `{e}` drops.
+            self.audit_create_failed(&spec, "hcs_create", &format!("{e:#}"), pass)
                 .await;
-            return Err(SandboxError::Backend(format!("helper create: {e}")));
+            return Err(SandboxError::Backend(format!("helper create: {e:#}")));
         }
 
         // 2. Bind the HOST control listener now that the VM exists, but BEFORE
@@ -886,9 +901,9 @@ impl NativeWindowsVmBackend {
             // Ask the helper to shut the created-but-unbooted UVM down.
             self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                 .await;
-            self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
+            self.audit_create_failed(&spec, "hcs_start", &format!("{e:#}"), pass)
                 .await;
-            return Err(SandboxError::Backend(format!("helper start: {e}")));
+            return Err(SandboxError::Backend(format!("helper start: {e:#}")));
         }
         if let Some(hold) = &mut image_hold {
             hold.started();

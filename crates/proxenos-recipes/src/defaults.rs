@@ -645,7 +645,10 @@ fn install_unless_installed(check: &str, install: &str) -> String {
 
 /// [`install_unless_installed`] for a pinned npm `package` (`name@version`):
 /// the installed harness's `bin --version` output, through `filter`, must be
-/// exactly the pin's version.
+/// exactly the pin's version. Measured 2026-10-20 (odin, no TTY, a fresh
+/// `HOME`): `pi --version` prints `0.80.2` and `opencode --version`
+/// `1.17.11`, each one line; `claude --version` prints
+/// `2.1.305 (Claude Code)`, whose first field `npm view` matches.
 fn install_unless_pinned(bin: &str, filter: &str, package: &str, install: &str) -> String {
     let version = package
         .rsplit_once('@')
