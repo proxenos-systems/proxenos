@@ -1609,3 +1609,67 @@ item below is indexed by `results/T8.1.jsonl`, registered in
       under each of four splices: a non-relay plan mapped to PAID, the tier
       filter removed, the tier applied after selection, and the clamp
       removed. The splices' head is pinned in the record.
+
+*Close texts (2026-10-21, release-readiness/T8.3 — the referenced form: the
+item below is indexed by `results/T8.3.jsonl`, registered in
+`results/evidence-registry.json`.)*
+
+- **T8-3 — the member-cert ceiling shipped (B2, PR #709; future/0130's
+  release half Resolved)** Three parts, plus what was deferred.
+  - **The ceiling (D8 option A).** `verify_cert` refuses a member cert
+    whose `not_after` is more than N1 + S past the verifier's clock
+    (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` = 90 days,
+    `MEMBER_CERT_CLOCK_SKEW_SECS` = 86,400 s, N23 ruled 2026-10-18).
+    - It is a remaining-life bound, never a window, and the last check.
+    - Its sum is checked: overflow passes.
+    - It is refused by name, `CertError::RemainingLifeExceedsCeiling`,
+      in the operator-approved text.
+    - `AuthorizedSet::from_snapshot` drops such a cert, never the
+      snapshot, with a WARN that carries `behind_signer_at_least_secs`.
+    - It reaches every seat and the agora relay. The phone runs no
+      verifier.
+  - **The heal (D-c).** A seat whose installed set holds a ceiling drop
+    rebuilds from the SAME installed bytes once its clock admits the
+    cert. The epoch doesn't move. The heal is audited
+    `snapshot_installed{source=reevaluate}` and commits through the gate's
+    one tail (`commit_candidate`). A refused rebuild is latched per epoch.
+    invariants.md names it as install-iff-greater's one same-epoch
+    exception (the operator's words, 2026-10-21).
+  - **Records.** S is recorded in D8 and N23. future/0130's release half
+    is Resolved. ADR 0028 decision 20 names the one-day allowance and the
+    hosted relay. The agora README states the relay's clock contract. The
+    dev signer refuses a validity over N1.
+  - **Deviations (operator-ruled, 2026-10-21):**
+    - Root's shorter-lifetime choice waits for R4 to reach `main`.
+    - The relay heal is the next PR (D2 (b)); until it lands, relays get
+      the ceiling without the heal, under an order constraint the
+      coordinator tracks.
+    - Owed: t8/01–t8/05.
+  - **The live fleet passes** (clause 1, read-only): all 5 certs of epoch
+    30 pass under `Production` at 2026-10-21T23:07:38Z, with
+    `not_before = 0` and 23.9 days left (`transcripts/T8.3/
+    fleet-certs-2026-10-21.txt`).
+  - **Pinning tests, proved to discriminate** by a non-author splice run
+    at `58d2979e` (19/19 killed, `transcripts/T8.3/
+    splices-58d2979e.jsonl`):
+    - `ceiling_boundary_table` and its proptest twin
+      `ceiling_admits_exactly_the_ruled_range` fail under the check
+      removed, `<=` → `<`, S dropped, and overflow refusing;
+    - `ceiling_ignores_not_before_so_live_certs_pass` fails under the
+      window form;
+    - `remaining_life_ceiling_is_the_last_check` fails when the check is
+      moved before the key checks;
+    - `overlong_cert_is_admitted_late_the_residual` pins the residual;
+    - `snapshot_drops_an_over_ceiling_cert_and_reports_when_it_heals` and
+      `heal_due_is_the_ceiling_at_that_clock` fail under heal-predicate
+      drift and an unrecorded drop;
+    - `ceiling_constants_are_the_ruled_values` fails when the error text
+      is changed;
+    - the supervisor's `a_ceiling_drop_heals_on_the_same_bytes_without_a_new_epoch`,
+      `a_non_ceiling_drop_stays_sticky`,
+      `the_tick_heals_once_the_real_clock_admits`,
+      `a_refused_heal_keeps_the_set_and_is_not_retried`,
+      `a_heal_refuses_installed_bytes_of_another_epoch` and
+      `a_heal_prunes_a_removed_member_from_the_serving_directory` fail
+      when the heal is unscoped, unwired, unlatched, has its latch
+      unset, has its skew guard removed, or has its prune removed.

@@ -1,0 +1,19 @@
+T8.3 live-fleet read (clause 1): every live member cert passes the ruled check.
+Read-only: mac-dev's installed snapshot (selfhost state, mesh/snapshot.bin) and pinned root (mesh/root-pub.sec1),
+COPIED to a scratch dir; nothing on the seat was edited. Decoded and verified by fleetcheck_main.rs
+(path dependency on crates/proxenos-mesh-cert at the record's code head 58d2979e = 684086ad's code),
+verify_cert under VerifierPolicy::Production, then AuthorizedSet::from_snapshot.
+Collected 2026-10-21T23:07:38Z on mac-dev (thor; Darwin 27.0.0 arm64), worktree HEAD 684086ad.
+
+sha256 snapshot.bin  e4d95834dd48a8b36bb3acceb98fcf4e3041338964bed201a69e6a918019f523
+sha256 root-pub.sec1 9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c
+
+now=1792624058 epoch=30 certs=5 ceiling_secs=7862400   (N1 + S = 7,776,000 + 86,400)
+PASS device=47a22b92-… not_before=0 not_after=1794692581 remaining_days=23.94
+PASS device=c41d6486-… not_before=0 not_after=1794692581 remaining_days=23.94
+PASS device=605462cd-… not_before=0 not_after=1794692581 remaining_days=23.94
+PASS device=23ce9d5d-… not_before=0 not_after=1794692581 remaining_days=23.94
+PASS device=e1f22cd0-… not_before=0 not_after=1794692581 remaining_days=23.94
+set members=5 heal_due_now=false
+
+(device uuids truncated to 8 hex here; the full values are in the snapshot whose hash is above.)
