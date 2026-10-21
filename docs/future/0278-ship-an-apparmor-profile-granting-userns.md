@@ -1,7 +1,11 @@
 # future/0278 — Ship an AppArmor profile for proxd that grants `userns`
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-feature
+> **Resolved:** release-readiness/T7h (2026-10-21) — the AppImage ships an AppArmor
+> profile granting proxd `userns`; the app writes it filled in for the installing
+> user's stable proxd, and the user loads it with two sudo lines; the hint and the
+> startup caveat narrow to the exact shipped label. Measured on Ubuntu 26.04.1.
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD (Appendix B, so
 > REL-9 covers it). On Ubuntu 24.04+ (`kernel.apparmor_restrict_unprivileged_userns=1`
 > by default) an unprofiled proxd cannot create the user namespace every
@@ -71,3 +75,9 @@ kernel (`/proc/self/attr/apparmor/current` on newer LSM stacking).
   attach by path, and the app runs `proxd` from `<state_dir>/bin/proxd` (the
   stable copy, `linux-packaging.md`), so the profile's path, and who loads it
   (it needs root once), is a packaging decision.
+
+## Resolution (release-readiness T7h, 2026-10-21)
+
+The close text, with what shipped, the deviations, the pins and the
+measurements, is the T7h block in `docs/prds/release-readiness/README.md`
+(record `results/T7h.jsonl`). `docs/future/0279` stays Open.
