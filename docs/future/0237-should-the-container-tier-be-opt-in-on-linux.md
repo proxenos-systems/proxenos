@@ -1,6 +1,6 @@
 # future/0237 — Should the container tier be opt-in on Linux?
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** design-input
 > **Blocking:** Nothing yet — the operator's question from the UX PRD's design
 > window (docs/prds/release-readiness/ux.md, D4, 2026-10-13): "Should
@@ -15,6 +15,10 @@
 > ruling, 2026-10-13 morning), through its planning or ADR session revisiting
 > ADR 0008 / the tier floor. Not a prerequisite for T4; the default itself
 > remains unruled. A public-release user on a KVM-less host also reopens it.
+> **Resolved:** release-readiness/T7f (2026-10-20) — option 2: the Linux container tier is
+> opt-in via `[sandbox] allow_container` (default off), builders and the CLI default to the
+> virtualized tier; [ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md). See the
+> close at the end.
 > **Related:** [ADR 0008](../decisions/0008-rootless-by-default.md)
 > (rootless-first container backend),
 > [`0141`](0141-a-recipe-launch-asks-for-two-folders.md) (the per-tier
@@ -48,3 +52,24 @@
 3. CI-only: the container tier compiles behind a cargo feature the release
    build omits; CI keeps it. Removes a backend from released bytes, which is
    a bigger promise than 2.
+
+## release-readiness/T7f (2026-10-20): resolved
+
+Resolved (T7f, 2026-10-20): the Linux container tier is opt-in via `[sandbox] allow_container`
+(a bool in `<state_dir>/config.toml`, default off, parsed on every platform, inert off Linux).
+Without it a `Native` (or UNSPECIFIED) create refuses `unavailable` at the shared registry door,
+after the capability checks, naming the key, the file and `--tier virtualized`; only create is
+gated; a container-tier recipe launch refuses the same way before it mints anything. Every
+recipe builder and the CLI default to the virtualized tier (option (a): the `recipe register`
+and `--interactive` variants re-pinned too). Deviations: none from the operator's rulings
+(2026-10-19, 2026-10-20). As ruled, a read-only bind on Linux now needs the key or a read-write
+bind (the micro-VM tier refuses read-only binds, `owed/release-readiness/t7/06`). Linux
+`--interactive` logs in each launch until harness images land, and so does a new Windows
+`--interactive` or app recipe on the default tier (ADR 0038's accepted cost). Pinned by
+`a_native_create_refuses_typed_without_the_opt_in` and
+`the_registry_gates_native_create_on_the_opt_in` (red with the gate call spliced out, odin) and
+the daemon e2e `sandbox_management_through_ipc` (its keyless leg; red with the refusal moved
+before the capability check, odin), and
+`a_container_recipe_without_the_opt_in_refuses_before_any_mint` (red with the launch's gate
+result discarded, odin). Record `results/T7f.jsonl`; the decision is
+[ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md) (Proposed until ratified).

@@ -21,7 +21,7 @@
 
 **[09](./09-the-firecracker-api-socket-stays-live-after-boot.md)** The Firecracker API socket stays live after boot — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t7/10: unfiled -->
+**[10](./10-the-container-off-startup-line-is-not-pinned-end-to-end.md)** the container-off startup line is not pinned end to end — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t7/11: unfiled -->
 

@@ -332,16 +332,21 @@ impl std::fmt::Debug for NativeLinuxBackend {
 }
 
 impl NativeLinuxBackend {
+    /// ADR 0008 decision 3: say which mode this daemon runs the tier in and
+    /// what it guarantees, once per start — or, with the tier off, that it is
+    /// off and how to opt in (release-readiness T7f). The daemon calls this
+    /// beside the registry wiring, where the opt-in is known.
+    pub fn log_posture(&self, container_allowed: bool) {
+        host_posture::classify(&self.boot_facts).log(container_allowed);
+    }
+
     /// Construct a new backend rooted at `state_dir`. The
     /// `rootfs_path` should be [`crate::base_image::rootfs_path`] for the
     /// same state dir. The daemon builds the backend before it unpacks
     /// the tree there: the unpack waits for reconcile's kill pass.
     pub fn new(deps: NativeLinuxBackendDeps) -> Self {
         super::warn_once_if_no_cgroup_swap_accounting();
-        // ADR 0008 decision 3: say which mode this daemon runs the tier in
-        // and what it guarantees, once per start.
         let boot_facts = host_posture::probe::host_facts(deps.host_uid == 0);
-        host_posture::classify(&boot_facts).log();
         Self {
             boot_facts,
             pinned_facts: None,

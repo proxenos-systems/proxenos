@@ -1094,7 +1094,16 @@ See also `docs/architecture/sandboxing.md`,
   `unavailable` naming the fix, before anything is allocated
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
   failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
-  causes still fail late.
+  causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
+  ADR 0038).** Without `allow_container = true` under `[sandbox]` in
+  `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
+  shared registry door, after the capability checks, naming the key, the file and
+  `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
+  container row are untouched, and the refusal is never a silent upgrade to the VM tier.
+  With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
+  the daemon runs as root, since root mode is unsupported whatever the tier), and the
+  container caveats move to `proxenos-doctor sandbox`, which prints the rule without
+  reading the file.
 - **The sandbox rootfs is a read-only mount in both modes, with Landlock
   beneath it.** A root daemon sets OCI `root.readonly`
   (`oci_spec::build_root`). A rootless daemon cannot: youki 0.6.0's root
@@ -2395,17 +2404,18 @@ See also `docs/architecture/sandboxing.md`,
   layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
   present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
   RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
-- **The seeded brokered recipes request the VM floor (byzantion/8.3, ledger 12); a
-  builder change never reaches a stored row.** `claude-code`/`pi`/`opencode`
-  builders set `kind_requested: NativeVm`; the interactive-broker variant and the
-  `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
-  silently inherit the floor; `--tier virtualized` is the explicit opt-in,
-  `--interactive` included. The Bind-mount runbook was recorded container-only
-  and `--interactive --tier virtualized` refused until **2026-09-24**, when the
+- **Every builder requests the VM floor (byzantion/8.3 ledger 12; release-readiness T7f,
+  ADR 0038); a builder change never reaches a stored row.** The `claude-code`/`pi`/`opencode`
+  seeds, the interactive-broker variant and the `recipe register` shape all set
+  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
+  defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
+  which a Linux daemon refuses without `[sandbox] allow_container`. (History: the two variants
+  pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
+  container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
   operator widened the subscription runbook to the VM tier as its own decision
-  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
-  refusal had been a normative choice, not a capability limit; the widening is
-  pinned by `register_tier_lands_on_every_branch_including_interactive`). Seeding is
+  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the refusal had
+  been a normative choice, not a capability limit; the widening is pinned by
+  `register_tier_lands_on_every_branch_including_interactive`.) Seeding is
   insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
   builder reaches fresh installs and new registrations only. The three reseed generations
   that flipped stock rows to the current builder (`default-recipes-vm-floor`,
@@ -2414,7 +2424,8 @@ See also `docs/architecture/sandboxing.md`,
   widening of the default would reach upgrading installs silently. An install that
   ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
-  tier, from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  tier (on Linux such a row refuses at launch until the key is set or the row
+  re-registered, T7f), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
   any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
@@ -2868,11 +2879,14 @@ Capabilities above; this section covers the app + the distribution build.)
   defaults ONLY. Top level: `http_listen`, `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
-  file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
+  file ▸ env, no flag); and four file-only tables, `[mesh]` (presence IS
+  enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
-  `steal_focus`). (This list read `http_listen …
+  `steal_focus`) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
+  bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
+  off Linux; an older proxd refuses a file that contains it, so a rollback removes it
+  first). (This list read `http_listen …
   backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
   the as-built `FileConfig`.) An absent file is ordinary, a malformed /
   unknown-key file fails startup — so a top-level key written AFTER a table

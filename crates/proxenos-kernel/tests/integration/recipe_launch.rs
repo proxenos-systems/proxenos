@@ -1988,6 +1988,70 @@ async fn a_seat_declaring_recipe_launches_only_at_posture_on() {
     }
 }
 
+/// release-readiness T7f (ADR 0038, `/review` on #698): on Linux a
+/// container-tier recipe on a daemon without `[sandbox] allow_container`
+/// refuses before any mint, with the registry's own `TierUnavailable` text,
+/// and never reaches create. The key set admits it; a VM-floor recipe is
+/// not this check's business. Unset (every other test here) is unchecked.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_container_recipe_without_the_opt_in_refuses_before_any_mint() {
+    let opt_in = |allowed| proxenos_sandbox::ContainerOptIn {
+        allowed,
+        config_path: PathBuf::from("/state/config.toml"),
+    };
+
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    h.kernel.container_opt_in.set(opt_in(false)).unwrap();
+    let container = h
+        .recipes
+        .register_recipe(recipe("container"), h.session)
+        .await
+        .unwrap();
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, container, params())
+        .await
+        .expect_err("refused without the key");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                SandboxError::TierUnavailable(m)
+            )) if m.contains("the container tier is off on this daemon")
+                && m.contains("/state/config.toml")
+        ),
+        "{err}"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        before,
+        "refused before any mint"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "no create");
+
+    let mut vm = recipe("vm");
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    let vm = h.recipes.register_recipe(vm, h.session).await.unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, vm, params())
+        .await
+        .expect("a VM-floor recipe is not gated by the opt-in");
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    h.kernel.container_opt_in.set(opt_in(true)).unwrap();
+    let container = h
+        .recipes
+        .register_recipe(recipe("container"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, container, params())
+        .await
+        .expect("the key admits the container tier");
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+}
+
 // =============================================================================
 // release-readiness future/0141 B-lite: the managed harness folder
 // =============================================================================

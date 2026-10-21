@@ -1,0 +1,59 @@
+CTL d=1 mode=off
+daemon 1 pid 1491139 up: yes
+IMGRETIRE label=verify-pre alloc=411578368
+CTL d=1 mode=on image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image cache=Unsafe attach=fd nocow=1 lazy=1
+LAUNCH label=V1-imgu d=1 rc=0 host_ms=6950 setup_ms=5613 setup_rc=0 load=4.51 5.93 5.19 err=
+V1-imgu HH_FS arm=imgu rep=v /dev/vdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+V1-imgu HH_BLK arm=imgu rep=v write_cache=write_through discard_max=0
+V1-imgu HH_DISK arm=imgu rep=v dev=/dev/vdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=51 fsck_rc=0 fsck_ms=1 mount_ms=20
+V1-imgu HH arm=imgu rep=v w=df used_kib=224188 avail_kib=7494588
+V1-imgu HH_V findmnt /dev/vdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+V1-imgu HH_V token proxenos.tmpfs.0=/workspace:1073741824
+V1-imgu HH_V token proxenos.tmpfs.2=/run/proxenos:16793600
+V1-imgu HH_V token proxenos.tmpfs.3=/tmp:2147483648
+V1-imgu HH_V token proxenos.disk.0=/dev/vdb:/harness:new
+STEPRC label=V1-imgu 0/null destroyed=true ok=true
+CTL d=1 mode=on image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image cache=Writeback attach=fd nocow=1 lazy=1
+LAUNCH label=V2-imgw-old d=1 rc=0 host_ms=7857 setup_ms=6538 setup_rc=0 load=4.47 5.90 5.18 err=
+V2-imgw-old HH_FS arm=imgw rep=v /dev/vdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+V2-imgw-old HH_BLK arm=imgw rep=v write_cache=write_back discard_max=0
+V2-imgw-old HH_DISK arm=imgw rep=v dev=/dev/vdb guest=/harness mode=old fsck_rc=0 fsck_ms=129 mount_ms=28
+V2-imgw-old HH arm=imgw rep=v w=df used_kib=216060 avail_kib=7502716
+V2-imgw-old HH_V findmnt /dev/vdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+V2-imgw-old HH_V token proxenos.tmpfs.0=/workspace:1073741824
+V2-imgw-old HH_V token proxenos.tmpfs.2=/run/proxenos:16793600
+V2-imgw-old HH_V token proxenos.tmpfs.3=/tmp:2147483648
+V2-imgw-old HH_V token proxenos.disk.0=/dev/vdb:/harness:old
+STEPRC label=V2-imgw-old 0/null destroyed=true ok=true
+CTL d=1 mode=on image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image cache=Unsafe attach=fd nocow=1 lazy=1 token=off
+LAUNCH label=V3-tokenoff d=1 rc=1 host_ms=6824 setup_ms=5511 setup_rc=0 load=4.32 5.82 5.16 err=
+V3-tokenoff HH_WRONG_FS arm=imgu fs=tmpfs src=tmpfs want=ext4
+STEPRC label=V3-tokenoff 97/null destroyed=true ok=false
+LAUNCH label=V3b-tokenoff-fsckn d=1 rc=0 host_ms=6746 setup_ms=5393 setup_rc=0 load=4.37 5.80 5.16 err=
+V3b-tokenoff-fsckn HH_FS arm=fsckn rep=v tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+V3b-tokenoff-fsckn HH_BLK arm=fsckn rep=v write_cache=write_through discard_max=0
+V3b-tokenoff-fsckn HH arm=fsckn rep=v w=df used_kib=213724 avail_kib=834852
+V3b-tokenoff-fsckn HH_V findmnt tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+V3b-tokenoff-fsckn HH_V token proxenos.tmpfs.0=/workspace:1073741824
+V3b-tokenoff-fsckn HH_V token proxenos.tmpfs.1=/harness:1073741824
+V3b-tokenoff-fsckn HH_V token proxenos.tmpfs.2=/run/proxenos:16793600
+V3b-tokenoff-fsckn HH_V token proxenos.tmpfs.3=/tmp:2147483648
+V3b-tokenoff-fsckn HH_V fsckn rc=0
+V3b-tokenoff-fsckn HH_V fsck Clear? no
+V3b-tokenoff-fsckn HH_V fsck 
+V3b-tokenoff-fsckn HH_V fsck /dev/vdb: 18448/524288 files (0.0% non-contiguous), 61037/2097152 blocks
+STEPRC label=V3b-tokenoff-fsckn 0/null destroyed=true ok=true
+CTL d=1 mode=off
+LAUNCH label=V4-tmpfs d=1 rc=0 host_ms=6518 setup_ms=5375 setup_rc=0 load=4.26 5.76 5.15 err=
+V4-tmpfs HH_FS arm=tmpfs rep=v tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+V4-tmpfs HH arm=tmpfs rep=v w=df used_kib=213724 avail_kib=834852
+V4-tmpfs HH_V findmnt tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+V4-tmpfs HH_V token proxenos.tmpfs.0=/workspace:1073741824
+V4-tmpfs HH_V token proxenos.tmpfs.1=/harness:1073741824
+V4-tmpfs HH_V token proxenos.tmpfs.2=/run/proxenos:16793600
+V4-tmpfs HH_V token proxenos.tmpfs.3=/tmp:2147483648
+STEPRC label=V4-tmpfs 0/null destroyed=true ok=true
+LAUNCH label=V5-tmpfs-as-img d=1 rc=1 host_ms=6808 setup_ms=5497 setup_rc=0 load=4.23 5.70 5.14 err=
+V5-tmpfs-as-img HH_WRONG_FS arm=imgu fs=tmpfs src=tmpfs want=ext4
+STEPRC label=V5-tmpfs-as-img 97/null destroyed=true ok=false
+VMMS_LEFT 0

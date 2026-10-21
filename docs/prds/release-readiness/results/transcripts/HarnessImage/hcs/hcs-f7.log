@@ -1,0 +1,126 @@
+### run f7-ls
+F7 ls start 2026-10-20T03:10:37-07:00 admin=no
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=10576 up=yes after 0s
+CTL d=1 mode=off
+LAUNCH label=F7-ls-nvm d=1 rc=0 host_ms=19882 setup_ms=6866 setup_rc=0 vms=0 err=
+F7-ls-nvm HH_FS arm=nvm rep=f7 tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+F7-ls-nvm HH arm=nvm rep=f7 w=df used_kib=213724 avail_kib=834852
+F7-ls-nvm HH arm=nvm rep=f7 w=w5_flock result=PASS_excluded
+F7-ls-nvm HH arm=nvm rep=f7 w=w5_fcntl_ofd result=PASS_excluded
+F7-ls-nvm HH arm=nvm rep=f7 w=w5_mkdirlock result=PASS_excluded
+F7-ls-nvm HH arm=nvm rep=f7 w=w5_atomic_reader result=PASS reads=1886468 bad=0
+F7-ls-nvm HH arm=nvm rep=f7 w=w5_relsymlink result=PASS
+F7-ls-nvm HH arm=nvm rep=f7 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=F7-ls-nvm 0/None destroyed=True ok=True
+IMGRETIRE label=f7-ls-pre size=608174080
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=F7-ls-img d=1 rc=0 host_ms=19744 setup_ms=6648 setup_rc=0 vms=0 err=
+F7-ls-img HH_FS arm=img rep=f7 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+F7-ls-img HH_BLK arm=img rep=f7 write_cache=write_back discard_max=4294966784
+F7-ls-img HH_DISK arm=img rep=f7 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=132 fsck_rc=0 fsck_ms=7 mount_ms=77
+F7-ls-img HH arm=img rep=f7 w=df used_kib=224164 avail_kib=7494612
+F7-ls-img HH arm=img rep=f7 w=w5_flock result=PASS_excluded
+F7-ls-img HH arm=img rep=f7 w=w5_fcntl_ofd result=PASS_excluded
+F7-ls-img HH arm=img rep=f7 w=w5_mkdirlock result=PASS_excluded
+F7-ls-img HH arm=img rep=f7 w=w5_atomic_reader result=PASS reads=1832073 bad=0
+F7-ls-img HH arm=img rep=f7 w=w5_relsymlink result=PASS
+F7-ls-img HH arm=img rep=f7 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=F7-ls-img 0/None destroyed=True ok=True
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\sysonly.vhdx dev=/dev/sdb create=never open=off lock=off ace=none format=new
+LAUNCH label=F7-ls-m5 d=1 rc=1 host_ms=162 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-ls-m5  destroyed=None ok=None
+CTL d=1 mode=off
+2026-10-20T10:11:21.127521Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper start: helper start_uvm
+proxd d=1 pid=10576 killed
+F7 ls done 2026-10-20T03:11:23-07:00
+### run f7-va
+F7 va start 2026-10-20T03:11:34-07:00 admin=no
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=8532 up=yes after 0s
+CTL d=1 mode=off
+LAUNCH label=F7-va-nvm d=1 rc=1 host_ms=43 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-va-nvm  destroyed=None ok=None
+IMGRETIRE label=f7-va-pre size=473956352
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=F7-va-img d=1 rc=1 host_ms=58 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-va-img  destroyed=None ok=None
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\sysonly.vhdx dev=/dev/sdb create=never open=off lock=off ace=none format=new
+LAUNCH label=F7-va-m5 d=1 rc=1 host_ms=42 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-va-m5  destroyed=None ok=None
+CTL d=1 mode=off
+2026-10-20T10:11:37.037184Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+2026-10-20T10:11:38.250225Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+2026-10-20T10:11:38.973958Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+proxd d=1 pid=8532 killed
+F7 va done 2026-10-20T03:11:40-07:00
+### run f7-vag
+F7 vag start 2026-10-20T03:11:47-07:00 admin=no
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=26336 up=yes after 0s
+CTL d=1 mode=off
+LAUNCH label=F7-vag-nvm d=1 rc=1 host_ms=51 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-vag-nvm  destroyed=None ok=None
+IMGRETIRE label=f7-vag-pre size=4194304
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=F7-vag-img d=1 rc=1 host_ms=62 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-vag-img  destroyed=None ok=None
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\sysonly.vhdx dev=/dev/sdb create=never open=off lock=off ace=none format=new
+LAUNCH label=F7-vag-m5 d=1 rc=1 host_ms=44 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-vag-m5  destroyed=None ok=None
+CTL d=1 mode=off
+2026-10-20T10:11:49.715336Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+2026-10-20T10:11:50.900596Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+2026-10-20T10:11:51.668375Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+proxd d=1 pid=26336 killed
+F7 vag done 2026-10-20T03:11:53-07:00
+### run f7b-va
+F7 va start 2026-10-20T03:15:12-07:00 admin=no
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\f2177919 sha=72548E9CD7B4B6E7
+launcher admin=False
+daemon 1 pid=25212 up=yes after 0s
+CTL d=1 mode=off
+LAUNCH label=F7-va-nvm d=1 rc=1 host_ms=44 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-va-nvm  destroyed=None ok=None
+IMGRETIRE label=f7-va-pre size=4194304
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=F7-va-img d=1 rc=1 host_ms=63 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-va-img  destroyed=None ok=None
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\sysonly.vhdx dev=/dev/sdb create=never open=off lock=off ace=none format=new
+LAUNCH label=F7-va-m5 d=1 rc=1 host_ms=46 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-va-m5  destroyed=None ok=None
+CTL d=1 mode=off
+2026-10-20T10:15:15.387187Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm: helper closed without a response
+2026-10-20T10:15:16.575214Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm: helper closed without a response
+2026-10-20T10:15:17.354941Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm: helper closed without a response
+proxd d=1 pid=25212 killed
+F7 va done 2026-10-20T03:15:19-07:00
+### run f7b-vag
+F7 vag start 2026-10-20T03:15:25-07:00 admin=no
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\f2177919 sha=72548E9CD7B4B6E7
+launcher admin=False
+daemon 1 pid=22392 up=yes after 0s
+CTL d=1 mode=off
+LAUNCH label=F7-vag-nvm d=1 rc=1 host_ms=46 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-vag-nvm  destroyed=None ok=None
+IMGRETIRE label=f7-vag-pre size=4194304
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=F7-vag-img d=1 rc=1 host_ms=65 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-vag-img  destroyed=None ok=None
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\sysonly.vhdx dev=/dev/sdb create=never open=off lock=off ace=none format=new
+LAUNCH label=F7-vag-m5 d=1 rc=1 host_ms=45 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F7-vag-m5  destroyed=None ok=None
+CTL d=1 mode=off
+2026-10-20T10:15:28.045474Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm: helper closed without a response
+2026-10-20T10:15:29.220775Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm: helper closed without a response
+2026-10-20T10:15:29.986815Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm: helper closed without a response
+proxd d=1 pid=22392 killed
+F7 vag done 2026-10-20T03:15:31-07:00
