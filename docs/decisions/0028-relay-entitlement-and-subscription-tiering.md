@@ -497,7 +497,7 @@ carries a note.
 20. **A ceiling on member-cert validity (2026-10-14, `future/0130`).**
     - Seats enforce a ceiling of 90 days on a member cert's remaining
       life, at `verify_cert`: they refuse a cert whose `not_after` is more
-      than 90 days, plus a small clock-skew allowance, past their own
+      than 90 days, plus a one-day clock-skew allowance, past their own
       clock. Root mints certs with `not_before = 0`, so the validity window
       itself can't be checked.
     - 90 days is also the default lifetime. The phone may choose a shorter

@@ -4026,7 +4026,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Recorded revisit trigger: the first presentation-based verification flow (offline
   verification; `future/0038` depth-≥2 org flows) — re-openable as a snapshot
   `format_version` bump, old verifiers reject-unknown and fail CLOSED; ③
-  `not_before` (both validity bounds enforced); ④ **symmetric admission is
+  `not_before` (both validity bounds enforced). `verify_cert` refuses a member
+  cert whose `not_after` is more than 90 days plus a one-day clock-skew
+  allowance past the verifier's clock (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
+  `MEMBER_CERT_CLOCK_SKEW_SECS`; `RemainingLifeExceedsCeiling`, append-only). It
+  is a remaining-life bound, never a window (`not_before = 0` on every
+  Root-minted cert), its sum is checked (overflow passes), and it is the last
+  check; ④ **symmetric admission is
   structural** — `IrohTransport::bind`/`bind_local` REQUIRE the `AdmissionHook`
   (a hookless mesh endpoint is unrepresentable through the seam; a `compile_fail`
   doctest + the CI mesh `--doc` step keep the guard executed; an empty
@@ -4038,7 +4044,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   outer-signature / authority-mismatch / unknown-version / unverifiable-inner-
   revocation failure — the consumer keeps its installed set (installing empty on
   tamper would be a mesh-wide DoS lever) — while individually-invalid certs still
-  drop silently; rollback resistance is the CALLER's install-iff-greater check on
+  drop (WARN-logged, never a snapshot refusal); rollback resistance is the CALLER's install-iff-greater check on
   `.epoch()` (authorities publish from 1; `RevocationPayload.seq` is doc-deprecated,
   stamped = epoch); ⑥ **key provenance** is a mint-stamped u32 **closed enum**
   describing the custody class of the ISSUING key, self-attested by the signer
@@ -4348,7 +4354,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). **Mesh dispatch exists and is
+  (equal/lower refused, the set kept). Its ONE same-epoch exception is the
+  member-cert ceiling heal (release-readiness T8.3): while the installed set
+  holds a cert dropped for the remaining-life ceiling and the clock would now
+  admit it, the supervisor rebuilds the set from the SAME installed bytes. No
+  new bytes, no epoch move; audited as `snapshot_installed{source=reevaluate}`;
+  a refused rebuild keeps the set and is not retried. Every other drop is
+  sticky until a newer epoch. Relays do not heal. **Mesh dispatch exists and is
   envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
   connections carry presence, and — on `proxenos/a2a/1` only —
   envelope-gated dispatch: every a2a operation presents a signed capability
