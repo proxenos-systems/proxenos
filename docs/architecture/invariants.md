@@ -1537,7 +1537,10 @@ See also `docs/architecture/sandboxing.md`,
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
   `libcontainer_start`, `credential_injection`, `mount_setup`, `nonce_collision`,
   `nonce_mismatch`. `sandbox.exec_failed` reasons: `wall_clock`,
-  `entrypoint_disconnected`, `child_spawn`, `internal`. `sandbox.signal_sent`
+  `entrypoint_disconnected`, `child_spawn`, `internal`, and the three causes
+  of a stopped sync exec (`ExecStopCause::reason_str`, 2026-10-20,
+  `owed/release-readiness/t13/03`): `client_disconnected`,
+  `request_during_exec`, `daemon_shutdown`. `sandbox.signal_sent`
   discriminants: `term`, `kill`, `int`, `hup`, `usr1`, `usr2`.
   `sandbox.unexpected_termination` reason strings come from
   `codec::termination_reason_str`: `graceful`, `killed:<signal>`,
@@ -3121,6 +3124,8 @@ following are normative. *Amended 2026-09-28 (gortyn/phase-5, by the operator's 
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
   composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
@@ -3316,6 +3321,8 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like

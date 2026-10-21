@@ -1,0 +1,38 @@
+started 2026-10-20T17:15:34.2762592-07:00 user=Dustin session=1
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.48s
+     Running tests\integration\main.rs (C:\Users\Public\proxenos-rr-exec\target\debug\deps\integration-8563cd7df0c6608c.exe)
+
+running 1 test
+2026-10-21T00:15:35.381319Z  INFO approval: runtime approval: no factor on this platform posture="off" timeout_secs=30
+2026-10-21T00:15:35.412955Z  INFO proxd: resolved node identity node=mjolnir
+2026-10-21T00:15:37.791823Z  INFO proxd: Windows guest image unpacked hash=9186c9e7f3ee692f02b2d6cc5bf422d0d6c72b75713c2b8ce320d59a52dbab96
+2026-10-21T00:15:37.803041Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-21T00:15:37.803489Z  INFO proxd: audit chain verified entries_checked=1 fast_start=false
+2026-10-21T00:15:37.806259Z  INFO proxd: capability templates seeded templates_inserted=11
+2026-10-21T00:15:37.809630Z  INFO proxd: backend doctor probe ok backend_kind="keyring"
+2026-10-21T00:15:37.809860Z  INFO proxd: credential reconcile complete probed=0 orphaned_revoked=0
+2026-10-21T00:15:37.810790Z  INFO proxd: seeded default route aliases aliases_seeded=4
+2026-10-21T00:15:37.811171Z  INFO proxd: seeded v2 default route aliases aliases_seeded=1
+2026-10-21T00:15:37.812132Z  INFO grants: grant plane resolved posture="off" seat="" subject="" staleness_ceiling_secs=7776000 set_path=C:\Users\Dustin\AppData\Local\Temp\.tmprzbMip\mesh\grant-set.bin
+2026-10-21T00:15:37.813238Z  INFO proxd: Windows sandbox backend reconcile complete probed=0 orphaned_terminated=0
+2026-10-21T00:15:37.814234Z  INFO proxd: seeded default recipes recipes_seeded=1 sentinel="default-recipes-v2.seeded"
+2026-10-21T00:15:37.814841Z  INFO proxd: seeded default recipes recipes_seeded=1 sentinel="default-recipes-pi.seeded"
+2026-10-21T00:15:37.815408Z  INFO proxd: seeded default recipes recipes_seeded=1 sentinel="default-recipes-opencode.seeded"
+Error: bind IPC named-pipe listener
+
+Caused by:
+    0: failed to bind socket at \\.\pipe\proxenos: Access is denied. (os error 5)
+    1: Access is denied. (os error 5)
+test windows_daemon_e2e::windows_daemon_killed_cli_closes_its_session has been running for over 60 seconds
+Error: HCS: the killed CLI's session is still open 60 s later
+test windows_daemon_e2e::windows_daemon_killed_cli_closes_its_session ... FAILED
+
+failures:
+
+failures:
+    windows_daemon_e2e::windows_daemon_killed_cli_closes_its_session
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 63.34s
+
+error: test failed, to rerun pass `-p proxenos-daemon --test integration`
+exit=101 finished 2026-10-20T17:16:38.4150711-07:00

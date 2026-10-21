@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-sandbox/src/backend/control_host.rs b/crates/proxenos-sandbox/src/backend/control_host.rs
+index 2c3c4211..09c6b65e 100644
+--- a/crates/proxenos-sandbox/src/backend/control_host.rs
++++ b/crates/proxenos-sandbox/src/backend/control_host.rs
+@@ -702,8 +702,8 @@ impl ControlHost {
+         let waited = tokio::select! {
+             biased;
+             exited = &mut exit_rx => Ok(exited),
+-            _ = deadline_or_never() => Err(None),
+-            cause = stop.stopped() => Err(Some(cause)),
++            _ = deadline_or_never() => Err(None::<crate::exec::ExecStopCause>),
++            _ = std::future::pending::<()>() => unreachable!(),
+         };
+         let exited = match waited {
+             Ok(exited) => exited,
