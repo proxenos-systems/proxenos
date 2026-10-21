@@ -198,7 +198,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor; `owed/release-readiness/t6/01` (a least-privilege HCS helper account, no gate, filed 2026-10-20) |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, 0118's macOS and Windows arms, and `owed/release-readiness/t7/05`); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and `owed/release-readiness/t7/05`; 0118's macOS and Windows arms done 2026-10-21); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
@@ -1884,6 +1884,54 @@ registered in `results/evidence-registry.json`.)*
     after the upgrade until the key is set or the rows are re-registered
     (an operator step after merge).
 
+*Close texts (2026-10-21, release-readiness/T7i — the referenced form, as
+T9's block above: the item below is indexed by `results/T7i.jsonl`,
+registered in `results/evidence-registry.json`. "Operator" marks the
+operator's ruling of 2026-10-21, a dated paraphrase.)*
+
+- **0118 — a failed wall-clock stop no longer retires a live macOS or Windows
+  sandbox (future/0118, the macOS and Windows arms)**
+  - **What shipped.** Both supervisors follow T7a's native-Linux rule. Each
+    attempt takes the gate and rechecks `destroy_owns_cleanup`. Only an
+    observed stop closes the row: AVF's `stop()` returning `Ok`, or the HCS
+    helper's `shutdown_uvm` `Ok`. An unconfirmed attempt records and releases
+    nothing, logs one WARN and retries on the shared `wall_clock_retry_backoff`
+    (moved to `backend/gate.rs`; 10 s, doubling to 300 s, unlimited). HCS
+    flushes the harness image before every attempt, outside the gate; its
+    confirmed stop releases the image's lock and ACE and now aborts the UVM's
+    accept loops (a pre-existing leak, folded in by operator ruling). On AVF a
+    later observation records by the operator's precedence: the `Error` state,
+    then the Paused reason, then `WallClockExceeded` if any attempt sent the
+    stop, else `Graceful`. `Paused` is not terminal while a stop is enforced.
+  - **Deviations.** Operator: the Windows helper-call timeout is deferred to
+    future/0090 (0118's timeout acceptance descoped); the native-Linux pidfd
+    residual is an accepted risk; the HCS observation is only as truthful as
+    the helper (owed/release-readiness/t6/04). There is no hermetic macOS
+    `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
+    orderings are pinned at the gate, and the live AVF leg covers the wiring.
+  - **Pins, proved to discriminate.** Windows (mjolnir, a non-author
+    verifier): finalize-on-error restored ⇒
+    `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`,
+    `repeated_hcs_wall_clock_attempts_close_the_row_once` and
+    `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row` red, the
+    ordering pin `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row`
+    green by design; the accept-loop abort removed ⇒ the release check red.
+    macOS (mac-dev, a non-author verifier): finalize-on-error restored ⇒
+    `an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active`,
+    `repeated_avf_wall_clock_attempts_close_the_row_once`,
+    `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`,
+    `a_destroy_claim_between_avf_attempts_owns_the_row` and
+    `a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason` red; the
+    Paused arm removed ⇒ the last red (after its no-second-stop check was
+    added); "sent" made non-sticky ⇒ the precedence table red; the review
+    round's Paused-at-the-deadline arm removed ⇒
+    `a_vm_paused_at_the_wall_clock_records_the_paused_reason` red (5 of 5).
+    Every revert green. The live leg: `vm_wall_clock_exit_cancels_agent_listener` under
+    `scripts/gate.sh avf`.
+  - **Supersedes.** Supersedes HarnessImage's D17, and H3's wall-clock
+    clause: the wall-clock arm keeps its entry and retries; D6 holds as
+    written (the wall-clock arm is now a path that keeps its entry).
+
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,
 registered in `results/evidence-registry.json`.)*
@@ -2621,8 +2669,9 @@ boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
 0112 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
-T7a fixed the native-Linux arm except its pidfd residual; the macOS and
-Windows arms are open) · 0129
+Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
+followed; the Windows helper timeout went to 0090, the pidfd residual is an
+accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
