@@ -42,6 +42,19 @@ group), and both tests exercise them; the decisive commit was not isolated.
 This is the odin red that T7f's record attributed, unproven, to this item
 (`results/T7f.jsonl`, its notes): now measured.
 
+With `FLEET_BASE_IMAGE` emptied in one checkout's `fleet.env` (so `build.rs`
+built the image from the tree), the fleet gate on main `13436cb0` passed cold
+and warm (`remote-gate fast`, 2026-10-21). A follow-up workspace run in the
+gate's tree with visible success output passed all 3424 tests that ran (16
+skipped; 13 `DEFERRED` lines: 6 `firecracker-tier`, 7 `opt-in`). Run alone,
+`exec_caller_stop` returned 326 µs after the stop, and
+`exec_per_exec_wall_clock` observed the exit 1.4 ms after the deadline.
+This deviates from the run's kickoff, which said to leave `FLEET_BASE_IMAGE`
+as configured: the coordinator changed the step once the trace had shown the
+as-configured gate red on both tests by construction. The as-configured gate
+was therefore not re-run cold or warm, and stays predicted red on those two
+tests. The shared cached image is as it was; it was not refreshed.
+
 ## Bounds
 
 - Fleet gate, and any run that sets `PROXENOS_PREBUILT_BASE_IMAGE` to an image
