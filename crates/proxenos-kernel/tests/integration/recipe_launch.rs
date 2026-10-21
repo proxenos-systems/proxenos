@@ -582,12 +582,11 @@ fn params() -> LaunchParams {
 }
 
 /// A second absolute host path, for the harness role (same platform note as
-/// [`host_proj`]).
+/// [`host_proj`]). Off Windows only: there the harness role is the recipe's
+/// image on both kinds and takes no host path.
+#[cfg(not(windows))]
 fn host_harness() -> PathBuf {
-    #[cfg(unix)]
-    return PathBuf::from("/home/op/harness");
-    #[cfg(windows)]
-    return PathBuf::from(r"C:\Users\op\harness");
+    PathBuf::from("/home/op/harness")
 }
 
 async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
@@ -1129,6 +1128,7 @@ async fn setup_exec_waits_out_the_control_handshake() {
 /// must read `"harness"`, not the unknown-role fallback. (Both roles bind
 /// on this platform × tier, so both paths are supplied and both records
 /// appear.)
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn launch_mount_records_carry_the_harness_role() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
