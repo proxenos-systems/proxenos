@@ -533,8 +533,9 @@ fn parse_provision_args(mut args: std::env::Args) -> Args {
                 if validity_secs > MEMBER_CERT_MAX_REMAINING_LIFE_SECS {
                     eprintln!(
                         "--validity-secs {validity_secs} exceeds the member-cert ceiling \
-                         ({MEMBER_CERT_MAX_REMAINING_LIFE_SECS} s, 90 days), the longest \
-                         lifetime a signer may choose"
+                         ({MEMBER_CERT_MAX_REMAINING_LIFE_SECS} s, {} days), the longest \
+                         lifetime a signer may choose",
+                        MEMBER_CERT_MAX_REMAINING_LIFE_SECS / 86_400
                     );
                     std::process::exit(2);
                 }

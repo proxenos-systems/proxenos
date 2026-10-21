@@ -11,7 +11,7 @@
 
 **[04](./04-a-revoked-over-ceiling-cert-triggers-a-no-op-heal-row.md)** A revoked over-ceiling cert triggers a no-op heal row — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t8/05: unfiled -->
+**[05](./05-nothing-in-repo-holds-a-relay-to-its-clock-contract.md)** Nothing in the repo holds a relay to its clock contract — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t8/06: unfiled -->
 

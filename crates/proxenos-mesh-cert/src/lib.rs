@@ -2473,7 +2473,7 @@ mod tests {
         assert_eq!(old_ids, vec![a, b]);
 
         // The byzantion/2.1 consumer shape: old ∖ new = the departed peers
-        // (once per peer per epoch, never per connection).
+        // (once per departure, never per connection).
         let removed: Vec<_> = old
             .member_ids()
             .filter(|id| !new.contains(id))

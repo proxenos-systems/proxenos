@@ -1568,8 +1568,11 @@ fn install_snapshot(
 /// `peer_removed` per departure (the old ∖ new diff). The ONE tail behind the
 /// install gate AND the same-epoch ceiling heal
 /// ([`SupervisorCore::heal_ceiling_drops`]), so a step added here reaches
-/// both. Takes the authorized write guard the caller decided under, so the
-/// decision and the swap are one critical section. Returns the epoch.
+/// both. Takes the authorized write guard: the gate decides its epoch
+/// compare under that same guard; the heal decides earlier, under a read
+/// lock, which is sound only because it runs on the supervisor loop, the one
+/// task that installs (moving the heal into the gate is the next step).
+/// Returns the epoch.
 fn commit_candidate(
     gate: &InstallGate<'_>,
     mut cur: RwLockWriteGuard<'_, AuthorizedSet>,
@@ -1947,21 +1950,23 @@ impl SupervisorCore {
     /// relay-map reconcile (byzantion/5.3), and — when serving the embedded
     /// coordinator — the `on_installed` prune/notify hook (byzantion/5.4).
     /// Returns the gate's disposition.
+    /// The install gate over this core's shared state (the boot install
+    /// builds its own, before the core exists).
+    fn install_gate(&self) -> InstallGate<'_> {
+        InstallGate {
+            authorized: &self.authorized,
+            installed: &self.installed,
+            ceiling: &self.ceiling,
+            relay_selection: self.relay_selection.as_deref(),
+            root_pub: &self.root_pub,
+            policy: self.policy,
+            events: self.events.as_ref(),
+            throttle: &self.rejection_throttle,
+        }
+    }
+
     fn try_install(&mut self, bytes: &[u8], source: SnapshotSource) -> InstallDisposition {
-        let disposition = install_snapshot(
-            InstallGate {
-                authorized: &self.authorized,
-                installed: &self.installed,
-                ceiling: &self.ceiling,
-                relay_selection: self.relay_selection.as_deref(),
-                root_pub: &self.root_pub,
-                policy: self.policy,
-                events: self.events.as_ref(),
-                throttle: &self.rejection_throttle,
-            },
-            bytes,
-            source,
-        );
+        let disposition = install_snapshot(self.install_gate(), bytes, source);
         if let InstallDisposition::Installed { epoch } = disposition {
             self.after_install(epoch, source.as_str(), true);
         }
@@ -1982,7 +1987,12 @@ impl SupervisorCore {
         self.stripped_hint_warned.retain(|(_, e)| *e == epoch);
         #[cfg(test)]
         self.tap(TapEvent::SnapshotInstalled { epoch, source });
-        self.reconcile_relay_map();
+        // Same bytes carry the same relays, so a heal has nothing to
+        // reconcile — and on an endpoint bound relay-less the reconcile
+        // re-WARNs its posture every time it runs.
+        if epoch_moved {
+            self.reconcile_relay_map();
+        }
         if let Some(coord) = &self.coord {
             if epoch_moved {
                 coord.on_installed(epoch);
@@ -2057,16 +2067,7 @@ impl SupervisorCore {
                 return;
             }
         };
-        let gate = InstallGate {
-            authorized: &self.authorized,
-            installed: &self.installed,
-            ceiling: &self.ceiling,
-            relay_selection: self.relay_selection.as_deref(),
-            root_pub: &self.root_pub,
-            policy: self.policy,
-            events: self.events.as_ref(),
-            throttle: &self.rejection_throttle,
-        };
+        let gate = self.install_gate();
         let cur = self
             .authorized
             .write()
