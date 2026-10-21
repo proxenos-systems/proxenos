@@ -35,7 +35,7 @@
 
 <!-- owed/release-readiness/t7/16: unfiled -->
 
-**[17](./17-the-container-live-tests-pick-a-stale-base-image-from-target.md)** the container live tests can pick a stale base image from `target/` — Owed · defect · moderate · cost.
+**[17](./17-the-container-live-tests-pick-a-stale-base-image-from-target.md)** the container live tests can pick a stale base image from `target/` — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t7/18: unfiled -->
 

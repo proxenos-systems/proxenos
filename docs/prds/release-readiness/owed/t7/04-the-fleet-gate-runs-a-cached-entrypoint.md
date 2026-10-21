@@ -27,20 +27,23 @@ fresh export of the same commit. The cause is the image, not the build:
 each tree's test binary was run directly against each tarball, two runs per
 arm, and the image alone decided the outcome.
 
-| test binary | base image | `exec_caller_stop` |
+| test binary | base image (how the fixture got it) | `exec_caller_stop` |
 |---|---|---|
-| stale tree | the 2026-10-14 cached image (`7c9d5b5c…`) | FAIL, stop → return 10.003 s |
-| stale tree | the tree's image (`f4a607b9…`) | PASS, 0.36–0.55 ms |
-| fresh tree | the tree's image | PASS, 0.29–0.30 ms |
-| fresh tree | the cached image | FAIL, 10.002 s |
+| stale tree | the 2026-10-14 cached image (`7c9d5b5c…`; the directory scan, `t7/17`) | FAIL, stop → return 10.003 s |
+| stale tree | the tree's image (`f4a607b9…`; the variable) | PASS, 0.36–0.55 ms |
+| fresh tree | the tree's image (the directory scan, one candidate) | PASS, 0.29–0.30 ms |
+| fresh tree | a copy of the cached image (the variable) | FAIL, 10.002 s |
 
 `exec_per_exec_wall_clock` on the fresh binary, one run each: the tree's image
 PASS (the exit observed 1.7 ms after the 3 s wall), the cached image FAIL
 (10.003 s after it). The cached image predates #690's entrypoint changes (from
 `f65f72ef`, 2026-10-19, which signals each pipe-mode exec's own process
 group), and both tests exercise them; the decisive commit was not isolated.
-This is the odin red that T7f's record attributed, unproven, to this item
-(`results/T7f.jsonl`, its notes): now measured.
+The last row is this item's mechanism (the variable naming the cached image);
+the first came through `t7/17`'s directory scan. The as-configured gate was
+not re-run (below), so the odin red that T7f's record attributed, unproven,
+to this item (`results/T7f.jsonl`, its notes) is reproduced by its mechanism,
+not by a re-run of that gate.
 
 With `FLEET_BASE_IMAGE` emptied in one checkout's `fleet.env` (so `build.rs`
 built the image from the tree), the fleet gate on main `13436cb0` passed cold
@@ -49,6 +52,11 @@ gate's tree with visible success output passed all 3424 tests that ran (16
 skipped; 13 `DEFERRED` lines: 6 `firecracker-tier`, 7 `opt-in`). Run alone,
 `exec_caller_stop` returned 326 µs after the stop, and
 `exec_per_exec_wall_clock` observed the exit 1.4 ms after the deadline.
+After the cold run, both `proxenos-sandbox` build-script dirs in the gate's
+`target/` (`5615fe50…`, `9cbbb509…`) held the tree's image (`f4a607b9…`).
+That includes `5615fe50…`, which an aborted run minutes earlier had filled
+with the cached image: cargo re-ran its build script in place when the
+variable changed, so the fixture's scan had only the tree's image to find.
 This deviates from the run's kickoff, which said to leave `FLEET_BASE_IMAGE`
 as configured: the coordinator changed the step once the trace had shown the
 as-configured gate red on both tests by construction. The as-configured gate
@@ -67,6 +75,18 @@ tests. The shared cached image is as it was; it was not refreshed.
   fixture resolves its tarball from `target/` without the variable, and a warm
   `target/` can hand it a stale one (`owed/release-readiness/t7/17`).
 - Daemon-side changes (the OCI spec, the posture) are exercised either way.
+
+## Note: prose that says an unset image skips the container tests (2026-10-21)
+
+On Linux `build.rs` builds the real base image when
+`PROXENOS_PREBUILT_BASE_IMAGE` is unset (and fails without podman), and the
+fixture then finds it in `target/`. So an unset variable does not make the
+container tests self-skip, as the run above shows. Four comments say it does:
+`tools/fleet/README.md` (the "Privileged container tests need a rootfs"
+bullet), `tools/fleet/fleet.env.example` (the `FLEET_BASE_IMAGE` entry),
+and `tools/m85/run-odin.sh` (its usage header and the unset warning). They
+are filed here, not corrected, because they recommend setting
+`FLEET_BASE_IMAGE`, which the candidate fixes below may drop.
 
 ## Note: stopping a fleet gate from the Mac (2026-10-21)
 
