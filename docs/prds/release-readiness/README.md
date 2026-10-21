@@ -2300,8 +2300,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   `delete_removes_only_an_unopened_image` (Windows); no splice. Measured
   on mjolnir: after a failed create (a missing kernel) and a failed start
   (1 TiB of memory) the created image was deleted, with no WARN. N8's
-  Format clause does not say this yet: its one sentence waits for the
-  operator (rr-hib-19).
+  Format clause gained the sentence that says this after the record's
+  rev, by the operator's ruling (2026-10-20; rr-hib-19).
 - **D8 — Firecracker's api.sock is unlinked after InstanceStart (D8,
   review 2's M1)** Operator (2026-10-20). Shipped in `8dcdca26`; a failed
   unlink WARNs and the create goes on. It closes owed t7/09 (below). Pin:
@@ -2460,11 +2460,11 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   is untouched (coordinator, 2026-10-20) and the registered kinds stay 61.
   No pin beyond `mount_records_maps_the_harness_image`.
 - **N8 — invariants.md: a harness image is proxd's alone (normative line
-  N8)** Landed, bounded by 2 s (P1′). Deviation: the Format clause does not
-  yet say that HCS deletes a created, never-started image best-effort while
-  Firecracker keeps such a file and formats it as `new`; that one sentence
-  is the operator's open question (rr-hib-19; the arbiter holds only the
-  sentence). No pin for the text; its mechanisms are the items above.
+  N8)** Landed, bounded by 2 s (P1′). The Format clause's last sentence
+  (HCS deletes a created, never-started image best-effort; Firecracker and
+  AVF keep such a file and format it as `new`) landed after the record's
+  rev, as written, by the operator's ruling (2026-10-20; rr-hib-19). No pin
+  for the text; its mechanisms are the items above.
 - **N9 — invariants.md §Capabilities: MountProto.harness_image = 6
   (normative line N9)** Landed. No pin beyond D15's.
 - **N10 — invariants.md: control frames 19 and 20 (normative line N10)**
@@ -2499,8 +2499,7 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
 (the AVF sync mode's host-crash test, Gate RELEASE), t4/11, t4/12, t6/02,
 t6/03, t6/04, t7/11, t7/13, t7/14, t7/15 and t7/16; t7/09 moved to Fixed.
 Not closed here: every AVF item (R4, R5, D9's AVF half, D18 (b), N2; t4/10
-reserved), the merge held for the 0268 switch (D2), and N8's Format
-sentence (rr-hib-19).*
+reserved) and the merge held for the 0268 switch (D2).*
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

@@ -2440,7 +2440,10 @@ See also `docs/architecture/sandboxing.md`,
   this launch's own format, met again after a guest reset rebooted the VM in place — is not
   reformatted. The guest runs `e2fsck -p` before every mount, and never formats a device for
   lacking an ext4 magic. A failed fsck or mount fails the launch, naming the
-  image path and "delete it to reset". The image is 8 GiB sparse, with no growth.
+  image path and "delete it to reset". The image is 8 GiB sparse, with no growth. On HCS, a
+  file this launch created whose UVM never started is deleted at release once the stop is
+  observed, best-effort (a file another handle still holds stays, with a WARN); Firecracker and
+  AVF keep such a file, and the next launch formats it as `new`, since it has no allocated blocks.
 
   **The mount token.** `proxenos.disk.<i>=<dev>:<guest>:old` or
   `proxenos.disk.<i>=<dev>:<guest>:new:<fs-uuid>:<hash-seed>`, with a host-written device
