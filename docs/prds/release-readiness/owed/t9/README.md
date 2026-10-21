@@ -14,7 +14,7 @@
 
 **[05](./05-windows-binaries-are-unsigned.md)** Windows binaries are unsigned, and Defender flags the helper — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/06: unfiled -->
+**[06](./06-fleet-lock-releases-while-the-wrapped-commands-descendants-run.md)** fleet-lock releases while the wrapped command's descendants run — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t9/07: unfiled -->
 
