@@ -25,7 +25,9 @@ membership-gated: `serve_conn` closes a non-member
 never warms (`crates/proxenos-agora/src/slots.rs`, `is_warming`). So no member
 can deliver the next epoch. The relay recovers only by a restart, or by the
 deploy channel: a boot file with a greater epoch, then SIGHUP. A SIGHUP of
-the same file is refused install-iff-greater. A free relay (T8.6) enforces the same ceiling
+the same file does nothing: identical bytes are already current. The box
+contract that prevents this is stated in `crates/proxenos-agora/README.md`:
+the box clock is synced before agora starts. A free relay (T8.6) enforces the same ceiling
 through binding rule 2, so the item belongs with T8.6's free mode.
 
 Candidate fix: the seat's shape at the agora's install store. Keep the
