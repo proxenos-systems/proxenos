@@ -9,7 +9,7 @@
 
 **[03](./03-a-relay-does-not-heal-a-ceiling-dropped-cert.md)** A relay does not heal a ceiling-dropped cert — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t8/04: unfiled -->
+**[04](./04-a-revoked-over-ceiling-cert-triggers-a-no-op-heal-row.md)** A revoked over-ceiling cert triggers a no-op heal row — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t8/05: unfiled -->
 

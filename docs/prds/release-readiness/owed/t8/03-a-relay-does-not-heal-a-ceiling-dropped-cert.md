@@ -16,7 +16,10 @@ cert, it re-verifies the same installed bytes
 do this. The ruling for B2 cited the seat supervisor only.
 
 Bounds: the paid relay's clock is an NTP-served box, so the case needs that
-box's time sync to fail. A free relay (T8.6) enforces the same ceiling
+box's time sync to fail. The likeliest trigger is a boot before time sync:
+a clock far behind drops every live cert at the boot install. A seat heals
+that on its first tick with a corrected clock; a relay serves no member until
+its next epoch or restart. A free relay (T8.6) enforces the same ceiling
 through binding rule 2, so the item belongs with T8.6's free mode.
 
 Candidate fix: the seat's shape at the agora's install store. Keep the

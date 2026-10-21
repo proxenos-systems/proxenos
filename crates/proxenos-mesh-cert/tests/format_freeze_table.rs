@@ -2829,6 +2829,9 @@ fn snapshot_drops_an_over_ceiling_cert_and_reports_when_it_heals() {
     assert!(!set.ceiling_heal_due(NOW));
     assert!(!set.ceiling_heal_due(NOW + 3599));
     assert!(set.ceiling_heal_due(NOW + 3600));
+    assert!(set.ceiling_heal_due(over_not_after));
+    // Expired by then: the rebuild would admit nothing, so never due.
+    assert!(!set.ceiling_heal_due(over_not_after + 1));
     // The same bytes at that clock admit it.
     let healed = AuthorizedSet::from_snapshot(&snapshot, &pk, NOW + 3600, CEILING_POLICY).unwrap();
     assert_eq!(healed.len(), 2);

@@ -2061,6 +2061,12 @@ impl SupervisorCore {
             epoch,
             source: REEVALUATE_SOURCE,
         });
+        // The rebuild can REMOVE members (a cert that expired since the
+        // install), and the directory serves whatever it holds: prune it as
+        // the gate's `on_installed` does. No push — the epoch did not move.
+        if let Some(coord) = &self.coord {
+            coord.prune_directory(epoch);
+        }
         // This seat's own cert may be the one healed.
         self.seed_own_directory_entry();
     }
@@ -9801,6 +9807,29 @@ mod tests {
         assert!(authorized.read().unwrap().ceiling_heal_due(now + 3600));
         assert!(drain_events(&mut ev).is_empty());
 
+        // The latch, not the bytes, stops the retry: even installed bytes
+        // that WOULD rebuild cleanly at this epoch are never re-verified
+        // once the epoch's heal has refused.
+        let clean = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                shared,
+                "00000000-0000-4000-8000-0000000000e4",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        core.installed.write().unwrap().bytes =
+            Some(root.sign_snapshot(1, &clean, &[]).unwrap().encode_to_vec());
+        core.heal_ceiling_drops(now + 3600);
+        assert_eq!(authorized.read().unwrap().len(), before, "never retried");
+        assert!(drain_events(&mut ev).is_empty());
+
         // A newer install clears the latch (its own set decides afresh).
         let certs2 = [
             cert_expiring(
@@ -9819,6 +9848,41 @@ mod tests {
         let snap2 = root.sign_snapshot(2, &certs2, &[]).unwrap().encode_to_vec();
         assert!(core.try_install(&snap2, SnapshotSource::File).installed());
         assert!(!authorized.read().unwrap().ceiling_heal_due(u64::MAX));
+    }
+
+    /// The skew guard: installed bytes whose epoch is not the installed set's
+    /// refuse the heal (latched, set kept, nothing emitted) rather than
+    /// installing a different epoch outside the gate.
+    #[tokio::test]
+    async fn a_heal_refuses_installed_bytes_of_another_epoch() {
+        let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
+        let id_b = *random_secret().public().as_bytes();
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                id_b,
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap1 = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        drain_events(&mut ev);
+        core.installed.write().unwrap().bytes =
+            Some(root.sign_snapshot(2, &certs, &[]).unwrap().encode_to_vec());
+
+        core.heal_ceiling_drops(now + 3600);
+        assert_eq!(core.heal_refused_epoch, Some(1));
+        assert_eq!(authorized.read().unwrap().epoch(), 1);
+        assert!(!authorized.read().unwrap().contains(&id_b));
+        assert!(drain_events(&mut ev).is_empty());
     }
 
     /// The tick wiring, at the REAL clock: a cert two seconds past the

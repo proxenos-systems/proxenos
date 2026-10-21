@@ -2036,11 +2036,14 @@ impl AuthorizedSet {
     /// whose clock ran behind heals when it corrects instead of waiting for a
     /// newer epoch. Arithmetic only: no verify, no log. A ceiling refusal is
     /// `verify_cert`'s last check, so the clock is the only input that moves
-    /// the verdict; every other drop stays sticky until a newer epoch.
+    /// the verdict; every other drop stays sticky until a newer epoch. A
+    /// dropped cert that has EXPIRED by `now_unix` is never due: the rebuild
+    /// would drop it again (as `Expired`) and the heal would audit an
+    /// admission that admits nothing.
     pub fn ceiling_heal_due(&self, now_unix: u64) -> bool {
-        self.ceiling_dropped_not_after
-            .iter()
-            .any(|&not_after| within_remaining_life_ceiling(not_after, now_unix))
+        self.ceiling_dropped_not_after.iter().any(|&not_after| {
+            now_unix <= not_after && within_remaining_life_ceiling(not_after, now_unix)
+        })
     }
 
     /// The verified authorized-relay ceiling this set was built from

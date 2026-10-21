@@ -754,7 +754,7 @@ proptest! {
 // `verify_cert` admits ⇔ `now ≤ not_after` and `not_after ≤ now + N1 + S`
 // (the sum saturating to "no bound"); a refusal for the ceiling names it and
 // carries its inputs; and a snapshot's heal predicate is true exactly when the
-// dropped cert would pass the ceiling at that clock.
+// dropped cert would pass the ceiling at that clock and has not expired.
 // =============================================================================
 
 const CEILING: u64 = MEMBER_CERT_MAX_REMAINING_LIFE_SECS + MEMBER_CERT_CLOCK_SKEW_SECS;
@@ -827,7 +827,8 @@ proptest! {
         .unwrap();
         let ceiling_dropped =
             not_after >= now && now.checked_add(CEILING).is_some_and(|c| not_after > c);
-        let passes_later = later.checked_add(CEILING).is_none_or(|c| not_after <= c);
+        let passes_later =
+            later <= not_after && later.checked_add(CEILING).is_none_or(|c| not_after <= c);
         prop_assert_eq!(set.ceiling_heal_due(later), ceiling_dropped && passes_later);
         prop_assert_eq!(set.contains(&MEMBER_A), not_after >= now && !ceiling_dropped);
     }
