@@ -150,7 +150,8 @@ sudo apparmor_parser -r /etc/apparmor.d/proxd
 then restarts proxd. The file is writable by anything running as you: read it
 before loading it (one profile, `proxd`, with your stable proxd's path
 appended). It is narrower than the sysctl: it lifts the restriction for this
-proxd and the programs it starts, not for every process. On a host with more
+proxd and the programs it starts, not for other users' processes; code running
+as you can still use it by replacing the binary at that path. On a host with more
 than one Proxenos user, add each further user's
 `@{proxd_paths}+="<their stable proxd>"` line to the installed
 `/etc/apparmor.d/proxd` instead of re-running the install line, which would

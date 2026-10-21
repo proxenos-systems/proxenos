@@ -1953,7 +1953,13 @@ registered in `results/evidence-registry.json`.)*
     user before they load it with sudo (loading it trusts their own account,
     like any sudo step they run); an installed `/etc` copy does not follow a
     later release; processes proxd starts inherit the grant (the sandbox's
-    seccomp and capability drop still refuse `unshare`/`mount` inside).
+    seccomp and capability drop still refuse `unshare`/`mount` inside); the
+    attached binary `<state_dir>/bin/proxd` is writable by its user, so code
+    running as that user can use the grant by replacing it (for that user's
+    processes the profile is no narrower than the sysctl; for other users'
+    it is); the exact-label rule trusts any profile named `proxd` with
+    `flags=(unconfined)`, so a user's own such profile without `userns`
+    reads as the shipped one and the hint and caveat stay quiet.
 
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,

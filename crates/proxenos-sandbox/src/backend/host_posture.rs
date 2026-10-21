@@ -155,8 +155,9 @@ impl Residual {
                  for proxd (`sudo install -m 0644 <state_dir>/apparmor/proxd \
                  /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`, \
                  then restart proxd), which lifts the restriction for proxd and the \
-                 programs it starts; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, \
-                 which lifts it for every process."
+                 programs it starts (and for anything running as you that replaces that \
+                 binary); or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which \
+                 lifts it for every user's processes."
             }
             Residual::RootInUserNamespace => {
                 "proxd runs as uid 0 inside a user namespace (a toolbox or rootless \
@@ -357,7 +358,8 @@ pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> Str
         Some(p) => format!(
             "load the profile written for this proxd (`sudo install -m 0644 {} \
              /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`), then \
-             restart proxd; it lifts the restriction for proxd and the programs it starts",
+             restart proxd; it lifts the restriction for proxd and the programs it starts \
+             (and for anything running as you that replaces that binary)",
             p.display()
         ),
         None => "an AppArmor profile for proxd allowing `userns` (Proxenos ships one as \
@@ -367,10 +369,10 @@ pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> Str
     format!(
         "the container create failed inside libcontainer; likely cause: AppArmor's \
          unprivileged-userns restriction is active on this host \
-         (kernel.apparmor_restrict_unprivileged_userns=1) and proxd does not run under the \
-         profile Proxenos ships. Fix: {load}; or, if you run your own `proxd` profile, add \
-         `userns` to it; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which \
-         lifts it for every process.{}",
+         (kernel.apparmor_restrict_unprivileged_userns=1) and proxd's AppArmor label does not \
+         show the profile Proxenos ships. Fix: {load}; or, if you run your own `proxd` \
+         profile, add `userns` to it; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, \
+         which lifts it for every user's processes.{}",
         if detail_logged {
             " The failure's detail is in proxd's log."
         } else {
@@ -1104,7 +1106,7 @@ mod tests {
         assert!(m.contains("allowing `userns`"), "{m}");
         assert!(m.contains("assets/apparmor/proxd"), "{m}");
         assert!(
-            m.contains("userns=0, which lifts it for every process"),
+            m.contains("userns=0, which lifts it for every user's processes"),
             "{m}"
         );
         assert!(
