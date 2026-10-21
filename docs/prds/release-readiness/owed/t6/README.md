@@ -10,7 +10,7 @@
 
 **[03](./03-plan9-share-host-paths-are-not-owner-checked.md)** Plan9 share host paths are not owner-checked — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t6/04: unfiled -->
+**[04](./04-an-unconfirmed-hcs-stop-is-reported-as-stopped.md)** An unconfirmed HCS stop is reported as stopped — Owed · defect · minor · fix-optimization.
 
 <!-- owed/release-readiness/t6/05: unfiled -->
 

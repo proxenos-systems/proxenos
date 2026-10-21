@@ -29,7 +29,7 @@
 
 **[13](./13-a-container-tier-request-is-not-refused-on-windows-or-macos.md)** A container-tier request is not refused on Windows or macOS — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t7/14: unfiled -->
+**[14](./14-a-nested-mount-needs-its-mount-point.md)** A mount nested under the harness image or a tmpfs needs its mount point — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t7/15: unfiled -->
 
