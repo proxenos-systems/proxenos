@@ -382,7 +382,9 @@ against the tree first):*
   {file, coordinator} — append-only discriminants),
   `mesh.snapshot_rejected{reason, source}`,
   `mesh.peer_removed{peer_endpoint_id, epoch}` (once per peer per epoch,
-  never per connection). Kernel-initiated (all-`None` actors) until
+  never per connection). (2026-10-21, release-readiness T8.3: once per
+  DEPARTURE — a same-epoch ceiling heal can re-admit then later remove a
+  peer within one epoch; see proto/audit_events.proto.) Kernel-initiated (all-`None` actors) until
   byzantion/phase-3 threads FleetPeer; payload fields append-only so
   requestor enrichment is additive. `// AUDITED:` markers ↔ registered
   payloads (the standing test).

@@ -619,8 +619,9 @@ message MeshSnapshotRejectedPayload {
 }
 
 // AUDITED: kind = "mesh.peer_removed"
-// byzantion/2.1: a peer left the authorized set at an epoch advance
-// (revocation or omission — the frozen retirement mechanism). Emitted ONCE
+// byzantion/2.1: a peer left the authorized set at an epoch advance, or
+// (release-readiness T8.3) at a same-epoch ceiling heal (revocation,
+// omission or expiry — the frozen retirement mechanism). Emitted ONCE
 // per departure: from the install-time set diff (old ∖ new), or from a
 // same-epoch ceiling heal's diff (a cert that expired since the install);
 // never per connection. Kernel-initiated.
