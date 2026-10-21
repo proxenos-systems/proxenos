@@ -125,13 +125,22 @@ pub struct CoordinatorPeer {
 /// Which channel handed bytes to the install gate (log + audit
 /// attribution; discriminants append-only — `Publish` joined at
 /// byzantion/5.4: an inbound coord publish that installs is the seat's OWN
-/// trust-state transition, attributed like the other two sources).
+/// trust-state transition, attributed like the other two sources). The
+/// ceiling heal's `"reevaluate"` is NOT one: no channel hands it bytes and it
+/// never reaches the gate (see [`REEVALUATE_SOURCE`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SnapshotSource {
     File,
     Coordinator,
     Publish,
 }
+
+/// The `snapshot_installed` source string of the ceiling heal
+/// ([`SupervisorCore::heal_ceiling_drops`], release-readiness T8.3): the
+/// seat's OWN installed bytes, re-verified at the same epoch once its clock
+/// admits a cert it dropped for the member-cert ceiling. Appended to the
+/// `source` set (append-only), on installed rows only.
+const REEVALUATE_SOURCE: &str = "reevaluate";
 
 impl std::fmt::Display for SnapshotSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -166,7 +175,8 @@ pub enum MeshEvent {
         members: usize,
         /// The pinned SEC1 anchor it verified against.
         authority_key_sec1: Vec<u8>,
-        /// `"file"` | `"coordinator"` | `"publish"` (append-only).
+        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"`
+        /// (append-only; `"reevaluate"` = the same-epoch ceiling heal).
         source: &'static str,
     },
     /// A candidate was refused (verification failure or rollback).
@@ -181,8 +191,9 @@ pub enum MeshEvent {
         /// throttled deployment's rows are byte-identical to today's.
         suppressed: u32,
     },
-    /// A peer left the set at an epoch advance — ONCE per peer per epoch
-    /// (the install-time old ∖ new diff), never per connection.
+    /// A peer left the set at an epoch advance, or at a same-epoch ceiling
+    /// heal (a cert that expired since the install) — ONCE per peer per
+    /// epoch (the old ∖ new diff), never per connection.
     PeerRemoved {
         /// The departed `EndpointId`.
         peer: MeshId,
@@ -1271,6 +1282,9 @@ pub(crate) struct SupervisorCore {
     coordinator_sessions: HashSet<MeshId>,
     redial: HashMap<MeshId, RedialState>,
     last_snapshot_bytes: Option<Vec<u8>>,
+    /// The installed epoch whose ceiling heal refused (see
+    /// [`Self::heal_ceiling_drops`]): never retried until a newer install.
+    heal_refused_epoch: Option<u64>,
     /// The R27 emission bound on `snapshot_rejected` audit rows. Loop-owned;
     /// the `Mutex` is the shape [`InstallGate`] wants (uncontended in
     /// practice — every install runs on the supervisor task).
@@ -1648,6 +1662,7 @@ impl SupervisorCore {
             // (still-bad) file must not re-log every tick.
             self.last_snapshot_bytes = Some(bytes);
         }
+        self.heal_ceiling_drops(now_unix());
         // R27: the rejection budget refills exactly once per tick, so a
         // wire-rate flood on either remote source is bounded by the poll
         // interval rather than by the attacker's send rate.
@@ -1946,6 +1961,108 @@ impl SupervisorCore {
             self.seed_own_directory_entry();
         }
         disposition
+    }
+
+    /// The ceiling heal (release-readiness T8.3, operator ruling D-c): once
+    /// the clock would admit a cert the installed set dropped for the
+    /// member-cert ceiling, rebuild the set from the SAME installed bytes, so
+    /// a seat whose clock ran behind the signer's heals when it corrects
+    /// instead of waiting for a newer epoch or a restart.
+    ///
+    /// Not a rollback and not an install-iff-greater exception in kind: no
+    /// channel offers bytes, the epoch does not move, and the result is the
+    /// set a fresh boot at `now` builds from those bytes — including the
+    /// drop of any cert that EXPIRED since the install (`PeerRemoved`, swept
+    /// by the caller's tick). Scoped to ceiling drops only:
+    /// [`AuthorizedSet::ceiling_heal_due`] is arithmetic over the dropped
+    /// certs' expiries, so a seat with none never re-verifies, and every
+    /// other drop stays sticky. A rebuild that refuses (a healed cert
+    /// colliding on a binding) keeps the installed set and is not retried
+    /// until a newer install. The admission is audited as
+    /// `snapshot_installed{source=reevaluate}` at the unchanged epoch.
+    fn heal_ceiling_drops(&mut self, now: u64) {
+        let epoch = {
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !set.ceiling_heal_due(now) {
+                return;
+            }
+            set.epoch()
+        };
+        if self.heal_refused_epoch == Some(epoch) {
+            return;
+        }
+        let Some(bytes) = self
+            .installed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .bytes
+            .clone()
+        else {
+            return;
+        };
+        let rebuilt = SignedSnapshot::decode(bytes.as_slice())
+            .map_err(|e| format!("decode: {e}"))
+            .and_then(|snapshot| {
+                AuthorizedSet::from_snapshot(&snapshot, &self.root_pub, now, self.policy)
+                    .map_err(|e| format!("verify: {e}"))
+            });
+        let candidate = match rebuilt {
+            // The installed bytes ARE the installed epoch's; anything else
+            // means the two slots skewed, and the heal must not paper over it.
+            Ok(c) if c.epoch() == epoch => c,
+            Ok(c) => {
+                tracing::warn!(target: "mesh", epoch, candidate = c.epoch(), "snapshot_reevaluate_refused: epoch skew");
+                self.heal_refused_epoch = Some(epoch);
+                return;
+            }
+            Err(reason) => {
+                tracing::warn!(target: "mesh", epoch, %reason, "snapshot_reevaluate_refused");
+                self.heal_refused_epoch = Some(epoch);
+                return;
+            }
+        };
+        let (members, removed, effective) = {
+            let mut cur = self
+                .authorized
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let removed: Vec<MeshId> = cur
+                .member_ids()
+                .filter(|id| !candidate.contains(id))
+                .copied()
+                .collect();
+            *cur = candidate;
+            let effective = effective_relays(cur.relays(), self.relay_selection.as_deref());
+            (cur.len(), removed, effective)
+        };
+        {
+            let mut ceiling = self.ceiling.write().unwrap_or_else(PoisonError::into_inner);
+            ceiling.effective = effective;
+        }
+        tracing::info!(target: "mesh", epoch, members, source = REEVALUATE_SOURCE, "snapshot_installed");
+        if let Some(tx) = &self.events {
+            // An unbounded send fails only when the daemon-side receiver is
+            // gone (shutdown); nothing to do but keep running.
+            let _ = tx.send(MeshEvent::SnapshotInstalled {
+                epoch,
+                members,
+                authority_key_sec1: self.root_pub.to_vec(),
+                source: REEVALUATE_SOURCE,
+            });
+            for peer in removed {
+                let _ = tx.send(MeshEvent::PeerRemoved { peer, epoch });
+            }
+        }
+        #[cfg(test)]
+        self.tap(TapEvent::SnapshotInstalled {
+            epoch,
+            source: REEVALUATE_SOURCE,
+        });
+        // This seat's own cert may be the one healed.
+        self.seed_own_directory_entry();
     }
 
     /// Seed/refresh this seat's own entry in the SERVING directory
@@ -4680,6 +4797,7 @@ impl MeshSupervisor {
             // verdict-independently, exactly as on_tick records them) — the
             // first tick dedups instead of re-installing.
             last_snapshot_bytes: boot_bytes.clone(),
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -6550,6 +6668,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1.clone()),
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -6683,6 +6802,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -7958,6 +8078,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -8099,6 +8220,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap),
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -8348,6 +8470,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1),
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -9434,11 +9557,310 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
+            heal_refused_epoch: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
             tap: None,
         }
+    }
+
+    // ---- release-readiness T8.3: the ceiling heal (operator ruling D-c) ----
+
+    const CEILING_SECS: u64 = proxenos_mesh_cert::MEMBER_CERT_MAX_REMAINING_LIFE_SECS
+        + proxenos_mesh_cert::MEMBER_CERT_CLOCK_SKEW_SECS;
+
+    /// A det core with an event feed, over a freshly bound transport.
+    async fn heal_rig() -> (
+        SupervisorCore,
+        Arc<RwLock<AuthorizedSet>>,
+        MeshRoot,
+        MeshId,
+        mpsc::UnboundedReceiver<MeshEvent>,
+    ) {
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let root = MeshRoot::generate();
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            Some(ev_tx),
+        );
+        (core, authorized, root, id_self, ev_rx)
+    }
+
+    fn cert_expiring(
+        root: &MeshRoot,
+        id: MeshId,
+        dev: &str,
+        not_after: u64,
+    ) -> proxenos_mesh_cert::DeviceCert {
+        let mut p = member_payload(id, dev);
+        p.not_after_unix = not_after;
+        root.mint(p).unwrap()
+    }
+
+    fn drain_events(rx: &mut mpsc::UnboundedReceiver<MeshEvent>) -> Vec<MeshEvent> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// The D-c pin: a seat behind the signer by more than S refuses a cert,
+    /// then admits it once its clock moves — from the SAME installed bytes,
+    /// at the SAME epoch, audited as `snapshot_installed{source=reevaluate}`.
+    #[tokio::test]
+    async fn a_ceiling_drop_heals_on_the_same_bytes_without_a_new_epoch() {
+        let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
+        let id_b = *random_secret().public().as_bytes();
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            // An hour past the ceiling at `now`: the signer's clock leads ours.
+            cert_expiring(
+                &root,
+                id_b,
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            !authorized.read().unwrap().contains(&id_b),
+            "refused at install"
+        );
+        drain_events(&mut ev);
+
+        // Not yet due: nothing re-verifies, nothing is emitted.
+        core.heal_ceiling_drops(now + 3599);
+        assert!(!authorized.read().unwrap().contains(&id_b));
+        assert!(drain_events(&mut ev).is_empty());
+
+        // The clock reaches the cert's final N1 + S: admitted.
+        core.heal_ceiling_drops(now + 3600);
+        assert!(authorized.read().unwrap().contains(&id_b), "healed");
+        assert_eq!(authorized.read().unwrap().epoch(), 1, "no new epoch");
+        assert_eq!(
+            core.installed.read().unwrap().bytes.as_deref(),
+            Some(snap.as_slice()),
+            "the same installed bytes"
+        );
+        assert_eq!(core.installed.read().unwrap().epoch, 1);
+        assert_eq!(
+            drain_events(&mut ev),
+            vec![MeshEvent::SnapshotInstalled {
+                epoch: 1,
+                members: 2,
+                authority_key_sec1: root.root_public_sec1(),
+                source: "reevaluate",
+            }]
+        );
+
+        // Healed: no drop left, so later ticks never re-verify.
+        core.heal_ceiling_drops(now + 7200);
+        assert!(drain_events(&mut ev).is_empty());
+    }
+
+    /// Consequence (a): the heal rebuilds at the new clock, so a cert that
+    /// EXPIRED since the install drops in the same pass (`PeerRemoved`, the
+    /// once-per-peer-per-epoch diff) — the set a fresh boot builds.
+    #[tokio::test]
+    async fn a_heal_also_drops_a_cert_that_expired_since_the_install() {
+        let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
+        let (id_a, id_b) = (
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                id_a,
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 60,
+            ),
+            cert_expiring(
+                &root,
+                id_b,
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(authorized.read().unwrap().contains(&id_a));
+        drain_events(&mut ev);
+
+        core.heal_ceiling_drops(now + 3600);
+        let set = authorized.read().unwrap().clone();
+        assert!(set.contains(&id_b) && !set.contains(&id_a));
+        assert_eq!(
+            drain_events(&mut ev),
+            vec![
+                MeshEvent::SnapshotInstalled {
+                    epoch: 1,
+                    members: 2,
+                    authority_key_sec1: root.root_public_sec1(),
+                    source: "reevaluate",
+                },
+                MeshEvent::PeerRemoved {
+                    peer: id_a,
+                    epoch: 1
+                },
+            ]
+        );
+    }
+
+    /// Scoped to ceiling drops: a cert dropped for any other reason stays
+    /// dropped until a newer epoch, whatever the clock does.
+    #[tokio::test]
+    async fn a_non_ceiling_drop_stays_sticky() {
+        let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
+        let id_b = *random_secret().public().as_bytes();
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(&root, id_b, "00000000-0000-4000-8000-0000000000e2", now - 1),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        drain_events(&mut ev);
+        for t in [now, now + 3600, now + CEILING_SECS, now + 10 * CEILING_SECS] {
+            core.heal_ceiling_drops(t);
+        }
+        assert!(!authorized.read().unwrap().contains(&id_b));
+        assert!(drain_events(&mut ev).is_empty());
+    }
+
+    /// Consequence (d): a healed cert that collides on a binding refuses the
+    /// whole rebuild; the seat keeps its installed set and never retries
+    /// those bytes, so a refusal costs one WARN, not one per tick.
+    #[tokio::test]
+    async fn a_refused_heal_keeps_the_set_and_is_not_retried() {
+        let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
+        let shared = *random_secret().public().as_bytes();
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                shared,
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 30 * 86_400,
+            ),
+            // The same EndpointId under a second device_uuid, over the
+            // ceiling: dropped (not a refusal) at install.
+            cert_expiring(
+                &root,
+                shared,
+                "00000000-0000-4000-8000-0000000000e4",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        let before = authorized.read().unwrap().len();
+        drain_events(&mut ev);
+
+        core.heal_ceiling_drops(now + 3600);
+        assert_eq!(core.heal_refused_epoch, Some(1));
+        assert_eq!(authorized.read().unwrap().len(), before, "set kept");
+        assert!(authorized.read().unwrap().ceiling_heal_due(now + 3600));
+        assert!(drain_events(&mut ev).is_empty());
+
+        // A newer install clears the latch (its own set decides afresh).
+        let certs2 = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                shared,
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 30 * 86_400,
+            ),
+        ];
+        let snap2 = root.sign_snapshot(2, &certs2, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap2, SnapshotSource::File).installed());
+        assert!(!authorized.read().unwrap().ceiling_heal_due(u64::MAX));
+    }
+
+    /// The tick wiring, at the REAL clock: a cert two seconds past the
+    /// ceiling at install is admitted by `on_tick` once the clock moves —
+    /// no new bytes, no new epoch.
+    #[tokio::test]
+    async fn the_tick_heals_once_the_real_clock_admits() {
+        let (mut core, authorized, root, id_self, _ev) = heal_rig().await;
+        let id_b = *random_secret().public().as_bytes();
+        let t0 = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                t0 + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                id_b,
+                "00000000-0000-4000-8000-0000000000e2",
+                t0 + CEILING_SECS + 2,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            !authorized.read().unwrap().contains(&id_b),
+            "two seconds past the ceiling at install"
+        );
+        core.last_snapshot_bytes = Some(snap.clone());
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while !authorized.read().unwrap().contains(&id_b) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the tick never healed"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            core.on_tick(Some(snap.clone()));
+        }
+        assert!(now_unix() >= t0 + 2, "admitted only once the clock moved");
+        assert_eq!(authorized.read().unwrap().epoch(), 1);
     }
 
     /// register()'s coord routing (byzantion/5.4): serving-off closes
@@ -14494,6 +14916,7 @@ mod tests {
                 capability_key: None,
                 capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,
+                heal_refused_epoch: None,
                 next_conn_id: 1,
                 tx,
                 tasks: JoinSet::new(),
