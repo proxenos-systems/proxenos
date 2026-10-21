@@ -41,7 +41,8 @@ Killing the LOCAL `tools/fleet/remote-gate` does NOT stop the remote gate: the r
 `fleet-lock.sh` reparents to pid 1 and keeps both the lock and its cargo running, and the session
 had to kill the process group on odin by hand. That is the opposite failure to the gap above (the
 lock held after its owner is gone, rather than released while the work runs); both are "the lock's
-lifetime is not the process tree's", so one fix should settle both.
+lifetime is not the process tree's". Filed on its own as `owed/release-readiness/t9/07`
+(2026-10-21): the fix above does not reach it, since no signal reaches the remote lock at all.
 
 ## Note: a dead holder's pid reused by an ancestor (PR #702 delta review, 2026-10-21)
 
