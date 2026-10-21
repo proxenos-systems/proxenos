@@ -358,7 +358,11 @@ self_test() {
   st_fail=0
   # Canonical from the start: section 8 hands the lock dir to the nesting rule
   # as a string, and macOS's TMPDIR sits behind a symlink.
-  st_tmp="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/fleet-lock-selftest.XXXXXX")" && pwd -P)"
+  # Two steps, each failing the run under `set -e`: `cd "$(mktemp …)"` on a
+  # failed mktemp is `cd ""`, which succeeds in place, and the EXIT trap below
+  # would then delete the caller's cwd.
+  st_tmp="$(mktemp -d "${TMPDIR:-/tmp}/fleet-lock-selftest.XXXXXX")"
+  st_tmp="$(cd "$st_tmp" && pwd -P)"
   trap 'rm -rf "$st_tmp"' EXIT
   # A self-test run inside some lock must not inherit that lock's marker.
   unset FLEET_LOCK_HELD_DIRS

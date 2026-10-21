@@ -20,10 +20,16 @@
 #                                         → 75 before any step ran (also when set to 0:
 #                                           the tests count it as on)
 #   8. gate.sh full without it, held      → takes no lock (its steps run)
+#   9. a failing mktemp (a full or unwritable temp root), for this table AND for
+#      `fleet-lock.sh --self-test`        → nonzero exit, the caller's cwd untouched
+#      (`cd "$(mktemp -d)"` would make it the temp dir the EXIT trap deletes)
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 
-t="$(cd "$(mktemp -d)" && pwd -P)"
+# Two steps, each checked: `cd "$(mktemp -d)"` on a failed mktemp is `cd ""`,
+# which succeeds in place, and the EXIT trap would then delete the caller's cwd.
+t="$(mktemp -d)" && [ -n "$t" ] && [ -d "$t" ] || { echo "gate-avf-lock-table: mktemp -d failed" >&2; exit 2; }
+t="$(cd "$t" && pwd -P)" || { echo "gate-avf-lock-table: cannot enter $t" >&2; exit 2; }
 holder=""
 # shellcheck disable=SC2329  # invoked by the trap below
 cleanup() {
@@ -150,6 +156,29 @@ rc=0; FLEET_LOCK_WAIT=2 "$gate" full >"$t/j.out" 2>&1 || rc=$?
 row "8 full without AVF, held → no lock, its steps ran" "not-75 ran" \
   "$([ "$rc" = 75 ] && echo 75 || echo not-75) $([ -s "$FAKE_CALLS" ] && echo ran || echo none)"
 unhold
+
+# 9. A failing mktemp, shimmed on PATH (BSD `mktemp -d` with no template
+#    ignores a missing TMPDIR, so a bad TMPDIR alone cannot reach this on macOS).
+#    Each script runs from a sentinel dir; the inner table skips this row.
+if [ -z "${GATE_AVF_LOCK_TABLE_INNER:-}" ]; then
+  mkdir -p "$t/badbin"
+  printf '#!/bin/sh\nexit 1\n' >"$t/badbin/mktemp"
+  chmod +x "$t/badbin/mktemp"
+  for who in table self-test; do
+    sentinel="$t/sentinel-$who"
+    mkdir -p "$sentinel/keep"
+    : >"$sentinel/keep/file"
+    case "$who" in
+      table) cmd=("$src/scripts/gate-avf-lock-table.sh") ;;
+      self-test) cmd=("$src/tools/fleet/fleet-lock.sh" --self-test) ;;
+    esac
+    rc=0
+    (cd "$sentinel" && PATH="$t/badbin:$PATH" GATE_AVF_LOCK_TABLE_INNER=1 "${cmd[@]}") \
+      >"$t/k-$who.out" 2>&1 || rc=$?
+    row "9 a failing mktemp, the $who → nonzero, its cwd untouched" "nonzero kept" \
+      "$([ "$rc" != 0 ] && echo nonzero || echo zero) $([ -f "$sentinel/keep/file" ] && echo kept || echo gone)"
+  done
+fi
 
 if [ "$fail" = 0 ]; then echo "gate-avf-lock-table: OK"; else
   for f in "$t"/*.out; do echo "----- $(basename "$f")"; cat "$f"; done
