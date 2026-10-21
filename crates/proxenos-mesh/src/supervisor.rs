@@ -29,7 +29,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
 use iroh::RelayUrl;
@@ -1499,13 +1499,6 @@ fn install_snapshot(
     bytes: &[u8],
     source: SnapshotSource,
 ) -> InstallDisposition {
-    let emit = |ev: MeshEvent| {
-        if let Some(tx) = gate.events {
-            // An unbounded send fails only when the daemon-side receiver is
-            // gone (shutdown); nothing to do but keep running.
-            let _ = tx.send(ev);
-        }
-    };
     let snapshot = match SignedSnapshot::decode(bytes) {
         Ok(s) => s,
         Err(e) => {
@@ -1540,8 +1533,8 @@ fn install_snapshot(
             };
         }
     }
-    let (epoch, members, removed, effective) = {
-        let mut cur = gate
+    let epoch = {
+        let cur = gate
             .authorized
             .write()
             .unwrap_or_else(PoisonError::into_inner);
@@ -1564,15 +1557,35 @@ fn install_snapshot(
                 candidate: cand,
             };
         }
-        let removed: Vec<MeshId> = cur
-            .member_ids()
-            .filter(|id| !candidate.contains(id))
-            .copied()
-            .collect();
-        *cur = candidate;
-        let effective = effective_relays(cur.relays(), gate.relay_selection);
-        (cur.epoch(), cur.len(), removed, effective)
+        commit_candidate(&gate, cur, candidate, bytes, source.as_str())
     };
+    InstallDisposition::Installed { epoch }
+}
+
+/// Commit a verified candidate as the installed state: swap it in, recompute
+/// the relay ceiling (authorized ∩ selected) in the same pass, record the
+/// installed bytes, then log and emit `snapshot_installed` plus one
+/// `peer_removed` per departure (the old ∖ new diff). The ONE tail behind the
+/// install gate AND the same-epoch ceiling heal
+/// ([`SupervisorCore::heal_ceiling_drops`]), so a step added here reaches
+/// both. Takes the authorized write guard the caller decided under, so the
+/// decision and the swap are one critical section. Returns the epoch.
+fn commit_candidate(
+    gate: &InstallGate<'_>,
+    mut cur: RwLockWriteGuard<'_, AuthorizedSet>,
+    candidate: AuthorizedSet,
+    bytes: &[u8],
+    source: &'static str,
+) -> u64 {
+    let removed: Vec<MeshId> = cur
+        .member_ids()
+        .filter(|id| !candidate.contains(id))
+        .copied()
+        .collect();
+    *cur = candidate;
+    let effective = effective_relays(cur.relays(), gate.relay_selection);
+    let (epoch, members) = (cur.epoch(), cur.len());
+    drop(cur);
     {
         let mut installed = gate
             .installed
@@ -1586,17 +1599,21 @@ fn install_snapshot(
         ceiling.epoch = epoch;
         ceiling.effective = effective;
     }
-    tracing::info!(target: "mesh", epoch, members, source = %source, "snapshot_installed");
-    emit(MeshEvent::SnapshotInstalled {
-        epoch,
-        members,
-        authority_key_sec1: gate.root_pub.to_vec(),
-        source: source.as_str(),
-    });
-    for peer in removed {
-        emit(MeshEvent::PeerRemoved { peer, epoch });
+    tracing::info!(target: "mesh", epoch, members, source, "snapshot_installed");
+    if let Some(tx) = gate.events {
+        // An unbounded send fails only when the daemon-side receiver is gone
+        // (shutdown); nothing to do but keep running.
+        let _ = tx.send(MeshEvent::SnapshotInstalled {
+            epoch,
+            members,
+            authority_key_sec1: gate.root_pub.to_vec(),
+            source,
+        });
+        for peer in removed {
+            let _ = tx.send(MeshEvent::PeerRemoved { peer, epoch });
+        }
     }
-    InstallDisposition::Installed { epoch }
+    epoch
 }
 
 /// The embedded persona's [`CoordInstallSink`] (byzantion/5.4): routes an
@@ -1946,21 +1963,37 @@ impl SupervisorCore {
             source,
         );
         if let InstallDisposition::Installed { epoch } = disposition {
-            self.stripped_hint_warned.retain(|(_, e)| *e == epoch);
-            #[cfg(test)]
-            self.tap(TapEvent::SnapshotInstalled {
-                epoch,
-                source: source.as_str(),
-            });
-            self.reconcile_relay_map();
-            if let Some(coord) = &self.coord {
-                coord.on_installed(epoch);
-            }
-            // Post-prune, so the fresh entry lands in the new epoch's
-            // directory (and the relay_url tracks the reconciled ceiling).
-            self.seed_own_directory_entry();
+            self.after_install(epoch, source.as_str(), true);
         }
         disposition
+    }
+
+    /// The loop-owned follow-through of a committed install, shared by the
+    /// gate ([`Self::try_install`]) and the same-epoch ceiling heal. Only a
+    /// moved epoch is pushed to coord connections; a heal prunes the
+    /// directory (its rebuild can remove members) but has no new epoch.
+    fn after_install(
+        &mut self,
+        epoch: u64,
+        // Read only by the test tap.
+        #[cfg_attr(not(test), allow(unused_variables))] source: &'static str,
+        epoch_moved: bool,
+    ) {
+        self.stripped_hint_warned.retain(|(_, e)| *e == epoch);
+        #[cfg(test)]
+        self.tap(TapEvent::SnapshotInstalled { epoch, source });
+        self.reconcile_relay_map();
+        if let Some(coord) = &self.coord {
+            if epoch_moved {
+                coord.on_installed(epoch);
+            } else {
+                coord.prune_directory(epoch);
+            }
+        }
+        // Post-prune, so the fresh entry lands in the new epoch's directory
+        // (and the relay_url tracks the reconciled ceiling); after a heal,
+        // this seat's own cert may be the one healed.
+        self.seed_own_directory_entry();
     }
 
     /// The ceiling heal (release-readiness T8.3, operator ruling D-c): once
@@ -2024,51 +2057,22 @@ impl SupervisorCore {
                 return;
             }
         };
-        let (members, removed, effective) = {
-            let mut cur = self
-                .authorized
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let removed: Vec<MeshId> = cur
-                .member_ids()
-                .filter(|id| !candidate.contains(id))
-                .copied()
-                .collect();
-            *cur = candidate;
-            let effective = effective_relays(cur.relays(), self.relay_selection.as_deref());
-            (cur.len(), removed, effective)
+        let gate = InstallGate {
+            authorized: &self.authorized,
+            installed: &self.installed,
+            ceiling: &self.ceiling,
+            relay_selection: self.relay_selection.as_deref(),
+            root_pub: &self.root_pub,
+            policy: self.policy,
+            events: self.events.as_ref(),
+            throttle: &self.rejection_throttle,
         };
-        {
-            let mut ceiling = self.ceiling.write().unwrap_or_else(PoisonError::into_inner);
-            ceiling.effective = effective;
-        }
-        tracing::info!(target: "mesh", epoch, members, source = REEVALUATE_SOURCE, "snapshot_installed");
-        if let Some(tx) = &self.events {
-            // An unbounded send fails only when the daemon-side receiver is
-            // gone (shutdown); nothing to do but keep running.
-            let _ = tx.send(MeshEvent::SnapshotInstalled {
-                epoch,
-                members,
-                authority_key_sec1: self.root_pub.to_vec(),
-                source: REEVALUATE_SOURCE,
-            });
-            for peer in removed {
-                let _ = tx.send(MeshEvent::PeerRemoved { peer, epoch });
-            }
-        }
-        #[cfg(test)]
-        self.tap(TapEvent::SnapshotInstalled {
-            epoch,
-            source: REEVALUATE_SOURCE,
-        });
-        // The rebuild can REMOVE members (a cert that expired since the
-        // install), and the directory serves whatever it holds: prune it as
-        // the gate's `on_installed` does. No push — the epoch did not move.
-        if let Some(coord) = &self.coord {
-            coord.prune_directory(epoch);
-        }
-        // This seat's own cert may be the one healed.
-        self.seed_own_directory_entry();
+        let cur = self
+            .authorized
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let epoch = commit_candidate(&gate, cur, candidate, &bytes, REEVALUATE_SOURCE);
+        self.after_install(epoch, REEVALUATE_SOURCE, false);
     }
 
     /// Seed/refresh this seat's own entry in the SERVING directory
