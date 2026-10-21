@@ -247,8 +247,11 @@ async fn run(mut ctx: Context) {
 
     if matches!(outcome, Outcome::WallClock) {
         // R1: flush the harness image first — before the gate, so the bound
-        // never holds a concurrent destroy.
-        if let Some(flush_ids) = &ctx.harness_image_flush_ids {
+        // never holds a concurrent destroy. A destroy that already claimed
+        // cleanup flushed on its own path.
+        if let Some(flush_ids) = &ctx.harness_image_flush_ids
+            && !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire)
+        {
             super::control_host::flush_harness_image_on(
                 &ctx.live_control_channels,
                 flush_ids,

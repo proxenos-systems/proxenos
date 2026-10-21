@@ -851,7 +851,9 @@ async fn prepare_harness_image_dir(
         blocking("creating or adopting the image's folder", at, move || {
             let created =
                 harness_folder::prepare_image_dir(&image).map_err(harness_folder::for_image)?;
-            let network = harness_folder::network_filesystem(&image);
+            // The image FILE is the backend's and need not exist yet, so ask
+            // about its directory (just created or adopted above).
+            let network = image.parent().and_then(harness_folder::network_filesystem);
             Ok((created, network, image, reservation))
         })
         .await?;

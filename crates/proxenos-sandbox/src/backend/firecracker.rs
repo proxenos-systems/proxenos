@@ -756,7 +756,16 @@ impl FirecrackerBackend {
             Mount::HarnessImage { image, .. } => Some(image),
             _ => None,
         }) {
-            Some(path) => Some(super::harness_image::open_and_lock(path)?),
+            // Blocking file calls (open, fstat, flock, ftruncate), off the
+            // async workers as the HCS twin's open is.
+            Some(path) => {
+                let path = path.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || super::harness_image::open_and_lock(&path))
+                        .await
+                        .map_err(|e| SandboxError::Backend(format!("harness image task: {e}")))??,
+                )
+            }
             None => None,
         };
         let (mount_tokens, p9_shares) = super::cmdline::firecracker_mount_tokens(
@@ -1550,14 +1559,14 @@ impl FirecrackerBackend {
     ///   NO entry, so a retry reads "no entry" and cannot close it; the next
     ///   start's reconcile does (future/0238).
     async fn close_vm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
-        let gate = match self
+        let (gate, harness_image) = match self
             .active_vms
             .read()
             .await
             .get(&sandbox_id)
-            .map(|active| Arc::clone(&active.gate))
+            .map(|active| (Arc::clone(&active.gate), active.harness_image))
         {
-            Some(gate) => gate,
+            Some(found) => found,
             None => {
                 // Already gone: the supervisor's walk-back unregisters
                 // the policy too, so this is the idempotent belt. It
@@ -1572,12 +1581,6 @@ impl FirecrackerBackend {
         // R1: flush the harness image before the kill, OUTSIDE the gate, so
         // the bound never holds a concurrent destroy or the supervisor. A VM
         // that exits meanwhile ends the flush at once (its channel closes).
-        let harness_image = self
-            .active_vms
-            .read()
-            .await
-            .get(&sandbox_id)
-            .is_some_and(|active| active.harness_image);
         if harness_image {
             self.control.flush_harness_image(sandbox_id).await;
         }

@@ -171,7 +171,10 @@ pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
     }
     // Under the lock, from the host's own facts: created now, or never
     // written (no allocated block). A zero-block file is (re)sized to the
-    // image's logical size; any other file must already be exactly it.
+    // image's logical size; any other file must already be exactly it. The
+    // allocation and size are re-read here: the `fstat` above ran before the
+    // lock, while a previous holder could still have been writing.
+    let stat = rustix::fs::fstat(&fd).map_err(|e| io("fstat", e))?;
     let fresh = created || stat.st_blocks == 0;
     if fresh {
         rustix::fs::ftruncate(&fd, HARNESS_IMAGE_BYTES).map_err(|e| io("ftruncate", e))?;

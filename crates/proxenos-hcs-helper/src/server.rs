@@ -161,14 +161,28 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
             Ok(())
         }
         Some(cs) => {
-            // Best-effort graceful shutdown; dropping the (now last) Arc inside the
-            // blocking task closes the handle, which terminates the UVM regardless.
-            let res = tokio::task::spawn_blocking(move || cs.shutdown())
-                .await
-                .context("join shutdown task")?;
+            // `Ok` here is the daemon's observed stop: it releases the
+            // harness image's lock and the VM's ACE on it. So a failed
+            // graceful shutdown is followed by a forced terminate, and only
+            // HCS's completion of one of the two is reported as stopped;
+            // closing the handle alone only starts the teardown.
+            let (cs, res) = tokio::task::spawn_blocking(move || {
+                let res = cs.shutdown().or_else(|e| {
+                    tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
+                    cs.terminate()
+                });
+                (cs, res)
+            })
+            .await
+            .context("join shutdown task")?;
             if let Err(e) = res {
-                tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; handle dropped to terminate");
+                // Not observed stopped: keep the handle so a retry re-tries
+                // (an unknown id would read as already gone).
+                vms.lock().expect("vm map poisoned").insert(vm_id, cs);
+                return Err(e).context("HcsTerminateComputeSystem after a failed shutdown");
             }
+            // The (now last) Arc drops here, closing the stopped system's handle.
+            drop(cs);
             tracing::info!(%vm_id, "helper shut down UVM");
             Ok(())
         }

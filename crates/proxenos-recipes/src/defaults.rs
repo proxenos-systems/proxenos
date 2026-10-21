@@ -621,23 +621,11 @@ fn openai_broker_recipe(
     }
 }
 
-/// Build a `setup_command` for a config-file-driven harness: create
-/// `config_dir`, write `config_json` to `config_path` via a heredoc, then run
-/// `npm_install`. The heredoc delimiter is **unquoted**, so the launch-injected
-/// `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (and, where the JSON references it,
-/// `$OPENAI_API_KEY`) expand INTO the file — the config and the env can never
-/// diverge. `config_json` MUST therefore contain no `$`-prefixed token other
-/// than the `$OPENAI_*` vars meant to expand (`"` and `{}` are literal in a
-/// heredoc; OpenCode's own `{env:VAR}` refs survive verbatim). `set -e` makes a
-/// failed config write or install fail the launch loudly (the v1.0/phase-4
-/// failure-semantics: a failed setup leaves the created sandbox + a returned
-/// error, never a silently-misconfigured harness).
-///
-/// `config_dir` / `config_path` may reference `$HOME` (quoted in the script).
-/// The v1.0/phase-11 provisioning mechanism — `docs/architecture/harness-recipes.md`.
 /// Claude Code is installed and is the registry's latest — or the registry
-/// cannot be asked (offline), and the installed one runs.
-const CLAUDE_CODE_IS_LATEST: &str = "{ latest=$(npm view @anthropic-ai/claude-code version 2>/dev/null || true); \
+/// cannot be asked (offline), and the installed one runs. The registry ask
+/// takes no retries and a short timeout, so an unreachable registry costs a
+/// launch seconds, not npm's default retry backoff.
+const CLAUDE_CODE_IS_LATEST: &str = "{ latest=$(npm view --fetch-retries=0 --fetch-timeout=15000 @anthropic-ai/claude-code version 2>/dev/null || true); \
      installed=$(claude --version 2>/dev/null | awk '{print $1}'); \
      [ -n \"$installed\" ] && { [ -z \"$latest\" ] || [ \"$installed\" = \"$latest\" ]; }; }";
 
@@ -669,6 +657,20 @@ fn install_unless_pinned(bin: &str, filter: &str, package: &str, install: &str) 
     )
 }
 
+/// Build a `setup_command` for a config-file-driven harness: create
+/// `config_dir`, write `config_json` to `config_path` via a heredoc, then run
+/// `npm_install`. The heredoc delimiter is **unquoted**, so the launch-injected
+/// `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (and, where the JSON references it,
+/// `$OPENAI_API_KEY`) expand INTO the file — the config and the env can never
+/// diverge. `config_json` MUST therefore contain no `$`-prefixed token other
+/// than the `$OPENAI_*` vars meant to expand (`"` and `{}` are literal in a
+/// heredoc; OpenCode's own `{env:VAR}` refs survive verbatim). `set -e` makes a
+/// failed config write or install fail the launch loudly (the v1.0/phase-4
+/// failure-semantics: a failed setup leaves the created sandbox + a returned
+/// error, never a silently-misconfigured harness).
+///
+/// `config_dir` / `config_path` may reference `$HOME` (quoted in the script).
+/// The v1.0/phase-11 provisioning mechanism — `docs/architecture/harness-recipes.md`.
 fn config_write_then_install(
     config_dir: &str,
     config_path: &str,

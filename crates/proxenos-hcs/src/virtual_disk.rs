@@ -38,10 +38,11 @@ use windows_sys::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
-    READ_CONTROL, UnlockFileEx, WRITE_DAC,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle,
+    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, READ_CONTROL,
+    SetFileInformationByHandle, UnlockFileEx, WRITE_DAC,
 };
 use windows_sys::Win32::Storage::Vhd::{
     CREATE_VIRTUAL_DISK_FLAG_NONE, CREATE_VIRTUAL_DISK_PARAMETERS, CREATE_VIRTUAL_DISK_VERSION_2,
@@ -498,6 +499,56 @@ impl ImageLock {
         self.remove_aces(is_vm_account_sid)
     }
 
+    /// Release the lock and delete the image: the reset for a file this
+    /// proxd created and nothing ever wrote. The lock handle never shares
+    /// delete (the name stays bound while held), so the delete runs through
+    /// a fresh handle opened at once with no sharing at all, which only an
+    /// unopened file admits, and only if it is still the file this lock
+    /// held (same volume and file index); otherwise the file stays.
+    pub fn delete(self) -> Result<(), ImageError> {
+        let held = file_information(&self.file)?;
+        let path = self.path.clone();
+        drop(self);
+        let file = std::fs::OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+            .map_err(|source| ImageError::Io {
+                context: "open for delete",
+                source,
+            })?;
+        let now = file_information(&file)?;
+        if (
+            now.dwVolumeSerialNumber,
+            now.nFileIndexHigh,
+            now.nFileIndexLow,
+        ) != (
+            held.dwVolumeSerialNumber,
+            held.nFileIndexHigh,
+            held.nFileIndexLow,
+        ) {
+            return Err(ImageError::NotAdoptable(
+                "was replaced after its lock was released".into(),
+            ));
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        // SAFETY: the handle is live and carries DELETE; `info` is a valid
+        // FILE_DISPOSITION_INFO whose size is passed, outliving the call.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                ptr::from_ref(&info).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io_err("SetFileInformationByHandle"));
+        }
+        Ok(())
+    }
+
     /// A short-lived handle that may read and write the DACL, opened without
     /// following a link (the lock handle's no-delete sharing keeps the name
     /// bound to the locked file meanwhile).
@@ -683,6 +734,27 @@ mod tests {
 
         let missing = ImageLock::acquire(&tmp.join("absent.vhdx")).unwrap_err();
         assert!(missing.is_not_found(), "{missing}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The reset delete removes the held file, and refuses while another
+    /// handle has it open (the worker's, in production) — the file stays.
+    #[test]
+    fn delete_removes_only_an_unopened_image() {
+        let tmp = tempfile_dir();
+        let path = tmp.join("harness_image.vhdx");
+        create_virtual_disk(&path, GIB, &owner()).unwrap();
+        let other = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .unwrap();
+        let err = ImageLock::acquire(&path).unwrap().delete().unwrap_err();
+        assert!(matches!(err, ImageError::Io { .. }), "{err}");
+        assert!(path.exists(), "an opened image is never deleted");
+        drop(other);
+        ImageLock::acquire(&path).unwrap().delete().unwrap();
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

@@ -469,12 +469,125 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
         return Ok(());
     }
 
-    // virtio-fs binds: `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`.
-    // `rsplit_once` peels `:<mode>` off the right so a guest path may
-    // itself contain ':' (the tag is a generated `proxenos_mount_<i>`
-    // with neither ':' nor whitespace). Sorted by index for a
-    // deterministic mount order.
-    let mut binds = prefixed_tokens(&toks, "proxenos.mount.");
+    // Every mount, ordered so a parent guest path mounts before any path
+    // under it: a later mount hides whatever an earlier one left beneath its
+    // point (a workspace share at `/root` mounted after a harness image at
+    // `/root/.claude` would hide the image). The sort is stable, so equal
+    // depths keep the kind order (image, virtio-fs, 9p, tmpfs) and each kind
+    // its index order.
+    for planned in plan_mounts(&toks)? {
+        match planned {
+            PlannedMount::Disk(disk) => mount_harness_image(&disk)?,
+            PlannedMount::VirtioFs { tag, guest, flags } => {
+                mount_one(tag, guest, "virtiofs", flags, None)?;
+            }
+            PlannedMount::NineP {
+                port,
+                aname,
+                guest,
+                ro,
+            } => {
+                // The host binds the listener before `InstanceStart`, so the dial
+                // normally connects on the first try; a bounded retry absorbs a slow
+                // host-side accept-loop spawn. Exhausting it falls into the same
+                // fatal-mount posture as any other share (`run()` exits 64 — serving a
+                // workload without its workspace is worse than refusing to boot).
+                let sock = 'dial: {
+                    for attempt in 0..5u32 {
+                        match connect_vsock(DAEMON_VSOCK_CID, port) {
+                            Ok(f) => break 'dial f,
+                            Err(e) if attempt == 4 => {
+                                return Err(format!(
+                                    "9p share vsock connect (port {port}) failed after 5 attempts: {e}"
+                                ));
+                            }
+                            Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+                        }
+                    }
+                    unreachable!("the dial loop breaks on success or returns on the final failure")
+                };
+                let fd = sock.as_raw_fd();
+                let flags = if ro { libc::MS_RDONLY } else { 0 };
+                // `cache=mmap` is load-bearing, not tuning: `cache=none` refuses mmap,
+                // and harness workloads execve/dlopen binaries out of the workspace
+                // (esbuild, `.node` addons). `msize` is negotiated down by the server;
+                // the 1 MiB hint is a ceiling.
+                let data = format!(
+                    "trans=fd,rfdno={fd},wfdno={fd},version=9p2000.L,msize=1048576,aname={aname},cache=mmap"
+                );
+                mount_one("9p", guest, "9p", flags, Some(&data))?;
+                // The kernel `fget`s rfdno/wfdno during `mount(2)` and holds its own
+                // references for the transport's lifetime, so closing our copy now does
+                // not tear the connection down (the standard v9fs `trans=fd` contract).
+                drop(sock);
+            }
+            PlannedMount::Tmpfs { guest, size } => {
+                let data = format!("size={size}");
+                // nosuid,nodev as on the container tier's tmpfs mounts
+                // (`oci_spec.rs`): no setuid binary and no device node on a
+                // writable scratch path. That covers the run dir, the
+                // Firecracker `/tmp` and every spec tmpfs, on each VM tier
+                // this prelude serves.
+                mount_one(
+                    "tmpfs",
+                    guest,
+                    "tmpfs",
+                    libc::MS_NOSUID | libc::MS_NODEV,
+                    Some(&data),
+                )?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// One mount token, parsed: what [`mount_shares_from_cmdline`] mounts.
+#[derive(Debug, PartialEq, Eq)]
+enum PlannedMount<'a> {
+    /// `proxenos.disk.<i>`: the recipe's harness image.
+    Disk(DiskToken<'a>),
+    /// `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`.
+    VirtioFs {
+        tag: &'a str,
+        guest: &'a str,
+        flags: libc::c_ulong,
+    },
+    /// `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>`.
+    NineP {
+        port: u32,
+        aname: &'a str,
+        guest: &'a str,
+        ro: bool,
+    },
+    /// `proxenos.tmpfs.<i>=<guest>:<size_bytes>`.
+    Tmpfs { guest: &'a str, size: &'a str },
+}
+
+impl PlannedMount<'_> {
+    fn guest(&self) -> &str {
+        match self {
+            Self::Disk(d) => d.guest,
+            Self::VirtioFs { guest, .. }
+            | Self::NineP { guest, .. }
+            | Self::Tmpfs { guest, .. } => guest,
+        }
+    }
+}
+
+/// Parse every mount token and order them parent-first: by the guest path's
+/// component count, stable over the kind order and each kind's index order.
+fn plan_mounts<'a>(toks: &HashMap<&'a str, &'a str>) -> Result<Vec<PlannedMount<'a>>, String> {
+    let mut planned = Vec::new();
+    let mut disks = prefixed_tokens(toks, "proxenos.disk.");
+    disks.sort_by_key(|(i, _)| *i);
+    for (_, spec) in disks {
+        planned.push(PlannedMount::Disk(parse_disk_token(spec)?));
+    }
+    // `rsplit_once` peels `:<mode>` off the right so a guest path may itself
+    // contain ':' (the tag is a generated `proxenos_mount_<i>` with neither
+    // ':' nor whitespace).
+    let mut binds = prefixed_tokens(toks, "proxenos.mount.");
     binds.sort_by_key(|(i, _)| *i);
     for (_, spec) in binds {
         let (tag, rest) = spec
@@ -488,87 +601,29 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
             "rw" => 0,
             other => return Err(format!("bad mount mode {other:?} in token {spec:?}")),
         };
-        mount_one(tag, guest, "virtiofs", flags, None)?;
+        planned.push(PlannedMount::VirtioFs { tag, guest, flags });
     }
-
-    // 9p shares (byzantion/9.4): `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>`.
-    //
-    // Backend contract: serve 9P2000.L on the token's port, reachable at
-    // `AF_VSOCK` CID 2 (the host). On Firecracker the daemon serves each rw
-    // `Bind` over the hybrid-vsock mux (`backend/fc_shares.rs`); on Windows the
-    // platform's vp9fs serves (byzantion/9.7) — the guest branch is identical
-    // because the Linux guest sees HvSocket as `AF_VSOCK`. We dial the port,
-    // then `mount -t 9p` with `trans=fd`, handing the connected socket to the
-    // kernel 9p transport as both the read and write descriptor. Sorted by
-    // index for a deterministic mount order.
-    let mut shares9p = prefixed_tokens(&toks, "proxenos.mount9p.");
+    let mut shares9p = prefixed_tokens(toks, "proxenos.mount9p.");
     shares9p.sort_by_key(|(i, _)| *i);
     for (_, spec) in shares9p {
         let (port, aname, guest, ro) = parse_mount9p_token(spec)?;
-        // The host binds the listener before `InstanceStart`, so the dial
-        // normally connects on the first try; a bounded retry absorbs a slow
-        // host-side accept-loop spawn. Exhausting it falls into the same
-        // fatal-mount posture as any other share (`run()` exits 64 — serving a
-        // workload without its workspace is worse than refusing to boot).
-        let sock = 'dial: {
-            for attempt in 0..5u32 {
-                match connect_vsock(DAEMON_VSOCK_CID, port) {
-                    Ok(f) => break 'dial f,
-                    Err(e) if attempt == 4 => {
-                        return Err(format!(
-                            "9p share vsock connect (port {port}) failed after 5 attempts: {e}"
-                        ));
-                    }
-                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
-                }
-            }
-            unreachable!("the dial loop breaks on success or returns on the final failure")
-        };
-        let fd = sock.as_raw_fd();
-        let flags = if ro { libc::MS_RDONLY } else { 0 };
-        // `cache=mmap` is load-bearing, not tuning: `cache=none` refuses mmap,
-        // and harness workloads execve/dlopen binaries out of the workspace
-        // (esbuild, `.node` addons). `msize` is negotiated down by the server;
-        // the 1 MiB hint is a ceiling.
-        let data = format!(
-            "trans=fd,rfdno={fd},wfdno={fd},version=9p2000.L,msize=1048576,aname={aname},cache=mmap"
-        );
-        mount_one("9p", guest, "9p", flags, Some(&data))?;
-        // The kernel `fget`s rfdno/wfdno during `mount(2)` and holds its own
-        // references for the transport's lifetime, so closing our copy now does
-        // not tear the connection down (the standard v9fs `trans=fd` contract).
-        drop(sock);
+        planned.push(PlannedMount::NineP {
+            port,
+            aname,
+            guest,
+            ro,
+        });
     }
-
-    // tmpfs scratch: `proxenos.tmpfs.<i>=<guest>:<size_bytes>`.
-    let mut tmpfs = prefixed_tokens(&toks, "proxenos.tmpfs.");
+    let mut tmpfs = prefixed_tokens(toks, "proxenos.tmpfs.");
     tmpfs.sort_by_key(|(i, _)| *i);
     for (_, spec) in tmpfs {
         let (guest, size) = spec
             .rsplit_once(':')
             .ok_or_else(|| format!("malformed proxenos.tmpfs token: {spec:?}"))?;
-        let data = format!("size={size}");
-        // nosuid,nodev as on the container tier's tmpfs mounts
-        // (`oci_spec.rs`): no setuid binary and no device node on a
-        // writable scratch path. That covers the run dir, the Firecracker
-        // `/tmp` and every spec tmpfs, on each VM tier this prelude serves.
-        mount_one(
-            "tmpfs",
-            guest,
-            "tmpfs",
-            libc::MS_NOSUID | libc::MS_NODEV,
-            Some(&data),
-        )?;
+        planned.push(PlannedMount::Tmpfs { guest, size });
     }
-
-    // The recipe's harness image (release-readiness harness image):
-    // `proxenos.disk.<i>=<dev>:<guest>:old` or `…:new:<fs-uuid>:<hash-seed>`.
-    let mut disks = prefixed_tokens(&toks, "proxenos.disk.");
-    disks.sort_by_key(|(i, _)| *i);
-    for (_, spec) in disks {
-        mount_harness_image(&parse_disk_token(spec)?)?;
-    }
-    Ok(())
+    planned.sort_by_key(|m| std::path::Path::new(m.guest()).components().count());
+    Ok(planned)
 }
 
 /// One `proxenos.disk.<i>` token: a block device the HOST attached and named
@@ -3456,6 +3511,37 @@ mod tests {
         assert_eq!(format.hash_seed, U2);
         assert_eq!(format.fs_uuid[0], 0x0f);
         assert_eq!(format.fs_uuid[15], 0x4b);
+    }
+
+    /// A parent guest path mounts before any path under it, whatever its
+    /// kind: a workspace share at `/root` before the harness image at
+    /// `/root/.claude` (else it would hide the image), the image before a
+    /// tmpfs under it; equal depths keep the kind order, then the index.
+    #[test]
+    fn mounts_are_planned_parent_first() {
+        let toks = parse_cmdline(
+            "proxenos.transport=vsock \
+             proxenos.disk.0=/dev/vdb:/root/.claude:old \
+             proxenos.tmpfs.0=/root/.claude/cache:1024 \
+             proxenos.mount9p.1=564:proxenos_share_1:/data:rw \
+             proxenos.mount9p.0=564:proxenos_share_0:/root:rw \
+             proxenos.tmpfs.1=/tmp:2048",
+        );
+        let guests: Vec<_> = plan_mounts(&toks)
+            .unwrap()
+            .iter()
+            .map(|m| m.guest().to_owned())
+            .collect();
+        assert_eq!(
+            guests,
+            [
+                "/root",
+                "/data",
+                "/tmp",
+                "/root/.claude",
+                "/root/.claude/cache"
+            ]
+        );
     }
 
     /// A token the host never writes is refused, never half-applied: no

@@ -163,12 +163,21 @@ impl ActiveUvm {
 /// instead, which keeps both for the daemon's life (the next start's
 /// reconcile sweep removes the ACE). A create future dropped mid-flight
 /// drops it too: the plan's "async job dropped" row.
+///
+/// A file this launch created whose UVM never started is deleted at that
+/// release (rr-hib-13 (1)): nothing wrote it, and a later launch would
+/// adopt it as `old` and fail its fsck on zeros, every time (D7).
 pub(super) struct HarnessImageHold {
-    lock: proxenos_hcs::ImageLock,
+    /// `None` only inside `drop`, which may consume it to delete the file.
+    lock: Option<proxenos_hcs::ImageLock>,
     /// The VM whose ACE this hold granted (set before the grant, so a grant
     /// that fails half-way is still revoked; revoking an absent ACE is a
     /// no-op).
     vm_ace: Option<Guid>,
+    /// This launch created the file and its UVM has not started: the
+    /// release deletes it. Cleared once the start succeeds, and when the
+    /// hold is stranded (the stop was not observed).
+    delete_on_release: bool,
 }
 
 impl HarnessImageHold {
@@ -196,11 +205,16 @@ impl HarnessImageHold {
             }
             Err(e) => return Err(refuse(e)),
         };
-        lock.check_adoptable(owner_sid, HARNESS_IMAGE_BYTES)
+        let mut hold = Self {
+            lock: Some(lock),
+            vm_ace: None,
+            delete_on_release: created,
+        };
+        hold.image()
+            .check_adoptable(owner_sid, HARNESS_IMAGE_BYTES)
             .map_err(refuse)?;
-        let mut hold = Self { lock, vm_ace: None };
         hold.vm_ace = Some(vm_id);
-        hold.lock.grant_vm_ace(&vm_id).map_err(refuse)?;
+        hold.image().grant_vm_ace(&vm_id).map_err(refuse)?;
         tracing::info!(
             image = %path.display(),
             %vm_id,
@@ -209,22 +223,49 @@ impl HarnessImageHold {
         );
         Ok((hold, created.then(ImageFormat::fresh)))
     }
+
+    fn image(&self) -> &proxenos_hcs::ImageLock {
+        self.lock.as_ref().expect("the lock is taken only by drop")
+    }
+
+    /// The image's path.
+    pub(super) fn path(&self) -> &Path {
+        self.image().path()
+    }
+
+    /// The UVM started: the guest may have written the image, so it is
+    /// never deleted from here on.
+    fn started(&mut self) {
+        self.delete_on_release = false;
+    }
 }
 
 impl Drop for HarnessImageHold {
     fn drop(&mut self) {
+        let Some(lock) = self.lock.take() else { return };
         if let Some(vm_id) = self.vm_ace.take()
-            && let Err(e) = self.lock.revoke_vm_ace(&vm_id)
+            && let Err(e) = lock.revoke_vm_ace(&vm_id)
         {
             tracing::warn!(
-                image = %self.lock.path().display(),
+                image = %lock.path().display(),
                 %vm_id,
                 error = %e,
                 "could not revoke the VM's ACE on the harness image; the next start's \
                  reconcile sweep removes it"
             );
         }
-        // `lock` drops after this body: unlock, then close.
+        if self.delete_on_release {
+            let path = lock.path().to_path_buf();
+            if let Err(e) = lock.delete() {
+                tracing::warn!(
+                    image = %path.display(),
+                    error = %e,
+                    "could not delete the harness image this launch created and never \
+                     started; a later launch fails its check until it is deleted"
+                );
+            }
+        }
+        // Otherwise `lock` drops here: unlock, then close.
     }
 }
 
@@ -257,14 +298,15 @@ pub(super) fn settle_harness_image(
     stranded: &std::sync::Mutex<Vec<HarnessImageHold>>,
     sandbox_id: SandboxId,
 ) {
-    let Some(hold) = hold else { return };
+    let Some(mut hold) = hold else { return };
     if stopped {
         drop(hold);
         return;
     }
+    hold.delete_on_release = false;
     tracing::warn!(
         sandbox_id = %sandbox_id,
-        image = %hold.lock.path().display(),
+        image = %hold.path().display(),
         "the UVM's stop was not confirmed: its harness image stays locked and granted \
          until this daemon exits (a relaunch of the recipe is refused as in use)"
     );
@@ -668,7 +710,7 @@ impl NativeWindowsVmBackend {
         }
         if let Some(hold) = &image_hold {
             doc_builder =
-                doc_builder.scsi_harness_image(hold.lock.path().to_string_lossy().into_owned());
+                doc_builder.scsi_harness_image(hold.path().to_string_lossy().into_owned());
         }
         if egress_wired {
             doc_builder = doc_builder.service(
@@ -845,6 +887,9 @@ impl NativeWindowsVmBackend {
             self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
                 .await;
             return Err(SandboxError::Backend(format!("helper start: {e}")));
+        }
+        if let Some(hold) = &mut image_hold {
+            hold.started();
         }
 
         // 5b. Best-effort COM0 serial-console capture (boot diagnosability — the
@@ -2204,6 +2249,129 @@ mod tests {
         );
     }
 
+    /// rr-hib-13 (1): a create that fails before its UVM starts deletes the
+    /// harness image it created (a later launch would adopt the unwritten
+    /// file and fail its fsck, D7), and never one it adopted. The failure
+    /// here is the translator's second-image refusal, after the hold opened
+    /// the first. The hold's other releases: a started UVM's image, and a
+    /// stranded one, stay.
+    #[tokio::test]
+    async fn a_create_that_fails_before_start_deletes_only_the_image_it_created() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+        let (user, session) = seed_user_session(&env.pool).await;
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap_id = env
+            .capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+                "test.hcs_image_reset".into(),
+            )
+            .await
+            .unwrap()
+            .id;
+        let image = tmp.path().join("harness_image.vhdx");
+        let create = |image: PathBuf| {
+            let env = &env;
+            let grant = grant.clone();
+            async move {
+                let pass = env
+                    .capabilities
+                    .check(
+                        cap_id,
+                        &grant,
+                        CheckContext {
+                            calling_task: None,
+                            calling_session: Some(session),
+                            calling_sandbox: None,
+                            operation_summary: "test.hcs_image_reset".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let spec = SandboxSpec {
+                    kind_requested: SandboxKindRequest::Native,
+                    limits: ResourceLimits {
+                        memory_bytes: 128 * 1024 * 1024,
+                        cpu_millicores: 1000,
+                        pids_max: Some(64),
+                        wall_time: Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                    mounts: vec![
+                        Mount::HarnessImage {
+                            image: image.clone(),
+                            guest: PathBuf::from("/harness"),
+                        },
+                        Mount::HarnessImage {
+                            image: image.with_file_name("second.vhdx"),
+                            guest: PathBuf::from("/harness2"),
+                        },
+                    ],
+                    env: vec![],
+                    networking: NetworkingMode::None,
+                    wasm_module: None,
+                    wasi_features: WasiFeatures {
+                        preopened_dirs: vec![],
+                        env_vars: vec![],
+                        allow_wasi_threads: false,
+                        allow_network: false,
+                        daemon_host_functions: false,
+                    },
+                    label: "hcs-image-reset".into(),
+                    recipe_id: String::new(),
+                    recipe_content_hash: String::new(),
+                    name_hint: "hcs".into(),
+                };
+                env.backend
+                    .create(
+                        pass,
+                        spec,
+                        user,
+                        None,
+                        session,
+                        crate::EgressCapabilities::default(),
+                    )
+                    .await
+                    .unwrap_err()
+            }
+        };
+
+        let err = create(image.clone()).await;
+        assert!(
+            matches!(&err, SandboxError::InvalidSpec(m) if m.contains("exactly one harness image")),
+            "{err:?}"
+        );
+        assert!(
+            !image.exists(),
+            "the image this failed launch created is deleted"
+        );
+
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        proxenos_hcs::create_virtual_disk(&image, HARNESS_IMAGE_BYTES, &owner_sid).unwrap();
+        create(image.clone()).await;
+        assert!(image.exists(), "an adopted image is never deleted");
+        std::fs::remove_file(&image).unwrap();
+
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let (mut started, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+        started.started();
+        drop(started);
+        assert!(image.exists(), "a started UVM's image is never deleted");
+        std::fs::remove_file(&image).unwrap();
+
+        let (stranded, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+        let held = std::sync::Mutex::new(Vec::new());
+        settle_harness_image(Some(stranded), false, &held, SandboxId(Uuid::new_v4()));
+        drop(held);
+        assert!(image.exists(), "an unobserved stop never deletes the image");
+    }
+
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback
     /// socket. `from_owned_hvsocket` is the only Windows constructor that stamps
     /// `PeerInfo.vm_id`, and it adopts an `OwnedSocket` as a `tokio::net::TcpStream`
@@ -3184,11 +3352,14 @@ mod tests {
         // with the confirmed one (F-2).
         let image = tmp.path().join("harness_image.vhdx");
         let owner_sid = proxenos_hcs::current_user_sid().unwrap();
-        let (hold, format) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+        let (mut hold, format) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
         assert!(
             format.is_some(),
             "created this launch: the guest formats it"
         );
+        // This entry stands for a started UVM (create's `started()`), so no
+        // release below may delete the file.
+        hold.started();
         env.backend
             .active_vms
             .write()
