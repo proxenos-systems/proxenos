@@ -52,9 +52,11 @@
 #          virtualization / no `com.apple.security.virtualization` entitlement),
 #          so this LOCAL hook is the only enforcement point until a self-hosted
 #          Apple-Silicon runner exists. `gate.sh avf` takes the mac-dev lock
-#          itself (a push already wrapped in that lock runs inside it); a lock
-#          that stays held past FLEET_LOCK_WAIT (default 3600 s) blocks the
-#          push with its own message — contention, not a red suite.
+#          itself (a push already wrapped in that lock runs inside it). A
+#          refusal by the lock (exit 75: held past FLEET_LOCK_WAIT, default
+#          3600 s, or held unmarked by the push's own older-fleet-lock wrapper)
+#          and a gate that could not start (exit 2) each block the push with
+#          their own message, never as a red suite.
 #
 # Activate once (per clone):  git config core.hooksPath .githooks
 set -uo pipefail
@@ -223,9 +225,14 @@ echo "pre-push: running scripts/gate.sh avf   (bypass with: git push --no-verify
 scripts/gate.sh avf
 case $? in
   0) exit 0 ;;
-  75) echo "pre-push: the mac-dev lock stayed held (holder above), so the AVF suite did NOT run — push blocked."
-      echo "          This is contention, not a red suite: push again once the lock is free."
+  75) echo "pre-push: fleet-lock refused the mac-dev lock (its lines above say why), so the AVF suite did NOT"
+      echo "          run — push blocked. Not a red suite. Either the lock stayed held past the wait (push again"
+      echo "          once it is free), or your own wrapper holds it unmarked (an older fleet-lock.sh: re-wrap"
+      echo "          with this checkout's, or push unwrapped)."
       exit 1 ;;
+  2) echo "pre-push: gate.sh avf could not start (above: a lock usage error such as a non-numeric"
+     echo "          FLEET_LOCK_WAIT, or a missing tool), so the AVF suite did NOT run — push blocked."
+     exit 1 ;;
 esac
 echo "pre-push: AVF suite FAILED — push blocked. Fix it, or re-push with --no-verify if intentional."
 exit 1

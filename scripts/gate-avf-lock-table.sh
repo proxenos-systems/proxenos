@@ -76,9 +76,10 @@ row() { # $1 label, $2 want, $3 got
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: want '$2', got '$3'"; fail=1; fi
 }
 log() { tr '\n' ' ' <"$FAKE_LOG" | sed 's/ $//'; }
-wait_for() { # $1 a test expression; up to 10 s
+wait_for() { # $1 a test expression; up to 10 s; its status is the expression's at the end
   local spin=0
   while ! eval "$1" && [ "$spin" -lt 100 ]; do sleep 0.1; spin=$((spin + 1)); done
+  eval "$1"
 }
 hold() { # a third party holds the lock for $1 seconds
   "$tree/tools/fleet/fleet-lock.sh" --lock-dir "$lock" --wait 0 --name third-party -- sleep "$1" >/dev/null 2>&1 &
@@ -92,8 +93,12 @@ unhold() { kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; holder=""; }
 : >"$FAKE_LOG"
 FAKE_ID=A FAKE_SLEEP=3 "$gate" avf >"$t/a.out" 2>&1 &
 a=$!
+# A that never reached its suite is a setup failure, not an order one: B would
+# then take the free lock first and the order row would blame the lock.
+a_started=no
 # shellcheck disable=SC2016  # evaluated by wait_for
-wait_for 'grep -q "start A" "$FAKE_LOG"'
+wait_for 'grep -q "start A" "$FAKE_LOG"' && a_started=yes
+row "1 setup: A reached its suite within 10 s" yes "$a_started"
 rc_b=0; FAKE_ID=B FLEET_LOCK_WAIT=30 "$gate" avf >"$t/b.out" 2>&1 || rc_b=$?
 rc_a=0; wait "$a" || rc_a=$?
 row "1 two at once → the suites run one after the other" "start A end A start B end B" "$(log)"

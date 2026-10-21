@@ -132,15 +132,18 @@ canon_dir() {
   printf '%s/%s' "$canon_parent" "$(basename "$1")"
 }
 
-# Is PID this process or one of its ancestors? This process counts: a
-# command the lock's child `exec`s IS the child pid, and `gate.sh` execs this
-# script in turn.
+# Is one of the given PIDs this process or one of its ancestors? One walk up
+# the chain checks them all; the match is left in NEST_HOLDER. This process
+# counts: a command the lock's child `exec`s IS the child pid, and `gate.sh`
+# execs this script in turn.
 is_self_or_ancestor() {
-  case "${1:-}" in (''|*[!0-9]*) return 1 ;; esac
   anc_pid="$$"
   anc_hops=0
   while [ "$anc_hops" -lt 64 ]; do
-    [ "$anc_pid" = "$1" ] && return 0
+    for anc_want in "$@"; do
+      case "$anc_want" in (''|*[!0-9]*) continue ;; esac
+      [ "$anc_pid" = "$anc_want" ] && { NEST_HOLDER="$anc_want"; return 0; }
+    done
     [ "$anc_pid" -gt 1 ] || return 1
     anc_pid="$(ps -o ppid= -p "$anc_pid" 2>/dev/null | tr -d ' ')"
     case "$anc_pid" in (''|*[!0-9]*) return 1 ;; esac
@@ -152,11 +155,7 @@ is_self_or_ancestor() {
 # The nesting rule (header) has two halves, the ancestry and the marker.
 held_by_ancestor() {
   [ -d "$LOCK_DIR" ] || return 1
-  NEST_HOLDER="$(read_field pid)"
-  is_self_or_ancestor "$NEST_HOLDER" && return 0
-  NEST_HOLDER="$(read_field child_pid)"
-  is_self_or_ancestor "$NEST_HOLDER" && return 0
-  return 1
+  is_self_or_ancestor "$(read_field pid)" "$(read_field child_pid)"
 }
 marker_names_lock() {
   case ":${FLEET_LOCK_HELD_DIRS:-}:" in (*":$LOCK_DIR:"*) return 0 ;; esac
@@ -775,8 +774,9 @@ LOCK_DIR="$(canon_dir "$LOCK_DIR")"
 # --- nested -----------------------------------------------------------------
 # Already inside this lock (header): run in it. `exec`, and no trap, so this
 # process can never release the ancestor's lock. An ancestor holding it WITHOUT
-# the marker (a wrapper from before the marker existed, or a recycled pid) is
-# refused at once: that ancestor is normally waiting on this very process (a
+# the marker (a wrapper from before the marker existed, or a dead holder whose
+# pid an ancestor now reuses, which is never stale while that ancestor lives,
+# before this rule or after) is refused at once: that ancestor is normally waiting on this very process (a
 # push waits for its hook), so the wait would be on itself and could only time
 # out — a full --wait (default an hour) for nothing.
 # A provably stale lock (taken before the last reboot) is not an ancestor's
@@ -787,8 +787,12 @@ if held_by_ancestor && ! is_stale; then
     exec "$@"
   fi
   say "${LOCK_DIR} is held by this process's OWN ancestor (pid ${NEST_HOLDER}), which did not mark it as"
-  say "held for its children — most likely a wrapper run from an older fleet-lock.sh. Waiting would be"
-  say "waiting on itself, so this refuses now. Wrap with this checkout's tools/fleet/fleet-lock.sh, or do not wrap."
+  say "held for its children. Waiting would be waiting on itself, so this refuses now. Two causes (the"
+  say "holder blurb below tells them apart):"
+  say "  - a wrapper run from an older fleet-lock.sh: wrap with this checkout's tools/fleet/fleet-lock.sh,"
+  say "    or do not wrap;"
+  say "  - a dead holder whose pid this ancestor now reuses: the lock is abandoned; once the holder"
+  say "    below is confirmed gone, remove ${LOCK_DIR}."
   show_holder
   exit "$EX_TEMPFAIL"
 fi

@@ -40,8 +40,9 @@
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
-#  18. gate.sh avf exits 75 (the lock stayed held) → blocked, said as contention
+#  18. gate.sh avf exits 75 (the lock refused)    → blocked, said as a lock refusal
 #  19. gate.sh avf passes                        → passes
+#  20. gate.sh avf exits 2 (could not start)     → blocked, said as not started
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -203,16 +204,20 @@ mkdir -p "$repo/crates/proxenos-sandbox"
 sandbox="$(note avf crates/proxenos-sandbox/x.rs)"
 echo Darwin >"$root/os"; echo 25A100 >"$root/build"; echo 25A100 >"$stampf"
 echo 75 >"$root/avf_rc"
-row "18 the mac-dev lock stayed held (75) → blocked" 1 "$(run_hook "$sandbox")"
-row "18 … said as contention, not a red suite" yes \
-  "$(grep -q 'mac-dev lock stayed held' "$root/out" && ! grep -q 'AVF suite FAILED' "$root/out" && echo yes || echo no)"
+row "18 the mac-dev lock refused (75) → blocked" 1 "$(run_hook "$sandbox")"
+row "18 … said as a lock refusal, not a red suite" yes \
+  "$(grep -q 'fleet-lock refused the mac-dev lock' "$root/out" && ! grep -q 'AVF suite FAILED' "$root/out" && echo yes || echo no)"
 echo 0 >"$root/avf_rc"
 row "19 the AVF suite passes → passes" 0 "$(run_hook "$sandbox")"
+echo 2 >"$root/avf_rc"
+row "20 gate.sh avf could not start (2) → blocked" 1 "$(run_hook "$sandbox")"
+row "20 … said as not started, not a red suite" yes \
+  "$(grep -q 'could not start' "$root/out" && ! grep -q 'AVF suite FAILED' "$root/out" && echo yes || echo no)"
 echo Linux >"$root/os"; rm -f "$stampf"
 g checkout -q main
 
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (20 rows)"
+((fail == 0)) && echo "pre-push-table: OK (21 rows)"
 exit "$fail"
