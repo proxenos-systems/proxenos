@@ -25,7 +25,7 @@
 
 <!-- owed/release-readiness/t7/11: unfiled -->
 
-<!-- owed/release-readiness/t7/12: unfiled -->
+**[12](./12-the-windows-daemon-e2e-falls-through-to-a-live-seat.md)** the Windows daemon end to end falls through to a live seat — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t7/13: unfiled -->
 
@@ -42,5 +42,25 @@
 <!-- owed/release-readiness/t7/19: unfiled -->
 
 <!-- owed/release-readiness/t7/20: unfiled -->
+
+<!-- owed/release-readiness/t7/21: unfiled -->
+
+<!-- owed/release-readiness/t7/22: unfiled -->
+
+<!-- owed/release-readiness/t7/23: unfiled -->
+
+<!-- owed/release-readiness/t7/24: unfiled -->
+
+<!-- owed/release-readiness/t7/25: unfiled -->
+
+<!-- owed/release-readiness/t7/26: unfiled -->
+
+<!-- owed/release-readiness/t7/27: unfiled -->
+
+<!-- owed/release-readiness/t7/28: unfiled -->
+
+<!-- owed/release-readiness/t7/29: unfiled -->
+
+<!-- owed/release-readiness/t7/30: unfiled -->
 
 <!-- tracker:index:end -->

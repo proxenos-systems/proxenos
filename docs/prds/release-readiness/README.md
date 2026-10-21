@@ -1915,6 +1915,74 @@ registered in `results/evidence-registry.json`.)*
 
   Record: `results/T13b.jsonl`.
 
+*Close texts (2026-10-20, release-readiness/T13c — the referenced form, as
+T9's block above: the item below is indexed by `results/T13c.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **t13/03 — a dead client's sync exec is stopped and its session closes
+  (owed/release-readiness/t13/03)**
+  - **What shipped.** The two sync doors, `SandboxExec` (tag 45) and the setup
+    command of a sync `LaunchRecipe` (tag 84), await the exec while watching
+    the connection that will carry the answer (`await_watching_client`). On
+    EOF, a request frame mid-exec, or daemon shutdown, the exec gets a stop
+    (`ExecStop`, carrying its cause), which `ControlHost::exec_in` turns into
+    #690's per-exec stop on every tier: SIGTERM, then SIGKILL, a grace after
+    each. The exec is still awaited to its end; then the session closes as
+    before, in the order `sandbox.exec_failed` (reason `client_disconnected`,
+    `request_during_exec` or `daemon_shutdown`, appended on the operator's
+    ruling) → `capability.revoked` × N → `session.closed`
+    (`client_disconnect`, or the new code-level `request_during_exec`; a
+    shutdown keeps `daemon_shutdown`). A stop before the command was sent
+    never starts it, and a stop during the launch's setup-ready wait ends the
+    wait without trying the exec. On shutdown the still-connected client is
+    answered with whatever the stop did not end (a report, a launch response,
+    or a refusal of its own), then `unavailable`. The registry gains a
+    sibling, `SandboxRegistry::exec_in_until`; `exec_in` is unchanged, and the
+    frozen-registry sentences carry a dated note.
+  - **Deviations.** Ruled by the operator on 2026-10-20: a sibling method
+    rather than a changed `exec_in` (the plan's Q1); a request frame mid-exec
+    is a violation that ends the exec (Q3), so a pipelined request, or a
+    `CloseSession` sent to cancel, stops it and gets no reply; shutdown stops
+    the exec at once (Q4), so a restart ends a nearly finished command; one
+    `sandbox.exec_failed` reason per cause. A client that half-closes its
+    write side is treated as gone (an arbiter ruling the operator did not
+    veto). Out of scope: the async `SubmitLaunchRecipe` door
+    (`owed/release-readiness/t13/11`) and PTY attach.
+  - **Pinned by**: the `control_host` unit tests (a stop mid-exec; an exit
+    just after, and one already there before, the stop; a stop before the send
+    and during a parked send; the row names the first cause; a stop during the
+    wall-clock stop keeps `wall_clock`; each asserts whether the stop ended
+    the exec); the kernel wire tests (a client gone, a request mid-exec, and
+    shutdown mid-exec on the exec door; a client gone during the setup command
+    and during the ready wait; shutdown answering a finished exec, a finished
+    launch and a failed setup, and only `unavailable` for a stopped launch);
+    `exec_stop_close_reasons_are_the_pinned_table`; the live arm
+    `exec_stop::assert_exec_stop` on each tier, which proves the sandbox half
+    (a stop mid-`sleep 120` with no wall returns within one grace, one row, no
+    leftover, the sandbox still serves); and the killed-CLI end to end on the
+    container, AVF and HCS tiers, which proves the session half (the shipped
+    CLI killed against a real proxd; its session closes `client_disconnect`,
+    rows in the order above). The non-author verifiers' splices
+    (`transcripts/T13c/`) each turned their pins red: S1–S4 at `f6140297`;
+    S1′, S2′ and S5 at `f3f63eb6`, with S1″ (the wall clock with the stop
+    spliced out) staying green; S6, S6b, S7–S11 and S10′ on the round-2
+    tree, whose code is `b9ab223e`'s.
+  - **Measured** on `b9ab223e`'s code, stop → return in the live arm and kill
+    → `session.closed` end to end: AVF (the Mac) 604.7 µs and 51.9 ms;
+    container (odin, rootless youki, the base image built from the tree) 328.7
+    µs and 51.5 ms; Firecracker (odin) 508.2 µs, with no daemon end to end on
+    that tier; HCS (mjolnir, the guest built on odin from this tree) 708.5 µs
+    and 8.3 ms. The window measured on 2026-10-02, 2 min 15 s until a destroy
+    ended the command, now closes in tens of milliseconds.
+  - **Residuals**: a stop that reaches the entrypoint before the exec
+    registered is still `owed/release-readiness/t7/08` (stops at 0–20 ms after
+    the request: 18 of 18 caught on odin's container tier); shutdown's 30 s
+    drain still aborts any other request in flight
+    (`owed/release-readiness/t13/10`); the async launch door (`t13/11`); and
+    the Windows end to end falls through to a live seat that serves the
+    default pipe (`owed/release-readiness/t7/12`; one run on 2026-10-20
+    reached mjolnir's seat, disclosed there and in the record).
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
