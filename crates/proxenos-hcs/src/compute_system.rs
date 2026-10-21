@@ -15,7 +15,8 @@ use proxenos_types::Guid;
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::System::HostComputeSystem::{
     HCS_OPERATION, HCS_SYSTEM, HcsCloseComputeSystem, HcsCloseOperation, HcsCreateComputeSystem,
-    HcsCreateOperation, HcsShutDownComputeSystem, HcsStartComputeSystem, HcsWaitForOperationResult,
+    HcsCreateOperation, HcsShutDownComputeSystem, HcsStartComputeSystem, HcsTerminateComputeSystem,
+    HcsWaitForOperationResult,
 };
 
 use crate::error::HcsError;
@@ -24,6 +25,9 @@ use crate::error::HcsError;
 const CREATE_TIMEOUT_MS: u32 = 60_000;
 const START_TIMEOUT_MS: u32 = 60_000;
 const SHUTDOWN_TIMEOUT_MS: u32 = 30_000;
+// The forced stop after a failed graceful one gets the same bound (no
+// separate measurement).
+const TERMINATE_TIMEOUT_MS: u32 = SHUTDOWN_TIMEOUT_MS;
 
 /// UTF-16, NUL-terminated, for the HCS wide-string params.
 fn wide(s: &str) -> Vec<u16> {
@@ -227,6 +231,25 @@ impl ComputeSystem {
             });
         }
         op.wait("HcsShutDownComputeSystem", SHUTDOWN_TIMEOUT_MS)?;
+        Ok(())
+    }
+
+    /// Terminate (force off) the compute system. Blocks on the terminate
+    /// operation, so `Ok` is HCS's report that the system stopped — closing
+    /// the handle only starts that teardown.
+    pub fn terminate(&self) -> Result<(), HcsError> {
+        let system = self.handle()?;
+        let op = Operation::new()?;
+        // SAFETY: system is a live compute-system handle; op is valid.
+        let hr = unsafe { HcsTerminateComputeSystem(system, op.handle(), ptr::null()) };
+        if hr < 0 {
+            return Err(HcsError::Hcs {
+                context: "HcsTerminateComputeSystem",
+                hr,
+                result_doc: String::new(),
+            });
+        }
+        op.wait("HcsTerminateComputeSystem", TERMINATE_TIMEOUT_MS)?;
         Ok(())
     }
 

@@ -67,7 +67,7 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     let work = TempDir::new().context("work tempdir")?;
     std::fs::write(project.path().join("marker.txt"), b"m34 driver marker\n")?;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     open_session(&mut d).await?;
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
@@ -424,7 +424,7 @@ async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
         eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;

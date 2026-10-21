@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "67607e88-6206-4a71-9b0c-e3715f9e67cc",
+    "kind": "native_windows_vm",
+    "lifecycle_capability_id": "cc90f298-a3b7-44e6-86f8-b88def8ab57f",
+    "network_policy_capability_id": "8c85c9d2-9f1d-430f-a535-5bdd40710c70",
+    "sandbox_id": "4189e340-60a1-48b3-812d-d498e816ffab",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQKbnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMi4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjIuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4yLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDE0MCBwYWNrYWdlcyBpbiAxbQoKMTggcGFja2FnZXMgYXJlIGxvb2tpbmcgZm9yIGZ1bmRpbmcKICBydW4gYG5wbSBmdW5kYCBmb3IgZGV0YWlscwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 84374
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "date -u +A-%FT%TZ > /harness/marker-P && cat /harness/marker-P"
+      ],
+      "ended_ns": 1791957618620014600,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957618458545800,
+      "stderr_base64": "",
+      "stdout_base64": "QS0yMDI2LTEwLTEzVDIzOjAwOjE3Wgo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 8
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "while [ ! -e /harness/release-P ]; do sleep 1; done; echo released"
+      ],
+      "ended_ns": 1791957619625505700,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957618620031500,
+      "stderr_base64": "",
+      "stdout_base64": "cmVsZWFzZWQK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1004
+    }
+  ]
+}

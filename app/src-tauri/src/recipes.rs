@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Recipe commands (v1.0/8.5) — list/save/remove over the existing
-//! recipe RPCs (tags 80–83), async launch via the 8.2 submit door
+//! Recipe commands (v1.0/8.5) — list/save/remove over the recipe RPCs
+//! (tags 80–83, and 104 since release-readiness T13), async launch via the
+//! 8.2 submit door
 //! (tag 92, watched by the 8.4 job layer), and the sandbox status
 //! surface (tags 41/43 + the `recipe.launched` audit join).
 //!
@@ -13,22 +14,23 @@
 //! pairs (`proxenos-recipes` for role/flavor/lifetime,
 //! `proxenos-credentials` for operations), never a second table.
 //!
-//! Edit/disable mechanics: tags 80–84 have no update RPC — `register`
-//! assigns a fresh server-side id and `remove` hard-deletes. A save of
-//! an existing recipe is therefore remove → register, with a
-//! compensating re-register of the held original if the register half
-//! fails (and the DTO is validated into a domain value BEFORE the
-//! remove, so a malformed form never destroys anything). The
-//! `recipe.removed` + `recipe.registered` audit pair is the honest
-//! record of an edit.
+//! Edit/disable mechanics (release-readiness T13, `future/0268`): a save of
+//! an existing recipe and the kill-switch toggle are ONE in-place
+//! `UpdateRecipe` (tag 104). The id is kept for the recipe's life, so the
+//! harness folder and the remembered workspace (both keyed by it) survive
+//! an edit; the daemon appends `recipe.updated`, the diff. The update is a
+//! compare-and-swap on the content hash of the descriptor the editor
+//! LOADED ([`RecipeView::content_hash`]): a save from a stale load — another
+//! session's edit or toggle since — is refused, never silently overwritten.
+//! An update that fails wrote nothing, so there is nothing to restore.
 
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
     EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
-    MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView,
-    SandboxView,
+    LaunchPlanView, LaunchRoleView, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView,
+    RecipeMountView, RecipeView, RecipeWriteCheck, RowMembershipView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -40,9 +42,10 @@ use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_recipes::codec::{mount_role_to_proto, proto_to_recipe, recipe_to_proto};
 use proxenos_recipes::types::{
-    EndpointConfig, HarnessRecipe, RecipeEnvEntry, RecipeMount, api_flavor_from_str,
+    EndpointConfig, HarnessRecipe, MountRole, RecipeEnvEntry, RecipeMount, api_flavor_from_str,
     api_flavor_str, lifetime_from_str, lifetime_str, mount_role_from_str, mount_role_str,
 };
+use proxenos_recipes::{MountRealization, launch_realization};
 use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
 use proxenos_types::{CredentialId, RecipeId};
 use std::path::PathBuf;
@@ -110,6 +113,8 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         .collect::<Result<Vec<_>, AppError>>()?;
     Ok(RecipeView {
         id: r.id.0.to_string(),
+        content_hash: proxenos_recipes::content_hash(r)
+            .map_err(|e| AppError::local("io", format!("hash recipe: {e}")))?,
         name: r.name.clone(),
         recipe_version: r.recipe_version.clone(),
         setup_command: r.setup_command.clone(),
@@ -376,61 +381,28 @@ async fn get_on(
     proto_to_recipe(p).map_err(|e| AppError::local("io", format!("decode recipe: {e}")))
 }
 
-/// Replace an existing recipe: remove → register, compensating by
-/// re-registering the held original if the register half fails. The
-/// caller validated `next` already, so the common failure left is a
-/// name collision with ANOTHER enabled recipe.
-///
-/// gortyn/5.1 P5-1a (the Codex review's Q5): the daemon's writer refuses a
-/// malformed fleet-seat (`.mesh`) row, and that includes the compensating
-/// re-register. So BOTH descriptors pass the same shape check BEFORE the
-/// remove: a stored pre-rule original that the restore could never write
-/// back is refused here with nothing deleted, instead of being lost to the
-/// first register failure.
-async fn replace_on(
+/// Update the recipe `recipe.id` names IN PLACE (tag 104), a
+/// compare-and-swap on `expected` — the content hash of the descriptor the
+/// caller loaded. Returns the new revision's hash.
+async fn update_on(
     session: &mut crate::daemon::DaemonSession,
     cap: &str,
-    old_id: &str,
-    next: &HarnessRecipe,
+    recipe: &HarnessRecipe,
+    expected: &str,
 ) -> Result<String, AppError> {
-    let original = get_on(session, cap, old_id).await?;
-    refuse_malformed_seat(
-        &original,
-        "this stored recipe cannot be edited or toggled in place; remove it and register a \
-         corrected one",
-    )?;
-    refuse_malformed_seat(next, "fix the fleet-seat destination and save again")?;
-    remove_on(session, cap, old_id).await?;
-    match register_on(session, cap, next).await {
-        Ok(id) => Ok(id),
-        Err(e) => match register_on(session, cap, &original).await {
-            Ok(restored_id) => Err(AppError {
-                code: e.code,
-                message: format!(
-                    "{} (the original recipe was restored as {restored_id})",
-                    e.message
-                ),
-            }),
-            Err(restore_err) => Err(AppError {
-                code: e.code,
-                message: format!(
-                    "{} — AND restoring the original failed: {}; re-register it manually \
-                     (name {:?})",
-                    e.message, restore_err.message, original.name
-                ),
-            }),
-        },
-    }
-}
-
-/// The fleet-seat shape rule (`NetworkPolicy::check_mesh_shape`, the daemon
-/// writer's own check) as a pre-mutation refusal naming the fix.
-fn refuse_malformed_seat(recipe: &HarnessRecipe, fix: &str) -> Result<(), AppError> {
-    recipe
-        .network_policy
-        .check_mesh_shape()
-        .map(drop)
-        .map_err(|e| bad(format!("recipe {:?}: {e} — {fix}", recipe.name)))
+    let resp = session
+        .round_trip(proto::client_frame::Body::UpdateRecipe(
+            proto::UpdateRecipeRequest {
+                capability_id: cap.to_string(),
+                recipe: Some(recipe_to_proto(recipe)),
+                expected_content_hash: expected.to_string(),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::UpdateRecipe(r) = resp else {
+        return Err(AppError::local("io", "unexpected response to UpdateRecipe"));
+    };
+    Ok(r.recipe_content_hash)
 }
 
 // ---- commands ---------------------------------------------------------------
@@ -466,46 +438,206 @@ pub async fn recipes_list(
         .collect()
 }
 
-/// Create (`recipe.id` empty) or replace (non-empty) a recipe; returns
-/// the (new) recipe id. The DTO is validated into a domain value
-/// before any mutation.
-#[tauri::command]
-pub async fn recipe_save(
-    state: tauri::State<'_, DaemonState>,
-    recipe: RecipeView,
+// ---- the write guard (PRD ux.md 0142 option C, ruled 2026-10-13) ----------
+
+/// Why the app refuses to write a recipe descriptor. A mismatch in EITHER
+/// direction silently drops fields (prost drops unknown fields, so the app
+/// cannot even detect them), and nothing on the wire versions the
+/// descriptor, so exact equality is the only citeable rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteRefusal {
+    /// The daemon reported no version (`None`, or the proto3 empty string).
+    Unknown,
+    DaemonOlder,
+    AppOlder,
+    /// Different strings that do not order (a pre-release, a foreign build).
+    Unordered,
+}
+
+/// `major.minor.patch` with no suffix, else `None` (unordered).
+fn plain_version(v: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = v.split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    let triple = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(triple)
+}
+
+/// Exact-version equality. `daemon` is `None` when no session reported one.
+fn write_guard(app: &str, daemon: Option<&str>) -> Result<(), WriteRefusal> {
+    let daemon = daemon.map(str::trim).filter(|d| !d.is_empty());
+    let Some(daemon) = daemon else {
+        return Err(WriteRefusal::Unknown);
+    };
+    if daemon == app {
+        return Ok(());
+    }
+    match (plain_version(app), plain_version(daemon)) {
+        (Some(a), Some(d)) if d < a => Err(WriteRefusal::DaemonOlder),
+        (Some(a), Some(d)) if a < d => Err(WriteRefusal::AppOlder),
+        _ => Err(WriteRefusal::Unordered),
+    }
+}
+
+/// The plain line the editor shows beside both versions.
+fn refusal_line(r: WriteRefusal) -> &'static str {
+    match r {
+        WriteRefusal::Unknown => {
+            "Connect to a daemon reporting the same version before changing recipes."
+        }
+        WriteRefusal::DaemonOlder => "Update the daemon to match this app.",
+        WriteRefusal::AppOlder => "Update the app to match this daemon.",
+        WriteRefusal::Unordered => "Install a matching app and daemon bundle.",
+    }
+}
+
+/// The line a write refused for a changed connection shows: the editor's
+/// snapshot belongs to another session, and an equal version on the new one
+/// does not bless it.
+const STALE_SESSION_LINE: &str = "Connection changed. Reload this recipe before saving.";
+
+/// The pre-mutation check both write doors run under the SAME session lock as
+/// their writes: the caller's snapshot session, then the version pair.
+fn guard_write(
+    session: &crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+) -> Result<(), AppError> {
+    if session.session_id() != expected_session {
+        return Err(bad(STALE_SESSION_LINE));
+    }
+    write_guard(app_version, Some(session.daemon_version())).map_err(|r| {
+        let daemon = session.daemon_version();
+        let daemon = if daemon.trim().is_empty() {
+            "unknown"
+        } else {
+            daemon
+        };
+        bad(format!(
+            "App {app_version} · daemon {daemon}. {}",
+            refusal_line(r)
+        ))
+    })
+}
+
+/// Create or update on a guarded session (see [`recipe_save`]).
+async fn save_on(
+    session: &mut crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+    recipe: &RecipeView,
 ) -> Result<String, AppError> {
-    let domain = view_to_recipe(&recipe)?;
-    let mut slot = state.lock().await;
-    let session = slot
-        .as_mut()
-        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let domain = view_to_recipe(recipe)?;
+    if !recipe.id.is_empty() && recipe.content_hash.is_empty() {
+        return Err(bad(
+            "this recipe was not loaded from the daemon; reload the list and edit it again",
+        ));
+    }
+    guard_write(session, app_version, expected_session)?;
     let cap = session.session_cap("recipe_manage").await?;
     if recipe.id.is_empty() {
         register_on(session, &cap, &domain).await
     } else {
-        replace_on(session, &cap, &recipe.id, &domain).await
+        update_on(session, &cap, &domain, &recipe.content_hash).await?;
+        Ok(recipe.id.clone())
     }
 }
 
-/// Toggle a recipe's kill-switch; returns the recipe's NEW id (the
-/// replace round-trip re-registers).
+/// The kill-switch toggle on a guarded session (see [`recipe_set_enabled`]):
+/// an in-place update of the WHOLE descriptor as stored now, so it is a
+/// descriptor write too, a compare-and-swap on the revision it just read.
+async fn set_enabled_on(
+    session: &mut crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+    recipe_id: &str,
+    enabled: bool,
+) -> Result<(), AppError> {
+    guard_write(session, app_version, expected_session)?;
+    let cap = session.session_cap("recipe_manage").await?;
+    let mut domain = get_on(session, &cap, recipe_id).await?;
+    if domain.enabled == enabled {
+        return Ok(());
+    }
+    let loaded = proxenos_recipes::content_hash(&domain)
+        .map_err(|e| AppError::local("io", format!("hash recipe: {e}")))?;
+    domain.enabled = enabled;
+    update_on(session, &cap, &domain, &loaded).await.map(drop)
+}
+
+/// Whether a descriptor write would be allowed now on `session_id` — the
+/// editor's version line. Both doors re-check; this only informs.
+#[tauri::command]
+pub async fn recipe_write_check(
+    state: tauri::State<'_, DaemonState>,
+    session_id: String,
+) -> Result<RecipeWriteCheck, AppError> {
+    let app_version = crate::settings::app_version();
+    let slot = state.lock().await;
+    let session = slot
+        .as_ref()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let daemon_version = Some(session.daemon_version().to_string()).filter(|v| !v.is_empty());
+    let line = if session.session_id() != session_id {
+        Some(STALE_SESSION_LINE.to_string())
+    } else {
+        write_guard(&app_version, daemon_version.as_deref())
+            .err()
+            .map(|r| refusal_line(r).to_string())
+    };
+    Ok(RecipeWriteCheck {
+        app_version,
+        daemon_version,
+        allowed: line.is_none(),
+        line,
+    })
+}
+
+/// Create (`recipe.id` empty) or update in place (non-empty) a recipe;
+/// returns its id (an update keeps it). The DTO is validated into a domain
+/// value before any mutation, and the write is refused unless `session_id`
+/// is still the connected session and the app and daemon versions are
+/// equal; an update is refused too when the recipe changed since
+/// `recipe.content_hash` was loaded.
+#[tauri::command]
+pub async fn recipe_save(
+    state: tauri::State<'_, DaemonState>,
+    recipe: RecipeView,
+    session_id: String,
+) -> Result<String, AppError> {
+    let mut slot = state.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    save_on(
+        session,
+        &crate::settings::app_version(),
+        &session_id,
+        &recipe,
+    )
+    .await
+}
+
+/// Toggle a recipe's kill-switch in place (its id is kept). Guarded exactly
+/// like [`recipe_save`].
 #[tauri::command]
 pub async fn recipe_set_enabled(
     state: tauri::State<'_, DaemonState>,
     recipe_id: String,
     enabled: bool,
-) -> Result<String, AppError> {
+    session_id: String,
+) -> Result<(), AppError> {
     let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
-    let cap = session.session_cap("recipe_manage").await?;
-    let mut domain = get_on(session, &cap, &recipe_id).await?;
-    if domain.enabled == enabled {
-        return Ok(recipe_id);
-    }
-    domain.enabled = enabled;
-    replace_on(session, &cap, &recipe_id, &domain).await
+    set_enabled_on(
+        session,
+        &crate::settings::app_version(),
+        &session_id,
+        &recipe_id,
+        enabled,
+    )
+    .await
 }
 
 /// Remove a recipe permanently (a removed seed does not come back —
@@ -523,9 +655,168 @@ pub async fn recipe_remove(
     remove_on(session, &cap, &recipe_id).await
 }
 
+// ---- the launch plan and the managed harness folder (0141, D6) -----------
+//
+// release-readiness T13 (`future/0268`, the operator's 2026-10-19 Q2 (b)):
+// the app no longer supplies the harness folder. proxd's managed folder,
+// `<collection>/<recipe id>/harness`, is the one owner — it creates,
+// checks and reserves it — and the app only SHOWS that path, derived by the
+// same pure function from the app's own account root.
+
+/// The account root the harness collection hangs from: the OS home on Unix,
+/// the OS local app data folder on Windows (never the roaming one).
+fn account_root(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    #[cfg(windows)]
+    {
+        app.path().local_data_dir().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        app.path().home_dir().ok()
+    }
+}
+
+/// The recipe `recipe_id`'s managed harness folder under `root`, by the
+/// daemon's own derivation (`proxenos_recipes::harness_folder`); `None` for
+/// no root or an id that does not parse. A path only: nothing is read.
+fn harness_folder(root: Option<PathBuf>, recipe_id: &str) -> Option<PathBuf> {
+    use proxenos_recipes::harness_folder::{collection_dir, payload_path};
+    let root = root?;
+    let id = RecipeId(recipe_id.parse().ok()?);
+    let collection = if cfg!(windows) {
+        collection_dir(true, None, Some(&root))
+    } else {
+        collection_dir(false, Some(&root), None)
+    }
+    .ok()?;
+    Some(payload_path(&collection, &id))
+}
+
+/// The declared roles, first mount per role, each with its realization on
+/// this host — from `proxenos_recipes::launch_realization`, the ONE
+/// definition the kernel's launch also uses (PR #632 F7), so the dialog can
+/// never promise a different realization from the one the daemon applies.
+/// Decided by the REQUESTED kind and the platform, never a backend name.
+fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
+    let (linux, windows) = (os == "linux", os == "windows");
+    // `recipe_view` writes only these strings, plus a placeholder for a kind
+    // this build does not know: realized like `Native` (binds), so the app
+    // supplies a home and the daemon has the final word.
+    let kind = match recipe.kind_requested.as_str() {
+        "native_vm" => SandboxKindRequest::NativeVm,
+        "wasm" => SandboxKindRequest::Wasm,
+        _ => SandboxKindRequest::Native,
+    };
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for m in &recipe.mount_spec {
+        if seen.contains(&m.role) {
+            continue;
+        }
+        seen.push(m.role.clone());
+        // A role this build cannot name (defensive: unreachable while
+        // `recipe_view` writes roles only through the exhaustive
+        // `mount_role_str`) is still PLANNED under its raw name (#642 F7),
+        // realized like the shared function's catch-all arm ("any role added
+        // later" = Workspace) and marked `known: false`: never pickable or
+        // app-supplied, so the dialog refuses one that binds and names one
+        // that is scratch.
+        let parsed = mount_role_from_str(&m.role).ok();
+        let known = parsed.is_some();
+        let harness = parsed == Some(MountRole::Harness);
+        // Asked as if no path were supplied: a role that still binds needs a
+        // folder (the operator's, or the app's for the harness); one that
+        // does not is guest scratch.
+        // The app launches through `recipe_launch`, which mints its own
+        // lifecycle, so the writable-binds axis is `true` here as there.
+        let realization = launch_realization(
+            linux,
+            windows,
+            kind,
+            parsed.unwrap_or(MountRole::Workspace),
+            false,
+            true,
+        );
+        let binds = realization == MountRealization::HostBind;
+        out.push(LaunchRoleView {
+            role: m.role.clone(),
+            guest_path: m.guest_path.clone(),
+            read_write: m.read_write,
+            known,
+            pickable: known && !harness,
+            required: binds && !harness,
+            managed: binds && harness,
+            temporary: realization == MountRealization::GuestTmpfs,
+            image: realization == MountRealization::GuestImage,
+        });
+    }
+    out
+}
+
+/// The recipe's harness folder if it already exists on disk as a real
+/// directory, never a link or a file: the remove sheet's "kept" path. A
+/// read; creates nothing.
+fn kept_home(root: Option<PathBuf>, recipe_id: &str) -> Option<String> {
+    let path = harness_folder(root, recipe_id)?;
+    std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_dir)
+        .map(|_| path.display().to_string())
+}
+
+/// The launch dialog's plan (see [`LaunchPlanView`]). A read: it creates
+/// nothing.
+#[tauri::command]
+pub async fn recipe_launch_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+) -> Result<LaunchPlanView, AppError> {
+    let recipe = {
+        let mut slot = state.lock().await;
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+        let cap = session.session_cap("recipe_manage").await?;
+        recipe_view(&get_on(session, &cap, &recipe_id).await?)?
+    };
+    let roles = plan_roles(std::env::consts::OS, &recipe);
+    let harness_home = roles
+        .iter()
+        .any(|r| r.managed)
+        .then(|| harness_folder(account_root(&app), &recipe.id))
+        .flatten()
+        .map(|h| h.display().to_string());
+    // A remembered folder that is gone is reported, never launched into.
+    // Keyed by the recipe id (release-readiness T13): it survives a rename.
+    let remembered = match crate::prefs::dir_of(&app).map(|d| crate::prefs::load(&d)) {
+        Ok(crate::prefs::Loaded::Ok(p)) => p.workspaces.get(&recipe.id).cloned(),
+        _ => None,
+    };
+    let kept_home = kept_home(account_root(&app), &recipe.id);
+    let (remembered_workspace, remembered_missing) = match remembered {
+        Some(path) if std::path::Path::new(&path).is_dir() => (Some(path), false),
+        Some(_) => (None, true),
+        None => (None, false),
+    };
+    Ok(LaunchPlanView {
+        roles,
+        harness_home,
+        kept_home,
+        remembered_workspace,
+        remembered_missing,
+    })
+}
+
 /// Submit an async recipe launch (tag 92) and watch it; returns the
 /// job id. Completion arrives as a `job-changed` event whose result
 /// carries the provisioned sandbox id.
+///
+/// `mounts` carries the operator's picks (the workspace). The harness folder
+/// is never sent: where the harness role binds, proxd supplies its managed
+/// folder (release-readiness T13, Q2 (b)), creating, checking and reserving
+/// it; a frontend-supplied harness path is refused here.
 #[tauri::command]
 pub async fn recipe_launch_submit(
     app: tauri::AppHandle,
@@ -533,6 +824,11 @@ pub async fn recipe_launch_submit(
     recipe_id: String,
     mounts: Vec<LaunchMountArg>,
 ) -> Result<String, AppError> {
+    if mounts.iter().any(|m| m.role == "harness") {
+        return Err(bad(
+            "proxd supplies the harness folder itself; launch from the CLI to name another one",
+        ));
+    }
     let wire_mounts = mounts
         .iter()
         .map(|m| {
@@ -572,12 +868,10 @@ pub async fn recipe_launch_submit(
 }
 
 /// The app host's OS (`std::env::consts::OS`: `"linux"` / `"macos"` /
-/// `"windows"`). The launch dialog mirrors the kernel's
-/// mount-realization arm — Linux × `native_vm` realizes role mounts as
-/// guest tmpfs and refuses host paths
-/// (`proxenos-kernel/src/recipe_launch.rs`, byzantion/8.3) — so the
-/// pane needs the platform half of that predicate. The app is a
-/// UDS-only local client: its own OS is the daemon's.
+/// `"windows"`). The launch plan reads the shared `launch_realization`
+/// (`proxenos-recipes/src/launch.rs`), which takes the platform as an
+/// argument, and the memory dialog names the host. The app is a UDS-only
+/// local client: its own OS is the daemon's.
 #[tauri::command]
 pub fn host_os() -> &'static str {
     std::env::consts::OS
@@ -1138,6 +1432,34 @@ fn wildcard_notes_of(
         .collect()
 }
 
+/// Per row, which catalog groups list its exact host (D6, 0236): the row
+/// read by the save's own parser (so the host is normalized exactly as it
+/// will be stored), compared with each group's own exact host list. A
+/// wildcard row is Outside however much of a group it reaches.
+fn row_membership_of(destinations: &[AllowedDestinationView]) -> Vec<RowMembershipView> {
+    destinations
+        .iter()
+        .map(|d| match destination_from_view(d) {
+            Err(_) => RowMembershipView::Invalid,
+            Ok(dest) => {
+                let DnsHostPattern::Exact(host) = &dest.host_pattern else {
+                    return RowMembershipView::Outside;
+                };
+                let groups: Vec<String> = EgressGroup::ALL
+                    .into_iter()
+                    .filter(|g| g.hosts().iter().any(|h| h == host))
+                    .map(|g| g.as_str().to_string())
+                    .collect();
+                if groups.is_empty() {
+                    RowMembershipView::Outside
+                } else {
+                    RowMembershipView::Member { groups }
+                }
+            }
+        })
+        .collect()
+}
+
 /// A hand-edited draft's read: how much of each group it reaches, under the
 /// picker's reading (see [`picker_policy`]) plus what only `http` rows add
 /// under the draft's real `allow_http`, and each row's wildcard warning. The
@@ -1150,6 +1472,7 @@ pub fn egress_group_presence(
     EgressGroupToggleView {
         presence: presence_of(&destinations, allow_http),
         wildcard_notes: wildcard_notes_of(&destinations, allow_http),
+        row_membership: row_membership_of(&destinations),
         destinations,
     }
 }
@@ -1174,6 +1497,7 @@ fn toggled(
     Ok(EgressGroupToggleView {
         presence: presence_of(&next, allow_http),
         wildcard_notes: wildcard_notes_of(&next, allow_http),
+        row_membership: row_membership_of(&next),
         destinations: next,
     })
 }
@@ -2098,7 +2422,7 @@ mod tests {
         assert_eq!(meminfo_total_bytes("MemTotal: lots kB\n"), None);
     }
 
-    // ---- gortyn/5.1 P5-1a: the replace path's shape guard (Codex Q5, Q8) ----
+    // ---- the in-place update door (release-readiness T13) ----
 
     use std::sync::{Arc, Mutex};
 
@@ -2111,14 +2435,14 @@ mod tests {
         rpcs: Vec<&'static str>,
     }
 
-    /// A daemon stand-in serving the three recipe RPCs `replace_on` drives.
-    /// Its register half gives the two refusals the real writer
-    /// (`RecipeStore::insert_recipe`) gives a replace: the fleet-seat shape
-    /// rule — the SAME named check — and migration 0005's enabled-name
-    /// uniqueness. Both are pinned against the real store in
-    /// proxenos-recipes' `tests/registry.rs`; the real registry's audit log
-    /// cannot be a dev-dependency here (the app's ts-rs lane builds tests
-    /// with no protoc).
+    /// A daemon stand-in serving the recipe RPCs the write doors drive. Its
+    /// update half gives the refusals the real one
+    /// (`SqliteRecipeRegistry::update_recipe`) gives: the compare-and-swap on
+    /// the stored revision, the fleet-seat shape rule — the SAME named check
+    /// — and migration 0005's enabled-name uniqueness. All are pinned against
+    /// the real store in proxenos-recipes' `tests/registry.rs`; the real
+    /// registry's audit log cannot be a dev-dependency here (the app's ts-rs
+    /// lane builds tests with no protoc).
     async fn stub_daemon(
         dir: &std::path::Path,
         rows: Vec<HarnessRecipe>,
@@ -2181,7 +2505,7 @@ mod tests {
             Some(C::RemoveRecipe(r)) => {
                 st.rpcs.push("remove");
                 st.rows.retain(|x| x.id.0.to_string() != r.recipe_id);
-                S::RemoveRecipe(proto::RemoveRecipeResponse {})
+                S::RemoveRecipe(proto::RemoveRecipeResponse::default())
             }
             Some(C::RegisterRecipe(r)) => {
                 st.rpcs.push("register");
@@ -2201,7 +2525,50 @@ mod tests {
                     recipe_id: id.0.to_string(),
                 })
             }
-            other => panic!("the replace path sends only get/remove/register, got {other:?}"),
+            Some(C::UpdateRecipe(r)) => {
+                st.rpcs.push("update");
+                let recipe = proto_to_recipe(r.recipe.unwrap()).unwrap();
+                let Some(at) = st.rows.iter().position(|x| x.id == recipe.id) else {
+                    return refuse("not_found", "recipe not found".into());
+                };
+                if proxenos_recipes::content_hash(&st.rows[at]).unwrap() != r.expected_content_hash
+                {
+                    return refuse(
+                        "bad_request",
+                        "the recipe changed since it was loaded".into(),
+                    );
+                }
+                if let Err(e) = recipe.network_policy.check_mesh_shape() {
+                    return refuse("bad_request", e.to_string());
+                }
+                if recipe.enabled
+                    && st
+                        .rows
+                        .iter()
+                        .any(|x| x.id != recipe.id && x.enabled && x.name == recipe.name)
+                {
+                    return refuse(
+                        "bad_request",
+                        "an enabled recipe with this name already exists".into(),
+                    );
+                }
+                let hash = proxenos_recipes::content_hash(&recipe).unwrap();
+                st.rows[at] = recipe;
+                S::UpdateRecipe(proto::UpdateRecipeResponse {
+                    recipe_content_hash: hash,
+                })
+            }
+            Some(C::ListCapabilities(_)) => {
+                st.rpcs.push("caps");
+                S::ListCapabilities(proto::ListCapabilitiesResponse {
+                    capabilities: vec![proto::CapabilitySummary {
+                        id: "cap-recipe".into(),
+                        grant_kind: "recipe_manage".into(),
+                        ..Default::default()
+                    }],
+                })
+            }
+            other => panic!("the write doors send only get/update/register/caps, got {other:?}"),
         }
     }
 
@@ -2221,111 +2588,441 @@ mod tests {
         r
     }
 
-    /// The DISCRIMINATING fixture (the review's round-2 Q8): an edit of a
-    /// malformed stored original to a VALID replacement. Correct code
-    /// refuses on the ORIGINAL before any removal. A splice that checks only
-    /// the replacement proceeds: it removes the row, the replacement's
-    /// register then fails (it takes the name of another ENABLED recipe),
-    /// and the writer refuses to restore the malformed original — so the
-    /// assertion is on the original DESCRIPTOR surviving, not its id (a
-    /// successful restore would carry a new one).
+    /// A save is ONE in-place update carrying the hash the editor LOADED:
+    /// the id is kept and nothing is removed. Splice: re-registering (the
+    /// old remove → register) turns the rpc list and the kept id red.
     #[tokio::test]
-    async fn an_edit_of_a_malformed_original_to_a_valid_one_deletes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = with_ssh("legacy", "*.mesh");
-        let other = with_ssh("other", "github.com");
-        let (mut session, state) =
-            stub_daemon(dir.path(), vec![legacy.clone(), other.clone()]).await;
-
-        // The edit: the malformed row corrected to a canonical seat, and the
-        // name moved onto another ENABLED recipe's (the forced failure).
-        let mut next = legacy.clone();
-        for d in &mut next.network_policy.allowed_destinations {
-            if d.host_pattern.is_mesh() {
-                d.host_pattern = DnsHostPattern::parse(&format!("{SEAT}.mesh")).unwrap();
-            }
-        }
-        next.name = other.name.clone();
-        assert!(
-            next.network_policy.check_mesh_shape().is_ok(),
-            "a valid replacement"
-        );
-
-        let err = replace_on(&mut session, "cap", &legacy.id.0.to_string(), &next)
-            .await
-            .unwrap_err();
-        assert_eq!(err.code, "bad_request");
-        assert!(
-            err.message
-                .contains("remove it and register a corrected one"),
-            "{}",
-            err.message
-        );
-
-        let st = state.lock().unwrap();
-        assert!(
-            st.rows.contains(&legacy),
-            "the stored original descriptor survives; rpcs were {:?}",
-            st.rpcs
-        );
-        assert_eq!(st.rpcs, vec!["get"], "refused before any removal");
-    }
-
-    /// The toggle (`recipe_set_enabled`'s replace): kept as a regression
-    /// test, NOT the discriminator — its replacement carries the same
-    /// malformed row, so a replacement-only check refuses it too.
-    #[tokio::test]
-    async fn toggling_a_malformed_original_deletes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = with_ssh("legacy", "*.mesh");
-        let (mut session, state) = stub_daemon(dir.path(), vec![legacy.clone()]).await;
-        let toggled = HarnessRecipe {
-            enabled: false,
-            ..legacy.clone()
-        };
-        let err = replace_on(&mut session, "cap", &legacy.id.0.to_string(), &toggled)
-            .await
-            .unwrap_err();
-        assert_eq!(err.code, "bad_request");
-        let st = state.lock().unwrap();
-        assert_eq!(st.rows, vec![legacy]);
-        assert_eq!(st.rpcs, vec!["get"]);
-    }
-
-    /// An edit of a valid original to a MALFORMED replacement is refused
-    /// before the removal too — the message names the replacement's fix.
-    #[tokio::test]
-    async fn an_edit_to_a_malformed_replacement_deletes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let original = with_ssh("mine", &format!("{SEAT}.mesh"));
-        let (mut session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
-        let next = with_ssh("mine", "bad.mesh");
-        let err = replace_on(&mut session, "cap", &original.id.0.to_string(), &next)
-            .await
-            .unwrap_err();
-        assert!(
-            err.message.contains("fix the fleet-seat destination"),
-            "{}",
-            err.message
-        );
-        let st = state.lock().unwrap();
-        assert_eq!(st.rows, vec![original]);
-        assert_eq!(st.rpcs, vec!["get"]);
-    }
-
-    /// Positive control: a valid edit still goes remove → register.
-    #[tokio::test]
-    async fn a_valid_seat_edit_replaces() {
+    async fn a_save_updates_in_place_and_keeps_the_id() {
         let dir = tempfile::tempdir().unwrap();
         let original = with_ssh("mine", "github.com");
-        let (mut session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
-        let next = with_ssh("mine", &format!("{SEAT}.mesh"));
-        let new_id = replace_on(&mut session, "cap", &original.id.0.to_string(), &next)
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let mut view = view_of(&original);
+        view.recipe_version = "2".into();
+        let id = save_on(&mut session, "0.29.0", "stub-session", &view)
+            .await
+            .unwrap();
+        assert_eq!(id, original.id.0.to_string());
+        let st = state.lock().unwrap();
+        assert_eq!(st.rpcs, vec!["caps", "update"]);
+        assert_eq!(st.rows.len(), 1);
+        assert_eq!(st.rows[0].id, original.id);
+        assert_eq!(st.rows[0].recipe_version, "2");
+    }
+
+    /// A save from a stale load — another session toggled the recipe off
+    /// after this editor loaded it — is refused, so it never silently
+    /// re-enables it (the CAS token is the LOADED hash, not a fresh read).
+    #[tokio::test]
+    async fn a_save_from_a_stale_load_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let stale = view_of(&original);
+        set_enabled_on(
+            &mut session,
+            "0.29.0",
+            "stub-session",
+            &original.id.0.to_string(),
+            false,
+        )
+        .await
+        .unwrap();
+        let err = save_on(&mut session, "0.29.0", "stub-session", &stale)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert!(
+            err.message.contains("changed since it was loaded"),
+            "{}",
+            err.message
+        );
+        assert!(
+            !state.lock().unwrap().rows[0].enabled,
+            "the other session's toggle stands"
+        );
+        // A view with an id but no loaded hash never reaches the daemon.
+        let mut unloaded = view_of(&original);
+        unloaded.content_hash.clear();
+        let err = save_on(&mut session, "0.29.0", "stub-session", &unloaded)
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("not loaded"), "{}", err.message);
+    }
+
+    /// gortyn/5.1 P5-1a under the update door: a malformed edit is refused by
+    /// the writer and the stored row survives untouched — an update that
+    /// fails wrote nothing, so the old restore hazard (#Codex Q5/Q8) is gone.
+    #[tokio::test]
+    async fn an_edit_to_a_malformed_seat_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", &format!("{SEAT}.mesh"));
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let mut next = with_ssh("mine", "bad.mesh");
+        next.id = original.id;
+        let mut view = view_of(&next);
+        view.content_hash = view_of(&original).content_hash;
+        let err = save_on(&mut session, "0.29.0", "stub-session", &view)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        let st = state.lock().unwrap();
+        assert_eq!(st.rows, vec![original]);
+        assert_eq!(st.rpcs, vec!["caps", "update"]);
+    }
+
+    // ---- PRD ux.md 0142 option C: the write guard ----
+
+    /// The five ruled cases (ux.md Locked decision 1): None, empty, older,
+    /// newer, equal. Only equal writes.
+    #[test]
+    fn the_write_guard_allows_only_an_equal_reported_version() {
+        assert_eq!(write_guard("0.29.0", None), Err(WriteRefusal::Unknown));
+        assert_eq!(write_guard("0.29.0", Some("")), Err(WriteRefusal::Unknown));
+        assert_eq!(
+            write_guard("0.29.0", Some("  ")),
+            Err(WriteRefusal::Unknown)
+        );
+        assert_eq!(
+            write_guard("0.29.0", Some("0.28.0")),
+            Err(WriteRefusal::DaemonOlder)
+        );
+        assert_eq!(
+            write_guard("0.29.0", Some("0.30.0")),
+            Err(WriteRefusal::AppOlder)
+        );
+        assert_eq!(write_guard("0.29.0", Some("0.29.0")), Ok(()));
+        // Numeric, not lexical: 0.10 is newer than 0.9.
+        assert_eq!(
+            write_guard("0.10.0", Some("0.9.0")),
+            Err(WriteRefusal::DaemonOlder)
+        );
+        // A suffix cannot be ordered; it is still refused.
+        assert_eq!(
+            write_guard("0.29.0", Some("0.29.0-dev")),
+            Err(WriteRefusal::Unordered)
+        );
+    }
+
+    fn view_of(r: &HarnessRecipe) -> RecipeView {
+        recipe_view(r).unwrap()
+    }
+
+    /// Neither door reaches the daemon at all — no capability lookup, no get,
+    /// update or register — when the version pair differs or is unknown.
+    #[tokio::test]
+    async fn a_version_mismatch_refuses_both_doors_before_any_rpc() {
+        for daemon in ["0.28.0", "", "0.30.0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let original = with_ssh("mine", "github.com");
+            let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+            let mut session = session.with_daemon_version(daemon);
+            let id = original.id.0.to_string();
+
+            let err = save_on(&mut session, "0.29.0", "stub-session", &view_of(&original))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_request");
+            assert!(
+                err.message.starts_with("App 0.29.0 · daemon "),
+                "{}",
+                err.message
+            );
+            let err = set_enabled_on(&mut session, "0.29.0", "stub-session", &id, false)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_request");
+
+            let st = state.lock().unwrap();
+            assert!(st.rpcs.is_empty(), "daemon {daemon:?}: rpcs {:?}", st.rpcs);
+            assert_eq!(st.rows, vec![original]);
+        }
+    }
+
+    /// A draft opened under another session is refused even though the new
+    /// session's versions match (a reconnect never blesses a stale snapshot).
+    #[tokio::test]
+    async fn a_changed_session_refuses_both_doors_before_any_rpc() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let id = original.id.0.to_string();
+
+        let err = save_on(
+            &mut session,
+            "0.29.0",
+            "an-older-session",
+            &view_of(&original),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("Connection changed"),
+            "{}",
+            err.message
+        );
+        let err = set_enabled_on(&mut session, "0.29.0", "an-older-session", &id, false)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("Connection changed"),
+            "{}",
+            err.message
+        );
+
+        let st = state.lock().unwrap();
+        assert!(st.rpcs.is_empty(), "rpcs {:?}", st.rpcs);
+    }
+
+    /// Positive control: equal versions on the same session write.
+    #[tokio::test]
+    async fn an_equal_version_on_the_same_session_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let id = original.id.0.to_string();
+        set_enabled_on(&mut session, "0.29.0", "stub-session", &id, false)
             .await
             .unwrap();
         let st = state.lock().unwrap();
-        assert_eq!(st.rpcs, vec!["get", "remove", "register"]);
-        assert_eq!(st.rows.len(), 1);
-        assert_eq!(st.rows[0].id.0.to_string(), new_id);
+        assert_eq!(st.rpcs, vec!["caps", "get", "update"]);
+        assert!(!st.rows[0].enabled);
+        assert_eq!(st.rows[0].id.0.to_string(), id, "the toggle keeps the id");
+    }
+
+    // ---- 0141 A+: the launch plan and the harness target ----
+
+    fn recipe_with(kind: &str, roles: &[&str]) -> RecipeView {
+        let mut v = view_of(&with_ssh("pi", "github.com"));
+        v.kind_requested = kind.into();
+        v.mount_spec = roles
+            .iter()
+            .map(|r| RecipeMountView {
+                role: (*r).into(),
+                guest_path: format!("/{r}"),
+                read_write: true,
+            })
+            .collect();
+        v
+    }
+
+    #[test]
+    fn the_plan_supplies_the_harness_only_where_it_binds() {
+        let both = ["workspace", "harness"];
+        for os in ["linux", "windows", "macos"] {
+            let roles = plan_roles(os, &recipe_with("native", &both));
+            assert!(
+                roles[0].pickable && roles[0].required && !roles[0].temporary,
+                "{os}"
+            );
+            assert!(!roles[1].pickable && !roles[1].required, "{os}");
+            // Windows `Native` is HCS: the harness is the recipe's image
+            // there (release-readiness harness image); the container and
+            // AVF keep the managed folder.
+            if os == "windows" {
+                assert!(roles[1].image && !roles[1].managed, "{os}");
+            } else {
+                assert!(roles[1].managed && !roles[1].image, "{os}");
+            }
+        }
+        for os in ["linux", "windows"] {
+            let roles = plan_roles(os, &recipe_with("native_vm", &both));
+            assert!(
+                roles[0].pickable && !roles[0].required && roles[0].temporary,
+                "{os}"
+            );
+            assert!(
+                roles[1].image && !roles[1].managed && !roles[1].temporary,
+                "{os}"
+            );
+        }
+        let mac_vm = plan_roles("macos", &recipe_with("native_vm", &both));
+        assert!(mac_vm[1].managed, "macOS binds at native_vm too");
+        let ws_only = plan_roles("macos", &recipe_with("native", &["workspace"]));
+        assert_eq!(ws_only.len(), 1);
+        assert!(!ws_only[0].managed, "no harness role, no home");
+    }
+
+    /// release-readiness T13: the folder the plan shows is the daemon's own
+    /// derivation, keyed by the recipe id — a name plays no part.
+    #[test]
+    fn the_plan_shows_the_managed_folder_by_id() {
+        let home = tempfile::tempdir().unwrap();
+        let root = || Some(home.path().to_path_buf());
+        let id = "5eedc1a0-de00-4000-8000-000000000001";
+        let got = harness_folder(root(), id).unwrap();
+        #[cfg(unix)]
+        assert_eq!(
+            got,
+            home.path()
+                .join(".proxenos/recipes")
+                .join(id)
+                .join("harness")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            got,
+            home.path()
+                .join("proxenos-recipes")
+                .join(id)
+                .join("harness")
+        );
+        assert_eq!(harness_folder(None, id), None, "no home, no path");
+        assert_eq!(harness_folder(root(), "not-an-id"), None);
+        assert!(!got.exists(), "a path only: nothing is created");
+    }
+
+    // ---- D6 / 0236: per-row catalog membership ----
+
+    fn row(pattern: &str, ports: Vec<u32>, protocols: &[&str]) -> AllowedDestinationView {
+        AllowedDestinationView {
+            pattern: pattern.into(),
+            ports,
+            protocols: protocols.iter().map(|p| (*p).to_string()).collect(),
+        }
+    }
+
+    /// The PRD's counterexample: `*.npmjs.org` plus the two Yarn hosts fills
+    /// Node.js, yet the wildcard stays outside; an exact catalog host is a
+    /// member whatever its port or protocol; a half-typed row is invalid.
+    #[test]
+    fn membership_is_exact_catalog_hosts_never_reachability() {
+        let node = EgressGroup::ALL
+            .into_iter()
+            .find(|g| g.as_str() == "node")
+            .expect("a node group");
+        let exact = node.hosts()[0];
+        let rows = vec![
+            row(exact, vec![443], &["https"]),
+            row("*.npmjs.org", vec![443], &["https"]),
+            row("example.com", vec![443], &["https"]),
+            row(exact, vec![22], &["ssh"]),
+            row("", vec![443], &["https"]),
+            row("exa mple.com", vec![443], &["https"]),
+        ];
+        let m = row_membership_of(&rows);
+        assert!(
+            matches!(&m[0], RowMembershipView::Member { groups } if groups.contains(&"node".to_string())),
+            "{m:?}"
+        );
+        assert_eq!(
+            m[1],
+            RowMembershipView::Outside,
+            "a wildcard is never a member"
+        );
+        assert_eq!(m[2], RowMembershipView::Outside);
+        assert!(
+            matches!(&m[3], RowMembershipView::Member { .. }),
+            "membership is the host, not the port"
+        );
+        assert_eq!(m[4], RowMembershipView::Invalid);
+        assert_eq!(m[5], RowMembershipView::Invalid);
+        // The read and the click carry it for the same rows they return.
+        let read = egress_group_presence(rows.clone(), false);
+        assert_eq!(read.row_membership, m);
+        let clicked = toggled(&rows[..3], false, "node").unwrap();
+        assert_eq!(clicked.row_membership.len(), clicked.destinations.len());
+    }
+
+    /// The remove sheet's kept home is read from disk: only a real directory
+    /// at the recipe's id-keyed path, never a link or a file.
+    #[cfg(unix)]
+    #[test]
+    fn the_kept_home_is_the_id_folder_when_it_exists() {
+        let home = tempfile::tempdir().unwrap();
+        let root = || Some(home.path().to_path_buf());
+        let id = "5eedc1a0-de00-4000-8000-000000000002";
+        assert_eq!(kept_home(root(), id), None, "never launched");
+        let path = home
+            .path()
+            .join(".proxenos/recipes")
+            .join(id)
+            .join("harness");
+        std::fs::create_dir_all(&path).unwrap();
+        assert_eq!(kept_home(root(), id), Some(path.display().to_string()));
+        // A link where `harness` belongs is not a kept home.
+        let other_id = "5eedc1a0-de00-4000-8000-000000000003";
+        let elsewhere = home.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(home.path().join(".proxenos/recipes").join(other_id)).unwrap();
+        std::os::unix::fs::symlink(
+            &elsewhere,
+            home.path()
+                .join(".proxenos/recipes")
+                .join(other_id)
+                .join("harness"),
+        )
+        .unwrap();
+        assert_eq!(kept_home(root(), other_id), None, "a link is not a home");
+    }
+
+    /// PR #632 F7 (operator ruling): the dialog's plan is the kernel's
+    /// realization, cell for cell — every platform the app runs on, every
+    /// requested kind, both roles. The app no longer keeps a mirror; this
+    /// pins that its string-to-enum mapping (platform, kind, role) feeds the
+    /// SHARED `launch_realization` and reads it the same way the kernel does.
+    #[test]
+    fn the_plan_is_the_shared_realization_for_every_cell() {
+        let kinds = [
+            ("native", SandboxKindRequest::Native),
+            ("native_vm", SandboxKindRequest::NativeVm),
+            ("wasm", SandboxKindRequest::Wasm),
+        ];
+        for os in ["linux", "windows", "macos"] {
+            let (linux, windows) = (os == "linux", os == "windows");
+            for (name, kind) in kinds {
+                let roles = plan_roles(os, &recipe_with(name, &["workspace", "harness"]));
+                let expected = [MountRole::Workspace, MountRole::Harness];
+                // Every cell: a plan that dropped a role must not pass by
+                // zipping fewer pairs (#642 F6).
+                assert_eq!(roles.len(), expected.len(), "{os} {name}");
+                for (view, role) in roles.iter().zip(expected) {
+                    let realization = launch_realization(linux, windows, kind, role, false, true);
+                    let binds = realization == MountRealization::HostBind;
+                    let cell = format!("{os} {name} {:?}", role);
+                    assert_eq!(
+                        view.temporary,
+                        realization == MountRealization::GuestTmpfs,
+                        "{cell}"
+                    );
+                    assert_eq!(
+                        view.image,
+                        realization == MountRealization::GuestImage,
+                        "{cell}"
+                    );
+                    if role == MountRole::Harness {
+                        assert_eq!(view.managed, binds, "{cell}");
+                        assert!(!view.pickable && !view.required, "{cell}");
+                    } else {
+                        assert_eq!(view.required, binds, "{cell}");
+                        assert!(view.pickable && !view.managed, "{cell}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// #642 F7: a role this build cannot name is planned, not dropped — a
+    /// required folder under its raw name that the app can neither pick nor
+    /// supply, so the dialog can refuse naming it.
+    #[test]
+    fn an_unknown_role_is_planned_never_dropped() {
+        let roles = plan_roles("macos", &recipe_with("native", &["workspace", "cache-v9"]));
+        assert_eq!(roles.len(), 2, "{roles:?}");
+        let unknown = &roles[1];
+        assert_eq!(unknown.role, "cache-v9");
+        assert!(unknown.required && !unknown.pickable && !unknown.managed && !unknown.temporary);
+        // Where the catch-all arm is scratch, nothing is asked of the operator.
+        let vm = plan_roles(
+            "linux",
+            &recipe_with("native_vm", &["workspace", "cache-v9"]),
+        );
+        assert_eq!(vm.len(), 2, "{vm:?}");
+        assert!(vm[1].temporary && !vm[1].required && !vm[1].known, "{vm:?}");
+        assert!(!roles[1].known && roles[0].known, "{roles:?}");
     }
 }

@@ -1,0 +1,21 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/linux.rs b/crates/proxenos-agent-entrypoint/src/linux.rs
+index 63718d71..bda3b092 100644
+--- a/crates/proxenos-agent-entrypoint/src/linux.rs
++++ b/crates/proxenos-agent-entrypoint/src/linux.rs
+@@ -1979,15 +1979,7 @@ impl Drop for ExecGroupEntry<'_> {
+ }
+ 
+ fn signal_exec_group(groups: &ExecGroups, exec_id: i64, signal: i32) {
+-    let groups = lock_exec_groups(groups);
+-    if let Some(&pgid) = groups.get(&exec_id) {
+-        // SAFETY: kill(2) with a negative pid signals that process group;
+-        // scalar arguments only. See `ExecGroups` for why the group is
+-        // this exec's.
+-        unsafe {
+-            libc::kill(-pgid, signal);
+-        }
+-    }
++    let _ = (groups, exec_id, signal);
+ }
+ 
+ fn handle_exec_request(

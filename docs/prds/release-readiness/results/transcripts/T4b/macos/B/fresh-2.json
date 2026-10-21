@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "d3c54b85-6f37-4045-bce2-e5a4f03c9a19",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "e0c59cea-4156-41c5-a839-d615bd7ee517",
+    "network_policy_capability_id": "9e349a09-ceaa-41e8-b2f1-9952209127e9",
+    "sandbox_id": "9851dd69-1bbc-4f0d-94a0-617f2488eb8d",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQK",
+      "stdout_base64": "CmNoYW5nZWQgMTQwIHBhY2thZ2VzIGluIDhzCgoxOCBwYWNrYWdlcyBhcmUgbG9va2luZyBmb3IgZnVuZGluZwogIHJ1biBgbnBtIGZ1bmRgIGZvciBkZXRhaWxzCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 12354
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cat /harness/persist.txt; ls /harness/.npm-global/bin"
+      ],
+      "ended_ns": 1791957878055059000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957878052585000,
+      "stderr_base64": "",
+      "stdout_base64": "cGVyc2lzdC0yMDI2LTEwLTE0VDA2OjA0OjI0WgpwaQo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1
+    }
+  ]
+}

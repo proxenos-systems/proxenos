@@ -43,7 +43,7 @@ use crate::backend::control_host::{
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
@@ -937,6 +937,7 @@ impl NativeMacOsVmBackend {
             super::cmdline::GuestCmdlineShape::MacOsVm,
             sandbox_id,
             &nonce_hex,
+            spec.limits.pids_max,
             &plan.literal_env,
             &plan.mount_tokens,
         )?;
@@ -1353,7 +1354,20 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        self.control.exec_in(pass, sandbox_id, command).await
+        self.exec_in_until(pass, sandbox_id, command, ExecStop::new())
+            .await
+    }
+
+    /// [`Self::exec_in`] that also ends the exec when `stop` fires
+    /// (`owed/release-readiness/t13/03`; `ControlHost::exec_in` has the rules).
+    pub async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.control.exec_in(pass, sandbox_id, command, stop).await
     }
 
     /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
@@ -1993,6 +2007,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "vm-config-test".into(),
         };
@@ -2631,6 +2646,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "plan-test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "plan-test".into(),
         }
@@ -2712,7 +2728,7 @@ mod tests {
                     &plan_spec(vec![mount], NetworkingMode::None, vec![]),
                 );
                 assert!(
-                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                    matches!(result, Err(SandboxError::InvalidSpec(ref message))
                         if message.contains(needle)),
                     "{guest}: the create plan must refuse before any AVF call"
                 );
@@ -3359,7 +3375,7 @@ mod tests {
                 let expected =
                     super::super::check_guest_mount_path(std::path::Path::new(guest)).unwrap_err();
                 assert!(
-                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                    matches!(result, Err(SandboxError::InvalidSpec(ref message))
                         if message == &expected),
                     "{guest:?}: {result:?}"
                 );
@@ -3435,7 +3451,7 @@ mod tests {
             for mount in mounts {
                 let spec = plan_spec(vec![mount.clone()], NetworkingMode::None, vec![]);
                 match backend.plan_create(id, &spec) {
-                    Err(SandboxError::FeatureUnsupported(message)) if message.contains(rule) => {}
+                    Err(SandboxError::InvalidSpec(message)) if message.contains(rule) => {}
                     Err(other) => panic!("{guest:?} {mount:?}: wrong refusal {other:?}"),
                     Ok(plan) => panic!(
                         "{guest:?} {mount:?}: must be refused naming {rule}; the plan carried {:?}",

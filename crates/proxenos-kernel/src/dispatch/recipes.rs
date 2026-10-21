@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4).
+//! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4), and the
+//! in-place update, tag 104 (release-readiness T13).
 
 use super::*;
+use crate::harness_folder::HarnessFolderError;
 
 // =============================================================================
 // v1.0/phase-4: harness-recipe management + launch handlers
@@ -112,7 +114,8 @@ pub(crate) fn recipe_error_wire_code(err: &RecipeError) -> (&'static str, String
         | RecipeError::InvalidEncoding(m)
         | RecipeError::InvalidLaunchParams(m)
         | RecipeError::Unsupported(m)
-        | RecipeError::Conflict(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
+        | RecipeError::Conflict(m)
+        | RecipeError::Stale(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
         RecipeError::InvalidGuestPath(m) => (error_codes::BAD_REQUEST, m.clone()),
         RecipeError::NotFound(m) => (error_codes::NOT_FOUND, format!("{m} not found")),
         // A bad embedded NetworkPolicy / CredentialOperation in the
@@ -169,6 +172,7 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         e @ RecipeLaunchError::FleetSeatNeedsArmedSeat { .. } => {
             (error_codes::BAD_REQUEST, e.to_string())
         }
+        RecipeLaunchError::HarnessFolder(e) => harness_folder_error_wire_code(e),
         RecipeLaunchError::Recipe(e) => recipe_error_wire_code(e),
         RecipeLaunchError::Capability(e) => capability_error_wire_code(e),
         // A recipe-declared credential handle could not be issued (missing /
@@ -194,6 +198,29 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
             )
         }
     }
+}
+
+/// The managed harness folder's refusals (release-readiness `future/0141`
+/// B-lite). Each names what to change and, where it helps, the explicit
+/// harness path that bypasses the managed folder. What the caller can fix (a
+/// name, a case sibling, a path, a holder to destroy) is `bad_request`, like a
+/// disabled recipe; what only the daemon's own configuration or state can fix
+/// — an unconfigured collection, a collection overlapping the state or
+/// runtime directory, an unreadable holder — is `unavailable`; a filesystem
+/// failure is `internal`.
+fn harness_folder_error_wire_code(err: &HarnessFolderError) -> (&'static str, String) {
+    let code = match err {
+        HarnessFolderError::CollectionUnavailable(_)
+        | HarnessFolderError::Placement { .. }
+        | HarnessFolderError::HolderUnconfirmed { .. } => error_codes::UNAVAILABLE,
+        HarnessFolderError::Io { .. } => error_codes::INTERNAL,
+        // The image arm's re-cast keeps the inner refusal's class.
+        HarnessFolderError::ForImage { inner } => {
+            return (harness_folder_error_wire_code(inner).0, err.to_string());
+        }
+        _ => error_codes::BAD_REQUEST,
+    };
+    (code, err.to_string())
 }
 
 /// Tag-60 (v1.0/phase-3, resolved at v1.0/4.5): return the `NetworkPolicy` a
@@ -357,10 +384,105 @@ pub(crate) async fn handle_remove_recipe(
     };
     match registry.remove_recipe(&id, session_id).await {
         Ok(()) => {
+            // release-readiness T13 (R-8): name the folder the remove leaves
+            // behind, by THIS daemon's collection. A stat, possibly on a
+            // network mount: off the async worker (the launch's rule).
+            let kept_harness_folder = match kernel.harness_collection.get() {
+                Some(Ok(collection)) => {
+                    let collection = collection.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::harness_folder::kept_payload(&collection, &id)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+                }
+                _ => String::new(),
+            };
             conn.send(&proto::ServerFrame {
                 request_id,
                 body: Some(proto::server_frame::Body::RemoveRecipe(
-                    proto::RemoveRecipeResponse {},
+                    proto::RemoveRecipeResponse {
+                        kept_harness_folder,
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+/// Handles `UpdateRecipe` (tag 104, release-readiness T13): a
+/// `RecipeManage`-gated write updating the recipe `recipe.id` names IN PLACE,
+/// a compare-and-swap on `expected_content_hash`. The decode here is
+/// structural; the registry runs the full validation and the writer rules,
+/// and appends `recipe.updated`.
+pub(crate) async fn handle_update_recipe(
+    ctx: &mut DispatchCtx<'_>,
+    req: proto::UpdateRecipeRequest,
+) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
+    if !gate_recipe_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "update_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    let Some(recipe_proto) = req.recipe else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe is required",
+        )
+        .await?;
+        return Ok(());
+    };
+    if req.expected_content_hash.is_empty() {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "expected_content_hash is required: the content hash of the recipe as loaded",
+        )
+        .await?;
+        return Ok(());
+    }
+    // The id names the target and must parse (an empty one does not); the
+    // registry finds the row by it, so it cannot differ from the row's.
+    let recipe = match recipe_codec::proto_to_recipe(recipe_proto) {
+        Ok(r) => r,
+        Err(e) => return map_recipe_error_to_wire(conn, request_id, e).await,
+    };
+    match registry
+        .update_recipe(recipe, &req.expected_content_hash, session_id)
+        .await
+    {
+        Ok(recipe_content_hash) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::UpdateRecipe(
+                    proto::UpdateRecipeResponse {
+                        recipe_content_hash,
+                    },
                 )),
             })
             .await?;
@@ -474,26 +596,51 @@ pub(crate) async fn handle_get_recipe(
 /// `launch_recipe_operation` (`RecipeManage` gate + capability pre-issuance
 /// included, at execution) and answers on the connection; tag 92 is the
 /// submit door over the same operation.
+///
+/// The setup command is awaited inline, so the connection is watched
+/// meanwhile ([`await_watching_client`], `owed/release-readiness/t13/03`):
+/// returns `Some` when the client went away (or the daemon is shutting
+/// down) before the launch ended, having written nothing.
 pub(crate) async fn handle_launch_recipe(
     ctx: &mut DispatchCtx<'_>,
     req: proto::LaunchRecipeRequest,
-) -> Result<(), KernelError> {
+) -> Result<Option<ExecStopCause>, KernelError> {
     let kernel: &Kernel = ctx.kernel;
     let conn = &mut *ctx.conn;
     let request_id = ctx.request_id;
     let user_id = ctx.user.id;
     let session_id = ctx.session_id;
-    match launch_recipe_operation(kernel, user_id, session_id, req).await? {
-        Ok(resp) => {
-            conn.send(&proto::ServerFrame {
-                request_id,
-                body: Some(proto::server_frame::Body::LaunchRecipe(resp)),
-            })
-            .await?;
+    let stop = ExecStop::new();
+    let (outcome, gone) = await_watching_client(
+        conn,
+        ctx.shutdown,
+        &stop,
+        launch_recipe_operation(kernel, user_id, session_id, req, stop.clone()),
+    )
+    .await;
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        // Nobody to answer; a kernel fault is still worth a line.
+        Err(e) if gone.is_some() => {
+            tracing::warn!(error = %e, "launch_recipe: kernel error after its watch fired");
+            return Ok(gone);
         }
-        Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
-    }
-    Ok(())
+        Err(e) => return Err(e),
+    };
+    answer_after_watch(gone, &stop, async {
+        match outcome {
+            Ok(resp) => {
+                conn.send(&proto::ServerFrame {
+                    request_id,
+                    body: Some(proto::server_frame::Body::LaunchRecipe(resp)),
+                })
+                .await?;
+            }
+            Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -528,6 +675,20 @@ mod tests {
                 E::Conflict("recipe name taken"),
                 error_codes::BAD_REQUEST,
                 "recipe name taken",
+            ),
+            // release-readiness T13: a lost compare-and-swap is the caller's
+            // to retry, never a server fault.
+            (
+                E::Stale("the recipe changed since it was loaded"),
+                error_codes::BAD_REQUEST,
+                "the recipe changed since it was loaded",
+            ),
+            // The remove door's own text (`STALE_REMOVE`), through the same
+            // mapping both doors call.
+            (
+                E::Stale("the recipe changed while it was being removed; send the remove again"),
+                error_codes::BAD_REQUEST,
+                "the recipe changed while it was being removed; send the remove again",
             ),
             (
                 E::NotFound("recipe"),
@@ -615,5 +776,86 @@ mod tests {
         assert_eq!(code, error_codes::INTERNAL);
         assert!(msg.contains("exit"), "{msg}");
         assert!(msg.contains("npm ERR!"), "{msg}");
+
+        // The managed harness folder's refusals (0141 B-lite): client-correctable
+        // ones are bad_request; the host's own state is unavailable/internal.
+        use crate::harness_folder::HarnessFolderError as H;
+        use proxenos_recipes::harness_folder::CollectionUnavailable;
+        let folder = std::path::PathBuf::from("/h/.proxenos/recipes/pi/harness");
+        let holder = proxenos_types::SandboxId(Uuid::nil());
+        let folder_cases: Vec<(H, &str, &str)> = vec![
+            // release-readiness T13 (R-12): the collection refusal's two
+            // new shapes are the caller's to fix.
+            (
+                H::ManagedCollectionPath {
+                    role: "workspace",
+                    collection: "/h/.proxenos/recipes".into(),
+                },
+                error_codes::BAD_REQUEST,
+                "a workspace path inside the managed harness collection",
+            ),
+            (
+                H::ContainsCollection {
+                    role: "workspace",
+                    path: "/h".into(),
+                    collection: "/h/.proxenos/recipes".into(),
+                },
+                error_codes::BAD_REQUEST,
+                "choose a folder that does not contain /h/.proxenos/recipes",
+            ),
+            (
+                H::InUse {
+                    path: folder.clone(),
+                    holder,
+                },
+                error_codes::BAD_REQUEST,
+                "destroy it first",
+            ),
+            (
+                H::CollectionUnavailable(CollectionUnavailable::NoHome),
+                error_codes::UNAVAILABLE,
+                "HOME is not set",
+            ),
+            (
+                H::HolderUnconfirmed {
+                    path: folder.clone(),
+                    holder,
+                    reason: "store".into(),
+                },
+                error_codes::UNAVAILABLE,
+                "may be in use",
+            ),
+            (
+                H::NotPrivate {
+                    path: folder.clone(),
+                    mode: 0o755,
+                    created_here: false,
+                },
+                error_codes::BAD_REQUEST,
+                "chmod 700",
+            ),
+            (
+                H::Placement {
+                    collection: "/h/.proxenos/recipes".into(),
+                    which: "state directory",
+                    dir: "/h/.proxenos".into(),
+                },
+                error_codes::UNAVAILABLE,
+                "overlaps the daemon's state directory",
+            ),
+            (
+                H::Io {
+                    path: folder,
+                    source: std::io::Error::other("disk"),
+                },
+                error_codes::INTERNAL,
+                "could not prepare",
+            ),
+        ];
+        for (err, want_code, needle) in folder_cases {
+            let (code, msg) = recipe_launch_error_wire_code(&E::HarnessFolder(err));
+            assert_eq!(code, want_code, "{msg}");
+            assert!(msg.contains(needle), "{msg}");
+        }
     }
 }

@@ -13,7 +13,11 @@
 > **Related:** `docs/future/0069` (the restore drill that surfaced it),
 > `docs/prds/gortyn/results/restore-drill-0069.md`, ADR 0014 (re-pair),
 > `ios/tools/assert-bounded-egress.sh` (SIGNING_FILES),
-> `tools/fleet/test-mesh.md` → "Re-pair after the iPad is lost or erased".
+> `tools/fleet/test-mesh.md` → "Re-pair after the iPad is lost or erased",
+> the release-readiness T8 PRD
+> ([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md)
+> §D3, the purchase binding): re-pair moves a purchase through the counted
+> restore-only rebind.
 
 ## What was observed
 

@@ -109,3 +109,5 @@ jobs:
           name: fuzz-artifacts-${{ matrix.target }}-${{ github.run_id }}
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
+          # Two weekly explore cycles to fetch a crash; the repo default is 90 days.
+          retention-days: 14

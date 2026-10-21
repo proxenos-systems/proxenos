@@ -10,9 +10,9 @@ serves the Actions API responses and logs every call; it never contacts
 GitHub. The expectations below are this file's own statement of the rule,
 never read back from the workflow, so an edit to either side shows up as a
 failed row. Structural assertions pin what the rows cannot reach: the needs
-list is every job except the main-only producers, those producers stay
-main-gated and independent of preflight, and the job guards, permissions and
-cache settings the verdict relies on.
+list is every job except the producers, those producers stay gated to a
+dispatch on main and independent of preflight, and the job guards,
+permissions and cache settings the verdict relies on.
 """
 import difflib
 import itertools
@@ -25,18 +25,29 @@ import tempfile
 import textwrap
 
 WORKFLOW = Path(".github/workflows/ci.yml")
-# Main-only and slow (60-90 min); verify-close.sh judges them on the push run.
+# Dispatch-on-main only and slow (60-90 min); verify-close.sh judges them on the
+# close commit's workflow_dispatch run.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows", "bundle-sbom",
              "guest-image-macos", "guest-image-windows"}
 # Run on every push to main (Q8: they refresh main's caches; linux-app-build's
 # push run is also the optimized AppImage build, PRs building it unoptimized),
 # so they must succeed even when preflight skips a post-merge push.
 PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
+# The Firecracker guest is mandatory there too: its push run saves main's
+# kernel cache, which every PR and queue entry restores.
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
                     "review-probe", "ios", "factor-helper")
+# Not run on pull requests (operator ruling 2026-10-14): may be skipped there,
+# never failed or cancelled; required on merge_group and on a push with run=true
+# (a direct merge, the queue-off rollback).
+NOT_ON_PR = ("msrv",)
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
+PRODUCER_GUARD = "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"
+# The Firecracker guest: every event, except a dispatch off main (which
+# builds nothing).
+GUEST_IMAGE_GUARD = "github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
 NEEDS = MANDATORY_ON_PUSH + MAY_SKIP_ON_PUSH
@@ -133,7 +144,7 @@ def structure(text, all_jobs):
     check("producers-exist", PRODUCERS <= set(all_jobs), f"{sorted(PRODUCERS - set(all_jobs))}")
     for producer in sorted(PRODUCERS & set(all_jobs)):
         block = all_jobs[producer]
-        check(f"producer-{producer}-main-only", job_key(block, "if") == "github.ref == 'refs/heads/main'",
+        check(f"producer-{producer}-dispatch-on-main-only", job_key(block, "if") == PRODUCER_GUARD,
               f"if: {job_key(block, 'if')}")
         chain, todo = set(), [producer]
         while todo:
@@ -143,7 +154,9 @@ def structure(text, all_jobs):
                     todo.append(dep)
         check(f"producer-{producer}-no-preflight", "preflight" not in chain, f"needs chain {sorted(chain)}")
         check(f"producer-{producer}-cache-untouched", "save-if" not in block)
-    check("gate-always", job_key(gate, "if") == "always()", f"if: {job_key(gate, 'if')}")
+    # A dispatch tests and merges nothing; its outcome is its producers'.
+    check("gate-always-but-dispatch", job_key(gate, "if") == "always() && github.event_name != 'workflow_dispatch'",
+          f"if: {job_key(gate, 'if')}")
     check("gate-hosted", job_key(gate, "runs-on") == "ubuntu-latest", f"runs-on: {job_key(gate, 'runs-on')}")
     check("gate-no-display-name", job_key(gate, "name") is None,
           "a `name:` would rename the check the ruleset and preflight look up")
@@ -162,10 +175,11 @@ def structure(text, all_jobs):
     cleanup = WORKFLOW.with_name("cache-cleanup.yml").read_text()
     check("cache-budget-main-scope", "# becomes (open PRs x their caches) + main's caches," in cleanup)
 
-    # The triggers: the queue's run, beside the PR and main-push runs.
+    # The triggers: the queue's run, beside the PR and main-push runs, and the
+    # on-demand dispatch that carries the producers.
     triggers = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
     for trigger in ("  push:\n    branches: [main]\n", "  pull_request:\n",
-                    "  merge_group:\n    types: [checks_requested]\n"):
+                    "  merge_group:\n    types: [checks_requested]\n", "  workflow_dispatch:\n"):
         check(f"trigger-{trigger.split(':')[0].strip()}", trigger in triggers + "\n", triggers)
 
     # Every lane behind preflight keeps `needs: preflight`, so a failed
@@ -178,10 +192,23 @@ def structure(text, all_jobs):
         check(f"guard-{name}-needs-preflight", "preflight" in needs_of(block), f"needs {needs_of(block)}")
         if name in PUSH_LANES:
             check(f"guard-{name}-admits-push", guard == f"{PREFLIGHT_RUN} || github.event_name == 'push'", guard)
+        elif name in NOT_ON_PR:
+            check(f"guard-{name}-queue-and-push", guard == f"{PREFLIGHT_RUN} && (github.event_name == 'merge_group' "
+                  "|| github.event_name == 'push')", guard)
         else:
             check(f"guard-{name}-preflight-only", PREFLIGHT_RUN in guard and "event_name" not in guard
                   and "always()" not in guard, guard)
-    check("guard-guest-image-unconditional", job_key(all_jobs["guest-image-firecracker"], "if") is None)
+    guest = all_jobs["guest-image-firecracker"]
+    check("guard-guest-image-all-but-dispatch-off-main", job_key(guest, "if") == GUEST_IMAGE_GUARD
+          and needs_of(guest) == [], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
+
+    # A dispatch never cancels another dispatch's in-flight producers; every
+    # other run keeps newest-wins within its group, and main's group is per
+    # event and commit.
+    check("concurrency-dispatch-never-cancels",
+          "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && "
+          "format('{0}-{1}', github.event_name, github.sha) || github.ref }}\n"
+          "  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}\n" in text)
 
     # Queue runs restore main's caches and write none; producers are untouched.
     repeated = ("      - uses: Swatinem/rust-cache@v2\n        with:\n          " + SAVE_IF + "\n"
@@ -360,7 +387,8 @@ def structure(text, all_jobs):
     decide = step(pre, "- id: decide")
     check("preflight-decide-env", env_of(decide) == {"EVENT": "${{ github.event_name }}",
                                                      "SHA": "${{ github.sha }}",
-                                                     "REPO": "${{ github.repository }}"}, repr(env_of(decide)))
+                                                     "REPO": "${{ github.repository }}",
+                                                     "REF": "${{ github.ref }}"}, repr(env_of(decide)))
 
     # The linux lane never passes a suite by skipping it: each REQUIRE turns
     # that suite's DEFERRED/skip exits into failures, on both runner kinds.
@@ -406,7 +434,10 @@ def verdict_rows(gate):
         verdict_row(f"{event}-all-success", True, needs_json(), event)
         for need in NEEDS:
             for bad in ("failure", "cancelled", "skipped", "neutral"):
-                verdict_row(f"{event}-{need}-{bad}", False, needs_json(**{need: bad}), event)
+                # msrv skipped on a pull_request passes; on merge_group, or on a
+                # push preflight could not prove tested (run=true), it fails.
+                allowed = bad == "skipped" and need in NOT_ON_PR and event == "pull_request"
+                verdict_row(f"{event}-{need}-{bad}", allowed, needs_json(**{need: bad}), event)
         for label, run in (("absent", None), ("empty", ""), ("upper", "TRUE"), ("garbage", "yes"),
                            ("bool", True), ("null", "null")):
             verdict_row(f"{event}-run-{label}", False, needs_json(run=run), event)
@@ -416,6 +447,22 @@ def verdict_rows(gate):
                         needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH}),
                         event, "refs/heads/main")
     verdict_row("malformed-needs", False, "not json{", "pull_request")
+    # The ruling's rows, spelled out beside the loop that also makes them.
+    verdict_row("pr-msrv-skipped-green", True, needs_json(msrv="skipped"), "pull_request")
+    verdict_row("queue-msrv-skipped-red", False, needs_json(msrv="skipped"), "merge_group")
+    verdict_row("queue-msrv-success-green", True, needs_json(msrv="success"), "merge_group")
+    verdict_row("direct-merge-msrv-skipped-red", False, needs_json(msrv="skipped"), "push")
+    verdict_row("direct-merge-msrv-success-green", True, needs_json(msrv="success"), "push")
+    verdict_row("push-skip-guest-image-skipped-red", False,
+                needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH + ("guest-image-firecracker",)}),
+                "push")
+    verdict_row("direct-merge-guest-image-skipped-red", False, needs_json(**{"guest-image-firecracker": "skipped"}),
+                "push")
+    # Only the job guard keeps a dispatch out: the verdict itself refuses
+    # run=false there, so dropping the guard cannot pass a dispatch silently.
+    verdict_row("dispatch-run-false-red", False,
+                needs_json(run="false", **{n: "skipped" for n in NEEDS if n != "preflight"}),
+                "workflow_dispatch", "refs/heads/main")
     verdict_row("push-other-branch-run-false", False,
                 needs_json(run="false", **{n: "skipped" for n in MAY_SKIP_ON_PUSH}), "push", "refs/heads/other")
 
@@ -519,17 +566,21 @@ def preflight_rows(all_jobs, root):
     def jobs_of(*items):
         return {"total_count": len(items), "jobs": list(items)}
 
-    def row(name, want, sha, event="push", says=(), gh=None, warns=False, gh_calls=None):
+    # want None: the step must FAIL, write no output and name itself with ::error::.
+    def row(name, want, sha, event="push", says=(), gh=None, warns=False, gh_calls=None, ref=None):
         fixture.write_text(json.dumps(gh or {}))
         calls.write_text("")
         output.write_text("")
         run_env = dict(env, PATH=str(bin_dir) + os.pathsep + env["PATH"], GH_CASE=str(fixture),
                        GH_LOG=str(calls), GITHUB_OUTPUT=str(output), GH_TOKEN="fake",
-                       EVENT=event, SHA=sha, REPO=REPO)
+                       EVENT=event, SHA=sha, REPO=REPO, REF=ref or CONTEXTS.get(event, "refs/heads/main"))
         result = subprocess.run(["bash", "-c", script], cwd=repo, env=run_env, capture_output=True, text=True)
         log = result.stdout + result.stderr
         problems = []
-        if result.returncode != 0 or output.read_text() != f"run={str(want).lower()}\n":
+        if want is None:
+            if result.returncode == 0 or output.read_text() != "" or "::error::" not in log:
+                problems.append(f"want a failure: exit {result.returncode}, output {output.read_text()!r}")
+        elif result.returncode != 0 or output.read_text() != f"run={str(want).lower()}\n":
             problems.append(f"exit {result.returncode}, output {output.read_text()!r}, want run={want}")
         for text in says:
             if text not in log:
@@ -557,6 +608,14 @@ def preflight_rows(all_jobs, root):
 
     row("pull-request-runs", True, differs, event="pull_request", gh_calls=[])
     row("merge-group-runs", True, differs, event="merge_group", gh_calls=[])
+    # A dispatch carries the producers only, whatever the commit's history.
+    for label, sha in (("tree-equal", same), ("tree-differs", differs), ("direct", direct)):
+        row(f"dispatch-{label}-skips", False, sha, event="workflow_dispatch",
+            says=("workflow_dispatch on main — the bundle producers only",), gh_calls=[])
+    # Off main the producers skip, so the run would be green and build nothing.
+    for label, ref in (("branch", "refs/heads/feat/x"), ("tag", "refs/tags/v0.29.0")):
+        row(f"dispatch-off-main-{label}-fails", None, same, event="workflow_dispatch", ref=ref,
+            says=(ref, "gh workflow run ci.yml --ref main"), gh_calls=[])
     row("queue-green-skips", False, differs, says=("merge_group run 101 passed ci-gate",),
         gh=green, gh_calls=[runs_url, jobs_url])
     row("no-queue-run-tree-equal-skips", False, same, says=(fall + same, "Merge tree == tested"))
@@ -625,7 +684,20 @@ def directive_rows(all_jobs, root):
         "BASE": "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}",
         "HEAD_SHA": "${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}",
         "TITLE": "${{ github.event.pull_request.title }}"}, repr(env_of(gate_step)))
-    check("directive-full-history", "fetch-depth: ${{ github.event_name == 'push' && 2 || 0 }}" in pre)
+    # The checkout depth, evaluated with GitHub's `&&`/`||` (each returns an
+    # operand; 0 is falsy, so a `cond && 0 ||` arm falls through): a PR and a
+    # queue entry need all of history, a push the merge and its parents, a
+    # dispatch nothing.
+    depth = re.search(r"^          fetch-depth: \$\{\{ (.*) \}\}$", pre, re.M)
+    arms = re.fullmatch(r"((?:github\.event_name == '\w+' && \d+ \|\| )+)(\d+)", depth.group(1)) if depth else None
+    def fetch_depth(event):
+        for name, value in re.findall(r"github\.event_name == '(\w+)' && (\d+) \|\| ", arms.group(1)):
+            if name == event and int(value):
+                return int(value)
+        return int(arms.group(2))
+    for event, want in (("pull_request", 0), ("merge_group", 0), ("push", 2), ("workflow_dispatch", 1)):
+        got = fetch_depth(event) if arms else None
+        check(f"directive-fetch-depth-{event}", got == want, f"{depth.group(0) if depth else 'no fetch-depth'}: {got}")
     script = run_script(gate_step)
     env = git_env(root)
     repo = root / "scan"

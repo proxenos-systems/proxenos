@@ -1,0 +1,30 @@
+# owed/release-readiness/t7/07 — a long runtime directory fails sandbox create as an untyped error
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** low
+> **Owed-because:** cost
+> **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: file it and fold it into the refusal-legibility batch, future/0214; no gate of its own)
+
+## The gap
+
+The per-sandbox control socket is bound under the runtime directory
+(`crates/proxenos-sandbox/src/backend/native_linux.rs`, `bind_control_socket`, ~:1595-1602). When
+that path exceeds the platform's `sockaddr_un.sun_path` limit, the bind fails and create returns a
+raw `internal` (`bind control socket: path must be shorter than SUN_LEN`); the cause shows only in
+the daemon log. Seen on odin on 2026-10-18 (the NativeVm harness-home measurement): a proxd whose
+runtime directory was about 46 characters failed a container create; 32 characters worked.
+
+The sandboxing invariant asks for the opposite: a host missing a prerequisite is reported at startup
+and create refuses typed (`unavailable` plus the fix).
+
+## Bounds
+
+- Default runtime directories (`/run/user/<uid>`) are short, so this mostly bites custom or test
+  setups. Whether the AVF, Firecracker and HCS listeners have the same exposure is unmeasured.
+
+## Candidate fix (unverified)
+
+The host agent door's precedent: an early check of the longest socket path the daemon will bind
+against `SUN_PATH_LEN` (`crates/proxenos-daemon/src/config.rs:510-530`, `:779`), refused before any
+state is touched with a message naming the fix (a shorter runtime directory). Carried by the T13
+refusal-legibility batch (future/0214) when it dispatches.

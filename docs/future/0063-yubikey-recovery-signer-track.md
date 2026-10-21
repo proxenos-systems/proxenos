@@ -83,3 +83,7 @@ terms (generation → transit → storage → use, all hardware-held).
   PIN as a blast-radius gate rather than an approval tier);
   `future/0097` (fleet revocation at the screenless tier, and the
   set-vs-lift asymmetry).
+- The release-readiness T8 PRD
+  ([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md)
+  §D3, the purchase binding): a successor grant should also authorize the
+  entitlement rebind (the uncounted path).

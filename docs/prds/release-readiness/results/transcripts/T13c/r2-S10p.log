@@ -1,0 +1,61 @@
+   Compiling proxenos-kernel v0.29.0 (<worktree>/crates/proxenos-kernel)
+warning: unused variable: `stop`
+  --> crates/proxenos-kernel/src/dispatch/shared.rs:71:5
+   |
+71 |     stop: &ExecStop,
+   |     ^^^^ help: if this is intentional, prefix it with an underscore: `_stop`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `proxenos-kernel` (lib) generated 1 warning (run `cargo fix --lib -p proxenos-kernel` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.09s
+────────────
+ Nextest run ID b94be5f7-b8b2-4cc8-957c-76c7e0503ce0 with nextest profile: default
+    Starting 2 tests across 1 binary (163 tests skipped)
+        FAIL [   0.059s] (1/2) proxenos-kernel::integration recipe_dispatch::a_shutdown_mid_setup_stops_it_and_answers_only_unavailable
+  stdout ───
+
+    running 1 test
+    test recipe_dispatch::a_shutdown_mid_setup_stops_it_and_answers_only_unavailable ... FAILED
+
+    failures:
+
+    failures:
+        recipe_dispatch::a_shutdown_mid_setup_stops_it_and_answers_only_unavailable
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 164 filtered out; finished in 0.05s
+
+  stderr ───
+
+    thread 'recipe_dispatch::a_shutdown_mid_setup_stops_it_and_answers_only_unavailable' (28699815) panicked at crates/proxenos-kernel/tests/integration/handshake.rs:1482:5:
+    assertion `left == right` failed
+      left: 4
+     right: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.185s] (2/2) proxenos-kernel::integration sandbox::a_shutdown_mid_exec_stops_it_and_closes_the_session
+  stdout ───
+
+    running 1 test
+    test sandbox::a_shutdown_mid_exec_stops_it_and_closes_the_session ... FAILED
+
+    failures:
+
+    failures:
+        sandbox::a_shutdown_mid_exec_stops_it_and_closes_the_session
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 164 filtered out; finished in 0.17s
+
+  stderr ───
+
+    thread 'sandbox::a_shutdown_mid_exec_stops_it_and_closes_the_session' (28699816) panicked at crates/proxenos-kernel/tests/integration/handshake.rs:1482:5:
+    assertion `left == right` failed
+      left: 5
+     right: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.187s] 2 tests run: 0 passed, 2 failed, 163 skipped
+        FAIL [   0.059s] (1/2) proxenos-kernel::integration recipe_dispatch::a_shutdown_mid_setup_stops_it_and_answers_only_unavailable
+        FAIL [   0.185s] (2/2) proxenos-kernel::integration sandbox::a_shutdown_mid_exec_stops_it_and_closes_the_session
+error: test run failed

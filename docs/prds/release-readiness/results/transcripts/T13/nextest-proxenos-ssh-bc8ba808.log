@@ -1,0 +1,692 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+────────────
+ Nextest run ID b533c765-ce43-4d5d-aed1-6c3466ba4d42 with nextest profile: default
+    Starting 75 tests across 2 binaries
+        PASS [   0.022s] ( 1/75) proxenos-ssh::bin/proxenos-ssh dial::relay_tests::an_exact_limit_output_chunk_reaches_stdout
+  stdout ───
+
+    running 1 test
+    test dial::relay_tests::an_exact_limit_output_chunk_reaches_stdout ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+
+
+        PASS [   0.022s] ( 2/75) proxenos-ssh::bin/proxenos-ssh dial::relay_tests::an_oversize_output_chunk_ends_the_relay_before_the_stdout_queue
+  stdout ───
+
+    running 1 test
+    test dial::relay_tests::an_oversize_output_chunk_ends_the_relay_before_the_stdout_queue ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+
+
+        PASS [   0.011s] ( 3/75) proxenos-ssh::bin/proxenos-ssh dial::relay_tests::relay_ends_when_the_stdout_worker_dies_under_a_silent_target
+  stdout ───
+
+    running 1 test
+    test dial::relay_tests::relay_ends_when_the_stdout_worker_dies_under_a_silent_target ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+
+
+        PASS [   0.011s] ( 4/75) proxenos-ssh::bin/proxenos-ssh dial::relay_tests::relay_keeps_stdin_flowing_while_stdout_is_backpressured
+  stdout ───
+
+    running 1 test
+    test dial::relay_tests::relay_keeps_stdin_flowing_while_stdout_is_backpressured ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+
+
+        PASS [   0.006s] ( 5/75) proxenos-ssh::bin/proxenos-ssh dial::tests::known_hosts_bounds_a_connect_that_never_completes
+  stdout ───
+
+    running 1 test
+    test dial::tests::known_hosts_bounds_a_connect_that_never_completes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.006s] ( 6/75) proxenos-ssh::bin/proxenos-ssh dial::tests::dial_bounds_a_connect_that_never_completes
+  stdout ───
+
+    running 1 test
+    test dial::tests::dial_bounds_a_connect_that_never_completes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.005s] ( 7/75) proxenos-ssh::bin/proxenos-ssh dial::tests::output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more
+  stdout ───
+
+    running 1 test
+    test dial::tests::output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.026s] ( 8/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_forced_regenerate_names_a_daemon_flag_change
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_forced_regenerate_names_a_daemon_flag_change ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.02s
+
+  stderr ───
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpVbebyt/.ssh/config.d/proxenos regenerated with DIFFERENT daemon flags: "--state-dir \"/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/\"" -> "". The hooks reach the daemon these flags name; re-run with the flags this seat needs if that was not intended.
+
+        PASS [   0.005s] ( 9/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_moved_include_preserves_every_other_byte_and_terminates_the_line
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_moved_include_preserves_every_other_byte_and_terminates_the_line ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.029s] (10/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_forced_regenerate_names_an_identity_agent_flip_in_both_directions
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_forced_regenerate_names_an_identity_agent_flip_in_both_directions ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.02s
+
+  stderr ───
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpARiaSx/.ssh/config.d/proxenos now points OpenSSH at the Proxenos host agent door for hosts named `*.mesh` (IdentityAgent "/run/user/1000/proxenos-1000-agent.sock"): your own ssh-agent no longer serves those hosts.
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpARiaSx/.ssh/config.d/proxenos regenerated WITHOUT --identity-agent: the IdentityAgent line ("/run/user/1000/proxenos-1000-agent.sock") is gone and your own ssh-agent serves `*.mesh` hosts again. Re-run with --identity-agent if that was not intended.
+
+        PASS [   0.005s] (11/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_path_flag_that_would_make_the_include_cwd_dependent_is_refused
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_path_flag_that_would_make_the_include_cwd_dependent_is_refused ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.005s] (12/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_pre_fix_include_is_read_as_ours_on_both_platforms
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_pre_fix_include_is_read_as_ours_on_both_platforms ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.018s] (13/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_quoted_host_keyword_still_opens_a_block
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_quoted_host_keyword_still_opens_a_block ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+
+
+        PASS [   0.010s] (14/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_refused_regenerate_says_nothing_and_an_unreadable_include_names_its_live_line
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_refused_regenerate_says_nothing_and_an_unreadable_include_names_its_live_line ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.041s] (15/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_plain_enable_upgrades_only_the_exact_pre_fix_include_it_would_write
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_plain_enable_upgrades_only_the_exact_pre_fix_include_it_would_write ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.04s
+
+  stderr ───
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpMSdI98/.ssh/config.d/proxenos was written by an earlier proxenos-ssh, in a form in which a HostName holding `"` could break out of the hooks' `"%h"` — into the shell on OpenSSH 8.5–9.8, or into extra arguments on Windows; it has been updated.
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpYcGu2e/.ssh/config.d/proxenos was written by an earlier proxenos-ssh, in a form in which a HostName holding `"` could break out of the hooks' `"%h"` — into the shell on OpenSSH 8.5–9.8, or into extra arguments on Windows; it has been updated.
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpsPMqn8/.ssh/config.d/proxenos was written by an earlier proxenos-ssh, in a form in which a HostName holding `"` could break out of the hooks' `"%h"` — into the shell on OpenSSH 8.5–9.8, or into extra arguments on Windows; it has been updated.
+
+        PASS [   0.006s] (16/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_value_byte_openssh_keeps_is_never_dropped_before_the_comparison
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_value_byte_openssh_keeps_is_never_dropped_before_the_comparison ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.128s] (17/75) proxenos-ssh::cli help_names_the_three_hooks
+  stdout ───
+
+    running 1 test
+    test help_names_the_three_hooks ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.12s
+
+
+        PASS [   0.006s] (18/75) proxenos-ssh::bin/proxenos-ssh enable::tests::an_identity_agent_path_openssh_would_expand_or_split_is_refused
+  stdout ───
+
+    running 1 test
+    test enable::tests::an_identity_agent_path_openssh_would_expand_or_split_is_refused ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.006s] (19/75) proxenos-ssh::bin/proxenos-ssh enable::tests::an_include_that_does_not_reproduce_from_its_own_contents_is_never_read_as_ours
+  stdout ───
+
+    running 1 test
+    test enable::tests::an_include_that_does_not_reproduce_from_its_own_contents_is_never_read_as_ours ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.005s] (20/75) proxenos-ssh::bin/proxenos-ssh enable::tests::client_exe_is_this_absolute_existing_binary
+  stdout ───
+
+    running 1 test
+    test enable::tests::client_exe_is_this_absolute_existing_binary ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.005s] (21/75) proxenos-ssh::bin/proxenos-ssh enable::tests::door_standard_predicates_table
+  stdout ───
+
+    running 1 test
+    test enable::tests::door_standard_predicates_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.049s] (22/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_stale_include_asks_for_force_only_when_its_door_moved
+  stdout ───
+
+    running 1 test
+    test enable::tests::a_stale_include_asks_for_force_only_when_its_door_moved ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.04s
+
+
+        PASS [   0.006s] (23/75) proxenos-ssh::bin/proxenos-ssh enable::tests::each_quoting_form_renders_its_own_hook_argument_and_match_line
+  stdout ───
+
+    running 1 test
+    test enable::tests::each_quoting_form_renders_its_own_hook_argument_and_match_line ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.184s] (24/75) proxenos-ssh::cli a_forced_upgrade_over_mains_include_names_the_dropped_state_dir
+  stdout ───
+
+    running 1 test
+    test a_forced_upgrade_over_mains_include_names_the_dropped_state_dir ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.17s
+
+
+        PASS [   0.061s] (25/75) proxenos-ssh::bin/proxenos-ssh enable::tests::an_unremovable_stale_tmp_is_reported_as_such_not_as_a_create_failure
+  stdout ───
+
+    running 1 test
+    test enable::tests::an_unremovable_stale_tmp_is_reported_as_such_not_as_a_create_failure ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.05s
+
+
+        PASS [   0.203s] (26/75) proxenos-ssh::cli usage_errors_exit_2
+  stdout ───
+
+    running 1 test
+    test usage_errors_exit_2 ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.20s
+
+
+        PASS [   0.212s] (27/75) proxenos-ssh::cli an_unreachable_daemon_is_loud_on_both_doors
+  stdout ───
+
+    running 1 test
+    test an_unreachable_daemon_is_loud_on_both_doors ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.20s
+
+
+        PASS [   0.212s] (28/75) proxenos-ssh::cli a_door_path_the_renderer_accepts_is_never_announced_as_a_removal
+  stdout ───
+
+    running 1 test
+    test a_door_path_the_renderer_accepts_is_never_announced_as_a_removal ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.20s
+
+
+        PASS [   0.212s] (29/75) proxenos-ssh::cli a_failed_config_repair_reports_the_identity_agent_change_that_landed
+  stdout ───
+
+    running 1 test
+    test a_failed_config_repair_reports_the_identity_agent_change_that_landed ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.20s
+
+
+        PASS [   0.223s] (30/75) proxenos-ssh::cli a_non_uuid_token_answers_before_any_connect
+  stdout ───
+
+    running 1 test
+    test a_non_uuid_token_answers_before_any_connect ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.22s
+
+
+        PASS [   0.036s] (31/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_preflights_an_invalid_config_before_writing_the_include
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_preflights_an_invalid_config_before_writing_the_include ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.03s
+
+
+        PASS [   0.013s] (32/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_refuses_shell_active_executable_paths_before_touching_ssh
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_refuses_shell_active_executable_paths_before_touching_ssh ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+
+
+        PASS [   0.236s] (33/75) proxenos-ssh::cli after_the_end_of_options_an_appended_flag_is_a_usage_error_on_both_doors
+  stdout ───
+
+    running 1 test
+    test after_the_end_of_options_an_appended_flag_is_a_usage_error_on_both_doors ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.23s
+
+
+        PASS [   0.005s] (34/75) proxenos-ssh::bin/proxenos-ssh enable::tests::identity_agent_refuses_on_windows_and_without_a_door
+  stdout ───
+
+    running 1 test
+    test enable::tests::identity_agent_refuses_on_windows_and_without_a_door ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.068s] (35/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_does_not_globalize_a_buried_wildcard_include
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_does_not_globalize_a_buried_wildcard_include ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.06s
+
+
+        PASS [   0.006s] (36/75) proxenos-ssh::bin/proxenos-ssh enable::tests::keyword_and_value_splits_ssh_config_lines
+  stdout ───
+
+    running 1 test
+    test enable::tests::keyword_and_value_splits_ssh_config_lines ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.006s] (37/75) proxenos-ssh::bin/proxenos-ssh enable::tests::moved_door_table
+  stdout ───
+
+    running 1 test
+    test enable::tests::moved_door_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.265s] (38/75) proxenos-ssh::cli a_second_host_argument_is_a_usage_error_on_both_doors
+  stdout ───
+
+    running 1 test
+    test a_second_host_argument_is_a_usage_error_on_both_doors ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.26s
+
+
+        PASS [   0.074s] (39/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_moves_a_buried_include_and_leaves_the_rest_of_config_alone
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_moves_a_buried_include_and_leaves_the_rest_of_config_alone ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.07s
+
+
+        PASS [   0.266s] (40/75) proxenos-ssh::cli identity_agent_refuses_without_a_door_and_says_what_it_did_with_one
+  stdout ───
+
+    running 1 test
+    test identity_agent_refuses_without_a_door_and_says_what_it_did_with_one ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.26s
+
+
+        PASS [   0.266s] (41/75) proxenos-ssh::cli dial_warns_about_a_moved_door_and_proceeds
+  stdout ───
+
+    running 1 test
+    test dial_warns_about_a_moved_door_and_proceeds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.26s
+
+
+        PASS [   0.055s] (42/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_reads_through_managed_file_symlinks_when_nothing_needs_writing
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_reads_through_managed_file_symlinks_when_nothing_needs_writing ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.05s
+
+
+        PASS [   0.267s] (43/75) proxenos-ssh::cli force_names_a_daemon_flag_change_on_the_cli_stderr
+  stdout ───
+
+    running 1 test
+    test force_names_a_daemon_flag_change_on_the_cli_stderr ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.26s
+
+
+        PASS [   0.035s] (44/75) proxenos-ssh::bin/proxenos-ssh enable::tests::identity_agent_refuses_a_door_proxd_did_not_open
+  stdout ───
+
+    running 1 test
+    test enable::tests::identity_agent_refuses_a_door_proxd_did_not_open ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.03s
+
+
+        PASS [   0.022s] (45/75) proxenos-ssh::bin/proxenos-ssh enable::tests::moved_door_never_follows_a_symlink
+  stdout ───
+
+    running 1 test
+    test enable::tests::moved_door_never_follows_a_symlink ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.02s
+
+
+        PASS [   0.006s] (46/75) proxenos-ssh::bin/proxenos-ssh enable::tests::repair_include_table
+  stdout ───
+
+    running 1 test
+    test enable::tests::repair_include_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (47/75) proxenos-ssh::bin/proxenos-ssh enable::tests::parse_openssh_version_table
+  stdout ───
+
+    running 1 test
+    test enable::tests::parse_openssh_version_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.050s] (48/75) proxenos-ssh::bin/proxenos-ssh enable::tests::identity_agent_needs_the_doors_socket_beside_the_ipc_socket
+  stdout ───
+
+    running 1 test
+    test enable::tests::identity_agent_needs_the_doors_socket_beside_the_ipc_socket ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.04s
+
+
+        PASS [   0.006s] (49/75) proxenos-ssh::bin/proxenos-ssh enable::tests::ssh_dir_prefers_a_non_empty_home_then_userprofile_then_refuses
+  stdout ───
+
+    running 1 test
+    test enable::tests::ssh_dir_prefers_a_non_empty_home_then_userprofile_then_refuses ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.005s] (50/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_arm_command_enable_prints_is_the_daemons
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_arm_command_enable_prints_is_the_daemons ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (51/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_door_check_hands_the_predicates_the_lstat_facts
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_door_check_hands_the_predicates_the_lstat_facts ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.072s] (52/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_refuses_managed_file_symlinks_without_replacing_them
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_refuses_managed_file_symlinks_without_replacing_them ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.07s
+
+
+        PASS [   0.036s] (53/75) proxenos-ssh::bin/proxenos-ssh enable::tests::openssh_final_pass_applies_the_global_include_to_a_later_alias
+  stdout ───
+
+    running 1 test
+    test enable::tests::openssh_final_pass_applies_the_global_include_to_a_later_alias ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.03s
+
+
+        PASS [   0.121s] (54/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_creates_owner_only_paths_and_preserves_an_existing_config_mode
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_creates_owner_only_paths_and_preserves_an_existing_config_mode ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.12s
+
+
+        PASS [   0.072s] (55/75) proxenos-ssh::bin/proxenos-ssh enable::tests::enable_writes_then_reports_unchanged_and_refuses_a_drifted_include_without_force
+  stdout ───
+
+    running 1 test
+    test enable::tests::enable_writes_then_reports_unchanged_and_refuses_a_drifted_include_without_force ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.07s
+
+  stderr ───
+    warning: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/.tmpykxdUE/.ssh/config.d/proxenos replaced content this tool did not write, or could not read back exactly. What this call wrote: daemon flags "", and no IdentityAgent line. The previous contents were replaced, whatever they were. `ssh -G <host>.mesh` shows what ssh uses now. Re-run with the flags this seat needs, and with --identity-agent, if either was not intended.
+
+        PASS [   0.025s] (56/75) proxenos-ssh::bin/proxenos-ssh enable::tests::read_optional_passes_a_real_read_error_through
+  stdout ───
+
+    running 1 test
+    test enable::tests::read_optional_passes_a_real_read_error_through ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.02s
+
+
+        PASS [   0.292s] (57/75) proxenos-ssh::cli a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written
+  stdout ───
+
+    running 1 test
+    test a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.28s
+
+
+        PASS [   0.007s] (58/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_identity_agent_flip_names_each_direction_and_never_cries_wolf
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_identity_agent_flip_names_each_direction_and_never_cries_wolf ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (59/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_golden_include_under_identity_agent_gains_one_live_line_per_block
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_golden_include_under_identity_agent_gains_one_live_line_per_block ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (60/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_include_carries_the_daemon_flags_enable_was_invoked_with
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_include_carries_the_daemon_flags_enable_was_invoked_with ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (61/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.032s] (62/75) proxenos-ssh::bin/proxenos-ssh enable::tests::openssh_first_pass_block_beats_a_later_operator_proxycommand_for_a_direct_target
+  stdout ───
+
+    running 1 test
+    test enable::tests::openssh_first_pass_block_beats_a_later_operator_proxycommand_for_a_direct_target ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.02s
+
+
+        PASS [   0.047s] (63/75) proxenos-ssh::bin/proxenos-ssh enable::tests::openssh_enable_takes_the_door_back_from_a_top_level_identity_agent
+  stdout ───
+
+    running 1 test
+    test enable::tests::openssh_enable_takes_the_door_back_from_a_top_level_identity_agent ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.04s
+
+
+        PASS [   0.008s] (64/75) proxenos-ssh::bin/proxenos-ssh enable::tests::the_replaced_notice_names_the_old_flags_and_fits_the_platform
+  stdout ───
+
+    running 1 test
+    test enable::tests::the_replaced_notice_names_the_old_flags_and_fits_the_platform ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (65/75) proxenos-ssh::bin/proxenos-ssh enable::tests::written_renders_the_three_operator_lines
+  stdout ───
+
+    running 1 test
+    test enable::tests::written_renders_the_three_operator_lines ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (66/75) proxenos-ssh::bin/proxenos-ssh host_token::tests::every_accepted_form_canonicalizes_to_the_same_uuid
+  stdout ───
+
+    running 1 test
+    test host_token::tests::every_accepted_form_canonicalizes_to_the_same_uuid ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (67/75) proxenos-ssh::bin/proxenos-ssh host_token::tests::plain_host_allow_list_table
+  stdout ───
+
+    running 1 test
+    test host_token::tests::plain_host_allow_list_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (68/75) proxenos-ssh::bin/proxenos-ssh host_token::tests::the_mesh_suffix_strips_exactly_once_and_case_insensitively
+  stdout ───
+
+    running 1 test
+    test host_token::tests::the_mesh_suffix_strips_exactly_once_and_case_insensitively ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (69/75) proxenos-ssh::bin/proxenos-ssh host_token::tests::the_error_rows_refuse_with_the_operator_facing_message
+  stdout ───
+
+    running 1 test
+    test host_token::tests::the_error_rows_refuse_with_the_operator_facing_message ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+
+        PASS [   0.037s] (70/75) proxenos-ssh::bin/proxenos-ssh enable::tests::openssh_reads_the_identity_agent_path_back_verbatim
+  stdout ───
+
+    running 1 test
+    test enable::tests::openssh_reads_the_identity_agent_path_back_verbatim ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.03s
+
+
+        PASS [   0.309s] (71/75) proxenos-ssh::cli dial_warns_once_about_a_stale_include_and_proceeds
+  stdout ───
+
+    running 1 test
+    test dial_warns_once_about_a_stale_include_and_proceeds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.30s
+
+
+        PASS [   0.322s] (72/75) proxenos-ssh::cli force_reports_live_identity_agent_lines_in_openssh_syntax
+  stdout ───
+
+    running 1 test
+    test force_reports_live_identity_agent_lines_in_openssh_syntax ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.31s
+
+
+        PASS [   0.071s] (73/75) proxenos-ssh::bin/proxenos-ssh enable::tests::openssh_identity_agent_precedence_direct_name_versus_short_alias
+  stdout ───
+
+    running 1 test
+    test enable::tests::openssh_identity_agent_precedence_direct_name_versus_short_alias ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.06s
+
+
+        PASS [   0.366s] (74/75) proxenos-ssh::cli a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors
+  stdout ───
+
+    running 1 test
+    test a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.36s
+
+
+        PASS [   0.189s] (75/75) proxenos-ssh::bin/proxenos-ssh enable::tests::openssh_match_rejects_shell_active_hostnames_before_hook_expansion
+  stdout ───
+
+    running 1 test
+    test enable::tests::openssh_match_rejects_shell_active_hostnames_before_hook_expansion ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.18s
+
+
+────────────
+     Summary [   0.456s] 75 tests run: 75 passed, 0 skipped

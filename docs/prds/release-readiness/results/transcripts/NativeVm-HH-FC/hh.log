@@ -1,0 +1,2156 @@
+LAUNCH label=smoke_share rc=1 host_ms=3 setup_ms= load=1.83 3.35 3.37
+LAUNCH label=smoke_tmpfs rc=1 host_ms=3 setup_ms= load=1.83 3.35 3.37
+LAUNCH label=smoke_wrongfs rc=1 host_ms=3 setup_ms= load=1.83 3.35 3.37
+LAUNCH label=smoke_share rc=0 host_ms=8134 setup_ms=5538 load=1.97 1.97 2.56
+smoke_share HH_FS arm=share rep=0 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+smoke_share HH arm=share rep=0 w=df used_kib=1874577168 avail_kib=74332656
+smoke_share HH_PROBE node=v24.16.0 npm=11.13.0 cc_latest=2.1.303 flock_fcntl=1 perl=/usr/bin/perl uid=0 nproc=2 mem=MemTotal:        4020140 kB
+STEPRC label=smoke_share 0/null destroyed=true ok=true
+LAUNCH label=smoke_tmpfs rc=0 host_ms=6864 setup_ms=5325 load=2.21 2.02 2.57
+smoke_tmpfs HH_FS arm=tmpfs rep=0 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+smoke_tmpfs HH arm=tmpfs rep=0 w=df used_kib=0 avail_kib=1048576
+smoke_tmpfs HH_PROBE node=v24.16.0 npm=11.13.0 cc_latest=2.1.303 flock_fcntl=1 perl=/usr/bin/perl uid=0 nproc=2 mem=MemTotal:        4020140 kB
+STEPRC label=smoke_tmpfs 0/null destroyed=true ok=true
+LAUNCH label=smoke_wrongfs rc=1 host_ms=6971 setup_ms=5760 load=2.36 2.05 2.58
+smoke_wrongfs HH_WRONG_FS arm=tmpfs fs=tmpfs want=9p
+STEPRC label=smoke_wrongfs 97/null destroyed=true ok=false
+ROUND 1 order=share tmpfs native 2026-10-18T18:42:02-07:00
+LAUNCH label=A-share-r1 rc=0 host_ms=445289 setup_ms=5458 load=3.64 3.44 3.06
+A-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r1 HH arm=share rep=1 w=df used_kib=1874787652 avail_kib=74133692
+A-share-r1 HH arm=share rep=1 w=w1_cold_cc ms=8584 rc=0
+A-share-r1 HH arm=share rep=1 w=w1_cold_pi ms=46516 rc=0
+A-share-r1 HH arm=share rep=1 w=w1_size files=19360 kib=623704 cache_kib=166068
+A-share-r1 HH arm=share rep=1 w=w2_warm_cc ms=5900 rc=0
+A-share-r1 HH arm=share rep=1 w=w2_warm_pi ms=43543 rc=0
+A-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r1 HH arm=share rep=1 w=df used_kib=1875891320 avail_kib=73130984
+A-share-r1 HH arm=share rep=1 w=resolve tool=claude ok=1
+A-share-r1 HH arm=share rep=1 w=w3_first_claude i=1 ms=55 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=2 ms=56 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=3 ms=56 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=4 ms=56 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=5 ms=56 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=6 ms=54 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=7 ms=53 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=8 ms=55 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=9 ms=57 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_claude i=10 ms=60 rc=0
+A-share-r1 HH_VER arm=share claude 2.1.303 (Claude Code)
+A-share-r1 HH arm=share rep=1 w=resolve tool=pi ok=1
+A-share-r1 HH arm=share rep=1 w=w3_first_pi i=1 ms=14335 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=2 ms=13883 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=3 ms=13629 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=4 ms=13443 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=5 ms=13432 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=6 ms=13456 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=7 ms=13818 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=8 ms=13605 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=9 ms=13428 rc=0
+A-share-r1 HH arm=share rep=1 w=w3_rep_pi i=10 ms=13730 rc=0
+A-share-r1 HH_VER arm=share pi 0.80.2
+A-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r1 HH arm=share rep=1 w=df used_kib=1875897244 avail_kib=73128644
+A-share-r1 HH arm=share rep=1 w=w4a_atomic200 ms=334 rc=0 
+A-share-r1 HH arm=share rep=1 w=w4a_atomic_fsync50 ms=213 rc=0 
+A-share-r1 HH arm=share rep=1 w=w4b_append1000 ms=740 rc=0 
+A-share-r1 HH arm=share rep=1 w=w4c_mkdirlock200 ms=307 rc=0 
+A-share-r1 HH arm=share rep=1 w=w4d_symlink200 ms=847 rc=0 
+A-share-r1 HH arm=share rep=1 w=w4e_statwalk ms=78663 rc=0 entries=41341
+A-share-r1 HH arm=share rep=1 w=w4e_find ms=2667 rc=0 files=37854
+A-share-r1 HH arm=share rep=1 w=w4e_du ms=10152 rc=0 kib=1082852
+A-share-r1 HH arm=share rep=1 w=w4f_npmls ms=697 rc=0
+A-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r1 HH arm=share rep=1 w=df used_kib=1875889900 avail_kib=73135828
+A-share-r1 HH arm=share rep=1 w=w5_flock result=PASS_excluded
+A-share-r1 HH arm=share rep=1 w=w5_fcntl_ofd result=PASS_excluded
+A-share-r1 HH arm=share rep=1 w=w5_mkdirlock result=PASS_excluded
+A-share-r1 HH arm=share rep=1 w=w5_atomic_reader result=PASS reads=7262 bad=0
+A-share-r1 HH arm=share rep=1 w=w5_relsymlink result=PASS
+A-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r1 HH arm=share rep=1 w=df used_kib=1875889900 avail_kib=73135828
+A-share-r1 HH arm=share rep=1 w=w6_marker marker=ef8b64e9-7e7b-428e-84e4-6ced5eff6e6b
+A-share-r1 HH arm=share rep=1 w=w6_manA entries=41360 meta=617cf14cf57da1c4 content=3646166c2e8339cd
+A-share-r1 HH arm=share rep=1 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-ef8b64e9-7e7b-428e-84e4-6ced5ef
+STEPRC label=A-share-r1 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+HOSTMANIFEST label=share-r1-A entries=41360 meta=58803f4a334af556 content=3646166c2e8339cd cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=37865
+LAUNCH label=B-share-r1 rc=0 host_ms=424427 setup_ms=5406 load=3.05 3.68 3.35
+B-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r1 HH arm=share rep=1 w=df used_kib=1875896780 avail_kib=73128948
+B-share-r1 HH arm=share rep=1 w=w6_manB entries=41360 meta=58803f4a334af556 content=3646166c2e8339cd
+B-share-r1 HH arm=share rep=1 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-ef8b64e9-7e7b-428e-84e4-6ced5ef
+B-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r1 HH arm=share rep=1 w=df used_kib=1875896796 avail_kib=73128964
+B-share-r1 HH arm=share rep=1 w=resolve tool=claude ok=1
+B-share-r1 HH arm=share rep=1 w=w3_first_claude i=1 ms=58 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=2 ms=57 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=3 ms=57 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=4 ms=58 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=5 ms=56 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=6 ms=55 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=7 ms=56 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=8 ms=56 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=9 ms=56 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_claude i=10 ms=57 rc=0
+B-share-r1 HH_VER arm=share claude 2.1.303 (Claude Code)
+B-share-r1 HH arm=share rep=1 w=resolve tool=pi ok=1
+B-share-r1 HH arm=share rep=1 w=w3_first_pi i=1 ms=13528 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=2 ms=14039 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=3 ms=13574 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=4 ms=13909 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=5 ms=14108 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=6 ms=13672 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=7 ms=13606 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=8 ms=13885 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=9 ms=14157 rc=0
+B-share-r1 HH arm=share rep=1 w=w3_rep_pi i=10 ms=13848 rc=0
+B-share-r1 HH_VER arm=share pi 0.80.2
+B-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r1 HH arm=share rep=1 w=df used_kib=1875897168 avail_kib=73128592
+B-share-r1 HH arm=share rep=1 w=w3s_setup_cc ms=6263 rc=0
+B-share-r1 HH arm=share rep=1 w=w3s_setup_pi ms=50425 rc=0
+B-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r1 HH arm=share rep=1 w=df used_kib=1875914264 avail_kib=73125160
+B-share-r1 HH arm=share rep=1 w=w4a_atomic200 ms=351 rc=0 
+B-share-r1 HH arm=share rep=1 w=w4a_atomic_fsync50 ms=217 rc=0 
+B-share-r1 HH arm=share rep=1 w=w4b_append1000 ms=733 rc=0 
+B-share-r1 HH arm=share rep=1 w=w4c_mkdirlock200 ms=282 rc=0 
+B-share-r1 HH arm=share rep=1 w=w4d_symlink200 ms=801 rc=0 
+B-share-r1 HH arm=share rep=1 w=w4e_statwalk ms=79096 rc=0 entries=41366
+B-share-r1 HH arm=share rep=1 w=w4e_find ms=2679 rc=0 files=37870
+B-share-r1 HH arm=share rep=1 w=w4e_du ms=10270 rc=0 kib=1086932
+B-share-r1 HH arm=share rep=1 w=w4f_npmls ms=710 rc=0
+B-share-r1 HH_FS arm=share rep=1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r1 HH arm=share rep=1 w=df used_kib=1875902324 avail_kib=73124076
+B-share-r1 HH arm=share rep=1 w=w3p_claude_p_refused ms=31025 rc=124
+B-share-r1 HH_NEWFILE arm=%ARM% d 
+B-share-r1 HH_NEWFILE arm=%ARM% f .npm/_logs/2026-10-19T01_55_51_179Z-debug-0.log
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude/projects
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude/projects/-
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude/projects/-/memory
+B-share-r1 HH_NEWFILE arm=%ARM% f .claude/projects/-/32b6ecf0-cbf9-4630-ba76-106a60f3c427.jsonl
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude/backups
+B-share-r1 HH_NEWFILE arm=%ARM% f .claude/backups/.claude.json.backup.1792374952081
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude/sessions
+B-share-r1 HH_NEWFILE arm=%ARM% f .claude/.last-cleanup
+B-share-r1 HH_NEWFILE arm=%ARM% d .claude/telemetry
+B-share-r1 HH_NEWFILE arm=%ARM% f .claude/telemetry/1p_failed_events.32b6ecf0-cbf9-4630-ba76-106a60f3c427.ed5e576b-8178-469f-94ac-ae716b29e026.json
+B-share-r1 HH_NEWFILE arm=%ARM% d claude-0
+B-share-r1 HH_NEWFILE arm=%ARM% d cc-socks
+B-share-r1 HH_NEWFILE arm=%ARM% f .claude.json
+STEPRC label=B-share-r1 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+LAUNCH label=A-tmpfs-r1 rc=0 host_ms=34321 setup_ms=5484 load=2.79 3.55 3.32
+A-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=0 avail_kib=1048576
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w1_cold_cc ms=3548 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w1_cold_pi ms=5293 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w1_size files=19360 kib=623652 cache_kib=166060
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w2_warm_cc ms=1574 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w2_warm_pi ms=3192 rc=0
+A-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623704 avail_kib=424872
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=resolve tool=claude ok=1
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_first_claude i=1 ms=5 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=2 ms=3 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=3 ms=3 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=4 ms=3 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=5 ms=3 rc=0
+A-tmpfs-r1 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=resolve tool=pi ok=1
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_first_pi i=1 ms=355 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=2 ms=354 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=3 ms=352 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=4 ms=351 rc=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=5 ms=349 rc=0
+A-tmpfs-r1 HH_VER arm=tmpfs pi 0.80.2
+A-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623712 avail_kib=424864
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4a_atomic200 ms=2 rc=0 
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4a_atomic_fsync50 ms=0 rc=0 
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4b_append1000 ms=3 rc=0 
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4c_mkdirlock200 ms=0 rc=0 
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4d_symlink200 ms=4 rc=0 
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4e_statwalk ms=49 rc=0 entries=21413
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4e_find ms=15 rc=0 files=19369
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4e_du ms=16 rc=0 kib=623968
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w4f_npmls ms=179 rc=0
+A-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623984 avail_kib=424592
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w5_flock result=PASS_excluded
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w5_fcntl_ofd result=PASS_excluded
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w5_mkdirlock result=PASS_excluded
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w5_atomic_reader result=PASS reads=1855744 bad=0
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w5_relsymlink result=PASS
+A-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623996 avail_kib=424580
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w6_marker marker=63f87d9e-b670-4cd1-8621-a80f278432ca
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w6_manA entries=21432 meta=5007e4aa4d11efba content=8b52d2d7eb51cfe7
+A-tmpfs-r1 HH arm=tmpfs rep=1 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-63f87d9e-b670-4cd1-8621-a80f278
+STEPRC label=A-tmpfs-r1 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+LAUNCH label=B-tmpfs-r1 rc=0 host_ms=50180 setup_ms=5397 load=2.69 3.43 3.29
+B-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w6_manB entries=1 meta=068f8c7c96bf7495 content=abcfa6a9d4df344d
+B-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3s_setup_cc ms=4560 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3s_setup_pi ms=5694 rc=0
+B-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623656 avail_kib=424920
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=resolve tool=claude ok=1
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_first_claude i=1 ms=5 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=2 ms=3 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=3 ms=3 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=4 ms=3 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_claude i=5 ms=3 rc=0
+B-tmpfs-r1 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=resolve tool=pi ok=1
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_first_pi i=1 ms=338 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=2 ms=349 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=3 ms=342 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=4 ms=337 rc=0
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3_rep_pi i=5 ms=337 rc=0
+B-tmpfs-r1 HH_VER arm=tmpfs pi 0.80.2
+B-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623664 avail_kib=424912
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4a_atomic200 ms=2 rc=0 
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4a_atomic_fsync50 ms=0 rc=0 
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4b_append1000 ms=3 rc=0 
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4c_mkdirlock200 ms=0 rc=0 
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4d_symlink200 ms=5 rc=0 
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4e_statwalk ms=47 rc=0 entries=21412
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4e_find ms=14 rc=0 files=19366
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4e_du ms=15 rc=0 kib=623920
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w4f_npmls ms=169 rc=0
+B-tmpfs-r1 HH_FS arm=tmpfs rep=1 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=df used_kib=623936 avail_kib=424640
+B-tmpfs-r1 HH arm=tmpfs rep=1 w=w3p_claude_p_refused ms=31014 rc=124
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d 
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% f .claude.json
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d cc-socks
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d claude-0
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude/telemetry
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% f .claude/telemetry/1p_failed_events.8bf3daf8-5882-46b2-a5d9-934041c206e3.e1846524-c922-4733-bf2f-f0aecbc8ffc1.json
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% f .claude/.last-cleanup
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude/projects
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude/projects/-
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% f .claude/projects/-/8bf3daf8-5882-46b2-a5d9-934041c206e3.jsonl
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude/projects/-/memory
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude/sessions
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% d .claude/backups
+B-tmpfs-r1 HH_NEWFILE arm=%ARM% f .claude/backups/.claude.json.backup.1792375046632
+STEPRC label=B-tmpfs-r1 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+STEPRC label=A-native-r1 step=1 rc=0
+A-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r1 HH arm=native rep=1 w=df used_kib=1875905224 avail_kib=73121240
+A-native-r1 HH arm=native rep=1 w=w1_cold_cc ms=2752 rc=0
+A-native-r1 HH arm=native rep=1 w=w1_cold_pi ms=2391 rc=0
+A-native-r1 HH arm=native rep=1 w=w1_size files=19360 kib=623708 cache_kib=166064
+A-native-r1 HH arm=native rep=1 w=w2_warm_cc ms=966 rc=0
+A-native-r1 HH arm=native rep=1 w=w2_warm_pi ms=1350 rc=0
+STEPRC label=A-native-r1 step=2 rc=0
+A-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r1 HH arm=native rep=1 w=df used_kib=1876526416 avail_kib=72548624
+A-native-r1 HH arm=native rep=1 w=resolve tool=claude ok=0 path=~/fleet/nativevm-hh/runs/r1/native/r1/home/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+A-native-r1 HH arm=native rep=1 w=w3_first_claude ms=-1 rc=98
+A-native-r1 HH arm=native rep=1 w=resolve tool=pi ok=0 path=~/fleet/nativevm-hh/runs/r1/native/r1/home/.npm-global/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
+A-native-r1 HH arm=native rep=1 w=w3_first_pi ms=-1 rc=98
+STEPRC label=A-native-r1 step=3 rc=0
+A-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r1 HH arm=native rep=1 w=df used_kib=1876526416 avail_kib=72548624
+A-native-r1 HH arm=native rep=1 w=w4a_atomic200 ms=12 rc=0 
+A-native-r1 HH arm=native rep=1 w=w4a_atomic_fsync50 ms=123 rc=0 
+A-native-r1 HH arm=native rep=1 w=w4b_append1000 ms=3 rc=0 
+A-native-r1 HH arm=native rep=1 w=w4c_mkdirlock200 ms=2 rc=0 
+A-native-r1 HH arm=native rep=1 w=w4d_symlink200 ms=6 rc=0 
+A-native-r1 HH arm=native rep=1 w=w4e_statwalk ms=62 rc=0 entries=21411
+A-native-r1 HH arm=native rep=1 w=w4e_find ms=9 rc=0 files=19367
+A-native-r1 HH arm=native rep=1 w=w4e_du ms=13 rc=0 kib=624020
+A-native-r1 HH arm=native rep=1 w=w4f_npmls ms=126 rc=0
+STEPRC label=A-native-r1 step=4 rc=0
+A-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r1 HH arm=native rep=1 w=df used_kib=1876526416 avail_kib=72548624
+A-native-r1 HH arm=native rep=1 w=w5_flock result=PASS_excluded
+A-native-r1 HH arm=native rep=1 w=w5_fcntl_ofd result=PASS_excluded
+A-native-r1 HH arm=native rep=1 w=w5_mkdirlock result=PASS_excluded
+A-native-r1 HH arm=native rep=1 w=w5_atomic_reader result=PASS reads=393039 bad=0
+A-native-r1 HH arm=native rep=1 w=w5_relsymlink result=PASS
+A-native-r1 HH arm=native rep=1 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=A-native-r1 step=5 rc=0
+A-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r1 HH arm=native rep=1 w=df used_kib=1876526416 avail_kib=72548624
+A-native-r1 HH arm=native rep=1 w=w6_marker marker=bc7f81a9-ba13-404c-bb2c-42151b4761bb
+A-native-r1 HH arm=native rep=1 w=w6_manA entries=21434 meta=1ba39efab0fa981d content=8826e78096665ef9
+A-native-r1 HH arm=native rep=1 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-bc7f81a9-ba13-404c-bb2c-42151b4
+HOSTMANIFEST label=native-r1-A entries=21434 meta=1ba39efab0fa981d content=8826e78096665ef9 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19380
+STEPRC label=B-native-r1 step=1 rc=0
+B-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r1 HH arm=native rep=1 w=df used_kib=1876539280 avail_kib=72539696
+B-native-r1 HH arm=native rep=1 w=w6_manB entries=21434 meta=1ba39efab0fa981d content=8826e78096665ef9
+B-native-r1 HH arm=native rep=1 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-bc7f81a9-ba13-404c-bb2c-42151b4
+STEPRC label=B-native-r1 step=2 rc=0
+B-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r1 HH arm=native rep=1 w=df used_kib=1876539280 avail_kib=72539696
+B-native-r1 HH arm=native rep=1 w=resolve tool=claude ok=0 path=~/fleet/nativevm-hh/runs/r1/native/r1/home/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+B-native-r1 HH arm=native rep=1 w=w3_first_claude ms=-1 rc=98
+B-native-r1 HH arm=native rep=1 w=resolve tool=pi ok=0 path=~/fleet/nativevm-hh/runs/r1/native/r1/home/.npm-global/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
+B-native-r1 HH arm=native rep=1 w=w3_first_pi ms=-1 rc=98
+STEPRC label=B-native-r1 step=3 rc=0
+B-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r1 HH arm=native rep=1 w=df used_kib=1876539280 avail_kib=72539696
+B-native-r1 HH arm=native rep=1 w=w3s_setup_cc ms=3225 rc=0
+B-native-r1 HH arm=native rep=1 w=w3s_setup_pi ms=1795 rc=0
+STEPRC label=B-native-r1 step=4 rc=0
+B-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r1 HH arm=native rep=1 w=df used_kib=1876548196 avail_kib=72536796
+B-native-r1 HH arm=native rep=1 w=w4a_atomic200 ms=13 rc=0 
+B-native-r1 HH arm=native rep=1 w=w4a_atomic_fsync50 ms=256 rc=0 
+B-native-r1 HH arm=native rep=1 w=w4b_append1000 ms=3 rc=0 
+B-native-r1 HH arm=native rep=1 w=w4c_mkdirlock200 ms=2 rc=0 
+B-native-r1 HH arm=native rep=1 w=w4d_symlink200 ms=7 rc=0 
+B-native-r1 HH arm=native rep=1 w=w4e_statwalk ms=63 rc=0 entries=21438
+B-native-r1 HH arm=native rep=1 w=w4e_find ms=9 rc=0 files=19384
+B-native-r1 HH arm=native rep=1 w=w4e_du ms=14 rc=0 kib=624364
+B-native-r1 HH arm=native rep=1 w=w4f_npmls ms=128 rc=0
+STEPRC label=B-native-r1 step=5 rc=0
+B-native-r1 HH_FS arm=native rep=1 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r1 HH arm=native rep=1 w=df used_kib=1876547556 avail_kib=72536796
+B-native-r1 HH arm=native rep=1 w=w3p_claude_p_refused ms=30225 rc=124
+B-native-r1 HH_NEWFILE arm=native d 
+B-native-r1 HH_NEWFILE arm=native d cc-socks
+B-native-r1 HH_NEWFILE arm=native d .claude
+B-native-r1 HH_NEWFILE arm=native d .claude/projects
+B-native-r1 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh
+B-native-r1 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh/memory
+B-native-r1 HH_NEWFILE arm=native f .claude/projects/-var-home-USER-fleet-nativevm-hh/f102c278-5830-4145-93c3-caaad21b4c9d.jsonl
+B-native-r1 HH_NEWFILE arm=native d .claude/backups
+B-native-r1 HH_NEWFILE arm=native f .claude/backups/.claude.json.backup.1792375106089
+B-native-r1 HH_NEWFILE arm=native d .claude/sessions
+B-native-r1 HH_NEWFILE arm=native f .claude/.last-cleanup
+B-native-r1 HH_NEWFILE arm=native d claude-1000
+B-native-r1 HH_NEWFILE arm=native f .claude.json
+VMMS_LEFT 0
+ROUNDS_DONE 2026-10-18T18:58:56-07:00
+ROUND 2 order=tmpfs native share 2026-10-18T18:59:24-07:00
+LAUNCH label=A-tmpfs-r2 rc=0 host_ms=35174 setup_ms=5448 load=2.54 3.08 3.18
+A-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=0 avail_kib=1048576
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w1_cold_cc ms=4009 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w1_cold_pi ms=5734 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w1_size files=19360 kib=623652 cache_kib=166060
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w2_warm_cc ms=1598 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w2_warm_pi ms=3338 rc=0
+A-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=623704 avail_kib=424872
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=resolve tool=claude ok=1
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_first_claude i=1 ms=5 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=2 ms=3 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=3 ms=3 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=4 ms=3 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=5 ms=3 rc=0
+A-tmpfs-r2 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=resolve tool=pi ok=1
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_first_pi i=1 ms=355 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=2 ms=360 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=3 ms=358 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=4 ms=356 rc=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=5 ms=361 rc=0
+A-tmpfs-r2 HH_VER arm=tmpfs pi 0.80.2
+A-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=623712 avail_kib=424864
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4a_atomic200 ms=2 rc=0 
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4a_atomic_fsync50 ms=0 rc=0 
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4b_append1000 ms=3 rc=0 
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4c_mkdirlock200 ms=1 rc=0 
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4d_symlink200 ms=5 rc=0 
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4e_statwalk ms=49 rc=0 entries=21413
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4e_find ms=14 rc=0 files=19369
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4e_du ms=15 rc=0 kib=623968
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w4f_npmls ms=178 rc=0
+A-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=623984 avail_kib=424592
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w5_flock result=PASS_excluded
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w5_fcntl_ofd result=PASS_excluded
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w5_mkdirlock result=PASS_excluded
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w5_atomic_reader result=PASS reads=1870616 bad=0
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w5_relsymlink result=PASS
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+A-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=624000 avail_kib=424576
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w6_marker marker=8ceb110b-e7bf-450a-8bd6-e68decc6bb1b
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w6_manA entries=21434 meta=09111028ce7cdb1c content=b867801c8b517d67
+A-tmpfs-r2 HH arm=tmpfs rep=2 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-8ceb110b-e7bf-450a-8bd6-e68decc
+STEPRC label=A-tmpfs-r2 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+LAUNCH label=B-tmpfs-r2 rc=0 host_ms=49201 setup_ms=5333 load=2.17 2.92 3.12
+B-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w6_manB entries=1 meta=26444030ffaac51f content=abcfa6a9d4df344d
+B-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=4 avail_kib=1048572
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3s_setup_cc ms=3862 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3s_setup_pi ms=5483 rc=0
+B-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=623660 avail_kib=424916
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=resolve tool=claude ok=1
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_first_claude i=1 ms=5 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=2 ms=4 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=3 ms=3 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=4 ms=3 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_claude i=5 ms=3 rc=0
+B-tmpfs-r2 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=resolve tool=pi ok=1
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_first_pi i=1 ms=355 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=2 ms=364 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=3 ms=354 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=4 ms=361 rc=0
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3_rep_pi i=5 ms=377 rc=0
+B-tmpfs-r2 HH_VER arm=tmpfs pi 0.80.2
+B-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=623668 avail_kib=424908
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4a_atomic200 ms=2 rc=0 
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4a_atomic_fsync50 ms=0 rc=0 
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4b_append1000 ms=3 rc=0 
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4c_mkdirlock200 ms=0 rc=0 
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4d_symlink200 ms=3 rc=0 
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4e_statwalk ms=51 rc=0 entries=21412
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4e_find ms=14 rc=0 files=19366
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4e_du ms=15 rc=0 kib=623920
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w4f_npmls ms=178 rc=0
+B-tmpfs-r2 HH_FS arm=tmpfs rep=2 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=df used_kib=623940 avail_kib=424636
+B-tmpfs-r2 HH arm=tmpfs rep=2 w=w3p_claude_p_refused ms=31016 rc=124
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d 
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs f .claude.json
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d cc-socks
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d claude-0
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude/telemetry
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs f .claude/telemetry/1p_failed_events.4a8cd4fa-6dcb-49b4-b1ae-5f69d32be407.f588632f-37bc-4503-928b-6b4f133139c2.json
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs f .claude/.last-cleanup
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude/projects
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude/projects/-
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs f .claude/projects/-/4a8cd4fa-6dcb-49b4-b1ae-5f69d32be407.jsonl
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude/projects/-/memory
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude/sessions
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs d .claude/backups
+B-tmpfs-r2 HH_NEWFILE arm=tmpfs f .claude/backups/.claude.json.backup.1792375218172
+STEPRC label=B-tmpfs-r2 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+STEPRC label=A-native-r2 step=1 rc=0
+A-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r2 HH arm=native rep=2 w=df used_kib=1876542984 avail_kib=72537464
+A-native-r2 HH arm=native rep=2 w=w1_cold_cc ms=2736 rc=0
+A-native-r2 HH arm=native rep=2 w=w1_cold_pi ms=2372 rc=0
+A-native-r2 HH arm=native rep=2 w=w1_size files=19360 kib=623708 cache_kib=166064
+A-native-r2 HH arm=native rep=2 w=w2_warm_cc ms=993 rc=0
+A-native-r2 HH arm=native rep=2 w=w2_warm_pi ms=1445 rc=0
+STEPRC label=A-native-r2 step=2 rc=0
+A-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r2 HH arm=native rep=2 w=df used_kib=1877158756 avail_kib=71970396
+A-native-r2 HH arm=native rep=2 w=resolve tool=claude ok=1
+A-native-r2 HH arm=native rep=2 w=w3_first_claude i=1 ms=4 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_claude i=2 ms=3 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_claude i=3 ms=3 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_claude i=4 ms=3 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_claude i=5 ms=3 rc=0
+A-native-r2 HH_VER arm=native claude 2.1.303 (Claude Code)
+A-native-r2 HH arm=native rep=2 w=resolve tool=pi ok=1
+A-native-r2 HH arm=native rep=2 w=w3_first_pi i=1 ms=312 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_pi i=2 ms=290 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_pi i=3 ms=299 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_pi i=4 ms=295 rc=0
+A-native-r2 HH arm=native rep=2 w=w3_rep_pi i=5 ms=294 rc=0
+A-native-r2 HH_VER arm=native pi 0.80.2
+STEPRC label=A-native-r2 step=3 rc=0
+A-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r2 HH arm=native rep=2 w=df used_kib=1877162276 avail_kib=71969308
+A-native-r2 HH arm=native rep=2 w=w4a_atomic200 ms=13 rc=0 
+A-native-r2 HH arm=native rep=2 w=w4a_atomic_fsync50 ms=220 rc=0 
+A-native-r2 HH arm=native rep=2 w=w4b_append1000 ms=3 rc=0 
+A-native-r2 HH arm=native rep=2 w=w4c_mkdirlock200 ms=2 rc=0 
+A-native-r2 HH arm=native rep=2 w=w4d_symlink200 ms=6 rc=0 
+A-native-r2 HH arm=native rep=2 w=w4e_statwalk ms=58 rc=0 entries=21413
+A-native-r2 HH arm=native rep=2 w=w4e_find ms=9 rc=0 files=19369
+A-native-r2 HH arm=native rep=2 w=w4e_du ms=14 rc=0 kib=624028
+A-native-r2 HH arm=native rep=2 w=w4f_npmls ms=132 rc=0
+STEPRC label=A-native-r2 step=4 rc=0
+A-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r2 HH arm=native rep=2 w=df used_kib=1877162772 avail_kib=71969132
+A-native-r2 HH arm=native rep=2 w=w5_flock result=PASS_excluded
+A-native-r2 HH arm=native rep=2 w=w5_fcntl_ofd result=PASS_excluded
+A-native-r2 HH arm=native rep=2 w=w5_mkdirlock result=PASS_excluded
+A-native-r2 HH arm=native rep=2 w=w5_atomic_reader result=PASS reads=1798014 bad=0
+A-native-r2 HH arm=native rep=2 w=w5_relsymlink result=PASS
+A-native-r2 HH arm=native rep=2 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=A-native-r2 step=5 rc=0
+A-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r2 HH arm=native rep=2 w=df used_kib=1877162772 avail_kib=71969132
+A-native-r2 HH arm=native rep=2 w=w6_marker marker=ff807722-b835-43fa-8d95-3b80f5427fc1
+A-native-r2 HH arm=native rep=2 w=w6_manA entries=21434 meta=6d1cda9ec48c6334 content=c4b84e67d9632689
+A-native-r2 HH arm=native rep=2 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-ff807722-b835-43fa-8d95-3b80f54
+HOSTMANIFEST label=native-r2-A entries=21434 meta=6d1cda9ec48c6334 content=c4b84e67d9632689 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+STEPRC label=B-native-r2 step=1 rc=0
+B-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r2 HH arm=native rep=2 w=df used_kib=1877172720 avail_kib=71960976
+B-native-r2 HH arm=native rep=2 w=w6_manB entries=21434 meta=6d1cda9ec48c6334 content=c4b84e67d9632689
+B-native-r2 HH arm=native rep=2 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-ff807722-b835-43fa-8d95-3b80f54
+STEPRC label=B-native-r2 step=2 rc=0
+B-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r2 HH arm=native rep=2 w=df used_kib=1877172720 avail_kib=71960976
+B-native-r2 HH arm=native rep=2 w=resolve tool=claude ok=1
+B-native-r2 HH arm=native rep=2 w=w3_first_claude i=1 ms=3 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_claude i=2 ms=2 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_claude i=3 ms=2 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_claude i=4 ms=3 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_claude i=5 ms=2 rc=0
+B-native-r2 HH_VER arm=native claude 2.1.303 (Claude Code)
+B-native-r2 HH arm=native rep=2 w=resolve tool=pi ok=1
+B-native-r2 HH arm=native rep=2 w=w3_first_pi i=1 ms=296 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_pi i=2 ms=288 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_pi i=3 ms=297 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_pi i=4 ms=296 rc=0
+B-native-r2 HH arm=native rep=2 w=w3_rep_pi i=5 ms=293 rc=0
+B-native-r2 HH_VER arm=native pi 0.80.2
+STEPRC label=B-native-r2 step=3 rc=0
+B-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r2 HH arm=native rep=2 w=df used_kib=1877172720 avail_kib=71960976
+B-native-r2 HH arm=native rep=2 w=w3s_setup_cc ms=981 rc=0
+B-native-r2 HH arm=native rep=2 w=w3s_setup_pi ms=1683 rc=0
+STEPRC label=B-native-r2 step=4 rc=0
+B-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r2 HH arm=native rep=2 w=df used_kib=1877176560 avail_kib=71957872
+B-native-r2 HH arm=native rep=2 w=w4a_atomic200 ms=14 rc=0 
+B-native-r2 HH arm=native rep=2 w=w4a_atomic_fsync50 ms=218 rc=0 
+B-native-r2 HH arm=native rep=2 w=w4b_append1000 ms=3 rc=0 
+B-native-r2 HH arm=native rep=2 w=w4c_mkdirlock200 ms=2 rc=0 
+B-native-r2 HH arm=native rep=2 w=w4d_symlink200 ms=6 rc=0 
+B-native-r2 HH arm=native rep=2 w=w4e_statwalk ms=57 rc=0 entries=21440
+B-native-r2 HH arm=native rep=2 w=w4e_find ms=8 rc=0 files=19386
+B-native-r2 HH arm=native rep=2 w=w4e_du ms=13 rc=0 kib=624372
+B-native-r2 HH arm=native rep=2 w=w4f_npmls ms=141 rc=0
+STEPRC label=B-native-r2 step=5 rc=0
+B-native-r2 HH_FS arm=native rep=2 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r2 HH arm=native rep=2 w=df used_kib=1877175444 avail_kib=71958988
+B-native-r2 HH arm=native rep=2 w=w3p_claude_p_refused ms=30146 rc=124
+B-native-r2 HH_NEWFILE arm=native d 
+B-native-r2 HH_NEWFILE arm=native d cc-socks
+B-native-r2 HH_NEWFILE arm=native d .claude
+B-native-r2 HH_NEWFILE arm=native d .claude/projects
+B-native-r2 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh
+B-native-r2 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh/memory
+B-native-r2 HH_NEWFILE arm=native f .claude/projects/-var-home-USER-fleet-nativevm-hh/87c3fd9b-f6b4-4698-ae40-5a63c9b7f3eb.jsonl
+B-native-r2 HH_NEWFILE arm=native d .claude/backups
+B-native-r2 HH_NEWFILE arm=native f .claude/backups/.claude.json.backup.1792375277104
+B-native-r2 HH_NEWFILE arm=native d .claude/sessions
+B-native-r2 HH_NEWFILE arm=native f .claude/.last-cleanup
+B-native-r2 HH_NEWFILE arm=native d claude-1000
+B-native-r2 HH_NEWFILE arm=native f .claude.json
+VMMS_LEFT 0
+LAUNCH label=A-share-r2 rc=0 host_ms=298191 setup_ms=5418 load=3.54 3.47 3.31
+A-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r2 HH arm=share rep=2 w=df used_kib=1877172852 avail_kib=71959212
+A-share-r2 HH arm=share rep=2 w=w1_cold_cc ms=9045 rc=0
+A-share-r2 HH arm=share rep=2 w=w1_cold_pi ms=45125 rc=0
+A-share-r2 HH arm=share rep=2 w=w1_size files=19360 kib=623704 cache_kib=166068
+A-share-r2 HH arm=share rep=2 w=w2_warm_cc ms=5960 rc=0
+A-share-r2 HH arm=share rep=2 w=w2_warm_pi ms=43609 rc=0
+A-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r2 HH arm=share rep=2 w=df used_kib=1877794760 avail_kib=71390264
+A-share-r2 HH arm=share rep=2 w=resolve tool=claude ok=1
+A-share-r2 HH arm=share rep=2 w=w3_first_claude i=1 ms=62 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_claude i=2 ms=59 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_claude i=3 ms=59 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_claude i=4 ms=60 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_claude i=5 ms=60 rc=0
+A-share-r2 HH_VER arm=share claude 2.1.303 (Claude Code)
+A-share-r2 HH arm=share rep=2 w=resolve tool=pi ok=1
+A-share-r2 HH arm=share rep=2 w=w3_first_pi i=1 ms=13773 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_pi i=2 ms=13767 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_pi i=3 ms=13650 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_pi i=4 ms=13751 rc=0
+A-share-r2 HH arm=share rep=2 w=w3_rep_pi i=5 ms=14118 rc=0
+A-share-r2 HH_VER arm=share pi 0.80.2
+A-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r2 HH arm=share rep=2 w=df used_kib=1877800188 avail_kib=71387908
+A-share-r2 HH arm=share rep=2 w=w4a_atomic200 ms=325 rc=0 
+A-share-r2 HH arm=share rep=2 w=w4a_atomic_fsync50 ms=321 rc=0 
+A-share-r2 HH arm=share rep=2 w=w4b_append1000 ms=702 rc=0 
+A-share-r2 HH arm=share rep=2 w=w4c_mkdirlock200 ms=287 rc=0 
+A-share-r2 HH arm=share rep=2 w=w4d_symlink200 ms=813 rc=0 
+A-share-r2 HH arm=share rep=2 w=w4e_statwalk ms=40610 rc=0 entries=21413
+A-share-r2 HH arm=share rep=2 w=w4e_find ms=1547 rc=0 files=19369
+A-share-r2 HH arm=share rep=2 w=w4e_du ms=5422 rc=0 kib=627740
+A-share-r2 HH arm=share rep=2 w=w4f_npmls ms=715 rc=0
+A-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r2 HH arm=share rep=2 w=df used_kib=1877803988 avail_kib=71384108
+A-share-r2 HH arm=share rep=2 w=w5_flock result=PASS_excluded
+A-share-r2 HH arm=share rep=2 w=w5_fcntl_ofd result=PASS_excluded
+A-share-r2 HH arm=share rep=2 w=w5_mkdirlock result=PASS_excluded
+A-share-r2 HH arm=share rep=2 w=w5_atomic_reader result=PASS reads=7236 bad=0
+A-share-r2 HH arm=share rep=2 w=w5_relsymlink result=PASS
+A-share-r2 HH arm=share rep=2 w=w5_unixsock_in_home result=FAIL listen_err=EACCES
+A-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r2 HH arm=share rep=2 w=df used_kib=1877803988 avail_kib=71384108
+A-share-r2 HH arm=share rep=2 w=w6_marker marker=151bd469-d807-422a-baec-66e440424fdd
+A-share-r2 HH arm=share rep=2 w=w6_manA entries=21434 meta=83bdf12af79b5e54 content=2c23c4da31b66250
+A-share-r2 HH arm=share rep=2 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-151bd469-d807-422a-baec-66e4404
+STEPRC label=A-share-r2 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+HOSTMANIFEST label=share-r2-A entries=21434 meta=83bdf12af79b5e54 content=2c23c4da31b66250 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+LAUNCH label=B-share-r2 rc=0 host_ms=263425 setup_ms=5602 load=3.20 3.53 3.39
+B-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r2 HH arm=share rep=2 w=df used_kib=1877810780 avail_kib=71377348
+B-share-r2 HH arm=share rep=2 w=w6_manB entries=21434 meta=83bdf12af79b5e54 content=2c23c4da31b66250
+B-share-r2 HH arm=share rep=2 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-151bd469-d807-422a-baec-66e4404
+B-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r2 HH arm=share rep=2 w=df used_kib=1877811384 avail_kib=71376744
+B-share-r2 HH arm=share rep=2 w=resolve tool=claude ok=1
+B-share-r2 HH arm=share rep=2 w=w3_first_claude i=1 ms=60 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_claude i=2 ms=59 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_claude i=3 ms=57 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_claude i=4 ms=57 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_claude i=5 ms=58 rc=0
+B-share-r2 HH_VER arm=share claude 2.1.303 (Claude Code)
+B-share-r2 HH arm=share rep=2 w=resolve tool=pi ok=1
+B-share-r2 HH arm=share rep=2 w=w3_first_pi i=1 ms=13588 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_pi i=2 ms=13545 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_pi i=3 ms=13432 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_pi i=4 ms=13717 rc=0
+B-share-r2 HH arm=share rep=2 w=w3_rep_pi i=5 ms=13775 rc=0
+B-share-r2 HH_VER arm=share pi 0.80.2
+B-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r2 HH arm=share rep=2 w=df used_kib=1877814944 avail_kib=71373216
+B-share-r2 HH arm=share rep=2 w=w3s_setup_cc ms=6511 rc=0
+B-share-r2 HH arm=share rep=2 w=w3s_setup_pi ms=48773 rc=0
+B-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r2 HH arm=share rep=2 w=df used_kib=1877819352 avail_kib=71372552
+B-share-r2 HH arm=share rep=2 w=w4a_atomic200 ms=328 rc=0 
+B-share-r2 HH arm=share rep=2 w=w4a_atomic_fsync50 ms=214 rc=0 
+B-share-r2 HH arm=share rep=2 w=w4b_append1000 ms=733 rc=0 
+B-share-r2 HH arm=share rep=2 w=w4c_mkdirlock200 ms=308 rc=0 
+B-share-r2 HH arm=share rep=2 w=w4d_symlink200 ms=861 rc=0 
+B-share-r2 HH arm=share rep=2 w=w4e_statwalk ms=40263 rc=0 entries=21440
+B-share-r2 HH arm=share rep=2 w=w4e_find ms=1514 rc=0 files=19386
+B-share-r2 HH arm=share rep=2 w=w4e_du ms=5264 rc=0 kib=631824
+B-share-r2 HH arm=share rep=2 w=w4f_npmls ms=703 rc=0
+B-share-r2 HH_FS arm=share rep=2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r2 HH arm=share rep=2 w=df used_kib=1877812748 avail_kib=71374068
+B-share-r2 HH arm=share rep=2 w=w3p_claude_p_refused ms=31026 rc=124
+B-share-r2 HH_NEWFILE arm=share d 
+B-share-r2 HH_NEWFILE arm=share f .npm/_logs/2026-10-19T02_10_30_651Z-debug-0.log
+B-share-r2 HH_NEWFILE arm=share d .claude
+B-share-r2 HH_NEWFILE arm=share d .claude/projects
+B-share-r2 HH_NEWFILE arm=share d .claude/projects/-
+B-share-r2 HH_NEWFILE arm=share d .claude/projects/-/memory
+B-share-r2 HH_NEWFILE arm=share f .claude/projects/-/cc130591-1e9f-4fad-a64a-4a7beeb49092.jsonl
+B-share-r2 HH_NEWFILE arm=share d .claude/backups
+B-share-r2 HH_NEWFILE arm=share f .claude/backups/.claude.json.backup.1792375831534
+B-share-r2 HH_NEWFILE arm=share d .claude/sessions
+B-share-r2 HH_NEWFILE arm=share f .claude/.last-cleanup
+B-share-r2 HH_NEWFILE arm=share d .claude/telemetry
+B-share-r2 HH_NEWFILE arm=share f .claude/telemetry/1p_failed_events.cc130591-1e9f-4fad-a64a-4a7beeb49092.c754480f-238b-4a48-b706-ed853ffa3619.json
+B-share-r2 HH_NEWFILE arm=share d claude-0
+B-share-r2 HH_NEWFILE arm=share f .claude.json
+STEPRC label=B-share-r2 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+ROUND 3 order=native share tmpfs 2026-10-18T19:11:09-07:00
+STEPRC label=A-native-r3 step=1 rc=0
+A-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r3 HH arm=native rep=3 w=df used_kib=1877819196 avail_kib=71369156
+A-native-r3 HH arm=native rep=3 w=w1_cold_cc ms=2757 rc=0
+A-native-r3 HH arm=native rep=3 w=w1_cold_pi ms=2415 rc=0
+A-native-r3 HH arm=native rep=3 w=w1_size files=19360 kib=623708 cache_kib=166064
+A-native-r3 HH arm=native rep=3 w=w2_warm_cc ms=998 rc=0
+A-native-r3 HH arm=native rep=3 w=w2_warm_pi ms=1336 rc=0
+STEPRC label=A-native-r3 step=2 rc=0
+A-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r3 HH arm=native rep=3 w=df used_kib=1878442040 avail_kib=70797000
+A-native-r3 HH arm=native rep=3 w=resolve tool=claude ok=1
+A-native-r3 HH arm=native rep=3 w=w3_first_claude i=1 ms=4 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_claude i=2 ms=3 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_claude i=3 ms=3 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_claude i=4 ms=3 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_claude i=5 ms=3 rc=0
+A-native-r3 HH_VER arm=native claude 2.1.303 (Claude Code)
+A-native-r3 HH arm=native rep=3 w=resolve tool=pi ok=1
+A-native-r3 HH arm=native rep=3 w=w3_first_pi i=1 ms=298 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_pi i=2 ms=293 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_pi i=3 ms=293 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_pi i=4 ms=298 rc=0
+A-native-r3 HH arm=native rep=3 w=w3_rep_pi i=5 ms=295 rc=0
+A-native-r3 HH_VER arm=native pi 0.80.2
+STEPRC label=A-native-r3 step=3 rc=0
+A-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r3 HH arm=native rep=3 w=df used_kib=1878442040 avail_kib=70797000
+A-native-r3 HH arm=native rep=3 w=w4a_atomic200 ms=13 rc=0 
+A-native-r3 HH arm=native rep=3 w=w4a_atomic_fsync50 ms=119 rc=0 
+A-native-r3 HH arm=native rep=3 w=w4b_append1000 ms=3 rc=0 
+A-native-r3 HH arm=native rep=3 w=w4c_mkdirlock200 ms=2 rc=0 
+A-native-r3 HH arm=native rep=3 w=w4d_symlink200 ms=6 rc=0 
+A-native-r3 HH arm=native rep=3 w=w4e_statwalk ms=57 rc=0 entries=21413
+A-native-r3 HH arm=native rep=3 w=w4e_find ms=9 rc=0 files=19369
+A-native-r3 HH arm=native rep=3 w=w4e_du ms=13 rc=0 kib=624028
+A-native-r3 HH arm=native rep=3 w=w4f_npmls ms=142 rc=0
+STEPRC label=A-native-r3 step=4 rc=0
+A-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r3 HH arm=native rep=3 w=df used_kib=1878442040 avail_kib=70797000
+A-native-r3 HH arm=native rep=3 w=w5_flock result=PASS_excluded
+A-native-r3 HH arm=native rep=3 w=w5_fcntl_ofd result=PASS_excluded
+A-native-r3 HH arm=native rep=3 w=w5_mkdirlock result=PASS_excluded
+A-native-r3 HH arm=native rep=3 w=w5_atomic_reader result=PASS reads=1743807 bad=0
+A-native-r3 HH arm=native rep=3 w=w5_relsymlink result=PASS
+A-native-r3 HH arm=native rep=3 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=A-native-r3 step=5 rc=0
+A-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r3 HH arm=native rep=3 w=df used_kib=1878442040 avail_kib=70797000
+A-native-r3 HH arm=native rep=3 w=w6_marker marker=81d2c51a-3079-447a-a6b8-19793b5d1ff0
+A-native-r3 HH arm=native rep=3 w=w6_manA entries=21434 meta=3977f6323dee177b content=754ee64e77bdfa71
+A-native-r3 HH arm=native rep=3 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-81d2c51a-3079-447a-a6b8-19793b5
+HOSTMANIFEST label=native-r3-A entries=21434 meta=3977f6323dee177b content=754ee64e77bdfa71 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+STEPRC label=B-native-r3 step=1 rc=0
+B-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r3 HH arm=native rep=3 w=df used_kib=1878454024 avail_kib=70788216
+B-native-r3 HH arm=native rep=3 w=w6_manB entries=21434 meta=3977f6323dee177b content=754ee64e77bdfa71
+B-native-r3 HH arm=native rep=3 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-81d2c51a-3079-447a-a6b8-19793b5
+STEPRC label=B-native-r3 step=2 rc=0
+B-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r3 HH arm=native rep=3 w=df used_kib=1878454024 avail_kib=70788216
+B-native-r3 HH arm=native rep=3 w=resolve tool=claude ok=1
+B-native-r3 HH arm=native rep=3 w=w3_first_claude i=1 ms=3 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_claude i=2 ms=3 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_claude i=3 ms=2 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_claude i=4 ms=2 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_claude i=5 ms=2 rc=0
+B-native-r3 HH_VER arm=native claude 2.1.303 (Claude Code)
+B-native-r3 HH arm=native rep=3 w=resolve tool=pi ok=1
+B-native-r3 HH arm=native rep=3 w=w3_first_pi i=1 ms=299 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_pi i=2 ms=294 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_pi i=3 ms=304 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_pi i=4 ms=299 rc=0
+B-native-r3 HH arm=native rep=3 w=w3_rep_pi i=5 ms=296 rc=0
+B-native-r3 HH_VER arm=native pi 0.80.2
+STEPRC label=B-native-r3 step=3 rc=0
+B-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r3 HH arm=native rep=3 w=df used_kib=1878454024 avail_kib=70788216
+B-native-r3 HH arm=native rep=3 w=w3s_setup_cc ms=981 rc=0
+B-native-r3 HH arm=native rep=3 w=w3s_setup_pi ms=1616 rc=0
+STEPRC label=B-native-r3 step=4 rc=0
+B-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r3 HH arm=native rep=3 w=df used_kib=1878468816 avail_kib=70783536
+B-native-r3 HH arm=native rep=3 w=w4a_atomic200 ms=14 rc=0 
+B-native-r3 HH arm=native rep=3 w=w4a_atomic_fsync50 ms=122 rc=0 
+B-native-r3 HH arm=native rep=3 w=w4b_append1000 ms=3 rc=0 
+B-native-r3 HH arm=native rep=3 w=w4c_mkdirlock200 ms=2 rc=0 
+B-native-r3 HH arm=native rep=3 w=w4d_symlink200 ms=6 rc=0 
+B-native-r3 HH arm=native rep=3 w=w4e_statwalk ms=56 rc=0 entries=21440
+B-native-r3 HH arm=native rep=3 w=w4e_find ms=9 rc=0 files=19386
+B-native-r3 HH arm=native rep=3 w=w4e_du ms=14 rc=0 kib=624372
+B-native-r3 HH arm=native rep=3 w=w4f_npmls ms=165 rc=0
+STEPRC label=B-native-r3 step=5 rc=0
+B-native-r3 HH_FS arm=native rep=3 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r3 HH arm=native rep=3 w=df used_kib=1878464840 avail_kib=70783864
+B-native-r3 HH arm=native rep=3 w=w3p_claude_p_refused ms=30161 rc=124
+B-native-r3 HH_NEWFILE arm=native d 
+B-native-r3 HH_NEWFILE arm=native d cc-socks
+B-native-r3 HH_NEWFILE arm=native d .claude
+B-native-r3 HH_NEWFILE arm=native d .claude/projects
+B-native-r3 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh
+B-native-r3 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh/memory
+B-native-r3 HH_NEWFILE arm=native f .claude/projects/-var-home-USER-fleet-nativevm-hh/937c5b7b-f47a-4a2e-8f34-1f359a4b168f.jsonl
+B-native-r3 HH_NEWFILE arm=native d .claude/backups
+B-native-r3 HH_NEWFILE arm=native f .claude/backups/.claude.json.backup.1792375896772
+B-native-r3 HH_NEWFILE arm=native d .claude/sessions
+B-native-r3 HH_NEWFILE arm=native f .claude/.last-cleanup
+B-native-r3 HH_NEWFILE arm=native d claude-1000
+B-native-r3 HH_NEWFILE arm=native f .claude.json
+VMMS_LEFT 0
+LAUNCH label=A-share-r3 rc=0 host_ms=297211 setup_ms=5319 load=3.84 3.67 3.48
+A-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r3 HH arm=share rep=3 w=df used_kib=1878454764 avail_kib=70785652
+A-share-r3 HH arm=share rep=3 w=w1_cold_cc ms=8707 rc=0
+A-share-r3 HH arm=share rep=3 w=w1_cold_pi ms=45646 rc=0
+A-share-r3 HH arm=share rep=3 w=w1_size files=19360 kib=623704 cache_kib=166068
+A-share-r3 HH arm=share rep=3 w=w2_warm_cc ms=5759 rc=0
+A-share-r3 HH arm=share rep=3 w=w2_warm_pi ms=43433 rc=0
+A-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r3 HH arm=share rep=3 w=df used_kib=1879074744 avail_kib=70216456
+A-share-r3 HH arm=share rep=3 w=resolve tool=claude ok=1
+A-share-r3 HH arm=share rep=3 w=w3_first_claude i=1 ms=59 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_claude i=2 ms=59 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_claude i=3 ms=60 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_claude i=4 ms=64 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_claude i=5 ms=59 rc=0
+A-share-r3 HH_VER arm=share claude 2.1.303 (Claude Code)
+A-share-r3 HH arm=share rep=3 w=resolve tool=pi ok=1
+A-share-r3 HH arm=share rep=3 w=w3_first_pi i=1 ms=13688 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_pi i=2 ms=13639 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_pi i=3 ms=13596 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_pi i=4 ms=14039 rc=0
+A-share-r3 HH arm=share rep=3 w=w3_rep_pi i=5 ms=13766 rc=0
+A-share-r3 HH_VER arm=share pi 0.80.2
+A-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r3 HH arm=share rep=3 w=df used_kib=1879089496 avail_kib=70205736
+A-share-r3 HH arm=share rep=3 w=w4a_atomic200 ms=328 rc=0 
+A-share-r3 HH arm=share rep=3 w=w4a_atomic_fsync50 ms=215 rc=0 
+A-share-r3 HH arm=share rep=3 w=w4b_append1000 ms=696 rc=0 
+A-share-r3 HH arm=share rep=3 w=w4c_mkdirlock200 ms=290 rc=0 
+A-share-r3 HH arm=share rep=3 w=w4d_symlink200 ms=819 rc=0 
+A-share-r3 HH arm=share rep=3 w=w4e_statwalk ms=40347 rc=0 entries=21413
+A-share-r3 HH arm=share rep=3 w=w4e_find ms=1616 rc=0 files=19369
+A-share-r3 HH arm=share rep=3 w=w4e_du ms=5404 rc=0 kib=627740
+A-share-r3 HH arm=share rep=3 w=w4f_npmls ms=739 rc=0
+A-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r3 HH arm=share rep=3 w=df used_kib=1879089500 avail_kib=70205700
+A-share-r3 HH arm=share rep=3 w=w5_flock result=PASS_excluded
+A-share-r3 HH arm=share rep=3 w=w5_fcntl_ofd result=PASS_excluded
+A-share-r3 HH arm=share rep=3 w=w5_mkdirlock result=PASS_excluded
+A-share-r3 HH arm=share rep=3 w=w5_atomic_reader result=PASS reads=6703 bad=0
+A-share-r3 HH arm=share rep=3 w=w5_relsymlink result=PASS
+A-share-r3 HH arm=share rep=3 w=w5_unixsock_in_home result=FAIL listen_err=EACCES
+A-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r3 HH arm=share rep=3 w=df used_kib=1879093568 avail_kib=70201568
+A-share-r3 HH arm=share rep=3 w=w6_marker marker=0f3c109b-3aa9-4c21-afa7-2aceb63e4052
+A-share-r3 HH arm=share rep=3 w=w6_manA entries=21434 meta=cad83f38591ab5d8 content=f682b8a64260759e
+A-share-r3 HH arm=share rep=3 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-0f3c109b-3aa9-4c21-afa7-2aceb63
+STEPRC label=A-share-r3 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+HOSTMANIFEST label=share-r3-A entries=21434 meta=cad83f38591ab5d8 content=f682b8a64260759e cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+LAUNCH label=B-share-r3 rc=0 host_ms=266717 setup_ms=5296 load=2.72 3.45 3.45
+B-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r3 HH arm=share rep=3 w=df used_kib=1879041908 avail_kib=70253324
+B-share-r3 HH arm=share rep=3 w=w6_manB entries=21434 meta=cad83f38591ab5d8 content=f682b8a64260759e
+B-share-r3 HH arm=share rep=3 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-0f3c109b-3aa9-4c21-afa7-2aceb63
+B-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r3 HH arm=share rep=3 w=df used_kib=1879041632 avail_kib=70253600
+B-share-r3 HH arm=share rep=3 w=resolve tool=claude ok=1
+B-share-r3 HH arm=share rep=3 w=w3_first_claude i=1 ms=59 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_claude i=2 ms=56 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_claude i=3 ms=59 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_claude i=4 ms=59 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_claude i=5 ms=58 rc=0
+B-share-r3 HH_VER arm=share claude 2.1.303 (Claude Code)
+B-share-r3 HH arm=share rep=3 w=resolve tool=pi ok=1
+B-share-r3 HH arm=share rep=3 w=w3_first_pi i=1 ms=14104 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_pi i=2 ms=13420 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_pi i=3 ms=13428 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_pi i=4 ms=13651 rc=0
+B-share-r3 HH arm=share rep=3 w=w3_rep_pi i=5 ms=14186 rc=0
+B-share-r3 HH_VER arm=share pi 0.80.2
+B-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r3 HH arm=share rep=3 w=df used_kib=1879046312 avail_kib=70248952
+B-share-r3 HH arm=share rep=3 w=w3s_setup_cc ms=6479 rc=0
+B-share-r3 HH arm=share rep=3 w=w3s_setup_pi ms=51199 rc=0
+B-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r3 HH arm=share rep=3 w=df used_kib=1879079384 avail_kib=68145736
+B-share-r3 HH arm=share rep=3 w=w4a_atomic200 ms=326 rc=0 
+B-share-r3 HH arm=share rep=3 w=w4a_atomic_fsync50 ms=211 rc=0 
+B-share-r3 HH arm=share rep=3 w=w4b_append1000 ms=744 rc=0 
+B-share-r3 HH arm=share rep=3 w=w4c_mkdirlock200 ms=321 rc=0 
+B-share-r3 HH arm=share rep=3 w=w4d_symlink200 ms=883 rc=0 
+B-share-r3 HH arm=share rep=3 w=w4e_statwalk ms=40110 rc=0 entries=21440
+B-share-r3 HH arm=share rep=3 w=w4e_find ms=1580 rc=0 files=19386
+B-share-r3 HH arm=share rep=3 w=w4e_du ms=5162 rc=0 kib=631824
+B-share-r3 HH arm=share rep=3 w=w4f_npmls ms=686 rc=0
+B-share-r3 HH_FS arm=share rep=3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r3 HH arm=share rep=3 w=df used_kib=1879047076 avail_kib=70247868
+B-share-r3 HH arm=share rep=3 w=w3p_claude_p_refused ms=31025 rc=124
+B-share-r3 HH_NEWFILE arm=share d 
+B-share-r3 HH_NEWFILE arm=share f .npm/_logs/2026-10-19T02_20_52_676Z-debug-0.log
+B-share-r3 HH_NEWFILE arm=share d .claude
+B-share-r3 HH_NEWFILE arm=share d .claude/projects
+B-share-r3 HH_NEWFILE arm=share d .claude/projects/-
+B-share-r3 HH_NEWFILE arm=share d .claude/projects/-/memory
+B-share-r3 HH_NEWFILE arm=share f .claude/projects/-/89e4f275-a2fc-47cf-9750-c04414678b1e.jsonl
+B-share-r3 HH_NEWFILE arm=share d .claude/backups
+B-share-r3 HH_NEWFILE arm=share f .claude/backups/.claude.json.backup.1792376453535
+B-share-r3 HH_NEWFILE arm=share d .claude/sessions
+B-share-r3 HH_NEWFILE arm=share f .claude/.last-cleanup
+B-share-r3 HH_NEWFILE arm=share d .claude/telemetry
+B-share-r3 HH_NEWFILE arm=share f .claude/telemetry/1p_failed_events.89e4f275-a2fc-47cf-9750-c04414678b1e.62d16f00-7dd3-461d-aa21-7beb2f6782ea.json
+B-share-r3 HH_NEWFILE arm=share d claude-0
+B-share-r3 HH_NEWFILE arm=share f .claude.json
+STEPRC label=B-share-r3 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+LAUNCH label=A-tmpfs-r3 rc=0 host_ms=35292 setup_ms=5662 load=3.14 3.48 3.46
+A-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=0 avail_kib=1048576
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w1_cold_cc ms=3901 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w1_cold_pi ms=5807 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w1_size files=19360 kib=623652 cache_kib=166060
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w2_warm_cc ms=1578 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w2_warm_pi ms=3405 rc=0
+A-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=623704 avail_kib=424872
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=resolve tool=claude ok=1
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_first_claude i=1 ms=5 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=2 ms=3 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=3 ms=3 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=4 ms=3 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=5 ms=3 rc=0
+A-tmpfs-r3 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=resolve tool=pi ok=1
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_first_pi i=1 ms=339 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=2 ms=336 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=3 ms=339 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=4 ms=337 rc=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=5 ms=338 rc=0
+A-tmpfs-r3 HH_VER arm=tmpfs pi 0.80.2
+A-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=623712 avail_kib=424864
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4a_atomic200 ms=2 rc=0 
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4a_atomic_fsync50 ms=0 rc=0 
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4b_append1000 ms=3 rc=0 
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4c_mkdirlock200 ms=0 rc=0 
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4d_symlink200 ms=3 rc=0 
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4e_statwalk ms=47 rc=0 entries=21413
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4e_find ms=14 rc=0 files=19369
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4e_du ms=13 rc=0 kib=623968
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w4f_npmls ms=171 rc=0
+A-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=623984 avail_kib=424592
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w5_flock result=PASS_excluded
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w5_fcntl_ofd result=PASS_excluded
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w5_mkdirlock result=PASS_excluded
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w5_atomic_reader result=PASS reads=1847725 bad=0
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w5_relsymlink result=PASS
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+A-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=624000 avail_kib=424576
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w6_marker marker=44fb99d9-9883-4adf-9288-121bf8064379
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w6_manA entries=21434 meta=47e77581086f4d1c content=842a5244eed02839
+A-tmpfs-r3 HH arm=tmpfs rep=3 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-44fb99d9-9883-4adf-9288-121bf80
+STEPRC label=A-tmpfs-r3 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+LAUNCH label=B-tmpfs-r3 rc=0 host_ms=51149 setup_ms=5627 load=2.62 3.30 3.40
+B-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w6_manB entries=1 meta=d514693f802f08fa content=abcfa6a9d4df344d
+B-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=4 avail_kib=1048572
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3s_setup_cc ms=5550 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3s_setup_pi ms=5566 rc=0
+B-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=623660 avail_kib=424916
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=resolve tool=claude ok=1
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_first_claude i=1 ms=5 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=2 ms=4 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=3 ms=3 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=4 ms=3 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_claude i=5 ms=3 rc=0
+B-tmpfs-r3 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=resolve tool=pi ok=1
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_first_pi i=1 ms=363 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=2 ms=351 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=3 ms=356 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=4 ms=351 rc=0
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3_rep_pi i=5 ms=353 rc=0
+B-tmpfs-r3 HH_VER arm=tmpfs pi 0.80.2
+B-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=623668 avail_kib=424908
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4a_atomic200 ms=3 rc=0 
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4a_atomic_fsync50 ms=0 rc=0 
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4b_append1000 ms=3 rc=0 
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4c_mkdirlock200 ms=0 rc=0 
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4d_symlink200 ms=3 rc=0 
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4e_statwalk ms=48 rc=0 entries=21412
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4e_find ms=15 rc=0 files=19366
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4e_du ms=15 rc=0 kib=623920
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w4f_npmls ms=174 rc=0
+B-tmpfs-r3 HH_FS arm=tmpfs rep=3 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=df used_kib=623940 avail_kib=424636
+B-tmpfs-r3 HH arm=tmpfs rep=3 w=w3p_claude_p_refused ms=31013 rc=124
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d 
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs f .claude.json
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d cc-socks
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d claude-0
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude/telemetry
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs f .claude/telemetry/1p_failed_events.1dac40fa-fc0d-41a2-94fd-380f1932c011.f927ee9b-40b9-4dbc-b925-1acf23f7a440.json
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs f .claude/.last-cleanup
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude/projects
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude/projects/-
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs f .claude/projects/-/1dac40fa-fc0d-41a2-94fd-380f1932c011.jsonl
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude/projects/-/memory
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude/sessions
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs d .claude/backups
+B-tmpfs-r3 HH_NEWFILE arm=tmpfs f .claude/backups/.claude.json.backup.1792376546842
+STEPRC label=B-tmpfs-r3 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+ROUND 4 order=share native tmpfs 2026-10-18T19:22:58-07:00
+LAUNCH label=A-share-r4 rc=0 host_ms=296480 setup_ms=5418 load=3.83 3.71 3.57
+A-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r4 HH arm=share rep=4 w=df used_kib=1879050112 avail_kib=70244896
+A-share-r4 HH arm=share rep=4 w=w1_cold_cc ms=9451 rc=0
+A-share-r4 HH arm=share rep=4 w=w1_cold_pi ms=45060 rc=0
+A-share-r4 HH arm=share rep=4 w=w1_size files=19360 kib=623704 cache_kib=166068
+A-share-r4 HH arm=share rep=4 w=w2_warm_cc ms=6225 rc=0
+A-share-r4 HH arm=share rep=4 w=w2_warm_pi ms=42313 rc=0
+A-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r4 HH arm=share rep=4 w=df used_kib=1879675212 avail_kib=69672020
+A-share-r4 HH arm=share rep=4 w=resolve tool=claude ok=1
+A-share-r4 HH arm=share rep=4 w=w3_first_claude i=1 ms=59 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_claude i=2 ms=54 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_claude i=3 ms=54 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_claude i=4 ms=55 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_claude i=5 ms=54 rc=0
+A-share-r4 HH_VER arm=share claude 2.1.303 (Claude Code)
+A-share-r4 HH arm=share rep=4 w=resolve tool=pi ok=1
+A-share-r4 HH arm=share rep=4 w=w3_first_pi i=1 ms=13552 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_pi i=2 ms=13579 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_pi i=3 ms=13371 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_pi i=4 ms=13552 rc=0
+A-share-r4 HH arm=share rep=4 w=w3_rep_pi i=5 ms=14014 rc=0
+A-share-r4 HH_VER arm=share pi 0.80.2
+A-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r4 HH arm=share rep=4 w=df used_kib=1879677732 avail_kib=69671132
+A-share-r4 HH arm=share rep=4 w=w4a_atomic200 ms=337 rc=0 
+A-share-r4 HH arm=share rep=4 w=w4a_atomic_fsync50 ms=216 rc=0 
+A-share-r4 HH arm=share rep=4 w=w4b_append1000 ms=735 rc=0 
+A-share-r4 HH arm=share rep=4 w=w4c_mkdirlock200 ms=311 rc=0 
+A-share-r4 HH arm=share rep=4 w=w4d_symlink200 ms=854 rc=0 
+A-share-r4 HH arm=share rep=4 w=w4e_statwalk ms=41140 rc=0 entries=21413
+A-share-r4 HH arm=share rep=4 w=w4e_find ms=1475 rc=0 files=19369
+A-share-r4 HH arm=share rep=4 w=w4e_du ms=5473 rc=0 kib=627740
+A-share-r4 HH arm=share rep=4 w=w4f_npmls ms=748 rc=0
+A-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r4 HH arm=share rep=4 w=df used_kib=1879677740 avail_kib=69671124
+A-share-r4 HH arm=share rep=4 w=w5_flock result=PASS_excluded
+A-share-r4 HH arm=share rep=4 w=w5_fcntl_ofd result=PASS_excluded
+A-share-r4 HH arm=share rep=4 w=w5_mkdirlock result=PASS_excluded
+A-share-r4 HH arm=share rep=4 w=w5_atomic_reader result=PASS reads=7393 bad=0
+A-share-r4 HH arm=share rep=4 w=w5_relsymlink result=PASS
+A-share-r4 HH arm=share rep=4 w=w5_unixsock_in_home result=FAIL listen_err=EACCES
+A-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r4 HH arm=share rep=4 w=df used_kib=1879681868 avail_kib=69667028
+A-share-r4 HH arm=share rep=4 w=w6_marker marker=94017254-c081-4540-9552-0401294019f8
+A-share-r4 HH arm=share rep=4 w=w6_manA entries=21434 meta=0cd79717242f3ec8 content=0d6199efaac8f2a4
+A-share-r4 HH arm=share rep=4 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-94017254-c081-4540-9552-0401294
+STEPRC label=A-share-r4 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+HOSTMANIFEST label=share-r4-A entries=21434 meta=0cd79717242f3ec8 content=0d6199efaac8f2a4 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+LAUNCH label=B-share-r4 rc=0 host_ms=264985 setup_ms=5873 load=3.17 3.59 3.56
+B-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r4 HH arm=share rep=4 w=df used_kib=1879686520 avail_kib=69662440
+B-share-r4 HH arm=share rep=4 w=w6_manB entries=21434 meta=0cd79717242f3ec8 content=0d6199efaac8f2a4
+B-share-r4 HH arm=share rep=4 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-94017254-c081-4540-9552-0401294
+B-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r4 HH arm=share rep=4 w=df used_kib=1879685908 avail_kib=69663084
+B-share-r4 HH arm=share rep=4 w=resolve tool=claude ok=1
+B-share-r4 HH arm=share rep=4 w=w3_first_claude i=1 ms=55 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_claude i=2 ms=56 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_claude i=3 ms=53 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_claude i=4 ms=52 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_claude i=5 ms=53 rc=0
+B-share-r4 HH_VER arm=share claude 2.1.303 (Claude Code)
+B-share-r4 HH arm=share rep=4 w=resolve tool=pi ok=1
+B-share-r4 HH arm=share rep=4 w=w3_first_pi i=1 ms=13741 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_pi i=2 ms=13320 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_pi i=3 ms=13464 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_pi i=4 ms=14061 rc=0
+B-share-r4 HH arm=share rep=4 w=w3_rep_pi i=5 ms=13521 rc=0
+B-share-r4 HH_VER arm=share pi 0.80.2
+B-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r4 HH arm=share rep=4 w=df used_kib=1879690064 avail_kib=69658960
+B-share-r4 HH arm=share rep=4 w=w3s_setup_cc ms=6448 rc=0
+B-share-r4 HH arm=share rep=4 w=w3s_setup_pi ms=49370 rc=0
+B-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r4 HH arm=share rep=4 w=df used_kib=1879715844 avail_kib=69649724
+B-share-r4 HH arm=share rep=4 w=w4a_atomic200 ms=330 rc=0 
+B-share-r4 HH arm=share rep=4 w=w4a_atomic_fsync50 ms=215 rc=0 
+B-share-r4 HH arm=share rep=4 w=w4b_append1000 ms=696 rc=0 
+B-share-r4 HH arm=share rep=4 w=w4c_mkdirlock200 ms=300 rc=0 
+B-share-r4 HH arm=share rep=4 w=w4d_symlink200 ms=823 rc=0 
+B-share-r4 HH arm=share rep=4 w=w4e_statwalk ms=40015 rc=0 entries=21440
+B-share-r4 HH arm=share rep=4 w=w4e_find ms=1582 rc=0 files=19386
+B-share-r4 HH arm=share rep=4 w=w4e_du ms=5464 rc=0 kib=631824
+B-share-r4 HH arm=share rep=4 w=w4f_npmls ms=722 rc=0
+B-share-r4 HH_FS arm=share rep=4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r4 HH arm=share rep=4 w=df used_kib=1879690812 avail_kib=69657892
+B-share-r4 HH arm=share rep=4 w=w3p_claude_p_refused ms=31025 rc=124
+B-share-r4 HH_NEWFILE arm=share d 
+B-share-r4 HH_NEWFILE arm=share f .npm/_logs/2026-10-19T02_31_41_287Z-debug-0.log
+B-share-r4 HH_NEWFILE arm=share d .claude
+B-share-r4 HH_NEWFILE arm=share d .claude/projects
+B-share-r4 HH_NEWFILE arm=share d .claude/projects/-
+B-share-r4 HH_NEWFILE arm=share d .claude/projects/-/memory
+B-share-r4 HH_NEWFILE arm=share f .claude/projects/-/149c97ad-08bb-479c-952c-d5b6d95dcc53.jsonl
+B-share-r4 HH_NEWFILE arm=share d .claude/backups
+B-share-r4 HH_NEWFILE arm=share f .claude/backups/.claude.json.backup.1792377102191
+B-share-r4 HH_NEWFILE arm=share d .claude/sessions
+B-share-r4 HH_NEWFILE arm=share f .claude/.last-cleanup
+B-share-r4 HH_NEWFILE arm=share d .claude/telemetry
+B-share-r4 HH_NEWFILE arm=share f .claude/telemetry/1p_failed_events.149c97ad-08bb-479c-952c-d5b6d95dcc53.56f70cd1-b0ac-4012-91c3-b24d841addf2.json
+B-share-r4 HH_NEWFILE arm=share d claude-0
+B-share-r4 HH_NEWFILE arm=share f .claude.json
+STEPRC label=B-share-r4 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+STEPRC label=A-native-r4 step=1 rc=0
+A-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r4 HH arm=native rep=4 w=df used_kib=1879696400 avail_kib=69652272
+A-native-r4 HH arm=native rep=4 w=w1_cold_cc ms=2731 rc=0
+A-native-r4 HH arm=native rep=4 w=w1_cold_pi ms=2211 rc=0
+A-native-r4 HH arm=native rep=4 w=w1_size files=19360 kib=623708 cache_kib=166064
+A-native-r4 HH arm=native rep=4 w=w2_warm_cc ms=973 rc=0
+A-native-r4 HH arm=native rep=4 w=w2_warm_pi ms=1353 rc=0
+STEPRC label=A-native-r4 step=2 rc=0
+A-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r4 HH arm=native rep=4 w=df used_kib=1880318824 avail_kib=69080664
+A-native-r4 HH arm=native rep=4 w=resolve tool=claude ok=1
+A-native-r4 HH arm=native rep=4 w=w3_first_claude i=1 ms=5 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_claude i=2 ms=3 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_claude i=3 ms=3 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_claude i=4 ms=3 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_claude i=5 ms=3 rc=0
+A-native-r4 HH_VER arm=native claude 2.1.303 (Claude Code)
+A-native-r4 HH arm=native rep=4 w=resolve tool=pi ok=1
+A-native-r4 HH arm=native rep=4 w=w3_first_pi i=1 ms=305 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_pi i=2 ms=295 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_pi i=3 ms=293 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_pi i=4 ms=298 rc=0
+A-native-r4 HH arm=native rep=4 w=w3_rep_pi i=5 ms=290 rc=0
+A-native-r4 HH_VER arm=native pi 0.80.2
+STEPRC label=A-native-r4 step=3 rc=0
+A-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r4 HH arm=native rep=4 w=df used_kib=1880319560 avail_kib=69080664
+A-native-r4 HH arm=native rep=4 w=w4a_atomic200 ms=13 rc=0 
+A-native-r4 HH arm=native rep=4 w=w4a_atomic_fsync50 ms=118 rc=0 
+A-native-r4 HH arm=native rep=4 w=w4b_append1000 ms=3 rc=0 
+A-native-r4 HH arm=native rep=4 w=w4c_mkdirlock200 ms=1 rc=0 
+A-native-r4 HH arm=native rep=4 w=w4d_symlink200 ms=6 rc=0 
+A-native-r4 HH arm=native rep=4 w=w4e_statwalk ms=56 rc=0 entries=21413
+A-native-r4 HH arm=native rep=4 w=w4e_find ms=8 rc=0 files=19369
+A-native-r4 HH arm=native rep=4 w=w4e_du ms=14 rc=0 kib=624028
+A-native-r4 HH arm=native rep=4 w=w4f_npmls ms=149 rc=0
+STEPRC label=A-native-r4 step=4 rc=0
+A-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r4 HH arm=native rep=4 w=df used_kib=1880319416 avail_kib=69080648
+A-native-r4 HH arm=native rep=4 w=w5_flock result=PASS_excluded
+A-native-r4 HH arm=native rep=4 w=w5_fcntl_ofd result=PASS_excluded
+A-native-r4 HH arm=native rep=4 w=w5_mkdirlock result=PASS_excluded
+A-native-r4 HH arm=native rep=4 w=w5_atomic_reader result=PASS reads=1779411 bad=0
+A-native-r4 HH arm=native rep=4 w=w5_relsymlink result=PASS
+A-native-r4 HH arm=native rep=4 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=A-native-r4 step=5 rc=0
+A-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r4 HH arm=native rep=4 w=df used_kib=1880319416 avail_kib=69080648
+A-native-r4 HH arm=native rep=4 w=w6_marker marker=d1526c2a-f0c6-47b8-955d-e64fd450f3e7
+A-native-r4 HH arm=native rep=4 w=w6_manA entries=21434 meta=634affbc4623f96f content=5054b45c87c0664f
+A-native-r4 HH arm=native rep=4 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-d1526c2a-f0c6-47b8-955d-e64fd45
+HOSTMANIFEST label=native-r4-A entries=21434 meta=634affbc4623f96f content=5054b45c87c0664f cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+STEPRC label=B-native-r4 step=1 rc=0
+B-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r4 HH arm=native rep=4 w=df used_kib=1880329332 avail_kib=69072716
+B-native-r4 HH arm=native rep=4 w=w6_manB entries=21434 meta=634affbc4623f96f content=5054b45c87c0664f
+B-native-r4 HH arm=native rep=4 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-d1526c2a-f0c6-47b8-955d-e64fd45
+STEPRC label=B-native-r4 step=2 rc=0
+B-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r4 HH arm=native rep=4 w=df used_kib=1880329332 avail_kib=69072716
+B-native-r4 HH arm=native rep=4 w=resolve tool=claude ok=1
+B-native-r4 HH arm=native rep=4 w=w3_first_claude i=1 ms=3 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_claude i=2 ms=3 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_claude i=3 ms=2 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_claude i=4 ms=2 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_claude i=5 ms=2 rc=0
+B-native-r4 HH_VER arm=native claude 2.1.303 (Claude Code)
+B-native-r4 HH arm=native rep=4 w=resolve tool=pi ok=1
+B-native-r4 HH arm=native rep=4 w=w3_first_pi i=1 ms=304 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_pi i=2 ms=299 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_pi i=3 ms=303 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_pi i=4 ms=302 rc=0
+B-native-r4 HH arm=native rep=4 w=w3_rep_pi i=5 ms=293 rc=0
+B-native-r4 HH_VER arm=native pi 0.80.2
+STEPRC label=B-native-r4 step=3 rc=0
+B-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r4 HH arm=native rep=4 w=df used_kib=1880329332 avail_kib=69072716
+B-native-r4 HH arm=native rep=4 w=w3s_setup_cc ms=975 rc=0
+B-native-r4 HH arm=native rep=4 w=w3s_setup_pi ms=1615 rc=0
+STEPRC label=B-native-r4 step=4 rc=0
+B-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r4 HH arm=native rep=4 w=df used_kib=1880356508 avail_kib=69064516
+B-native-r4 HH arm=native rep=4 w=w4a_atomic200 ms=13 rc=0 
+B-native-r4 HH arm=native rep=4 w=w4a_atomic_fsync50 ms=121 rc=0 
+B-native-r4 HH arm=native rep=4 w=w4b_append1000 ms=3 rc=0 
+B-native-r4 HH arm=native rep=4 w=w4c_mkdirlock200 ms=2 rc=0 
+B-native-r4 HH arm=native rep=4 w=w4d_symlink200 ms=6 rc=0 
+B-native-r4 HH arm=native rep=4 w=w4e_statwalk ms=57 rc=0 entries=21440
+B-native-r4 HH arm=native rep=4 w=w4e_find ms=9 rc=0 files=19386
+B-native-r4 HH arm=native rep=4 w=w4e_du ms=14 rc=0 kib=624372
+B-native-r4 HH arm=native rep=4 w=w4f_npmls ms=139 rc=0
+STEPRC label=B-native-r4 step=5 rc=0
+B-native-r4 HH_FS arm=native rep=4 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r4 HH arm=native rep=4 w=df used_kib=1880356308 avail_kib=69064716
+B-native-r4 HH arm=native rep=4 w=w3p_claude_p_refused ms=30183 rc=124
+B-native-r4 HH_NEWFILE arm=native d 
+B-native-r4 HH_NEWFILE arm=native d cc-socks
+B-native-r4 HH_NEWFILE arm=native d .claude
+B-native-r4 HH_NEWFILE arm=native d .claude/projects
+B-native-r4 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh
+B-native-r4 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh/memory
+B-native-r4 HH_NEWFILE arm=native f .claude/projects/-var-home-USER-fleet-nativevm-hh/78948a6c-7008-4efd-9ed6-f8416e49ada3.jsonl
+B-native-r4 HH_NEWFILE arm=native d .claude/backups
+B-native-r4 HH_NEWFILE arm=native f .claude/backups/.claude.json.backup.1792377167170
+B-native-r4 HH_NEWFILE arm=native d .claude/sessions
+B-native-r4 HH_NEWFILE arm=native f .claude/.last-cleanup
+B-native-r4 HH_NEWFILE arm=native d claude-1000
+B-native-r4 HH_NEWFILE arm=native f .claude.json
+VMMS_LEFT 0
+LAUNCH label=A-tmpfs-r4 rc=0 host_ms=34740 setup_ms=5565 load=2.46 3.26 3.44
+A-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=0 avail_kib=1048576
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w1_cold_cc ms=3566 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w1_cold_pi ms=5592 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w1_size files=19360 kib=623652 cache_kib=166060
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w2_warm_cc ms=1565 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w2_warm_pi ms=3414 rc=0
+A-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=623704 avail_kib=424872
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=resolve tool=claude ok=1
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_first_claude i=1 ms=5 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=2 ms=3 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=3 ms=3 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=4 ms=3 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=5 ms=3 rc=0
+A-tmpfs-r4 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=resolve tool=pi ok=1
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_first_pi i=1 ms=359 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=2 ms=360 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=3 ms=359 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=4 ms=366 rc=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=5 ms=361 rc=0
+A-tmpfs-r4 HH_VER arm=tmpfs pi 0.80.2
+A-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=623712 avail_kib=424864
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4a_atomic200 ms=1 rc=0 
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4a_atomic_fsync50 ms=0 rc=0 
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4b_append1000 ms=3 rc=0 
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4c_mkdirlock200 ms=1 rc=0 
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4d_symlink200 ms=4 rc=0 
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4e_statwalk ms=50 rc=0 entries=21413
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4e_find ms=14 rc=0 files=19369
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4e_du ms=15 rc=0 kib=623968
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w4f_npmls ms=180 rc=0
+A-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=623984 avail_kib=424592
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w5_flock result=PASS_excluded
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w5_fcntl_ofd result=PASS_excluded
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w5_mkdirlock result=PASS_excluded
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w5_atomic_reader result=PASS reads=1850487 bad=0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w5_relsymlink result=PASS
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+A-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=624000 avail_kib=424576
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w6_marker marker=308e122f-ad2c-463d-b66b-cce1d1a748a0
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w6_manA entries=21434 meta=f71a9020550ef425 content=3abe344a8ecda3b6
+A-tmpfs-r4 HH arm=tmpfs rep=4 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-308e122f-ad2c-463d-b66b-cce1d1a
+STEPRC label=A-tmpfs-r4 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+LAUNCH label=B-tmpfs-r4 rc=0 host_ms=49201 setup_ms=5711 load=2.23 3.11 3.39
+B-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w6_manB entries=1 meta=9fbdd935ae420338 content=abcfa6a9d4df344d
+B-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=4 avail_kib=1048572
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3s_setup_cc ms=3501 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3s_setup_pi ms=5414 rc=0
+B-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=623660 avail_kib=424916
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=resolve tool=claude ok=1
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_first_claude i=1 ms=6 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=2 ms=4 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=3 ms=3 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=4 ms=3 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_claude i=5 ms=3 rc=0
+B-tmpfs-r4 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=resolve tool=pi ok=1
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_first_pi i=1 ms=355 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=2 ms=347 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=3 ms=346 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=4 ms=343 rc=0
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3_rep_pi i=5 ms=344 rc=0
+B-tmpfs-r4 HH_VER arm=tmpfs pi 0.80.2
+B-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=623668 avail_kib=424908
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4a_atomic200 ms=2 rc=0 
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4a_atomic_fsync50 ms=0 rc=0 
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4b_append1000 ms=3 rc=0 
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4c_mkdirlock200 ms=0 rc=0 
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4d_symlink200 ms=6 rc=0 
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4e_statwalk ms=47 rc=0 entries=21412
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4e_find ms=14 rc=0 files=19366
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4e_du ms=14 rc=0 kib=623920
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w4f_npmls ms=183 rc=0
+B-tmpfs-r4 HH_FS arm=tmpfs rep=4 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=df used_kib=623940 avail_kib=424636
+B-tmpfs-r4 HH arm=tmpfs rep=4 w=w3p_claude_p_refused ms=31013 rc=124
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d 
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs f .claude.json
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d cc-socks
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d claude-0
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude/telemetry
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs f .claude/telemetry/1p_failed_events.9deaf5d2-a33a-4d85-9cd2-d254a7b6f2da.26b93609-e1d4-4a7c-a671-42dcceea37e8.json
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs f .claude/.last-cleanup
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude/projects
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude/projects/-
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs f .claude/projects/-/9deaf5d2-a33a-4d85-9cd2-d254a7b6f2da.jsonl
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude/projects/-/memory
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude/sessions
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs d .claude/backups
+B-tmpfs-r4 HH_NEWFILE arm=tmpfs f .claude/backups/.claude.json.backup.1792377250158
+STEPRC label=B-tmpfs-r4 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+ROUND 5 order=tmpfs share native 2026-10-18T19:34:41-07:00
+LAUNCH label=A-tmpfs-r5 rc=0 host_ms=34638 setup_ms=5472 load=2.24 3.01 3.34
+A-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=0 avail_kib=1048576
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w1_cold_cc ms=3465 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w1_cold_pi ms=5682 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w1_size files=19360 kib=623652 cache_kib=166060
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w2_warm_cc ms=1616 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w2_warm_pi ms=3354 rc=0
+A-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=623704 avail_kib=424872
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=resolve tool=claude ok=1
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_first_claude i=1 ms=5 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=2 ms=3 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=3 ms=3 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=4 ms=3 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=5 ms=3 rc=0
+A-tmpfs-r5 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=resolve tool=pi ok=1
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_first_pi i=1 ms=352 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=2 ms=352 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=3 ms=354 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=4 ms=358 rc=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=5 ms=354 rc=0
+A-tmpfs-r5 HH_VER arm=tmpfs pi 0.80.2
+A-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=623712 avail_kib=424864
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4a_atomic200 ms=1 rc=0 
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4a_atomic_fsync50 ms=0 rc=0 
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4b_append1000 ms=3 rc=0 
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4c_mkdirlock200 ms=0 rc=0 
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4d_symlink200 ms=5 rc=0 
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4e_statwalk ms=49 rc=0 entries=21413
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4e_find ms=15 rc=0 files=19369
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4e_du ms=15 rc=0 kib=623968
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w4f_npmls ms=180 rc=0
+A-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=623984 avail_kib=424592
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w5_flock result=PASS_excluded
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w5_fcntl_ofd result=PASS_excluded
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w5_mkdirlock result=PASS_excluded
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w5_atomic_reader result=PASS reads=1827507 bad=0
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w5_relsymlink result=PASS
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+A-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=624000 avail_kib=424576
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w6_marker marker=4ab73edc-30ce-49bf-82fb-e1d753775e8d
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w6_manA entries=21434 meta=02ba12edf6a9ed68 content=99d7e021ae7d813a
+A-tmpfs-r5 HH arm=tmpfs rep=5 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-4ab73edc-30ce-49bf-82fb-e1d7537
+STEPRC label=A-tmpfs-r5 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+LAUNCH label=B-tmpfs-r5 rc=0 host_ms=49075 setup_ms=5360 load=2.25 2.90 3.29
+B-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w6_manB entries=1 meta=15279e5d89c2855c content=abcfa6a9d4df344d
+B-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=4 avail_kib=1048572
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3s_setup_cc ms=3435 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3s_setup_pi ms=5995 rc=0
+B-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=623660 avail_kib=424916
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=resolve tool=claude ok=1
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_first_claude i=1 ms=5 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=2 ms=3 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=3 ms=3 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=4 ms=3 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_claude i=5 ms=3 rc=0
+B-tmpfs-r5 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=resolve tool=pi ok=1
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_first_pi i=1 ms=358 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=2 ms=347 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=3 ms=351 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=4 ms=350 rc=0
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3_rep_pi i=5 ms=352 rc=0
+B-tmpfs-r5 HH_VER arm=tmpfs pi 0.80.2
+B-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=623668 avail_kib=424908
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4a_atomic200 ms=2 rc=0 
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4a_atomic_fsync50 ms=0 rc=0 
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4b_append1000 ms=3 rc=0 
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4c_mkdirlock200 ms=0 rc=0 
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4d_symlink200 ms=3 rc=0 
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4e_statwalk ms=48 rc=0 entries=21412
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4e_find ms=15 rc=0 files=19366
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4e_du ms=15 rc=0 kib=623920
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w4f_npmls ms=174 rc=0
+B-tmpfs-r5 HH_FS arm=tmpfs rep=5 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=df used_kib=623940 avail_kib=424636
+B-tmpfs-r5 HH arm=tmpfs rep=5 w=w3p_claude_p_refused ms=31014 rc=124
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d 
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs f .claude.json
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d cc-socks
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d claude-0
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude/telemetry
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs f .claude/telemetry/1p_failed_events.94c3adce-e523-4f46-8293-8114ad841b30.2e50c366-651c-4617-9589-70717e292182.json
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs f .claude/.last-cleanup
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude/projects
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude/projects/-
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs f .claude/projects/-/94c3adce-e523-4f46-8293-8114ad841b30.jsonl
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude/projects/-/memory
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude/sessions
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs d .claude/backups
+B-tmpfs-r5 HH_NEWFILE arm=tmpfs f .claude/backups/.claude.json.backup.1792377333931
+STEPRC label=B-tmpfs-r5 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+LAUNCH label=A-share-r5 rc=0 host_ms=296654 setup_ms=5352 load=3.77 3.50 3.45
+A-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r5 HH arm=share rep=5 w=df used_kib=1880331940 avail_kib=69070396
+A-share-r5 HH arm=share rep=5 w=w1_cold_cc ms=8619 rc=0
+A-share-r5 HH arm=share rep=5 w=w1_cold_pi ms=46767 rc=0
+A-share-r5 HH arm=share rep=5 w=w1_size files=19360 kib=623704 cache_kib=166068
+A-share-r5 HH arm=share rep=5 w=w2_warm_cc ms=5498 rc=0
+A-share-r5 HH arm=share rep=5 w=w2_warm_pi ms=43136 rc=0
+A-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r5 HH arm=share rep=5 w=df used_kib=1880952716 avail_kib=68500212
+A-share-r5 HH arm=share rep=5 w=resolve tool=claude ok=1
+A-share-r5 HH arm=share rep=5 w=w3_first_claude i=1 ms=57 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_claude i=2 ms=54 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_claude i=3 ms=55 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_claude i=4 ms=57 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_claude i=5 ms=69 rc=0
+A-share-r5 HH_VER arm=share claude 2.1.303 (Claude Code)
+A-share-r5 HH arm=share rep=5 w=resolve tool=pi ok=1
+A-share-r5 HH arm=share rep=5 w=w3_first_pi i=1 ms=13483 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_pi i=2 ms=13626 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_pi i=3 ms=14182 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_pi i=4 ms=13943 rc=0
+A-share-r5 HH arm=share rep=5 w=w3_rep_pi i=5 ms=13518 rc=0
+A-share-r5 HH_VER arm=share pi 0.80.2
+A-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r5 HH arm=share rep=5 w=df used_kib=1880958252 avail_kib=68497844
+A-share-r5 HH arm=share rep=5 w=w4a_atomic200 ms=329 rc=0 
+A-share-r5 HH arm=share rep=5 w=w4a_atomic_fsync50 ms=217 rc=0 
+A-share-r5 HH arm=share rep=5 w=w4b_append1000 ms=720 rc=0 
+A-share-r5 HH arm=share rep=5 w=w4c_mkdirlock200 ms=297 rc=0 
+A-share-r5 HH arm=share rep=5 w=w4d_symlink200 ms=824 rc=0 
+A-share-r5 HH arm=share rep=5 w=w4e_statwalk ms=40270 rc=0 entries=21413
+A-share-r5 HH arm=share rep=5 w=w4e_find ms=1539 rc=0 files=19369
+A-share-r5 HH arm=share rep=5 w=w4e_du ms=5350 rc=0 kib=627740
+A-share-r5 HH arm=share rep=5 w=w4f_npmls ms=707 rc=0
+A-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r5 HH arm=share rep=5 w=df used_kib=1880962324 avail_kib=68493804
+A-share-r5 HH arm=share rep=5 w=w5_flock result=PASS_excluded
+A-share-r5 HH arm=share rep=5 w=w5_fcntl_ofd result=PASS_excluded
+A-share-r5 HH arm=share rep=5 w=w5_mkdirlock result=PASS_excluded
+A-share-r5 HH arm=share rep=5 w=w5_atomic_reader result=PASS reads=7709 bad=0
+A-share-r5 HH arm=share rep=5 w=w5_relsymlink result=PASS
+A-share-r5 HH arm=share rep=5 w=w5_unixsock_in_home result=FAIL listen_err=EACCES
+A-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r5 HH arm=share rep=5 w=df used_kib=1880962324 avail_kib=68493804
+A-share-r5 HH arm=share rep=5 w=w6_marker marker=67e734f5-0a79-4edc-837f-ca8c0f799d78
+A-share-r5 HH arm=share rep=5 w=w6_manA entries=21434 meta=8ba6a6711cfafafa content=e6db98006a4eb3d3
+A-share-r5 HH arm=share rep=5 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-67e734f5-0a79-4edc-837f-ca8c0f7
+STEPRC label=A-share-r5 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+HOSTMANIFEST label=share-r5-A entries=21434 meta=8ba6a6711cfafafa content=e6db98006a4eb3d3 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+LAUNCH label=B-share-r5 rc=0 host_ms=264452 setup_ms=5526 load=3.65 3.73 3.57
+B-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r5 HH arm=share rep=5 w=df used_kib=1880966388 avail_kib=68489836
+B-share-r5 HH arm=share rep=5 w=w6_manB entries=21434 meta=8ba6a6711cfafafa content=e6db98006a4eb3d3
+B-share-r5 HH arm=share rep=5 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-67e734f5-0a79-4edc-837f-ca8c0f7
+B-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r5 HH arm=share rep=5 w=df used_kib=1880966264 avail_kib=68489960
+B-share-r5 HH arm=share rep=5 w=resolve tool=claude ok=1
+B-share-r5 HH arm=share rep=5 w=w3_first_claude i=1 ms=58 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_claude i=2 ms=56 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_claude i=3 ms=68 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_claude i=4 ms=57 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_claude i=5 ms=57 rc=0
+B-share-r5 HH_VER arm=share claude 2.1.303 (Claude Code)
+B-share-r5 HH arm=share rep=5 w=resolve tool=pi ok=1
+B-share-r5 HH arm=share rep=5 w=w3_first_pi i=1 ms=13503 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_pi i=2 ms=13446 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_pi i=3 ms=13737 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_pi i=4 ms=13474 rc=0
+B-share-r5 HH arm=share rep=5 w=w3_rep_pi i=5 ms=14149 rc=0
+B-share-r5 HH_VER arm=share pi 0.80.2
+B-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r5 HH arm=share rep=5 w=df used_kib=1880970672 avail_kib=68485584
+B-share-r5 HH arm=share rep=5 w=w3s_setup_cc ms=6320 rc=0
+B-share-r5 HH arm=share rep=5 w=w3s_setup_pi ms=50817 rc=0
+B-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r5 HH arm=share rep=5 w=df used_kib=1880978716 avail_kib=68482436
+B-share-r5 HH arm=share rep=5 w=w4a_atomic200 ms=333 rc=0 
+B-share-r5 HH arm=share rep=5 w=w4a_atomic_fsync50 ms=217 rc=0 
+B-share-r5 HH arm=share rep=5 w=w4b_append1000 ms=739 rc=0 
+B-share-r5 HH arm=share rep=5 w=w4c_mkdirlock200 ms=292 rc=0 
+B-share-r5 HH arm=share rep=5 w=w4d_symlink200 ms=831 rc=0 
+B-share-r5 HH arm=share rep=5 w=w4e_statwalk ms=39909 rc=0 entries=21440
+B-share-r5 HH arm=share rep=5 w=w4e_find ms=1490 rc=0 files=19386
+B-share-r5 HH arm=share rep=5 w=w4e_du ms=5155 rc=0 kib=631824
+B-share-r5 HH arm=share rep=5 w=w4f_npmls ms=694 rc=0
+B-share-r5 HH_FS arm=share rep=5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r5 HH arm=share rep=5 w=df used_kib=1880976252 avail_kib=68480420
+B-share-r5 HH arm=share rep=5 w=w3p_claude_p_refused ms=31033 rc=124
+B-share-r5 HH_NEWFILE arm=share d 
+B-share-r5 HH_NEWFILE arm=share f .npm/_logs/2026-10-19T02_44_48_171Z-debug-0.log
+B-share-r5 HH_NEWFILE arm=share d .claude
+B-share-r5 HH_NEWFILE arm=share d .claude/projects
+B-share-r5 HH_NEWFILE arm=share d .claude/projects/-
+B-share-r5 HH_NEWFILE arm=share d .claude/projects/-/memory
+B-share-r5 HH_NEWFILE arm=share f .claude/projects/-/8ecf11d9-5120-48e3-b5fb-3280d656b7fd.jsonl
+B-share-r5 HH_NEWFILE arm=share d .claude/backups
+B-share-r5 HH_NEWFILE arm=share f .claude/backups/.claude.json.backup.1792377889029
+B-share-r5 HH_NEWFILE arm=share d .claude/sessions
+B-share-r5 HH_NEWFILE arm=share f .claude/.last-cleanup
+B-share-r5 HH_NEWFILE arm=share d .claude/telemetry
+B-share-r5 HH_NEWFILE arm=share f .claude/telemetry/1p_failed_events.8ecf11d9-5120-48e3-b5fb-3280d656b7fd.14da8d9a-2594-454d-8681-1622d2fa3ae7.json
+B-share-r5 HH_NEWFILE arm=share d claude-0
+B-share-r5 HH_NEWFILE arm=share f .claude.json
+STEPRC label=B-share-r5 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+STEPRC label=A-native-r5 step=1 rc=0
+A-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r5 HH arm=native rep=5 w=df used_kib=1880976316 avail_kib=68480388
+A-native-r5 HH arm=native rep=5 w=w1_cold_cc ms=2671 rc=0
+A-native-r5 HH arm=native rep=5 w=w1_cold_pi ms=2279 rc=0
+A-native-r5 HH arm=native rep=5 w=w1_size files=19360 kib=623708 cache_kib=166064
+A-native-r5 HH arm=native rep=5 w=w2_warm_cc ms=990 rc=0
+A-native-r5 HH arm=native rep=5 w=w2_warm_pi ms=1352 rc=0
+STEPRC label=A-native-r5 step=2 rc=0
+A-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r5 HH arm=native rep=5 w=df used_kib=1881594232 avail_kib=67912456
+A-native-r5 HH arm=native rep=5 w=resolve tool=claude ok=1
+A-native-r5 HH arm=native rep=5 w=w3_first_claude i=1 ms=4 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_claude i=2 ms=3 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_claude i=3 ms=4 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_claude i=4 ms=4 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_claude i=5 ms=4 rc=0
+A-native-r5 HH_VER arm=native claude 2.1.303 (Claude Code)
+A-native-r5 HH arm=native rep=5 w=resolve tool=pi ok=1
+A-native-r5 HH arm=native rep=5 w=w3_first_pi i=1 ms=303 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_pi i=2 ms=296 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_pi i=3 ms=295 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_pi i=4 ms=299 rc=0
+A-native-r5 HH arm=native rep=5 w=w3_rep_pi i=5 ms=298 rc=0
+A-native-r5 HH_VER arm=native pi 0.80.2
+STEPRC label=A-native-r5 step=3 rc=0
+A-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r5 HH arm=native rep=5 w=df used_kib=1881597292 avail_kib=67911316
+A-native-r5 HH arm=native rep=5 w=w4a_atomic200 ms=14 rc=0 
+A-native-r5 HH arm=native rep=5 w=w4a_atomic_fsync50 ms=121 rc=0 
+A-native-r5 HH arm=native rep=5 w=w4b_append1000 ms=3 rc=0 
+A-native-r5 HH arm=native rep=5 w=w4c_mkdirlock200 ms=2 rc=0 
+A-native-r5 HH arm=native rep=5 w=w4d_symlink200 ms=6 rc=0 
+A-native-r5 HH arm=native rep=5 w=w4e_statwalk ms=59 rc=0 entries=21413
+A-native-r5 HH arm=native rep=5 w=w4e_find ms=9 rc=0 files=19369
+A-native-r5 HH arm=native rep=5 w=w4e_du ms=14 rc=0 kib=624028
+A-native-r5 HH arm=native rep=5 w=w4f_npmls ms=142 rc=0
+STEPRC label=A-native-r5 step=4 rc=0
+A-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r5 HH arm=native rep=5 w=df used_kib=1881597292 avail_kib=67911316
+A-native-r5 HH arm=native rep=5 w=w5_flock result=PASS_excluded
+A-native-r5 HH arm=native rep=5 w=w5_fcntl_ofd result=PASS_excluded
+A-native-r5 HH arm=native rep=5 w=w5_mkdirlock result=PASS_excluded
+A-native-r5 HH arm=native rep=5 w=w5_atomic_reader result=PASS reads=1773985 bad=0
+A-native-r5 HH arm=native rep=5 w=w5_relsymlink result=PASS
+A-native-r5 HH arm=native rep=5 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=A-native-r5 step=5 rc=0
+A-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r5 HH arm=native rep=5 w=df used_kib=1881598244 avail_kib=67911292
+A-native-r5 HH arm=native rep=5 w=w6_marker marker=43695590-793c-4d78-8e6e-66c9b0d0012e
+A-native-r5 HH arm=native rep=5 w=w6_manA entries=21434 meta=df6b3179c0ba7321 content=38d0c922cf3329b9
+A-native-r5 HH arm=native rep=5 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-43695590-793c-4d78-8e6e-66c9b0d
+HOSTMANIFEST label=native-r5-A entries=21434 meta=df6b3179c0ba7321 content=38d0c922cf3329b9 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+STEPRC label=B-native-r5 step=1 rc=0
+B-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r5 HH arm=native rep=5 w=df used_kib=1881605272 avail_kib=67904136
+B-native-r5 HH arm=native rep=5 w=w6_manB entries=21434 meta=df6b3179c0ba7321 content=38d0c922cf3329b9
+B-native-r5 HH arm=native rep=5 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-43695590-793c-4d78-8e6e-66c9b0d
+STEPRC label=B-native-r5 step=2 rc=0
+B-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r5 HH arm=native rep=5 w=df used_kib=1881605272 avail_kib=67904136
+B-native-r5 HH arm=native rep=5 w=resolve tool=claude ok=1
+B-native-r5 HH arm=native rep=5 w=w3_first_claude i=1 ms=3 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_claude i=2 ms=2 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_claude i=3 ms=2 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_claude i=4 ms=2 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_claude i=5 ms=2 rc=0
+B-native-r5 HH_VER arm=native claude 2.1.303 (Claude Code)
+B-native-r5 HH arm=native rep=5 w=resolve tool=pi ok=1
+B-native-r5 HH arm=native rep=5 w=w3_first_pi i=1 ms=295 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_pi i=2 ms=300 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_pi i=3 ms=301 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_pi i=4 ms=293 rc=0
+B-native-r5 HH arm=native rep=5 w=w3_rep_pi i=5 ms=297 rc=0
+B-native-r5 HH_VER arm=native pi 0.80.2
+STEPRC label=B-native-r5 step=3 rc=0
+B-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r5 HH arm=native rep=5 w=df used_kib=1881605272 avail_kib=67904136
+B-native-r5 HH arm=native rep=5 w=w3s_setup_cc ms=1220 rc=0
+B-native-r5 HH arm=native rep=5 w=w3s_setup_pi ms=2648 rc=0
+STEPRC label=B-native-r5 step=4 rc=0
+B-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r5 HH arm=native rep=5 w=df used_kib=1881612192 avail_kib=67901664
+B-native-r5 HH arm=native rep=5 w=w4a_atomic200 ms=14 rc=0 
+B-native-r5 HH arm=native rep=5 w=w4a_atomic_fsync50 ms=125 rc=0 
+B-native-r5 HH arm=native rep=5 w=w4b_append1000 ms=3 rc=0 
+B-native-r5 HH arm=native rep=5 w=w4c_mkdirlock200 ms=2 rc=0 
+B-native-r5 HH arm=native rep=5 w=w4d_symlink200 ms=6 rc=0 
+B-native-r5 HH arm=native rep=5 w=w4e_statwalk ms=57 rc=0 entries=21440
+B-native-r5 HH arm=native rep=5 w=w4e_find ms=12 rc=0 files=19386
+B-native-r5 HH arm=native rep=5 w=w4e_du ms=18 rc=0 kib=624372
+B-native-r5 HH arm=native rep=5 w=w4f_npmls ms=152 rc=0
+STEPRC label=B-native-r5 step=5 rc=0
+B-native-r5 HH_FS arm=native rep=5 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r5 HH arm=native rep=5 w=df used_kib=1881607760 avail_kib=67901904
+B-native-r5 HH arm=native rep=5 w=w3p_claude_p_refused ms=30170 rc=124
+B-native-r5 HH_NEWFILE arm=native d 
+B-native-r5 HH_NEWFILE arm=native d cc-socks
+B-native-r5 HH_NEWFILE arm=native d .claude
+B-native-r5 HH_NEWFILE arm=native d .claude/projects
+B-native-r5 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh
+B-native-r5 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh/memory
+B-native-r5 HH_NEWFILE arm=native f .claude/projects/-var-home-USER-fleet-nativevm-hh/d86d201c-a621-436a-9289-566d35d459f1.jsonl
+B-native-r5 HH_NEWFILE arm=native d .claude/backups
+B-native-r5 HH_NEWFILE arm=native f .claude/backups/.claude.json.backup.1792377955205
+B-native-r5 HH_NEWFILE arm=native d .claude/sessions
+B-native-r5 HH_NEWFILE arm=native f .claude/.last-cleanup
+B-native-r5 HH_NEWFILE arm=native d claude-1000
+B-native-r5 HH_NEWFILE arm=native f .claude.json
+VMMS_LEFT 0
+ROUND 6 order=native tmpfs share 2026-10-18T19:46:25-07:00
+STEPRC label=A-native-r6 step=1 rc=0
+A-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r6 HH arm=native rep=6 w=df used_kib=1881607000 avail_kib=67901992
+A-native-r6 HH arm=native rep=6 w=w1_cold_cc ms=3438 rc=0
+A-native-r6 HH arm=native rep=6 w=w1_cold_pi ms=4828 rc=0
+A-native-r6 HH arm=native rep=6 w=w1_size files=19360 kib=623708 cache_kib=166064
+A-native-r6 HH arm=native rep=6 w=w2_warm_cc ms=1062 rc=0
+A-native-r6 HH arm=native rep=6 w=w2_warm_pi ms=3033 rc=0
+STEPRC label=A-native-r6 step=2 rc=0
+A-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r6 HH arm=native rep=6 w=df used_kib=1882231248 avail_kib=67330640
+A-native-r6 HH arm=native rep=6 w=resolve tool=claude ok=1
+A-native-r6 HH arm=native rep=6 w=w3_first_claude i=1 ms=16 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_claude i=2 ms=13 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_claude i=3 ms=3 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_claude i=4 ms=3 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_claude i=5 ms=11 rc=0
+A-native-r6 HH_VER arm=native claude 2.1.303 (Claude Code)
+A-native-r6 HH arm=native rep=6 w=resolve tool=pi ok=1
+A-native-r6 HH arm=native rep=6 w=w3_first_pi i=1 ms=1417 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_pi i=2 ms=1405 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_pi i=3 ms=593 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_pi i=4 ms=310 rc=0
+A-native-r6 HH arm=native rep=6 w=w3_rep_pi i=5 ms=303 rc=0
+A-native-r6 HH_VER arm=native pi 0.80.2
+STEPRC label=A-native-r6 step=3 rc=0
+A-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r6 HH arm=native rep=6 w=df used_kib=1882231248 avail_kib=67330640
+A-native-r6 HH arm=native rep=6 w=w4a_atomic200 ms=14 rc=0 
+A-native-r6 HH arm=native rep=6 w=w4a_atomic_fsync50 ms=121 rc=0 
+A-native-r6 HH arm=native rep=6 w=w4b_append1000 ms=4 rc=0 
+A-native-r6 HH arm=native rep=6 w=w4c_mkdirlock200 ms=2 rc=0 
+A-native-r6 HH arm=native rep=6 w=w4d_symlink200 ms=8 rc=0 
+A-native-r6 HH arm=native rep=6 w=w4e_statwalk ms=68 rc=0 entries=21413
+A-native-r6 HH arm=native rep=6 w=w4e_find ms=9 rc=0 files=19369
+A-native-r6 HH arm=native rep=6 w=w4e_du ms=15 rc=0 kib=624028
+A-native-r6 HH arm=native rep=6 w=w4f_npmls ms=151 rc=0
+STEPRC label=A-native-r6 step=4 rc=0
+A-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r6 HH arm=native rep=6 w=df used_kib=1882231248 avail_kib=67330640
+A-native-r6 HH arm=native rep=6 w=w5_flock result=PASS_excluded
+A-native-r6 HH arm=native rep=6 w=w5_fcntl_ofd result=PASS_excluded
+A-native-r6 HH arm=native rep=6 w=w5_mkdirlock result=PASS_excluded
+A-native-r6 HH arm=native rep=6 w=w5_atomic_reader result=PASS reads=1754951 bad=0
+A-native-r6 HH arm=native rep=6 w=w5_relsymlink result=PASS
+A-native-r6 HH arm=native rep=6 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=A-native-r6 step=5 rc=0
+A-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+A-native-r6 HH arm=native rep=6 w=df used_kib=1882231248 avail_kib=67330640
+A-native-r6 HH arm=native rep=6 w=w6_marker marker=631ddb2b-ef25-4263-8b67-577e802ebbe9
+A-native-r6 HH arm=native rep=6 w=w6_manA entries=21434 meta=ac51140cc199cff4 content=e19750548f20da7b
+A-native-r6 HH arm=native rep=6 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-631ddb2b-ef25-4263-8b67-577e802
+HOSTMANIFEST label=native-r6-A entries=21434 meta=ac51140cc199cff4 content=e19750548f20da7b cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+STEPRC label=B-native-r6 step=1 rc=0
+B-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r6 HH arm=native rep=6 w=df used_kib=1882241936 avail_kib=67322416
+B-native-r6 HH arm=native rep=6 w=w6_manB entries=21434 meta=ac51140cc199cff4 content=e19750548f20da7b
+B-native-r6 HH arm=native rep=6 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-631ddb2b-ef25-4263-8b67-577e802
+STEPRC label=B-native-r6 step=2 rc=0
+B-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r6 HH arm=native rep=6 w=df used_kib=1882241936 avail_kib=67322416
+B-native-r6 HH arm=native rep=6 w=resolve tool=claude ok=1
+B-native-r6 HH arm=native rep=6 w=w3_first_claude i=1 ms=3 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_claude i=2 ms=2 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_claude i=3 ms=2 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_claude i=4 ms=2 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_claude i=5 ms=2 rc=0
+B-native-r6 HH_VER arm=native claude 2.1.303 (Claude Code)
+B-native-r6 HH arm=native rep=6 w=resolve tool=pi ok=1
+B-native-r6 HH arm=native rep=6 w=w3_first_pi i=1 ms=301 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_pi i=2 ms=292 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_pi i=3 ms=298 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_pi i=4 ms=298 rc=0
+B-native-r6 HH arm=native rep=6 w=w3_rep_pi i=5 ms=294 rc=0
+B-native-r6 HH_VER arm=native pi 0.80.2
+STEPRC label=B-native-r6 step=3 rc=0
+B-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r6 HH arm=native rep=6 w=df used_kib=1882241936 avail_kib=67322416
+B-native-r6 HH arm=native rep=6 w=w3s_setup_cc ms=952 rc=0
+B-native-r6 HH arm=native rep=6 w=w3s_setup_pi ms=1605 rc=0
+STEPRC label=B-native-r6 step=4 rc=0
+B-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r6 HH arm=native rep=6 w=df used_kib=1882257232 avail_kib=67315536
+B-native-r6 HH arm=native rep=6 w=w4a_atomic200 ms=13 rc=0 
+B-native-r6 HH arm=native rep=6 w=w4a_atomic_fsync50 ms=120 rc=0 
+B-native-r6 HH arm=native rep=6 w=w4b_append1000 ms=3 rc=0 
+B-native-r6 HH arm=native rep=6 w=w4c_mkdirlock200 ms=2 rc=0 
+B-native-r6 HH arm=native rep=6 w=w4d_symlink200 ms=6 rc=0 
+B-native-r6 HH arm=native rep=6 w=w4e_statwalk ms=57 rc=0 entries=21440
+B-native-r6 HH arm=native rep=6 w=w4e_find ms=9 rc=0 files=19386
+B-native-r6 HH arm=native rep=6 w=w4e_du ms=13 rc=0 kib=624372
+B-native-r6 HH arm=native rep=6 w=w4f_npmls ms=133 rc=0
+STEPRC label=B-native-r6 step=5 rc=0
+B-native-r6 HH_FS arm=native rep=6 btrfs rw,relatime,seclabel,ssd,discard=async,space_cache=v2,subvolid=257,subvol=/home
+B-native-r6 HH arm=native rep=6 w=df used_kib=1882255768 avail_kib=67317000
+B-native-r6 HH arm=native rep=6 w=w3p_claude_p_refused ms=30167 rc=124
+B-native-r6 HH_NEWFILE arm=native d 
+B-native-r6 HH_NEWFILE arm=native d cc-socks
+B-native-r6 HH_NEWFILE arm=native d .claude
+B-native-r6 HH_NEWFILE arm=native d .claude/projects
+B-native-r6 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh
+B-native-r6 HH_NEWFILE arm=native d .claude/projects/-var-home-USER-fleet-nativevm-hh/memory
+B-native-r6 HH_NEWFILE arm=native f .claude/projects/-var-home-USER-fleet-nativevm-hh/3986c8e8-e160-4dc2-abc6-28a9dead1d4f.jsonl
+B-native-r6 HH_NEWFILE arm=native d .claude/backups
+B-native-r6 HH_NEWFILE arm=native f .claude/backups/.claude.json.backup.1792378020018
+B-native-r6 HH_NEWFILE arm=native d .claude/sessions
+B-native-r6 HH_NEWFILE arm=native f .claude/.last-cleanup
+B-native-r6 HH_NEWFILE arm=native d claude-1000
+B-native-r6 HH_NEWFILE arm=native f .claude.json
+VMMS_LEFT 0
+LAUNCH label=A-tmpfs-r6 rc=0 host_ms=34372 setup_ms=5497 load=2.30 3.11 3.35
+A-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=0 avail_kib=1048576
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w1_cold_cc ms=3463 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w1_cold_pi ms=5401 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w1_size files=19360 kib=623652 cache_kib=166060
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w2_warm_cc ms=1587 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w2_warm_pi ms=3339 rc=0
+A-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=623704 avail_kib=424872
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=resolve tool=claude ok=1
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_first_claude i=1 ms=5 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=2 ms=3 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=3 ms=3 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=4 ms=3 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=5 ms=3 rc=0
+A-tmpfs-r6 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=resolve tool=pi ok=1
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_first_pi i=1 ms=357 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=2 ms=358 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=3 ms=361 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=4 ms=359 rc=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=5 ms=359 rc=0
+A-tmpfs-r6 HH_VER arm=tmpfs pi 0.80.2
+A-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=623712 avail_kib=424864
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4a_atomic200 ms=2 rc=0 
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4a_atomic_fsync50 ms=0 rc=0 
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4b_append1000 ms=3 rc=0 
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4c_mkdirlock200 ms=1 rc=0 
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4d_symlink200 ms=5 rc=0 
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4e_statwalk ms=50 rc=0 entries=21413
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4e_find ms=15 rc=0 files=19369
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4e_du ms=15 rc=0 kib=623968
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w4f_npmls ms=188 rc=0
+A-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=623984 avail_kib=424592
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w5_flock result=PASS_excluded
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w5_fcntl_ofd result=PASS_excluded
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w5_mkdirlock result=PASS_excluded
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w5_atomic_reader result=PASS reads=1864651 bad=0
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w5_relsymlink result=PASS
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+A-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=624000 avail_kib=424576
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w6_marker marker=fa514f9b-d18c-4fda-835a-3af2734d2273
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w6_manA entries=21434 meta=35bccd612aedfb35 content=f6245729aa95ae07
+A-tmpfs-r6 HH arm=tmpfs rep=6 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-fa514f9b-d18c-4fda-835a-3af2734
+STEPRC label=A-tmpfs-r6 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+LAUNCH label=B-tmpfs-r6 rc=0 host_ms=48762 setup_ms=5573 load=2.26 2.97 3.29
+B-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=0 avail_kib=1048576
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w6_manB entries=1 meta=3d2543b38b6a50b2 content=abcfa6a9d4df344d
+B-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=4 avail_kib=1048572
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3s_setup_cc ms=3345 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3s_setup_pi ms=5449 rc=0
+B-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=623660 avail_kib=424916
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=resolve tool=claude ok=1
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_first_claude i=1 ms=5 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=2 ms=3 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=3 ms=3 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=4 ms=3 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_claude i=5 ms=3 rc=0
+B-tmpfs-r6 HH_VER arm=tmpfs claude 2.1.303 (Claude Code)
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=resolve tool=pi ok=1
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_first_pi i=1 ms=365 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=2 ms=349 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=3 ms=351 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=4 ms=348 rc=0
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3_rep_pi i=5 ms=356 rc=0
+B-tmpfs-r6 HH_VER arm=tmpfs pi 0.80.2
+B-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=623668 avail_kib=424908
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4a_atomic200 ms=2 rc=0 
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4a_atomic_fsync50 ms=0 rc=0 
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4b_append1000 ms=2 rc=0 
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4c_mkdirlock200 ms=0 rc=0 
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4d_symlink200 ms=3 rc=0 
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4e_statwalk ms=47 rc=0 entries=21412
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4e_find ms=14 rc=0 files=19366
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4e_du ms=15 rc=0 kib=623920
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w4f_npmls ms=177 rc=0
+B-tmpfs-r6 HH_FS arm=tmpfs rep=6 tmpfs rw,nosuid,nodev,relatime,size=1048576k
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=df used_kib=623940 avail_kib=424636
+B-tmpfs-r6 HH arm=tmpfs rep=6 w=w3p_claude_p_refused ms=31015 rc=124
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d 
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs f .claude.json
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d cc-socks
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d claude-0
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude/telemetry
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs f .claude/telemetry/1p_failed_events.ec317fe6-00fb-40f3-aa18-a72d49997234.3312d583-7bcd-4219-9aea-eeca1c62e52c.json
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs f .claude/.last-cleanup
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude/projects
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude/projects/-
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs f .claude/projects/-/ec317fe6-00fb-40f3-aa18-a72d49997234.jsonl
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude/projects/-/memory
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude/sessions
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs d .claude/backups
+B-tmpfs-r6 HH_NEWFILE arm=tmpfs f .claude/backups/.claude.json.backup.1792378102178
+STEPRC label=B-tmpfs-r6 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+LAUNCH label=A-share-r6 rc=0 host_ms=297043 setup_ms=5496 load=3.70 3.40 3.39
+A-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r6 HH arm=share rep=6 w=df used_kib=1882250840 avail_kib=67314056
+A-share-r6 HH arm=share rep=6 w=w1_cold_cc ms=9013 rc=0
+A-share-r6 HH arm=share rep=6 w=w1_cold_pi ms=46073 rc=0
+A-share-r6 HH arm=share rep=6 w=w1_size files=19360 kib=623704 cache_kib=166068
+A-share-r6 HH arm=share rep=6 w=w2_warm_cc ms=5840 rc=0
+A-share-r6 HH arm=share rep=6 w=w2_warm_pi ms=43221 rc=0
+A-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r6 HH arm=share rep=6 w=df used_kib=1882868748 avail_kib=66746356
+A-share-r6 HH arm=share rep=6 w=resolve tool=claude ok=1
+A-share-r6 HH arm=share rep=6 w=w3_first_claude i=1 ms=55 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_claude i=2 ms=54 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_claude i=3 ms=54 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_claude i=4 ms=55 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_claude i=5 ms=55 rc=0
+A-share-r6 HH_VER arm=share claude 2.1.303 (Claude Code)
+A-share-r6 HH arm=share rep=6 w=resolve tool=pi ok=1
+A-share-r6 HH arm=share rep=6 w=w3_first_pi i=1 ms=13515 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_pi i=2 ms=13965 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_pi i=3 ms=14057 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_pi i=4 ms=13974 rc=0
+A-share-r6 HH arm=share rep=6 w=w3_rep_pi i=5 ms=13560 rc=0
+A-share-r6 HH_VER arm=share pi 0.80.2
+A-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r6 HH arm=share rep=6 w=df used_kib=1882874212 avail_kib=66744220
+A-share-r6 HH arm=share rep=6 w=w4a_atomic200 ms=325 rc=0 
+A-share-r6 HH arm=share rep=6 w=w4a_atomic_fsync50 ms=210 rc=0 
+A-share-r6 HH arm=share rep=6 w=w4b_append1000 ms=700 rc=0 
+A-share-r6 HH arm=share rep=6 w=w4c_mkdirlock200 ms=285 rc=0 
+A-share-r6 HH arm=share rep=6 w=w4d_symlink200 ms=827 rc=0 
+A-share-r6 HH arm=share rep=6 w=w4e_statwalk ms=40067 rc=0 entries=21413
+A-share-r6 HH arm=share rep=6 w=w4e_find ms=1506 rc=0 files=19369
+A-share-r6 HH arm=share rep=6 w=w4e_du ms=5175 rc=0 kib=627740
+A-share-r6 HH arm=share rep=6 w=w4f_npmls ms=700 rc=0
+A-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r6 HH arm=share rep=6 w=df used_kib=1882874216 avail_kib=66744216
+A-share-r6 HH arm=share rep=6 w=w5_flock result=PASS_excluded
+A-share-r6 HH arm=share rep=6 w=w5_fcntl_ofd result=PASS_excluded
+A-share-r6 HH arm=share rep=6 w=w5_mkdirlock result=PASS_excluded
+A-share-r6 HH arm=share rep=6 w=w5_atomic_reader result=PASS reads=7304 bad=0
+A-share-r6 HH arm=share rep=6 w=w5_relsymlink result=PASS
+A-share-r6 HH arm=share rep=6 w=w5_unixsock_in_home result=FAIL listen_err=EACCES
+A-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+A-share-r6 HH arm=share rep=6 w=df used_kib=1882874216 avail_kib=66744216
+A-share-r6 HH arm=share rep=6 w=w6_marker marker=59693cc8-ce5d-4825-9a1e-ee137b103c9d
+A-share-r6 HH arm=share rep=6 w=w6_manA entries=21434 meta=e6d488ebee52c5d9 content=a26aba412eb33fa9
+A-share-r6 HH arm=share rep=6 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-59693cc8-ce5d-4825-9a1e-ee137b1
+STEPRC label=A-share-r6 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+HOSTMANIFEST label=share-r6-A entries=21434 meta=e6d488ebee52c5d9 content=a26aba412eb33fa9 cred_mode=600 link=../.claude/.credentials.json
+HOSTCOLD files=19382
+LAUNCH label=B-share-r6 rc=0 host_ms=267429 setup_ms=5445 load=3.00 3.48 3.45
+B-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r6 HH arm=share rep=6 w=df used_kib=1882883540 avail_kib=66734956
+B-share-r6 HH arm=share rep=6 w=w6_manB entries=21434 meta=e6d488ebee52c5d9 content=a26aba412eb33fa9
+B-share-r6 HH arm=share rep=6 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-59693cc8-ce5d-4825-9a1e-ee137b1
+B-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r6 HH arm=share rep=6 w=df used_kib=1882882584 avail_kib=66735912
+B-share-r6 HH arm=share rep=6 w=resolve tool=claude ok=1
+B-share-r6 HH arm=share rep=6 w=w3_first_claude i=1 ms=56 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_claude i=2 ms=69 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_claude i=3 ms=52 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_claude i=4 ms=55 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_claude i=5 ms=53 rc=0
+B-share-r6 HH_VER arm=share claude 2.1.303 (Claude Code)
+B-share-r6 HH arm=share rep=6 w=resolve tool=pi ok=1
+B-share-r6 HH arm=share rep=6 w=w3_first_pi i=1 ms=13477 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_pi i=2 ms=14173 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_pi i=3 ms=14308 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_pi i=4 ms=14019 rc=0
+B-share-r6 HH arm=share rep=6 w=w3_rep_pi i=5 ms=13814 rc=0
+B-share-r6 HH_VER arm=share pi 0.80.2
+B-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r6 HH arm=share rep=6 w=df used_kib=1882887200 avail_kib=66731328
+B-share-r6 HH arm=share rep=6 w=w3s_setup_cc ms=6442 rc=0
+B-share-r6 HH arm=share rep=6 w=w3s_setup_pi ms=51029 rc=0
+B-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r6 HH arm=share rep=6 w=df used_kib=1882887376 avail_kib=66731312
+B-share-r6 HH arm=share rep=6 w=w4a_atomic200 ms=360 rc=0 
+B-share-r6 HH arm=share rep=6 w=w4a_atomic_fsync50 ms=223 rc=0 
+B-share-r6 HH arm=share rep=6 w=w4b_append1000 ms=739 rc=0 
+B-share-r6 HH arm=share rep=6 w=w4c_mkdirlock200 ms=295 rc=0 
+B-share-r6 HH arm=share rep=6 w=w4d_symlink200 ms=837 rc=0 
+B-share-r6 HH arm=share rep=6 w=w4e_statwalk ms=40109 rc=0 entries=21440
+B-share-r6 HH arm=share rep=6 w=w4e_find ms=1521 rc=0 files=19386
+B-share-r6 HH arm=share rep=6 w=w4e_du ms=5299 rc=0 kib=631824
+B-share-r6 HH arm=share rep=6 w=w4f_npmls ms=689 rc=0
+B-share-r6 HH_FS arm=share rep=6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+B-share-r6 HH arm=share rep=6 w=df used_kib=1882901348 avail_kib=66717916
+B-share-r6 HH arm=share rep=6 w=w3p_claude_p_refused ms=31026 rc=124
+B-share-r6 HH_NEWFILE arm=share d 
+B-share-r6 HH_NEWFILE arm=share f .npm/_logs/2026-10-19T02_57_39_719Z-debug-0.log
+B-share-r6 HH_NEWFILE arm=share d .claude
+B-share-r6 HH_NEWFILE arm=share d .claude/projects
+B-share-r6 HH_NEWFILE arm=share d .claude/projects/-
+B-share-r6 HH_NEWFILE arm=share d .claude/projects/-/memory
+B-share-r6 HH_NEWFILE arm=share f .claude/projects/-/deae44ad-a6bc-435d-8dcc-ba9c461ba792.jsonl
+B-share-r6 HH_NEWFILE arm=share d .claude/backups
+B-share-r6 HH_NEWFILE arm=share f .claude/backups/.claude.json.backup.1792378660577
+B-share-r6 HH_NEWFILE arm=share d .claude/sessions
+B-share-r6 HH_NEWFILE arm=share f .claude/.last-cleanup
+B-share-r6 HH_NEWFILE arm=share d .claude/telemetry
+B-share-r6 HH_NEWFILE arm=share f .claude/telemetry/1p_failed_events.deae44ad-a6bc-435d-8dcc-ba9c461ba792.fa04d51b-07a7-4c21-8ead-db160aa26356.json
+B-share-r6 HH_NEWFILE arm=share d claude-0
+B-share-r6 HH_NEWFILE arm=share f .claude.json
+STEPRC label=B-share-r6 0/null,0/null,0/null,0/null,0/null destroyed=true ok=true
+VMMS_LEFT 0
+ROUNDS_DONE 2026-10-18T19:58:18-07:00
+X1 HH arm=share rep=x1 w=x1_host_probe_while_guest_holds kind=flock result=FAIL_no_exclusion
+X1 HH arm=share rep=x1 w=x1_host_probe_while_guest_holds kind=fcntl result=FAIL_no_exclusion
+LAUNCH label=X1 rc=0 host_ms=45765 setup_ms=5615 load=2.29 3.22 3.36
+X1 HH_FS arm=share rep=x1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+X1 HH arm=share rep=x1 w=df used_kib=1882901296 avail_kib=66717968
+X1 HH arm=share rep=x1 w=x1_guest_probe_while_host_holds kind=flock result=FAIL_no_exclusion
+X1 HH arm=share rep=x1 w=x1_guest_probe_while_host_holds kind=fcntl result=FAIL_no_exclusion
+STEPRC label=X1 0/null destroyed=true ok=true
+LAUNCH label=W7-1 rc=0 host_ms=69310 setup_ms=5902 load=3.33 3.32 3.39
+W7-1 HH_FS arm=share rep=w7-1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-1 HH arm=share rep=w7-1 w=df used_kib=1882902200 avail_kib=66717032
+W7-1 HH arm=share rep=w7-1 w=w1_cold_cc ms=8592 rc=0
+W7-1 HH arm=share rep=w7-1 w=w1_cold_pi ms=46082 rc=0
+W7-1 HH arm=share rep=w7-1 w=w1_size files=19360 kib=623704 cache_kib=166068
+W7-1 HH arm=share rep=w7-1 w=w6_marker marker=a5a8987d-f6e2-408d-862c-3d86770a01c2
+STEPRC label=W7-1 0/null destroyed=true ok=true
+W7GROW launch=1 bytes=583411554 files=19363 npm_logs=2 tmp_claude=0 cc_socks=0 telemetry=0 backups=0
+LAUNCH label=W7-2 rc=0 host_ms=108491 setup_ms=5558 load=3.02 3.32 3.39
+W7-2 HH_FS arm=share rep=w7-2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-2 HH arm=share rep=w7-2 w=df used_kib=1883525136 avail_kib=66146480
+W7-2 HH arm=share rep=w7-2 w=w3s_setup_cc ms=6139 rc=0
+W7-2 HH arm=share rep=w7-2 w=w3s_setup_pi ms=49153 rc=0
+W7-2 HH_FS arm=share rep=w7-2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-2 HH arm=share rep=w7-2 w=df used_kib=1883546648 avail_kib=66139688
+W7-2 HH arm=share rep=w7-2 w=resolve tool=claude ok=1
+W7-2 HH arm=share rep=w7-2 w=resolve tool=pi ok=1
+STEPRC label=W7-2 0/null,0/null destroyed=true ok=true
+W7GROW launch=2 bytes=584188649 files=19373 npm_logs=4 tmp_claude=1 cc_socks=0 telemetry=1 backups=1
+LAUNCH label=W7-3 rc=0 host_ms=109862 setup_ms=5754 load=3.01 3.33 3.38
+W7-3 HH_FS arm=share rep=w7-3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-3 HH arm=share rep=w7-3 w=df used_kib=1883528296 avail_kib=66144760
+W7-3 HH arm=share rep=w7-3 w=w3s_setup_cc ms=5981 rc=0
+W7-3 HH arm=share rep=w7-3 w=w3s_setup_pi ms=50308 rc=0
+W7-3 HH_FS arm=share rep=w7-3 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-3 HH arm=share rep=w7-3 w=df used_kib=1883532888 avail_kib=66143880
+W7-3 HH arm=share rep=w7-3 w=resolve tool=claude ok=1
+W7-3 HH arm=share rep=w7-3 w=resolve tool=pi ok=1
+STEPRC label=W7-3 0/null,0/null destroyed=true ok=true
+W7GROW launch=3 bytes=584963634 files=19377 npm_logs=6 tmp_claude=1 cc_socks=0 telemetry=2 backups=1
+LAUNCH label=W7-4 rc=0 host_ms=109249 setup_ms=5847 load=2.88 3.27 3.36
+W7-4 HH_FS arm=share rep=w7-4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-4 HH arm=share rep=w7-4 w=df used_kib=1883528248 avail_kib=66144264
+W7-4 HH arm=share rep=w7-4 w=w3s_setup_cc ms=5977 rc=0
+W7-4 HH arm=share rep=w7-4 w=w3s_setup_pi ms=49476 rc=0
+W7-4 HH_FS arm=share rep=w7-4 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-4 HH arm=share rep=w7-4 w=df used_kib=1883530088 avail_kib=66146296
+W7-4 HH arm=share rep=w7-4 w=resolve tool=claude ok=1
+W7-4 HH arm=share rep=w7-4 w=resolve tool=pi ok=1
+STEPRC label=W7-4 0/null,0/null destroyed=true ok=true
+W7GROW launch=4 bytes=585744463 files=19381 npm_logs=8 tmp_claude=1 cc_socks=0 telemetry=3 backups=1
+LAUNCH label=W7-5 rc=0 host_ms=110295 setup_ms=5459 load=2.74 3.22 3.34
+W7-5 HH_FS arm=share rep=w7-5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-5 HH arm=share rep=w7-5 w=df used_kib=1883531276 avail_kib=66144980
+W7-5 HH arm=share rep=w7-5 w=w3s_setup_cc ms=6595 rc=0
+W7-5 HH arm=share rep=w7-5 w=w3s_setup_pi ms=51039 rc=0
+W7-5 HH_FS arm=share rep=w7-5 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-5 HH arm=share rep=w7-5 w=df used_kib=1883527204 avail_kib=66145308
+W7-5 HH arm=share rep=w7-5 w=resolve tool=claude ok=1
+W7-5 HH arm=share rep=w7-5 w=resolve tool=pi ok=1
+STEPRC label=W7-5 0/null,0/null destroyed=true ok=true
+W7GROW launch=5 bytes=586568728 files=19385 npm_logs=10 tmp_claude=1 cc_socks=0 telemetry=4 backups=1
+LAUNCH label=W7-6 rc=0 host_ms=109515 setup_ms=5735 load=2.80 3.21 3.33
+W7-6 HH_FS arm=share rep=w7-6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-6 HH arm=share rep=w7-6 w=df used_kib=1883524500 avail_kib=66145260
+W7-6 HH arm=share rep=w7-6 w=w3s_setup_cc ms=6003 rc=0
+W7-6 HH arm=share rep=w7-6 w=w3s_setup_pi ms=50256 rc=0
+W7-6 HH_FS arm=share rep=w7-6 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-6 HH arm=share rep=w7-6 w=df used_kib=1883534904 avail_kib=66140040
+W7-6 HH arm=share rep=w7-6 w=resolve tool=claude ok=1
+W7-6 HH arm=share rep=w7-6 w=resolve tool=pi ok=1
+STEPRC label=W7-6 0/null,0/null destroyed=true ok=true
+W7GROW launch=6 bytes=587293632 files=19388 npm_logs=11 tmp_claude=1 cc_socks=0 telemetry=5 backups=1
+LAUNCH label=W7-7 rc=0 host_ms=108517 setup_ms=5433 load=2.95 3.24 3.33
+W7-7 HH_FS arm=share rep=w7-7 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-7 HH arm=share rep=w7-7 w=df used_kib=1883532644 avail_kib=66143164
+W7-7 HH arm=share rep=w7-7 w=w3s_setup_cc ms=5994 rc=0
+W7-7 HH arm=share rep=w7-7 w=w3s_setup_pi ms=49630 rc=0
+W7-7 HH_FS arm=share rep=w7-7 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-7 HH arm=share rep=w7-7 w=df used_kib=1883538964 avail_kib=66138604
+W7-7 HH arm=share rep=w7-7 w=resolve tool=claude ok=1
+W7-7 HH arm=share rep=w7-7 w=resolve tool=pi ok=1
+STEPRC label=W7-7 0/null,0/null destroyed=true ok=true
+W7GROW launch=7 bytes=587992582 files=19390 npm_logs=11 tmp_claude=1 cc_socks=0 telemetry=6 backups=1
+LAUNCH label=W7-8 rc=0 host_ms=109450 setup_ms=5466 load=3.17 3.37 3.38
+W7-8 HH_FS arm=share rep=w7-8 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-8 HH arm=share rep=w7-8 w=df used_kib=1883532444 avail_kib=66141636
+W7-8 HH arm=share rep=w7-8 w=w3s_setup_cc ms=6517 rc=0
+W7-8 HH arm=share rep=w7-8 w=w3s_setup_pi ms=49821 rc=0
+W7-8 HH_FS arm=share rep=w7-8 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W7-8 HH arm=share rep=w7-8 w=df used_kib=1883562536 avail_kib=64035288
+W7-8 HH arm=share rep=w7-8 w=resolve tool=claude ok=1
+W7-8 HH arm=share rep=w7-8 w=resolve tool=pi ok=1
+STEPRC label=W7-8 0/null,0/null destroyed=true ok=true
+W7GROW launch=8 bytes=588769126 files=19392 npm_logs=11 tmp_claude=1 cc_socks=0 telemetry=7 backups=1
+LAUNCH label=W8a-1 rc=0 host_ms=26663 setup_ms=5463 load=3.27 3.37 3.37
+W8a-1 HH_FS arm=share rep=w8a-1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8a-1 HH arm=share rep=w8a-1 w=df used_kib=1883535492 avail_kib=66137596
+W8a-1 HH arm=share rep=w8a-1 w=w8a_interrupt state=mid_install
+STEPRC label=W8a-1 0/null destroyed=true ok=true
+W8A host after: bin_pi=absent files=11243
+LAUNCH label=W8a-1-rec rc=0 host_ms=73678 setup_ms=5656 load=3.74 3.47 3.41
+W8a-1-rec HH_FS arm=share rep=w8a-1 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8a-1-rec HH arm=share rep=w8a-1 w=df used_kib=1883700520 avail_kib=66000760
+W8a-1-rec HH arm=share rep=w8a-1 w=w8r_state bin_pi=absent files=11243
+W8a-1-rec HH arm=share rep=w8a-1 w=w8r_npmls ms=1424 rc=0
+W8a-1-rec HH arm=share rep=w8a-1 w=w8r_cacheverify ms=1227 rc=0
+W8a-1-rec HH arm=share rep=w8a-1 w=w8r_reinstall ms=47672 rc=0
+W8a-1-rec HH_LOG 
+W8a-1-rec HH_LOG changed 140 packages in 48s
+W8a-1-rec HH arm=share rep=w8a-1 w=resolve tool=pi ok=1
+W8a-1-rec HH arm=share rep=w8a-1 w=w8r_runs rc=0
+STEPRC label=W8a-1-rec 0/null destroyed=true ok=true
+LAUNCH label=W8a-2 rc=0 host_ms=26862 setup_ms=5640 load=3.99 3.55 3.43
+W8a-2 HH_FS arm=share rep=w8a-2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8a-2 HH arm=share rep=w8a-2 w=df used_kib=1883748304 avail_kib=65978768
+W8a-2 HH arm=share rep=w8a-2 w=w8a_interrupt state=mid_install
+STEPRC label=W8a-2 0/null destroyed=true ok=true
+W8A host after: bin_pi=absent files=10932
+LAUNCH label=W8a-2-rec rc=0 host_ms=74874 setup_ms=6722 load=3.90 3.63 3.47
+W8a-2-rec HH_FS arm=share rep=w8a-2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8a-2-rec HH arm=share rep=w8a-2 w=df used_kib=1883914392 avail_kib=65839272
+W8a-2-rec HH arm=share rep=w8a-2 w=w8r_state bin_pi=absent files=10932
+W8a-2-rec HH arm=share rep=w8a-2 w=w8r_npmls ms=1380 rc=0
+W8a-2-rec HH arm=share rep=w8a-2 w=w8r_cacheverify ms=1271 rc=0
+W8a-2-rec HH arm=share rep=w8a-2 w=w8r_reinstall ms=47502 rc=0
+W8a-2-rec HH_LOG 
+W8a-2-rec HH_LOG changed 140 packages in 47s
+W8a-2-rec HH arm=share rep=w8a-2 w=resolve tool=pi ok=1
+W8a-2-rec HH arm=share rep=w8a-2 w=w8r_runs rc=0
+STEPRC label=W8a-2-rec 0/null destroyed=true ok=true
+LAUNCH label=W8b rc=0 host_ms=68323 setup_ms=5686 load=3.82 3.68 3.50
+W8b HH_FS arm=share rep=w8b 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8b HH arm=share rep=w8b w=df used_kib=1883959560 avail_kib=65819352
+W8b HH arm=share rep=w8b w=w1_cold_cc ms=9329 rc=0
+W8b HH arm=share rep=w8b w=w1_cold_pi ms=44904 rc=0
+W8b HH arm=share rep=w8b w=w1_size files=19360 kib=623704 cache_kib=166068
+STEPRC label=W8b 0/null destroyed=true ok=true
+LAUNCH label=W8b-rec rc=0 host_ms=75037 setup_ms=5769 load=4.30 3.81 3.56
+W8b-rec HH_FS arm=share rep=w8b 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8b-rec HH arm=share rep=w8b w=df used_kib=1884587212 avail_kib=65244948
+W8b-rec HH arm=share rep=w8b w=w8r_state bin_pi=present files=19360
+W8b-rec HH arm=share rep=w8b w=w8r_npmls ms=725 rc=0
+W8b-rec HH arm=share rep=w8b w=w8r_cacheverify ms=1564 rc=0
+W8b-rec HH arm=share rep=w8b w=w8r_reinstall ms=49370 rc=0
+W8b-rec HH_LOG 
+W8b-rec HH_LOG changed 140 packages in 49s
+W8b-rec HH arm=share rep=w8b w=resolve tool=pi ok=1
+W8b-rec HH arm=share rep=w8b w=w8r_runs rc=0
+STEPRC label=W8b-rec 0/null destroyed=true ok=true
+W8C before-kill vmms=1 proxd=1975504
+W8C after-kill vmms_alive=1
+LAUNCH label=W8c rc=0 host_ms=68726 setup_ms=5356 load=4.02 3.82 3.58
+W8c HH_FS arm=share rep=w8c 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8c HH arm=share rep=w8c w=df used_kib=1884588508 avail_kib=65246500
+W8c HH arm=share rep=w8c w=w1_cold_cc ms=8604 rc=0
+W8c HH arm=share rep=w8c w=w1_cold_pi ms=46287 rc=0
+W8c HH arm=share rep=w8c w=w1_size files=19360 kib=623704 cache_kib=166068
+STEPRC label=W8c 0/null destroyed=true ok=true
+W8C after-restart vmms_alive=0 recorded=2262735 
+[2m2026-10-19T03:16:27.067378Z[0m [32m INFO[0m [2mproxenos_sandbox::backend::firecracker[0m[2m:[0m guest console: [    0.895789] EXT4-fs (vda): write access unavailable, skipping orphan cleanup [3msandbox_id[0m[2m=[0mc6a3ba2f-ff90-4df7-ab78-6c65fd6d78ab
+[2m2026-10-19T03:17:35.423580Z[0m [32m INFO[0m [2mproxenos_sandbox::backend::firecracker[0m[2m:[0m guest console: [    0.903720] EXT4-fs (vda): write access unavailable, skipping orphan cleanup [3msandbox_id[0m[2m=[0md2626dc3-1935-4e2d-83fe-7f0b5982ebed
+[2m2026-10-19T03:18:50.480996Z[0m [32m INFO[0m [2mproxenos_sandbox::backend::firecracker[0m[2m:[0m guest console: [    0.891045] EXT4-fs (vda): write access unavailable, skipping orphan cleanup [3msandbox_id[0m[2m=[0m6ada197f-0355-4ad4-b7fc-7eebdcf5cd4a
+W8C host after: files=19360
+LAUNCH label=W8c-rec rc=0 host_ms=75785 setup_ms=5721 load=4.02 3.85 3.61
+W8c-rec HH_FS arm=share rep=w8c 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8c-rec HH arm=share rep=w8c w=df used_kib=1885209240 avail_kib=64677288
+W8c-rec HH arm=share rep=w8c w=w8r_state bin_pi=present files=19360
+W8c-rec HH arm=share rep=w8c w=w8r_npmls ms=687 rc=0
+W8c-rec HH arm=share rep=w8c w=w8r_cacheverify ms=1583 rc=0
+W8c-rec HH arm=share rep=w8c w=w8r_reinstall ms=49886 rc=0
+W8c-rec HH_LOG 
+W8c-rec HH_LOG changed 140 packages in 50s
+W8c-rec HH arm=share rep=w8c w=resolve tool=pi ok=1
+W8c-rec HH arm=share rep=w8c w=w8r_runs rc=0
+STEPRC label=W8c-rec 0/null destroyed=true ok=true
+EXTRA_DONE 2026-10-18T20:21:18-07:00
+FIX real proxd pid=1975507 pidfile=2265690
+LAUNCH label=WALL3 rc=0 host_ms=18774 setup_ms=5453 load=2.68 3.49 3.50
+WALL3 HH arm=tmpfs rep=wall w=wall_sleep12_completed rc=0
+STEPRC label=WALL3 0/null destroyed=true ok=true
+WALL3 report {"exit_code":0,"termination_reason":null,"wall_time_elapsed_ms":12004,"error":null}
+W8C2 before-kill proxd=1975507 vmms=1
+LAUNCH label=W8c2 rc=1 host_ms=25008 setup_ms=5506 load=2.99 3.49 3.50
+STEPRC label=W8c2 null/null destroyed=false ok=false
+W8C2 after-kill proxd_alive=no vmms_alive=1 host_files=5187
+W8C2 after-restart new_proxd=2274578 vmms_alive=0
+2026-10-19T03:22:52.379997Z  INFO proxd: firecracker (micro-VM) tier OFFERED; reconcile complete probed=1 orphaned_terminated=1
+W8C2 host after: files=5187 bin_pi=absent
+LAUNCH label=W8c2-rec rc=0 host_ms=71475 setup_ms=5465 load=3.39 3.45 3.48
+W8c2-rec HH_FS arm=share rep=w8c2 9p rw,relatime,aname=proxenos_share_0,cache=5,access=client,msize=65560,trans=fd,rfd=3,wfd=3
+W8c2-rec HH arm=share rep=w8c2 w=df used_kib=1885713212 avail_kib=64188388
+W8c2-rec HH arm=share rep=w8c2 w=w8r_state bin_pi=absent files=5187
+W8c2-rec HH arm=share rep=w8c2 w=w8r_npmls ms=715 rc=0
+W8c2-rec HH arm=share rep=w8c2 w=w8r_cacheverify ms=1445 rc=0
+W8c2-rec HH arm=share rep=w8c2 w=w8r_reinstall ms=46422 rc=0
+W8c2-rec HH_LOG 
+W8c2-rec HH_LOG changed 140 packages in 46s
+W8c2-rec HH arm=share rep=w8c2 w=resolve tool=pi ok=1
+W8c2-rec HH arm=share rep=w8c2 w=w8r_runs rc=0
+STEPRC label=W8c2-rec 0/null destroyed=true ok=true
+FIX_DONE 2026-10-18T20:24:09-07:00

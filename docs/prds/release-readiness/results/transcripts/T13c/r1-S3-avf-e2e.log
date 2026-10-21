@@ -1,0 +1,71 @@
+   Compiling iroh v1.2.0 (<worktree>/third_party/iroh)
+   Compiling iroh-mdns-address-lookup v0.4.0
+   Compiling proxenos-ipc v0.29.0 (<worktree>/crates/proxenos-ipc)
+   Compiling proxenos-sandbox v0.29.0 (<worktree>/crates/proxenos-sandbox)
+   Compiling proxenos-mesh v0.29.0 (<worktree>/crates/proxenos-mesh)
+   Compiling proxenos-recipes v0.29.0 (<worktree>/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.29.0 (<worktree>/crates/proxenos-kernel)
+warning: unreachable statement
+  --> crates/proxenos-kernel/src/dispatch/shared.rs:55:5
+   |
+54 |     return (op.await, None);
+   |     ----------------------- any code following this expression is unreachable
+55 |     tokio::pin!(op);
+   |     ^^^^^^^^^^^^^^^ unreachable statement
+   |
+   = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+   = note: this warning originates in the macro `tokio::pin` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unused variable: `conn`
+  --> crates/proxenos-kernel/src/dispatch/shared.rs:48:5
+   |
+48 |     conn: &mut Connection,
+   |     ^^^^ help: if this is intentional, prefix it with an underscore: `_conn`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `shutdown`
+  --> crates/proxenos-kernel/src/dispatch/shared.rs:49:5
+   |
+49 |     shutdown: &CancellationToken,
+   |     ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_shutdown`
+
+warning: unused variable: `stop`
+  --> crates/proxenos-kernel/src/dispatch/shared.rs:50:5
+   |
+50 |     stop: &ExecStop,
+   |     ^^^^ help: if this is intentional, prefix it with an underscore: `_stop`
+
+warning: `proxenos-kernel` (lib) generated 4 warnings (run `cargo fix --lib -p proxenos-kernel` to apply 3 suggestions)
+   Compiling proxenos-daemon v0.29.0 (<worktree>/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.76s
+────────────
+ Nextest run ID cbda8999-5b4d-41e1-92ec-572214965a36 with nextest profile: default
+    Starting 1 test across 1 binary (61 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session
+
+running 1 test
+<worktree>/target/debug/proxd: replacing existing signature
+2026-10-20T21:51:00.586071Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-20T21:51:00.586179Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-10-20T21:51:00.710972Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+test sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session has been running for over 60 seconds
+2026-10-20T21:52:00.841125Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: control channel closed before exit_frame
+2026-10-20T21:52:00.846042Z  WARN proxd: connection handler error error=ipc error: i/o error: Broken pipe (os error 32)
+AVF-E2E-DEAD-CLI: kill -> session.closed in 58.283345041s (exec: sleep 120, no wall)
+Error: AVF: the session closed 58.283345041s after the kill, not well before the command's end
+test sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session ... FAILED
+
+failures:
+
+failures:
+    sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 64.71s
+
+        FAIL [  64.715s] (1/1) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session
+  Cancelling due to test failure: 
+────────────
+     Summary [  64.715s] 1 test run: 0 passed, 1 failed, 61 skipped
+        FAIL [  64.715s] (1/1) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session
+error: test run failed

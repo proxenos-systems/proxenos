@@ -8,6 +8,11 @@
      pre-submit as a courtesy and renders both as the same friendly
      callout pointing at the claude-code-subscription mount pattern. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
+  import Info from "../Info.svelte";
+  import PaneLede from "../PaneLede.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
     credentialEnroll,
@@ -275,6 +280,20 @@
     </div>
   {/if}
 </div>
+<PaneLede
+  pane="Credentials"
+  lede="Credentials the broker holds and how recipes use them."
+>
+  <p>
+    Secrets the broker holds for your harnesses — API keys, tokens, SSH
+    keys. The host credential backend holds enrolled secrets. Brokered
+    inference uses a credential on the host. A recipe that declares
+    environment injection deliberately exposes the selected value to guest
+    processes through the post-handshake control channel, never the OCI
+    spec environment or kernel command line. Select a row to inspect its
+    uses.
+  </p>
+</PaneLede>
 
 {#if !daemon.status.connected}
   <p class="muted">Not connected to the daemon.</p>
@@ -285,15 +304,6 @@
   {#if error}
     <p class="error">{error}</p>
   {/if}
-
-  <p class="hint">
-    Secrets the broker holds for your harnesses — API keys, tokens, SSH
-    keys. The bytes live in the macOS Keychain; a sandbox only ever
-    receives a short-lived <em>handle</em>, and the daemon attaches the
-    secret at the moment of use — a harness (or a prompt-injected
-    agent) can use a credential but never read it. Select a row to see
-    exactly where one has been used.
-  </p>
 
   {#if credentials.length === 0}
     <p class="muted">
@@ -364,15 +374,11 @@
   {/if}
 
   {#if selected}
-    <h2>
-      Usage — <span class="mono">{selected.provider}/{selected.label}</span>
+    <h2 aria-labelledby="{uid}-h1">
+      <span id="{uid}-h1">Usage — <span class="mono">{selected.provider}/{selected.label}</span></span><Info
+        text="Every audited touch of this credential: handles issued to launches, each use (with the sandbox it came from), denials, and daemon-side resolutions for hosted backends. Straight from the hash-chained audit log."
+      />
     </h2>
-    <p class="hint">
-      Every audited touch of this credential: handles issued to
-      launches, each use (with the sandbox it came from), denials, and
-      daemon-side resolutions for hosted backends. Straight from the
-      hash-chained audit log.
-    </p>
     {#if selectedUsage.length === 0}
       <p class="muted">
         Never used. Handles are issued when a recipe naming this
@@ -495,13 +501,11 @@
 
 <dialog bind:this={rotateEl} class="editor">
   {#if rotating}
-    <h3>
-      Rotate <span class="mono">{rotating.provider}/{rotating.label}</span>
+    <h3 aria-labelledby="{uid}-h2">
+      <span id="{uid}-h2">Rotate <span class="mono">{rotating.provider}/{rotating.label}</span></span><Info
+        text="Replaces the stored secret; metadata, handles, and history stay. In-flight uses are serialized against the swap daemon-side."
+      />
     </h3>
-    <p class="hint">
-      Replaces the stored secret; metadata, handles, and history stay.
-      In-flight uses are serialized against the swap daemon-side.
-    </p>
     <div class="fields">
       <label>
         New secret
@@ -546,13 +550,6 @@
     gap: 8px;
   }
 
-  .hint {
-    max-width: 760px;
-    color: var(--fg-muted);
-    font-size: 13px;
-    margin: 2px 0 12px;
-  }
-
   .creds,
   .usage {
     max-width: 1000px;
@@ -563,11 +560,11 @@
   }
 
   .selectable:hover td {
-    background: rgba(0, 123, 167, 0.04);
+    background: var(--brand-wash);
   }
 
   tr.selected td {
-    background: rgba(0, 123, 167, 0.08);
+    background: var(--brand-hover);
   }
 
   .scopes {
@@ -579,12 +576,12 @@
 
   .badge.revoked,
   .badge.denied {
-    background: rgba(179, 38, 30, 0.1);
+    background: var(--err-tint);
     color: var(--err);
   }
 
   .badge.ok-badge {
-    background: rgba(46, 125, 50, 0.1);
+    background: var(--ok-tint);
     color: var(--ok);
   }
 
@@ -609,7 +606,7 @@
     padding: 10px 14px;
     border: 1px solid var(--warn);
     border-radius: 8px;
-    background: rgba(154, 103, 0, 0.06);
+    background: var(--warn-wash);
     font-size: 13px;
   }
 
@@ -626,7 +623,7 @@
   }
 
   .editor::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .editor h3 {

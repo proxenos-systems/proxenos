@@ -33,11 +33,14 @@
 //! not have). `restrict_self()` is applied before mode dispatch; on a
 //! kernel without Landlock the best-effort ruleset reports `NotEnforced`,
 //! and the entrypoint then **refuses to proceed** (`Err` →
-//! `std::process::exit(64)`) *unless* `/` is mounted read-only. The root
-//! daemon's RO-rootfs mount is an independent filesystem-confinement
-//! backstop, so a non-enforced ruleset is tolerated only there; the
-//! rootless daemon (the default) has no such mount and so fails closed
-//! rather than serve execs unconfined. The apply + the
+//! `std::process::exit(64)`) *unless* `/` is mounted read-only. The
+//! read-only rootfs mount is an independent filesystem-confinement
+//! backstop, and since docs/future/0277 the container rootfs has it in
+//! both modes (rootless by `oci_spec::rootfs_ro_mount`). A non-enforced
+//! ruleset is still refused rootless: the daemon sets
+//! `PROXENOS_LANDLOCK_REQUIRED=1` there, because the writable mounts
+//! (`/dev`) rest on Landlock. A rootless host with no Landlock is refused at
+//! create first (`host_posture::Refusal::NoLandlock`). The apply + the
 //! `rootfs_is_read_only()` backstop live in `proxenos-agent-entrypoint`
 //! (`linux.rs`, `apply_landlock_from_env`).
 //!
@@ -88,6 +91,11 @@ pub fn compute_paths(spec: &SandboxSpec) -> (Vec<PathBuf>, Vec<PathBuf>) {
             }
             SbMount::AgentSocket { .. } => {
                 // Carried inside the existing read-only control directory bind.
+            }
+            SbMount::HarnessImage { guest, .. } => {
+                // The container tier never carries one (the registry's
+                // platform door refuses it); writable like every VM tier's.
+                rw.push(guest.clone());
             }
             SbMount::InferenceSocket => {
                 // The inference UDS surfaces inside the same
@@ -154,6 +162,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "fixture".into(),
         }

@@ -20,7 +20,7 @@
 #
 # podman only. Docker's registry-mirrors setting cannot name a path on another
 # registry, so guest-image-macos, whose build prefers Docker, is not covered;
-# it runs on main pushes only, never on a PR.
+# it runs on a ci.yml dispatch on main only, never on a PR.
 #
 # A system-wide drop-in, so rootless builds (scripts/ci-app-exec.sh) and root
 # ones read it alike. Needs sudo, which hosted runners have and the

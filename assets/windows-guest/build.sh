@@ -51,7 +51,9 @@
 # trixie-slim pinned by digest; deterministic entrypoint (-Ccodegen-units=1 +
 # --remap-path-prefix); scrub of apt/ldconfig artifacts; SOURCE_DATE_EPOCH mtime
 # normalization; mkfs.ext4 fixed superblock time + -U clear + fixed hash_seed +
-# 16MB-rounded size => the raw ext4 is BYTE-STABLE. ACCEPTED (byzantion/9.9
+# no_copy_xattrs + 16MB-rounded size => the raw ext4 is BYTE-STABLE on one host
+# with a warm layer cache (measured on Odin, release-readiness/T9; across hosts
+# unclaimed, owed/release-readiness/t9/03). ACCEPTED (byzantion/9.9
 # ledger 8): the .vhdx is NOT byte-reproducible (qemu-img stamps header GUIDs);
 # the raw ext4 is the reproducibility anchor, the .hash sentinel is the runtime
 # integrity net, the doc SHA pin is per-capture.
@@ -184,12 +186,15 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d) + qemu-img -> dynamic 
         # FIXED NON-ZERO hash_seed make the raw ext4 byte-stable (an all-zero
         # hash_seed is treated as unset -> random). The disk is attached READ-ONLY
         # by the HCS backend (Scsi Attachment ReadOnly:true) and booted
-        # `root=/dev/sda ro`.
+        # `root=/dev/sda ro`. no_copy_xattrs: on an SELinux host the container
+        # label (per-run random MCS categories) sits on every file in /stage and
+        # -d would copy it into every inode (the firecracker-guest twin,
+        # future/0183); tar -xf restores no xattrs, so nothing else is dropped.
         /usr/sbin/mkfs.ext4 \
             -F -q \
             -L proxenos-rootfs \
             -U clear \
-            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
+            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0,no_copy_xattrs \
             -d /stage \
             /out/rootdisk.raw
         # Convert the byte-stable raw ext4 to a dynamic (thin) VHDX. qemu-img lives

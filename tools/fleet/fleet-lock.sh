@@ -37,8 +37,19 @@
 #   Exit 75 is chosen so a caller can distinguish contention from a red gate
 #   (gate.sh exits 1). Every other exit code is the wrapped command's own.
 #
+# NESTED, NOT SELF-DEADLOCKED: a command already running inside the lock may
+# reach a second acquire of the SAME lock (a `git push` wrapped in the mac-dev
+# lock whose pre-push hook runs `gate.sh avf`, which takes it too). Without a
+# rule that inner acquire sees a live holder and waits out its own parent. So
+# it runs straight through, taking and releasing nothing, when BOTH hold: the
+# holder exported this lock dir to its child (FLEET_LOCK_HELD_DIRS), AND the
+# lock's recorded wrapper or child pid is this process or an ancestor of it.
+# The marker alone could be inherited stale; the ancestry alone could be a
+# recycled pid. A different lock dir is acquired as usual.
+#
 # Env knobs (all optional): FLEET_LOCK=0 bypasses entirely; FLEET_LOCK_DIR,
 # FLEET_LOCK_WAIT, FLEET_LOCK_ETA, FLEET_LOCK_NAME, FLEET_LOCK_STALE_GRACE.
+# FLEET_LOCK_HELD_DIRS is set BY this script for its child; never set it.
 
 set -euo pipefail
 
@@ -111,6 +122,46 @@ pid_alive() {
 }
 
 read_field() { [ -r "$LOCK_DIR/$1" ] && head -n 1 "$LOCK_DIR/$1" 2>/dev/null || printf ''; }
+
+# One spelling per lock: macOS's /tmp is a symlink to /private/tmp, and the
+# nesting rule compares paths as strings. A parent that cannot be entered
+# keeps the path as given (the degraded case decides what happens next).
+canon_dir() {
+  canon_parent="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return 0; }
+  [ "$canon_parent" = / ] && canon_parent=''
+  printf '%s/%s' "$canon_parent" "$(basename "$1")"
+}
+
+# Is PID this process or one of its ancestors? This process counts: a
+# command the lock's child `exec`s IS the child pid, and `gate.sh` execs this
+# script in turn.
+is_self_or_ancestor() {
+  case "${1:-}" in (''|*[!0-9]*) return 1 ;; esac
+  anc_pid="$$"
+  anc_hops=0
+  while [ "$anc_hops" -lt 64 ]; do
+    [ "$anc_pid" = "$1" ] && return 0
+    [ "$anc_pid" -gt 1 ] || return 1
+    anc_pid="$(ps -o ppid= -p "$anc_pid" 2>/dev/null | tr -d ' ')"
+    case "$anc_pid" in (''|*[!0-9]*) return 1 ;; esac
+    anc_hops=$((anc_hops + 1))
+  done
+  return 1
+}
+
+# The nesting rule (header) has two halves, the ancestry and the marker.
+held_by_ancestor() {
+  [ -d "$LOCK_DIR" ] || return 1
+  NEST_HOLDER="$(read_field pid)"
+  is_self_or_ancestor "$NEST_HOLDER" && return 0
+  NEST_HOLDER="$(read_field child_pid)"
+  is_self_or_ancestor "$NEST_HOLDER" && return 0
+  return 1
+}
+marker_names_lock() {
+  case ":${FLEET_LOCK_HELD_DIRS:-}:" in (*":$LOCK_DIR:"*) return 0 ;; esac
+  return 1
+}
 
 show_holder() {
   if [ -r "$LOCK_DIR/info" ]; then
@@ -305,8 +356,16 @@ acquire() {
 # no-op, which is the failure mode that would look exactly like success.
 self_test() {
   st_fail=0
+  # Canonical from the start: section 8 hands the lock dir to the nesting rule
+  # as a string, and macOS's TMPDIR sits behind a symlink.
+  # Two steps, each failing the run under `set -e`: `cd "$(mktemp …)"` on a
+  # failed mktemp is `cd ""`, which succeeds in place, and the EXIT trap below
+  # would then delete the caller's cwd.
   st_tmp="$(mktemp -d "${TMPDIR:-/tmp}/fleet-lock-selftest.XXXXXX")"
+  st_tmp="$(cd "$st_tmp" && pwd -P)"
   trap 'rm -rf "$st_tmp"' EXIT
+  # A self-test run inside some lock must not inherit that lock's marker.
+  unset FLEET_LOCK_HELD_DIRS
   st_lock="$st_tmp/lock.d"
 
   st_ran=0
@@ -574,6 +633,107 @@ self_test() {
     bad "7 expected a warning and exit 0 from an unusable lock root; got $st_rc"
   fi
 
+  # --- 8. nested: run inside an ancestor's lock, never wait on it -----------
+  # Every inner acquire gets --wait 2: a nesting rule that stopped working
+  # shows up as exit 75 after two seconds, not as an hour-long hang.
+  # The inner call sits one shell below the holder's child (the `; exit` stops
+  # bash exec'ing it), the depth a pre-push hook under a wrapped push has.
+  rm -rf "$st_lock"
+  st_out="$st_tmp/nested.out"
+  : > "$st_out"
+  st_rc=0
+  # shellcheck disable=SC2016  # $0..$2 belong to the INNER bash, by design
+  run_locked --wait 0 --name outer -- bash -c '
+    "$0" --lock-dir "$1" --wait 2 --name inner -- true; rc=$?
+    [ -f "$1/pid" ] && echo still-held > "$2"
+    exit "$rc"' "$SELF" "$st_lock" "$st_out" >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "8a a nested acquire of the SAME lock runs inside it at once (exit 0)"
+  else
+    bad "8a nested same-lock acquire did not run inside the holder (exit $st_rc) — a self-deadlock"
+  fi
+  if [ "$(cat "$st_out")" = still-held ]; then
+    pass "8b the nested run leaves the ancestor's lock held"
+  else
+    bad "8b the ancestor's lock was gone after the nested run — the inner call released it"
+  fi
+
+  # A different lock is still a lock: held by a third party, it refuses.
+  st_lock2="$st_tmp/other.d"
+  "$SELF" --lock-dir "$st_lock2" --wait 0 --name third-party -- sleep 8 >/dev/null 2>&1 &
+  st_third=$!
+  st_spin=0
+  while [ ! -f "$st_lock2/pid" ] && [ "$st_spin" -lt 50 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  st_rc=0
+  # shellcheck disable=SC2016  # $0..$1 belong to the INNER bash, by design
+  run_locked --wait 0 --name outer -- bash -c '
+    "$0" --lock-dir "$1" --wait 2 --name inner -- true; exit $?' "$SELF" "$st_lock2" \
+    >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ]; then
+    pass "8c inside one lock, a DIFFERENT held lock still refuses ($EX_TEMPFAIL)"
+  else
+    bad "8c a different held lock was bypassed from inside another (exit $st_rc)"
+  fi
+
+  # A stale marker: the env names the lock, but its holder is a live process
+  # that is NOT an ancestor (the third party, on the other lock dir).
+  st_rc=0
+  FLEET_LOCK_HELD_DIRS="$st_lock2" "$SELF" --lock-dir "$st_lock2" --wait 2 --name stale-marker -- true \
+    >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ]; then
+    pass "8d an inherited marker whose holder is not an ancestor does not bypass ($EX_TEMPFAIL)"
+  else
+    bad "8d a stale FLEET_LOCK_HELD_DIRS bypassed a lock held by someone else (exit $st_rc)"
+  fi
+  kill "$st_third" 2>/dev/null || true
+  wait "$st_third" 2>/dev/null || true
+  rm -rf "$st_lock2"
+
+  # The other half: a lock whose recorded pid IS an ancestor (this self-test)
+  # but whose holder never exported it — the shape of a recycled pid.
+  rm -rf "$st_lock"
+  mkdir -p "$st_lock"
+  printf '%s\n' "$$" > "$st_lock/pid"
+  boot_id > "$st_lock/boot"
+  printf 'holder:   recycled\n' > "$st_lock/info"
+  # A long --wait: refusing at once, not after it, is half of what 8e pins.
+  st_t0="$(now)"
+  st_rc=0
+  # The acquire runs one bash below this self-test, and that bash records
+  # itself as the lock's child_pid, as an older wrapper's child would: both
+  # recorded pids are ancestors, the child the nearer. The refusal must name
+  # the WRAPPER pid, the one the holder blurb prints.
+  # shellcheck disable=SC2016  # $0..$1 and $$ belong to the INNER bash, by design
+  st_err="$(bash -c 'printf "%s\n" "$$" > "$1/child_pid"
+    "$0" --lock-dir "$1" --wait 30 --name unmarked -- true; exit $?' "$SELF" "$st_lock" 2>&1 >/dev/null)" \
+    || st_rc=$?
+  st_dt="$(( $(now) - st_t0 ))"
+  if [ "$st_rc" = "$EX_TEMPFAIL" ]; then
+    pass "8e an ancestor pid without the marker does not bypass ($EX_TEMPFAIL)"
+  else
+    bad "8e an unmarked lock was bypassed on ancestry alone (exit $st_rc)"
+  fi
+  if [ "$st_dt" -le 5 ] && printf '%s' "$st_err" | grep -q "OWN ancestor (pid $$)"; then
+    pass "8g … and it refuses at once (${st_dt}s of a 30s wait), naming the wrapper pid ($$) the blurb prints"
+  else
+    bad "8g an unmarked ancestor's lock was waited on (${st_dt}s), or the refusal named another pid than $$"
+  fi
+  rm -rf "$st_lock"
+
+  # Two spellings of one lock (a symlinked parent, as /tmp is on macOS) nest.
+  ln -s "$st_tmp" "$st_tmp/alias"
+  st_rc=0
+  # shellcheck disable=SC2016  # $0..$1 belong to the INNER bash, by design
+  "$SELF" --lock-dir "$st_tmp/alias/lock.d" --wait 0 --name outer -- bash -c '
+    "$0" --lock-dir "$1" --wait 2 --name inner -- true; exit $?' "$SELF" "$st_lock" \
+    >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "8f the same lock spelled through a symlink nests (exit 0)"
+  else
+    bad "8f the same lock under another spelling self-deadlocked (exit $st_rc)"
+  fi
+  rm -f "$st_tmp/alias"
+
   printf '\n'
   # The count is DERIVED, never a literal: a check that silently stops running
   # would otherwise leave the summary line reading exactly as before.
@@ -615,6 +775,37 @@ START_EPOCH="$(now)"
 # the script that happens to be running.
 if [ "${FLEET_LOCK:-1}" = 0 ]; then
   exec "$@"
+fi
+
+LOCK_DIR="$(canon_dir "$LOCK_DIR")"
+
+# --- nested -----------------------------------------------------------------
+# Already inside this lock (header): run in it. `exec`, and no trap, so this
+# process can never release the ancestor's lock.
+#
+# An ancestor holding it WITHOUT the marker is refused at once. That ancestor
+# is normally waiting on this very process (a push waits for its hook), so a
+# wait would be on itself and could only time out: a full --wait (default an
+# hour) for nothing. Two things look like this: a wrapper from an older
+# fleet-lock.sh, and a dead holder whose pid an ancestor now reuses. The
+# second is never judged stale while that ancestor lives (a live pid never
+# is), here or in the acquire path, so it needs a person.
+# A provably stale lock (taken before the last reboot) is not an ancestor's
+# whatever its recycled pid says: it takes the acquire path and is broken.
+if held_by_ancestor && ! is_stale; then
+  if marker_names_lock; then
+    say "${LOCK_DIR} is already held by this process's ancestor (pid ${NEST_HOLDER}); running inside that lock."
+    exec "$@"
+  fi
+  say "${LOCK_DIR} is held by this process's OWN ancestor (pid ${NEST_HOLDER}), which did not mark it as"
+  say "held for its children. Waiting would be waiting on itself, so this refuses now."
+  say "  - Most often the wrapper is an older fleet-lock.sh: wrap with this checkout's"
+  say "    tools/fleet/fleet-lock.sh, or do not wrap."
+  say "  - If no wrapper of yours took this lock (compare the holder and started lines below with your"
+  say "    own), its holder died and an ancestor of yours reuses its pid: the lock is abandoned, and"
+  say "    nothing will break it while that ancestor lives. Remove ${LOCK_DIR}."
+  show_holder
+  exit "$EX_TEMPFAIL"
 fi
 
 # --- run --------------------------------------------------------------------
@@ -662,7 +853,9 @@ trap 'on_signal HUP'  HUP
 # on macOS's Bash 3.2, which has no BASHPID. It publishes before exec. If the
 # wrapper is SIGKILLed in the fork/publication window, the child still records
 # itself; child_pending protects the window until publication or grace expiry.
-"${BASH:-bash}" -c '
+# The child (and everything under it) learns which locks it runs inside.
+# shellcheck disable=SC2016  # the -c body's $1/$@ belong to the child bash
+FLEET_LOCK_HELD_DIRS="${FLEET_LOCK_HELD_DIRS:+$FLEET_LOCK_HELD_DIRS:}$LOCK_DIR" "${BASH:-bash}" -c '
   lock_dir=$1
   shift
   printf "%s\n" "$$" > "$lock_dir/child_pid.tmp"

@@ -12,7 +12,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::sandbox::Sandbox;
 use crate::spec::SandboxSpec;
 use crate::store::NetworkConnectionRow;
@@ -84,6 +84,25 @@ pub trait SandboxRegistry: Send + Sync {
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError>;
+
+    /// [`Self::exec_in`] for a caller that may go away mid-exec: when
+    /// `stop` fires (the dispatch door's client disconnected, sent a
+    /// request mid-exec, or the daemon is shutting down) the exec is
+    /// stopped (SIGTERM, then SIGKILL, to that exec only), its one
+    /// `sandbox.exec_failed` row names the stop's cause
+    /// ([`crate::ExecStopCause`]), and the call returns an error nobody
+    /// reads. `exec_in` is this with a stop that never fires.
+    ///
+    /// (Method added 2026-10-20, `owed/release-readiness/t13/03`, on the
+    /// operator's ruling: a sibling, so `exec_in`'s phase-4 signature
+    /// stays as specified.)
+    async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
     ) -> Result<ExecutionReport, SandboxError>;
 
     /// Start an interactive PTY exec inside an existing native

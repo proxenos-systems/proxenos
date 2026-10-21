@@ -203,9 +203,9 @@ mod tests {
             format!("[{UUID}.mesh]:2222"),
             "mac-dev.mesh".to_owned(),
             "build_box.example.com".to_owned(),
-            "192.168.1.9".to_owned(),
-            "fe80::1".to_owned(),
-            "[fe80::1]:22".to_owned(),
+            "192.0.2.9".to_owned(),
+            "fe80::1".to_owned(),      // private-address: fixture
+            "[fe80::1]:22".to_owned(), // private-address: fixture
             // Empty is plain, and refused as not ours ("empty host token").
             String::new(),
         ];
@@ -254,7 +254,7 @@ mod tests {
             // let the doors disagree on Windows, where `dial` can receive this
             // first one as `<uuid>.mesh` once the paired quotes are dropped.
             "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.me\"sh",
-            "fe80::1%en0",
+            "fe80::1%en0", // private-address: fixture
             "bücher.example",
         ];
         for row in refused {

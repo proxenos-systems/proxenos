@@ -1,0 +1,50 @@
+$ cargo nextest run -p proxenos-sandbox --lib -E test(=backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row) | test(=backend::control_host::tests::a_stop_before_the_send_never_starts_the_command) --no-fail-fast
+   Compiling proxenos-sandbox v0.29.0 (<worktree>/crates/proxenos-sandbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.95s
+────────────
+ Nextest run ID fad772f8-8c00-4ab9-984f-ec94626f2e87 with nextest profile: default
+    Starting 2 tests across 1 binary (151 tests skipped)
+        FAIL [   0.024s] (1/2) proxenos-sandbox backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+  stdout ───
+
+    running 1 test
+    test backend::control_host::tests::a_stop_before_the_send_never_starts_the_command ... FAILED
+
+    failures:
+
+    failures:
+        backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 152 filtered out; finished in 0.02s
+
+  stderr ───
+
+    thread 'backend::control_host::tests::a_stop_before_the_send_never_starts_the_command' (28681201) panicked at crates/proxenos-sandbox/src/backend/control_host.rs:3459:9:
+    the stop ended this exec
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   2.031s] (2/2) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+  stdout ───
+
+    running 1 test
+    test backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row ... FAILED
+
+    failures:
+
+    failures:
+        backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 152 filtered out; finished in 2.02s
+
+  stderr ───
+
+    thread 'backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row' (28681202) panicked at crates/proxenos-sandbox/src/backend/control_host.rs:3366:9:
+    the stop ended this exec
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   2.031s] 2 tests run: 0 passed, 2 failed, 151 skipped
+        FAIL [   0.024s] (1/2) proxenos-sandbox backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+        FAIL [   2.031s] (2/2) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+error: test run failed
+EXIT=100
