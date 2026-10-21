@@ -89,9 +89,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
-  byzantion/5.4 — an inbound coord publish that installs is the seat's own
-  trust-state transition, the SAME kinds); payload growth is append-only
+  `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
+  joined at byzantion/5.4 — an inbound coord publish that installs is the
+  seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
+  release-readiness T8.3: the seat's same-epoch ceiling heal, installed rows
+  only); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`

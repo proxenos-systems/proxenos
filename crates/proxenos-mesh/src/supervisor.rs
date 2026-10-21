@@ -191,10 +191,9 @@ pub enum MeshEvent {
         /// throttled deployment's rows are byte-identical to today's.
         suppressed: u32,
     },
-    /// A peer left the set at an epoch advance, or at a same-epoch ceiling
-    /// heal (a cert that expired since the install) — once per DEPARTURE
-    /// (each old ∖ new diff), never per connection. A heal can re-admit a
-    /// peer the install dropped, so one peer can depart twice in an epoch.
+    /// A peer left the set. Emitted ONCE per departure: from the install-time
+    /// set diff (old ∖ new), or from a same-epoch ceiling heal's diff (a cert
+    /// that expired since the install); never per connection.
     PeerRemoved {
         /// The departed `EndpointId`.
         peer: MeshId,
