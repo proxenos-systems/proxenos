@@ -151,8 +151,8 @@ impl Residual {
             Residual::UsernsPresumedRestricted => {
                 "kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user \
                  namespaces unless an AppArmor profile for proxd grants `userns`; if none \
-                 does, sandbox creates fail. Fix: load the profile Proxenos writes beside \
-                 proxd (`sudo install -m 0644 <state_dir>/apparmor/proxd \
+                 does, sandbox creates fail. Fix: load the profile the Proxenos app writes \
+                 for proxd (`sudo install -m 0644 <state_dir>/apparmor/proxd \
                  /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`, \
                  then restart proxd), which lifts the restriction for proxd and the \
                  programs it starts; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, \
@@ -368,8 +368,9 @@ pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> Str
         "the container create failed inside libcontainer; likely cause: AppArmor's \
          unprivileged-userns restriction is active on this host \
          (kernel.apparmor_restrict_unprivileged_userns=1) and proxd does not run under the \
-         profile Proxenos ships. Fix: {load}; or sysctl \
-         kernel.apparmor_restrict_unprivileged_userns=0, which lifts it for every process.{}",
+         profile Proxenos ships. Fix: {load}; or, if you run your own `proxd` profile, add \
+         `userns` to it; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which \
+         lifts it for every process.{}",
         if detail_logged {
             " The failure's detail is in proxd's log."
         } else {

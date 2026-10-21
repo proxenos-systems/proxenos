@@ -1896,9 +1896,10 @@ registered in `results/evidence-registry.json`.)*
     `userns`, attached by path through `@{proxd_paths}`
     (`/{usr/,usr/local/}bin/proxd`), `abi <abi/4.0>`. The AppImage carries it
     as a template (`usr/share/proxenos/apparmor/proxd`); `deploy_unit` writes
-    it to `<state_dir>/apparmor/proxd` with the stable proxd's own path
+    it to `<state_dir>/apparmor/proxd` with the stable proxd's resolved path
     appended (`apparmor_profile_for`: only a path of `[A-Za-z0-9/._+- ]`, a
-    stale copy removed), for the user to load with two sudo lines. proxd reads
+    stale copy removed; a failure logs one warning and never fails the
+    deploy), for the user to load with two sudo lines. proxd reads
     its own AppArmor label at each create (`HostFacts.apparmor_label`): the
     "likely cause" relabel and the startup caveat hold unless the label is
     exactly `proxd (unconfined)`; the doctor, which reads its own label,
@@ -1924,6 +1925,9 @@ registered in `results/evidence-registry.json`.)*
     `deploy_bundled_copies_writes_the_apparmor_profile_and_drops_a_stale_one`
     (accepting `,`, any character but `"`, no quotes, a relative path, no
     marker check, a stale profile kept, mode 0600, the template unfilled).
+    The resolved-path fill, the unreadable template and the non-fatal profile
+    step (review round 1) are pinned by three cases of the deploy test; their
+    splice proof is recorded in `results/T7h.jsonl`.
   - **Measured** on the Ubuntu 26.04.1 VM (rootless, a `systemd --user`
     proxd at the AppImage stable path, sysctl 1, 2026-10-21;
     `results/transcripts/T7h/`): the default virtualized create and an exec
@@ -1936,13 +1940,20 @@ registered in `results/evidence-registry.json`.)*
     (init's tmpfs and `proc` mounts in a non-initial user namespace); the
     label survives the temp + rename refresh; a libcontainer failure under
     the profile reads `internal`, the same failure unprofiled the hedged
-    hint with the file's install lines. The full gate passes on odin.
+    hint with the file's install lines (the fill emulated with the app's
+    rule; the app's own path unit-tested). The full gate passes on odin.
   - **Residuals.** `owed/release-readiness/t7/18` (the app does not show the
-    posture); Ubuntu 24.04 unmeasured; a second user, an external proxd at
-    another path, or a non-plain path adds the attachment by hand; an
-    installed `/etc` copy does not follow a later release; processes proxd
-    starts inherit the grant (the sandbox's seccomp and capability drop
-    still refuse `unshare`/`mount` inside).
+    posture); `owed/release-readiness/t7/19` (one AppImage run on a desktop
+    Ubuntu 24.04+ host before release); `owed/release-readiness/t7/20` (the
+    startup caveat names the profile file where none exists); Ubuntu 24.04
+    unmeasured; a second Proxenos user adds their path line to the installed
+    file by hand (re-running the install line replaces the first user's
+    profile), and an external proxd at another path or a non-plain path adds
+    the attachment by hand; the file is writable by anything running as the
+    user before they load it with sudo (loading it trusts their own account,
+    like any sudo step they run); an installed `/etc` copy does not follow a
+    later release; processes proxd starts inherit the grant (the sandbox's
+    seccomp and capability drop still refuse `unshare`/`mount` inside).
 
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,

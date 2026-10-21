@@ -137,18 +137,24 @@ cannot use the user namespace a rootless container sandbox needs
 (`docs/future/0278`). The AppImage carries a profile template
 (`usr/share/proxenos/apparmor/proxd`, from `assets/apparmor/proxd`), and
 `deploy_unit` writes it to `<state_dir>/apparmor/proxd` with the stable proxd's
-own path filled in, but only for a path made of `[A-Za-z0-9/._+- ]`, since
+own resolved path filled in, but only for a path made of `[A-Za-z0-9/._+- ]`, since
 AppArmor reads `,`, `{`, `*` and others as globbing even inside quotes. Another
-path gets no file, and a stale one is removed. The user loads it once:
+path gets no file, and a stale one is removed; a failure here logs one warning
+and never stops the deploy. The user loads it once:
 
 ```
 sudo install -m 0644 <state_dir>/apparmor/proxd /etc/apparmor.d/proxd
 sudo apparmor_parser -r /etc/apparmor.d/proxd
 ```
 
-then restarts proxd. It is narrower than the sysctl: it lifts the restriction
-for this proxd and the programs it starts, not for every process. A second user
-on the host needs their own load. An installed `/etc` copy does not update when
+then restarts proxd. The file is writable by anything running as you: read it
+before loading it (one profile, `proxd`, with your stable proxd's path
+appended). It is narrower than the sysctl: it lifts the restriction for this
+proxd and the programs it starts, not for every process. On a host with more
+than one Proxenos user, add each further user's
+`@{proxd_paths}+="<their stable proxd>"` line to the installed
+`/etc/apparmor.d/proxd` instead of re-running the install line, which would
+replace the first user's profile. An installed `/etc` copy does not update when
 a later release changes the profile: re-run the two lines. An external proxd
 uses `assets/apparmor/proxd`, which covers `/usr{,/local}/bin/proxd`; another
 path is added by hand.

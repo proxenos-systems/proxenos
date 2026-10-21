@@ -3153,7 +3153,7 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   daemon and the doctor). `/dev/kvm` stays the seat's. The AppImage also carries
   the AppArmor profile template for proxd (`usr/share/proxenos/apparmor/proxd`,
   future/0278); `deploy_unit` writes it, filled in with the stable proxd's own
-  path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
+  resolved path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
   outside [A-Za-z0-9/._+- ] gets none; a stale copy is removed). Nothing installs
   it under /etc.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
