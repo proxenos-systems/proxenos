@@ -37,7 +37,7 @@
 
 **[17](./17-the-container-live-tests-pick-a-stale-base-image-from-target.md)** the container live tests can pick a stale base image from `target/` — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t7/18: unfiled -->
+**[18](./18-the-app-does-not-show-the-sandbox-posture.md)** the app does not show the Linux sandbox posture — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t7/19: unfiled -->
 
