@@ -107,7 +107,9 @@ async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<
     // M5 (release-readiness harness image, defense in depth): this process is
     // LocalSystem, so it refuses a document whose disks the connecting
     // principal does not own before HCS sees it — the attachment set is read
-    // back from the document itself, never trusted from its builder.
+    // back from the document itself, never trusted from its builder, and a
+    // document HCS could read differently (a repeated key, a device proxd
+    // never emits) is refused outright.
     let attachments =
         proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
     let peer_sid = peer.sid.clone();

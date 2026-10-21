@@ -130,4 +130,68 @@ mod tests {
         );
         check_disk_owners(&[disk("0", r"C:\g\rootdisk.vhdx", true)], None, owners).unwrap();
     }
+
+    /// The server's two steps over one document: read the attachments back,
+    /// then check their owners.
+    fn check_document(json: &str) -> Result<(), String> {
+        let attachments = proxenos_hcs::document_disk_attachments(json)?;
+        check_disk_owners(&attachments, Some(PEER), owners)
+    }
+
+    /// The daemon's real shape: a rootdisk the peer does not own (exempt),
+    /// the peer's harness image, a Plan9 share and its HvSocket services.
+    fn builder_document(harness_image: &str) -> String {
+        use proxenos_hcs::{
+            ComputeSystemDocument, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
+            service_guid_for_port,
+        };
+        let principals = [SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES, PEER];
+        ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\g\bzImage", "console=ttyS0 root=/dev/sda ro")
+            .resources(2048, 2)
+            .com0_named_pipe(r"\\.\pipe\proxenos-com0-x")
+            .service(&service_guid_for_port(52000), true, &principals)
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .scsi_harness_image(harness_image)
+            .plan9_share("proxenos_mount_0", r"C:\u\ws", false)
+            .service(
+                &service_guid_for_port(PLAN9_PORT),
+                true,
+                &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES],
+            )
+            .to_json()
+    }
+
+    #[test]
+    fn a_builder_document_is_admitted_end_to_end() {
+        check_document(&builder_document(r"C:\u\harness_image.vhdx")).unwrap();
+        let err = check_document(&builder_document(r"C:\Windows\System32\config\SAM")).unwrap_err();
+        assert!(err.contains("owned by S-1-5-18"), "{err}");
+    }
+
+    /// The same document with SYSTEM's file smuggled past the SCSI reading —
+    /// on a device proxd never emits, or as a first `Scsi` a last-wins parse
+    /// would not see — is refused before any owner is read.
+    #[test]
+    fn a_disk_smuggled_past_the_scsi_reading_is_refused() {
+        let doc = builder_document(r"C:\u\harness_image.vhdx");
+        let sam = r#"{"0":{"Attachments":{"1":{"Path":"C:\\Windows\\System32\\config\\SAM"}}}}"#;
+        let pmem = doc.replacen(
+            r#""Devices":{"#,
+            &format!(r#""Devices":{{"VirtualPMem":{sam},"#),
+            1,
+        );
+        let twice = doc.replacen(
+            r#""Devices":{"#,
+            &format!(r#""Devices":{{"Scsi":{sam},"#),
+            1,
+        );
+        for (bad, want) in [
+            (pmem, r#"refusing device "VirtualPMem""#),
+            (twice, r#"duplicate key "Scsi""#),
+        ] {
+            let err = proxenos_hcs::document_disk_attachments(&bad).unwrap_err();
+            assert!(err.contains(want), "{err}");
+        }
+    }
 }
