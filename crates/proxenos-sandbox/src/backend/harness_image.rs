@@ -69,19 +69,20 @@ pub(crate) fn disk_token(
 }
 
 /// How Firecracker attaches the harness image: a virtio-blk drive, or a
-/// virtio-pmem device mounted DAX — the operator's conditional window-shrink
-/// rule of 2026-10-20 picks one from R2's cost round (the pmem form only if
-/// all five conditions hold, and then pending the operator's confirmation).
-/// One constant, so either outcome is a one-line change and its pin.
+/// virtio-pmem device mounted DAX. The operator ruled the drive form for
+/// this release (2026-10-20) and keeps pmem, perhaps as a configuration
+/// option, to consider with R2's full results; the pmem form also needs the
+/// guest kernel's pmem/DAX options, which this build does not set. One
+/// constant, so the switch is a one-line change and its pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum FirecrackerAttach {
     Block,
+    #[allow(dead_code, reason = "the drive form is ruled for this release")]
     Pmem,
 }
 
-/// This build's Firecracker attach: the virtio-blk drive (B2a+B1b), until the
-/// rule's verdict lands.
+/// This build's Firecracker attach: the virtio-blk drive (B2a+B1b).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const FIRECRACKER_ATTACH: FirecrackerAttach = FirecrackerAttach::Block;
 
@@ -146,6 +147,18 @@ pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
         Err(rustix::io::Errno::LOOP) => return Err(not_adoptable("it is a symbolic link")),
         Err(e) => return Err(io("open", e)),
     };
+    // Every check below reads one `fstat` taken under the lock: before it, a
+    // previous holder could still be writing, linking or chmodding the file.
+    match rustix::fs::flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            return Err(SandboxError::ResourceUnavailable(format!(
+                "the harness image {} is in use by another sandbox or another proxd",
+                path.display()
+            )));
+        }
+        Err(e) => return Err(io("flock", e)),
+    }
     let stat = rustix::fs::fstat(&fd).map_err(|e| io("fstat", e))?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err(not_adoptable("it is not a regular file"));
@@ -159,22 +172,9 @@ pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
     if stat.st_mode & 0o7777 != 0o600 {
         return Err(not_adoptable("its mode is not 0600"));
     }
-    match rustix::fs::flock(&fd, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::WOULDBLOCK) => {
-            return Err(SandboxError::ResourceUnavailable(format!(
-                "the harness image {} is in use by another sandbox or another proxd",
-                path.display()
-            )));
-        }
-        Err(e) => return Err(io("flock", e)),
-    }
-    // Under the lock, from the host's own facts: created now, or never
-    // written (no allocated block). A zero-block file is (re)sized to the
-    // image's logical size; any other file must already be exactly it. The
-    // allocation and size are re-read here: the `fstat` above ran before the
-    // lock, while a previous holder could still have been writing.
-    let stat = rustix::fs::fstat(&fd).map_err(|e| io("fstat", e))?;
+    // From the host's own facts: created now, or never written (no
+    // allocated block). A zero-block file is (re)sized to the image's
+    // logical size; any other file must already be exactly it.
     let fresh = created || stat.st_blocks == 0;
     if fresh {
         rustix::fs::ftruncate(&fd, HARNESS_IMAGE_BYTES).map_err(|e| io("ftruncate", e))?;

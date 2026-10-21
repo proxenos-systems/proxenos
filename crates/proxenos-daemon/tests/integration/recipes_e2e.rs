@@ -494,18 +494,19 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 /// stubbed to a nonexistent file so the probe fails deterministically on ANY
 /// Linux host (KVM or not, embedded guest or not):
 ///
-/// (i) a `--harness` path is REFUSED `bad_request` naming the scratch
-/// realization: on this tier the harness role is always guest tmpfs
-/// (byzantion/9.5 — npm and bun both symlink `node_modules/.bin` and the 9p
-/// plane refuses symlinks), so a supplied path is turned away rather than
-/// silently dropped.
+/// (i) a `--harness` path is REFUSED `bad_request` naming the image
+/// realization: on this tier the harness role is always the recipe's harness
+/// image (release-readiness; before it, guest tmpfs since byzantion/9.5 — npm
+/// and bun both symlink `node_modules/.bin` and the 9p plane refuses
+/// symlinks), so a supplied path is turned away rather than silently
+/// dropped.
 ///
 /// (ii) the bare no-mounts launch is unchanged — the preserved byzantion/8.3
 /// scratch arm, `unavailable` here because the tier itself is absent; never a
 /// silent container downgrade (ADR 0008/0023).
 ///
 /// (iii) a WORKSPACE-ONLY launch — the shape the tier actually supports — gets
-/// past resolution (workspace binds as a 9p share, harness stays scratch) and
+/// past resolution (workspace binds as a 9p share, harness is the image) and
 /// reaches the tier check, so it surfaces `unavailable` rather than any
 /// `bad_request`. That is the hermetic proof the per-role decision fired, on
 /// every Linux lane, with no VM in sight: before byzantion/9.5 this same
@@ -539,8 +540,9 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         "the seeded claude-code requests the VM floor (byzantion/8.3)"
     );
 
-    // (i) a supplied harness path is refused: that role is guest scratch on
-    // this tier whatever the caller passes (byzantion/9.5).
+    // (i) a supplied harness path is refused: that role is the recipe's
+    // harness image on this tier whatever the caller passes (byzantion/9.5;
+    // release-readiness harness image).
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -570,7 +572,7 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
                 e.message
             );
             anyhow::ensure!(
-                e.message.contains("guest tmpfs scratch"),
+                e.message.contains("the recipe's harness image"),
                 "the refusal names the realization that rejected it: {}",
                 e.message
             );

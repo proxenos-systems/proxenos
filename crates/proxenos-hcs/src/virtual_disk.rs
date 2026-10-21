@@ -528,9 +528,10 @@ impl ImageLock {
             held.nFileIndexHigh,
             held.nFileIndexLow,
         ) {
-            return Err(ImageError::NotAdoptable(
-                "was replaced after its lock was released".into(),
-            ));
+            return Err(ImageError::Io {
+                context: "delete: the file was replaced after its lock was released; left in place",
+                source: std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+            });
         }
         let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         // SAFETY: the handle is live and carries DELETE; `info` is a valid

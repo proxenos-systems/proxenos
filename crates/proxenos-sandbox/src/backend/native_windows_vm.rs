@@ -165,8 +165,10 @@ impl ActiveUvm {
 /// drops it too: the plan's "async job dropped" row.
 ///
 /// A file this launch created whose UVM never started is deleted at that
-/// release (rr-hib-13 (1)): nothing wrote it, and a later launch would
-/// adopt it as `old` and fail its fsck on zeros, every time (D7).
+/// release, best-effort (rr-hib-13 (1)): nothing wrote it, and a later
+/// launch would adopt it as `old` and fail its fsck on zeros, every time
+/// (D7). Firecracker and AVF need no such delete: they keep the file and
+/// the next launch formats it as `new`, since it has no allocated blocks.
 pub(super) struct HarnessImageHold {
     /// `None` only inside `drop`, which may consume it to delete the file.
     lock: Option<proxenos_hcs::ImageLock>,

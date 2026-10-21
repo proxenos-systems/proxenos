@@ -165,26 +165,29 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
         Some(cs) => {
             // `Ok` here is the daemon's observed stop: it releases the
             // harness image's lock and the VM's ACE on it. So a failed
-            // graceful shutdown is followed by a forced terminate, and only
-            // HCS's completion of one of the two is reported as stopped;
-            // closing the handle alone only starts the teardown.
-            let (cs, res) = tokio::task::spawn_blocking(move || {
-                let res = cs.shutdown().or_else(|e| {
+            // graceful shutdown is followed by a forced terminate, which HCS
+            // completes before it returns (closing the handle alone only
+            // starts the teardown). Both failing still replies `Ok`: a VM
+            // that already stopped, or never started, fails both, and an
+            // `Err` would strand it forever. That reply is unconfirmed only
+            // when the VM still runs after both (owed release-readiness
+            // t6/04: classify HCS's already-stopped results).
+            let res = tokio::task::spawn_blocking(move || {
+                cs.shutdown().or_else(|e| {
                     tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
                     cs.terminate()
-                });
-                (cs, res)
+                })
+                // The (now last) Arc drops here, closing the handle.
             })
             .await
             .context("join shutdown task")?;
             if let Err(e) = res {
-                // Not observed stopped: keep the handle so a retry re-tries
-                // (an unknown id would read as already gone).
-                vms.lock().expect("vm map poisoned").insert(vm_id, cs);
-                return Err(e).context("HcsTerminateComputeSystem after a failed shutdown");
+                tracing::warn!(
+                    %vm_id,
+                    error = %e,
+                    "HcsTerminateComputeSystem failed too; reporting the UVM stopped unconfirmed"
+                );
             }
-            // The (now last) Arc drops here, closing the stopped system's handle.
-            drop(cs);
             tracing::info!(%vm_id, "helper shut down UVM");
             Ok(())
         }

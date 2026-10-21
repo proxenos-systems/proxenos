@@ -611,6 +611,14 @@ impl<'de> serde::de::Visitor<'de> for NoDuplicateKeys {
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
         let mut seen = std::collections::BTreeSet::new();
         while let Some(key) = map.next_key::<String>()? {
+            // proxd's builder emits ASCII keys only; a non-ASCII one could
+            // fold onto a followed key under a Unicode case mapping (`ſ`
+            // uppercases to `S`) that the ASCII fold below cannot see.
+            if !key.is_ascii() {
+                return Err(serde::de::Error::custom(format_args!(
+                    "non-ASCII key {key:?}"
+                )));
+            }
             if !seen.insert(key.to_ascii_lowercase()) {
                 return Err(serde::de::Error::custom(format_args!(
                     "duplicate key {key:?}"
@@ -951,6 +959,19 @@ mod tests {
                 "{bad}: {err}"
             );
         }
+    }
+
+    /// A non-ASCII key is refused anywhere: `Attachmentſ` (U+017F
+    /// uppercases to `S`) escapes the ASCII fold, and a Unicode
+    /// case-insensitive consumer would read it as `Attachments`.
+    #[test]
+    fn a_non_ascii_key_is_refused() {
+        let bad = r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachmentſ":{"1":{"Path":"C:\\Windows\\System32\\config\\SAM"}}}}}}}"#;
+        let err = document_disk_attachments(bad).unwrap_err();
+        assert!(err.contains("non-ASCII key"), "{err}");
+        // A non-ASCII VALUE (a path) is unaffected.
+        let path = r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\Users\\zoë\\image.vhdx"}}}}}}}"#;
+        assert_eq!(document_disk_attachments(path).unwrap().len(), 1);
     }
 
     /// A key the reader follows, spelled in another case, would hide its

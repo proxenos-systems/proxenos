@@ -4111,9 +4111,14 @@ fn image_lock_is_free(image: &std::path::Path) -> bool {
 
 /// W5 + W6 + the format-once rule, on one image across two VMs: the image is
 /// ext4 on `/dev/vdb` at `/harness` (`nosuid,nodev`), sockets and locks work
-/// in it, and writes made WITHOUT a `sync` survive a destroy (R1's flush) —
-/// the un-synced W6 the measurement saw FAIL 0/10 before the flush existed.
-/// The second VM adopts (`old`): a reformat would lose the marker.
+/// in it, and writes made WITHOUT a `sync` survive a destroy. The probe's
+/// writes are on the device already when its exec ends (B3: the guest syncs
+/// after every exec), so R1's flush is pinned by `late`: a write a
+/// background process makes 0.3 s AFTER its exec ended, still in the page
+/// cache at the destroy 0.8 s in — writeback takes a page only after 1 s
+/// (`dirty_expire`) and the journal commits 1 s after that write opens a
+/// transaction (`commit=1`), so only the flush saves it. The second VM
+/// adopts (`old`): a reformat would lose the marker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_harness_image_persists_unsynced_writes_across_a_destroy() {
     let Some(fx) = build_live_fixture().await else {
@@ -4140,6 +4145,14 @@ async fn live_fc_harness_image_persists_unsynced_writes_across_a_destroy() {
         "the image is ext4 on /dev/vdb: {mnt}"
     );
     assert!(mnt.contains("nosuid") && mnt.contains("nodev"), "{mnt}");
+    let late = exec_sh(
+        &fx,
+        first,
+        "(sleep 0.3; echo late > /harness/late) </dev/null >/dev/null 2>&1 &",
+    )
+    .await;
+    assert_eq!(late.exit_code, Some(0), "stderr={}", err(&late));
+    tokio::time::sleep(Duration::from_millis(800)).await;
     fx.backend
         .destroy(fx.mint_pass().await, first, "W6 A".into())
         .await
@@ -4149,14 +4162,15 @@ async fn live_fc_harness_image_persists_unsynced_writes_across_a_destroy() {
     let read = exec_sh(
         &fx,
         second,
-        "cat /harness/marker && ls /harness | grep -c '^f-'",
+        "cat /harness/marker && ls /harness | grep -c '^f-' && cat /harness/late",
     )
     .await;
     assert_eq!(read.exit_code, Some(0), "stderr={}", err(&read));
     assert_eq!(
         out(&read),
-        "marker\n200\n",
-        "every un-synced write survived the destroy, and the image was adopted, not reformatted"
+        "marker\n200\nlate\n",
+        "every un-synced write survived the destroy (late: only R1's flush saves it), and \
+         the image was adopted, not reformatted"
     );
     fx.backend
         .destroy(fx.mint_pass().await, second, "W6 B".into())
