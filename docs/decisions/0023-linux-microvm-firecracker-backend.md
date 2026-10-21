@@ -2,6 +2,9 @@
 
 > **Status:** Accepted
 > **Date:** 2026-07-16
+> **Note:** [ADR 0038](0038-linux-container-tier-is-opt-in.md) (Proposed, 2026-10-19,
+> release-readiness T7f) makes this micro-VM tier the Linux default wherever
+> Proxenos writes the request; the container tier becomes opt-in.
 > **Ratified:** 2026-07-16 — Ratified-by: Dustin Douglas
 > **Evidence:** [`0023-evidence/`](0023-evidence/) (environment report +
 > findings memo + `results.jsonl`/`console-s2.log` + the fully re-runnable

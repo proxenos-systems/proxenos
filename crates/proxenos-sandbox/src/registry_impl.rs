@@ -79,6 +79,12 @@ pub struct SandboxRegistryImpl {
     /// refusal so the error names the missing prerequisite.
     #[cfg(target_os = "linux")]
     vm_absent_reason: Option<String>,
+    /// The container-tier opt-in (release-readiness T7f, ADR 0038). `None`
+    /// until the daemon wiring states it, and `None` refuses exactly as an
+    /// unset key does: a registry nobody configured never reaches the shared
+    /// kernel.
+    #[cfg(target_os = "linux")]
+    container_opt_in: Option<ContainerOptIn>,
     store: SandboxStore,
     attribution: Arc<Attribution>,
 }
@@ -101,6 +107,8 @@ impl SandboxRegistryImpl {
             vm: None,
             #[cfg(target_os = "linux")]
             vm_absent_reason: None,
+            #[cfg(target_os = "linux")]
+            container_opt_in: None,
             store,
             attribution,
         }
@@ -123,18 +131,23 @@ impl SandboxRegistryImpl {
         self
     }
 
+    /// State the container-tier opt-in: `[sandbox] allow_container` as the
+    /// daemon resolved it, and the config file it lives in (named by every
+    /// refusal, so the fix is one edit away).
+    #[cfg(target_os = "linux")]
+    pub fn with_container_tier(mut self, opt_in: ContainerOptIn) -> Self {
+        self.container_opt_in = Some(opt_in);
+        self
+    }
+
     /// The `TierUnavailable` refusal text (ledger 4: names the
     /// missing prerequisite + the remedy).
     #[cfg(target_os = "linux")]
     fn vm_absent_message(&self) -> String {
-        match &self.vm_absent_reason {
-            Some(r) => {
-                format!("the virtualized (micro-VM) tier is not offered by this daemon: {r}")
-            }
-            None => "the virtualized (micro-VM) tier is not offered by this daemon; \
-                     see `proxenos-doctor virtualization` for the prerequisites"
-                .to_string(),
-        }
+        vm_absent_message(
+            self.vm_absent_reason.as_deref(),
+            self.container_opt_in.as_ref(),
+        )
     }
 
     /// Honor the trait's documented `KindMismatch` contract before
@@ -254,6 +267,68 @@ pub(crate) fn mesh_destination_refused_by_platform(
         .then(|| SandboxError::FeatureUnsupported(WINDOWS_MESH_DESTINATION_REFUSAL.into()))
 }
 
+/// The container-tier opt-in as the daemon resolved it (release-readiness
+/// T7f, ADR 0038): `[sandbox] allow_container` and the file that holds it.
+#[derive(Debug, Clone)]
+pub struct ContainerOptIn {
+    /// `allow_container = true` was set.
+    pub allowed: bool,
+    /// `<state_dir>/config.toml`, named in every refusal.
+    pub config_path: std::path::PathBuf,
+}
+
+/// The key, spelled as the operator writes it.
+const OPT_IN_KEY: &str = "`allow_container = true` under `[sandbox]`";
+
+/// The `Native` create gate: `Ok` iff the opt-in is stated AND set. Pure, and
+/// compiled on every lane so its table runs everywhere; only Linux calls it
+/// (here, and `recipe_launch`'s pre-mint refusal, which reuses its text).
+pub fn container_gate(opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxError> {
+    if opt_in.is_some_and(|o| o.allowed) {
+        return Ok(());
+    }
+    Err(SandboxError::TierUnavailable(format!(
+        "the container tier is off on this daemon: it runs sandboxes on the host's \
+         shared kernel and must be opted into. Request the virtualized tier instead \
+         (`--tier virtualized` for a recipe, `--kind native-vm` for a raw create), or \
+         set {OPT_IN_KEY} in {} and restart proxd",
+        config_path_shown(opt_in)
+    )))
+}
+
+/// The no-VM refusal (byzantion/8.1 ledger 4: the probe finding + the
+/// remedy), plus where the container tier stands, since on a host without
+/// the VM tier it is the only other one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn vm_absent_message(reason: Option<&str>, opt_in: Option<&ContainerOptIn>) -> String {
+    let head = match reason {
+        Some(r) => format!("the virtualized (micro-VM) tier is not offered by this daemon: {r}"),
+        None => "the virtualized (micro-VM) tier is not offered by this daemon; \
+                 see `proxenos-doctor virtualization` for the prerequisites"
+            .to_string(),
+    };
+    if opt_in.is_some_and(|o| o.allowed) {
+        format!(
+            "{head}. The container tier is enabled here: request `--tier container` for a \
+             recipe, `--kind native` for a raw create"
+        )
+    } else {
+        format!(
+            "{head}. The container tier (the host's shared kernel) is opt-in: set \
+             {OPT_IN_KEY} in {}, restart proxd, and request `--tier container` for a \
+             recipe, `--kind native` for a raw create",
+            config_path_shown(opt_in)
+        )
+    }
+}
+
+fn config_path_shown(opt_in: Option<&ContainerOptIn>) -> String {
+    opt_in.map_or_else(
+        || "the daemon's `<state_dir>/config.toml`".to_string(),
+        |o| o.config_path.display().to_string(),
+    )
+}
+
 #[async_trait]
 impl SandboxRegistry for SandboxRegistryImpl {
     async fn create(
@@ -285,7 +360,15 @@ impl SandboxRegistry for SandboxRegistryImpl {
             return Err(refusal);
         }
         match spec.kind_requested {
+            // release-readiness T7f (ADR 0038): on Linux `Native` is the
+            // container tier, which shares the host kernel, and it is opt-in.
+            // Only create is gated — exec, attach, destroy and list on an
+            // existing container row are untouched — and the refusal is never
+            // a silent upgrade to the VM tier. The capability checks already
+            // ran: the pass this create holds was built before the call.
             SandboxKindRequest::Native => {
+                #[cfg(target_os = "linux")]
+                container_gate(self.container_opt_in.as_ref())?;
                 self.native
                     .create(pass, spec, owner, owning_task, by_session, egress)
                     .await
@@ -500,6 +583,78 @@ mod tests {
                 "a spec without an image is never this door's business"
             );
         }
+    }
+
+    fn opt_in(allowed: bool) -> ContainerOptIn {
+        ContainerOptIn {
+            allowed,
+            config_path: "/state/config.toml".into(),
+        }
+    }
+
+    /// release-readiness T7f: without the opt-in a `Native` create refuses
+    /// `TierUnavailable` (`unavailable` on the wire) — and so does a registry
+    /// the daemon never configured. The text names the key, the file and the
+    /// virtualized alternative.
+    #[test]
+    fn a_native_create_refuses_typed_without_the_opt_in() {
+        for (case, gate) in [("key unset", Some(opt_in(false))), ("never stated", None)] {
+            let Err(SandboxError::TierUnavailable(text)) = container_gate(gate.as_ref()) else {
+                panic!("{case}: the gate must refuse TierUnavailable");
+            };
+            for needle in [
+                "`allow_container = true` under `[sandbox]`",
+                "--tier virtualized",
+                "--kind native-vm",
+                "restart proxd",
+            ] {
+                assert!(
+                    text.contains(needle),
+                    "{case}: {needle:?} missing from {text:?}"
+                );
+            }
+            let path = if gate.is_some() {
+                "/state/config.toml"
+            } else {
+                "`<state_dir>/config.toml`"
+            };
+            assert!(
+                text.contains(path),
+                "{case}: {path:?} missing from {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_opt_in_restores_the_container_tier() {
+        assert!(container_gate(Some(&opt_in(true))).is_ok());
+    }
+
+    /// A host without the VM tier names the opt-in when it is off, and the
+    /// enabled container tier when it is on — the probe finding first either
+    /// way.
+    #[test]
+    fn a_tierless_refusal_names_the_opt_in() {
+        let off = vm_absent_message(Some("no /dev/kvm"), Some(&opt_in(false)));
+        assert!(off.starts_with(
+            "the virtualized (micro-VM) tier is not offered by this daemon: no /dev/kvm"
+        ));
+        for needle in [
+            "`allow_container = true` under `[sandbox]`",
+            "/state/config.toml",
+            "`--tier container` for a recipe",
+            "`--kind native` for a raw create",
+        ] {
+            assert!(off.contains(needle), "{needle:?} missing from {off:?}");
+        }
+        let on = vm_absent_message(None, Some(&opt_in(true)));
+        assert!(on.contains("proxenos-doctor virtualization"), "{on:?}");
+        assert!(
+            on.contains("enabled here: request `--tier container` for a recipe"),
+            "{on:?}"
+        );
+        assert!(on.contains("`--kind native` for a raw create"), "{on:?}");
+        assert!(!on.contains("allow_container"), "{on:?}");
     }
 
     /// gortyn/3.3 P3-30d: the registry's platform door is Windows-only.

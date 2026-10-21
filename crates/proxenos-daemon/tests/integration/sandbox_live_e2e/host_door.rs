@@ -175,6 +175,8 @@ async fn live_host_door_is_unreachable_from_a_state_dir_bind() -> Result<()> {
         }
     });
 
+    // release-readiness T7f: this drive creates a container sandbox.
+    crate::common::write_container_opt_in(state.path())?;
     let mut d = LiveDaemon::spawn_prepared(
         state,
         &[

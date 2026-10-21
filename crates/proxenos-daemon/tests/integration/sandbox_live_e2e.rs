@@ -82,7 +82,7 @@ async fn live_happy_path_create_exec_destroy() -> Result<()> {
     let secret = b"s3cr3t-live-e2e-value";
     let secret_hash = sha256_hex(secret);
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
 
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
@@ -387,7 +387,7 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
         eprintln!("skipping live_glibc_fork_pipeline_clone3: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -458,7 +458,7 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         return Ok(());
     };
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -584,7 +584,7 @@ async fn live_cgroup_oom() -> Result<()> {
     let Some(probe) = build_probe() else {
         return Ok(());
     };
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.memory_bytes = 64 * 1024 * 1024;
@@ -624,7 +624,7 @@ async fn live_wall_clock_terminates() -> Result<()> {
         eprintln!("skipping live_wall_clock_terminates: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 3_000;
@@ -682,7 +682,7 @@ async fn live_multi_user_isolation() -> Result<()> {
         eprintln!("skipping live_multi_user_isolation: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, _exec_cap)) = create_live(
         &mut d,
@@ -780,7 +780,7 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
         eprintln!("skipping live_daemon_restart_reconciles_orphan: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -960,7 +960,7 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
         return Ok(());
     }
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1101,7 +1101,7 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
     // Host-side echo server: the in-policy destination the proxy connects to.
     let echo_port = spawn_echo_server().await;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1266,7 +1266,7 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
         return Ok(());
     }
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1435,7 +1435,7 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
         return Ok(());
     }
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1568,7 +1568,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
     let seed_bytes = b"proxenos-9-2-host-seed\n";
     std::fs::write(workspace.path().join("host-seed.txt"), seed_bytes)?;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
     let sandbox_id;
     {
