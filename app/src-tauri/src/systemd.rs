@@ -255,11 +255,31 @@ fn deploy_apparmor_profile(proxd_source: &Path, stable: &Path) -> Result<(), App
                 .ok_or_else(|| AppError::local("io", "profile path has no parent"))?;
             std::fs::create_dir_all(dir)
                 .map_err(|e| AppError::local("io", format!("create {}: {e}", dir.display())))?;
+            // Never write through a link planted at the staging name: drop
+            // whatever is there (a link itself, never its target), then
+            // create it exclusively (O_CREAT|O_EXCL refuses any existing path)
+            // and set the mode through the handle, not the path.
             let tmp = profile.with_extension("tmp");
-            std::fs::write(&tmp, text)
-                .map_err(|e| AppError::local("io", format!("write {}: {e}", tmp.display())))?;
-            std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+            match std::fs::remove_file(&tmp) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(AppError::local(
+                        "io",
+                        format!("remove leftover {}: {e}", tmp.display()),
+                    ));
+                }
+            }
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .map_err(|e| AppError::local("io", format!("create {}: {e}", tmp.display())))?;
+            file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644))
                 .map_err(|e| AppError::local("io", format!("chmod {}: {e}", tmp.display())))?;
+            std::io::Write::write_all(&mut file, text.as_bytes())
+                .map_err(|e| AppError::local("io", format!("write {}: {e}", tmp.display())))?;
+            drop(file);
             std::fs::rename(&tmp, &profile).map_err(|e| {
                 AppError::local("io", format!("install {}: {e}", profile.display()))
             })?;
@@ -863,6 +883,20 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("linked-state"), "{text}");
+
+        // A link planted at the staging name is never written through: the
+        // file it points at keeps its bytes, and the profile still lands.
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&victim, profile.with_extension("tmp")).unwrap();
+        deploy_bundled_copies(&proxd, &stable).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        assert!(
+            std::fs::read_to_string(&profile)
+                .unwrap()
+                .contains("profile proxd @{proxd_paths}")
+        );
+        assert!(!profile.with_extension("tmp").exists());
 
         // A bundle with no template: the stale profile goes.
         std::fs::remove_file(share.join("proxd")).unwrap();
