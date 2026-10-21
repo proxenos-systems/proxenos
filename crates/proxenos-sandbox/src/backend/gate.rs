@@ -65,10 +65,10 @@ const WALL_CLOCK_RETRY_CAP: Duration = Duration::from_secs(300);
 /// attempts — the sandbox stays enforced until a stop is observed or
 /// `destroy()` claims it. One schedule for every backend's wall-clock arm.
 #[cfg_attr(
-    all(not(target_os = "linux"), not(test)),
+    all(target_os = "macos", not(test)),
     expect(
         dead_code,
-        reason = "the macOS and Windows wall-clock arms adopt it next (future/0118)"
+        reason = "the macOS wall-clock arm adopts it next (future/0118)"
     )
 )]
 pub(crate) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {
