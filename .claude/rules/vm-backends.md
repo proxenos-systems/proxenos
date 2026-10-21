@@ -25,7 +25,8 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan; no `unsafe`. (2026-09-28:
+  reconcile is identity-checked `killpg` then orphan; no `unsafe` but the one
+  `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
   `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
   (2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
@@ -51,6 +52,11 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   failure kills/reaps the VMM and rolls back the scope/slice before create
   fails. Lock acquisition failure never proceeds unlocked. Failed spontaneous
   child waits record `BackendError`, never a fabricated successful exit.
+- The harness role is a second drive (the recipe's harness image, rw, never root,
+  `Writeback`); the VMM inherits proxd's flock descriptor and is its ONLY holder,
+  the drive attached through it. A future jailer that closes inherited fds or
+  chroots the drive path breaks this (N4). `api.sock` is unlinked after
+  `InstanceStart`.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
@@ -69,6 +75,7 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
   WARN, the daemon starts) — never a refusal to start.
 - The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor).
-  A `NativeVm` recipe: harness role = writable guest tmpfs, workspace = vp9fs
-  share (the one 564 port). A `Native` recipe binds both roles as vp9fs shares,
-  an omitted harness path as the managed harness folder (`future/0141` B-lite).
+  Both kinds: harness role = the recipe's harness image on SCSI LUN 1 (per-VM
+  write ACE set by proxd, never the helper; READ handle + `LockFileEx`);
+  workspace = vp9fs share when supplied (the one 564 port), guest tmpfs
+  otherwise on `NativeVm`.

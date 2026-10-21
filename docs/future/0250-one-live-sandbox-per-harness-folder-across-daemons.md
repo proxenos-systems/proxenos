@@ -16,6 +16,13 @@
 
 ## What B-lite enforces
 
+**Scope since the harness image (release-readiness, 2026-10-20):** this item now
+covers only the Linux container's managed folder, and macOS AVF's until its own
+harness-image build. On Firecracker and Windows HCS the harness role is the
+recipe's harness image, which an OS lock holds for the writer's life across
+daemons and restarts (`docs/architecture/invariants.md`, the harness-image
+bullet).
+
 B-lite (release-readiness, 2026-10-13) enforces one sandbox per managed harness
 folder **per daemon**, in memory. The daemon refuses a second launch while it
 has a launch in flight on the folder, or a sandbox on it whose row is not

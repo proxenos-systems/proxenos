@@ -35,7 +35,8 @@ use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::{SandboxExecCompletedPayload, SandboxExecFailedPayload};
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
 use proxenos_proto::sandbox_control::{
-    AgentRefusalNotice, ExecOutput, ExecRequest, ExitFrame, PtyOutput, SandboxControlFrame,
+    AgentRefusalNotice, ExecOutput, ExecRequest, ExitFrame, FlushReply, FlushRequest, PtyOutput,
+    SandboxControlFrame,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -78,6 +79,44 @@ pub struct LiveControlChannel {
     /// Disjoint from `active_execs` by construction — one allocator
     /// (the backend's `next_exec_id`) feeds both.
     pub active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
+    /// Flush sibling (release-readiness harness image): flush_id → the
+    /// one-shot its waiter holds. `Self::flush` inserts and removes; the
+    /// owner task delivers the matching `FlushReply` and drops the rest on
+    /// close, so a waiter sees the channel end rather than hang.
+    pub pending_flushes: Arc<Mutex<HashMap<u64, oneshot::Sender<FlushReply>>>>,
+}
+
+/// Why a harness-image flush did not complete. The caller kills anyway and
+/// logs it once at WARN (the operator's R1 ruling, 2026-10-20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FlushFailure {
+    /// The deadline passed, the enqueue onto the bounded outgoing queue
+    /// included.
+    TimedOut,
+    /// No live control channel, or it closed before the reply.
+    Disconnected,
+    /// The guest answered with an error: its own text, bounded and escaped
+    /// at display, never parsed.
+    Guest(String),
+}
+
+/// The most of the guest's flush error text a log line carries.
+const FLUSH_ERROR_TEXT_MAX: usize = 256;
+
+impl std::fmt::Display for FlushFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut => f.write_str("timed out"),
+            Self::Disconnected => f.write_str("the control channel is gone"),
+            Self::Guest(text) => {
+                let end = (0..=text.len().min(FLUSH_ERROR_TEXT_MAX))
+                    .rev()
+                    .find(|&i| text.is_char_boundary(i))
+                    .unwrap_or(0);
+                write!(f, "the guest reported {:?}", &text[..end])
+            }
+        }
+    }
 }
 
 /// Per-exec routing handles installed by `exec_in` and consumed by
@@ -125,6 +164,8 @@ impl LiveControlChannel {
             Arc::new(Mutex::new(HashMap::new()));
         let active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let pending_flushes: Arc<Mutex<HashMap<u64, oneshot::Sender<FlushReply>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         tokio::spawn(owner_task(
             sandbox_id,
@@ -133,13 +174,47 @@ impl LiveControlChannel {
             notices,
             active_execs.clone(),
             active_attaches.clone(),
+            pending_flushes.clone(),
         ));
 
         LiveControlChannel {
             outgoing: outgoing_tx,
             active_execs,
             active_attaches,
+            pending_flushes,
         }
+    }
+
+    /// Ask the entrypoint to `syncfs` every harness-image mount and wait
+    /// for its reply, all within `deadline` (release-readiness harness
+    /// image, R1). The deadline covers the enqueue: a full outgoing queue
+    /// counts against it. No task outlives the call: the timeout runs in
+    /// the caller's future, and the registration is removed on every exit.
+    pub(crate) async fn flush(
+        &self,
+        flush_id: u64,
+        deadline: std::time::Duration,
+    ) -> Result<(), FlushFailure> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_flushes.lock().await.insert(flush_id, tx);
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::FlushRequest(FlushRequest { flush_id })),
+        };
+        let outcome = tokio::time::timeout(deadline, async {
+            self.outgoing
+                .send(frame)
+                .await
+                .map_err(|_| FlushFailure::Disconnected)?;
+            match rx.await {
+                Ok(reply) if reply.ok => Ok(()),
+                Ok(reply) => Err(FlushFailure::Guest(reply.error)),
+                Err(_) => Err(FlushFailure::Disconnected),
+            }
+        })
+        .await
+        .unwrap_or(Err(FlushFailure::TimedOut));
+        self.pending_flushes.lock().await.remove(&flush_id);
+        outcome
     }
 
     /// Start a `tty: true` exec on this channel and return the live
@@ -354,6 +429,7 @@ async fn owner_task(
     mut notices: Option<crate::agent::NoticeSlot>,
     active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>>,
     active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
+    pending_flushes: Arc<Mutex<HashMap<u64, oneshot::Sender<FlushReply>>>>,
 ) {
     loop {
         tokio::select! {
@@ -428,6 +504,21 @@ async fn owner_task(
                         Some(ScfBody::EntrypointHello(_)) => {
                             tracing::debug!(sandbox_id = %sandbox_id, "entrypoint hello received");
                         }
+                        // A reply whose id is not pending (a flush that
+                        // already timed out) is dropped: it can never
+                        // satisfy a later flush.
+                        Some(ScfBody::FlushReply(reply)) => {
+                            let waiter = pending_flushes.lock().await.remove(&reply.flush_id);
+                            if let Some(waiter) = waiter {
+                                let _ = waiter.send(reply);
+                            } else {
+                                tracing::debug!(
+                                    sandbox_id = %sandbox_id,
+                                    flush_id = reply.flush_id,
+                                    "control-channel owner: a flush reply nobody waits for"
+                                );
+                            }
+                        }
                         other => {
                             tracing::warn!(
                                 sandbox_id = %sandbox_id,
@@ -459,6 +550,7 @@ async fn owner_task(
     // event stream ends.
     active_execs.lock().await.clear();
     active_attaches.lock().await.clear();
+    pending_flushes.lock().await.clear();
 }
 
 /// Route an `ExecOutput` chunk to its live exec slot.

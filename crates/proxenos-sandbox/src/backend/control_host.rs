@@ -52,7 +52,7 @@ use proxenos_proto::sandbox_control::{
 use proxenos_types::{HandleId, SandboxId, TaskId};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -132,6 +132,62 @@ pub(crate) struct ControlHost {
     /// Monotonically-increasing exec_id allocator. Wraps after
     /// 2^63 execs in a single daemon process — academic.
     pub(crate) next_exec_id: Arc<AtomicI64>,
+    /// The harness-image flush id allocator (release-readiness harness
+    /// image): from 1, unique per daemon, so a late reply can never be
+    /// taken for a later flush's.
+    pub(crate) next_flush_id: Arc<AtomicU64>,
+}
+
+/// The bound on a harness-image flush before a stop's kill: one deadline on
+/// every tier (the operator's ruling of 2026-10-20 — 3× and more the
+/// measured `syncfs` maxima, AVF 636 ms and Firecracker 333 ms at
+/// ≤ ~380 MiB dirty; HCS `assumed` until measured).
+pub(crate) const HARNESS_IMAGE_FLUSH_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(2);
+
+/// Flush a sandbox's harness image before a stop's kill (R1): `syncfs` in the
+/// guest, bounded by [`HARNESS_IMAGE_FLUSH_DEADLINE`]. Never fails the stop: a
+/// timeout, a closed channel or a guest error is logged once at WARN and the
+/// caller kills anyway. Called only for a sandbox whose spec carries a
+/// harness image, and never under the backend's `ExitGate` (the bound would
+/// then hold every concurrent destroy). A free function over the host's maps
+/// so a supervisor task, which holds clones of them, can call it too.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) async fn flush_harness_image_on(
+    live_control_channels: &RwLock<HashMap<SandboxId, LiveControlChannel>>,
+    next_flush_id: &AtomicU64,
+    backend_name: &'static str,
+    sandbox_id: SandboxId,
+) {
+    let started = std::time::Instant::now();
+    let channel = {
+        let channels = live_control_channels.read().await;
+        channels.get(&sandbox_id).cloned()
+    };
+    let outcome = match channel {
+        Some(channel) => {
+            let flush_id = next_flush_id.fetch_add(1, Ordering::Relaxed);
+            channel.flush(flush_id, HARNESS_IMAGE_FLUSH_DEADLINE).await
+        }
+        None => Err(super::control_channel::FlushFailure::Disconnected),
+    };
+    let elapsed_ms = started.elapsed().as_millis();
+    match outcome {
+        Ok(()) => tracing::debug!(
+            sandbox_id = %sandbox_id,
+            elapsed_ms,
+            backend = backend_name,
+            "harness image flushed before the stop"
+        ),
+        Err(cause) => tracing::warn!(
+            sandbox_id = %sandbox_id,
+            elapsed_ms,
+            backend = backend_name,
+            %cause,
+            "the harness image flush before the stop did not complete; stopping anyway \
+             (recent harness writes may be lost; the next launch's fsck repairs)"
+        ),
+    }
 }
 
 impl ControlHost {
@@ -150,7 +206,22 @@ impl ControlHost {
             pending_notices: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
+            next_flush_id: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    /// Flush a sandbox's harness image before a stop's kill (R1); see
+    /// [`flush_harness_image_on`].
+    // The AVF backend attaches no image until its own build.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) async fn flush_harness_image(&self, sandbox_id: SandboxId) {
+        flush_harness_image_on(
+            &self.live_control_channels,
+            &self.next_flush_id,
+            self.backend_name,
+            sandbox_id,
+        )
+        .await;
     }
 
     /// Accept a control-channel handshake from a sandbox's
@@ -1620,6 +1691,152 @@ mod tests {
         }
     }
 
+    // ---- the harness-image flush (release-readiness harness image, R1) ----
+
+    /// The guest half of a flush, over a real owner task: read frames until
+    /// the FlushRequest, answering with `reply(flush_id)` (or nothing).
+    async fn answer_flush(
+        guest: &mut Connection,
+        reply: impl FnOnce(u64) -> Option<proxenos_proto::sandbox_control::FlushReply>,
+    ) -> u64 {
+        loop {
+            let frame = guest.recv::<SandboxControlFrame>().await.unwrap().unwrap();
+            if let Some(ScfBody::FlushRequest(req)) = frame.body {
+                if let Some(r) = reply(req.flush_id) {
+                    guest
+                        .send(&SandboxControlFrame {
+                            body: Some(ScfBody::FlushReply(r)),
+                        })
+                        .await
+                        .unwrap();
+                }
+                return req.flush_id;
+            }
+        }
+    }
+
+    fn flush_ok(flush_id: u64) -> Option<proxenos_proto::sandbox_control::FlushReply> {
+        Some(proxenos_proto::sandbox_control::FlushReply {
+            flush_id,
+            ok: true,
+            error: String::new(),
+        })
+    }
+
+    /// The reply with the request's id completes the flush.
+    #[tokio::test]
+    async fn a_flush_completes_on_its_own_reply() {
+        let (daemon, mut guest) = conn_pair();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None);
+        let guest_side = tokio::spawn(async move { answer_flush(&mut guest, flush_ok).await });
+        assert_eq!(
+            channel.flush(7, std::time::Duration::from_secs(5)).await,
+            Ok(())
+        );
+        assert_eq!(guest_side.await.unwrap(), 7);
+        assert!(
+            channel.pending_flushes.lock().await.is_empty(),
+            "deregistered"
+        );
+    }
+
+    /// A late reply to a flush that already timed out never satisfies a
+    /// later flush: only the pending id's reply completes it.
+    #[tokio::test]
+    async fn a_stale_flush_reply_never_satisfies_a_later_flush() {
+        use crate::backend::control_channel::FlushFailure;
+        let (daemon, mut guest) = conn_pair();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None);
+        // Flush 1: the guest stays silent until it has timed out.
+        let first = channel.flush(1, std::time::Duration::from_millis(50));
+        let (outcome, id) = tokio::join!(first, answer_flush(&mut guest, |_| None));
+        assert_eq!(outcome, Err(FlushFailure::TimedOut));
+        assert_eq!(id, 1);
+        // Flush 2: the guest first sends flush 1's late reply, then 2's.
+        let second = channel.flush(2, std::time::Duration::from_secs(5));
+        let guest_side = async {
+            answer_flush(&mut guest, |id| {
+                assert_eq!(id, 2);
+                Some(proxenos_proto::sandbox_control::FlushReply {
+                    flush_id: 1,
+                    ok: true,
+                    error: String::new(),
+                })
+            })
+            .await;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            guest
+                .send(&SandboxControlFrame {
+                    body: Some(ScfBody::FlushReply(
+                        proxenos_proto::sandbox_control::FlushReply {
+                            flush_id: 2,
+                            ok: false,
+                            error: "EIO".into(),
+                        },
+                    )),
+                })
+                .await
+                .unwrap();
+        };
+        let (outcome, ()) = tokio::join!(second, guest_side);
+        assert_eq!(
+            outcome,
+            Err(FlushFailure::Guest("EIO".into())),
+            "flush 2 took ITS reply, not flush 1's late ok"
+        );
+    }
+
+    /// The other ordering: the guest's exit (the channel closing) arrives
+    /// before any reply — the flush ends Disconnected at once, not at the
+    /// deadline, and the stop proceeds.
+    #[tokio::test]
+    async fn a_channel_closing_before_the_reply_ends_the_flush() {
+        use crate::backend::control_channel::FlushFailure;
+        let (daemon, mut guest) = conn_pair();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None);
+        let guest_side = async move {
+            answer_flush(&mut guest, |_| None).await;
+            drop(guest);
+        };
+        let started = std::time::Instant::now();
+        let (outcome, ()) = tokio::join!(
+            channel.flush(3, std::time::Duration::from_secs(30)),
+            guest_side
+        );
+        assert_eq!(outcome, Err(FlushFailure::Disconnected));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// The deadline covers the enqueue: a full outgoing queue times the
+    /// flush out instead of parking the stop behind it.
+    #[tokio::test]
+    async fn a_full_outgoing_queue_times_the_flush_out() {
+        use crate::backend::control_channel::FlushFailure;
+        let (channel, _rx) = saturated_channel().await;
+        let started = std::time::Instant::now();
+        assert_eq!(
+            channel
+                .flush(4, std::time::Duration::from_millis(100))
+                .await,
+            Err(FlushFailure::TimedOut)
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(
+            channel.pending_flushes.lock().await.is_empty(),
+            "deregistered"
+        );
+    }
+
+    /// The guest's error text reaches a log line bounded and escaped.
+    #[test]
+    fn a_guest_flush_error_is_bounded_and_escaped() {
+        use crate::backend::control_channel::FlushFailure;
+        let long = format!("evil\n{}", "é".repeat(400));
+        let shown = FlushFailure::Guest(long).to_string();
+        assert!(shown.len() < 300 * 2 + 40, "{}", shown.len());
+        assert!(!shown.contains('\n'), "escaped: {shown}");
+    }
+
     /// Notices take NO FIFO capacity and collapse to the newest value, proved
     /// against the design Q07 rejected (a notice pushed into the shared
     /// FIFO): the owner task is parked mid-send on a frame no socket buffer
@@ -2244,6 +2461,7 @@ mod tests {
                 outgoing: tx,
                 active_execs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                 active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                pending_flushes: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             },
             rx,
         )
@@ -2941,6 +3159,7 @@ mod tests {
                 outgoing,
                 active_execs: active_execs.clone(),
                 active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                pending_flushes: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             },
         );
         ExecRig {

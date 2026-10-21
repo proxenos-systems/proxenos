@@ -104,12 +104,27 @@ async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<
         anyhow::bail!("vm_id {vm_id} already created");
     }
     let document = c.document_json;
+    // M5 (release-readiness harness image, defense in depth): this process is
+    // LocalSystem, so it refuses a document whose disks the connecting
+    // principal does not own before HCS sees it — the attachment set is read
+    // back from the document itself, never trusted from its builder, and a
+    // document HCS could read differently (a repeated key, a device proxd
+    // never emits) is refused outright.
+    let attachments =
+        proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
+    let peer_sid = peer.sid.clone();
     // HcsCreateComputeSystem is blocking and needs the elevated token the helper
-    // holds; spawn_blocking keeps the accept loop responsive.
-    let cs = tokio::task::spawn_blocking(move || ComputeSystem::create(vm_id, &document))
-        .await
-        .context("join create task")?
-        .context("HcsCreateComputeSystem")?;
+    // holds; spawn_blocking keeps the accept loop responsive. The owner reads
+    // are file I/O too, so they ride the same task.
+    let cs = tokio::task::spawn_blocking(move || {
+        crate::attachment_policy::check_disk_owners(&attachments, peer_sid.as_deref(), |path| {
+            proxenos_hcs::file_owner_sid(std::path::Path::new(path)).map_err(|e| e.to_string())
+        })
+        .map_err(|e| anyhow::anyhow!(e))?;
+        ComputeSystem::create(vm_id, &document).context("HcsCreateComputeSystem")
+    })
+    .await
+    .context("join create task")??;
     vms.lock()
         .expect("vm map poisoned")
         .insert(vm_id, Arc::new(cs));
@@ -148,13 +163,30 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
             Ok(())
         }
         Some(cs) => {
-            // Best-effort graceful shutdown; dropping the (now last) Arc inside the
-            // blocking task closes the handle, which terminates the UVM regardless.
-            let res = tokio::task::spawn_blocking(move || cs.shutdown())
-                .await
-                .context("join shutdown task")?;
+            // `Ok` here is the daemon's observed stop: it releases the
+            // harness image's lock and the VM's ACE on it. So a failed
+            // graceful shutdown is followed by a forced terminate, which HCS
+            // completes before it returns (closing the handle alone only
+            // starts the teardown). Both failing still replies `Ok`: a VM
+            // that already stopped, or never started, fails both, and an
+            // `Err` would strand it forever. That reply is unconfirmed only
+            // when the VM still runs after both (owed release-readiness
+            // t6/04: classify HCS's already-stopped results).
+            let res = tokio::task::spawn_blocking(move || {
+                cs.shutdown().or_else(|e| {
+                    tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
+                    cs.terminate()
+                })
+                // The (now last) Arc drops here, closing the handle.
+            })
+            .await
+            .context("join shutdown task")?;
             if let Err(e) = res {
-                tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; handle dropped to terminate");
+                tracing::warn!(
+                    %vm_id,
+                    error = %e,
+                    "HcsTerminateComputeSystem failed too; reporting the UVM stopped unconfirmed"
+                );
             }
             tracing::info!(%vm_id, "helper shut down UVM");
             Ok(())

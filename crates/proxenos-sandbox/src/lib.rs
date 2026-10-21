@@ -142,8 +142,8 @@ pub use registry::{EgressCapabilities, SandboxRegistry};
 pub use registry_impl::{ContainerOptIn, SandboxRegistryImpl, container_gate};
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{
-    EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
-    WasiFeatures,
+    EnvEntry, EnvValue, HARNESS_IMAGE_BYTES, Mount, NetworkingMode, ResourceLimits,
+    SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 pub use ssh_plumbing::SeatPinLookup;
 // Re-exports for callers constructing `NetworkingMode::DnsAllowList`

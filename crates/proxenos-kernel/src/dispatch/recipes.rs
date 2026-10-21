@@ -214,6 +214,10 @@ fn harness_folder_error_wire_code(err: &HarnessFolderError) -> (&'static str, St
         | HarnessFolderError::Placement { .. }
         | HarnessFolderError::HolderUnconfirmed { .. } => error_codes::UNAVAILABLE,
         HarnessFolderError::Io { .. } => error_codes::INTERNAL,
+        // The image arm's re-cast keeps the inner refusal's class.
+        HarnessFolderError::ForImage { inner } => {
+            return (harness_folder_error_wire_code(inner).0, err.to_string());
+        }
         _ => error_codes::BAD_REQUEST,
     };
     (code, err.to_string())

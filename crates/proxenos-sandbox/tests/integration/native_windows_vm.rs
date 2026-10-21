@@ -169,6 +169,8 @@ async fn build_harness() -> Harness {
         egress: None,
         inference: None,
         helper,
+        // The live legs launch no recipe, so no harness image to sweep.
+        harness_images: None,
     }));
 
     let registry = SandboxRegistryImpl::new(backend.clone(), SandboxStore::new(pool), attribution);

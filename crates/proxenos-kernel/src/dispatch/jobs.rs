@@ -76,7 +76,10 @@ pub(crate) async fn launch_recipe_operation(
         };
         host_paths.push((role, PathBuf::from(m.host_path)));
     }
-    let params = LaunchParams { host_paths };
+    let params = LaunchParams {
+        host_paths,
+        harness_image: None,
+    };
     // recipe_launch does its own registry-absent / backend-absent fail-fast
     // (before any capability is minted), so there is no registry guard here.
     match recipe_launch_until(kernel, user_id, session_id, recipe_id, params, stop).await {

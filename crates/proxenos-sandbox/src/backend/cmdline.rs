@@ -244,6 +244,9 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
                 readonly: false,
                 ..
             } => Some(guest.clone()),
+            // release-readiness harness image: the image's ext4 mountpoint
+            // joins the RW set like the tmpfs mounts.
+            Mount::HarnessImage { guest, .. } => Some(guest.clone()),
             _ => None,
         })
         .collect();
@@ -296,7 +299,9 @@ pub(crate) fn guest_tmp_tmpfs_bytes(memory_bytes: u64) -> u64 {
 /// refusing a path not in normal form, so `/etc/../tmp` never gets here.
 pub(crate) fn mounts_at_or_under_guest_tmp(mounts: &[Mount]) -> bool {
     mounts.iter().any(|m| match m {
-        Mount::Tmpfs { guest, .. } | Mount::Bind { guest, .. } => guest.starts_with(GUEST_TMP_DIR),
+        Mount::Tmpfs { guest, .. }
+        | Mount::Bind { guest, .. }
+        | Mount::HarnessImage { guest, .. } => guest.starts_with(GUEST_TMP_DIR),
         _ => false,
     })
 }
@@ -318,13 +323,21 @@ pub(crate) type P9Share = (usize, PathBuf);
 /// `landlock_for_shares` is false — the per-thread landlock restriction is
 /// the share server's SOLE filesystem-confinement boundary, so a host that
 /// cannot arm it is refused rather than served unconfined.
+///
+/// A `HarnessImage` becomes `proxenos.disk.0=<dev>:<guest>:<old|new:…>`
+/// (release-readiness harness image) from `image`, the format decision the
+/// backend made while it opened and locked the file: `Some(None)` = adopt,
+/// `Some(Some(f))` = format with `f`. A spec image with no `image` is a
+/// caller bug, refused typed.
 pub(crate) fn firecracker_mount_tokens(
     mounts: &[Mount],
     memory_bytes: u64,
     landlock_for_shares: bool,
+    image: Option<Option<&super::harness_image::ImageFormat>>,
 ) -> Result<(Vec<String>, Vec<P9Share>), SandboxError> {
     let mut mount_tokens: Vec<String> = Vec::new();
     let mut tmpfs_n = 0usize;
+    let mut images = 0usize;
     let mut p9_shares: Vec<P9Share> = Vec::new();
     for m in mounts {
         match m {
@@ -379,6 +392,24 @@ pub(crate) fn firecracker_mount_tokens(
                     guest.display(),
                 ));
                 tmpfs_n += 1;
+            }
+            Mount::HarnessImage { guest, .. } => {
+                // ONE image per sandbox: the backend opens, locks and attaches
+                // exactly one second drive.
+                let (Some(format), 0) = (image, images) else {
+                    return Err(SandboxError::InvalidSpec(
+                        "a Firecracker sandbox attaches exactly one harness image, opened \
+                         and locked before its token"
+                            .into(),
+                    ));
+                };
+                mount_tokens.push(super::harness_image::disk_token(
+                    0,
+                    super::harness_image::FIRECRACKER_ATTACH.guest_device(),
+                    guest,
+                    format,
+                ));
+                images += 1;
             }
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
@@ -453,6 +484,10 @@ pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<Virti
                 ));
                 tmpfs_n += 1;
             }
+            // Refused before this point by the registry's platform door
+            // (`harness_image_refused_by_platform`): AVF attaches no image
+            // until its own build.
+            Mount::HarnessImage { .. } => {}
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
     }
@@ -553,13 +588,30 @@ pub fn guest_kernel_cmdline(
 ) -> Result<String, SandboxError> {
     super::validate_guest_mount_paths(&spec.mounts)?;
     let (literal_env, _) = guest_env_literals(shape, spec, channels)?;
+    // A harness image measured in its longest form, `new` (the two UUIDs'
+    // length does not depend on their value).
+    let longest = super::harness_image::ImageFormat {
+        fs_uuid: uuid::Uuid::nil(),
+        hash_seed: uuid::Uuid::nil(),
+    };
     let mount_tokens = match shape {
         GuestCmdlineShape::Firecracker => {
-            firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)?.0
+            firecracker_mount_tokens(
+                &spec.mounts,
+                spec.limits.memory_bytes,
+                true,
+                Some(Some(&longest)),
+            )?
+            .0
         }
         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
         GuestCmdlineShape::WindowsVm => {
-            crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)?.0
+            crate::codec::translate_windows_mounts(
+                &spec.mounts,
+                HCS_PLAN9_PORT,
+                Some(Some(&longest)),
+            )?
+            .0
         }
     };
     assemble_guest_cmdline(
@@ -900,15 +952,24 @@ mod tests {
                 ] {
                     let tokens = match shape {
                         GuestCmdlineShape::Firecracker => {
-                            firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)
-                                .unwrap()
-                                .0
+                            firecracker_mount_tokens(
+                                &spec.mounts,
+                                spec.limits.memory_bytes,
+                                true,
+                                None,
+                            )
+                            .unwrap()
+                            .0
                         }
                         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
                         GuestCmdlineShape::WindowsVm => {
-                            crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)
-                                .unwrap()
-                                .0
+                            crate::codec::translate_windows_mounts(
+                                &spec.mounts,
+                                HCS_PLAN9_PORT,
+                                None,
+                            )
+                            .unwrap()
+                            .0
                         }
                     };
                     let line = assemble_guest_cmdline(
@@ -970,13 +1031,13 @@ mod tests {
         ] {
             let tokens = match shape {
                 GuestCmdlineShape::Firecracker => {
-                    firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)
+                    firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true, None)
                         .unwrap()
                         .0
                 }
                 GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
                 GuestCmdlineShape::WindowsVm => {
-                    crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)
+                    crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT, None)
                         .unwrap()
                         .0
                 }
@@ -1299,7 +1360,7 @@ mod tests {
             ),
         ];
         for (label, mounts, memory, want) in rows {
-            let (tokens, _) = firecracker_mount_tokens(&mounts, memory, true).unwrap();
+            let (tokens, _) = firecracker_mount_tokens(&mounts, memory, true, None).unwrap();
             assert_eq!(tokens, want, "{label}");
         }
     }

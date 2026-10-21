@@ -39,11 +39,11 @@ the desktop app's launch plan both call (#642):
 
 | Tier | `workspace` | `harness` |
 |---|---|---|
-| Linux Firecracker (`NativeVm`) | optional — shared if given, VM scratch if not | always VM scratch; a supplied path is REFUSED |
-| Windows HCS (`NativeVm`) | same as Firecracker (byzantion/9.10) | same as Firecracker |
-| Linux container (`Native`) | required | required |
-| Windows HCS (`Native`) | required | required |
-| macOS AVF (`Native` or `NativeVm`) | required | required |
+| Linux Firecracker (`NativeVm`) | optional — shared if given, VM scratch if not | the recipe's harness image (kept across launches); a supplied path is REFUSED |
+| Windows HCS (`NativeVm`) | same as Firecracker (byzantion/9.10) | the recipe's harness image (kept across launches); a supplied path is REFUSED |
+| Linux container (`Native`) | required | managed folder |
+| Windows HCS (`Native`) | required | the recipe's harness image (kept across launches); a supplied path is REFUSED |
+| macOS AVF (`Native` or `NativeVm`) | required | managed folder |
 
 The requested kind matters: Windows `Native` and `NativeVm` dispatch to
 the same HCS backend, but only `NativeVm` takes the scratch branch in

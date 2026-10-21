@@ -494,18 +494,19 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 /// stubbed to a nonexistent file so the probe fails deterministically on ANY
 /// Linux host (KVM or not, embedded guest or not):
 ///
-/// (i) a `--harness` path is REFUSED `bad_request` naming the scratch
-/// realization: on this tier the harness role is always guest tmpfs
-/// (byzantion/9.5 — npm and bun both symlink `node_modules/.bin` and the 9p
-/// plane refuses symlinks), so a supplied path is turned away rather than
-/// silently dropped.
+/// (i) a `--harness` path is REFUSED `bad_request` naming the image
+/// realization: on this tier the harness role is always the recipe's harness
+/// image (release-readiness; before it, guest tmpfs since byzantion/9.5 — npm
+/// and bun both symlink `node_modules/.bin` and the 9p plane refuses
+/// symlinks), so a supplied path is turned away rather than silently
+/// dropped.
 ///
 /// (ii) the bare no-mounts launch is unchanged — the preserved byzantion/8.3
 /// scratch arm, `unavailable` here because the tier itself is absent; never a
 /// silent container downgrade (ADR 0008/0023).
 ///
 /// (iii) a WORKSPACE-ONLY launch — the shape the tier actually supports — gets
-/// past resolution (workspace binds as a 9p share, harness stays scratch) and
+/// past resolution (workspace binds as a 9p share, harness is the image) and
 /// reaches the tier check, so it surfaces `unavailable` rather than any
 /// `bad_request`. That is the hermetic proof the per-role decision fired, on
 /// every Linux lane, with no VM in sight: before byzantion/9.5 this same
@@ -518,6 +519,14 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "fc_vm_floor_launch_refusals_bad_request_and_unavailable";
+    // Leg (iii) reaches the launch's harness-image directory step before the
+    // tier refusal, under the rig's own temp HOME; the host paths are temp
+    // dirs of their own, since `/tmp` (or `/var/tmp`, wherever TMPDIR is)
+    // would contain that collection and be refused first.
+    let workspace = tempfile::TempDir::new()?;
+    let workspace_path = workspace.path().to_str().expect("a UTF-8 temp path");
+    let harness = tempfile::TempDir::new()?;
+    let harness_path = harness.path().to_str().expect("a UTF-8 temp path");
     let mut d = LiveDaemon::spawn_with_env(&[(
         "PROXENOS_FIRECRACKER_BINARY",
         "/nonexistent/proxenos-stubbed-firecracker",
@@ -539,8 +548,9 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         "the seeded claude-code requests the VM floor (byzantion/8.3)"
     );
 
-    // (i) a supplied harness path is refused: that role is guest scratch on
-    // this tier whatever the caller passes (byzantion/9.5).
+    // (i) a supplied harness path is refused: that role is the recipe's
+    // harness image on this tier whatever the caller passes (byzantion/9.5;
+    // release-readiness harness image).
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -551,11 +561,11 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
             mounts: vec![
                 proto::RecipeLaunchMount {
                     role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                    host_path: "/tmp".into(),
+                    host_path: workspace_path.into(),
                 },
                 proto::RecipeLaunchMount {
                     role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
-                    host_path: "/var/tmp".into(),
+                    host_path: harness_path.into(),
                 },
             ],
         }),
@@ -570,7 +580,7 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
                 e.message
             );
             anyhow::ensure!(
-                e.message.contains("guest tmpfs scratch"),
+                e.message.contains("the recipe's harness image"),
                 "the refusal names the realization that rejected it: {}",
                 e.message
             );
@@ -638,7 +648,7 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
             recipe_id: seed.id.clone(),
             mounts: vec![proto::RecipeLaunchMount {
                 role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                host_path: "/tmp".into(),
+                host_path: workspace_path.into(),
             }],
         }),
     )

@@ -36,6 +36,10 @@
     "T7f": {
       "anchor": "*Close texts (2026-10-20, release-readiness/T7f — "
     },
+    "HarnessImage": {
+      "id_pattern": "[RHMQDN]\\d+|P[12]′|t7/09",
+      "anchor": "*Close texts (2026-10-20, release-readiness/HarnessImage — "
+    },
     "T13c": {
       "id_pattern": "t13/\\d{2}",
       "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "

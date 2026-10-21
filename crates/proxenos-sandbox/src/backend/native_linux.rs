@@ -2701,6 +2701,7 @@ mod tests {
                 outgoing: tokio::sync::mpsc::channel(1).0,
                 active_execs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
                 active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                pending_flushes: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             },
         );
 

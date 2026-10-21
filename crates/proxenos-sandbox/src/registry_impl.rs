@@ -211,6 +211,35 @@ pub(crate) fn agent_socket_refused_by_platform(mounts: &[crate::Mount]) -> Optio
     })
 }
 
+/// The text a backend that attaches no harness image answers one with.
+pub(crate) const HARNESS_IMAGE_NOT_ATTACHED: &str =
+    "a harness image attaches only on the Linux micro-VM and Windows HCS tiers";
+
+/// The platform door for [`crate::Mount::HarnessImage`] (release-readiness
+/// harness image): admitted on the tiers that attach one — Linux `NativeVm`
+/// (Firecracker) and Windows HCS, both kinds — and refused typed everywhere
+/// else (the Linux container, macOS AVF until its own build, WASM), so no
+/// backend can drop one silently. Parametrized on the platform so every arm
+/// unit-tests on every lane. `recipe_launch` never produces one off those
+/// tiers (`launch_realization`); this is the create core's own answer.
+pub(crate) fn harness_image_refused_by_platform(
+    mounts: &[crate::Mount],
+    linux: bool,
+    windows: bool,
+    kind: SandboxKindRequest,
+) -> Option<SandboxError> {
+    let requested = mounts
+        .iter()
+        .any(|mount| matches!(mount, crate::Mount::HarnessImage { .. }));
+    let attaches = match kind {
+        SandboxKindRequest::NativeVm => linux || windows,
+        SandboxKindRequest::Native => windows,
+        _ => false,
+    };
+    (requested && !attaches)
+        .then(|| SandboxError::FeatureUnsupported(HARNESS_IMAGE_NOT_ATTACHED.into()))
+}
+
 /// The text the Windows door answers a fleet-seat destination with
 /// (gortyn/5.1 P5-9). Pinned verbatim by the registry table below.
 pub(crate) const WINDOWS_MESH_DESTINATION_REFUSAL: &str =
@@ -320,6 +349,14 @@ impl SandboxRegistry for SandboxRegistryImpl {
             return Err(refusal);
         }
         if let Some(refusal) = mesh_destination_refused_by_platform(&spec.networking) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = harness_image_refused_by_platform(
+            &spec.mounts,
+            cfg!(target_os = "linux"),
+            cfg!(target_os = "windows"),
+            spec.kind_requested,
+        ) {
             return Err(refusal);
         }
         match spec.kind_requested {
@@ -520,6 +557,46 @@ impl SandboxRegistry for SandboxRegistryImpl {
 mod tests {
     use super::*;
     use crate::Mount;
+
+    /// release-readiness harness image: the create core admits a
+    /// `HarnessImage` only on the tiers that attach one (Firecracker; HCS,
+    /// both kinds) and refuses it typed everywhere else, so no backend can
+    /// drop one silently. Every platform row runs on every lane.
+    #[test]
+    fn harness_image_platform_door_admits_firecracker_and_hcs_only() {
+        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        let with = [Mount::HarnessImage {
+            image: "/c/rid/harness_image".into(),
+            guest: "/harness".into(),
+        }];
+        // (linux, windows, kind) → admitted
+        let cases = [
+            (true, false, NativeVm, true),
+            (true, false, Native, false),
+            (true, false, Wasm, false),
+            (false, true, NativeVm, true),
+            (false, true, Native, true),
+            (false, true, Wasm, false),
+            (false, false, NativeVm, false),
+            (false, false, Native, false),
+        ];
+        for (linux, windows, kind, admitted) in cases {
+            let verdict = harness_image_refused_by_platform(&with, linux, windows, kind);
+            match verdict {
+                None => assert!(admitted, "linux={linux} windows={windows} {kind:?}"),
+                Some(SandboxError::FeatureUnsupported(text)) => {
+                    assert!(!admitted, "linux={linux} windows={windows} {kind:?}");
+                    assert_eq!(text, HARNESS_IMAGE_NOT_ATTACHED);
+                }
+                Some(other) => panic!("expected FeatureUnsupported, got {other:?}"),
+            }
+            assert!(
+                harness_image_refused_by_platform(&[Mount::DaemonSocket], linux, windows, kind)
+                    .is_none(),
+                "a spec without an image is never this door's business"
+            );
+        }
+    }
 
     fn opt_in(allowed: bool) -> ContainerOptIn {
         ContainerOptIn {

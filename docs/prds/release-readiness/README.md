@@ -1593,6 +1593,16 @@ registered in `results/evidence-registry.json`.)*
   tier, and with it this folder, needs `allow_container = true` under
   `[sandbox]`. The B-lite behaviour above holds unchanged wherever a
   launch runs on a binding tier.
+  Superseded in part by the release-readiness harness image, 2026-10-20:
+  on Linux Firecracker and on Windows HCS (both kinds) the harness role is
+  the recipe's harness image, kept across launches. So on Windows an
+  omitted harness path no longer realizes the managed folder (B-lite above)
+  on either kind, the guest-tmpfs cost above ends for recipe launches, and
+  `--tier container` no longer changes the Windows harness form. The
+  managed folder remains the Linux container tier's, and macOS AVF's until
+  its own build. `launch_realization`'s rows for a launcher without the
+  writable-binds axis stay guest tmpfs on the VM tiers; no such launcher
+  exists yet (`recipe_launch` always holds the axis).
 
 *Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
 T9's block above: the item below is indexed by `results/T7d.jsonl`,
@@ -2001,6 +2011,495 @@ registered in `results/evidence-registry.json`.)*
   session's owner capability.
 
   Record: `results/T13b.jsonl`.
+
+*Close texts (2026-10-20, release-readiness/HarnessImage — the referenced form,
+as T9's block above: the items below are indexed by
+`results/HarnessImage.jsonl`, registered in `results/evidence-registry.json`.
+The ids are the build's own: R and H are the operator's design rulings of
+2026-10-20, M review 2's accepted requirements, Q the design's question
+rulings, D and P′ the build plan's decisions, N its normative lines, plus
+owed t7/09. "Operator" marks the operator's ruling (a dated paraphrase; the
+verbatim record is private); "arbiter" marks the release-readiness arbiter's
+away-mode ruling, which stands unless the operator vetoes it. Instrument:
+the Firecracker live legs and splices ran on odin at `a618387d`'s code (the
+`df5ba198` tree), on a guest built from that tree (vmlinux `d3ecb779…`,
+archive `8ac97e40…`; VMM v1.16.2, the pin); the HCS legs ran on mjolnir at
+`a618387d` through an in-process driver, since the product proxd binds the
+live seat's pipe, on a Windows guest built on odin from that tree. Neither
+re-ran at the rev; a second non-author verifier's splices (M5 on the Mac;
+D13 and the guest syncs on odin, with guests rebuilt from the spliced
+tree) ran at `72a2c1ee` itself. After `a618387d` the code changes are `cmdline.rs` (one
+hoisted literal), `native_windows_vm.rs` (F1's delete, `{e:#}`, one WARN
+text), the kernel's directory prepare (one helper), the daemon rig's HOME,
+two test cfgs and doc comments; the entrypoint source is identical.)*
+
+- **R1 — every proxd stop flushes the image first, bounded, then kills
+  (design ruling R1)** Shipped: control frames `flush_request = 19` /
+  `flush_reply = 20` (correlated by `flush_id`, a stale reply ignored, the
+  guest's text bounded and escaped) and `ControlHost`'s flush, sent only
+  when the spec carries an image, inside the stop's own future, with a 2 s
+  bound (P1′) that covers the enqueue; a timeout, a guest error or a dead
+  channel WARNs once and the kill goes on. Firecracker calls it from
+  `close_vm` (destroy and the audit-append rollback) and the wall-clock arm
+  (skipped when destroy already owns the cleanup); HCS from destroy and its
+  wall-clock arm. The lock is released only after the flush and an
+  observed VMM or UVM exit. Deviation: "the last exec ending" stops nothing
+  today, so it is read as B3 (D10); the app's stop is the `SandboxDestroy`
+  RPC, covered by construction; Firecracker's create rollback before the
+  handshake has no flush (D16). Pin:
+  `live_fc_harness_image_persists_unsynced_writes_across_a_destroy`, first
+  found NON-discriminating: a non-author verifier on odin spliced the flush
+  out of `close_vm` and the test stayed GREEN, because B3's exec-end sync
+  had already landed every write. Reshaped in `df5ba198` (test-only) with a
+  `late` write 0.3 s after its exec ended and the destroy at 0.8 s, so only
+  the flush can save it; a fresh non-author verifier then turned it RED 5/5
+  with the flush spliced out ("cat: /harness/late: No such file or
+  directory"), GREEN 3/3 before and 3/3 after the restore (by sha256). The
+  flush's unit tests (`a_flush_completes_on_its_own_reply`,
+  `a_stale_flush_reply_never_satisfies_a_later_flush`,
+  `a_channel_closing_before_the_reply_ends_the_flush`,
+  `a_full_outgoing_queue_times_the_flush_out`,
+  `a_guest_flush_error_is_bounded_and_escaped`) carry no splice proof.
+  Measured on mjolnir: the same `late` write survived an HCS destroy (flush
+  6 ms), and the wall-clock arm flushed in 13 ms.
+- **R3 — the Firecracker harness drive caches Writeback (design ruling
+  R3)** Shipped: the second drive `harness` (rw, never root) carries
+  `"cache_type": "Writeback"`, so the guest's `syncfs` reaches the image
+  file. Deviation: none. No discriminating pin: no test asserts the cache
+  type and no splice of it ran.
+- **R6 — the VMM is the image lock's only holder (design ruling R6)**
+  Shipped: `open_and_lock` takes `flock(LOCK_EX|LOCK_NB)` before its one
+  `fstat` (review round 2's R2-6), the VMM inherits the descriptor through
+  the one `pre_exec` (D13), proxd closes its copy, and the drive is
+  attached through `/proc/self/fd/<n>`; the lock goes with the VMM's death,
+  so an unconfirmed destroy keeps it held. Deviation: none. Pin:
+  `live_fc_the_running_vmm_alone_holds_the_image_lock` (held while the VM
+  runs; no proxd descriptor on the image by a `/proc/self/fd` scan; a
+  second create refused "another sandbox or another proxd"; free after the
+  destroy), PASS on odin (1.09 s); a non-author verifier's splice in which
+  proxd keeps its descriptor turned it RED ("proxd closed its copy: the
+  VMM is the only holder"). The plan's unconfirmed-destroy and two-daemon
+  reconcile arms are not in that test: no Firecracker pin for them.
+- **R7 — the harness image on the VM tiers (design ruling R7)** Shipped in
+  PR A on Linux Firecracker and Windows HCS, both kinds; the Linux
+  container keeps the managed folder (N11 as approved). Deviation: macOS
+  AVF is NOT in PR A; it keeps its virtio-fs folder until its own build and
+  security review (D3). Pin: `launch_realization_is_per_role` (the tier ×
+  kind × role × path × axis table) and
+  `harness_image_platform_door_admits_firecracker_and_hcs_only`; no splice
+  ran on either.
+- **H1 — a failed setup keeps its sandbox and image, and the relaunch
+  refusal names the holder and the destroy command (design ruling H1)**
+  Shipped with D11's text; the image is reserved in `HarnessFolderHolds`,
+  keyed on its path, before any mint. Deviation: on the image tiers the
+  refusal drops the "explicit harness path" way-outs (D5). Pin:
+  `a_failed_setup_keeps_the_image_and_names_the_destroy_command`,
+  `a_second_image_launch_is_refused_naming_the_holder_and_the_destroy_command`,
+  `image_refusals_name_the_destroy_command_and_never_an_explicit_path`; no
+  discriminating pin (no splice ran).
+- **H2 — vmwp's sharing violation is not mapped (design ruling H2)**
+  Shipped: nothing maps it. Measured on mjolnir: with proxd killed, the UVM
+  kept running, the image's lock died with the process, and only vmwp's own
+  open guarded the file until the restart's reconcile shut the UVM down.
+  Deviation: none. No pin.
+- **H3 — the per-VM ACE is revoked on every exit path, with a reconcile
+  sweep (design ruling H3)** Shipped: proxd itself grants
+  `S-1-5-83-1-<GUID>` (never the helper) and revokes it on a create
+  failure, a start failure, destroy and the wall-clock arm; a failed
+  shutdown strands it with the hold (D6). The sweep touches only exact
+  `<collection>\<uuid>\harness_image.vhdx` paths, opened no-follow, only
+  images this proxd can lock, and is skipped when reconcile is degraded.
+  Unit: `vm_aces_are_granted_revoked_and_swept`,
+  `the_ace_sweep_strips_free_images_and_leaves_held_ones`,
+  `the_sweep_touches_only_exact_image_paths`,
+  `only_per_vm_accounts_match_the_sweep_predicate`. Measured on mjolnir:
+  exactly one per-VM ACE while a VM ran and none after a destroy, the wall
+  clock, a failed create, a failed start and a guest reset; after a killed
+  proxd the restart's sweep removed the stale ACE and left the one on an
+  image a second proxd held. Deviation: none. No discriminating pin: the
+  plan's ACE-revoke splice was not run.
+- **H4 — the HCS lock is a READ handle plus an exclusive one-byte
+  LockFileEx (design ruling H4)** Shipped: `ImageLock` (sharing read and
+  write, never delete; the byte at `0x7FFFFFFF_FFFFFFFE`), held from before
+  the attach to the observed stop (D6). Unit: `create_lock_and_adopt`.
+  Measured on mjolnir: vmwp attached with the lock held, a second acquire
+  was refused in use, and the next launch locked 2 ms after the destroy
+  returned. Deviation: none. No discriminating pin (no splice ran).
+- **H5 — the HCS helper stays LocalSystem (design ruling H5)** Shipped: no
+  change to the helper's identity (owed `t6/01` and `t9/05`, filed before
+  this build); M5 is the defense in depth. Deviation: none. No pin.
+- **M2 — the image's open discipline (review 2's M2)** Shipped: Firecracker
+  opens no-follow, creates exclusive and no-follow at 0600, and refuses a
+  symlink, a non-regular file, a foreign owner, a second link, a loose mode
+  or a wrong size, every check read from one `fstat` under the lock; HCS
+  checks the adopt path on the locked handle (no reparse point, the user's
+  owner SID, one link, a protected DACL, a dynamic VHDX with no parent,
+  8 GiB). Both attach through the locked descriptor or handle. Unit:
+  `create_then_adopt`, `a_planted_or_altered_image_is_refused`,
+  `a_held_image_is_refused_until_its_holder_closes`,
+  `create_lock_and_adopt`. Measured on mjolnir: the adopt check ran under
+  the lock (1.48 ms unelevated), and a 4 GiB expectation was refused.
+  Deviation: none. No discriminating pin (no splice ran).
+- **M4 — no host component mounts or interprets the image's filesystem
+  (review 2's M4)** Shipped as N3's and N8's wording, which names
+  antivirus reading the bytes and, on HCS, the VHDX driver parsing the
+  container. Doc text; no pin.
+- **M5 — the LocalSystem helper refuses a disk the connecting principal
+  does not own (review 2's M5, with its N2)** Shipped: `check_disk_owners`
+  (only the read-only LUN-0 rootdisk is exempt) and, on the operator's
+  ruling to build it (2026-10-20), a strict document reader: no repeated
+  key at any depth (compared ignoring ASCII case, the arbiter's tightening,
+  rr-hib-16), no non-ASCII key (R2-4, arbiter rr-hib-18), only the
+  `Devices` keys proxd emits, and no case variant on the read path. The
+  image's descriptor is a protected DACL with an explicit owner plus
+  SYSTEM `READ_CONTROL` only (review 2's N2; the operator ruled the HCS
+  deviations as built, 2026-10-20). Unit:
+  `a_disk_the_peer_does_not_own_is_refused`,
+  `a_disk_smuggled_past_the_scsi_reading_is_refused`,
+  `a_builder_document_is_admitted_end_to_end`,
+  `only_the_read_only_boot_disk_is_exempt`,
+  `a_repeated_key_anywhere_is_refused`,
+  `a_device_outside_the_allow_list_is_refused`,
+  `a_key_on_the_read_path_in_another_case_is_refused`,
+  `a_non_ascii_key_is_refused`,
+  `the_device_allow_list_is_exactly_what_the_builder_emits`,
+  `the_image_descriptor_is_owner_only_and_protected`. Proved to
+  discriminate by a non-author verifier's hand splices at `72a2c1ee` (the
+  Mac, one at a time, each restored by sha256): the strict pass skipped
+  turns 4 tests red (`a_repeated_key_anywhere_is_refused`,
+  `a_non_ascii_key_is_refused`, `a_device_outside_the_allow_list_is_refused`,
+  `a_disk_smuggled_past_the_scsi_reading_is_refused`); the allow-list
+  skipped, 2; a case-sensitive repeat check, 2; a case-sensitive `field`,
+  1 (`a_key_on_the_read_path_in_another_case_is_refused`); the non-ASCII
+  refusal dropped, 1 (`a_non_ascii_key_is_refused`).
+  Measured on mjolnir against the LocalSystem service running the branch's
+  helper: the user's image at LUN 1 beside the rootdisk was admitted; a
+  SYSTEM-owned file, a `VirtualPMem` device and a repeated `Scsi` key were
+  refused; and an image without the `(A;;RC;;;SY)` ACE was refused ("its
+  owner cannot be read"), so that ACE is measured REQUIRED, no longer
+  assumed. Residuals: owed `t6/02` and `t6/03` (arbiter, rr-hib-16).
+- **Q1 — the host no longer browses the harness home on the image tiers
+  (design ruling Q1)** Shipped as accepted and disclosed in the changelog;
+  Windows `Native`'s managed `harness/` folder is unused, kept, never
+  deleted. The speed margin is the design measurement's (a Firecracker
+  relaunch takes 6.58 s on the image against 11.44 s on tmpfs,
+  `results/transcripts/HarnessImage/summary.txt`), not re-measured by this
+  build. No pin.
+- **Q2 — purge is a manual delete (design ruling Q2)** Shipped: "delete it
+  to reset" in the refusals, the changelog and N8; removing a recipe keeps
+  its file; the reset action and the inspector stay owed (`t4/05`,
+  `t4/07`). Deviation: none. No pin.
+- **Q3 — the guest formats only on the host's new, the image is 8 GiB
+  sparse, and e2fsck runs before every mount (design ruling Q3)** Shipped:
+  the host decides `new` from its own facts (created this launch; on
+  Firecracker also zero allocated blocks; on HCS only created this launch,
+  D7) and passes the filesystem UUID and hash seed it minted; the guest
+  runs `mke2fs` only then and `e2fsck -p` before every mount, and never
+  formats for a missing magic; the image is 8 GiB sparse with no growth
+  (owed `t4/06`) and never NTFS-sparse (on mjolnir the VHDX's only
+  attribute is Archive). Unit: `create_then_adopt`,
+  `a_never_written_image_is_formatted_again`. Proved to discriminate: a
+  non-author verifier on odin forced `new` on every launch and the reshaped
+  `live_fc_harness_image_persists_unsynced_writes_across_a_destroy` turned
+  RED (the marker gone: reformatted). Measured on mjolnir: `new`, then
+  `old` with the fsck run, and the marker and 200 files survived.
+  Deviation: none.
+- **Q5 — no migration (design ruling Q5)** Shipped: nothing moves a folder
+  into an image; the old managed folders stay where they are. No pin.
+- **Q6 — the image claims no allow_writable_binds, and a lifecycle without
+  the axis gets guest tmpfs (design ruling Q6)** Shipped:
+  `Mount::HarnessImage { image, guest }`, the realization string `image`,
+  the file `harness_image` (`harness_image.vhdx` on HCS, whose worker takes
+  the format from the extension), produced only by `resolve_launch` from
+  the recipe id; `has_writable_bind` does not count it. The operator kept
+  Q6 as ruled at the plan's greenlight (2026-10-20) and had a side agent's
+  objection recorded as the trigger to revisit it once a non-owner launcher
+  is designed (N4). Pins:
+  `an_image_tier_launch_mounts_the_recipes_image_and_claims_no_axis`,
+  `launch_realization_is_per_role` (its axis-false rows),
+  `mount_records_maps_the_harness_image`, `image_path_per_platform`,
+  `plan_image_places_the_image_beside_the_folder`; no splice ran.
+- **Q7 — the runbook's login text (design ruling Q7)** Shipped as N14.
+  Doc text; no pin.
+- **Q9 — the seeded setups skip the install when the harness is there
+  (design ruling Q9)** Shipped: pi and opencode compare `--version` with
+  their pin; Claude Code, unpinned, compares with the registry's latest
+  through `npm view` (`--fetch-retries=0 --fetch-timeout=15000`; offline, a
+  working install is kept), which the operator ruled as built
+  (2026-10-20); the same seed generation, no new sentinel. Pins:
+  `skip_if_installed_runs_the_install_only_when_the_pin_is_not_there`,
+  `the_claude_code_setup_tracks_the_registrys_latest`,
+  `the_seeded_setups_check_before_they_install`, driving fake binaries (a
+  torn binary exiting 139 and an offline registry included); no splice ran.
+  Measured on odin: `pi --version` prints 0.80.2, `opencode --version`
+  1.17.11 and `claude --version` 2.1.305 (Claude Code), the forms the
+  checks parse. Not measured: the per-launch cost of `npm view`.
+- **Q10 — the image is not encrypted in this build (design ruling Q10)**
+  Shipped: plaintext ext4 blocks, disclosed in the custody table and the
+  changelog; owed `t4/04`. No pin.
+- **D1 — PR A carries the core, Firecracker and HCS; AVF has its own branch
+  (D1)** Operator (2026-10-20). Shipped: #701, opened ready; AVF is on the
+  local branch `release-readiness/harness-image-build-avf`, whose PR opens
+  after PR A merges (no stacked PRs). No pin.
+- **D2 — PR A's merge waits for the 0268 seat switch (D2, design ruling
+  Q4)** Operator (2026-10-20); #701's merge is held. No pin.
+- **D3 — macOS AVF keeps its virtio-fs folder in PR A (D3)** Operator
+  (2026-10-20), option (b): no `arcbox-vz` exposes a format-naming attach,
+  so R4's attach is not built. R5's `try_lock`, the AVF realization row,
+  the macOS guest's e2fsprogs, D9's shutdown flush and D18 (b) go on the
+  AVF branch; (a) a Swift shim and (c) NBD served by proxd go to its
+  security review; N2 is not made. Nothing here closes an AVF item. Pin:
+  the AVF `HostBind` rows of `launch_realization_is_per_role`; no splice.
+- **D4 — launch_realization takes the writable axis (D4)** Operator
+  (2026-10-20). Shipped: `launch_realization(linux, windows, kind, role,
+  path_supplied, writable_axis)`, fed `true` by `recipe_launch` (which
+  mints its own lifecycle) and by the app core; the axis-false rows are
+  table-pinned and go live with a non-owner launcher. Pins:
+  `launch_realization_is_per_role`,
+  `an_image_tier_launch_mounts_the_recipes_image_and_claims_no_axis`; no
+  splice.
+- **D5 — a supplied harness path is refused on the image tiers (D5)**
+  Operator (2026-10-20). Shipped: `bad_request` on both image arms. Pins:
+  `guest_image_refuses_a_supplied_harness_path`,
+  `an_image_tier_refuses_a_supplied_harness_path`, and the daemon e2e
+  `fc_vm_floor_launch_refusals_bad_request_and_unavailable`, whose expected
+  text now names the recipe's harness image; no splice. That e2e is T7f's
+  pin and T4b's five folder pins now run off Windows only: each is
+  re-verified as superseded by the operator's harness-image lines
+  (2026-10-20) in `be8392c1`, the T7f line corrected in `72a2c1ee`.
+- **D6 — the HCS lock and ACE are held to the observed UVM stop (D6, with
+  the adversarial read's F-2)** Operator (2026-10-20). Shipped:
+  `HarnessImageHold` is released only after the flush and a confirmed
+  shutdown, or on a failure before `create_uvm`; a failed shutdown on a
+  path that cannot keep its entry strands the hold for proxd's life, and a
+  failed `sandbox.created` append now closes the UVM through the gated
+  close for every HCS sandbox, with or without an image (the operator ruled
+  all three HCS deviations as built, 2026-10-20). The helper forces a
+  terminate after a failed graceful stop and, if both fail, replies Ok
+  with a WARN: the arbiter's rr-hib-18 simplified the stricter Err shape of
+  its own rr-hib-16, which stranded stopped VMs. Unit:
+  `destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds`
+  (a fake helper); no splice. Measured on mjolnir: every running UVM
+  refused the graceful stop (`0x80070032`) and was terminated, so every HCS
+  stop is a terminate and the data rests on R1's flush. Residuals: owed
+  `t6/04` (an unconfirmed stop reported as stopped; the measured HRESULTs
+  are in it) and `t7/16` (no spontaneous-exit arm: after a guest reset the
+  row stays ACTIVE and the image held until a destroy).
+- **D7 — on HCS, new only when this launch created the file, and a
+  never-started image is deleted (D7)** Operator (2026-10-20), and the
+  operator's ruling to delete, on a create failure before the UVM starts,
+  the VHDX this launch created. Deviation: that ruling's "under its own
+  lock" cannot hold, because the lock handle never shares delete (N8);
+  built as a release, an exclusive no-follow reopen, an identity check
+  (volume serial and file index) and a delete through that handle,
+  best-effort with a WARN when anything else holds or replaced the file
+  (the operator confirmed best-effort, 2026-10-20). #701's first review
+  added the same best-effort delete for a VHDX created and then unlockable
+  (`ce578710`; no test, the race needs two daemons). Pins:
+  `a_create_that_fails_before_start_deletes_only_the_image_it_created`,
+  `delete_removes_only_an_unopened_image` (Windows); no splice. Measured
+  on mjolnir: after a failed create (a missing kernel) and a failed start
+  (1 TiB of memory) the created image was deleted, with no WARN. N8's
+  Format clause gained the sentence that says this after the record's
+  rev, by the operator's ruling (2026-10-20; rr-hib-19).
+- **D8 — Firecracker's api.sock is unlinked after InstanceStart (D8,
+  review 2's M1)** Operator (2026-10-20). Shipped in `8dcdca26`; a failed
+  unlink WARNs and the create goes on. It closes owed t7/09 (below). Pin:
+  `live_fc_the_running_vmm_alone_holds_the_image_lock`, RED under a
+  non-author verifier's splice removing the unlink ("the API socket is
+  unlinked after InstanceStart"). Deviation: the PATCH /drives arm was not
+  run; a connection made before InstanceStart outlives the unlink (owed
+  `t7/15`, arbiter rr-hib-21).
+- **D9 — the guest syncs the image on every init exit; AVF's shutdown
+  flush is the AVF branch's (D9)** Operator (2026-10-20). Shipped: the
+  entrypoint `syncfs`es every image mount on a termination signal (inside
+  the handler), a closed control channel, a shutdown request and a normal
+  return, so on Firecracker and HCS a proxd crash or stop is covered
+  wherever the guest sees its channel close. Pins:
+  `live_fc_a_signalled_guest_keeps_its_unsynced_writes` (PASS on odin,
+  3.17 s), `syncing_without_an_image_is_a_no_op`. Splices at `72a2c1ee`
+  by a non-author verifier on odin, each with a guest rebuilt from the
+  spliced tree: the signal-handler sync removed leaves the signalled test
+  GREEN 3/3, and the exec-end sync (B3) removed leaves it GREEN 3/3, so
+  neither alone has a discriminating pin; both removed together turn it
+  RED 3/3 (`cat: /harness/marker: No such file or directory`), so the test
+  pins that at least one guest sync runs. Whether a Firecracker VM ends
+  by itself after a proxd crash (the plan's assumed premise) was not
+  measured; on mjolnir a killed proxd left its UVM running until the
+  restart's reconcile. Deviation: AVF's shutdown flush under 5 s is on the
+  AVF branch (D3).
+- **D10 — the uncovered window is shrunk on the image tiers (D10, by
+  P2′)** Operator, through P2′ and the drive-form ruling (2026-10-20).
+  Shipped on Firecracker and HCS: B3 (a `syncfs` after every exec end) and
+  B2a+B1b (ext4 `commit=1`; guest `vm.dirty_expire_centisecs=100` and
+  `vm.dirty_writeback_centisecs=50` on block images). Basis, R2's
+  Firecracker loss window with no flush (max of 6): 24.3 s for O0 against
+  1.4 s for B2a+B1b (4 of 6 lost nothing); B3 lost nothing in L1 and as
+  much as O0 in L2. Pin: `a_pmem_image_mounts_dax_and_a_block_image_does_not`
+  (the mount data); no discriminating pin for the options, nor for B3
+  alone (removed, the existing live tests stay GREEN: R1's flush and the
+  signal-handler sync mask it; see D9). Measured: the
+  HCS image mounts with `commit=1`, and B3 at work is what masked R1's
+  first test form. Deviation: the sysctls are guest-wide, as ruled (arbiter
+  rr-hib-23, review finding F9); their cost on a workspace share is owed
+  `t4/11`.
+- **D11 — the image-in-use refusal names the holder and the destroy
+  command (D11)** Operator (2026-10-20). Shipped: in one daemon the refusal
+  names the holding sandbox and `proxenos-test-client sandbox destroy
+  <id>`; across daemons the lock refusal says "in use by another sandbox or
+  another proxd". Pins:
+  `a_second_image_launch_is_refused_naming_the_holder_and_the_destroy_command`,
+  `image_refusals_name_the_destroy_command_and_never_an_explicit_path`,
+  and the cross-daemon text in
+  `live_fc_the_running_vmm_alone_holds_the_image_lock`; no splice of either
+  text.
+- **D13 — one pre_exec in the Firecracker backend (D13)** Operator
+  (2026-10-20), option (a). Shipped: the one `pre_exec` clears
+  `FD_CLOEXEC` on the image lock's descriptor in the child only
+  (`// SAFETY:`, async-signal-safe `fcntl` only); the vm-backends headline
+  now allows it and `firecracker.rs`'s module doc matches; the
+  allowed-`unsafe` crate set is unchanged (the new HCS FFI is in
+  `proxenos-hcs`, already allowed). Proved to discriminate by a non-author
+  verifier's splice at `72a2c1ee` on odin (`FD_CLOEXEC` kept on the
+  descriptor): `live_fc_the_running_vmm_alone_holds_the_image_lock` and
+  `live_fc_harness_image_persists_unsynced_writes_across_a_destroy` both
+  fail at create, the VMM refusing the drive ("Error manipulating the
+  backing file: Permission denied … /proc/self/fd/9", before boot).
+- **D14 — the backend creates, checks, locks and attaches the file;
+  recipe_launch keeps the path, the reservation and the directory (D14,
+  with D14b)** Operator (2026-10-20). Shipped: the directory (two levels,
+  no-follow, private) is prepared after every refusal made before create
+  and before the first mint; the backend owns the file per tier; a
+  cross-daemon lock refusal lands after the pre-issues and is revoked by
+  the existing failed-create path, so no pre-issue is added; on HCS the
+  backend creates the VHDX with the protected descriptor whose SYSTEM
+  `READ_CONTROL` ACE M5 needs (measured REQUIRED, M5). D14b: the app's edit
+  sheet says the harness data is kept. Pins:
+  `prepare_image_dir_creates_the_directory_never_the_file`,
+  `prepare_image_dir_refuses_a_linked_recipe_directory`,
+  `a_launch_in_flight_holds_the_image`, `a_failed_create_releases_the_image`,
+  `an_unreadable_image_holder_is_a_conflict`; no splice; D14b's text is
+  unpinned. Residual: a launch the registry refuses at create leaves an
+  empty 0700 `<collection>/<recipe id>/` (owed `t4/12`, arbiter
+  rr-hib-27).
+- **D15 — MountProto tag 6, refused at the raw create door (D15)**
+  Operator (2026-10-20). Shipped: `MountProto.harness_image = 6`
+  (`HarnessImageMountProto { image, guest }`), so the persisted spec
+  matches backend truth. Deviation: the refusal lives in the decoder
+  (`proto_to_mount`), not after decode in `handle_sandbox_create`, so a raw
+  caller gets the door's generic decode text (the operator: leave it as
+  built, 2026-10-20). Pins:
+  `a_harness_image_encodes_for_persistence_but_never_decodes`,
+  `a_raw_create_cannot_name_a_harness_image`; no splice.
+- **D16 — an interrupted first format is disclosed, not repaired (D16)**
+  Operator (2026-10-20), option (a). Shipped as N8's window that no sync
+  covers: a torn first format is "delete it to reset". No pin.
+- **D17 — the HCS wall-clock row close stays, and the lock and ACE do not
+  follow it (D17)** Operator (2026-10-20). Owed `t7/11` is filed; the
+  wall-clock arm now flushes and releases the hold only on a confirmed
+  shutdown. Measured on mjolnir: a 20 s wall flushed in 13 ms, terminated
+  the UVM and freed the lock and ACE; a later destroy was idempotent. No
+  discriminating pin.
+- **D18 — a new decision does not survive an in-place reboot: format once
+  by the host's UUID (D18)** Operator (2026-10-20), option (a) in PR A.
+  Shipped in the shared entrypoint: before `mke2fs` the guest reads the
+  device's superblock and skips the format only when it carries this
+  launch's UUID. Pins: `only_this_launchs_own_superblock_skips_the_format`,
+  `a_disk_token_parses_old_and_new`, `the_disk_token_is_one_cmdline_word`;
+  no splice. On HCS a guest reset is one boot: the UVM stops
+  (StopOnReset), measured on mjolnir (one boot banner, no second
+  handshake). On Firecracker a reset exits the VM (R2's instrument
+  findings, rr-hib-3). So the skip is reached only on AVF, whose branch
+  carries option (b) and the reset-signal measurement; owed `t4/10` is
+  reserved there, not filed.
+- **P1′ — one flush deadline of 2 s on every tier (P1′)** Operator
+  (2026-10-20). Shipped: `HARNESS_IMAGE_FLUSH_DEADLINE` = 2 s. Basis (R2,
+  the `syncfs` max at up to ~380 MiB dirty, n=8): Firecracker 333 ms, AVF
+  636 ms. HCS was assumed, adopted only if its max stayed at or under
+  666 ms: measured on mjolnir at 6, 0 and 13 ms (two destroys and one wall
+  clock), so 2 s stands without returning to the operator (arbiter,
+  rr-hib-24). R2's give-up at 500 ms was clean (no VMM left). Deviation:
+  R2's AVF sync-mode data put one mode's flush max at 1.864 s, so the
+  operator re-poses the deadline with the AVF mode at its security review
+  (2026-10-20); no change in PR A. Pins:
+  `a_full_outgoing_queue_times_the_flush_out`,
+  `a_channel_closing_before_the_reply_ends_the_flush`; no splice of the
+  bound.
+- **P2′ — the window-shrink rule, applied as the drive form (P2′)** The
+  operator approved the conditional rule and both forms of N6, N13 and
+  N8's two phrases (2026-10-20), then ruled the drive form for this build:
+  B2a+B1b and B3 on Firecracker, `FIRECRACKER_ATTACH` = Block, and pmem
+  considered on the operator's return with R2's full results, perhaps as a
+  configuration option. The rule's verdict and its condition-2 boundary
+  (6 ms against 3 ms, exactly 2.0×) are recorded, not applied. The
+  never-constructed `Pmem` variant, its PUT arm and the `dax` branch stay
+  (arbiter rr-hib-23, citing that ruling); this guest kernel lacks the
+  pmem and DAX options that R2's arms booted, which the drive form does not
+  use. Pin: `a_pmem_image_mounts_dax_and_a_block_image_does_not`; no
+  discriminating pin for the choice.
+- **N1 — CLAUDE.md: the harness role is the image on Firecracker and HCS
+  (normative line N1)** Landed in `c7fcd9e9` as its own bullet after T7f's
+  tier-aware line, kept verbatim (the operator, 2026-10-20, after #698
+  rewrote the line N1 was to replace). Doc text; no pin.
+- **N3 — CLAUDE.md: the harness-image headline (normative line N3)**
+  Landed as two bullets, the words unchanged (the operator ruled the split,
+  2026-10-20). Doc text; no pin.
+- **N4 — invariants.md: role-mount realization, the image on the
+  read-only-root VM tiers (normative line N4)** Landed with the Q6 revisit
+  trigger; byzantion/9.5's scratch-only rule and its ADR 0027 note are
+  retired; dated supersession notes sit under T7f's entry above and the
+  byzantion/phase-9 9.5 and 9.6 closes (`dc19cbce`, `72a2c1ee`; worded as
+  the arbiter ruled, rr-hib-23). Doc text; no pin.
+- **N5 — invariants.md §HCS: the harness role is the image on SCSI 0 LUN 1
+  (normative line N5)** Landed. Doc text; no pin.
+- **N6 — invariants.md §Firecracker: the second drive, Writeback, through
+  the locked descriptor (normative line N6)** Landed in the drive form
+  (P2′). Doc text; no pin.
+- **N7 — invariants.md §Audit: the realization strings gain image
+  (normative line N7)** Landed; the sentence's historical "count stays 51"
+  is untouched (coordinator, 2026-10-20) and the registered kinds stay 61.
+  No pin beyond `mount_records_maps_the_harness_image`.
+- **N8 — invariants.md: a harness image is proxd's alone (normative line
+  N8)** Landed, bounded by 2 s (P1′). The Format clause's last sentence
+  (HCS deletes a created, never-started image best-effort; Firecracker and
+  AVF keep such a file and format it as `new`) landed after the record's
+  rev, as written, by the operator's ruling (2026-10-20; rr-hib-19). No pin
+  for the text; its mechanisms are the items above.
+- **N9 — invariants.md §Capabilities: MountProto.harness_image = 6
+  (normative line N9)** Landed. No pin beyond D15's.
+- **N10 — invariants.md: control frames 19 and 20 (normative line N10)**
+  Landed, with the tag map's "new tag numbers from 21+" (the operator,
+  2026-10-20). No pin beyond R1's unit tests.
+- **N11 — ADR 0026: decision 6 amended (normative line N11)** Landed
+  without its AVF note (D3), beside a dated ADR 0038 line: the
+  login-persistence costs end with the image, and `--tier container` no
+  longer changes the Windows harness form (the operator, 2026-10-20). Doc
+  text; no pin.
+- **N12 — vm-backends.md: the HCS headline (normative line N12)** Landed.
+  Doc text; no pin.
+- **N13 — vm-backends.md: the Firecracker image headline and the one
+  pre_exec (normative line N13)** Landed in the drive form, with D13's
+  headline edit. Doc text; no pin.
+- **N14 — harness-recipes.md: the runbook's tier table (normative line
+  N14)** Landed as the operator ruled after #698 (2026-10-20): a Linux
+  container row (opt-in), one Linux Firecracker and Windows HCS row, the
+  AVF row, and a neutral Windows sentence; refusing the container tier on
+  Windows and macOS is owed `t7/13`. Doc text; no pin.
+- **N15 — the non-normative edits (N15)** Landed: `launch.rs`'s doc,
+  `future/0141`'s tier table, `future/0250`'s scope note, the changelog
+  fragment. No pin.
+- **t7/09 — the Firecracker API socket stays live after boot
+  (owed/release-readiness/t7/09)** Fixed (`8dcdca26`; the Status moved in
+  `a618387d`), as D8: pinned by
+  `live_fc_the_running_vmm_alone_holds_the_image_lock`, RED with the
+  unlink spliced out (a non-author verifier, odin, 2026-10-20). Residual:
+  owed `t7/15`.
+
+*Owed items PR A filed, each a file under `owed/release-readiness/`: t4/09
+(the AVF sync mode's host-crash test, Gate RELEASE), t4/11, t4/12, t6/02,
+t6/03, t6/04, t7/11, t7/13, t7/14, t7/15 and t7/16; t7/09 moved to Fixed.
+Not closed here: every AVF item (R4, R5, D9's AVF half, D18 (b), N2; t4/10
+reserved) and the merge held for the 0268 switch (D2).*
 
 *Close texts (2026-10-20, release-readiness/T13c — the referenced form, as
 T9's block above: the item below is indexed by `results/T13c.jsonl`,

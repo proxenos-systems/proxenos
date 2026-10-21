@@ -1059,6 +1059,43 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
     h.shutdown().await;
 }
 
+/// release-readiness harness image: the raw create door cannot name a
+/// harness image. The spec encodes one (tag 6, for the persisted spec), and
+/// the decoder refuses it, so a raw caller never attaches a host file as a
+/// writable block device; nothing reaches the registry.
+#[tokio::test]
+async fn a_raw_create_cannot_name_a_harness_image() {
+    use proxenos_sandbox::Mount;
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    let mut spec = spec("image");
+    spec.mounts = vec![
+        Mount::DaemonSocket,
+        Mount::HarnessImage {
+            image: "/tmp/elsewhere/harness_image".into(),
+            guest: "/harness".into(),
+        },
+    ];
+    conn.send(&proto::ClientFrame {
+        request_id: 3,
+        body: Some(proto::client_frame::Body::SandboxCreate(
+            proto::SandboxCreateRequest {
+                spec_payload: sandbox_codec::encode_spec(&spec),
+                owning_task: String::new(),
+                lifecycle_capability_id: lifecycle,
+                network_policy_capability_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+}
+
 /// gortyn/phase-6 (P6-18): raw create PRESERVES the supplied tag-28
 /// capability's rung. The mount carries a capability ID, never a second
 /// approval value (`sandbox.proto`'s `AgentSocketMountProto`): create requires

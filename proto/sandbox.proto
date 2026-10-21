@@ -83,6 +83,12 @@ message MountProto {
     // Append-only oneof; tags 1-3 are frozen.
     InferenceSocketMountProto inference_socket = 4;
     AgentSocketMountProto agent_socket = 5;
+    // release-readiness harness image: the recipe's harness image, attached
+    // as the guest's second writable block device. Launch-established like
+    // `SandboxSpecProto.recipe_id`: only recipe_launch produces it, and the
+    // decoder refuses it, so the raw create door cannot name one. Encoded so
+    // the persisted spec (`sandboxes.spec_payload`) matches backend truth.
+    HarnessImageMountProto harness_image = 6;
   }
 }
 
@@ -98,6 +104,13 @@ message TmpfsMountProto {
 }
 
 message DaemonSocketMountProto {}
+
+message HarnessImageMountProto {
+  // The image file on the host: `<collection>/<recipe id>/harness_image`
+  // (`.vhdx` on HCS).
+  string image = 1;
+  string guest = 2;
+}
 
 message InferenceSocketMountProto {}
 

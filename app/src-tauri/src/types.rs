@@ -698,9 +698,14 @@ pub struct LaunchRoleView {
     pub required: bool,
     /// proxd supplies its managed folder (a binding harness role).
     pub managed: bool,
-    /// Guest scratch: the harness always on the virtualized Linux/Windows
-    /// floor; the workspace there when none is chosen.
+    /// Guest scratch: the workspace on the virtualized Linux/Windows floor
+    /// when none is chosen (the harness there only for a launch without
+    /// the writable-binds permission, which the app never makes).
     pub temporary: bool,
+    /// The recipe's harness image (release-readiness harness image): the
+    /// harness home on the virtualized Linux and Windows tiers, kept between
+    /// launches in one file proxd manages; no host folder is taken.
+    pub image: bool,
 }
 
 /// The app-local preferences (PRD ux.md §Data inventory): labels, the

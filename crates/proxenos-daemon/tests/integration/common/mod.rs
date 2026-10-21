@@ -351,6 +351,13 @@ pub struct LiveDaemon {
     child: Child,
     pid: u32,
     pub state_dir: TempDir,
+    /// The daemon's HOME: a temp dir BESIDE the state dir, never inside it (a
+    /// harness collection under the state or runtime dir is refused at
+    /// launch), kept across [`restart`](Self::restart).
+    home: TempDir,
+    /// The spawn's extra env, re-applied by [`restart`](Self::restart) after
+    /// the rig's own (so a test's HOME override survives a restart too).
+    extra_env: Vec<(String, String)>,
     pub conn: Connection,
     next_req: u64,
 }
@@ -429,6 +436,7 @@ impl LiveDaemon {
         #[cfg(target_os = "macos")]
         ensure_proxd_signed(Path::new(daemon_bin))?;
         link_shared_firecracker_guest(state_dir.path())?;
+        let home = TempDir::new().context("create the daemon's home tempdir")?;
         let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
@@ -467,6 +475,12 @@ impl LiveDaemon {
             .env("TMPDIR", state_dir.path())
             .env("XDG_RUNTIME_DIR", state_dir.path())
             .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
+            // A recipe launch on Linux's VM tier prepares the recipe's
+            // harness-image directory under `$HOME/.proxenos/recipes` before
+            // the tier check, so the daemon's HOME is the test's own, never
+            // the real home of whoever runs the suite (on macOS an omitted
+            // harness path realizes the managed folder there instead).
+            .env("HOME", home.path())
             .envs(extra_env.iter().copied())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -482,6 +496,11 @@ impl LiveDaemon {
             child,
             pid,
             state_dir,
+            home,
+            extra_env: extra_env
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
             conn,
             next_req: 1,
         })
@@ -562,6 +581,8 @@ impl LiveDaemon {
             .env("TMPDIR", self.state_dir.path())
             .env("XDG_RUNTIME_DIR", self.state_dir.path())
             .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
+            .env("HOME", self.home.path())
+            .envs(self.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()

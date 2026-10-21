@@ -131,11 +131,18 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         id: RecipeId(Uuid::from_u128(CLAUDE_CODE_BROKER_RECIPE_ID)),
         name: "claude-code".into(),
         recipe_version: "1".into(),
+        // Q9: unpinned means "the registry's latest", so the check asks the
+        // registry (`registry.npmjs.org`, already in this recipe's policy)
+        // rather than trusting the harness's own updater, which nothing has
+        // shown works behind the sandbox's egress allow-list. An unreachable
+        // registry keeps a working install instead of failing the launch.
         setup_command: Some(vec![
-            "npm".into(),
-            "install".into(),
-            "-g".into(),
-            "@anthropic-ai/claude-code".into(),
+            "sh".into(),
+            "-c".into(),
+            install_unless_installed(
+                CLAUDE_CODE_IS_LATEST,
+                "npm install -g @anthropic-ai/claude-code",
+            ),
         ]),
         entrypoint: vec!["claude".into()],
         // byzantion/8.3 (ledger 12): the seeded brokered harnesses request
@@ -614,6 +621,46 @@ fn openai_broker_recipe(
     }
 }
 
+/// Claude Code is installed and is the registry's latest — or the registry
+/// cannot be asked (offline), and the installed one runs. The registry ask
+/// takes no retries and a short timeout, so an unreachable registry costs a
+/// launch seconds, not npm's default retry backoff. Measured 2026-10-20
+/// (odin, no TTY, a fresh `HOME`): `claude --version` prints
+/// `2.1.305 (Claude Code)`, whose first field equals `npm view`'s `2.1.305`.
+const CLAUDE_CODE_IS_LATEST: &str = "{ latest=$(npm view --fetch-retries=0 --fetch-timeout=15000 @anthropic-ai/claude-code version 2>/dev/null || true); \
+     installed=$(claude --version 2>/dev/null | awk '{print $1}'); \
+     [ -n \"$installed\" ] && { [ -z \"$latest\" ] || [ \"$installed\" = \"$latest\" ]; }; }";
+
+/// Q9 (the operator's ruling of 2026-10-19, built with the harness image): the
+/// seeded setups reinstall only when the harness is missing or is not the
+/// pinned one, because the harness home now persists across launches on every
+/// VM tier. `check` succeeds iff the installed harness is the wanted one; it
+/// RUNS the harness (`--version`), so an install torn by an unflushed stop
+/// (finding F1) fails the check and is reinstalled rather than skipped. The
+/// launch's `setup_report` shows which branch ran.
+fn install_unless_installed(check: &str, install: &str) -> String {
+    format!(
+        "if {check}; then echo 'proxenos: the harness is already installed; skipping the install'; \
+         else {install}; fi"
+    )
+}
+
+/// [`install_unless_installed`] for a pinned npm `package` (`name@version`):
+/// the installed harness's `bin --version` output, through `filter`, must be
+/// exactly the pin's version. Measured 2026-10-20 (odin, no TTY, a fresh
+/// `HOME`): `pi --version` prints `0.80.2` and `opencode --version`
+/// `1.17.11`, each one line.
+fn install_unless_pinned(bin: &str, filter: &str, package: &str, install: &str) -> String {
+    let version = package
+        .rsplit_once('@')
+        .map(|(_, v)| v)
+        .expect("a pinned npm package is name@version");
+    install_unless_installed(
+        &format!("[ \"$({bin} --version 2>/dev/null{filter})\" = \"{version}\" ]"),
+        install,
+    )
+}
+
 /// Build a `setup_command` for a config-file-driven harness: create
 /// `config_dir`, write `config_json` to `config_path` via a heredoc, then run
 /// `npm_install`. The heredoc delimiter is **unquoted**, so the launch-injected
@@ -680,7 +727,13 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
         "set -e\n\
          mkdir -p \"$HOME/.pi/agent\"\n\
          node -e '{PI_MODELS_JS}'\n\
-         npm install -g --ignore-scripts {PI_NPM_PACKAGE}\n"
+         {}\n",
+        install_unless_pinned(
+            "pi",
+            " | tail -1",
+            PI_NPM_PACKAGE,
+            &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
+        )
     );
     openai_broker_recipe(
         PI_BROKER_RECIPE_ID,
@@ -737,7 +790,12 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
         "{\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
          \"options\":{\"baseURL\":\"$OPENAI_BASE_URL\",\"apiKey\":\"{env:OPENAI_API_KEY}\"},\
          \"models\":{\"$OPENAI_MODEL\":{}}}}}",
-        &format!("npm install -g {OPENCODE_NPM_PACKAGE}"),
+        &install_unless_pinned(
+            "opencode",
+            "",
+            OPENCODE_NPM_PACKAGE,
+            &format!("npm install -g {OPENCODE_NPM_PACKAGE}"),
+        ),
     );
     openai_broker_recipe(
         OPENCODE_BROKER_RECIPE_ID,
@@ -1007,6 +1065,135 @@ mod tests {
     use super::*;
     use crate::codec::{decode_recipe, encode_recipe};
 
+    /// Q9: run the generated check-then-install against fake binaries. The
+    /// install runs iff the harness is missing, answers another version, or
+    /// cannot run (a torn install) — and is skipped iff it is the pin.
+    #[cfg(unix)]
+    #[test]
+    fn skip_if_installed_runs_the_install_only_when_the_pin_is_not_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let run = |harness: Option<&str>| -> bool {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let bin = tmp.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            if let Some(body) = harness {
+                let path = bin.join("fakeharness");
+                std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let marker = tmp.path().join("installed");
+            let script = install_unless_pinned(
+                "fakeharness",
+                " | tail -1",
+                "fake-pkg@1.2.3",
+                &format!("touch {}", marker.display()),
+            );
+            let status = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("set -e\n{script}\n"))
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .status()
+                .unwrap();
+            assert!(status.success(), "{script}");
+            marker.exists()
+        };
+        assert!(!run(Some("echo banner; echo 1.2.3")), "the pin: skipped");
+        assert!(run(Some("echo 1.2.2")), "another version: installed");
+        assert!(run(None), "missing: installed");
+        assert!(
+            run(Some("exit 139")),
+            "a torn binary that cannot run: installed"
+        );
+    }
+
+    /// Q9 for the UNPINNED Claude Code: "latest" is the pin, asked of the
+    /// registry, so a persisted install never freezes on its first version;
+    /// an offline registry keeps a working install; a missing or torn one is
+    /// reinstalled.
+    #[cfg(unix)]
+    #[test]
+    fn the_claude_code_setup_tracks_the_registrys_latest() {
+        use std::os::unix::fs::PermissionsExt;
+        let run = |registry: Option<&str>, installed: Option<&str>| -> bool {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let bin = tmp.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let marker = tmp.path().join("installed");
+            let write = |name: &str, body: String| {
+                let path = bin.join(name);
+                std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            let view = match registry {
+                Some(v) => format!("echo {v}"),
+                None => "exit 1".to_string(),
+            };
+            write(
+                "npm",
+                format!(
+                    "case \"$1\" in view) {view};; install) touch {};; esac",
+                    marker.display()
+                ),
+            );
+            if let Some(v) = installed {
+                write("claude", format!("echo '{v} (Claude Code)'"));
+            }
+            let setup = claude_code_broker_recipe().setup_command.unwrap();
+            let status = std::process::Command::new(&setup[0])
+                .args(&setup[1..])
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .status()
+                .unwrap();
+            assert!(status.success());
+            marker.exists()
+        };
+        assert!(
+            !run(Some("2.1.0"), Some("2.1.0")),
+            "latest installed: skipped"
+        );
+        assert!(
+            run(Some("2.1.1"), Some("2.1.0")),
+            "a newer release: installed"
+        );
+        assert!(
+            !run(None, Some("2.1.0")),
+            "registry offline, working install: kept"
+        );
+        assert!(run(Some("2.1.0"), None), "missing: installed");
+        assert!(
+            run(None, None),
+            "missing and offline: the install is attempted"
+        );
+    }
+
+    #[test]
+    fn the_seeded_setups_check_before_they_install() {
+        let cc = claude_code_broker_recipe().setup_command.unwrap();
+        assert_eq!(&cc[..2], ["sh", "-c"]);
+        assert!(
+            cc[2].starts_with(&format!("if {CLAUDE_CODE_IS_LATEST}; then")),
+            "{}",
+            cc[2]
+        );
+        assert!(
+            cc[2].contains("else npm install -g @anthropic-ai/claude-code; fi"),
+            "{}",
+            cc[2]
+        );
+        let pi = pi_broker_recipe().setup_command.unwrap();
+        assert!(
+            pi[2].contains("if [ \"$(pi --version 2>/dev/null | tail -1)\" = \"0.80.2\" ]; then"),
+            "{}",
+            pi[2]
+        );
+        let oc = opencode_broker_recipe().setup_command.unwrap();
+        assert!(
+            oc[2].contains("if [ \"$(opencode --version 2>/dev/null)\" = \"1.17.11\" ]; then"),
+            "{}",
+            oc[2]
+        );
+    }
+
     /// The documented `claude-code-api` shape: base-url override derives the
     /// matching egress destination (scheme-default port), the credential
     /// fills the flavor's API-key slot as `EnvInject`, and the result
@@ -1242,13 +1429,19 @@ mod tests {
                 if harness == MountRealization::HostBind {
                     host_paths.push((MountRole::Harness, abs("/home/operator/harness")));
                 }
-                let spec =
-                    resolve_launch(recipe, &LaunchParams { host_paths }, |role| match role {
+                let spec = resolve_launch(
+                    recipe,
+                    &LaunchParams {
+                        host_paths,
+                        harness_image: None,
+                    },
+                    |role| match role {
                         MountRole::Workspace => ws,
                         MountRole::Harness => harness,
-                    })
-                    .expect("resolves")
-                    .spec;
+                    },
+                )
+                .expect("resolves")
+                .spec;
                 for shape in [
                     GuestCmdlineShape::Firecracker,
                     GuestCmdlineShape::MacOsVm,
@@ -1572,6 +1765,7 @@ mod tests {
                 (MountRole::Workspace, abs("/h/proj")),
                 (MountRole::Harness, abs("/h/harness")),
             ],
+            harness_image: None,
         };
         let resolved = resolve_launch(&pi_broker_recipe(), &params, |_| MountRealization::HostBind)
             .expect("pi resolves");
@@ -2012,6 +2206,7 @@ mod tests {
                 (MountRole::Workspace, abs("/h/proj")),
                 (MountRole::Harness, abs("/h/harness")),
             ],
+            harness_image: None,
         };
         let resolved = resolve_launch(&hermes_broker_recipe(), &params, |_| {
             MountRealization::HostBind

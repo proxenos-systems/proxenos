@@ -748,6 +748,12 @@ because the directory is SHARED — a `bin-links=false` `node_modules`
 follows the operator back onto the host and breaks their host-side
 `npm run` too.
 
+*Superseded by the release-readiness harness image, 2026-10-20:* on
+Firecracker the harness role is now the recipe's harness image, an ext4
+block device kept across launches rather than a share, so the symlink
+objection above does not arise; a supplied `--harness` path is still a
+typed `bad_request`, now naming the image.
+
 *The exit proof (recorded).* Against the SEEDED recipe, unedited:
 **A** `recipe launch <id> --workspace <dir>` → sandbox
 `2b1443cd-e20d-467b-a76e-dac25a4dd218`, `kind=native_linux_vm`,
@@ -800,6 +806,13 @@ edit uses `--permission-mode acceptEdits` (auto-accepts file edits headlessly).
 (2) the milestone record carries only its two live deliverables; the both-lane
 hermetic-gate attestation is a phase-close concern (9.10 + merge), not a
 per-milestone criterion.
+
+*Superseded by the release-readiness harness image, 2026-10-20:* the harness
+role on linux × `NativeVm` is no longer guest tmpfs but the recipe's harness
+image, kept across launches; a supplied harness path is still a typed
+`bad_request`, now naming the image (the `fc_vm_floor_launch_refusals_*` test
+asserts that text). The M9.6 and M8.5 records keep the refusal text they
+measured.
 
 *The exit proof (recorded).* `live_fc_recipe_launch_claude_code_workspace_rw`
 (vLLM `gpt-oss-120b`): sandbox `9a8da2ce-dbba-418f-9cf9-2262caaea5d5`
