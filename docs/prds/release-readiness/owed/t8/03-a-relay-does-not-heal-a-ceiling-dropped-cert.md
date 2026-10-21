@@ -16,10 +16,16 @@ cert, it re-verifies the same installed bytes
 do this. The ruling for B2 cited the seat supervisor only.
 
 Bounds: the paid relay's clock is an NTP-served box, so the case needs that
-box's time sync to fail. The likeliest trigger is a boot before time sync:
-a clock far behind drops every live cert at the boot install. A seat heals
-that on its first tick with a corrected clock; a relay serves no member until
-its next epoch or restart. A free relay (T8.6) enforces the same ceiling
+box's time sync to fail. One such case is a boot before time sync: a clock
+far behind drops every live cert at the boot install. A seat heals that
+from its installed bytes on its first tick with a corrected clock. A relay
+is left with an empty set, and every member channel into it is
+membership-gated: `serve_conn` closes a non-member
+(`crates/proxenos-mesh/src/coord_server.rs`), and a boot-seeded hosted slot
+never warms (`crates/proxenos-agora/src/slots.rs`, `is_warming`). So no member
+can deliver the next epoch. The relay recovers only by a restart, or by the
+deploy channel: a boot file with a greater epoch, then SIGHUP. A SIGHUP of
+the same file is refused install-iff-greater. A free relay (T8.6) enforces the same ceiling
 through binding rule 2, so the item belongs with T8.6's free mode.
 
 Candidate fix: the seat's shape at the agora's install store. Keep the

@@ -9827,7 +9827,10 @@ mod tests {
         core.installed.write().unwrap().bytes =
             Some(root.sign_snapshot(1, &clean, &[]).unwrap().encode_to_vec());
         core.heal_ceiling_drops(now + 3600);
+        // `len` alone cannot tell: the clean rebuild also has `before`
+        // members. A run heal would leave nothing ceiling-dropped.
         assert_eq!(authorized.read().unwrap().len(), before, "never retried");
+        assert!(authorized.read().unwrap().ceiling_heal_due(now + 3600));
         assert!(drain_events(&mut ev).is_empty());
 
         // A newer install clears the latch (its own set decides afresh).
@@ -9848,6 +9851,72 @@ mod tests {
         let snap2 = root.sign_snapshot(2, &certs2, &[]).unwrap().encode_to_vec();
         assert!(core.try_install(&snap2, SnapshotSource::File).installed());
         assert!(!authorized.read().unwrap().ceiling_heal_due(u64::MAX));
+    }
+
+    /// The heal's rebuild can REMOVE a member (a cert that expired since the
+    /// install); the serving directory must stop listing it at once, not at
+    /// the next epoch.
+    #[tokio::test]
+    async fn a_heal_prunes_a_removed_member_from_the_serving_directory() {
+        let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
+        let id_b = *random_secret().public().as_bytes();
+        let id_c = *random_secret().public().as_bytes();
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            // Live at install, expired by the heal.
+            cert_expiring(
+                &root,
+                id_b,
+                "00000000-0000-4000-8000-0000000000e2",
+                now + 60,
+            ),
+            // Over the ceiling at install, due by the heal.
+            cert_expiring(
+                &root,
+                id_c,
+                "00000000-0000-4000-8000-0000000000e3",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            authorized.clone(),
+            core.installed.clone(),
+        )));
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        drain_events(&mut ev);
+        let coord = core.coord.clone().unwrap();
+        coord
+            .directory_publish(
+                id_b,
+                crate::coord::NodeAddr {
+                    endpoint_id: id_b.to_vec(),
+                    services: vec![],
+                    relay_url: None,
+                    published_at_unix: 1,
+                },
+            )
+            .unwrap();
+        let listed = |id: MeshId| {
+            coord
+                .directory_list()
+                .iter()
+                .any(|e| e.endpoint_id.as_slice() == id.as_slice())
+        };
+        assert!(listed(id_b));
+
+        core.heal_ceiling_drops(now + 3600);
+        assert!(authorized.read().unwrap().contains(&id_c), "healed");
+        assert!(!authorized.read().unwrap().contains(&id_b), "expired");
+        assert!(!listed(id_b), "pruned with the heal, not at the next epoch");
+        assert!(listed(id_self), "own entry re-seeded after the prune");
     }
 
     /// The skew guard: installed bytes whose epoch is not the installed set's
