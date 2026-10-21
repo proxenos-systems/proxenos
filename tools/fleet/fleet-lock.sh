@@ -26,6 +26,10 @@
 # and the lock is released only once the group is empty, after a signal or a
 # normal exit alike. A process that leaves the group (setsid, or nextest's
 # per-test groups, which nextest stops itself on these signals) is not waited for.
+# Two costs of the separate group: a wrapped command that prompts on the
+# terminal stops, and the run waits silently until a signal, which the wrapper
+# CONT-backs (owed t9/09); and a SIGKILL to the caller's group kills only the
+# wrapper; the work keeps the lock until it ends.
 #
 # WHY `mkdir`: it is the one filesystem primitive that is atomic and portable
 # (`flock(1)` is absent on macOS, and tells you nothing about WHO holds the lock
@@ -77,8 +81,10 @@ EX_TEMPFAIL=75
 say()  { printf 'fleet-lock: %s\n' "$*" >&2 || true; }
 warn() { printf 'fleet-lock: WARNING: %s\n' "$*" >&2 || true; }
 
+# The whole header comment, however long it grows: a fixed line range cut it
+# mid-sentence once the header gained a paragraph.
 usage() {
-  sed -n '2,40p' "$SELF" | sed 's/^# \{0,1\}//'
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$SELF"
   exit "${1:-0}"
 }
 
@@ -134,11 +140,18 @@ pid_alive() {
 # leader: a grandchild orphaned by a killed child is reparented but stays in it.
 # `ps` first for the same reason as pid_alive: kill(2) says EPERM for another
 # user's process (a setuid helper inside a gate), which would read as empty.
+# A zombie is not a member: under a pid 1 that never reaps (a container's
+# `sleep infinity`) it would hold the group, and the lock, forever. On Linux
+# `kill -0` counts zombies (macOS refuses a zombie-only group with EPERM), so it
+# answers only when `ps` cannot be read at all.
 group_alive() {
   case "${1:-}" in (''|*[!0-9]*) return 1 ;; esac
-  ps -A -o pgid= 2>/dev/null | tr -d ' ' | grep -qx "$1" && return 0
-  kill -0 -- "-$1" 2>/dev/null && return 0
-  return 1
+  group_ps="$(ps -A -o pgid=,stat= 2>/dev/null)" || group_ps=''
+  if [ -n "$group_ps" ]; then
+    printf '%s\n' "$group_ps" | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { found = 1 } END { exit !found }'
+    return
+  fi
+  kill -0 -- "-$1" 2>/dev/null
 }
 
 read_field() { [ -r "$LOCK_DIR/$1" ] && head -n 1 "$LOCK_DIR/$1" 2>/dev/null || printf ''; }
@@ -305,7 +318,7 @@ release() {
   # bash 3.2 keeps the text buffered and a command substitution's subshell
   # flushes it into its own output (adversarial read, 2026-10-21).
   release_pid=''
-  read -r release_pid < "$LOCK_DIR/pid" 2>/dev/null || true
+  read -r release_pid 2>/dev/null < "$LOCK_DIR/pid" || true
   if [ "$release_pid" = "$$" ]; then
     rm -rf "$LOCK_DIR" 2>/dev/null || true
   else
@@ -948,6 +961,48 @@ self_test() {
   fi
   rm -rf "$st_lock" "$st_gc"
 
+  # A zombie is not a member. perl stands in for a parent that never reaps
+  # (a container's pid 1): its child leads its own group and exits.
+  if command -v perl >/dev/null 2>&1; then
+    st_zfile="$st_tmp/zombie.pid"
+    perl -e 'my $p = fork; if (!$p) { setpgrp(0, 0); exit 0 } open my $f, ">", $ARGV[0]; print $f "$p\n"; close $f; sleep 6' "$st_zfile" &
+    st_zparent=$!
+    wait_for_file "$st_zfile"
+    st_zpid="$(cat "$st_zfile" 2>/dev/null || printf '')"
+    st_spin=0
+    while [ "$(ps -o stat= -p "$st_zpid" 2>/dev/null | cut -c1)" != Z ] && [ "$st_spin" -lt 50 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+    if [ "$(ps -o stat= -p "$st_zpid" 2>/dev/null | cut -c1)" = Z ] && ! group_alive "$st_zpid"; then
+      pass "9j a process group holding only a zombie counts as empty"
+    else
+      bad "9j a zombie-only group ${st_zpid:-<unknown>} counted as alive (or no zombie formed: $(ps -o stat= -p "$st_zpid" 2>/dev/null))"
+    fi
+    kill "$st_zparent" 2>/dev/null || true
+    wait "$st_zparent" 2>/dev/null || true
+  else
+    printf 'SKIP  9j no perl to stand in for a non-reaping parent\n'
+  fi
+
+  # A pid file gone under the holder (a broken-and-retaken lock between its
+  # mkdir and its pid write): release says it is not ours, without a raw shell
+  # error about the missing file.
+  rm -rf "$st_lock"
+  # shellcheck disable=SC2016  # $0 belongs to the inner sh, by design
+  st_err="$(run_locked --wait 0 --name pidless -- sh -c 'rm -f "$0/pid"' "$st_lock" 2>&1 >/dev/null)" || true
+  if printf '%s' "$st_err" | grep -q 'no longer ours' && ! printf '%s' "$st_err" | grep -q 'No such file'; then
+    pass "9k a release whose pid file is gone says it is not ours, with no raw shell error about the file"
+  else
+    bad "9k the release did not say it was not ours, or printed a raw shell error: $st_err"
+  fi
+  rm -rf "$st_lock"
+
+  # --- 10. --help prints the whole header ----------------------------------
+  st_help="$("$SELF" --help 2>&1)" || true
+  if printf '%s' "$st_help" | grep -q 'exit 75' && printf '%s' "$st_help" | grep -q 'FLEET_LOCK_HELD_DIRS is set BY'; then
+    pass "10 --help prints the header through its last line (exit 75, nesting, env knobs)"
+  else
+    bad "10 --help cut the header short"
+  fi
+
   printf '\n'
   # The count is DERIVED, never a literal: a check that silently stops running
   # would otherwise leave the summary line reading exactly as before.
@@ -1066,12 +1121,16 @@ on_signal() {
   # Caught between the fork and `CHILD=$!`: replay it once the pid is known,
   # rather than release with the child already started.
   if [ -z "$CHILD" ]; then PENDING_SIGNAL="$1"; set -e; return 0; fi
-  # The group only, never the bare pid: once the group is gone, CHILD names
-  # a reaped, reusable pid. CONT after it, as a shell does for a stopped job:
-  # a member stopped by SIGTTIN (it opened the terminal to read) would hold
-  # the signal pending, and a member that traps it would never run the trap.
-  kill -"$1" -- "-$CHILD" 2>/dev/null
-  kill -CONT -- "-$CHILD" 2>/dev/null
+  # The group only, never the bare pid (once reaped, CHILD names a reusable
+  # pid), and only while the group lives: an empty group's number is reusable
+  # too, which is also why the main path drops these traps once it is empty.
+  # CONT after the signal, as a shell does for a stopped job: a member stopped
+  # by SIGTTIN or SIGTTOU (it opened the terminal to prompt) would hold the
+  # signal pending, and a member that traps it would never run the trap.
+  if group_alive "$CHILD"; then
+    kill -"$1" -- "-$CHILD" 2>/dev/null
+    kill -CONT -- "-$CHILD" 2>/dev/null
+  fi
   wait "$CHILD" 2>/dev/null
   wait_for_group
   release
@@ -1098,8 +1157,10 @@ trap 'on_signal HUP'  HUP
 # The cost: the child is not the terminal's foreground group, so a terminal
 # Ctrl-C reaches this wrapper, which forwards it to the group; output to the
 # pty is unaffected (`tostop` is off and isatty / the window size still read),
-# but a wrapped command that opens the terminal to READ it (a password prompt;
-# stdin stays /dev/null, as before) stops on SIGTTIN on macOS. Setting `-m`
+# but a wrapped command that opens the terminal to prompt (a passphrase; stdin
+# stays /dev/null, as before) stops: SIGTTIN on a read, SIGTTOU on the
+# tcsetattr a prompt makes even with `tostop` off (measured on macOS), and the
+# run waits until a signal (owed t9/09). Setting `-m`
 # neither moves this process into a new group nor takes the terminal.
 # A fresh bash (rather than a `( ... )` subshell) makes `$$` the child pid even
 # on macOS's Bash 3.2, which has no BASHPID. It publishes before exec. If the
@@ -1126,5 +1187,8 @@ wait "$CHILD" || STATUS=$?
 # A normal exit too: anything the command left running in its group (a
 # `gate.sh avf &` inside it) still holds the box.
 wait_for_group
+# The group is empty, and its number reusable: a signal from here on takes the
+# default action, and the EXIT trap releases.
+trap - INT TERM HUP
 release
 exit "$STATUS"

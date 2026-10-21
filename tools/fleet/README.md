@@ -183,8 +183,11 @@ podman image build, a mutation sweep, an FC live arm.
   cargo running, and Ctrl-C stopped nothing, because a background command
   started by a script ignores SIGINT (owed t9/06, t9/07). A process that leaves
   the group (`setsid`, nextest's per-test groups, which nextest stops itself) is
-  not waited for. A wrapped command that opens the terminal to read from it
-  stops on SIGTTIN; stdin is `/dev/null`, as before.
+  not waited for. Two costs of the separate group: a wrapped command that
+  prompts on the terminal stops, and the run waits silently until a signal,
+  which the wrapper CONT-backs (stdin is `/dev/null`, as before; owed t9/09);
+  and a SIGKILL to the caller's group (`timeout -k`'s escalation) kills only
+  the wrapper; the work keeps the lock until it ends.
 - **A client that dies without exiting gets no cleanup.** `remote-gate` forwards
   INT/TERM/HUP to its ssh, whose exit closes the session and gives the box's
   wrapper its SIGHUP. A client SIGKILLed, a laptop asleep or a VPN gone may

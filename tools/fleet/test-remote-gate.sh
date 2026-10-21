@@ -186,10 +186,14 @@ if kill -0 "$work_pid" 2>/dev/null || [[ -d "$lock_dir" ]]; then
   kill -9 "$work_pid" 2>/dev/null || true
   fail "a cancelled remote-gate left work or lock behind ($left)"
 fi
-wait "$gate_pid" 2>/dev/null || true
+for _ in $(seq 1 200); do kill -0 "$gate_pid" 2>/dev/null || break; sleep 0.05; done
+kill -0 "$gate_pid" 2>/dev/null && fail "remote-gate itself did not exit after the cancel"
+cancel_status=0
+wait "$gate_pid" || cancel_status=$?
 gate_pid=""
+[[ "$cancel_status" == 130 ]] || fail "a cancelled remote-gate exited $cancel_status, expected 130"
 find "$remote_home" -maxdepth 1 -type d -name 'stable.upload.*' | grep -q . \
   && fail "cancelled gate leaked its staging tree"
-pass "TERM to remote-gate ends the ssh session; the box's gate work is stopped and its lock released"
+pass "TERM to remote-gate ends the ssh session; the box's gate work is stopped, its lock released, and remote-gate exits 130"
 
 printf '\nremote-gate staging test: all checks passed.\n'
