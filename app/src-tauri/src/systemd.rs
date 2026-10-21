@@ -888,6 +888,7 @@ mod tests {
         // file it points at keeps its bytes, and the profile still lands.
         let victim = dir.path().join("victim");
         std::fs::write(&victim, b"untouched").unwrap();
+        std::fs::remove_file(&profile).unwrap(); // so "the profile still lands" is this deploy's
         std::os::unix::fs::symlink(&victim, profile.with_extension("tmp")).unwrap();
         deploy_bundled_copies(&proxd, &stable).unwrap();
         assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
