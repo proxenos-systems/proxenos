@@ -1,0 +1,32 @@
+$ cargo nextest run -p proxenos-kernel --test integration -E test(=recipe_dispatch::a_client_gone_during_the_setup_ready_wait_ends_it) --no-fail-fast
+   Compiling proxenos-kernel v0.29.0 (<worktree>/crates/proxenos-kernel)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.70s
+────────────
+ Nextest run ID c2b283bb-df7a-4827-bc45-b0f1a4ff705e with nextest profile: default
+    Starting 1 test across 1 binary (163 tests skipped)
+        FAIL [   0.575s] (1/1) proxenos-kernel::integration recipe_dispatch::a_client_gone_during_the_setup_ready_wait_ends_it
+  stdout ───
+
+    running 1 test
+    test recipe_dispatch::a_client_gone_during_the_setup_ready_wait_ends_it ... FAILED
+
+    failures:
+
+    failures:
+        recipe_dispatch::a_client_gone_during_the_setup_ready_wait_ends_it
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.57s
+
+  stderr ───
+
+    thread 'recipe_dispatch::a_client_gone_during_the_setup_ready_wait_ends_it' (28667132) panicked at crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:814:5:
+    assertion `left == right` failed: the stop ended the wait without trying the exec again
+      left: 1
+     right: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.576s] 1 test run: 0 passed, 1 failed, 163 skipped
+        FAIL [   0.575s] (1/1) proxenos-kernel::integration recipe_dispatch::a_client_gone_during_the_setup_ready_wait_ends_it
+error: test run failed
+EXIT=100

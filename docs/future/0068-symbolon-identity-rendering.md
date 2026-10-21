@@ -2,13 +2,21 @@
 
 > **Status:** Open
 > **Kind:** deferred-feature
-> **Blocking:** **Track ux-desktop (T4)**, and ux-phone (T3) pass 2, of the
-> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
-> 2026-10-06). Operator-stated pre-release UX intent (2026-08-11, session F —
+> **Blocking:** Nothing — moved to a later branding pass after the public
+> release (the operator's W-C ruling, 2026-10-12, in the UX PRD
+> docs/prds/release-readiness/ux.md); the T4 build renders the key-binding
+> words and a `rotation pending` badge only. Formerly hoisted (2026-10-06)
+> into ux-desktop (T4) and ux-phone (T3) pass 2. Operator-stated pre-release UX intent (2026-08-11, session F —
 > recorded beside the key-binding confirmation-words landing at `5d9979f`):
 > extend the brand mark into a functional identity rendering. Natural vehicles:
 > an app Fleet-pane increment for the seat half, the next phone increment for
 > the ceremony half; the derivation vectors cut with whichever lands first.
+> **Trigger:** a deeper branding pass after the public release (ruled
+> 2026-10-12 in the UX PRD, docs/prds/release-readiness/ux.md, W-C): neither
+> the T4 build nor T3 pass 2 cuts the label or the vectors. The T4 "panes"
+> build renders the key-binding words and a `rotation pending` badge on the
+> Fleet pane's "This seat" (derived from the status read); the seam, its
+> domain label and its vectors wait for that pass.
 
 The Proxenos mark is already a symbolon — `app/src/lib/Symbolon.svelte`, a
 split token whose halves key together, with a STATIC tooth pattern at the

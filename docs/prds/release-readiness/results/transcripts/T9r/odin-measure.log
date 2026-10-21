@@ -1,0 +1,93 @@
+== HOST 7.2.9-201.fc44.x86_64 NAME="Aurora" VERSION="latest-44.20261013.1 (Kinoite)"  podman=podman version 5.8.7
+== SHAS
+ce5b2a868a71cf7ada34fadab3c709f302f55e9b0c0dfc17e9ab5789d44e7402  epA/entrypoint-build/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint
+ce5b2a868a71cf7ada34fadab3c709f302f55e9b0c0dfc17e9ab5789d44e7402  epB-longer-path-name/entrypoint-build/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint
+45d38e76a34a27e707cce4454c4e926b00b0ba9784515e86219b3e68800e4315  fc1/rootdisk.ext4
+1b0f5bf6e2b2e450c24bf70e0faa293ba0d53fb632ef7553abee01a4f7c85731  fc2/rootdisk.ext4
+61fc4f6e6329e5299d35b591e9ce8e51a67a5ff332aa53ff2a6e2b40af592991  fc1/proxenos-firecracker-guest.tar.zst
+426e633f684c8bd85d6f7442b71ff9d6a5ed0b139e15552e7821fa1d1454ccbe  fc2/proxenos-firecracker-guest.tar.zst
+7fcba271e1d6c88343e6044b366ea05f60fc5bb8910f69c6a7da123cd8732cfe  fcfix1/rootdisk.ext4
+7fcba271e1d6c88343e6044b366ea05f60fc5bb8910f69c6a7da123cd8732cfe  fcfix2/rootdisk.ext4
+b987645faab923a7887f633a38cb05e3777be7536176a74638a1d459831a858a  fcfix1/proxenos-firecracker-guest.tar.zst
+b987645faab923a7887f633a38cb05e3777be7536176a74638a1d459831a858a  fcfix2/proxenos-firecracker-guest.tar.zst
+7fcba271e1d6c88343e6044b366ea05f60fc5bb8910f69c6a7da123cd8732cfe  fc-final/rootdisk.ext4
+b987645faab923a7887f633a38cb05e3777be7536176a74638a1d459831a858a  fc-final/proxenos-firecracker-guest.tar.zst
+104565dc00805858833d7c342aaf0e09c937d4fd3db2d4c53ba03dd974032df8  fc-close-odin/rootdisk.ext4
+237e1bac43ddcf2d5926ba6236cfc56d8d43487a538a6ed5c862a4de90673273  ci-close/proxenos-firecracker-guest.tar.zst
+e792df2d1c7a66f47a8f010b9a00488c3caca323a38af28cc3986408deb524d3  ci-close/rootdisk.ext4
+d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8  fc1/vmlinux
+e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc  win1/bzImage
+b12da961aefd0c9aea4a99fe3ef6b81b02f242242add3e5d6cba0e59e3b218b4  base1/proxenos-base-image.tar.zst
+b12da961aefd0c9aea4a99fe3ef6b81b02f242242add3e5d6cba0e59e3b218b4  base2/proxenos-base-image.tar.zst
+b12da961aefd0c9aea4a99fe3ef6b81b02f242242add3e5d6cba0e59e3b218b4  base-final/proxenos-base-image.tar.zst
+28622a15d27338a44e1a1d63a843c486ee3f1618cadc252dd688041855e48d67  avf-nc1/initrd.img
+5e78c7e6287ac95d580e932668bc597f5fffea222cdcc938ccd0bad5b9d46063  avf-nc1/rootdisk.raw
+33e37c3443831b01348a4926965600312df5d8808f9ace9858cf8ec20accd9cb  avf-nc2/initrd.img
+0be6805ad5882136a8aa5a3f891485313cb822d3ea13107694a41e9ce71ccf95  avf-nc2/rootdisk.raw
+== WINDOWS raw ext4 (build logs)
+win1.build.log:build-windows-guest:   rootdisk.raw  sha256 = ddf29d0717a30f2d504df63c77a10b9d3a96431eaed06b472c59b5f0e47c6059  (byte-stable ext4 anchor; not shipped)
+win2.build.log:build-windows-guest:   rootdisk.raw  sha256 = cd3af445a65065be9172303b66f178f221eeb7acdf5b0306de654ee2c15ca29a  (byte-stable ext4 anchor; not shipped)
+winfix1.build.log:build-windows-guest:   rootdisk.raw  sha256 = b7d5cde3c2609cb8f31bb078074e889d28e6a8366abe5f27b0957ed379389c13  (byte-stable ext4 anchor; not shipped)
+winfix2.build.log:build-windows-guest:   rootdisk.raw  sha256 = b7d5cde3c2609cb8f31bb078074e889d28e6a8366abe5f27b0957ed379389c13  (byte-stable ext4 anchor; not shipped)
+win-final.build.log:build-windows-guest:   rootdisk.raw  sha256 = b7d5cde3c2609cb8f31bb078074e889d28e6a8366abe5f27b0957ed379389c13  (byte-stable ext4 anchor; not shipped)
+== ENTRYPOINTS dumped from the images
+fc1 ce5b2a868a71cf7ada34fadab3c709f302f55e9b0c0dfc17e9ab5789d44e7402
+fc2 ce5b2a868a71cf7ada34fadab3c709f302f55e9b0c0dfc17e9ab5789d44e7402
+fcfix1 ce5b2a868a71cf7ada34fadab3c709f302f55e9b0c0dfc17e9ab5789d44e7402
+fcfix2 ce5b2a868a71cf7ada34fadab3c709f302f55e9b0c0dfc17e9ab5789d44e7402
+fc-close-odin e2869ffce2b10b3a80106ad56182c9c9d05e027a65b09492947f91bc75d8522b
+ci-close dd8af11c24729042b68f20c4caba9ebd6979e9f837c9698dab785da2b0d81a3d
+== diff -rq fc1 fc2 (file data + tree; prints nothing when identical)
+lines=0
+== inode 96 (/etc/hostname), fc1 vs fc2, raw
+8,9c8,9
+< 00000070: 0000 0000 0000 0000 0000 0000 baa8 0000  ................
+< 00000080: 2000 3569 0000 0000 0000 0000 0000 0000   .5i............
+---
+> 00000070: 0000 0000 0000 0000 0000 0000 6b75 0000  ............ku..
+> 00000080: 2000 e1d0 0000 0000 0000 0000 0000 0000   ...............
+11c11
+< 000000a0: 0000 02ea 0706 2800 0000 0000 3100 0000  ......(.....1...
+---
+> 000000a0: 0000 02ea 0706 2c00 0000 0000 3000 0000  ......,.....0...
+13,16c13,16
+< 000000c0: 0000 0000 0000 0000 0000 0000 7379 7374  ............syst
+< 000000d0: 656d 5f75 3a6f 626a 6563 745f 723a 636f  em_u:object_r:co
+< 000000e0: 6e74 6169 6e65 725f 6669 6c65 5f74 3a73  ntainer_file_t:s
+< 000000f0: 303a 6333 3036 2c63 3130 3232 0000 0000  0:c306,c1022....
+---
+> 000000c0: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+> 000000d0: 7379 7374 656d 5f75 3a6f 626a 6563 745f  system_u:object_
+> 000000e0: 723a 636f 6e74 6169 6e65 725f 6669 6c65  r:container_file
+> 000000f0: 5f74 3a73 303a 6335 3131 2c63 3638 3400  _t:s0:c511,c684.
+== ea_list tallies (all paths in ea-cmds.txt)
+fc1/rootdisk.ext4:   11843   security.selinux 
+fcfix1/rootdisk.ext4: 
+fc-close-odin/rootdisk.ext4:   11843   security.selinux 
+ci-close/rootdisk.ext4: 
+win1.raw-from-vhdx:    8854   security.selinux 
+winfix1.raw-from-vhdx: 
+== odin vs CI close image (b85462d5), per file
+Only in rd-close-ci/etc: hosts
+Files rd-close-odin/usr/bin/curl and rd-close-ci/usr/bin/curl differ
+Files rd-close-odin/usr/lib/x86_64-linux-gnu/libcurl-gnutls.so.4.8.0 and rd-close-ci/usr/lib/x86_64-linux-gnu/libcurl-gnutls.so.4.8.0 differ
+Files rd-close-odin/usr/lib/x86_64-linux-gnu/libcurl.so.4.8.0 and rd-close-ci/usr/lib/x86_64-linux-gnu/libcurl.so.4.8.0 differ
+Symbolic links ‘rd-close-odin/usr/lib/x86_64-linux-gnu/libexpat.so.1’ -> ‘libexpat.so.1.13.0’ and ‘rd-close-ci/usr/lib/x86_64-linux-gnu/libexpat.so.1’ -> ‘libexpat.so.1.12.3’ differ
+Only in rd-close-ci/usr/lib/x86_64-linux-gnu: libexpat.so.1.12.3
+Only in rd-close-odin/usr/lib/x86_64-linux-gnu: libexpat.so.1.13.0
+Symbolic links ‘rd-close-odin/usr/lib/x86_64-linux-gnu/libexpatw.so.1’ -> ‘libexpatw.so.1.13.0’ and ‘rd-close-ci/usr/lib/x86_64-linux-gnu/libexpatw.so.1’ -> ‘libexpatw.so.1.12.3’ differ
+Only in rd-close-ci/usr/lib/x86_64-linux-gnu: libexpatw.so.1.12.3
+Only in rd-close-odin/usr/lib/x86_64-linux-gnu: libexpatw.so.1.13.0
+Files rd-close-odin/usr/sbin/proxenos-agent-entrypoint and rd-close-ci/usr/sbin/proxenos-agent-entrypoint differ
+Files rd-close-odin/var/lib/dpkg/info/curl.md5sums and rd-close-ci/var/lib/dpkg/info/curl.md5sums differ
+Files rd-close-odin/var/lib/dpkg/info/libcurl3t64-gnutls:amd64.md5sums and rd-close-ci/var/lib/dpkg/info/libcurl3t64-gnutls:amd64.md5sums differ
+Files rd-close-odin/var/lib/dpkg/info/libcurl4t64:amd64.md5sums and rd-close-ci/var/lib/dpkg/info/libcurl4t64:amd64.md5sums differ
+Files rd-close-odin/var/lib/dpkg/info/libexpat1:amd64.list and rd-close-ci/var/lib/dpkg/info/libexpat1:amd64.list differ
+Files rd-close-odin/var/lib/dpkg/info/libexpat1:amd64.md5sums and rd-close-ci/var/lib/dpkg/info/libexpat1:amd64.md5sums differ
+Files rd-close-odin/var/lib/dpkg/info/libexpat1:amd64.symbols and rd-close-ci/var/lib/dpkg/info/libexpat1:amd64.symbols differ
+Files rd-close-odin/var/lib/dpkg/status and rd-close-ci/var/lib/dpkg/status differ
+Files rd-close-odin/var/lib/dpkg/status-old and rd-close-ci/var/lib/dpkg/status-old differ
+== AVF cold pair (thor builds, members copied here), per file
+Files rd-avf1/etc/machine-id and rd-avf2/etc/machine-id differ
+avf-nc1/initrd.img avf-nc2/initrd.img differ: byte 11, line 1
+initrd trees identical

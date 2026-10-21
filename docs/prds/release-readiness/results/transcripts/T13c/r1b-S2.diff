@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-sandbox/src/backend/control_host.rs b/crates/proxenos-sandbox/src/backend/control_host.rs
+index 2c3c4211..01d56cae 100644
+--- a/crates/proxenos-sandbox/src/backend/control_host.rs
++++ b/crates/proxenos-sandbox/src/backend/control_host.rs
+@@ -620,9 +620,8 @@ impl ControlHost {
+         // stopped draining `outgoing` would otherwise hold the caller here,
+         // before the clock below ever starts. A stop already cancelled wins
+         // (biased), so a caller gone before the send never starts the command.
+-        let sent = tokio::select! {
++        let sent: Result<_, crate::exec::ExecStopCause> = tokio::select! {
+             biased;
+-            cause = stop.stopped() => Err(cause),
+             r = sender.send(frame) => Ok(Some(r)),
+             _ = deadline_or_never() => Ok(None),
+         };

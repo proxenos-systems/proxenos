@@ -16,9 +16,17 @@ import type { RecipeMountView } from "./RecipeMountView";
 export type RecipeView = { 
 /**
  * Recipe id (UUID). Empty for a not-yet-registered recipe; the
- * daemon assigns ids server-side (a save returns the new id).
+ * daemon assigns ids server-side at register, and an edit keeps it
+ * (release-readiness T13).
  */
 id: string, 
+/**
+ * The content hash of the descriptor this view was projected from
+ * (release-readiness T13): the compare-and-swap token a save sends with
+ * the in-place update, so a save from a stale load is refused. Empty
+ * for a not-yet-registered recipe.
+ */
+content_hash: string, 
 /**
  * Operator-facing name; unique among enabled recipes.
  */
@@ -37,8 +45,10 @@ setup_command: Array<string> | null,
 entrypoint: Array<string>, 
 /**
  * `"native"` | `"native_vm"` | `"wasm"` (pane-local projection of
- * the request enum). `"native_vm"` is the separate-kernel floor
- * (byzantion/8.3) — the seeded defaults' posture.
+ * the request enum). `"native_vm"` is the virtualized floor
+ * (byzantion/8.3) — the seeded defaults' posture; the editor's Require
+ * virtualized switch writes `native_vm`/`native` and never rewrites a
+ * stored `wasm`.
  */
 kind_requested: string, limits: RecipeLimitsView, mount_spec: Array<RecipeMountView>, 
 /**
@@ -61,16 +71,15 @@ bandwidth_cap_bps: number | null,
 agent_brokering: boolean, 
 /**
  * gortyn/4.3: the key-holding seat the recipe's agent door forwards to.
- * Carried for ROUND-TRIP FIDELITY here so an app-side save cannot clear a
- * target set elsewhere; the editor surface for it is P4-47.
+ * Edited in the pane (P4-47); `None` = this seat's own agent.
  */
 agent_forward_target: string | null, 
 /**
  * gortyn/phase-6: the approval rung the recipe's agent capability is
  * issued with — `"deny"` (the default) | `"prompt"` (the canonical
- * `AgentApproval::as_str` set). Carried for ROUND-TRIP FIDELITY, like
- * `agent_forward_target`: an app-side save must never silently narrow a
- * `prompt` recipe registered elsewhere. The pane has no editor for it.
+ * `AgentApproval::as_str` set). The editor's Signing approval control
+ * (Refuse / Ask at this seat, PRD ux.md W-A); a value it does not know
+ * rides verbatim, never narrowed.
  */
 agent_approval: string, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
 /**

@@ -11,7 +11,7 @@ pending capture labeled `open-webui`.
 SYNTHETIC CONTENT ONLY (PRD contract).
 
     scripts/.venv/bin/python scripts/corpus_openwebui.py \
-        --owui http://192.168.1.107:3000 --tap http://127.0.0.1:8941 \
+        --owui http://<openwebui-host>:3000 --tap http://127.0.0.1:8941 \
         [--model google/gemma-4-e2b]
 """
 
@@ -55,7 +55,7 @@ def owui_token(owui: str) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--owui", default="http://192.168.1.107:3000")
+    ap.add_argument("--owui", required=True)
     ap.add_argument("--tap", default="http://127.0.0.1:8941",
                     help="the tap's case-control address (Mac-local)")
     ap.add_argument("--model", default="google/gemma-4-e2b")

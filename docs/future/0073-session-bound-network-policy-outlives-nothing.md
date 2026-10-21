@@ -11,7 +11,9 @@
 > `NetworkPolicy` capability does not, so the VM keeps running and keeps
 > computing while every egress attempt is refused `capability_revoked`. Nothing
 > warns at launch, nothing warns at exec, and the harness sees only a generic
-> connection failure.
+> connection failure. Discharged under REL-9 by the accepted-risk line
+> (operator, 2026-10-18; wording corrected 2026-10-19; §Accepted risk); the
+> owed items t13/03 and t13/04 carry what it does not cover.
 
 ## What happens
 
@@ -154,7 +156,31 @@ Four shapes, all on the AVF tier, recorded in
   (§S1b). `sandbox destroy` needs that session's lifecycle capability, and
   the CLI cannot mint its own the way `sandbox attach` now mints an exec one.
   Every orphan above was ended from the app.
+  *As built (release-readiness T13, 2026-10-19):* `sandbox destroy` and
+  `sandbox signal` with no `--lifecycle-cap` now use the calling session's
+  own owner lifecycle capability, so the CLI ends such an orphan from any
+  owner session (`4c587e32`, `b934dd48`).
 
-The owner-scoped destroy above would cover the last two. The first is a
-lifetime question: an attached harness that dies with its client leaves a
-sandbox no one is using, and nothing notices.
+The owner-session destroy T13 shipped covers the last two from the CLI. The
+first is a lifetime question: an attached harness that dies with its client
+leaves a sandbox no one is using, and nothing notices. The second, a killed
+client's session waiting on its in-flight exec, is
+`owed/release-readiness/t13/03`.
+
+## Accepted risk (operator, 2026-10-18; wording corrected 2026-10-19)
+
+A sandbox's pre-issued grants stay bound to the session that launched it.
+When that session closes, the sandbox runs on: every later egress CONNECT
+and `.mesh` SSH dial is refused `capability_revoked`, and so is a new exec
+with a launch capability. The first such egress refusal of its
+`NetworkPolicy` and of its `SshDial` each WARNs once (option 3, gortyn/5.3
+P5-14). It keeps what is not session-bound: a tunnel already open at the
+close runs until it ends (`owed/release-readiness/t13/04`), its mounts,
+and, for a recipe targeting `proxenos://broker`, its inference channel.
+`sandbox attach` mints its own exec capability. Its lifetime is bounded by
+the recipe's `wall_time` and by any owner session's destroy, which the CLI
+can now reach without a capability id (release-readiness T13). Options 1
+and 2 stay held with the durable-sandbox track (hermes-daily §S5,
+2026-10-04) until a measurement shows the cost in hours, not minutes. The
+supported shape for a networked harness is launch and drive from ONE
+session: `recipe launch --exec`, `sandbox attach`, or the app.

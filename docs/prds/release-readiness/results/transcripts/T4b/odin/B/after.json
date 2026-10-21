@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "4a75425b-d90e-4859-a1a8-1e9b9ca26bfa",
+    "kind": "native_linux",
+    "lifecycle_capability_id": "34c44cd0-c3d2-4ab2-90d5-97e071730e62",
+    "network_policy_capability_id": "cd4fdf36-726e-4646-846a-94b040614df5",
+    "sandbox_id": "adecc90e-2bc8-489a-a7ad-59415b8c7cec",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQK",
+      "stdout_base64": "CmNoYW5nZWQgMTQwIHBhY2thZ2VzIGluIDFzCgoxOCBwYWNrYWdlcyBhcmUgbG9va2luZyBmb3IgZnVuZGluZwogIHJ1biBgbnBtIGZ1bmRgIGZvciBkZXRhaWxzCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1506
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cat /harness/marker-P /harness/marker-P-B 2>&1; ls -la /harness"
+      ],
+      "ended_ns": 1791956728583471892,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791956728572015296,
+      "stderr_base64": "",
+      "stdout_base64": "QS0yMDI2LTEwLTE0VDA1OjQ1OjIxWgpjYXQ6IC9oYXJuZXNzL21hcmtlci1QLUI6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkKdG90YWwgNApkcnd4LS0tLS0tLiAxIHJvb3Qgcm9vdCAxMDYgT2N0IDE0IDA1OjQ1IC4KZHJ3eC0tLS0tLS4gMSByb290IHJvb3QgMTc0IE9jdCAxNCAwNTo0NSAuLgpkcnd4ci14ci14LiAxIHJvb3Qgcm9vdCAgODQgT2N0IDE0IDA1OjQ1IC5ucG0KZHJ3eHIteHIteC4gMSByb290IHJvb3QgIDEyIE9jdCAxNCAwNTo0NSAubnBtLWdsb2JhbApkcnd4ci14ci14LiAxIHJvb3Qgcm9vdCAgMTAgT2N0IDE0IDA1OjQ1IC5waQotcnctci0tci0tLiAxIHJvb3Qgcm9vdCAgMjMgT2N0IDE0IDA1OjQ1IG1hcmtlci1QCmRyd3hyLXhyLXguIDEgcm9vdCByb290ICA0NiBPY3QgMTQgMDU6NDUgbm9kZS1jb21waWxlLWNhY2hlCi1ydy1yLS1yLS0uIDEgcm9vdCByb290ICAgMCBPY3QgMTQgMDU6NDUgcmVsZWFzZS1QCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 10
+    }
+  ]
+}

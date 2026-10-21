@@ -1,0 +1,55 @@
+# owed/release-readiness/t7/05 — the per-exec wall time is not enforced
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** medium
+> **Owed-because:** cost
+> **Filed:** 2026-10-19 — release-readiness coordinator (a side finding of the NativeVm harness-home measurement, measured on odin 2026-10-18)
+
+## The gap
+
+`ExecCommand.wall_time_ms` is documented as the per-exec wall-clock timeout
+(`proto/sandbox_control.proto:79`: "`wall_time_ms = 0` disables the per-exec
+wall-clock timeout"), and `sandbox.exec_started` audits it
+(`proto/audit_events.proto:217`). Nothing enforces it:
+
+- `ControlHost::exec_in` (`crates/proxenos-sandbox/src/backend/control_host.rs`,
+  from ~:489) copies the value into the `ExecRequest` frame and awaits the exit
+  frame with no host-side deadline.
+- `proxenos-agent-entrypoint` never reads `ExecRequest.wall_time_ms` (its only
+  uses are `0` in test fixtures, `src/linux.rs:3854,4458`).
+
+Measured on odin (release proxd and test-client from `main` 78ea6c3e,
+2026-10-18): `recipe launch --exec-wall-ms 3000 --exec 'sleep 12'` exits `0`
+after 12,004 ms on Firecracker (a VM with no host share) and 12,001 ms on the
+container tier, with no termination reason. So `recipe_launch`'s
+`SETUP_COMMAND_WALL_TIME` (600 s, `crates/proxenos-kernel/src/recipe_launch.rs:86,633`)
+does nothing: a hung setup command holds the launch until the sandbox's own
+lifetime limit.
+
+## Bounds
+
+- Every backend: Firecracker, the native-Linux container, AVF and HCS all
+  delegate exec to `ControlHost::exec_in`. Measured on the first two; AVF and
+  HCS by code read only.
+- The sandbox-lifetime wall clock (`limits.wall_time`) is enforced separately
+  (e.g. `fc_supervisor_task.rs:229`), so nothing outlives its sandbox.
+- **The audit trail implies a bound that was never applied.**
+  `sandbox.exec_started` records `wall_time_ms` ("per-exec timeout from
+  ExecCommand", `proto/audit_events.proto:217`), and `sandbox.exec_failed`
+  declares a `'wall_clock'` reason (`:234`) that no exec path emits: the only
+  reasons passed are `entrypoint_disconnected` and `child_spawn`
+  (`control_host.rs` ~:574-666, `control_channel.rs` ~:220-276). No row is
+  false (`sandbox.exec_completed` records the true `wall_time_elapsed_ms` and
+  exit code), but a reader who trusts the declared limit and the declared
+  timeout row would conclude the command was bounded. The fix must make the
+  timeout emit `sandbox.exec_failed` with `wall_clock`, so the two rows agree.
+
+## Candidate fixes (unverified)
+
+- A host-side deadline in `ControlHost::exec_in` (one site, every backend): on
+  expiry, signal the exec through the existing signal path, await the exit
+  frame for a bounded grace, and report a timed-out termination. Pin it with a
+  live test per tier (`sleep` past a short wall, red with the deadline spliced
+  out).
+- Or enforce it in the entrypoint as well, as defence in depth; the host-side
+  deadline is the one that cannot be bypassed by a stuck guest.

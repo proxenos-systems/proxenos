@@ -116,6 +116,10 @@ pub(super) struct Context {
     /// observation point, removed here on EVERY exit path. `None`
     /// when placement degraded at create (no OOM classification).
     pub vmm_cgroup: Option<super::fc_cgroup::VmmCgroup>,
+    /// `Some` (the control host's flush-id allocator) iff the VM has the
+    /// recipe's harness image attached: the wall-clock arm flushes it before
+    /// its kill (R1).
+    pub harness_image_flush_ids: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl std::fmt::Debug for Context {
@@ -242,6 +246,20 @@ async fn run(mut ctx: Context) {
     );
 
     if matches!(outcome, Outcome::WallClock) {
+        // R1: flush the harness image first — before the gate, so the bound
+        // never holds a concurrent destroy. A destroy that already claimed
+        // cleanup flushed on its own path.
+        if let Some(flush_ids) = &ctx.harness_image_flush_ids
+            && !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire)
+        {
+            super::control_host::flush_harness_image_on(
+                &ctx.live_control_channels,
+                flush_ids,
+                "firecracker",
+                ctx.sandbox_id,
+            )
+            .await;
+        }
         // The kill decision is the only part of the wall-clock arm that
         // belongs under this first gate acquisition, and it is one syscall
         // wide. A destroy that ALREADY claimed terminal ownership suppresses

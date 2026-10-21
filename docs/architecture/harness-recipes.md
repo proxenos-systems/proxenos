@@ -96,22 +96,41 @@ Being pure, the resolution is unit-tested exhaustively in
 
 ### Mount realization
 
-`MountRealization` is computed by the CALLER, not by this crate — which is why
-`proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane. The
-kernel's `launch_realization(linux, kind, role, path_supplied)` decides it **per
-role** (byzantion/9.5, ADR 0026 decision 6 as amended):
+`MountRealization` is computed from the platform the CALLER passes — which is
+why `proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane.
+This crate's `launch_realization(linux, windows, kind, role, path_supplied)`
+decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
+amended); the kernel's launch and the desktop app's launch plan both call it,
+so the dialog cannot promise a different realization (#642). Only
+the requested KIND and the host platform decide, never the backend's name:
+Windows `Native` and `NativeVm` run on the same HCS backend but take different
+rows.
 
 | platform × tier | role | path supplied | realization | vehicle |
 |---|---|---|---|---|
-| Linux × `NativeVm` | workspace | yes | `HostBind` | 9p share (byzantion/9.3) |
-| Linux × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
-| Linux × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
-| Linux × `Native` | any | required | `HostBind` | OCI bind mount |
-| macOS × any | any | required | `HostBind` | virtio-fs share |
+| Linux or Windows × `NativeVm` | workspace | yes | `HostBind` | 9p share (Firecracker, byzantion/9.3) / vp9fs share (HCS, 9.7) |
+| Linux or Windows × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
+| Linux or Windows × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
+| Linux × `Native` | workspace | required | `HostBind` | OCI bind mount |
+| Linux × `Native` | harness | optional | `HostBind` | OCI bind mount; omitted ⇒ the managed harness folder |
+| macOS × any | workspace | required | `HostBind` | virtio-fs share |
+| macOS × any | harness | optional | `HostBind` | virtio-fs share; omitted ⇒ the managed harness folder |
+| Windows × `Native` | workspace | required | `HostBind` | vp9fs share |
+| Windows × `Native` | harness | optional | `HostBind` | vp9fs share; omitted ⇒ the managed harness folder |
 
 So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
 launch.
+
+**On Linux, `Native` is opt-in** (release-readiness T7f, [ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md)).
+Every builder requests `NativeVm`, and `recipe register --tier` defaults to
+`virtualized`. The `Linux × Native` rows apply only on a daemon with
+`allow_container = true` under `[sandbox]` in its `<state_dir>/config.toml`;
+without it a `Native` launch refuses `unavailable` naming the key. A recipe with
+a **read-only bind** is the common case: the micro-VM tier serves read-write
+binds only, so on Linux it needs the key (and `--tier container`) or a
+read-write bind (read-only serving is owed:
+[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
 
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize
@@ -141,8 +160,75 @@ ADR 0027 residual — with the per-thread landlock remaining the sole boundary
 for every operation the server performs. `future/0049` §1 records the decision;
 §2 (the 9p performance ceiling) is the remaining open item on this tier.
 
-Off-tier the supply is all-or-nothing: every declared role needs its path, which
-keeps "I forgot the second folder" from silently becoming a half-scratch sandbox.
+Off the VM floor the **workspace** stays required: a forgotten folder must not
+silently become a scratch workspace whose files vanish with the sandbox.
+
+### The managed harness folder
+
+Off the VM floor the **harness** path is optional (release-readiness
+`future/0141` B-lite, 2026-10-13; ADR 0026 decision 6 as amended). An omitted
+path realizes as the recipe's managed harness folder:
+
+- **Where:** `<collection>/<recipe id>/harness`. The collection is
+  `~/.proxenos/recipes` on Linux and macOS, and `%LOCALAPPDATA%\proxenos-recipes`
+  on Windows (an unset `LOCALAPPDATA` refuses; the roaming profile is never
+  used). The `recipes/` level keeps the folders out of `~/.proxenos` itself,
+  which selfhost shares.
+- **Keyed by the recipe id**, which is stable for the recipe's life (an edit is an
+  in-place update). The per-recipe directory `<collection>/<recipe id>/` holds the
+  recipe's harness data; a canonical UUID needs no name guard. A collection
+  overlapping the daemon's actual state or runtime directory is refused before any
+  capability is minted, naming the way out: an explicit `--harness`.
+- **Kept:** created on first launch (`0700` on Unix; on Windows it inherits
+  `%LOCALAPPDATA%`'s per-user ACL), adopted by every later launch, and kept when
+  the recipe is removed. A removed recipe's folder is unreachable by any later
+  recipe, except a re-seeded default, which carries the same fixed id. This is
+  what lets a subscription login (`claude /login`) and the installed CLI persist
+  between launches.
+- **No-follow, private:** each of the three levels must be a real directory
+  owned by the daemon's user with no group or other access (Unix). A level
+  other users can reach is refused, never repaired: Proxenos creates every
+  level `0700`, so a looser one means something outside Proxenos made or
+  changed it, or a filesystem that does not keep modes (below). The refusal
+  names the path, its mode and the way out (the operator's ruling,
+  2026-10-13).
+- **One sandbox per folder, per daemon.** A second launch is refused, naming
+  the holder, while this daemon has a launch in flight on the folder or a
+  sandbox on it whose row is not terminated. A sandbox whose setup command
+  failed keeps running, so it keeps the folder: destroy it before relaunching.
+  Not covered, by the operator's ruling (`future/0250`): a second daemon on
+  the same account, sandboxes surviving a daemon restart, and a backend that
+  fails after starting its sandbox.
+- **Overrides:** an explicit `--harness` outside the collection is today's
+  override, with no coordination. A host path supplied on a recipe launch for any role that is inside the collection, or that contains it, is refused (`bad_request`) unless it is the HARNESS role's path to this recipe's own folder. So a recipe launch cannot name another recipe's harness data, sign-in or installed tools through the collection, nor bind the whole collection through an ancestor such as a home-directory workspace (`~`, `~/.proxenos`, `/`; on Windows `C:\Users\<you>`, `%LOCALAPPDATA%`); the refusal names the fix: choose a folder that does not contain the collection. This is stricter than N12, which only warns on a bind that contains the state directory. The test is lexical and runs against both the configured and the canonical spelling of the collection, so a collection-side alias (`/home` ↔ `/var/home`) is caught; a caller-side spelling of the collection or of an ancestor (a symlink, a Windows short name, trailing dot, admin share or junction, a non-ASCII case or normalization variant, a `/proc/self/root` path, the macOS `/System/Volumes/Data` firmlink spelling) is not. Raw create is not checked: the lifecycle capability already admits any host path, and the owner session holds both, so this guards a mistaken launch path and a future launch-only principal, not the session holder.
+- **Filesystems that do not keep modes** (CIFS without unix extensions, WSL
+  drvfs, FAT/exFAT), network or not: a level proxd just created `0700` reads
+  back as the mount's mode (`dir_mode`, 0755 by default for CIFS), and the
+  CIFS client enforces that mode locally (`fs/smb/client/cifsfs.c`
+  `cifs_permission` → `generic_permission`; `noperm` is the exception, where
+  the client checks nothing), so other users really can reach it: refused. On
+  the launch that created the level the refusal says `chmod` cannot fix it and
+  names the mount (private options; for CIFS `dir_mode=0700,file_mode=0600`)
+  or an explicit `--harness` on a local filesystem. A later launch adopts the
+  level and gets the `chmod` text, which also says what to do when the mode
+  does not hold. Accepted for now (the operator, 2026-10-13): from the app,
+  which has no harness picker once T4's managed path ships, such a home can
+  launch no binding-tier recipe;
+  the deferred `[recipes].homes_dir` (pointing the collection at a local
+  disk) is the fix, and a user hitting this is its trigger.
+- **Network homes:** a collection on a detected network filesystem whose
+  mount keeps it private logs a WARN and proceeds. Detected: NFS, SMB/CIFS,
+  AFS, 9p, Ceph, Lustre and FUSE on Linux (FUSE also hosts some local
+  filesystems, an accepted false positive); NFS, SMB, AFP, WebDAV and
+  macFUSE/osxfuse on macOS; a UNC path on Windows. Not detected: a Windows
+  mapped drive letter or DFS-redirected profile (it needs `GetDriveTypeW`, new
+  FFI for an advisory line; revisit once gortyn/phase-8 merges, which brings
+  the `Win32_Storage_FileSystem` feature to `proxenos-ipc`), and a synced
+  local folder (iCloud, OneDrive, Dropbox). The one-sandbox rule holds only
+  for this daemon either way.
+- **Managing a folder by hand:** with no sandbox using it, delete or rename its
+  `harness/` directory (rename to keep a copy, e.g. `harness.2026-10-13`). The
+  next launch creates a fresh one. There is no daemon command for this.
 
 ## `recipe_launch`: pre-issuance + the shared create core
 
@@ -151,8 +237,10 @@ does not mint them. So `recipe_launch`
 (`proxenos-kernel/src/recipe_launch.rs`), gated on `RecipeManage` at dispatch,
 **pre-issues** before calling create:
 
-1. `SandboxLifecycle` via `issue_from_template` from the seeded owner template
-   — provenance-identical to a session-open-instantiated one.
+1. `SandboxLifecycle` via direct scoped `issue`, pinned to EXACTLY the recipe's
+   declared tier (`allowed_tiers: [tier_of(kind_requested)]`, byzantion/8.3;
+   `recipe_launch.rs`), so a VM-floor recipe's holder cannot create under the
+   floor and a wider supplied lifecycle capability cannot widen the launch.
 2. `NetworkPolicy` via direct scoped `issue` whose grant is EXACTLY the
    recipe's declared policy — create's `requested ⊆ grant` lattice check then
    holds by construction; the caller cannot widen the policy beyond the
@@ -311,9 +399,14 @@ seat and user is signed for (`future/0162`).
 ## The IPC surface and the CLI
 
 Recipe RPCs sit at ClientFrame/ServerFrame tags **80–84** (register / remove /
-list / get / launch), all gated on `RecipeManage` (grant tag 24; reads, manage,
-and launch share the grant in v1 but gate at distinguishable dispatch sites for
-a future split). Tag **60** (`get_network_policy_for_recipe`, reserved by
+list / get / launch) and **104** (`UpdateRecipe`, release-readiness T13: an
+in-place update that keeps the id, a compare-and-swap on the content hash the
+caller loaded, appending `recipe.updated`), all gated on `RecipeManage` (grant
+tag 24; reads, manage, and launch share the grant in v1 but gate at
+distinguishable dispatch sites for a future split). Get and List carry no hash:
+a client hashes the descriptor it decoded, so one whose decode dropped a field
+it does not know is refused rather than allowed to reset that field. A remove
+names the harness folder it leaves behind (`RemoveRecipeResponse.kept_harness_folder`). Tag **60** (`get_network_policy_for_recipe`, reserved by
 phase-3) resolves a recipe's declared policy — the same descriptor field
 launches use, so they can never diverge. `LaunchRecipeRequest` carries the
 recipe id plus one `(role, host_path)` pair per mount role;
@@ -527,7 +620,8 @@ as hosts they never chose. An install
 that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
 One that never did keeps its older rows: from before 0.20.0 the seeded
 `claude-code`, `pi` and `opencode` stay at the container tier instead of the VM
-floor; from before 0.23.0 Pi keeps its one pinned model instead of listing the
+floor (on Linux such a row refuses at launch, T7f, until the key is set or the
+row is re-registered); from before 0.23.0 Pi keeps its one pinned model instead of listing the
 broker's models; from before 0.27.1 the seeded rows keep `*.github.com`. Only
 the glob is named at startup (the WARN below). For any of them, upgrade through
 0.29.x first, or remove and re-register the seeded recipes. **Registered copies keep the glob:** a recipe registered before
@@ -753,8 +847,16 @@ depends on how the tier realizes the `harness` role:
 
 | Tier | `harness` folder | The login |
 |---|---|---|
-| Linux container, macOS AVF | a host folder (bind / virtio-fs) | persists across launches |
-| Linux Firecracker, Windows HCS | VM-private scratch, always | per launch — `/login` again each time |
+| Linux container (`--tier container`, opt-in) | a host folder (bind) | persists across launches |
+| Linux Firecracker, Windows HCS | the recipe's harness image | persists across launches (recent writes may be lost if the host or proxd crashes) |
+| macOS AVF | a host folder (virtio-fs) | persists across launches |
+
+Since release-readiness T7f (2026-10-19, ADR 0038) `recipe register --interactive` defaults to
+`--tier virtualized` like every other shape; since the harness image (2026-10-20) the login
+persists there on Linux and Windows. On Windows there is no container tier: a `--tier container`
+request runs the same HCS VM and takes the harness image too (a typed refusal is a separate
+follow-up). On Linux, `--tier container` (with `allow_container = true` under
+`[sandbox]`) uses the recipe's managed folder instead.
 
 **The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
 recorded run below):
@@ -811,11 +913,12 @@ recorded run below):
   virtualized`); the app then edits the entrypoint, setup, `extra_env` and
   hosts. Do it in that order: a CLI re-register discards the app's edits, and
   every app save mints a new recipe id (`future/0142`). After any CLI change,
-  press **Refresh** in the app's Recipes pane before editing — the pane does
+  press **Refresh** in the app's Sandboxes pane before editing — the pane does
   not reload on its own, and a save from a stale form fails `not_found`.
-- **No agent brokering in the daily recipe.** `--agent-brokering` (CLI-only)
-  works — the run pushed nothing but authenticated to GitHub through a seat
-  grant — but anything in the guest may spend it, and Claude Code does so
+- **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
+  on the CLI, or the recipe editor's brokering checkbox in the app) works —
+  the run pushed nothing but authenticated to GitHub through a seat grant —
+  but anything in the guest may spend it, and Claude Code does so
   unprompted: right after `/login` it cloned its plugin marketplace over
   `git@github.com`, and the broker served two signatures with no operator
   action (`future/0153`). The workspace is a host folder, so push from the
@@ -1069,7 +1172,8 @@ non-interactive `-p` mode through `proxenos://broker` to a local backend:
 proxenos-test-client recipe list | jq -r '.[] | select(.name=="pi") | .id'
 
 # Launch (the returned caps are session-bound — drive launch + exec from ONE
-# session, the e2e-harness shape).
+# session, the e2e-harness shape). A sandbox whose launcher exited is ended
+# with `sandbox destroy <id>` from any owner session.
 proxenos-test-client recipe launch <pi id> --workspace <dir> --harness <dir>
 
 # Exec the entrypoint in non-interactive mode (the operator drives the e2e).
@@ -1593,10 +1697,16 @@ model made only one of two requested tool calls in 3 of 13 two-tool prompts
 - a model restart on the serving seat answers 404, not 503, and Hermes gives
   up on a 404, so a vLLM restart ends the run
   ([`future/0194`](../future/0194-a-restarting-backend-answers-404-not-503.md));
-- a fork bomb in the guest can't be recovered short of a destroy
+- a fork bomb in the guest wedged it until a destroy (S4); since
+  release-readiness T7b a guest's forks stop at the recipe's `pids_max`
+  (counted over every exec's process tree, threads included), a new exec
+  still starts, and PID 1 reaps the killed tree (live-tested at a 32-task
+  limit on the AVF and Firecracker tiers, not re-run at S4's scale); the
+  Windows guest does not apply `pids_max` yet
   ([`future/0195`](../future/0195-the-avf-guest-has-no-pids-limit.md),
   [`future/0192`](../future/0192-sandbox-pid-1-never-reaps-adopted-orphans.md));
-  `tools/hermes-daily/s4-watchdog.py` turns it into a fast failed launch;
+  `tools/hermes-daily/s4-watchdog.py` remains a fast failed launch for a
+  recipe with no limit;
 - after a `wall_time` stop or a destroy, an exec reply reads `internal error`
   ([`future/0196`](../future/0196-an-exec-after-a-stop-reads-internal-error.md));
 - a proxd restart kills every AVF VM and nothing resumes it; the harness
@@ -1696,10 +1806,16 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
    then exec the returned entrypoint (`claude`) via the returned exec
    capability — e.g. `claude -p 'hello' --output-format text` for a
    non-interactive probe. NOTE: launch-returned capabilities are
-   session-bound — a one-shot CLI invocation's session closes on exit and
-   cascade-revokes them (including the sandbox's egress re-check); drive
-   launch + exec from one session (the e2e harness shape) or issue
-   user-bound capabilities for cross-invocation operation.
+   session-bound — a one-shot CLI invocation's session closes on exit
+   (unless an exec is still in flight: then the session, and its grants,
+   last until the exec ends, `owed/release-readiness/t13/03`) and
+   cascade-revokes them (the sandbox's egress re-check then refuses every
+   later connection, but a connection already open keeps running until it
+   closes, `owed/release-readiness/t13/04`); drive launch + exec from one
+   session (the e2e harness shape) or issue user-bound capabilities for
+   cross-invocation operation. A sandbox whose
+   launcher exited is ended with `sandbox destroy <id>` from any owner
+   session.
 
 ## Deferred
 
@@ -1719,7 +1835,7 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
   `resolve_launch`.
 - `crates/proxenos-kernel/src/recipe_launch.rs` — pre-issuance + the launch
   flow; `src/sandbox_create.rs` — the shared create core.
-- `crates/proxenos-kernel/src/dispatch.rs` — tags 80–84 + tag-60 handlers.
+- `crates/proxenos-kernel/src/dispatch/recipes.rs` — tags 80–84, 104 + tag-60 handlers.
 - `crates/proxenos-daemon/tests/integration/recipes_e2e.rs` (IPC),
   `recipes_cli_e2e.rs` (CLI), `recipes_live_e2e{,_macos}.rs` (live, incl.
   the 5.5 `claude-code-api` flagship drive in `common/mod.rs`).

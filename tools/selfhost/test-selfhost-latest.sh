@@ -32,18 +32,24 @@ cat >"$tmp/bin/gh" <<'EOF'
 set -uo pipefail
 echo "gh $*" >>"$FAKE/calls"
 R=repos/test/repo
+listing() {
+  jq -Rn '[inputs | select(length > 0) | split("\t")
+    | {sha: .[0], commit: {committer: {date: (.[1] // "2026-10-01T00:00:00Z")}}}]' <"$1"
+}
 case "$*" in
   "api $R/commits/main --jq .sha")
     [ -e "$FAKE/headfail" ] && exit 1
     cat "$FAKE/head" ;;
-  "api $R/commits?sha=main&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
-    cat "$FAKE/list" ;;
+  # Listings are "<sha>[<TAB><committer date>]" lines, served as the API's JSON
+  # so the production --jq runs; an undated commit predates the push cutover.
+  "api $R/commits?sha=main&per_page=100 --jq "*) [ -e "$FAKE/listfail" ] && exit 1
+    listing "$FAKE/list" | jq -r "$4" ;;
   # The branch lane: a branch's head and commit listing (one branch per scenario).
   "api $R/branches/"*" --jq .commit.sha")
     [ -e "$FAKE/nobranch" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$FAKE/bhead" ;;
-  "api $R/commits?sha="*"&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
-    cat "$FAKE/blist" ;;
+  "api $R/commits?sha="*"&per_page=100 --jq "*) [ -e "$FAKE/listfail" ] && exit 1
+    listing "$FAKE/blist" | jq -r "$4" ;;
   "api $R/actions/runs?head_sha="*)
     sha="${2#"$R"/actions/runs?head_sha=}"; sha="${sha%%&*}"
     [ -e "$FAKE/err.$sha" ] && exit 1
@@ -53,9 +59,10 @@ case "$*" in
     qe="$(sed -n 's/.*[?&]event=\([^&]*\).*/\1/p' <<<"$2")"
     qb="$(sed -n 's/.*[?&]branch=\([^&]*\).*/\1/p' <<<"$2")"
     serve() { jq -c --arg e "$qe" --arg b "$qb" '.workflow_runs |= map(select(($e == "" or (.event // $e) == $e) and ($b == "" or (.head_branch // $b) == $b)))' "$1" | jq -r "$5"; }
-    # The unfiltered query also sees pull_request runs; the push+main one does not.
+    # The unfiltered query also sees pull_request runs; the main lane's
+    # dispatch and push queries do not.
     case "$*" in
-      *"event=push&branch=main"*) f="$FAKE/runs.$sha" ;;
+      *"event=push&branch=main"* | *"event=workflow_dispatch&branch=main"*) f="$FAKE/runs.$sha" ;;
       *) f="$FAKE/prruns.$sha"; [ -e "$f" ] || f="$FAKE/runs.$sha" ;;
     esac
     [ -e "$f" ] || { echo '{"workflow_runs":[]}' | jq -r "$4"; exit $?; }
@@ -127,11 +134,21 @@ fails=0
 scenario() { rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1"; }
 put() { printf '%s\n' "$3" >"$tmp/$1/$2"; }
 # Raw API-shaped fixtures let the shim execute the actual production filters.
+# run_json <id> <status> <conclusion> [workflow path] [event] [head_branch]: a
+# push run on main unless told otherwise, so the shim's event filter keeps a
+# fixture from answering the main lane's dispatch AND push queries at once.
 run_json() {
   jq -nc --argjson id "$1" --arg status "$2" --arg conclusion "$3" --arg path "${4:-.github/workflows/ci.yml}" \
-    '{id:$id,status:$status,conclusion:(if $conclusion == "" then null else $conclusion end),path:$path}'
+    --arg event "${5:-push}" --arg branch "${6:-main}" \
+    '{id:$id,status:$status,conclusion:(if $conclusion == "" then null else $conclusion end),path:$path,event:$event,head_branch:$branch}'
 }
 run() { run_json "$3" "$4" "$5" | jq -s '{workflow_runs:.}' >"$tmp/$1/runs.$2"; }
+# mainrun <scenario> <sha> <id> <status> <conclusion> <event> [head_branch]
+# [workflow path]: appends, so one commit can carry a dispatch AND a push run.
+mainrun() {
+  run_json "$3" "$4" "$5" "${8:-.github/workflows/ci.yml}" "$6" "${7:-main}" >>"$tmp/$1/runs.$2.lines"
+  jq -s '{workflow_runs: .}' "$tmp/$1/runs.$2.lines" >"$tmp/$1/runs.$2"
+}
 job() {
   jq -nc --arg name "proxd-artifact-$3" --arg conclusion "$4" \
     '{name:$name,conclusion:(if $conclusion == "" then null else $conclusion end)}' >>"$tmp/$1/jobs.$2"
@@ -197,24 +214,27 @@ run other-platform head1 4001 completed failure
 job other-platform 4001 linux success
 job other-platform 4001 macos-extra success
 run other-platform prev1 4002 completed success; job other-platform 4002 macos success
-resolve other-platform macos 0 4002/prev1 'passed over 1'
+# HEAD's run has no macos producer at all: it built no macos bundle, so it is
+# neither green nor a failed build.
+resolve other-platform macos 0 4002/prev1 'proxd-artifact-macos absent' '' 'passed over'
 # ... and the same commit serves linux.
 resolve other-platform linux 0 4001/head1 'resolved main HEAD'
 
 # 5. A PR-branch commit carries a green pull_request run of the same workflow;
-#    only the push-on-main query may be asked, so it must not be picked.
+#    only the dispatch- and push-on-main queries may be asked, so it must not
+#    be picked.
 scenario pr-noise
 put pr-noise head head1; put pr-noise list $'head1\nbranch1\nprev1'
 run pr-noise head1 5001 completed failure; job pr-noise 5001 macos failure
-run_json 5002 completed success | jq -s '{workflow_runs:.}' >"$tmp/pr-noise/prruns.branch1"; job pr-noise 5002 macos success
+run_json 5002 completed success "" pull_request feat/pr | jq -s '{workflow_runs:.}' >"$tmp/pr-noise/prruns.branch1"; job pr-noise 5002 macos success
 run pr-noise prev1 5003 completed success; job pr-noise 5003 macos success
 resolve pr-noise macos 0 5003/prev1 -
 
-# 6. HEAD has no push run registered yet.
+# 6. HEAD has no dispatch or push run registered yet.
 scenario head-unregistered
 put head-unregistered head head1; put head-unregistered list $'head1\nprev1'
 run head-unregistered prev1 6001 completed success; job head-unregistered 6001 macos success
-resolve head-unregistered macos 0 6001/prev1 'no push run registered yet' '' 'passed over'
+resolve head-unregistered macos 0 6001/prev1 'no workflow_dispatch or push run registered yet' '' 'passed over'
 
 # 7. Nothing green inside the walk limit.
 scenario none-green
@@ -243,13 +263,13 @@ scenario job-skipped
 put job-skipped head head1; put job-skipped list $'head1\nprev1'
 run job-skipped head1 9101 completed failure; job job-skipped 9101 macos skipped
 run job-skipped prev1 9102 completed success; job job-skipped 9102 macos success
-resolve job-skipped macos 0 9102/prev1 'proxd-artifact-macos skipped'
+resolve job-skipped macos 0 9102/prev1 'proxd-artifact-macos skipped' '' 'passed over'
 
 scenario job-missing
 put job-missing head head1; put job-missing list $'head1\nprev1'
 run job-missing head1 9201 completed success; job job-missing 9201 linux success
 run job-missing prev1 9202 completed success; job job-missing 9202 macos success
-resolve job-missing macos 0 9202/prev1 'has no finished proxd-artifact-macos job'
+resolve job-missing macos 0 9202/prev1 'proxd-artifact-macos absent' '' 'passed over'
 
 scenario job-green-building
 put job-green-building head head1; put job-green-building list head1
@@ -341,8 +361,165 @@ run probe-limit head1 9961 completed failure; job probe-limit 9961 macos failure
 run probe-limit prev1 9962 completed success; job probe-limit 9962 macos success
 resolve probe-limit macos 1 - '100 total commit probes'
 OUT="$(cat "$tmp/probe-limit/calls")"
-probes="$(awk '/^gh api .*actions\/runs\?head_sha=/ { n++ } END { print n+0 }' "$tmp/probe-limit/calls")"
+# A commit is one probe however many events it is asked about.
+probes="$(sed -n 's/^gh api .*actions\/runs?head_sha=\([^&]*\)&.*/\1/p' "$tmp/probe-limit/calls" | sort -u | wc -l | tr -d ' ')"
 if [ "$probes" -eq 100 ]; then verdict probe-limit-count ok; else verdict probe-limit-count "probed $probes commits, expected 100"; fi
+
+# --- on-demand bundles: ci.yml's producers run on a dispatch on main ----------
+
+# HEAD's push run has no producers (a merge builds no bundle); its dispatch run
+# does. The dispatch is asked first, and the push query is never made.
+scenario dispatch-head
+put dispatch-head head head1; put dispatch-head list $'head1\nprev1'
+mainrun dispatch-head head1 8001 completed success workflow_dispatch; job dispatch-head 8001 macos success
+mainrun dispatch-head head1 8002 completed success push
+resolve dispatch-head macos 0 8001/head1 'resolved main HEAD'
+OUT="$(cat "$tmp/dispatch-head/calls")"
+if grep -q 'head_sha=head1&event=push' "$tmp/dispatch-head/calls"; then verdict dispatch-head-no-push-query 'asked for push runs after a dispatch run resolved'; else verdict dispatch-head-no-push-query ok; fi
+
+# The same commit built both ways (a dispatch on a commit whose push run still
+# carried producers): the dispatch build wins.
+scenario dispatch-over-push
+put dispatch-over-push head head1; put dispatch-over-push list head1
+mainrun dispatch-over-push head1 8101 completed success push; job dispatch-over-push 8101 macos success
+mainrun dispatch-over-push head1 8102 completed success workflow_dispatch; job dispatch-over-push 8102 macos success
+resolve dispatch-over-push macos 0 8102/head1 'resolved main HEAD'
+
+# The realistic walk: merges since the last dispatch have push runs with no
+# producer job; the newest dispatched commit is installed, and the message
+# says how to build HEAD's.
+scenario dispatch-behind
+put dispatch-behind head head1; put dispatch-behind list $'head1\nprev1\nold1'
+mainrun dispatch-behind head1 8201 completed success push
+mainrun dispatch-behind prev1 8202 completed success push
+mainrun dispatch-behind old1 8203 completed success push
+mainrun dispatch-behind old1 8204 completed success workflow_dispatch; job dispatch-behind 8204 macos success
+resolve dispatch-behind macos 0 8204/old1 "gh workflow run ci.yml --ref main"
+
+# A failed dispatch does not hide a green push build of the SAME commit.
+scenario dispatch-failed-push-green
+put dispatch-failed-push-green head head1; put dispatch-failed-push-green list $'head1\nprev1'
+mainrun dispatch-failed-push-green head1 8301 completed failure workflow_dispatch; job dispatch-failed-push-green 8301 macos failure
+mainrun dispatch-failed-push-green head1 8302 completed success push; job dispatch-failed-push-green 8302 macos success
+mainrun dispatch-failed-push-green prev1 8303 completed success workflow_dispatch; job dispatch-failed-push-green 8303 macos success
+resolve dispatch-failed-push-green macos 0 8302/head1 'resolved main HEAD'
+
+# A dispatch of ci.yml from ANOTHER branch at the same sha is not main's build
+# (its producers skip, and attestation would refuse its ref anyway).
+scenario dispatch-other-branch
+put dispatch-other-branch head head1; put dispatch-other-branch list $'head1\nprev1'
+mainrun dispatch-other-branch head1 8401 completed success workflow_dispatch feat/x; job dispatch-other-branch 8401 macos success
+mainrun dispatch-other-branch prev1 8402 completed success workflow_dispatch; job dispatch-other-branch 8402 macos success
+resolve dispatch-other-branch macos 0 8402/prev1 -
+
+# A branch-bundles.yml dispatch on main is not ci.yml's, whatever its jobs say.
+scenario dispatch-other-workflow
+put dispatch-other-workflow head head1; put dispatch-other-workflow list $'head1\nprev1'
+mainrun dispatch-other-workflow head1 8501 completed success workflow_dispatch main .github/workflows/branch-bundles.yml
+job dispatch-other-workflow 8501 macos success
+mainrun dispatch-other-workflow prev1 8502 completed success workflow_dispatch; job dispatch-other-workflow 8502 macos success
+resolve dispatch-other-workflow macos 0 8502/prev1 -
+
+# Nothing dispatched within the walk: the failure names the dispatch to run.
+scenario dispatch-none
+put dispatch-none head head1; put dispatch-none list $'head1\nprev1'
+mainrun dispatch-none head1 8601 completed success push
+mainrun dispatch-none prev1 8602 completed success push
+resolve dispatch-none macos 1 - "run 'gh workflow run ci.yml --ref main'"
+
+# One verdict per commit across its events (review #650 F2). HEAD's dispatch
+# FAILED and its push run's producer was skipped: the reason stays the
+# dispatch's, and the commit is passed over once, not once per event.
+scenario per-commit-reason
+put per-commit-reason head head1; put per-commit-reason list $'head1\nprev1'
+mainrun per-commit-reason head1 8701 completed failure workflow_dispatch; job per-commit-reason 8701 macos failure
+mainrun per-commit-reason head1 8702 completed success push; job per-commit-reason 8702 macos skipped
+mainrun per-commit-reason prev1 8703 completed success workflow_dispatch; job per-commit-reason 8703 macos success
+resolve per-commit-reason macos 0 8703/prev1 'run 8701: proxd-artifact-macos failure' '' 'built no'
+if grep -Fq 'passed over 1 newer' <<<"$OUT"; then verdict per-commit-reason-counted-once ok
+else verdict per-commit-reason-counted-once 'expected the commit passed over exactly once'; fi
+
+# A commit built both ways, both red (a pre-2026-10-14 commit that was also
+# dispatched): still ONE build passed over, and HEAD's reason is the
+# dispatch's, which the push run's later verdict must not overwrite.
+scenario per-commit-two-red
+put per-commit-two-red head head1; put per-commit-two-red list $'head1\nprev1'
+mainrun per-commit-two-red head1 8711 completed failure workflow_dispatch; job per-commit-two-red 8711 macos failure
+mainrun per-commit-two-red head1 8712 completed failure push; job per-commit-two-red 8712 macos cancelled
+mainrun per-commit-two-red prev1 8713 completed success push; job per-commit-two-red 8713 macos success
+resolve per-commit-two-red macos 0 8713/prev1 'passed over 1 newer' '' 'passed over 2'
+if grep -Fq 'run 8711: proxd-artifact-macos failure' <<<"$OUT"; then verdict per-commit-two-red-first-reason ok
+else verdict per-commit-two-red-first-reason "HEAD's reason is not the dispatch run's"; fi
+
+# Producer-less push runs (the producer job skipped, or absent) are not
+# failed builds: nothing is "passed over" on the way to the dispatch.
+scenario producerless-not-red
+put producerless-not-red head head1; put producerless-not-red list $'head1\nprev1\nold1'
+mainrun producerless-not-red head1 8721 completed success push; job producerless-not-red 8721 macos skipped
+mainrun producerless-not-red prev1 8722 completed success push
+mainrun producerless-not-red old1 8723 completed success workflow_dispatch; job producerless-not-red 8723 macos success
+resolve producerless-not-red macos 0 8723/old1 'push run 8721 built no' '' 'passed over'
+
+# A run still going with NO producer job listed yet (review #650 delta A): the
+# producer may be waiting on its needs, so it is a build in progress (passed
+# over, spends budget), not a run that built nothing.
+scenario in-progress-no-job-is-pending
+put in-progress-no-job-is-pending head head1; put in-progress-no-job-is-pending list $'head1\nprev1'
+mainrun in-progress-no-job-is-pending head1 8731 in_progress "" workflow_dispatch
+mainrun in-progress-no-job-is-pending prev1 8732 completed success workflow_dispatch; job in-progress-no-job-is-pending 8732 macos success
+resolve in-progress-no-job-is-pending macos 0 8732/prev1 'run 8731 is in_progress; proxd-artifact-macos not scheduled yet or still building' '' 'built no'
+if grep -Fq 'passed over 1 newer' <<<"$OUT"; then verdict in-progress-no-job-counts-as-build ok
+else verdict in-progress-no-job-counts-as-build 'an in-progress run with no job yet must count as a build'; fi
+# Control: the same empty job list on a COMPLETED run built nothing.
+scenario completed-no-job-built-nothing
+put completed-no-job-built-nothing head head1; put completed-no-job-built-nothing list $'head1\nprev1'
+mainrun completed-no-job-built-nothing head1 8741 completed success workflow_dispatch
+mainrun completed-no-job-built-nothing prev1 8742 completed success workflow_dispatch; job completed-no-job-built-nothing 8742 macos success
+resolve completed-no-job-built-nothing macos 0 8742/prev1 'workflow_dispatch run 8741 built no' '' 'passed over'
+
+# Push runs after the cutover never carry producers (review #650 delta D): a
+# commit committed on or after LATEST_PUSH_PRODUCERS_UNTIL is not asked for
+# push runs (post1's fixture would be green if it were); one before it still
+# finds its push bundle; HEAD, prepended with no date, asks both events.
+scenario push-cutover
+put push-cutover head head1
+printf '%s\n' head1 $'post1\t2026-10-20T09:00:00Z' $'edge1\t2026-10-16T00:00:00Z' $'pre1\t2026-10-12T09:00:00Z' >"$tmp/push-cutover/list"
+mainrun push-cutover head1 8751 completed success push; job push-cutover 8751 macos skipped
+mainrun push-cutover post1 8752 completed success push; job push-cutover 8752 macos success
+mainrun push-cutover edge1 8753 completed success push; job push-cutover 8753 macos success
+mainrun push-cutover pre1 8754 completed success push; job push-cutover 8754 macos success
+resolve push-cutover macos 0 8754/pre1 'push run 8751 built no'
+OUT="$(cat "$tmp/push-cutover/calls")"
+if grep -q 'head_sha=post1&event=push' "$tmp/push-cutover/calls" || grep -q 'head_sha=edge1&event=push' "$tmp/push-cutover/calls"; then
+  verdict push-cutover-no-post-cutover-push-call 'asked a post-cutover commit for push runs'
+elif ! grep -q 'head_sha=post1&event=workflow_dispatch' "$tmp/push-cutover/calls"; then
+  verdict push-cutover-no-post-cutover-push-call 'did not ask the post-cutover commit for dispatch runs'
+else verdict push-cutover-no-post-cutover-push-call ok; fi
+if grep -q 'head_sha=head1&event=push' "$tmp/push-cutover/calls"; then verdict push-cutover-head-asks-push ok
+else verdict push-cutover-head-asks-push 'HEAD (undated) was not asked for push runs'; fi
+
+# The walk budget counts builds, not commits (review #650 F3): 45 merges
+# whose push runs built nothing sit above the last dispatch, past the
+# 40-build budget, and the dispatch is still found.
+scenario budget-skips-producerless
+put budget-skips-producerless head head1
+{ echo head1; for i in $(seq 1 44); do echo "merge$i"; done; echo dispatched1; } >"$tmp/budget-skips-producerless/list"
+mainrun budget-skips-producerless head1 8800 completed success push; job budget-skips-producerless 8800 macos skipped
+for i in $(seq 1 44); do
+  mainrun budget-skips-producerless "merge$i" "$((8800 + i))" completed success push
+  job budget-skips-producerless "$((8800 + i))" macos skipped
+done
+mainrun budget-skips-producerless dispatched1 8900 completed success workflow_dispatch; job budget-skips-producerless 8900 macos success
+resolve budget-skips-producerless macos 0 8900/dispatched1 'push run 8800 built no' '' 'passed over'
+# ...while builds that RAN still spend it: 2 red dispatches exhaust a budget of 2.
+scenario budget-counts-builds
+put budget-counts-builds head head1; put budget-counts-builds list $'head1\nmerge1\nred1\nred2\ngreen1'
+mainrun budget-counts-builds head1 8951 completed success push; job budget-counts-builds 8951 macos skipped
+mainrun budget-counts-builds merge1 8952 completed success push
+mainrun budget-counts-builds red1 8953 completed failure workflow_dispatch; job budget-counts-builds 8953 macos failure
+mainrun budget-counts-builds red2 8954 completed failure workflow_dispatch; job budget-counts-builds 8954 macos failure
+mainrun budget-counts-builds green1 8955 completed success workflow_dispatch; job budget-counts-builds 8955 macos success
+resolve budget-counts-builds macos 1 - 'within 2 main builds' 'LATEST_WALK_MAX=2'
 
 # --- prepare_artifact and refuse_downgrade ------------------------------------
 
@@ -540,7 +717,7 @@ bbresolve bb-other-platform linux 0 7602/prev1 "HEAD head1 has no bundle"
 bbscenario bb-artifact-expired head1 head1 prev1
 bbrun bb-artifact-expired head1 7701 completed success; job bb-artifact-expired 7701 macos success; bbartifact bb-artifact-expired 7701 expired macos
 bbrun bb-artifact-expired prev1 7702 completed success; job bb-artifact-expired 7702 macos success
-bbresolve bb-artifact-expired macos 0 7702/prev1 "expired or was never uploaded" "1 run(s) without a live bundle passed over"
+bbresolve bb-artifact-expired macos 0 7702/prev1 "expired or was never uploaded" "1 build(s) without a live bundle passed over"
 # ...and a run whose artifact list has no such bundle at all is the same.
 bbscenario bb-artifact-absent head1 head1 prev1
 bbrun bb-artifact-absent head1 7711 completed success; job bb-artifact-absent 7711 macos success; bbartifact bb-artifact-absent 7711 absent macos

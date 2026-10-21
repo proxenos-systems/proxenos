@@ -1196,7 +1196,7 @@ if [[ "$self_test" == 1 ]]; then
   chk 'classify loopback' "$(printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n' | classify)" loopback
   chk 'classify loopback6' "$(printf 'LISTEN 0 128 [::1]:22 [::]:*\n' | classify)" loopback
   chk 'classify wildcard' "$(printf 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n' | classify)" wildcard
-  chk 'classify lan' "$(printf 'LISTEN 0 128 192.168.1.21:22 0.0.0.0:*\n' | classify)" lan
+  chk 'classify lan' "$(printf 'LISTEN 0 128 192.0.2.21:22 0.0.0.0:*\n' | classify)" lan
   chk 'classify v4-mapped loopback' "$(printf 'LISTEN 0 128 [::ffff:127.0.0.1]:22 [::]:*\n' | classify)" loopback
   chk 'classify worst-wins' "$(printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n' | classify)" wildcard
   chk 'classify empty' "$(printf '' | classify)" none

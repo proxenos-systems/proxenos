@@ -1,0 +1,45 @@
+X1B start 2026-10-20T03:06:42-07:00 vmwp=0
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=25984 up=yes after 0s
+CTL d=2 mode=off
+BIN d=2 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 2 pid=22912 up=yes after 0s
+X1B pi_ids d1=5049c0de-0000-4000-8000-000000000001 d2=5049c0de-0000-4000-8000-000000000001
+IMGRETIRE label=x1b-pre size=1279262720
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+CTL d=2 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=X1B-mk d=1 rc=0 host_ms=19682 setup_ms=6812 setup_rc=0 vms=0 err=
+X1B-mk HH_FS arm=img rep=x1b /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+X1B-mk HH_BLK arm=img rep=x1b write_cache=write_back discard_max=4294966784
+X1B-mk HH_DISK arm=img rep=x1b dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=123 fsck_rc=0 fsck_ms=6 mount_ms=75
+X1B-mk HH arm=img rep=x1b w=df used_kib=224164 avail_kib=7494612
+X1B-mk HH arm=img rep=x1b w=w5_flock result=PASS_excluded
+X1B-mk HH arm=img rep=x1b w=w5_fcntl_ofd result=PASS_excluded
+X1B-mk HH arm=img rep=x1b w=w5_mkdirlock result=PASS_excluded
+X1B-mk HH arm=img rep=x1b w=w5_atomic_reader result=PASS reads=1858045 bad=0
+X1B-mk HH arm=img rep=x1b w=w5_relsymlink result=PASS
+X1B-mk HH arm=img rep=x1b w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=X1B-mk 0/None destroyed=True ok=True
+X1B acl_vm_aces_start=0
+X1.3b before_kill vmwp=1 aces=1
+LAUNCH label=X1.3b-hold d=1 rc=1 host_ms=35789 setup_ms=15257 setup_rc=0 vms=1 err=
+STEPRC label=X1.3b-hold None/None destroyed=False ok=False
+proxd d=1 pid=25984 killed
+X1.3b d1_killed vmwp=1 aces=0
+LAUNCH label=X1.3b-second d=2 rc=1 host_ms=164 setup_ms=na setup_rc=na vms=1 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=X1.3b-second  destroyed=None ok=None
+X1.3b after_hold_client_exit vmwp=1
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=19816 up=yes after 0s
+2026-10-20T10:07:49.715020Z  INFO proxd: Windows sandbox backend reconcile complete probed=1 orphaned_terminated=1
+X1.3b after_reconcile vmwp=0 aces=2
+LAUNCH label=X1.3b-after-reconcile d=2 rc=1 host_ms=2357 setup_ms=na setup_rc=na vms=1 err=Error: daemon error: code=internal message=setup command failed in sandbox d7fa17a2-761a-4c49-9ba0-a44d5b7c7a70 (exit Some(1), termination None); the sandbox keeps running for inspection — if it uses the recipe's managed harness folder, destroy it before relaunching; stderr tail: npm error code EI
+STEPRC label=X1.3b-after-reconcile  destroyed=None ok=None
+X1B acl_vm_aces_end=3
+proxd d=1 pid=19816 killed
+proxd d=2 pid=22912 killed
+X1B_DONE 2026-10-20T03:07:56-07:00

@@ -1,0 +1,21 @@
+== splice branch scratch/harness-image-splice-hcs (never pushed), on scratch/harness-image-splice 3d557170
+1b799af7 SCRATCH: helper proceeds without an unreadable client SID (F-7 measurement only)
+f2177919 SCRATCH: surface the helper's error chain (F-7 HRESULT)
+018566fa SCRATCH: an unreadable image still exists (M5 probe)
+9475f217 SCRATCH: open=off (M5: proxd names a file its own token cannot open)
+57c107bb SCRATCH: disk report falls back to /dev on HCS (/run is read-only rootfs there)
+ab591ddd SCRATCH: HCS lock variants (lockopen r|rw, lock=sidecar) after vmwp's sharing violation
+7ed64deb SCRATCH: harness-image splice, HCS arm (never merged, never pushed)
+
+== guest archives (assets/windows-guest/build.sh on odin, fleet-lock harness-image-hcs, ~/fleet/harness-image-hcs/)
+7ed64deb: archive sha256 72d611a7d4b664d4ce2f5ab514ae1181bca938faae4f9d80e4a7d893f8edcabf (rootdisk.vhdx 0fa4ccd7..., rootdisk.raw a25cbd8e...)
+57c107bb: archive sha256 463870d0bef25301006469b563926ea9a29ed515d3f5368153b3a94d6249bd50 (kernel e224dcfb..., rootdisk.raw a9d02bc8..., rootdisk.vhdx 7466c2fe...)  <- every sample
+
+== binaries on mjolnir (bin\<sha>\, built with PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE; Get-FileHash prefixes)
+9475f217 proxd 7977069E08A4D2FE (verifier)
+018566fa proxd 9D8BA213720DAE1A (feas, x1b, f7 first pass)
+f2177919 proxd 72548E9CD7B4B6E7 test-client 281ACC2FF7F2DD8F (F-7 re-run, ROUNDS)
+helper service binary (svc\, built from 3d557170/9475f217 trees; the helper crate is unchanged by the splice): first install 397BED79..., reinstall after Defender 34FF769B...
+
+== toolchain: rustc 1.98.0 (rust-toolchain.toml) on mjolnir; release builds 1m55s-2m53s
+1b799af7 (helper proceeds without the client SID): committed, NEVER built or run — the F-7 retry was dropped by the operator ruling (2026-10-20).

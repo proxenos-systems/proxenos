@@ -357,6 +357,9 @@ mod egress_connect;
 #[cfg(target_os = "linux")]
 mod linux;
 
+#[cfg(target_os = "linux")]
+mod reaper;
+
 // x86_64-only: the seccomp allow-list is an x86_64 syscall-number table
 // (the macro references `libc::SYS_*` constants that do not all exist on
 // aarch64). The applier is needed only by the Firecracker tier, which is

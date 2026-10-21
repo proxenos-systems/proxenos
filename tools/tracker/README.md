@@ -10,13 +10,19 @@ header grammar** the lint enforces.
 node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
+node tools/tracker/tracker.mjs triage <track>/<phase>
+                                        # one phase-owed dir's items and fates (the close triage)
 node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                         # reconcile GitHub issues to the docs (CI: tracker.yml)
 ```
 
 Corpora in scope: `docs/decisions/` and `docs/future/` (the single `SCOPES`
 switch in `tracker.mjs` gates lint, index, and sync together — a new corpus
-joins by adding its config and flipping that one list). `sync` runs from
+joins by adding its config and flipping that one list), plus one phase-owed
+corpus per `docs/prds/<track>/owed/<phase>/` dir, discovered rather than
+listed, linted and indexed but never mirrored: `sync` loads only the corpora
+whose config carries an `issue` spec, and an owed corpus has none
+(`sync.test.mjs`). `sync` runs from
 `.github/workflows/tracker.yml` (pushes to `main`, a daily cron, manual
 dispatch); locally it rides your `gh` login and `--dry-run` is read-only.
 
@@ -25,8 +31,8 @@ dispatch); locally it rides your `gh` login and `--dry-run` is read-only.
 A tracked doc's machine-read surface is its **H1 plus the metadata blockquote
 directly under it**. Everything else in the file is free.
 
-- Filename: `NNNN-<lower-kebab-slug>.md`, zero-padded 4-digit ID, unique within
-  the corpus, append-only. Digit-prefixed *directories* (e.g.
+- Filename: `NNNN-<lower-kebab-slug>.md`, zero-padded 4-digit ID (2-digit in a
+  phase-owed dir), unique within the corpus, append-only. Digit-prefixed *directories* (e.g.
   `0013-evidence/`) and `README.md` are not tracked docs.
 - H1 is the first content line and its number must equal the filename number.
 - Blockquote fields are `> **Field:** value` — colon **outside** the bold.
@@ -57,6 +63,7 @@ implementation notes, and backfill caveats live in other fields (`Ratified:`,
 > **Severity:** trivial | low | minor | moderate | medium    (required iff Kind: defect, else optional)
 > **Blocking:** <hoisted verbatim into the README index — may wrap>
 > **Resolved:** <milestone> (<YYYY-MM-DD>) — <note>          (required iff Status: Resolved)
+> **Origin:** owed/<track>/<phase>/NN    (only on a future promoted from an owed item)
 ```
 
 `Status:` is single-line as above; `Blocking:` (and the free fields) may wrap
@@ -65,6 +72,103 @@ issue mirror carry. Kind is the item's nature; Severity exists only where a
 defect-style ranking makes sense. Issue state: Open → open, Resolved →
 closed (completed), Declined → closed (not-planned); labels add `kind:*` and
 `severity:*` to the `tracker:future` + `status:*` set.
+
+### `docs/prds/<track>/owed/<phase>/` (phase-owed items)
+
+A deferral found during a phase (its reviews, its builders, its fix rounds) is
+filed here, under the phase's own path, never as `docs/future/NNNN`; it becomes
+a future only if the phase's close triage promotes it, so an untriaged
+deferral never costs a public issue. Two review-fix rules make an owed item
+the expected path, not a failure (the builder agents' "Review-fix rounds",
+operator-approved 2026-10-16): **rule A**, after a clean phase review a minor
+from a second-opinion pass is owed by default, unless it is a one-commit fix
+or contradicts a stated claim; **rule B**, a fix round makes only the simplest
+correct fix, and an optimization proposed inside it (noise suppression, a rate
+limit, a cache, a heuristic) is owed. Which bucket a gap belongs in at all is
+the plan template's §Deferrals.
+
+- **Path:** `docs/prds/<track>/owed/<phase>/NN-<lower-kebab-slug>.md`, where
+  `<phase>` is `phase-N` under every track but release-readiness, and `tN` (a
+  track, `t8`) under it; a dir of any other shape is a finding, since close
+  rules 2 and 4 each key on one shape.
+  `NN` is two digits, unique in the dir, never reused; a 100th item is refused
+  (`100-…` fails the filename rule). When two sub-PRs take the same number,
+  the one that integrates later renumbers its own item, so a number is stable
+  once it is on the phase branch.
+- **H1 and cited form:** `# owed/<track>/<phase>/NN — Title`; cite it as
+  `owed/gortyn/phase-8/07` or `owed/release-readiness/t8/07`, never `8.7` (a
+  milestone) and never a bare phase number.
+
+```
+# owed/<track>/<phase>/NN — Title
+> **Status:** Owed | Fixed | Follow-up | Accepted | Promoted
+> **Kind:** <the future Kind enum>
+> **Severity:** <the future Severity enum>                (required iff Kind: defect)
+> **Owed-because:** second-opinion | fix-optimization | cost | later-phase
+> **Filed:** YYYY-MM-DD — <source: the round, PR or builder>
+> **Fixed:** <PR or sha> (YYYY-MM-DD) — <close-text line>   (iff Status: Fixed)
+> **Follow-up:** <kickoff path | PR #N>                     (iff Status: Follow-up)
+> **Accepted:** <where the residual is stated> — <note>     (iff Status: Accepted)
+> **Promoted-to:** future/NNNN                              (iff Status: Promoted)
+```
+
+`second-opinion` is rule A, `fix-optimization` rule B; `cost` is any other gap
+too costly to fix at this stage, `later-phase` one a named later phase owns.
+Each fate field appears on its status alone. **Fixed**'s close-text line is
+the per-item one CLAUDE.md requires (what shipped, the deviation, the pin
+proved to discriminate). **Promotion** moves the content and leaves a pointer:
+the future takes the whole body plus `> **Origin:** owed/<track>/<phase>/NN`;
+the owed file keeps its header, gains `Promoted-to:`, and its body shrinks to
+one nonblank line, so every citation of the owed path still resolves. The lint
+checks both directions: `Promoted-to:` names a future whose `Origin:` names the
+item back, and every future's `Origin:` names an item promoted to it. A
+follow-up that is cut is promoted the same way, when it is cut.
+
+Each dir has a `README.md`:
+
+```
+# owed/<track>/<phase> — owed items
+> **Phase:** Open | Closed
+> **Closed-at:** X.Y.Z        (iff Phase: Closed — the close's version)
+```
+
+then the generated index region (below), one line per item: status · kind ·
+severity · owed-because, then its fate field. An owed dir's slot grid is 10
+with a margin of 10, clamped at 99 (placeholders read
+`<!-- owed/gortyn/phase-8/07: unfiled -->`).
+
+#### The close triage
+
+A phase close triages its owed items **before the capstone's evidence
+collection**, so a Fixed item's code lands before the head is pinned:
+`node tools/tracker/tracker.mjs triage <track>/<phase>` prints every item with
+its status, kind, owed-because and fate; the operator rules each fate (Fixed ·
+Follow-up · Accepted · Promoted); fixes land as ordinary sub-PRs and the fates
+in one header-only triage sub-PR into the phase branch; the bump commit sets
+the README to `Phase: Closed` and `Closed-at: <the new version>`. An item
+filed during the capstone gets a second, small pass. `lint` enforces the rest,
+with no flag to remember:
+
+1. a `Closed` dir holds no item still `Owed`;
+2. a `<track>/phase-N close` row in `docs/versioning.md`'s table, and that phase
+   dir `Closed` at the row's version, go together (a release-readiness track
+   dir has no row to match: rule 4);
+3. once `Cargo.toml`'s workspace minor is past a dir's `Closed-at`, a
+   `Follow-up` left there is a finding: mark it Fixed citing the PR, or
+   promote it. Patches between closes don't count. This keys on pre-1.0
+   minors (`docs/versioning.md`); the `1.0.0` cut must re-key it.
+4. a release-readiness track has no versioning row: the cut of the gate its
+   track row names closes it (BETA-6 / REL-9 in
+   `docs/prds/release-readiness/README.md`), and from workspace `1.0.0` on,
+   any item still `Owed` in a release-readiness dir is a finding (operator
+   ruling, 2026-10-17).
+
+The futures filed on the gortyn/phase-7 and phase-8 branches before this
+corpus existed stay futures; their phases triage them with the future
+statuses (operator ruling, 2026-10-16).
+
+`owed.test.mjs` walks the worked example, one item through each fate and a
+promotion with its tombstone, and every rule above in a throwaway repo.
 
 ## Citation lint (`cite`)
 
@@ -149,12 +253,13 @@ treat a phase that lowers it as having traded an assertion for a green.
 nonblank lines, including lazy continuations, continued paragraphs, and nested
 content. Fenced examples cannot introduce headings or terminate the checklist;
 LF and CRLF are equivalent. It checks shape, never a byte budget.
-`lint` then runs four fixture suites and fails if any fails (so CI's
+`lint` then runs six fixture suites and fails if any fails (so CI's
 `docs-tracker` job runs them; it needs `node`, `git` and `python3`):
 `node --test tools/tracker/shape.test.mjs` (this check's boundaries),
 `node --test tools/tracker/changelog.test.mjs` (the next section's),
-`node --test tools/tracker/index.test.mjs` (the slot-stable index, below)
-and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+`node --test tools/tracker/index.test.mjs` (the slot-stable index, below),
+`node --test tools/tracker/owed.test.mjs` (the phase-owed corpus, above),
+`node --test tools/tracker/sync.test.mjs` (the mirror skips it) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
 
 ## CHANGELOG fragments (`lint`)
 

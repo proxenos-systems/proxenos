@@ -792,8 +792,8 @@ Match host "*.mesh,!*$*,!*`*,!*\"*"
 /// ONE escaped stderr line, before any daemon discovery — where `known-hosts`
 /// still answers "not ours" (exit 0) for a plain name that is not a uuid
 /// (`a_non_uuid_token_answers_before_any_connect`). Each row is a token a
-/// hostile `HostName` could put into `%h` — or, `fe80::1%en0`, an operator's
-/// own name under a broader Match, refused all the same by decision.
+/// hostile `HostName` could put into `%h` — or, a zoned IPv6 link-local, an
+/// operator's own name under a broader Match, refused all the same by decision.
 #[test]
 fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
     let refused = [
@@ -809,7 +809,7 @@ fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
         "ü.mesh",
         // Not `.mesh`, and refused all the same (`HostRefusal::NotPlain`).
         "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.me\"sh",
-        "fe80::1%en0",
+        "fe80::1%en0", // private-address: fixture
     ];
     for sub in ["dial", "known-hosts"] {
         for (host, end) in refused.iter().flat_map(|h| HOST_SPELLINGS.map(|e| (*h, e))) {
@@ -1076,6 +1076,134 @@ fn dial_warns_once_about_a_stale_include_and_proceeds() {
             "{case}: known-hosts stays silent: {stderr}"
         );
     }
+}
+
+/// future/0129: the `IdentityAgent` line is frozen at `enable` time, so a
+/// daemon that restarts under another runtime directory leaves it naming
+/// nothing, and ssh then offers `.mesh` hosts no keys at all. `dial` names
+/// both doors and the command, once, and the dial itself is unchanged.
+#[cfg(unix)]
+#[test]
+fn dial_warns_about_a_moved_door_and_proceeds() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let seat = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    let before = home.path().join("before");
+    let after = home.path().join("after");
+    for dir in [&state, &before, &after] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let state_arg = state.to_str().unwrap();
+    let include = home.path().join(".ssh/config.d/proxenos");
+    let discover = |runtime: &Path| {
+        let ipc = runtime.join("proxenos-501.sock");
+        std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+        ipc
+    };
+
+    // The door proxd opened under `before`, as `enable` saw it.
+    discover(&before);
+    let door = before.join("proxenos-501-agent.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&door).unwrap();
+    std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let live = std::fs::read_to_string(&include).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--force"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let commented = std::fs::read_to_string(&include).unwrap();
+    // The executable `enable` names, for the stale-template case.
+    let open = live.find("ProxyCommand \"").unwrap() + "ProxyCommand \"".len();
+    let this_exe = &live[open..open + live[open..].find('"').unwrap()];
+    let flags = format!(" --state-dir \"{state_arg}\"");
+    let stale = pre_fix_include(this_exe, &flags, Some(door.to_str().unwrap()));
+    let moved = after.join("proxenos-501-agent.sock");
+    // (the paths it names, the command it ends with)
+    type WarningLine = (Vec<String>, String);
+    // Each warning line is pinned by what it must NAME and the command it ends
+    // with, never by its prose, so a re-word touches no test.
+    let moved_line = (
+        vec![
+            include.display().to_string(),
+            door.display().to_string(),
+            moved.display().to_string(),
+        ],
+        format!(
+            "re-run: proxenos-ssh{flags} enable --force --identity-agent \
+             (or `enable --force` without the flag to drop the line)"
+        ),
+    );
+    let stale_line = |tail: &str| {
+        (
+            vec!["was written by an earlier proxenos-ssh".to_owned()],
+            format!("re-run: proxenos-ssh{flags} enable --identity-agent{tail}"),
+        )
+    };
+
+    // (case, the include, the runtime dir proxd now runs under, the warning lines)
+    let cases: [(&str, &str, &Path, Vec<WarningLine>); 5] = [
+        ("moved", &live, &after, vec![moved_line.clone()]),
+        ("not moved", &live, &before, vec![]),
+        ("no live line", &commented, &after, vec![]),
+        // A plain `enable` cannot update to another door, so the stale line
+        // asks for `--force` too: both lines name one command.
+        (
+            "stale and moved",
+            &stale,
+            &after,
+            vec![stale_line(" --force"), moved_line],
+        ),
+        ("stale, not moved", &stale, &before, vec![stale_line("")]),
+    ];
+    for (case, text, runtime, warnings) in cases {
+        std::fs::write(&include, text).unwrap();
+        let ipc = discover(runtime);
+        let dial = ["--state-dir", state_arg, "dial", "--", seat];
+        let (code, stdout, stderr) = run_with_home(home.path(), &dial);
+        assert_eq!(code, 255, "{case}: {stderr}");
+        assert!(stdout.is_empty(), "{case}");
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines.len(), warnings.len() + 1, "{case}: {stderr}");
+        assert!(
+            lines[warnings.len()].contains(&format!("connect to proxd at {}", ipc.display())),
+            "{case}: the dial proceeds to the connect: {stderr}"
+        );
+        for (line, (names, tail)) in lines.iter().zip(&warnings) {
+            assert!(
+                line.starts_with("proxenos-ssh: warning: "),
+                "{case}: {line}"
+            );
+            for name in names {
+                assert!(line.contains(name.as_str()), "{case}: {line} names {name}");
+            }
+            assert!(line.ends_with(tail.as_str()), "{case}: {line} !~ {tail}");
+        }
+        let known = ["--state-dir", state_arg, "known-hosts", "--", seat];
+        let (_, _, stderr) = run_with_home(home.path(), &known);
+        assert!(
+            !stderr.contains("warning"),
+            "{case}: known-hosts stays silent: {stderr}"
+        );
+    }
+
+    // No discovery file: nothing to compare, and the dial names the file.
+    std::fs::write(&include, &live).unwrap();
+    let empty = home.path().join("no-daemon");
+    std::fs::create_dir_all(&empty).unwrap();
+    let dial = ["--state-dir", empty.to_str().unwrap(), "dial", "--", seat];
+    let (code, _, stderr) = run_with_home(home.path(), &dial);
+    assert_eq!(code, 255, "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "silent: {stderr}");
+    assert!(stderr.contains("socket-path"), "{stderr}");
 }
 
 /// `render_include` as 0.27.0 through 0.29.0 wrote it (the gortyn/4.4

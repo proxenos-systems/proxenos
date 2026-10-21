@@ -130,18 +130,15 @@ fn ensure_default_config() -> Result<(), AppError> {
     let state_dir = proxenos_store::default_state_dir()
         .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?;
     let path = state_dir.join("config.toml");
-    if path.exists() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(&state_dir)
-        .map_err(|e| AppError::local("io", format!("create state dir: {e}")))?;
     let body = format!(
         "# Proxenos daemon launch defaults (written by the control-plane app, v1.0/8.6).\n\
          # A CLI flag or PROXENOS_* env still overrides these; edit freely.\n\
          http_listen = \"{DEFAULT_HTTP_LISTEN}\"\n",
     );
-    std::fs::write(&path, body)
-        .map_err(|e| AppError::local("io", format!("write {}: {e}", path.display())))
+    // The guarded writer, like every app write to this file: the lock, an
+    // atomic rename (never an empty config after a crash), and a dangling
+    // link refused rather than written through. An existing file stays.
+    crate::config_write::create_if_absent(&path, &body)
 }
 
 fn enable() -> Result<(), AppError> {

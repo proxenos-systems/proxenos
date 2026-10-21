@@ -1,0 +1,8 @@
+2026-10-14T05:45:11Z proxd pid 2018346 socket /home/dustin/l41/B/run/proxenos-1000.sock
+2026-10-14T05:45:11Z fresh-1: omitted --harness
+2026-10-14T05:45:13Z fresh-2: relaunch after fresh-1's destroy
+2026-10-14T05:45:19Z pair-A: explicit --harness, holds until release-P
+2026-10-14T05:45:21Z pair-B: the SAME explicit input
+2026-10-14T05:45:21Z pair-B-omitted: the default path while A holds
+2026-10-14T05:45:22Z release-P touched
+2026-10-14T05:45:29Z proxd 2018346 stopped

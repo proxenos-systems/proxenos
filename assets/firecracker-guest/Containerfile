@@ -46,8 +46,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # own /tmp/tmux-0/, on the /tmp tmpfs mounted at boot like /run/proxenos), so a
 # closed terminal detaches instead of hanging the work up; the terminfo covers
 # the $TERM values the CLI forwards. The same package line as the AVF guest
-# and the Linux base image. `--no-install-recommends` keeps
-# firmware/busybox-init out.
+# and the Linux base image. `e2fsprogs` (release-readiness harness image): the
+# entrypoint formats (`mke2fs`, on the host's `new` only) and checks
+# (`e2fsck -p`) the recipe's harness image before mounting it.
+# `--no-install-recommends` keeps firmware/busybox-init out.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -56,6 +58,7 @@ RUN apt-get update \
         openssh-client \
         tmux \
         ncurses-term \
+        e2fsprogs \
  && rm -rf /var/lib/apt/lists/*
 
 # Git's SSH transport must be runnable in the packaged rootfs.

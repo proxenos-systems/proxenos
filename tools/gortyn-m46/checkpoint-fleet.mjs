@@ -261,7 +261,7 @@ function selfTest() {
   let checks = 0;
   const K = SEAT_UUIDS["odin-dev"];
   const base = ["--tier", "avf", "--test-client", "tc", "--state-dir", "sd", "--forward-seat", K,
-    "--frigg-lan", "192.168.1.21", "--workspace", "/ws", "--harness", "/hs", "--exec-key", "agent-fwd-control-2026-09.pub", "--out-dir", "o"];
+    "--frigg-lan", "192.0.2.21", "--workspace", "/ws", "--harness", "/hs", "--exec-key", "agent-fwd-control-2026-09.pub", "--out-dir", "o"];
 
   const cfg = parseConfig([...base, "--n", "3"]);
   assert.equal(cfg.register, "virtualized"); checks++;
@@ -273,7 +273,7 @@ function selfTest() {
   const ra = registerArgv(cfg);
   assert.deepEqual(ra.slice(ra.indexOf("--tier"), ra.indexOf("--tier") + 2), ["--tier", "virtualized"]); checks++;
   assert.equal(ra[ra.indexOf("--agent-forward") + 1], K); checks++;
-  assert.equal(ra[ra.indexOf("--ssh") + 1], "192.168.1.21:22"); checks++;
+  assert.equal(ra[ra.indexOf("--ssh") + 1], "192.0.2.21:22"); checks++;
 
   // checkDescriptor: a wrong tier / no brokering / wrong target / no id refuse.
   const ID = "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11";
@@ -287,12 +287,12 @@ function selfTest() {
   // --ssh-opt: one KEY=VALUE word each, spliced into every step in order.
   {
     const withOpt = parseConfig([...base, "--ssh-opt", "UserKnownHostsFile=/workspace/known_hosts", "--ssh-opt", "LogLevel=ERROR"]);
-    assert.match(execStep(withOpt), /ConnectTimeout=20 -o UserKnownHostsFile=\/workspace\/known_hosts -o LogLevel=ERROR -p 22 core@192\.168\.1\.21 true$/); checks++;
+    assert.match(execStep(withOpt), /ConnectTimeout=20 -o UserKnownHostsFile=\/workspace\/known_hosts -o LogLevel=ERROR -p 22 core@192\.0\.2\.21 true$/); checks++;
     assert.throws(() => parseConfig([...base, "--ssh-opt", "ProxyCommand=sh -c x"]), /not one KEY=VALUE word/); checks++;
     assert.throws(() => parseConfig([...base, "--ssh-opt", "X=$(id)"]), /not one KEY=VALUE word/); checks++;
     assert.deepEqual(trustSources(withOpt, "/home/core"), ["/home/core/.ssh/known_hosts", "/etc/ssh/ssh_known_hosts", "/ws/known_hosts"]); checks++;
-    assert.equal(hostToken("192.168.1.21", 22), "192.168.1.21"); checks++;
-    assert.equal(hostToken("192.168.1.21", 2222), "[192.168.1.21]:2222"); checks++;
+    assert.equal(hostToken("192.0.2.21", 22), "192.0.2.21"); checks++;
+    assert.equal(hostToken("192.0.2.21", 2222), "[192.0.2.21]:2222"); checks++;
   }
 
   // checkHostKeys: exact scan, non-empty trust, no stray trusted key.
@@ -300,7 +300,7 @@ function selfTest() {
   assert.equal(FRIGG.length, 3, "the committed facts carry frigg's three host keys"); checks++;
   const OTHER = "SHA256:2CjrSgAi011ZaKT3pGP/K/FMJAnvszOYZ//O14I/qu8";
   {
-    const token = "192.168.1.21";
+    const token = "192.0.2.21";
     checkHostKeys({ token, scanned: [...FRIGG].sort(), trusted: [FRIGG[0]], expected: FRIGG }); checks++;
     assert.throws(() => checkHostKeys({ token, scanned: [], trusted: [FRIGG[0]], expected: FRIGG }), /no host keys — is frigg's flip reverted/); checks++;
     assert.throws(() => checkHostKeys({ token, scanned: [OTHER], trusted: [FRIGG[0]], expected: FRIGG }), /not frigg's three recorded host keys/); checks++;
@@ -322,9 +322,9 @@ function selfTest() {
     const order = [];
     const runShim = (a) => {
       order.push(a[0] === "tc" ? a[3] : a[0]);
-      if (a[0] === "ssh-keyscan") return { status: 0, stdout: "192.168.1.21 ssh-ed25519 AAAA\n", stderr: "" };
-      if (a[0] === "ssh-keygen" && a.includes("-F")) return a.includes(join(home, ".ssh", "known_hosts")) ? { status: 0, stdout: `192.168.1.21 ED25519 ${FRIGG[1]}\n`, stderr: "" } : { status: 1, stdout: "", stderr: "" };
-      if (a[0] === "ssh-keygen") return { status: 0, stdout: FRIGG.map((f) => `256 ${f} 192.168.1.21 (X)`).join("\n"), stderr: "" };
+      if (a[0] === "ssh-keyscan") return { status: 0, stdout: "192.0.2.21 ssh-ed25519 AAAA\n", stderr: "" };
+      if (a[0] === "ssh-keygen" && a.includes("-F")) return a.includes(join(home, ".ssh", "known_hosts")) ? { status: 0, stdout: `192.0.2.21 ED25519 ${FRIGG[1]}\n`, stderr: "" } : { status: 1, stdout: "", stderr: "" };
+      if (a[0] === "ssh-keygen") return { status: 0, stdout: FRIGG.map((f) => `256 ${f} 192.0.2.21 (X)`).join("\n"), stderr: "" };
       if (a.includes("register")) return { status: 0, stdout: JSON.stringify(good), stderr: "" };
       if (a.includes("launch")) {
         launchedWith = a[a.indexOf("launch") + 1];

@@ -68,10 +68,12 @@ macOS modules and vice-versa):
   `destroy` and `reconcile_at_startup` stay inherent methods on the four
   concrete backends.
 - `backend/native_linux.rs` (+ `oci_spec.rs`, `seccomp.rs`, `landlock.rs`,
-  `supervisor_task.rs`, `kernel_features.rs`) — the `libcontainer`/`youki`
-  container backend (4.4): rootless-by-default via the systemd user cgroup
-  manager (ADR 0008), root the auto-detected fallback; an allow-list
-  seccomp profile + landlock RO/RW path partitioning.
+  `supervisor_task.rs`, `kernel_features.rs`, `host_posture.rs`) — the
+  `libcontainer`/`youki` container backend (4.4): rootless via the systemd
+  user cgroup manager (ADR 0008), root mode unsupported for this release; the
+  host posture (mode, guarantee, typed `unavailable` refusals) in
+  `host_posture.rs`; an allow-list seccomp profile + landlock RO/RW path
+  partitioning.
 - `backend/native_macos_vm.rs` (+ `vm_supervisor_task.rs`) — the AVF VM
   backend (4.5): boots a Debian-trixie guest reached over vsock (port
   52000). `Bind` mounts become virtio-fs shares, `Tmpfs` a guest tmpfs, and

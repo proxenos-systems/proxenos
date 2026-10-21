@@ -80,6 +80,8 @@ tracing-subscriber = { workspace = true, optional = true }
 # ClientRequest construction in the migrated relay-gate tests (post-handshake
 # request shape); test-tree only, exactly as in the spike.
 http = "1"
+# Signs a voucher of a tier `mint_voucher` refuses (the rule-1 test).
+p256 = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 

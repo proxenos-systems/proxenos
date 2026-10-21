@@ -28,6 +28,10 @@
 //! - [`service_guid_for_port`] — the Hyper-V VSOCK service-GUID template
 //!   (`52000 -> 0000cb20-facb-11e6-bd58-64006a7986d3`).
 //! - [`HcsError`] — the crate error type (HRESULT + result document).
+//! - The recipe's harness image (release-readiness harness image): the pure
+//!   [`vm_account_sid`], [`image_sddl`], [`image_sweep_candidates`] and
+//!   [`ImageError`] on every platform; `create_virtual_disk`, `ImageLock` (the
+//!   lock, the adopt checks, the per-VM ACE) and `file_owner_sid` on Windows.
 //!
 //! # Cross-platform shape
 //!
@@ -39,12 +43,18 @@
 
 mod document;
 mod error;
+mod image;
 mod service;
 
 pub use document::{
-    ComputeSystemDocument, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES, scoped_dacl,
+    ComputeSystemDocument, DiskAttachment, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
+    document_disk_attachments, scoped_dacl,
 };
 pub use error::HcsError;
+pub use image::{
+    IMAGE_LOCK_OFFSET, ImageError, image_sddl, image_sweep_candidates, is_vm_account_sid,
+    vm_account_sid,
+};
 pub use service::service_guid_for_port;
 
 #[cfg(target_os = "windows")]
@@ -53,6 +63,8 @@ mod compute_system;
 mod hvsocket;
 #[cfg(target_os = "windows")]
 mod identity;
+#[cfg(target_os = "windows")]
+mod virtual_disk;
 
 #[cfg(target_os = "windows")]
 pub use compute_system::ComputeSystem;
@@ -60,3 +72,5 @@ pub use compute_system::ComputeSystem;
 pub use hvsocket::{AcceptFault, HvSocketListener, OwnedHvSocket, classify_accept_error};
 #[cfg(target_os = "windows")]
 pub use identity::current_user_sid;
+#[cfg(target_os = "windows")]
+pub use virtual_disk::{ImageLock, create_virtual_disk, file_owner_sid};

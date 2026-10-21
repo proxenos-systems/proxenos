@@ -96,6 +96,14 @@ links here rather than carrying the detail inline.
   `PROXENOS_LIVE_PTY_TESTS` until a privileged/matching lane can reproduce and
   fix it; detail in `docs/future/0052-rootless-hosted-ci-pty-substrate.md`. See
   `docs/decisions/0008-rootless-by-default.md`.
+  **Status (release-readiness T7d, 2026-10-15):** (1), (2) and (4) are closed:
+  the startup posture line, `proxenos-doctor sandbox` and the typed `unavailable`
+  refusals; the privilege audit and the root-mode docs in
+  `docs/architecture/linux-packaging.md`. (3) **Accepted risk (operator,
+  2026-10-15):** root mode has no privileged CI lane; root is descoped for this
+  release, so the gap covers no supported mode; `future/0276`. (5) **Accepted
+  risk (operator, 2026-10-15):** the hosted-CI in-container PTY substrate gap stays
+  a documented limitation; `future/0052`.
 - **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
   M12.5b)** — **credential-vault half DISCHARGED at byzantion/7.2** (2026-07-13):
   `keyring`'s `windows-native` feature is on, the Windows daemon boots
@@ -346,8 +354,10 @@ links here rather than carrying the detail inline.
   lane, required by classic protection beside `windows`/`linux`/`macos` and by
   the queue's ruleset); the queue itself is a repository
   ruleset, an operator-owned setting, and turning it off restores direct
-  merges. `push: main` stays because it carries the bundle producers, whose
-  push run `tools/release/verify-close.sh` judges. `preflight` stays so that
+  merges. `push: main` stays because it carried the bundle producers, whose
+  push run `tools/release/verify-close.sh` judged (since 2026-10-14 the
+  producers run on a `workflow_dispatch` on `main` instead, and the push run
+  keeps the optimized AppImage and main's cache saves). `preflight` stays so that
   push does not re-run the lanes: it skips them when a `merge_group` run's
   latest `ci-gate` passed for that exact commit, or, failing that (no queue,
   or the API cannot say), when the merge tree equals the PR head's; anything
@@ -648,11 +658,16 @@ links here rather than carrying the detail inline.
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
   promise. **CI enforces it since release-readiness T9b (2026-10-12):** the
   required `msrv` job (ci-gate) runs `cargo +1.91.0 check --workspace
-  --locked` at the root and in `ee/`. It proves compilation only, on Linux:
-  not the tests, the `desktop` feature, macOS or Windows. Because of
-  `--locked`, only a PR that edits a lockfile can break it, and that PR goes
-  red itself. The two ways out are to hold the dependency back or to raise
-  `rust-version` in that PR, and raising it is the operator's ruling.
+  --locked` at the root and in `ee/`. Since 2026-10-14 (operator ruling) it
+  skips pull requests: it runs on queue entries and on a push to main that
+  `preflight` could not prove tested (a direct merge, the queue-off
+  rollback), and ci-gate accepts it skipped on a pull request and under the
+  push-skip rule (a push whose tree the queue or the PR already tested). It
+  proves compilation only, on Linux: not the tests, the `desktop` feature,
+  macOS or Windows. Because of `--locked`, only a PR that edits a lockfile
+  can break it, and that PR's queue entry goes red. The two ways out are to
+  hold the dependency back or to raise `rust-version` in that PR, and raising
+  it is the operator's ruling.
   **The canary was RED on both lanes the first time it ran (2026-08-20)**, and
   this is the open item it found: beta 1.99.0-beta.1 raises
   `clippy::double_must_use` in both workspaces, originating inside the
@@ -701,17 +716,38 @@ links here rather than carrying the detail inline.
        sizes identical. Observation, not cause: the prior same-host
        reproducibility validation ran on a machine whose Docker layer cache
        could have supplied identical rootfs layers to both runs, and two
-       fresh CI builders share no cache. The discriminating control — two
-       fresh (`--no-cache`) same-host native builds — has NOT been run;
-       until it has, whether the variance is emulation-introduced or latent
-       in the recipe is undetermined.
+       fresh CI builders share no cache.
+     - **The discriminating control (run 2026-10-17, release-readiness/T9,
+       on thor, Docker Desktop 29.8.2, native arm64, tree `36116b62`).** Two
+       back-to-back `--no-cache` builds differ exactly as the CI pair did:
+       `initrd.img` (`28622a15…`, 17,296,748 B vs `33e37c34…`, 17,296,749 B)
+       and `rootdisk.raw` (`5e78c7e6…` vs `0be6805a…`); `vmlinuz`
+       (`56c8140b…`) identical. A cache-warm pair right after is
+       byte-identical (archive `5746d072…` twice). So the variance is latent
+       in the recipe under a cold layer cache, NOT introduced by emulation.
+       The cold pair's per-file diff (debugfs `rdump`, `diff -rq`, `ea_list`)
+       has ONE differing rootdisk file, `/etc/machine-id` (written at
+       package install), and no xattrs; the two initrds unpack to identical
+       trees and first differ at byte 11, the newc cpio header's inode
+       number. The initrd is generated by initramfs-tools during the
+       Containerfile's kernel install, where `SOURCE_DATE_EPOCH` is unset;
+       trixie's `mkinitramfs` (0.148.4) passes `cpio --reproducible` only
+       when it is set. `--no-cache` is not a full cold build: the base
+       images pulled by digest stay local, which is intended. No fix is
+       made here. The operator ruled on 2026-10-18 (paraphrased) that
+       release images get the recipe fix (the machine-id and the initrd;
+       `owed/release-readiness/t9/02`), not an arm64 runner.
      Consequence: the per-merge dev-bundle lane may trust emulated images —
      each bundle's image is self-consistent and SHA-256-validated at runtime
      unpack, and the functional proof above covers boot + exec — but **for a
-     tagged release the byte-honesty half stays open**: run the
-     discriminating control, then either fix the variance or amend the
-     reproducibility contract (`docs/build/base-image.md`) before trusting a
-     tag. The arm64-native-runner alternative also remains priceable.
+     tagged release the byte-honesty half stays open**: the control has run
+     (above), and `docs/build/base-image.md` now states the measured
+     same-host, cache-warm contract; before trusting a tag, fix the recipe
+     (`owed/release-readiness/t9/02`, as ruled) and build the tag under the
+     ruled mirror policy: a `snapshot.debian.org` pin for the tag's build,
+     or its shas published within the mirror window (2026-10-18; dev builds
+     stay unpinned). The control shows an arm64 runner would not remove
+     the variance by itself.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped
@@ -749,6 +785,26 @@ links here rather than carrying the detail inline.
   line leak the replacement. (`homelab-iac` itself stays private as-is; if
   pieces of it ever graduate into a public platform-style repo, that happens
   well after this gate and under these same rules.)
+
+  **As-built: the lint, ahead of the scrub (release-readiness T9,
+  2026-10-15).** `scripts/check-private-addresses.py`, run as a self-test and
+  then a tree check in CI's `agent-hooks` job, refuses a NEW private-network
+  literal (RFC1918, CGNAT, link-local, ULA) in any tracked text file. It is a
+  ratchet: `scripts/private-address-allowlist.tsv` lists each file that
+  carries one today, with its exact count, a digest of WHICH literals (so one
+  cannot be swapped for a new-topology address) and a reason (evidence, PRD
+  and runbook prose). A count can only fall, and the scrub re-pins locally
+  and shrinks the list. Per
+  the operator's ruling the same day, existing evidence keeps its addresses
+  until the re-number, while code and new evidence may not carry one. Code
+  and tool fixtures moved to documentation ranges or carry the inline
+  `private-address: fixture` marker. The commit-msg and pre-push hooks run
+  the same check on new commit messages (pre-push re-reads each pushed
+  commit's message, skipping those already on `origin/main`) and on added
+  lines. They also read a LOCAL,
+  untracked denylist of public infrastructure addresses, which a tracked
+  lint cannot list without publishing it. Its populator, and the
+  private-repo-reference rule, wait for the infra move (`future/0283`).
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
@@ -1121,8 +1177,8 @@ links here rather than carrying the detail inline.
      script normalizes it with jq, and two pinned-epoch runs of one commit
      still give one sha256. The document covers the whole workspace, a
      superset of the staged binaries (operator ruling). Local packaging keeps
-     the fallback. Producers run on main pushes only, so the first real SPDX
-     bundle is observed after merge. The original item, for the record:
+     the fallback. Producers run on main only (on a `workflow_dispatch` since
+     2026-10-14), so the first real SPDX bundle is observed after merge. The original item, for the record:
      `scripts/package-proxd-bundle.sh:168-183` writes an SPDX SBOM only when
      `cargo-sbom` is on `PATH`, and falls back to shipping `Cargo.lock`
      otherwise. No workflow installs it, so every CI bundle's "SBOM" today is
@@ -1157,16 +1213,28 @@ links here rather than carrying the detail inline.
        in the daemon and the doctor alike.
      - What the seat still provides: read-write `/dev/kvm` only, which is the
        host's own posture.
-  2. **The rootdisk is not byte-reproducible**
-     ([future/0183](future/0183-the-firecracker-rootdisk-differs-on-every-build.md)).
-     Two builds of one tree on Odin (2026-10-01) gave the same `vmlinux`
-     (`d3ecb779…`, the doc baseline) and different `rootdisk.ext4` bytes.
-     Exactly one file differed: the `proxenos-agent-entrypoint` binary, whose
-     compile varies from run to run. The inode timestamps are pinned already.
-     So each bundle carries a different archive sha, and a seat re-unpacks
-     ~540 MB into `<state_dir>/firecracker-guest/` on every update. This is
-     the Firecracker half of the open byte-honesty question in the
-     `release.yml` item above.
+  2. **The rootdisk was not byte-reproducible on Odin**
+     ([future/0183](future/0183-the-firecracker-rootdisk-differs-on-every-build.md),
+     Resolved 2026-10-18). Two builds of one tree on Odin (2026-10-01) gave
+     the same `vmlinux` (`d3ecb779…`, the doc baseline) and different
+     `rootdisk.ext4` bytes, and a per-file diff blamed the entrypoint. As
+     measured by release-readiness/T9 (2026-10-17): the entrypoint is
+     identical build to build on Odin today (`ce5b2a86…` in two hand builds
+     and four images; the 2026-10-01 difference did not reproduce and has no
+     attributed cause). The variance was `mkfs.ext4 -d` copying the
+     builder container's SELinux label, with its per-run random MCS
+     categories, into every inode — invisible to `diff -rq`. `-E
+     no_copy_xattrs` fixes it (two builds then identical; the Windows guest
+     shares the recipe and the fix). Hosted CI never had it: no SELinux,
+     and the `guest-image-firecracker` job printed one archive sha
+     (`d869c867…`) in all six runs of three commits (2026-10-16,
+     07:08–10:11 UTC). What moves a CI guest's sha, so a seat's re-unpack:
+     an image input; and, inferred rather than measured CI against CI, the
+     trixie mirror between two CI builds (curl and libexpat differ between
+     the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
+     pair). A change in the hosted runner's own tools (`cc`, `tar`, `zstd`,
+     podman) is unmeasured (`owed/release-readiness/t9/03`). This is the Firecracker half of the
+     open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the
      archive is already `zstd -19` and the bundle's own compression gains
      nothing on it. The VMM adds ~1.2 MB. The AppImage download grows the same
