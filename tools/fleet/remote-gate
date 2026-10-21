@@ -160,13 +160,34 @@ if [[ "$FLEET_LOCK" != 0 ]]; then
 fi
 
 echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}$([[ "$FLEET_LOCK" != 0 ]] && printf '  (serialized promotion)')"
-# -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
+# -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote
+# (ssh puts a local terminal in raw mode and sends ^C over; the box's fleet-lock
+# forwards it to the gate's process group).
 # No CARGO_TARGET_DIR override: the synced FLEET_LINUX_DIR already isolates this build
 # from any native checkout, and overriding it makes tests that look for fixture
 # build-artifacts at their in-tree target/ (the musl seccomp-probe) silently skip.
+# Backgrounded and waited on so a signal to THIS process (a harness stopping
+# its task, `kill <pid>`) reaches ssh: run in the foreground, bash defers the
+# trap until ssh exits, i.e. until the remote gate finishes on its own. ssh
+# exiting on TERM closes the session, and the box's fleet-lock gets SIGHUP and
+# stops the gate's process group before releasing (owed t9/07, traced on odin
+# 2026-10-21: a TERM'd ssh delivered that HUP at once). `0<&0` keeps the
+# terminal on ssh's stdin: a background command otherwise gets /dev/null.
+# Not covered: a client that dies without exiting cleanly (this process
+# SIGKILLed, the laptop asleep, the VPN gone) — the box may see no hangup, and
+# its gate holds the lock until it ends (fleet-lock's busy message says so).
 set +e
-ssh -tt "$FLEET_LINUX_HOST" "cd ${stage_q}; ${toolchain} exec ${runner}"
+ssh -tt "$FLEET_LINUX_HOST" "cd ${stage_q}; ${toolchain} exec ${runner}" 0<&0 &
+ssh_pid=$!
+trap 'kill -TERM "$ssh_pid" 2>/dev/null' INT TERM HUP
+wait "$ssh_pid"
 gate_status=$?
+# A trapped signal returns `wait` early; keep waiting for ssh's own status. The
+# job table, not `kill -0`: once reaped, ssh's pid can be reused.
+while jobs -p | grep -qx "$ssh_pid"; do
+  wait "$ssh_pid"
+  gate_status=$?
+done
 set -e
 cleanup_staged_upload
 trap - EXIT INT TERM HUP
