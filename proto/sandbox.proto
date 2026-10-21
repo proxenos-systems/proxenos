@@ -23,8 +23,11 @@ message SandboxSpecProto {
   string label = 8;
   string name_hint = 9;
   // Launch-established provenance, persisted in spec_payload. The raw create
-  // IPC door clears client-supplied values; only recipe_launch sets this.
+  // IPC door clears client-supplied values of BOTH fields; only recipe_launch
+  // sets them. Field 12 (release-readiness T13, 0268 R-5): the launching
+  // recipe's stable id, which the approval sheet looks the recipe up by.
   string recipe_content_hash = 11;
+  string recipe_id = 12;
   // Present iff `networking == NETWORKING_MODE_DNS_ALLOW_LIST`;
   // decoder rejects mismatches as a typed codec error. The proto
   // message lives in `capabilities.proto` so the on-the-wire shape
@@ -80,6 +83,12 @@ message MountProto {
     // Append-only oneof; tags 1-3 are frozen.
     InferenceSocketMountProto inference_socket = 4;
     AgentSocketMountProto agent_socket = 5;
+    // release-readiness harness image: the recipe's harness image, attached
+    // as the guest's second writable block device. Launch-established like
+    // `SandboxSpecProto.recipe_id`: only recipe_launch produces it, and the
+    // decoder refuses it, so the raw create door cannot name one. Encoded so
+    // the persisted spec (`sandboxes.spec_payload`) matches backend truth.
+    HarnessImageMountProto harness_image = 6;
   }
 }
 
@@ -95,6 +104,13 @@ message TmpfsMountProto {
 }
 
 message DaemonSocketMountProto {}
+
+message HarnessImageMountProto {
+  // The image file on the host: `<collection>/<recipe id>/harness_image`
+  // (`.vhdx` on HCS).
+  string image = 1;
+  string guest = 2;
+}
 
 message InferenceSocketMountProto {}
 

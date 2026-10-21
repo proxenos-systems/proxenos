@@ -75,6 +75,13 @@ pub mod fc_supervisor_task;
 #[cfg(target_os = "linux")]
 pub mod firecracker;
 pub mod gate;
+// The recipe's harness image, host side (release-readiness harness image):
+// the shared format/token half and the Unix open/check/lock.
+pub(crate) mod harness_image;
+// T7d (ADR 0008 decision 3): the container tier's mode/guarantee classifier.
+// Platform-neutral so every lane pins its table; `proxenos-doctor` compiles
+// the same file via `#[path]`.
+pub mod host_posture;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
 #[cfg(target_os = "linux")]
@@ -209,6 +216,194 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Whether this host's cgroup v2 accounts swap per cgroup. The sandbox
+/// cgroups' swap ceiling (future/0181) is written only when it does: on a
+/// kernel booted with `swapaccount=0` or `cgroup.memory=noswap`, or built
+/// without swap, no cgroup has `memory.swap.max`, and libcgroups' write of it
+/// fails the whole container create or VMM placement (it opens the file
+/// without creating it). There a memory limit caps RAM only, which
+/// [`warn_once_if_no_cgroup_swap_accounting`] says at startup.
+///
+/// A cgroup answer is cached for the process life. Without one (no
+/// memory-enabled first-level cgroup yet, e.g. a non-systemd root host before
+/// its first sandbox), the kernel's own signals decide and the answer is NOT
+/// cached, so the next call re-probes and the first sandbox's cgroup becomes
+/// the evidence. A failed create leaves that evidence: libcgroups 0.6.0
+/// removes only the leaf cgroup, never the memory-enabled `/proxenos` or
+/// `/proxenos-vm` above it, so a wrong presumption fails only the first
+/// create per boot (and any racing it), whose error says so
+/// (`presumed_swap_note`).
+#[doc(hidden)]
+#[cfg(target_os = "linux")]
+pub fn host_has_cgroup_swap_accounting() -> bool {
+    static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_swap_accounting(&PROBE, &NO_SWAP_ACCOUNTING_WARNED, || {
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        let swap_built_in = std::path::Path::new("/proc/swaps").exists();
+        swap_accounting(
+            std::path::Path::new("/sys/fs/cgroup"),
+            &cmdline,
+            swap_built_in,
+        )
+    })
+}
+
+/// One no-swap-accounting WARN per process, whether the startup check or
+/// later evidence finds it.
+#[cfg(target_os = "linux")]
+static NO_SWAP_ACCOUNTING_WARNED: std::sync::Once = std::sync::Once::new();
+
+/// [`host_has_cgroup_swap_accounting`] over its cache: evidence is cached,
+/// and evidence of NO accounting WARNs when it lands. The startup WARN cannot
+/// cover a host whose answer was presumed at construction and only later
+/// proved false.
+#[cfg(target_os = "linux")]
+fn cached_swap_accounting(
+    cache: &std::sync::OnceLock<bool>,
+    warned: &std::sync::Once,
+    probe: impl FnOnce() -> SwapAccounting,
+) -> bool {
+    if let Some(answer) = cache.get() {
+        return *answer;
+    }
+    match probe() {
+        SwapAccounting::Evidence(answer) => {
+            let answer = *cache.get_or_init(|| answer);
+            if !answer {
+                warned.call_once(warn_no_cgroup_swap_accounting);
+            }
+            answer
+        }
+        SwapAccounting::Presumed(answer) => answer,
+    }
+}
+
+/// The context a failed create adds when it wrote a swap ceiling on a
+/// presumed answer and the host now has evidence of no swap accounting: the
+/// failure is most likely that write, and a retry uses the evidence. Empty
+/// otherwise.
+#[cfg(target_os = "linux")]
+pub(crate) fn presumed_swap_note(swap_written: bool, accounting_now: bool) -> &'static str {
+    if swap_written && !accounting_now {
+        " (this host's per-cgroup swap accounting was presumed, and the failed create shows \
+         it has none: a retry runs without the swap ceiling, future/0181)"
+    } else {
+        ""
+    }
+}
+
+/// The probe's answer and whether a cgroup proved it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SwapAccounting {
+    /// A memory-enabled first-level cgroup showed it: cacheable.
+    Evidence(bool),
+    /// No such cgroup: decided from the kernel's command line and whether it
+    /// has swap at all; probe again next time.
+    Presumed(bool),
+}
+
+/// The probe over a cgroup v2 root: a first-level cgroup with the memory
+/// controller enabled has `memory.max`, and `memory.swap.max` beside it iff
+/// the kernel accounts swap per cgroup. With no such cgroup, swap accounting
+/// is presumed on unless the kernel was booted with `swapaccount=0` or
+/// `cgroup.memory=noswap` (in its comma list) or has no swap built in
+/// (`/proc/swaps` absent).
+#[cfg(target_os = "linux")]
+pub(crate) fn swap_accounting(
+    root: &std::path::Path,
+    cmdline: &str,
+    swap_built_in: bool,
+) -> SwapAccounting {
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.join("memory.max").exists() {
+                return SwapAccounting::Evidence(dir.join("memory.swap.max").exists());
+            }
+        }
+    }
+    SwapAccounting::Presumed(swap_built_in && !kernel_cmdline_disables_swap_accounting(cmdline))
+}
+
+/// Whether the kernel's command line turns per-cgroup swap accounting off,
+/// read as the kernel reads it: only the parameters before `--` (the rest is
+/// init's), the LAST `swapaccount=` as a kernel boolean (`0`, `n`, `f`,
+/// `off`, any case, mean off), and `noswap` among any `cgroup.memory=`
+/// options, quotes stripped.
+#[cfg(target_os = "linux")]
+fn kernel_cmdline_disables_swap_accounting(cmdline: &str) -> bool {
+    let mut swapaccount = None;
+    let mut noswap = false;
+    for tok in cmdline.split_whitespace().take_while(|t| *t != "--") {
+        if let Some(v) = tok.strip_prefix("swapaccount=") {
+            swapaccount = kernel_bool(v).or(swapaccount);
+        } else if let Some(opts) = tok.strip_prefix("cgroup.memory=") {
+            noswap |= opts.trim_matches('"').split(',').any(|o| o == "noswap");
+        }
+    }
+    swapaccount == Some(false) || noswap
+}
+
+/// The kernel's `kstrtobool`: `y`/`t`/`1`/`on` true, `n`/`f`/`0`/`off`
+/// false (first letters, any case), anything else unparsed.
+#[cfg(target_os = "linux")]
+fn kernel_bool(v: &str) -> Option<bool> {
+    let v = v.trim_matches('"').to_ascii_lowercase();
+    match v.as_bytes() {
+        [b'y' | b't' | b'1', ..] => Some(true),
+        [b'n' | b'f' | b'0', ..] => Some(false),
+        [b'o', b'n', ..] => Some(true),
+        [b'o', b'f', ..] => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod swap_cmdline_tests {
+    use super::kernel_cmdline_disables_swap_accounting as off;
+
+    #[test]
+    fn the_kernel_cmdline_is_read_as_the_kernel_reads_it() {
+        assert!(!off("root=/dev/vda ro"));
+        assert!(off("root=/dev/vda swapaccount=0"));
+        assert!(off("swapaccount=off"));
+        assert!(off("swapaccount=N"));
+        assert!(
+            !off("swapaccount=0 swapaccount=1"),
+            "the last occurrence wins"
+        );
+        assert!(off("swapaccount=1 swapaccount=false"));
+        assert!(
+            !off("root=/dev/vda -- swapaccount=0"),
+            "after -- is init's argv"
+        );
+        assert!(off("cgroup.memory=nosocket,noswap"));
+        assert!(off("cgroup.memory=\"nosocket,noswap\""), "quotes stripped");
+        assert!(!off("cgroup.memory=nosocket"));
+    }
+}
+
+/// The startup WARN when this host has no per-cgroup swap accounting (both
+/// Linux backends call it at construction); it shares its once-per-process
+/// guard with the WARN later evidence fires.
+#[cfg(target_os = "linux")]
+pub(crate) fn warn_once_if_no_cgroup_swap_accounting() {
+    if !host_has_cgroup_swap_accounting() {
+        NO_SWAP_ACCOUNTING_WARNED.call_once(warn_no_cgroup_swap_accounting);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn warn_no_cgroup_swap_accounting() {
+    tracing::warn!(
+        "this host has no per-cgroup swap accounting (memory.swap.max is absent: \
+         swapaccount=0, cgroup.memory=noswap or a kernel without swap); sandbox memory \
+         limits cap RAM only, and a sandbox can use host swap past its limit \
+         (future/0181)"
+    );
+}
+
 /// Daemon-side budget on a guest kernel command line, in bytes — the R24
 /// bound on attacker-influenced GROWTH, set when a line could carry
 /// unvalidated literals.
@@ -321,7 +516,7 @@ pub(crate) fn validate_guest_run_dir_mounts(mounts: &[crate::Mount]) -> Result<(
         };
         let components = fold_guest_components(guest.as_os_str().as_bytes(), true);
         if components.starts_with(&reserved) || reserved.starts_with(&components) {
-            return Err(SandboxError::FeatureUnsupported(format!(
+            return Err(SandboxError::InvalidSpec(format!(
                 "VM mount destination {} overlaps the reserved guest run directory \
                  {GUEST_RUN_DIR}; choose a non-overlapping destination",
                 guest.display()
@@ -419,9 +614,8 @@ pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
 ///   ctype table counts 0xA0 (Latin-1's no-break space) as a space — a byte
 ///   inside many characters' UTF-8 (`à` is `C3 A0`), so a path the entrypoint
 ///   reads as one token is two to the kernel, the second a kernel parameter
-///   of the author's choosing (`lsm=…`). Firecracker refuses a non-ASCII
-///   command line outright, so on that tier this only moves a late VMM
-///   failure to the door; one rule keeps a recipe portable across tiers;
+///   of the author's choosing (`lsm=…`). One rule keeps a recipe portable
+///   across tiers;
 /// - not the guest root: a mount at `/` would hide the image the sandbox
 ///   boots from, and `/` is exactly the RW entry the `:` forgery minted;
 /// - already in normal form ([`normalize_guest_path`]): no empty, `.` or `..`
@@ -517,16 +711,19 @@ pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
 }
 
 /// [`check_guest_mount_path`] over every `Bind` and `Tmpfs` destination of a
-/// spec, as `bad_request` through the existing `FeatureUnsupported` (the 8
-/// IPC codes are append-only). The registry's create door runs it before
+/// spec, as `bad_request` through `InvalidSpec` (the 8 IPC codes are
+/// append-only). The registry's create door runs it before
 /// dispatch, and each backend's `create` runs it again before its sandbox id
 /// exists, so a backend driven directly is covered too. A refusal writes no
 /// audit row: like the run-dir guard and R24, it answers a malformed spec
 /// before any sandbox exists, so there is no `sandbox.create_failed` to file.
 pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), SandboxError> {
     for mount in mounts {
-        if let crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } = mount {
-            check_guest_mount_path(guest).map_err(SandboxError::FeatureUnsupported)?;
+        if let crate::Mount::Bind { guest, .. }
+        | crate::Mount::Tmpfs { guest, .. }
+        | crate::Mount::HarnessImage { guest, .. } = mount
+        {
+            check_guest_mount_path(guest).map_err(SandboxError::InvalidSpec)?;
         }
     }
     Ok(())
@@ -581,7 +778,7 @@ pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<()
     fn refuse(what: &str, name: &str) -> SandboxError {
         // Typed refusal -> `bad_request` on the wire. The value is never
         // echoed: it is caller-controlled and may carry a secret.
-        SandboxError::InvalidLimits(format!(
+        SandboxError::InvalidSpec(format!(
             "env entry {name:?} cannot ride a kernel command line: {what}"
         ))
     }
@@ -635,13 +832,13 @@ fn holds_a_kernel_space_byte(c: char) -> bool {
 /// guest kernel keeps ([`KERNEL_COMMAND_LINE_BYTES`]) less whatever the
 /// backend's VMM appends (`future/0144`; the R24 growth budget is the looser
 /// bound). Called once per backend, on the assembled string, before the VM
-/// is created. Typed `InvalidLimits` → `bad_request`.
+/// is created. Typed `InvalidSpec` → `bad_request`.
 pub(crate) fn check_kernel_cmdline_budget(
     cmdline: &str,
     ceiling: usize,
 ) -> Result<(), SandboxError> {
     if cmdline.len() > ceiling {
-        return Err(SandboxError::InvalidLimits(format!(
+        return Err(SandboxError::InvalidSpec(format!(
             "guest kernel command line is {} bytes, over this backend's {ceiling}-byte \
              ceiling; the kernel would drop its trailing mount tokens, so the sandbox would \
              boot without its mounts. Every recipe `extra_env` entry rides this line: shorten \
@@ -793,7 +990,7 @@ mod tests {
             for mount in mounts_at(guest) {
                 let error = validate_guest_run_dir_mounts(&[mount]).unwrap_err();
                 assert!(
-                    matches!(&error, SandboxError::FeatureUnsupported(message)
+                    matches!(&error, SandboxError::InvalidSpec(message)
                         if message.contains(guest) && message.contains("reserved guest run directory /run/proxenos")),
                     "{guest}: expected the typed mount refusal, got {error:?}"
                 );
@@ -883,7 +1080,7 @@ mod tests {
         // And the shapes real recipes use must still pass.
         for (name, value) in [
             ("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            ("HTTPS_PROXY", "http://10.0.2.100:3128"),
+            ("HTTPS_PROXY", "http://10.0.2.100:3128"), // private-address: fixture
             ("NO_PROXY", "localhost,127.0.0.1,::1"),
             ("PROXENOS_LANDLOCK_RW_PATHS", "/tmp:/workspace:/home/agent"),
             ("_LEADING_UNDERSCORE", ""),
@@ -901,13 +1098,13 @@ mod tests {
         }
     }
 
-    /// The refusal is typed (`InvalidLimits` -> `bad_request` on the wire) and
+    /// The refusal is typed (`InvalidSpec` -> `bad_request` on the wire) and
     /// never echoes the value, which is caller-controlled and may hold a secret.
     #[test]
     fn the_refusal_is_typed_and_does_not_echo_the_value() {
         let err = validate_cmdline_env_literal("TOKEN", "secret-bytes init=/bin/sh")
             .expect_err("must refuse");
-        assert!(matches!(err, SandboxError::InvalidLimits(_)));
+        assert!(matches!(err, SandboxError::InvalidSpec(_)));
         let rendered = err.to_string();
         assert!(rendered.contains("TOKEN"), "the NAME identifies the entry");
         assert!(
@@ -936,7 +1133,7 @@ mod tests {
         assert!(check_kernel_cmdline_budget(&"a".repeat(2047), KERNEL_COMMAND_LINE_BYTES).is_ok());
         let err = check_kernel_cmdline_budget(&"a".repeat(2048), KERNEL_COMMAND_LINE_BYTES)
             .expect_err("2048 is truncated");
-        assert!(matches!(err, SandboxError::InvalidLimits(_)));
+        assert!(matches!(err, SandboxError::InvalidSpec(_)));
         let rendered = err.to_string();
         assert!(rendered.contains("2048 bytes"), "{rendered}");
         assert!(rendered.contains("extra_env"), "{rendered}");

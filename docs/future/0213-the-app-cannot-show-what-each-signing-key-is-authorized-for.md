@@ -7,6 +7,10 @@
 > records, so "which of my keys can sign where, and would it ask first?" means
 > reading every record and matching fingerprints by hand. A key-centred view
 > answers it in one place.
+> **Note:** Ruled 2026-10-12 (the UX PRD, docs/prds/release-readiness/ux.md,
+> W-B, D11): the records half only — a "Signing keys" section pivoting the
+> tag-99 records; keys no record covers are not listed and the pane says so.
+> No new read; that half stays open here.
 > **Trigger:** T4's UX PRD (written in T4's first session) decides its shape and
 > whether it needs the new read below.
 > **Related:** [`0096`](0096-grant-legibility.md) (why an authority was absent;

@@ -27,3 +27,15 @@ docs/prds/**/transcripts/** linguist-generated=true
 # with carriage returns dropped, so a stale CRLF tree cannot strand a store; an
 # autocrlf checkout once did (every Windows bundle built before the rule).
 *.sql text eol=lf
+
+# Rust sources and shell scripts are read as bytes, not only compiled or run
+# line by line. Source-shape tests `include_str!` or `read_to_string` a `.rs`
+# file and match needles that span a line end (`"\n}\n"`), which a CRLF tree
+# never contains; bash reads a CR as part of the command, and build.rs and the
+# Windows bundle job run `.sh` files under it. A Windows checkout under
+# `core.autocrlf=true` (Git for Windows' default) wrote that tree (gortyn/8.3's
+# Windows lane), so pin LF as `*.sql` does above. Never `* text=auto`: see the
+# binary note at the top. The `windows` CI job asserts every `eol=lf` path is
+# checked out LF.
+*.rs text eol=lf
+*.sh text eol=lf

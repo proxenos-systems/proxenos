@@ -513,11 +513,14 @@ require_unattested_ack() {
 # endpoints used here (commits/<ref>, actions/runs?head_sha=, runs/<id>/jobs,
 # runs/<id>/artifacts) held steady across the same window.
 #
-# One walker, two lanes: `latest` (main, ci.yml push runs, attested) and
-# `branch:<n>` (the branch, branch-bundles.yml dispatch runs, unattested).
-# Walk the ref's commits newest first (HEAD, then the commit listing). For
-# each, ask for ITS run of the lane's workflow: `event=<event>&branch=<ref>` is
-# load-bearing, since a PR-branch commit also carries ci.yml check-runs (from
+# One walker, two lanes: `latest` (main, ci.yml workflow_dispatch then push
+# runs, attested) and `branch:<n>` (the branch, branch-bundles.yml dispatch
+# runs, unattested). ci.yml's producers run on a dispatch on main since
+# 2026-10-14; before that they rode every push, and those push runs stay
+# installable while their bundles live. Walk the ref's commits newest first
+# (HEAD, then the commit listing). For each, ask for ITS runs of the lane's
+# workflow, one event at a time in the lane's order: `event=<event>&branch=<ref>`
+# is load-bearing, since a PR-branch commit also carries ci.yml check-runs (from
 # pull_request runs) that attestation would refuse later, at
 # `ci.yml @ refs/heads/main`, and another branch can carry the same sha. The
 # first commit whose run has a SUCCESSFUL `proxd-artifact-<os>` job AND a live
@@ -547,81 +550,129 @@ ANCHORED_HEAD_REASON=""
 # reads LATEST_RUN_*.
 LATEST_RUN_ID=""
 LATEST_RUN_SHA=""
-# Branch-history commits without a CI run must not crowd out green builds.
-# Budget those build commits separately, while keeping all commit probes
-# bounded by the 100-entry listing (including the prepended HEAD).
+# The walk budget counts BUILDS: commits where a run's `proxd-artifact-<os>`
+# job ran (green, red, cancelled, pending, or green with its bundle gone). A
+# commit with no run, or whose runs built no bundle for this platform (the
+# job absent, or skipped: every ci.yml push run since 2026-10-14, when main's
+# producers became dispatch-only), is not a build and costs no budget, so a
+# stretch of merges since the last dispatch cannot crowd that dispatch out.
+# Every commit still costs one of the 100 probes the listing bounds
+# (including the prepended HEAD), which caps the API calls.
 LATEST_WALK_MAX=40
 LATEST_PROBE_MAX=100
-# resolve_anchored_run <os> <ref> <head sha> <workflow path> <event>
+# ci.yml push runs stopped carrying producers when #650 merged (2026-10-14), so
+# a commit committed later is not asked for push runs at all: each such ask
+# would cost API calls and could only answer "built nothing". Deliberately set
+# AFTER the merge: a commit between the two is asked needlessly, never
+# skipped wrongly, so the error can only be extra calls, not a missed bundle.
+# HEAD is prepended with no date and asks every event.
+LATEST_PUSH_PRODUCERS_UNTIL="2026-10-16T00:00:00Z"
+# resolve_anchored_run <os> <ref> <head sha> <workflow path>
+#                      <events, space-separated, preferred first>
 #                      <artifact retention days> <hint for an empty result> <label>
 resolve_anchored_run() {
-    local os="$1" ref="$2" head="$3" wf_path="$4" event="$5" days="$6" hint="$7" label="$8"
-    local arch name list order sha line run_id run_status job art
-    local probes=0 builds=0 passed=0 head_reason="" expired_id="" expired_sha=""
+    local os="$1" ref="$2" head="$3" wf_path="$4" events="$5" days="$6" hint="$7" label="$8"
+    local arch name list order sha date event ran built line run_id run_status job art
+    local probes=0 builds=0 passed=0 expired_id="" expired_sha=""
+    local head_built="" head_unbuilt=""
+    local event_label="${events// / or }"
     ANCHORED_RUN_ID="" ANCHORED_RUN_SHA="" ANCHORED_PASSED=0 ANCHORED_HEAD_REASON=""
     read -r _ arch <<<"$(host_os_arch)"
     name="proxd-${os}-${arch}"
-    list="$(gh api "repos/${GH_REPO}/commits?sha=${ref}&per_page=100" --jq '.[].sha' 2>/dev/null)" \
+    # "<sha>\t<committer date>" per commit; the date only gates the push ask.
+    list="$(gh api "repos/${GH_REPO}/commits?sha=${ref}&per_page=100" --jq '.[] | [.sha, .commit.committer.date] | @tsv' 2>/dev/null)" \
         || die "cannot list ${label}'s recent commits from the GitHub API"
     # HEAD first (the listing can lag it), then the listing minus HEAD.
-    order="$(printf '%s\n%s\n' "$head" "$list" | awk 'NF && !seen[$0]++')"
-    while read -r sha; do
+    order="$(printf '%s\n%s\n' "$head" "$list" | awk -F'\t' 'NF && !seen[$1]++')"
+    while IFS=$'\t' read -r sha date; do
         probes=$((probes + 1))
         [ "$probes" -le "$LATEST_PROBE_MAX" ] || break
-        # Other workflows share the endpoint; a green CI run may be beyond
-        # its first page. A failed later page is still an API error.
-        line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=${event}&branch=${ref}" \
-            --jq ".workflow_runs[] | select(.path == \"${wf_path}\") | [.id, .status, (.conclusion // \"\")] | @tsv" --paginate 2>/dev/null)" \
-            || die "cannot read the CI runs for ${label} commit ${sha:0:7} from the GitHub API"
-        if [ -z "$line" ]; then
-            if [ "$sha" = "$head" ]; then head_reason="no ${event} run registered yet"; fi
-            continue
-        fi
-        builds=$((builds + 1))
-        # A re-run keeps its ID, but separate pushes can revisit a SHA.
-        # A failed run must not hide a green build of this SAME commit and
-        # make us install an older commit instead. Keep API order within a SHA.
-        while IFS=$'\t' read -r run_id run_status _; do
-            job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
-                --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
-                || die "cannot read the jobs of run ${run_id} from the GitHub API"
-            if [ "$job" = success ]; then
-                # Bundles can be beyond page one; a failed later page must
-                # remain an API error rather than a skip to an older commit.
-                art="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/artifacts?per_page=100" \
-                    --jq ".artifacts[] | select(.name == \"${name}\") | (.expired | tostring)" --paginate 2>/dev/null)" \
-                    || die "cannot read the artifacts of run ${run_id} from the GitHub API"
-                if printf '%s\n' "$art" | grep -qx false; then
-                    ANCHORED_RUN_ID="$run_id"
-                    ANCHORED_RUN_SHA="$sha"
-                    break
-                fi
-                if [ -z "$expired_id" ]; then expired_id="$run_id"; expired_sha="$sha"; fi
-                passed=$((passed + 1))
-                if [ "$sha" = "$head" ]; then
-                    head_reason="run ${run_id}: ${name} has expired or was never uploaded"
-                fi
+        # One verdict per COMMIT across its events and runs: `ran` (any run),
+        # `built` (a run whose producer ran). HEAD's reason is the first run
+        # that built, else the first that did not, so a later event's run
+        # never overwrites an earlier, more telling one.
+        ran=0 built=0
+        # A later event is asked only when the earlier ones have no live
+        # bundle for this commit, so a dispatch build wins over a push build.
+        for event in $events; do
+            # Digits only: `[[ < ]]` collates by locale, which may skip
+            # punctuation; both are GitHub's fixed `YYYY-MM-DDTHH:MM:SSZ`.
+            if [ "$event" = push ] && [ -n "$date" ] \
+                && ! [[ "${date//[!0-9]/}" < "${LATEST_PUSH_PRODUCERS_UNTIL//[!0-9]/}" ]]; then
                 continue
             fi
-            passed=$((passed + 1))
-            if [ "$sha" = "$head" ]; then
-                if [ -z "$job" ]; then
-                    head_reason="run ${run_id} is ${run_status} and has no finished proxd-artifact-${os} job (still building, or this platform's producer never ran)"
-                else
-                    head_reason="run ${run_id}: proxd-artifact-${os} ${job}"
+            # Other workflows share the endpoint; a green CI run may be beyond
+            # its first page. A failed later page is still an API error.
+            line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=${event}&branch=${ref}" \
+                --jq ".workflow_runs[] | select(.path == \"${wf_path}\") | [.id, .status, (.conclusion // \"\")] | @tsv" --paginate 2>/dev/null)" \
+                || die "cannot read the CI runs for ${label} commit ${sha:0:7} from the GitHub API"
+            [ -n "$line" ] || continue
+            ran=1
+            # A re-run keeps its ID, but separate pushes can revisit a SHA.
+            # A failed run must not hide a green build of this SAME commit and
+            # make us install an older commit instead. Keep API order within a SHA.
+            while IFS=$'\t' read -r run_id run_status _; do
+                # Empty: no such job. "pending": the job exists, unfinished.
+                job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
+                    --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"pending\")" 2>/dev/null)" \
+                    || die "cannot read the jobs of run ${run_id} from the GitHub API"
+                # No such job on a run still going: the producer may just not be
+                # scheduled yet (waiting on its needs), so it is a build in
+                # progress, not a run that built nothing.
+                if [ -z "$job" ] && [ "$run_status" != completed ]; then job=unscheduled; fi
+                case "$job" in
+                    "" | skipped)
+                        # This run built no bundle for this platform: neither
+                        # a green build nor a failed one.
+                        if [ "$sha" = "$head" ] && [ -z "$head_unbuilt" ]; then
+                            head_unbuilt="${event} run ${run_id} built no ${name} (proxd-artifact-${os} ${job:-absent})"
+                        fi
+                        continue ;;
+                esac
+                built=1
+                if [ "$job" = success ]; then
+                    # Bundles can be beyond page one; a failed later page must
+                    # remain an API error rather than a skip to an older commit.
+                    art="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/artifacts?per_page=100" \
+                        --jq ".artifacts[] | select(.name == \"${name}\") | (.expired | tostring)" --paginate 2>/dev/null)" \
+                        || die "cannot read the artifacts of run ${run_id} from the GitHub API"
+                    if printf '%s\n' "$art" | grep -qx false; then
+                        ANCHORED_RUN_ID="$run_id"
+                        ANCHORED_RUN_SHA="$sha"
+                        break
+                    fi
+                    if [ -z "$expired_id" ]; then expired_id="$run_id"; expired_sha="$sha"; fi
+                    if [ "$sha" = "$head" ] && [ -z "$head_built" ]; then
+                        head_built="run ${run_id}: ${name} has expired or was never uploaded"
+                    fi
+                    continue
                 fi
-            fi
-        done <<<"$line"
+                if [ "$sha" = "$head" ] && [ -z "$head_built" ]; then
+                    if [ "$job" = pending ]; then
+                        head_built="run ${run_id} is ${run_status} and its proxd-artifact-${os} job has not finished"
+                    elif [ "$job" = unscheduled ]; then
+                        head_built="run ${run_id} is ${run_status}; proxd-artifact-${os} not scheduled yet or still building"
+                    else
+                        head_built="run ${run_id}: proxd-artifact-${os} ${job}"
+                    fi
+                fi
+            done <<<"$line"
+            if [ -n "$ANCHORED_RUN_ID" ]; then break; fi
+        done
         if [ -n "$ANCHORED_RUN_ID" ]; then break; fi
+        if [ "$sha" = "$head" ] && [ "$ran" -eq 0 ]; then head_unbuilt="no ${event_label} run registered yet"; fi
+        [ "$built" -eq 1 ] || continue
+        builds=$((builds + 1))
+        passed=$((passed + 1))
         if [ "$builds" -ge "$LATEST_WALK_MAX" ]; then break; fi
     done <<<"$order"
     if [ -z "$ANCHORED_RUN_ID" ] && [ -n "$expired_id" ]; then
         die "the newest ${label} build with a successful proxd-artifact-${os} job, ${expired_sha:0:7} (run ${expired_id}), has no live bundle: its ${name} artifact has expired, and nothing newer is bundled (artifacts expire after ${days} days; ${hint})"
     fi
     [ -n "$ANCHORED_RUN_ID" ] \
-        || die "no successful proxd-artifact-${os} job within ${LATEST_WALK_MAX} ${label} commits with a ${event} run and ${LATEST_PROBE_MAX} total commit probes (artifacts expire after ${days} days; ${hint})"
+        || die "no successful proxd-artifact-${os} job within ${LATEST_WALK_MAX} ${label} builds and ${LATEST_PROBE_MAX} total commit probes (a build is a commit whose ${event_label} run ran the producer; artifacts expire after ${days} days; ${hint})"
     ANCHORED_PASSED="$passed"
-    ANCHORED_HEAD_REASON="$head_reason"
+    ANCHORED_HEAD_REASON="${head_built:-$head_unbuilt}"
 }
 
 resolve_latest_run() {
@@ -630,15 +681,15 @@ resolve_latest_run() {
     head="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha 2>/dev/null)" \
         || die "cannot read main's HEAD from the GitHub API (no network, or no access to $GH_REPO)"
     [ -n "$head" ] || die "cannot read main's HEAD from the GitHub API (empty answer)"
-    resolve_anchored_run "$os" main "$head" .github/workflows/ci.yml push 14 \
-        "a new platform lane may not have published one yet" main
+    resolve_anchored_run "$os" main "$head" .github/workflows/ci.yml "workflow_dispatch push" 14 \
+        "main builds bundles on demand: run 'gh workflow run ci.yml --ref main' and retry once its proxd-artifact-${os} job succeeds" main
     LATEST_RUN_ID="$ANCHORED_RUN_ID"
     LATEST_RUN_SHA="$ANCHORED_RUN_SHA"
-    if [ "$ANCHORED_PASSED" -gt 0 ]; then back="; passed over ${ANCHORED_PASSED} non-green main build(s)"; fi
+    if [ "$ANCHORED_PASSED" -gt 0 ]; then back="; passed over ${ANCHORED_PASSED} newer main build(s) with no live bundle"; fi
     if [ "$LATEST_RUN_SHA" = "$head" ]; then
         info "resolved main HEAD ${head:0:7} -> run ${LATEST_RUN_ID}"
     else
-        info "main HEAD ${head:0:7} has no green proxd-artifact-${os} (${ANCHORED_HEAD_REASON:-no push run in the commits walked}); installing the newest green, ${LATEST_RUN_SHA:0:7} (run ${LATEST_RUN_ID})${back}"
+        info "main HEAD ${head:0:7} has no green proxd-artifact-${os} (${ANCHORED_HEAD_REASON:-no workflow_dispatch or push run in the commits walked}); installing the newest green, ${LATEST_RUN_SHA:0:7} (run ${LATEST_RUN_ID})${back}. Main builds bundles on demand: 'gh workflow run ci.yml --ref main' builds HEAD's"
     fi
 }
 
@@ -662,7 +713,7 @@ resolve_branch_run() {
     [ -n "$head" ] || die "cannot read branch '$branch' from the GitHub API (empty answer)"
     resolve_anchored_run "$os" "$branch" "$head" ".github/workflows/$BB_WORKFLOW_FILE" workflow_dispatch 7 \
         "$hint" "branch '$branch'"
-    if [ "$ANCHORED_PASSED" -gt 0 ]; then skipped=", ${ANCHORED_PASSED} run(s) without a live bundle passed over"; fi
+    if [ "$ANCHORED_PASSED" -gt 0 ]; then skipped=", ${ANCHORED_PASSED} build(s) without a live bundle passed over"; fi
     if [ "$ANCHORED_RUN_SHA" != "$head" ]; then
         warn "branch '$branch' HEAD ${head:0:7} has no bundle for this platform (${ANCHORED_HEAD_REASON:-it was never dispatched, or the dispatch is not registered yet}); using the newest bundled commit ${ANCHORED_RUN_SHA:0:7} (run ${ANCHORED_RUN_ID})${skipped}"
     fi

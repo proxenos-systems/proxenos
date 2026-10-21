@@ -91,8 +91,10 @@ guest images (`proxenos-sandbox`'s `build.rs`).
    without a SAFETY note naming the invariant upheld.
 2. **Fail closed on confinement.** `apply_landlock_from_env` refuses to
    proceed (returns `Err` → exit 64) if the ruleset is `NotEnforced` AND
-   the rootfs is writable — a rootless container with no landlock would
-   otherwise serve execs unconfined. A mount failure likewise aborts.
+   the rootfs is writable — a sandbox with neither layer would otherwise
+   serve execs unconfined — or the daemon set `PROXENOS_LANDLOCK_REQUIRED=1`
+   (a rootless container: its rootfs is read-only, docs/future/0277, but its
+   writable mounts rest on landlock). A mount failure likewise aborts.
    Never widen the boundary by treating a setup error as best-effort.
 3. **No credential bytes in env or cmdline at rest.** Credentials arrive
    ONLY via the post-handshake `CredentialEnv` control frame (tag 12),
@@ -117,7 +119,7 @@ guest images (`proxenos-sandbox`'s `build.rs`).
   crate realizes guest-side).
 - `docs/architecture/invariants.md` — the Sandboxing + Credentials
   invariants this crate enforces (control-channel-only reach,
-  credential-ordering, rootless rootfs-RO via landlock).
+  credential-ordering, the read-only rootfs with landlock beneath it).
 - `proto/sandbox_control.proto` — the control-frame wire schema
   (`SandboxControlFrame.body`, including `credential_env = 12` and
   `ssh_client_files = 17`).

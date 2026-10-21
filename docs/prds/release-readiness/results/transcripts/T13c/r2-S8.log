@@ -1,0 +1,33 @@
+$ cargo nextest run -p proxenos-kernel --test integration -E test(=recipe_dispatch::a_shutdown_mid_setup_still_answers_a_launch_that_finished) | test(=recipe_dispatch::a_shutdown_mid_setup_still_answers_a_setup_that_failed) --no-fail-fast
+   Compiling proxenos-kernel v0.29.0 (<worktree>/crates/proxenos-kernel)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.08s
+────────────
+ Nextest run ID c16b0672-50ac-4b43-b62d-38d91f62c512 with nextest profile: default
+    Starting 2 tests across 1 binary (162 tests skipped)
+        PASS [   0.054s] (1/2) proxenos-kernel::integration recipe_dispatch::a_shutdown_mid_setup_still_answers_a_launch_that_finished
+        FAIL [   0.054s] (2/2) proxenos-kernel::integration recipe_dispatch::a_shutdown_mid_setup_still_answers_a_setup_that_failed
+  stdout ───
+
+    running 1 test
+    test recipe_dispatch::a_shutdown_mid_setup_still_answers_a_setup_that_failed ... FAILED
+
+    failures:
+
+    failures:
+        recipe_dispatch::a_shutdown_mid_setup_still_answers_a_setup_that_failed
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.04s
+
+  stderr ───
+
+    thread 'recipe_dispatch::a_shutdown_mid_setup_still_answers_a_setup_that_failed' (28677946) panicked at crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:870:5:
+    assertion `left == right` failed: the launch's own request id
+      left: 0
+     right: 4
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.055s] 2 tests run: 1 passed, 1 failed, 162 skipped
+        FAIL [   0.054s] (2/2) proxenos-kernel::integration recipe_dispatch::a_shutdown_mid_setup_still_answers_a_setup_that_failed
+error: test run failed
+EXIT=100

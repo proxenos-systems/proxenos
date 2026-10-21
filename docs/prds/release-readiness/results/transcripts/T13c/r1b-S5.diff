@@ -1,0 +1,24 @@
+diff --git a/crates/proxenos-kernel/src/dispatch/sandbox.rs b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+index b6a86237..663c3f14 100644
+--- a/crates/proxenos-kernel/src/dispatch/sandbox.rs
++++ b/crates/proxenos-kernel/src/dispatch/sandbox.rs
+@@ -612,19 +612,6 @@ pub(crate) async fn handle_sandbox_exec(
+     // retry never runs it twice; a stopped one is answered by the loop's
+     // shutdown arm.
+     if gone.is_some() {
+-        if gone == Some(ExecStopCause::DaemonShutdown)
+-            && let Ok(report) = &result
+-        {
+-            conn.send(&proto::ServerFrame {
+-                request_id,
+-                body: Some(proto::server_frame::Body::SandboxExec(
+-                    proto::SandboxExecResponse {
+-                        report_payload: sandbox_codec::encode_execution_report(report),
+-                    },
+-                )),
+-            })
+-            .await?;
+-        }
+         return Ok(gone);
+     }
+     match result {

@@ -20,6 +20,7 @@ mod error;
 pub mod error_codes;
 pub mod grant_ledger;
 pub mod grant_plane;
+pub mod harness_folder;
 pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
@@ -30,7 +31,7 @@ pub use dispatch::handle_connection;
 pub use error::KernelError;
 pub use grant_ledger::SqliteGrantLedger;
 pub use grant_plane::{EnforcePosture, GrantPlane, GrantSetAgingReport, GrantSetDisposition};
-pub use recipe_launch::{LaunchOutcome, RecipeLaunchError, recipe_launch};
+pub use recipe_launch::{LaunchOutcome, RecipeLaunchError, recipe_launch, recipe_launch_until};
 pub use sandbox_create::CreateRefusal;
 
 use proxenos_audit::AuditLog;
@@ -227,6 +228,31 @@ pub struct Kernel {
     /// (kernel-level rigs), the hook matches the directory and its ancestors
     /// only.
     pub ipc_socket_name: std::sync::OnceLock<std::ffi::OsString>,
+    /// The managed harness folder collection (release-readiness `future/0141`
+    /// B-lite): `~/.proxenos/recipes`, or `%LOCALAPPDATA%\proxenos-recipes`
+    /// on Windows, or why the environment gives it no location. Set once by
+    /// the daemon at startup; unset (kernel-level rigs) means no managed
+    /// folder exists, so an omitted harness path is refused rather than ever
+    /// creating one under the real home of whoever runs the tests.
+    pub harness_collection: std::sync::OnceLock<
+        Result<std::path::PathBuf, proxenos_recipes::harness_folder::CollectionUnavailable>,
+    >,
+    /// The collection's canonical spelling, when it differs from
+    /// [`Self::harness_collection`]'s (release-readiness T13, Q5): the
+    /// collection refusal tests both, so a collection-side alias (`/home` ↔
+    /// `/var/home`) is caught. Set once by the daemon at startup
+    /// ([`harness_folder::canonical_spelling`]); unset means the configured
+    /// spelling alone.
+    pub harness_collection_canonical: std::sync::OnceLock<std::path::PathBuf>,
+    /// The container-tier opt-in (release-readiness T7f, ADR 0038), the same
+    /// value the sandbox registry gates on, so `recipe_launch` can refuse a
+    /// container-tier recipe on Linux before it mints anything. Set once by
+    /// the daemon at startup; unset (kernel-level rigs) means the launch does
+    /// not check it, and the registry's create gate still refuses.
+    pub container_opt_in: std::sync::OnceLock<proxenos_sandbox::ContainerOptIn>,
+    /// Who holds each managed harness folder on this daemon: one sandbox per
+    /// folder per daemon (the operator's 2026-10-13 narrowing of CX-Q03).
+    pub harness_folders: Arc<harness_folder::HarnessFolderHolds>,
 }
 
 impl Kernel {
@@ -279,6 +305,10 @@ impl Kernel {
             state_dir: std::sync::OnceLock::new(),
             runtime_dir: std::sync::OnceLock::new(),
             ipc_socket_name: std::sync::OnceLock::new(),
+            harness_collection: std::sync::OnceLock::new(),
+            harness_collection_canonical: std::sync::OnceLock::new(),
+            container_opt_in: std::sync::OnceLock::new(),
+            harness_folders: Arc::default(),
         }
     }
 }

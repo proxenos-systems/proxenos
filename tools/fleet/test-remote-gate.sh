@@ -39,6 +39,8 @@ printf '%s\n' \
   'shift' \
   'printf "%s\n" "$*" >> "$SSH_LOG"' \
   'cd "$FAKE_REMOTE_HOME"' \
+  '# Real ssh carries no local environment: drop what the gate must forward itself.' \
+  'for v in $(env | sed -n "s/^\\(PROXENOS_REQUIRE_[A-Z0-9_]*\\)=.*/\\1/p"); do unset "$v"; done' \
   'exec bash -c "$1"' > "$fake_bin/ssh"
 
 printf '%s\n' \
@@ -60,7 +62,8 @@ printf '%s\n' \
   'set -euo pipefail' \
   'grep -qx candidate-one marker' \
   'test -f target/keep' \
-  'printf "ran\n" > gate-ran' > "$repo/scripts/gate.sh"
+  'printf "ran\n" > gate-ran' \
+  'env | grep "^PROXENOS_REQUIRE_" | sort > gate-require-env || true' > "$repo/scripts/gate.sh"
 chmod +x "$repo/scripts/gate.sh"
 
 printf '%s\n' \
@@ -142,5 +145,17 @@ touch "$release"
 wait "$holder_pid"
 holder_pid=""
 pass "a refused gate cleans staging and never promotes"
+
+printf 'candidate-one\n' > "$repo/marker"
+# One switch set (unexported) in the sourced fleet.env, two in the environment.
+printf '%s\n' 'PROXENOS_REQUIRE_SSH_TOOLS=1' >> "$repo/tools/fleet/fleet.env"
+PROXENOS_REQUIRE_LANDLOCK=1 PROXENOS_REQUIRE_SECCOMP_PROBE='a b' \
+  "$repo/tools/fleet/remote-gate" fast >"$test_root/gate-three.log" 2>&1 \
+  || { sed -n '1,240p' "$test_root/gate-three.log" >&2; fail "the env-forwarding gate failed"; }
+[[ "$(cat "$stable/gate-require-env")" == "$(printf '%s\n' \
+  'PROXENOS_REQUIRE_LANDLOCK=1' 'PROXENOS_REQUIRE_SECCOMP_PROBE=a b' \
+  'PROXENOS_REQUIRE_SSH_TOOLS=1')" ]] \
+  || fail "PROXENOS_REQUIRE_* did not reach the remote gate intact: $(cat "$stable/gate-require-env")"
+pass "every PROXENOS_REQUIRE_* switch set locally (env or fleet.env) reaches the remote gate, quoted"
 
 printf '\nremote-gate staging test: all checks passed.\n'

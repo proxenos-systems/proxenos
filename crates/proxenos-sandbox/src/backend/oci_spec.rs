@@ -126,6 +126,14 @@ pub fn build_spec(
         "PROXENOS_LANDLOCK_RW_PATHS={}",
         join_paths_colon(&rw_paths)
     ));
+    // A rootless sandbox's rootfs is mount-RO (`rootfs_ro_mount`), which
+    // would satisfy the entrypoint's "a non-enforcing ruleset is fine on a
+    // read-only `/`" backstop; but its writable mounts (`/dev`) still rest on
+    // Landlock, so it keeps refusing (operator, 2026-10-18). Root and the VM
+    // tiers never set it.
+    if ctx.host_uid != 0 {
+        env_with_landlock.push(format!("{LANDLOCK_REQUIRED_ENV}=1"));
+    }
 
     // Egress proxy env (v1.0/3.4): for `DnsAllowList`, point
     // the harness's HTTP clients at the in-sandbox relay the entrypoint
@@ -196,16 +204,22 @@ pub fn build_spec(
     }
 
     let process = build_process(spec, &ctx, &env_with_landlock)?;
-    // Mount-level read-only rootfs only for a root daemon. youki 0.6.0's
-    // root remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) drops the source
-    // mount's `nosuid`/`nodev`/atime flags, which the kernel locks into
-    // a user namespace — so the remount EPERMs rootless. A rootless
-    // daemon instead relies on landlock (the entrypoint applies RO on
-    // `/` before any user code runs; the flagship landlock-escape test
-    // proves writes get EACCES). Production runs as root and keeps both
-    // layers. See docs/future/0005.
-    let root = build_root(ctx.rootfs_path, ctx.host_uid == 0)?;
-    let mounts = build_mounts(spec, ctx.daemon_socket_path)?;
+    // The rootfs is a read-only mount in both modes; landlock sits beneath
+    // it. A root daemon uses OCI `root.readonly`. A rootless daemon cannot:
+    // youki 0.6.0's root remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) does
+    // not restate the source mount's `nosuid`/`nodev`, which the kernel
+    // locks into a user namespace, so it EPERMs wherever the base image
+    // sits on such a mount (a `/tmp` tmpfs). It gets [`rootfs_ro_mount`]
+    // instead: youki binds by `open_tree` + `mount_setattr`, which only
+    // ADDS the read-only flag. Landlock alone cannot stop chmod, chown,
+    // utime or xattr writes to the base image every sandbox shares
+    // (docs/future/0277).
+    let rootless = ctx.host_uid != 0;
+    let root = build_root(ctx.rootfs_path, !rootless)?;
+    let mut mounts = build_mounts(spec, ctx.daemon_socket_path)?;
+    if rootless {
+        mounts.push(rootfs_ro_mount(ctx.rootfs_path)?);
+    }
     let linux = build_linux(spec, &ctx)?;
 
     SpecBuilder::default()
@@ -340,15 +354,36 @@ fn empty_capabilities() -> LinuxCapabilities {
         .expect("LinuxCapabilities builder with empty sets cannot fail")
 }
 
-/// Root: the bundled base image. Mounted read-only for a root daemon;
-/// writable-at-mount-level but landlock-RO for a rootless daemon (see
-/// the call site and docs/future/0005).
+/// Set (to `1`) for a rootless sandbox: the entrypoint then refuses a
+/// non-enforcing Landlock ruleset even on a read-only rootfs.
+const LANDLOCK_REQUIRED_ENV: &str = "PROXENOS_LANDLOCK_REQUIRED";
+
+/// Root: the bundled base image. `readonly` is OCI `root.readonly`, set for
+/// a root daemon only; a rootless daemon's rootfs is made read-only by
+/// [`rootfs_ro_mount`] (see the call site).
 fn build_root(rootfs: &Path, readonly: bool) -> Result<Root, SandboxError> {
     RootBuilder::default()
         .path(rootfs.to_path_buf())
         .readonly(readonly)
         .build()
         .map_err(|e| SandboxError::Backend(format!("root spec: {e}")))
+}
+
+/// A rootless sandbox's read-only rootfs: a recursive bind of the rootfs onto
+/// `/`, `ro` on the top mount only. It must be the LAST mount: youki applies
+/// mounts in order, so the recursive clone carries every earlier submount
+/// (`/proc`, `/dev`, `/tmp`, the user binds) with its own flags, and youki's
+/// mount-point creation for the earlier mounts has already run on the
+/// writable self-bind. youki pivots into this clone, which leaves the
+/// writable self-bind beneath it unreachable.
+fn rootfs_ro_mount(rootfs: &Path) -> Result<OciMount, SandboxError> {
+    MountBuilder::default()
+        .destination(PathBuf::from("/"))
+        .source(rootfs.to_path_buf())
+        .typ("bind".to_string())
+        .options(vec!["rbind".to_string(), "ro".to_string()])
+        .build()
+        .map_err(|e| SandboxError::Backend(format!("rootfs read-only mount: {e}")))
 }
 
 /// The devpts instance's `max=`: the most ptys one container can hold.
@@ -545,6 +580,10 @@ fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, S
                 .build()
                 .map_err(|e| SandboxError::Backend(format!("daemon socket dir bind-mount: {e}")))
         }
+        SbMount::HarnessImage { .. } => Err(SandboxError::FeatureUnsupported(
+            "the container tier attaches no harness image; the registry refuses one at create"
+                .into(),
+        )),
         SbMount::InferenceSocket | SbMount::AgentSocket { .. } => Err(SandboxError::Backend(
             "InferenceSocket/AgentSocket emit no OCI mount (carried by the DaemonSocket \
              directory bind); build_mounts filters them before translation"
@@ -578,7 +617,7 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
     let uid_map = single_id_mapping(0, ctx.host_uid, 1)?;
     let gid_map = single_id_mapping(0, ctx.host_gid, 1)?;
 
-    let resources = build_resources(&spec.limits)?;
+    let resources = build_resources(&spec.limits, super::host_has_cgroup_swap_accounting())?;
     let seccomp_profile = seccomp::default_profile()
         .map_err(|e| SandboxError::Backend(format!("seccomp profile build: {e}")))?;
     // Proxenos cgroup placement. Two driver paths, selected by whether
@@ -653,11 +692,33 @@ fn single_id_mapping(
         .map_err(|e| SandboxError::Backend(format!("id mapping: {e}")))
 }
 
-fn build_resources(limits: &ResourceLimits) -> Result<LinuxResources, SandboxError> {
+fn build_resources(
+    limits: &ResourceLimits,
+    swap_accounting: bool,
+) -> Result<LinuxResources, SandboxError> {
     use oci_spec::runtime::{LinuxCpuBuilder, LinuxMemoryBuilder, LinuxPidsBuilder};
 
-    let memory = LinuxMemoryBuilder::default()
-        .limit(limits.memory_bytes as i64)
+    // future/0181: no swap past the memory limit, so the limit caps the
+    // sandbox's whole memory and none of it is written to host storage
+    // (defense in depth: the untrusted sandbox writes nothing outside itself;
+    // the trade-off is tracked in future/0177). OCI `swap` is memory plus
+    // swap, so the plain spelling of "none" is `swap == limit`, but
+    // libcgroups 0.6.0 turns that into a no-op on both drivers (cgroupfs
+    // computes a 0 delta and skips the write; systemd sets no
+    // MemorySwapMax), leaving `memory.swap.max` at `max`. One byte over the
+    // limit is written as `1` (cgroupfs) or `MemorySwapMax=1` (systemd), and
+    // the kernel keeps swap.max in whole pages, so it reads 0 — and, unlike
+    // a value written beside systemd, it survives a `daemon-reload`
+    // (measured on odin, 2026-10-13).
+    // `swap_accounting` is the host probe (`host_has_cgroup_swap_accounting`):
+    // without it no cgroup has memory.swap.max, the write would fail the
+    // create, and the limit caps RAM only (warned at startup).
+    let memory_bytes = limits.memory_bytes as i64;
+    let mut memory = LinuxMemoryBuilder::default().limit(memory_bytes);
+    if swap_accounting {
+        memory = memory.swap(memory_bytes.saturating_add(1));
+    }
+    let memory = memory
         .build()
         .map_err(|e| SandboxError::Backend(format!("memory limit: {e}")))?;
 
@@ -768,6 +829,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "fixture".into(),
         }
@@ -838,14 +900,37 @@ mod tests {
         let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &nonce), &[]).unwrap();
         // Root path matches.
         assert_eq!(oci.root().as_ref().unwrap().path(), rootfs);
-        // Rootless fixture (host_uid 1000): rootfs is NOT mount-RO
-        // (landlock enforces RO instead; docs/future/0005). A root
-        // daemon keeps mount-level RO — checked below.
+        // Rootless fixture (host_uid 1000): youki's `root.readonly` remount
+        // would EPERM on a locked-flag source, so it stays off and the
+        // rootfs is read-only by a recursive `ro` bind onto `/`, which must
+        // be the LAST mount (future/0277). A root daemon uses
+        // `root.readonly` and gets no such bind — checked below.
         assert_eq!(oci.root().as_ref().unwrap().readonly(), Some(false));
+        let rootfs_binds = |oci: &oci_spec::runtime::Spec| {
+            oci.mounts()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.destination() == Path::new("/"))
+                .map(|(i, m)| (i, m.clone()))
+                .collect::<Vec<_>>()
+        };
+        let binds = rootfs_binds(&oci);
+        assert_eq!(binds.len(), 1, "one rootfs bind: {binds:?}");
+        let (index, bind) = &binds[0];
+        assert_eq!(*index, oci.mounts().as_ref().unwrap().len() - 1);
+        assert_eq!(bind.source().as_deref(), Some(rootfs));
+        assert_eq!(bind.typ().as_deref(), Some("bind"));
+        assert_eq!(
+            bind.options().as_deref(),
+            Some(&["rbind".to_string(), "ro".to_string()][..])
+        );
         let mut root_ctx = fixture_ctx(rootfs, bundle, &nonce);
         root_ctx.host_uid = 0;
         let oci_root = build_spec(&spec, root_ctx, &[]).unwrap();
         assert_eq!(oci_root.root().as_ref().unwrap().readonly(), Some(true));
+        assert!(rootfs_binds(&oci_root).is_empty());
         // Process default argv is the entrypoint binary.
         let argv = oci.process().as_ref().unwrap().args().as_ref().unwrap();
         assert_eq!(argv[0], "/usr/local/bin/proxenos-agent-entrypoint");
@@ -871,6 +956,117 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!(mem.limit(), Some(64 * 1024 * 1024));
+    }
+
+    /// future/0181: one byte of swap over the limit (which the kernel keeps
+    /// as zero pages) where the host accounts swap per cgroup, and no swap
+    /// setting at all where it does not (the write would fail the create).
+    #[test]
+    fn the_swap_ceiling_follows_the_hosts_swap_accounting() {
+        let limits = fixture_spec().limits;
+        let mem = |accounting| {
+            build_resources(&limits, accounting)
+                .unwrap()
+                .memory()
+                .unwrap()
+        };
+        assert_eq!(mem(true).swap(), Some(64 * 1024 * 1024 + 1));
+        assert_eq!(mem(true).limit(), Some(64 * 1024 * 1024));
+        assert_eq!(mem(false).swap(), None);
+        assert_eq!(mem(false).limit(), Some(64 * 1024 * 1024));
+    }
+
+    /// The probe over fake cgroup trees: a memory-enabled cgroup is evidence
+    /// (present or absent); without one the kernel's signals presume the
+    /// answer, uncached; and the no-evidence to evidence transition (the
+    /// first sandbox's cgroup appearing) changes a presumed answer.
+    #[test]
+    fn the_swap_accounting_probe_reads_a_memory_enabled_cgroup() {
+        use super::super::{SwapAccounting::*, swap_accounting};
+        let tree = |files: &[&str]| {
+            let root = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir(root.path().join("init.scope")).unwrap();
+            let slice = root.path().join("user.slice");
+            std::fs::create_dir(&slice).unwrap();
+            for f in files {
+                std::fs::write(slice.join(f), "max\n").unwrap();
+            }
+            root
+        };
+        let boot = "BOOT_IMAGE=/vmlinuz root=/dev/vda ro";
+        let present = tree(&["memory.max", "memory.swap.max"]);
+        assert_eq!(swap_accounting(present.path(), boot, true), Evidence(true));
+        let absent = tree(&["memory.max"]);
+        assert_eq!(swap_accounting(absent.path(), boot, true), Evidence(false));
+        // No evidence: the kernel's signals decide, presumed.
+        let none = tree(&["pids.max"]);
+        assert_eq!(swap_accounting(none.path(), boot, true), Presumed(true));
+        assert_eq!(
+            swap_accounting(none.path(), "root=/dev/vda swapaccount=0", true),
+            Presumed(false)
+        );
+        assert_eq!(
+            swap_accounting(none.path(), "cgroup.memory=nosocket,noswap ro", true),
+            Presumed(false)
+        );
+        assert_eq!(swap_accounting(none.path(), boot, false), Presumed(false));
+        assert_eq!(
+            swap_accounting(std::path::Path::new("/nonexistent/cgroup"), boot, true),
+            Presumed(true)
+        );
+        // The first sandbox's cgroup appears (root mode: /proxenos with the
+        // memory controller): evidence replaces the presumption.
+        let proxenos = none.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert_eq!(swap_accounting(none.path(), boot, true), Evidence(false));
+    }
+
+    /// A host presumed to account swap that later shows it does not (the
+    /// wrong-presumption host: the startup WARN saw a presumed `true`) WARNs
+    /// when that evidence is cached; a presumed answer neither caches nor
+    /// WARNs, and evidence of accounting does not WARN.
+    #[test]
+    fn evidence_of_no_swap_accounting_warns_when_it_lands() {
+        use super::super::{cached_swap_accounting, swap_accounting};
+        use std::sync::{Once, OnceLock};
+        let boot = "root=/dev/vda ro";
+        let root = tempfile::TempDir::new().unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        let probe = || swap_accounting(root.path(), boot, true);
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(!warned.is_completed(), "a presumption does not warn");
+        assert_eq!(cache.get(), None, "a presumption is not cached");
+        // The failed first create leaves its memory-enabled parent behind.
+        let proxenos = root.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert!(!cached_swap_accounting(&cache, &warned, probe));
+        assert!(warned.is_completed(), "evidence of no accounting warns");
+        assert_eq!(cache.get(), Some(&false));
+        assert!(!cached_swap_accounting(&cache, &warned, || {
+            unreachable!("a cached answer does not probe")
+        }));
+
+        std::fs::write(proxenos.join("memory.swap.max"), "max\n").unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(
+            !warned.is_completed(),
+            "evidence of accounting does not warn"
+        );
+    }
+
+    /// The create-failure note appears only when a swap ceiling was written
+    /// and the host now shows no swap accounting.
+    #[test]
+    fn the_presumed_swap_note_names_only_a_written_swap_ceiling_proved_unaccounted() {
+        use super::super::presumed_swap_note as note;
+        assert!(note(true, false).contains("presumed"));
+        assert!(note(true, false).contains("retry"));
+        assert_eq!(note(true, true), "");
+        assert_eq!(note(false, false), "");
+        assert_eq!(note(false, true), "");
     }
 
     #[test]
@@ -1062,6 +1258,73 @@ mod tests {
             .expect("RW_PATHS env present");
         // The OCI spec's own `/tmp` tmpfs (landlock::compute_paths).
         assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=/tmp");
+    }
+
+    /// A spec env entry naming a Landlock variable cannot empty the ruleset:
+    /// the daemon's entries come AFTER the spec's, and youki collapses the
+    /// process env into a map where the LAST duplicate wins (libcontainer
+    /// 0.6.0 `process/init/context.rs`, `parse_env(..).collect()`). This pins
+    /// the ordering half; the entrypoint skips Landlock only when BOTH lists
+    /// are empty.
+    #[test]
+    fn a_spec_env_landlock_entry_is_overridden_by_the_daemons() {
+        let spec = fixture_spec();
+        let spec_env = [
+            "PROXENOS_LANDLOCK_RO_PATHS=".to_string(),
+            "PROXENOS_LANDLOCK_RW_PATHS=/".to_string(),
+            "PROXENOS_LANDLOCK_REQUIRED=0".to_string(),
+        ];
+        let oci = build_spec(
+            &spec,
+            fixture_ctx(Path::new("/x"), Path::new("/y"), &"0".repeat(64)),
+            &spec_env,
+        )
+        .unwrap();
+        let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();
+        let last = |key: &str| {
+            env.iter()
+                .rev()
+                .find(|e| e.starts_with(key))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_RO_PATHS="),
+            "PROXENOS_LANDLOCK_RO_PATHS=/"
+        );
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_RW_PATHS="),
+            "PROXENOS_LANDLOCK_RW_PATHS=/tmp"
+        );
+        assert_eq!(
+            last("PROXENOS_LANDLOCK_REQUIRED="),
+            "PROXENOS_LANDLOCK_REQUIRED=1"
+        );
+    }
+
+    /// Only a rootless spec asks the entrypoint to refuse a non-enforcing
+    /// Landlock on a read-only rootfs (operator, 2026-10-18): a root
+    /// daemon's spec, like the VM tiers' cmdline, never carries it.
+    #[test]
+    fn only_a_rootless_spec_requires_landlock() {
+        let nonce = "0".repeat(64);
+        let required = |host_uid: u32| {
+            let mut ctx = fixture_ctx(Path::new("/x"), Path::new("/y"), &nonce);
+            ctx.host_uid = host_uid;
+            let oci = build_spec(&fixture_spec(), ctx, &[]).unwrap();
+            oci.process()
+                .as_ref()
+                .unwrap()
+                .env()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|e| e.starts_with("PROXENOS_LANDLOCK_REQUIRED="))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(required(1000), ["PROXENOS_LANDLOCK_REQUIRED=1"]);
+        assert!(required(0).is_empty());
     }
 
     // -- v1.0/3.4: egress proxy-env injection --

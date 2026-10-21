@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "cd598cf7-644a-4365-adbd-31151926e9c6",
+    "kind": "native_windows_vm",
+    "lifecycle_capability_id": "f05408c1-0c8a-4a2d-9b99-78b027c65e51",
+    "network_policy_capability_id": "52cbba0b-1cd4-43dc-bdca-cbe1c60cdfe0",
+    "sandbox_id": "b45e0f94-02f9-4d58-abb0-558921dad533",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQK",
+      "stdout_base64": "CmNoYW5nZWQgMTQwIHBhY2thZ2VzIGluIDJtCgoxOCBwYWNrYWdlcyBhcmUgbG9va2luZyBmb3IgZnVuZGluZwogIHJ1biBgbnBtIGZ1bmRgIGZvciBkZXRhaWxzCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 99897
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cat /harness/marker-P /harness/marker-P-B 2>&1; ls -la /harness"
+      ],
+      "ended_ns": 1791957726850671900,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957726828003900,
+      "stderr_base64": "",
+      "stdout_base64": "QS0yMDI2LTEwLTEzVDIzOjAwOjE3WgpjYXQ6IC9oYXJuZXNzL21hcmtlci1QLUI6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkKdG90YWwgMQpkcnd4cnd4cnd4ICAxIHJvb3Qgcm9vdCA0MDk2IE9jdCAxNCAgMjAyNiAuCmRyd3hyLXhyLXggMjEgcm9vdCByb290IDEwMjQgSmFuICAxICAxOTcwIC4uCmRyd3hyLXhyLXggIDEgcm9vdCByb290IDQwOTYgT2N0IDE0ICAyMDI2IC5ucG0KZHJ3eHIteHIteCAgMSByb290IHJvb3QgNDA5NiBPY3QgMTQgIDIwMjYgLm5wbS1nbG9iYWwKZHJ3eHIteHIteCAgMSByb290IHJvb3QgNDA5NiBPY3QgMTQgIDIwMjYgLnBpCi1ydy1yLS1yLS0gIDEgcm9vdCByb290ICAgMjMgT2N0IDE0ICAyMDI2IG1hcmtlci1QCmRyd3hyLXhyLXggIDEgcm9vdCByb290IDQwOTYgT2N0IDE0ICAyMDI2IG5vZGUtY29tcGlsZS1jYWNoZQotcnd4cnd4cnd4ICAxIHJvb3Qgcm9vdCAgICAwIE9jdCAxNCAgMjAyNiByZWxlYXNlLVAK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 16
+    }
+  ]
+}

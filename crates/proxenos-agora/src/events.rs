@@ -9,12 +9,13 @@
 //! ([`crate::slots`]).
 //!
 //! Every event ALSO goes to `tracing`, unconditionally and regardless of the
-//! sink — so "leave `events_jsonl` unset" is only half a mitigation. A
-//! slot-attributed line carries a paying tenant's `root_pub_hash`, so those
-//! emit at `debug`, below the `info` default filter; the slot-less
-//! (single-mesh) lines stay at `info`. A strict-ZDR HOSTED deployment
-//! therefore has to hold both halves: leave the sink unset (or ship it
-//! off-box) AND not widen the filter to `debug` on a persistent journal.
+//! sink — so "leave `events_jsonl` unset" is only half a mitigation. Every
+//! line names a device's endpoint id, and a slot-attributed one also names a
+//! paying tenant's `root_pub_hash`, so all of them emit at `debug`, below the
+//! `info` default filter (`future/0188`; [`crate::logging`] keeps span fields
+//! off every line). A strict-ZDR deployment therefore has to hold both halves:
+//! leave the sink unset (or ship it off-box) AND not widen the filter to
+//! `debug` on a persistent journal.
 //!
 //! The `slot` attribution field (byzantion/10.2) is `skip_serializing_if =
 //! Option::is_none`, so the four single-mesh kinds (`allow`, `deny`,
@@ -83,38 +84,25 @@ impl EventLog {
     ) {
         let id_hex = endpoint_id.map(|id| hex(&id));
         let slot_hex = slot.map(|s| hex(&s));
-        // The tracing level follows the ATTRIBUTION, not the event kind. A
-        // slot-attributed line carries a paying tenant's `root_pub_hash`, and
-        // the documented ZDR mitigation is "leave `events_jsonl` unset" — which
-        // did not hold, because this line fired unconditionally at `info` BEFORE
-        // the JSONL bail below and `main.rs` defaults the filter to `info`. Under
-        // systemd with persistent journald that put the hosted roster on disk
-        // with the sink switched off. So slot-attributed lines are `debug` (off
-        // by default, one `RUST_LOG` away when an operator wants them) and the
-        // slot-less lines keep `info` verbatim: one mesh, no roster, the
-        // operator's own traffic. Attribution, not kind, because `disconnect`
-        // and `entitlement_deny` are emitted on BOTH personas and only
-        // sometimes carry a slot. The JSONL record below is unchanged either
-        // way — that sink is opt-in, which is the concession ADR 0012 §2 grants.
-        if slot_hex.is_some() {
-            tracing::debug!(
-                event,
-                endpoint_id = id_hex.as_deref().unwrap_or("-"),
-                connection_id = %conn.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
-                slot = slot_hex.as_deref().unwrap_or("-"),
-                detail = detail.as_deref().unwrap_or(""),
-                "relay access event"
-            );
-        } else {
-            tracing::info!(
-                event,
-                endpoint_id = id_hex.as_deref().unwrap_or("-"),
-                connection_id = %conn.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
-                slot = slot_hex.as_deref().unwrap_or("-"),
-                detail = detail.as_deref().unwrap_or(""),
-                "relay access event"
-            );
-        }
+        // Every access line is `debug` (future/0188). It used to follow the
+        // ATTRIBUTION: slot-attributed lines (a paying tenant's
+        // `root_pub_hash`) went to `debug` and slot-less ones stayed at `info`
+        // as "the operator's own traffic". But a slot-less line still names
+        // the device's endpoint id, and `entitlement_deny` is slot-less on a
+        // HOSTED relay, where the device is a stranger's. With the default
+        // `info` filter and a persistent journal, that was a per-device
+        // access history on disk with the JSONL sink switched off. Off by
+        // default, one `RUST_LOG` away when an operator wants them. The JSONL
+        // record below is unchanged: that sink is opt-in, which is the
+        // concession ADR 0012 §2 grants.
+        tracing::debug!(
+            event,
+            endpoint_id = id_hex.as_deref().unwrap_or("-"),
+            connection_id = %conn.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
+            slot = slot_hex.as_deref().unwrap_or("-"),
+            detail = detail.as_deref().unwrap_or(""),
+            "relay access event"
+        );
         let Some(path) = &self.path else { return };
         let record = RelayEvent {
             ts_unix_ms: SystemTime::now()

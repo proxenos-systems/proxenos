@@ -234,6 +234,26 @@ impl HarnessRecipe {
         Ok(())
     }
 
+    /// Refuse an endpoint `base_url` that carries a user name or password:
+    /// `recipe.updated` records the URL's old and new text in the audit
+    /// chain, which cannot be edited, and a pasted URL's userinfo can be a
+    /// token. A credential rides `credential_handles` instead.
+    ///
+    /// Not part of [`Self::validate`], by the same reasoning as
+    /// [`Self::check_guest_mount_paths`]: it runs at the two writer doors
+    /// (`insert_recipe` and `update_recipe`).
+    pub fn check_base_url_userinfo(&self) -> Result<(), RecipeError> {
+        match url::Url::parse(self.endpoint_config.base_url.trim()) {
+            Ok(u) if !u.username().is_empty() || u.password().is_some() => {
+                Err(RecipeError::InvalidDescriptor(
+                    "endpoint base_url carries a user name or password; send a credential \
+                     through credential_handles instead",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Validate the recipe-local sanity rules and proto round-trip guards.
     ///
     /// Rejects: blank `name` / `recipe_version`; a `Some` but empty (or

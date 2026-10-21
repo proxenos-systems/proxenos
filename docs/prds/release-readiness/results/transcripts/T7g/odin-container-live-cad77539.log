@@ -1,0 +1,27 @@
+warning: ignoring --success-output because --no-capture is specified
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+────────────
+ Nextest run ID 29571a5f-21ff-4fa0-88cc-f159ee49a6c9 with nextest profile: default
+    Starting 1 test across 1 binary (140 tests skipped)
+       START [         ] (1/1) proxenos-sandbox::integration native_linux::exec_per_exec_wall_clock
+
+running 1 test
+CONTAINER-EXEC-WALL: elapsed 3.000996247s at a 3s wall; deadline -> exit observed in 996.247µs
+test native_linux::exec_per_exec_wall_clock ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 140 filtered out; finished in 20.44s
+
+        PASS [  20.444s] (1/1) proxenos-sandbox::integration native_linux::exec_per_exec_wall_clock
+────────────
+     Summary [  20.444s] 1 test run: 1 passed, 140 skipped

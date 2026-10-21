@@ -268,6 +268,19 @@ impl MeshAccessControl {
             Err(VoucherError::Expired) => {
                 return self.entitlement_deny(id, cid, "voucher expired");
             }
+            // ADR 0028 binding rule 1, "one generic refusal": a voucher of
+            // another tier is refused exactly as a voucher from an issuer this
+            // box does not pin, and nothing here records its tier. A FREE
+            // voucher already lands on that arm (free boxes sign with keys a
+            // paid box never pins); this arm makes an authenticated non-PAID
+            // tier indistinguishable from it on the wire and in every log.
+            Err(VoucherError::UnknownTier) => {
+                return self.entitlement_deny(
+                    id,
+                    cid,
+                    &format!("invalid voucher ({})", VoucherError::UnknownIssuer.reason()),
+                );
+            }
             Err(e) => {
                 return self.entitlement_deny(
                     id,
@@ -671,6 +684,53 @@ mod tests {
             ),
             "entitlement: invalid voucher (unknown_issuer)"
         );
+    }
+
+    /// ADR 0028 binding rule 1: a tier mismatch is refused with the same
+    /// string as an unknown issuer, byte for byte. The voucher is signed by
+    /// the PINNED issuer, so only its tier can refuse it. Tier 0 stands in
+    /// for any non-PAID value: no tier-2 voucher is built before D2's ruling
+    /// (binding rule 14), and `mint_voucher` refuses one, so it is signed by
+    /// hand here.
+    #[tokio::test]
+    async fn a_tier_mismatch_is_refused_as_an_unknown_issuer() {
+        let iss = issuer();
+        let (_reg, gate) = hosted_gate(&[iss.public_sec1()]);
+        let now = crate::boot::now_unix();
+        let payload = RelayVoucherPayload {
+            format_version: proxenos_mesh_cert::VOUCHER_FORMAT_VERSION,
+            root_pub_sec1: MeshRoot::generate().root_public_sec1(),
+            tier: 0,
+            issued_at_unix: now - 60,
+            expires_at_unix: now + 3_600,
+            issuer_key_id: proxenos_mesh_cert::issuer_key_id_of(&iss.public_sec1()).to_vec(),
+        }
+        .encode_to_vec();
+        let mut message = proxenos_mesh_cert::VOUCHER_DOMAIN_LABEL.to_vec();
+        message.extend_from_slice(&payload);
+        let signing = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).expect("issuer()'s seed");
+        let signature: p256::ecdsa::Signature =
+            p256::ecdsa::signature::Signer::sign(&signing, &message);
+        let voucher = proxenos_mesh_cert::RelayVoucher {
+            payload,
+            signature: signature.to_bytes().to_vec(),
+        };
+        // The fixture really is refused for its tier, not for its signature.
+        assert_eq!(
+            proxenos_mesh_cert::verify_voucher(&voucher, &[iss.public_sec1().as_slice()], now)
+                .err(),
+            Some(VoucherError::UnknownTier)
+        );
+
+        let refused = deny_reason(
+            gate.on_connect(&request_with_token(
+                test_ids(1)[0],
+                Some(&encode_token(&voucher)),
+            ))
+            .await,
+        );
+        assert_eq!(refused, "entitlement: invalid voucher (unknown_issuer)");
+        assert!(!refused.contains("tier"), "{refused}");
     }
 
     /// Why `run_loop::load_issuer_pins` bails rather than warns (P15): a pin

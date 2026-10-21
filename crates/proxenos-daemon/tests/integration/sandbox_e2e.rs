@@ -131,6 +131,29 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     );
     let registry_available = err.code == "bad_request";
 
+    // ---- release-readiness T7f: the container tier is opt-in -------------
+    // This daemon has no config.toml, so `[sandbox] allow_container` is unset
+    // and a container create with the RIGHT cap refuses `unavailable` naming
+    // the key and this daemon's file — typed, never a silent VM upgrade. The
+    // id-3 create above (same spec, wrong cap) stays `permission_denied`: the
+    // capability check precedes the gate. The pre-seeded container row below
+    // still reaches get/list/exec: only create is gated.
+    #[cfg(target_os = "linux")]
+    {
+        let err =
+            sandbox_create_expect_error(&mut conn, 5_000, &native_spec, "", &lifecycle_cap, "")
+                .await?;
+        let config_path = state_dir.join("config.toml");
+        assert_eq!(err.code, "unavailable", "keyless container create: {err:?}");
+        assert!(
+            err.message
+                .contains("`allow_container = true` under `[sandbox]`")
+                && err.message.contains(&config_path.display().to_string())
+                && err.message.contains("--tier virtualized"),
+            "the refusal names the key, the file and the VM alternative: {err:?}"
+        );
+    }
+
     // ---- v1.0/3.7 network-policy gate (host-independent: all reject in
     // the gate, before the backend-availability guard) -------------------
     //
@@ -554,6 +577,7 @@ fn build_spec_payload(kind: &str) -> Vec<u8> {
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: String::new(),
         policy: None,
     }
@@ -586,6 +610,7 @@ fn build_bind_spec_payload(kind: &str, host: &Path, readonly: bool) -> Vec<u8> {
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: String::new(),
         policy: None,
     }
@@ -605,6 +630,7 @@ fn build_dns_spec_payload(policy: &NetworkPolicy) -> Vec<u8> {
         wasi_features: None,
         label: String::new(),
         recipe_content_hash: String::new(),
+        recipe_id: String::new(),
         name_hint: String::new(),
         policy: Some(proxenos_capabilities::network_policy_to_proto(policy)),
     }

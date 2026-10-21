@@ -1,0 +1,951 @@
+>> FC guest image
+build-firecracker-guest: [1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)
+build-firecracker-guest:   entrypoint: 1.5M
+build-firecracker-guest: [2/6] building rootfs + builder images (podman, linux/amd64)
+[1/3] STEP 1/1: FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+--> c93bce62b190
+[2/3] STEP 1/1: FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+--> b83f73cbb4f6
+[3/3] STEP 1/15: FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+[3/3] STEP 2/15: ENV DEBIAN_FRONTEND=noninteractive
+--> 7574d0d63628
+[3/3] STEP 3/15: RUN apt-get update  && apt-get install -y --no-install-recommends         ca-certificates         curl         git         openssh-client         tmux         ncurses-term  && rm -rf /var/lib/apt/lists/*
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9678 kB]
+Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [4412 B]
+Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [269 kB]
+Fetched 10.2 MB in 1s (13.2 MB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  adduser git-man libbrotli1 libcbor0.10 libcom-err2 libcurl3t64-gnutls
+  libcurl4t64 libedit2 liberror-perl libevent-core-2.1-7t64 libexpat1 libffi8
+  libfido2-1 libgdbm-compat4t64 libgdbm6t64 libgnutls30t64 libgssapi-krb5-2
+  libidn2-0 libjemalloc2 libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0
+  libldap2 libnghttp2-14 libnghttp3-9 libngtcp2-16 libngtcp2-crypto-gnutls8
+  libp11-kit0 libperl5.40 libpsl5t64 librtmp1 libsasl2-2 libsasl2-modules-db
+  libssh2-1t64 libssl3t64 libtasn1-6 libunistring5 openssl
+  openssl-provider-legacy perl perl-base perl-modules-5.40
+Suggested packages:
+  liblocale-gettext-perl cron quota gettext-base git-doc git-email git-gui
+  gitk gitweb git-cvs git-mediawiki git-svn gdbm-l10n gnutls-bin krb5-doc
+  krb5-user sensible-utils keychain libpam-ssh monkeysphere ssh-askpass
+  perl-doc libterm-readline-gnu-perl | libterm-readline-perl-perl make
+  libtap-harness-archive-perl
+Recommended packages:
+  bash-completion patch less krb5-locales libldap-common publicsuffix
+  libsasl2-modules xauth netbase
+The following NEW packages will be installed:
+  adduser ca-certificates curl git git-man libbrotli1 libcbor0.10 libcom-err2
+  libcurl3t64-gnutls libcurl4t64 libedit2 liberror-perl libevent-core-2.1-7t64
+  libexpat1 libffi8 libfido2-1 libgdbm-compat4t64 libgdbm6t64 libgnutls30t64
+  libgssapi-krb5-2 libidn2-0 libjemalloc2 libk5crypto3 libkeyutils1 libkrb5-3
+  libkrb5support0 libldap2 libnghttp2-14 libnghttp3-9 libngtcp2-16
+  libngtcp2-crypto-gnutls8 libp11-kit0 libperl5.40 libpsl5t64 librtmp1
+  libsasl2-2 libsasl2-modules-db libssh2-1t64 libtasn1-6 libunistring5
+  ncurses-term openssh-client openssl perl perl-modules-5.40 tmux
+The following packages will be upgraded:
+  libssl3t64 openssl-provider-legacy perl-base
+3 upgraded, 46 newly installed, 0 to remove and 24 not upgraded.
+Need to get 33.3 MB of archives.
+After this operation, 137 MB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main amd64 perl-base amd64 5.40.1-6+deb13u1 [1666 kB]
+Get:2 http://deb.debian.org/debian-security trixie-security/main amd64 libexpat1 amd64 2.9.0-1~deb13u1 [126 kB]
+Get:3 http://deb.debian.org/debian trixie/main amd64 adduser all 3.152 [191 kB]
+Get:4 http://deb.debian.org/debian-security trixie-security/main amd64 openssl-provider-legacy amd64 3.5.7-1~deb13u3 [316 kB]
+Get:5 http://deb.debian.org/debian-security trixie-security/main amd64 libssl3t64 amd64 3.5.7-1~deb13u3 [2458 kB]
+Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 openssl amd64 3.5.7-1~deb13u3 [1508 kB]
+Get:7 http://deb.debian.org/debian trixie/main amd64 ca-certificates all 20250419 [162 kB]
+Get:8 http://deb.debian.org/debian trixie/main amd64 ncurses-term all 6.5+20250216-2 [518 kB]
+Get:9 http://deb.debian.org/debian trixie/main amd64 libedit2 amd64 3.1-20250104-1 [93.8 kB]
+Get:10 http://deb.debian.org/debian trixie/main amd64 libcbor0.10 amd64 0.10.2-2 [28.3 kB]
+Get:11 http://deb.debian.org/debian trixie/main amd64 libfido2-1 amd64 1.15.0-1+b1 [78.7 kB]
+Get:12 http://deb.debian.org/debian trixie/main amd64 libkrb5support0 amd64 1.21.3-5+deb13u1 [33.1 kB]
+Get:13 http://deb.debian.org/debian trixie/main amd64 libcom-err2 amd64 1.47.2-3+b12 [25.0 kB]
+Get:14 http://deb.debian.org/debian trixie/main amd64 libk5crypto3 amd64 1.21.3-5+deb13u1 [81.2 kB]
+Get:15 http://deb.debian.org/debian trixie/main amd64 libkeyutils1 amd64 1.6.3-6 [9456 B]
+Get:16 http://deb.debian.org/debian trixie/main amd64 libkrb5-3 amd64 1.21.3-5+deb13u1 [326 kB]
+Get:17 http://deb.debian.org/debian trixie/main amd64 libgssapi-krb5-2 amd64 1.21.3-5+deb13u1 [138 kB]
+Get:18 http://deb.debian.org/debian trixie/main amd64 openssh-client amd64 1:10.0p1-7+deb13u4 [990 kB]
+Get:19 http://deb.debian.org/debian trixie/main amd64 perl-modules-5.40 all 5.40.1-6+deb13u1 [3014 kB]
+Get:20 http://deb.debian.org/debian trixie/main amd64 libgdbm6t64 amd64 1.24-2 [75.2 kB]
+Get:21 http://deb.debian.org/debian trixie/main amd64 libgdbm-compat4t64 amd64 1.24-2 [50.3 kB]
+Get:22 http://deb.debian.org/debian trixie/main amd64 libperl5.40 amd64 5.40.1-6+deb13u1 [4326 kB]
+Get:23 http://deb.debian.org/debian trixie/main amd64 perl amd64 5.40.1-6+deb13u1 [268 kB]
+Get:24 http://deb.debian.org/debian trixie/main amd64 libbrotli1 amd64 1.1.0-2+b7 [307 kB]
+Get:25 http://deb.debian.org/debian trixie/main amd64 libunistring5 amd64 1.3-2 [477 kB]
+Get:26 http://deb.debian.org/debian trixie/main amd64 libidn2-0 amd64 2.3.8-2 [109 kB]
+Get:27 http://deb.debian.org/debian trixie/main amd64 libsasl2-modules-db amd64 2.1.28+dfsg1-9 [19.8 kB]
+Get:28 http://deb.debian.org/debian trixie/main amd64 libsasl2-2 amd64 2.1.28+dfsg1-9 [57.5 kB]
+Get:29 http://deb.debian.org/debian trixie/main amd64 libldap2 amd64 2.6.10+dfsg-1 [194 kB]
+Get:30 http://deb.debian.org/debian trixie/main amd64 libnghttp2-14 amd64 1.64.0-1.1+deb13u1 [76.2 kB]
+Get:31 http://deb.debian.org/debian trixie/main amd64 libnghttp3-9 amd64 1.8.0-1 [67.7 kB]
+Get:32 http://deb.debian.org/debian trixie/main amd64 libpsl5t64 amd64 0.21.2-1.1+b1 [57.2 kB]
+Get:33 http://deb.debian.org/debian trixie/main amd64 libffi8 amd64 3.4.8-2 [24.1 kB]
+Get:34 http://deb.debian.org/debian trixie/main amd64 libp11-kit0 amd64 0.25.5-3 [425 kB]
+Get:35 http://deb.debian.org/debian trixie/main amd64 libtasn1-6 amd64 4.20.0-2+deb13u1 [50.1 kB]
+Get:36 http://deb.debian.org/debian trixie/main amd64 libgnutls30t64 amd64 3.8.9-3+deb13u4 [1469 kB]
+Get:37 http://deb.debian.org/debian trixie/main amd64 librtmp1 amd64 2.4+20151223.gitfa8646d.1-2+b5 [58.8 kB]
+Get:38 http://deb.debian.org/debian trixie/main amd64 libssh2-1t64 amd64 1.11.1-1+deb13u2 [245 kB]
+Get:39 http://deb.debian.org/debian-security trixie-security/main amd64 libcurl4t64 amd64 8.14.1-2+deb13u7 [392 kB]
+Get:40 http://deb.debian.org/debian-security trixie-security/main amd64 curl amd64 8.14.1-2+deb13u7 [270 kB]
+Get:41 http://deb.debian.org/debian trixie/main amd64 libngtcp2-16 amd64 1.11.0-1+deb13u1 [132 kB]
+Get:42 http://deb.debian.org/debian trixie/main amd64 libngtcp2-crypto-gnutls8 amd64 1.11.0-1+deb13u1 [29.5 kB]
+Get:43 http://deb.debian.org/debian-security trixie-security/main amd64 libcurl3t64-gnutls amd64 8.14.1-2+deb13u7 [385 kB]
+Get:44 http://deb.debian.org/debian trixie/main amd64 liberror-perl all 0.17030-1 [26.9 kB]
+Get:45 http://deb.debian.org/debian trixie/main amd64 git-man all 1:2.47.3-0+deb13u1 [2205 kB]
+Get:46 http://deb.debian.org/debian trixie/main amd64 git amd64 1:2.47.3-0+deb13u1 [8862 kB]
+Get:47 http://deb.debian.org/debian-security trixie-security/main amd64 libevent-core-2.1-7t64 amd64 2.1.13-stable-1~deb13u1 [133 kB]
+Get:48 http://deb.debian.org/debian trixie/main amd64 libjemalloc2 amd64 5.3.0-3 [274 kB]
+Get:49 http://deb.debian.org/debian trixie/main amd64 tmux amd64 3.5a-3 [490 kB]
+Preconfiguring packages ...
+Fetched 33.3 MB in 1s (27.7 MB/s)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4936 files and directories currently installed.)
+Preparing to unpack .../perl-base_5.40.1-6+deb13u1_amd64.deb ...
+Unpacking perl-base (5.40.1-6+deb13u1) over (5.40.1-6) ...
+Setting up perl-base (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libexpat1:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4936 files and directories currently installed.)
+Preparing to unpack .../libexpat1_2.9.0-1~deb13u1_amd64.deb ...
+Unpacking libexpat1:amd64 (2.9.0-1~deb13u1) ...
+Selecting previously unselected package adduser.
+Preparing to unpack .../archives/adduser_3.152_all.deb ...
+Unpacking adduser (3.152) ...
+Setting up adduser (3.152) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 5030 files and directories currently installed.)
+Preparing to unpack .../openssl-provider-legacy_3.5.7-1~deb13u3_amd64.deb ...
+Unpacking openssl-provider-legacy (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+Setting up openssl-provider-legacy (3.5.7-1~deb13u3) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 5030 files and directories currently installed.)
+Preparing to unpack .../libssl3t64_3.5.7-1~deb13u3_amd64.deb ...
+Unpacking libssl3t64:amd64 (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+Setting up libssl3t64:amd64 (3.5.7-1~deb13u3) ...
+Selecting previously unselected package openssl.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 5030 files and directories currently installed.)
+Preparing to unpack .../00-openssl_3.5.7-1~deb13u3_amd64.deb ...
+Unpacking openssl (3.5.7-1~deb13u3) ...
+Selecting previously unselected package ca-certificates.
+Preparing to unpack .../01-ca-certificates_20250419_all.deb ...
+Unpacking ca-certificates (20250419) ...
+Selecting previously unselected package ncurses-term.
+Preparing to unpack .../02-ncurses-term_6.5+20250216-2_all.deb ...
+Unpacking ncurses-term (6.5+20250216-2) ...
+Selecting previously unselected package libedit2:amd64.
+Preparing to unpack .../03-libedit2_3.1-20250104-1_amd64.deb ...
+Unpacking libedit2:amd64 (3.1-20250104-1) ...
+Selecting previously unselected package libcbor0.10:amd64.
+Preparing to unpack .../04-libcbor0.10_0.10.2-2_amd64.deb ...
+Unpacking libcbor0.10:amd64 (0.10.2-2) ...
+Selecting previously unselected package libfido2-1:amd64.
+Preparing to unpack .../05-libfido2-1_1.15.0-1+b1_amd64.deb ...
+Unpacking libfido2-1:amd64 (1.15.0-1+b1) ...
+Selecting previously unselected package libkrb5support0:amd64.
+Preparing to unpack .../06-libkrb5support0_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libkrb5support0:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libcom-err2:amd64.
+Preparing to unpack .../07-libcom-err2_1.47.2-3+b12_amd64.deb ...
+Unpacking libcom-err2:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package libk5crypto3:amd64.
+Preparing to unpack .../08-libk5crypto3_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libk5crypto3:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libkeyutils1:amd64.
+Preparing to unpack .../09-libkeyutils1_1.6.3-6_amd64.deb ...
+Unpacking libkeyutils1:amd64 (1.6.3-6) ...
+Selecting previously unselected package libkrb5-3:amd64.
+Preparing to unpack .../10-libkrb5-3_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libkrb5-3:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libgssapi-krb5-2:amd64.
+Preparing to unpack .../11-libgssapi-krb5-2_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libgssapi-krb5-2:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package openssh-client.
+Preparing to unpack .../12-openssh-client_1%3a10.0p1-7+deb13u4_amd64.deb ...
+Unpacking openssh-client (1:10.0p1-7+deb13u4) ...
+Selecting previously unselected package perl-modules-5.40.
+Preparing to unpack .../13-perl-modules-5.40_5.40.1-6+deb13u1_all.deb ...
+Unpacking perl-modules-5.40 (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libgdbm6t64:amd64.
+Preparing to unpack .../14-libgdbm6t64_1.24-2_amd64.deb ...
+Unpacking libgdbm6t64:amd64 (1.24-2) ...
+Selecting previously unselected package libgdbm-compat4t64:amd64.
+Preparing to unpack .../15-libgdbm-compat4t64_1.24-2_amd64.deb ...
+Unpacking libgdbm-compat4t64:amd64 (1.24-2) ...
+Selecting previously unselected package libperl5.40:amd64.
+Preparing to unpack .../16-libperl5.40_5.40.1-6+deb13u1_amd64.deb ...
+Unpacking libperl5.40:amd64 (5.40.1-6+deb13u1) ...
+Selecting previously unselected package perl.
+Preparing to unpack .../17-perl_5.40.1-6+deb13u1_amd64.deb ...
+Unpacking perl (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libbrotli1:amd64.
+Preparing to unpack .../18-libbrotli1_1.1.0-2+b7_amd64.deb ...
+Unpacking libbrotli1:amd64 (1.1.0-2+b7) ...
+Selecting previously unselected package libunistring5:amd64.
+Preparing to unpack .../19-libunistring5_1.3-2_amd64.deb ...
+Unpacking libunistring5:amd64 (1.3-2) ...
+Selecting previously unselected package libidn2-0:amd64.
+Preparing to unpack .../20-libidn2-0_2.3.8-2_amd64.deb ...
+Unpacking libidn2-0:amd64 (2.3.8-2) ...
+Selecting previously unselected package libsasl2-modules-db:amd64.
+Preparing to unpack .../21-libsasl2-modules-db_2.1.28+dfsg1-9_amd64.deb ...
+Unpacking libsasl2-modules-db:amd64 (2.1.28+dfsg1-9) ...
+Selecting previously unselected package libsasl2-2:amd64.
+Preparing to unpack .../22-libsasl2-2_2.1.28+dfsg1-9_amd64.deb ...
+Unpacking libsasl2-2:amd64 (2.1.28+dfsg1-9) ...
+Selecting previously unselected package libldap2:amd64.
+Preparing to unpack .../23-libldap2_2.6.10+dfsg-1_amd64.deb ...
+Unpacking libldap2:amd64 (2.6.10+dfsg-1) ...
+Selecting previously unselected package libnghttp2-14:amd64.
+Preparing to unpack .../24-libnghttp2-14_1.64.0-1.1+deb13u1_amd64.deb ...
+Unpacking libnghttp2-14:amd64 (1.64.0-1.1+deb13u1) ...
+Selecting previously unselected package libnghttp3-9:amd64.
+Preparing to unpack .../25-libnghttp3-9_1.8.0-1_amd64.deb ...
+Unpacking libnghttp3-9:amd64 (1.8.0-1) ...
+Selecting previously unselected package libpsl5t64:amd64.
+Preparing to unpack .../26-libpsl5t64_0.21.2-1.1+b1_amd64.deb ...
+Unpacking libpsl5t64:amd64 (0.21.2-1.1+b1) ...
+Selecting previously unselected package libffi8:amd64.
+Preparing to unpack .../27-libffi8_3.4.8-2_amd64.deb ...
+Unpacking libffi8:amd64 (3.4.8-2) ...
+Selecting previously unselected package libp11-kit0:amd64.
+Preparing to unpack .../28-libp11-kit0_0.25.5-3_amd64.deb ...
+Unpacking libp11-kit0:amd64 (0.25.5-3) ...
+Selecting previously unselected package libtasn1-6:amd64.
+Preparing to unpack .../29-libtasn1-6_4.20.0-2+deb13u1_amd64.deb ...
+Unpacking libtasn1-6:amd64 (4.20.0-2+deb13u1) ...
+Selecting previously unselected package libgnutls30t64:amd64.
+Preparing to unpack .../30-libgnutls30t64_3.8.9-3+deb13u4_amd64.deb ...
+Unpacking libgnutls30t64:amd64 (3.8.9-3+deb13u4) ...
+Selecting previously unselected package librtmp1:amd64.
+Preparing to unpack .../31-librtmp1_2.4+20151223.gitfa8646d.1-2+b5_amd64.deb ...
+Unpacking librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Selecting previously unselected package libssh2-1t64:amd64.
+Preparing to unpack .../32-libssh2-1t64_1.11.1-1+deb13u2_amd64.deb ...
+Unpacking libssh2-1t64:amd64 (1.11.1-1+deb13u2) ...
+Selecting previously unselected package libcurl4t64:amd64.
+Preparing to unpack .../33-libcurl4t64_8.14.1-2+deb13u7_amd64.deb ...
+Unpacking libcurl4t64:amd64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package curl.
+Preparing to unpack .../34-curl_8.14.1-2+deb13u7_amd64.deb ...
+Unpacking curl (8.14.1-2+deb13u7) ...
+Selecting previously unselected package libngtcp2-16:amd64.
+Preparing to unpack .../35-libngtcp2-16_1.11.0-1+deb13u1_amd64.deb ...
+Unpacking libngtcp2-16:amd64 (1.11.0-1+deb13u1) ...
+Selecting previously unselected package libngtcp2-crypto-gnutls8:amd64.
+Preparing to unpack .../36-libngtcp2-crypto-gnutls8_1.11.0-1+deb13u1_amd64.deb ...
+Unpacking libngtcp2-crypto-gnutls8:amd64 (1.11.0-1+deb13u1) ...
+Selecting previously unselected package libcurl3t64-gnutls:amd64.
+Preparing to unpack .../37-libcurl3t64-gnutls_8.14.1-2+deb13u7_amd64.deb ...
+Unpacking libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package liberror-perl.
+Preparing to unpack .../38-liberror-perl_0.17030-1_all.deb ...
+Unpacking liberror-perl (0.17030-1) ...
+Selecting previously unselected package git-man.
+Preparing to unpack .../39-git-man_1%3a2.47.3-0+deb13u1_all.deb ...
+Unpacking git-man (1:2.47.3-0+deb13u1) ...
+Selecting previously unselected package git.
+Preparing to unpack .../40-git_1%3a2.47.3-0+deb13u1_amd64.deb ...
+Unpacking git (1:2.47.3-0+deb13u1) ...
+Selecting previously unselected package libevent-core-2.1-7t64:amd64.
+Preparing to unpack .../41-libevent-core-2.1-7t64_2.1.13-stable-1~deb13u1_amd64.deb ...
+Unpacking libevent-core-2.1-7t64:amd64 (2.1.13-stable-1~deb13u1) ...
+Selecting previously unselected package libjemalloc2:amd64.
+Preparing to unpack .../42-libjemalloc2_5.3.0-3_amd64.deb ...
+Unpacking libjemalloc2:amd64 (5.3.0-3) ...
+Selecting previously unselected package tmux.
+Preparing to unpack .../43-tmux_3.5a-3_amd64.deb ...
+Unpacking tmux (3.5a-3) ...
+Setting up libexpat1:amd64 (2.9.0-1~deb13u1) ...
+Setting up libkeyutils1:amd64 (1.6.3-6) ...
+Setting up libgdbm6t64:amd64 (1.24-2) ...
+Setting up libgdbm-compat4t64:amd64 (1.24-2) ...
+Setting up libcbor0.10:amd64 (0.10.2-2) ...
+Setting up libbrotli1:amd64 (1.1.0-2+b7) ...
+Setting up libedit2:amd64 (3.1-20250104-1) ...
+Setting up libnghttp2-14:amd64 (1.64.0-1.1+deb13u1) ...
+Setting up libcom-err2:amd64 (1.47.2-3+b12) ...
+Setting up libjemalloc2:amd64 (5.3.0-3) ...
+Setting up libkrb5support0:amd64 (1.21.3-5+deb13u1) ...
+Setting up libsasl2-modules-db:amd64 (2.1.28+dfsg1-9) ...
+Setting up libunistring5:amd64 (1.3-2) ...
+Setting up libk5crypto3:amd64 (1.21.3-5+deb13u1) ...
+Setting up libsasl2-2:amd64 (2.1.28+dfsg1-9) ...
+Setting up libnghttp3-9:amd64 (1.8.0-1) ...
+Setting up libffi8:amd64 (3.4.8-2) ...
+Setting up perl-modules-5.40 (5.40.1-6+deb13u1) ...
+Setting up libtasn1-6:amd64 (4.20.0-2+deb13u1) ...
+Setting up git-man (1:2.47.3-0+deb13u1) ...
+Setting up libngtcp2-16:amd64 (1.11.0-1+deb13u1) ...
+Setting up libkrb5-3:amd64 (1.21.3-5+deb13u1) ...
+Setting up libevent-core-2.1-7t64:amd64 (2.1.13-stable-1~deb13u1) ...
+Setting up libssh2-1t64:amd64 (1.11.1-1+deb13u2) ...
+Setting up libfido2-1:amd64 (1.15.0-1+b1) ...
+Setting up openssl (3.5.7-1~deb13u3) ...
+Setting up tmux (3.5a-3) ...
+Setting up libldap2:amd64 (2.6.10+dfsg-1) ...
+Setting up ncurses-term (6.5+20250216-2) ...
+Setting up libidn2-0:amd64 (2.3.8-2) ...
+Setting up libperl5.40:amd64 (5.40.1-6+deb13u1) ...
+Setting up ca-certificates (20250419) ...
+Updating certificates in /etc/ssl/certs...
+150 added, 0 removed; done.
+Setting up perl (5.40.1-6+deb13u1) ...
+Setting up libp11-kit0:amd64 (0.25.5-3) ...
+Setting up libgssapi-krb5-2:amd64 (1.21.3-5+deb13u1) ...
+Setting up libgnutls30t64:amd64 (3.8.9-3+deb13u4) ...
+Setting up openssh-client (1:10.0p1-7+deb13u4) ...
+Setting up libpsl5t64:amd64 (0.21.2-1.1+b1) ...
+Setting up liberror-perl (0.17030-1) ...
+Setting up librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Setting up libngtcp2-crypto-gnutls8:amd64 (1.11.0-1+deb13u1) ...
+Setting up libcurl4t64:amd64 (8.14.1-2+deb13u7) ...
+Setting up libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...
+Setting up git (1:2.47.3-0+deb13u1) ...
+Setting up curl (8.14.1-2+deb13u7) ...
+Processing triggers for debianutils (5.23.2) ...
+Processing triggers for libc-bin (2.41-12+deb13u2) ...
+Processing triggers for ca-certificates (20250419) ...
+Updating certificates in /etc/ssl/certs...
+0 added, 0 removed; done.
+Running hooks in /etc/ca-certificates/update.d...
+done.
+--> 11ea9aa45922
+[3/3] STEP 4/15: RUN ssh -V
+OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+--> 281b9f3ccfe7
+[3/3] STEP 5/15: RUN tmux -V
+tmux 3.5a
+--> 7b9d32f65762
+[3/3] STEP 6/15: RUN printf 'Include /run/proxenos/ssh_config\n' > /etc/ssh/ssh_config.d/proxenos.conf
+--> 0a138b2ba8e1
+[3/3] STEP 7/15: COPY --from=node /usr/local/bin/node /usr/local/bin/node
+--> a58aebeaf7e7
+[3/3] STEP 8/15: COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+--> 8e0f69fd622b
+[3/3] STEP 9/15: RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+--> 7d1b87884b66
+[3/3] STEP 10/15: COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+--> e54b3253da93
+[3/3] STEP 11/15: COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+--> b364a30e432e
+[3/3] STEP 12/15: RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+--> 938e54382fd6
+[3/3] STEP 13/15: RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoint
+--> 83fe1268658c
+[3/3] STEP 14/15: RUN mkdir -p /workspace /scratch /harness /run/proxenos
+--> e09cd95a884f
+[3/3] STEP 15/15: RUN printf '%s\n'         '#!/bin/sh'         '# Proxenos Firecracker init trampoline (RO ext4 rootdisk, no initramfs):'         '# mount the pseudo-filesystems, then exec PID 1. virtio is built-in.'         'mount -t proc     proc   /proc    2>/dev/null'         'mount -t sysfs    sysfs  /sys     2>/dev/null'         'pty_off() { echo "proxenos-init: $1 failed; sandbox attach (PTY) is unavailable in this guest" >&2; }'         'if mkdir -p /dev/pts; then'         '  mount -t devpts devpts /dev/pts -o nosuid,noexec,newinstance,ptmxmode=0666,mode=0620 || pty_off "mount devpts on /dev/pts"'         'else pty_off "mkdir /dev/pts"; fi'         'ln -sf pts/ptmx /dev/ptmx || pty_off "ln -sf pts/ptmx /dev/ptmx"'         'exec /sbin/proxenos-agent-entrypoint "$@"'     > /sbin/proxenos-init  && chmod 0755 /sbin/proxenos-init  && sh -n /sbin/proxenos-init
+[3/3] COMMIT proxenos-firecracker-guest-rootfs-903452
+--> c89db1a7ae56
+Successfully tagged localhost/proxenos-firecracker-guest-rootfs-903452:latest
+c89db1a7ae5609e9eb9ab6534113be9aa8b2224f44e75e5f0f300bc2710707c9
+[1/4] STEP 1/1: FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+--> c93bce62b190
+[2/4] STEP 1/1: FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+--> b83f73cbb4f6
+[3/4] STEP 1/15: FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+[3/4] STEP 2/15: ENV DEBIAN_FRONTEND=noninteractive
+--> Using cache 7574d0d63628d5d22ed6a23d709a6531d4b4da13fb9d389d95acd6a07ef71062
+--> 7574d0d63628
+[3/4] STEP 3/15: RUN apt-get update  && apt-get install -y --no-install-recommends         ca-certificates         curl         git         openssh-client         tmux         ncurses-term  && rm -rf /var/lib/apt/lists/*
+--> Using cache 11ea9aa45922325ddcef379e8fd988e2759e89c4d4c5f03f52b08228099379fa
+--> 11ea9aa45922
+[3/4] STEP 4/15: RUN ssh -V
+--> Using cache 281b9f3ccfe7de8b63d4a97bbdd74bb07d7b0a66955144027b2f174e6c3a28cf
+--> 281b9f3ccfe7
+[3/4] STEP 5/15: RUN tmux -V
+--> Using cache 7b9d32f657622394317c8df288c898467b83d098174a660723f3cbea87997151
+--> 7b9d32f65762
+[3/4] STEP 6/15: RUN printf 'Include /run/proxenos/ssh_config\n' > /etc/ssh/ssh_config.d/proxenos.conf
+--> Using cache 0a138b2ba8e12d56debecaca79d5addb066782139af8ae32675270db1ee846c6
+--> 0a138b2ba8e1
+[3/4] STEP 7/15: COPY --from=node /usr/local/bin/node /usr/local/bin/node
+--> Using cache a58aebeaf7e7bb6140b0203b16d68ba5253db826c1975df05083e306f4d63f23
+--> a58aebeaf7e7
+[3/4] STEP 8/15: COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+--> Using cache 8e0f69fd622ba864993b3e6962f937db265386837b5eeb856f95436ffa5ad7dc
+--> 8e0f69fd622b
+[3/4] STEP 9/15: RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+--> Using cache 7d1b87884b66968d91438b48632b1e5b89f711ecc72f0efc82bd7cb4308f7c06
+--> 7d1b87884b66
+[3/4] STEP 10/15: COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+--> Using cache e54b3253da936850f11fe4beac79645142be36f9c291e912394d959257fd9b71
+--> e54b3253da93
+[3/4] STEP 11/15: COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+--> Using cache b364a30e432ee8f82424ea04b21393b96977dd9c7220aa536af62b841a1adf8c
+--> b364a30e432e
+[3/4] STEP 12/15: RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+--> Using cache 938e54382fd6f86682873c44090881f861acd1a688fda77d731e70eec13ac7f8
+--> 938e54382fd6
+[3/4] STEP 13/15: RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoint
+--> Using cache 83fe1268658c0164121bb472c9cda9e82ee2f22375ba470932629d67a60c8d59
+--> 83fe1268658c
+[3/4] STEP 14/15: RUN mkdir -p /workspace /scratch /harness /run/proxenos
+--> Using cache e09cd95a884fd8ed46cd22b52cdc640486250c4eb126d473ea33ab82928a9eb7
+--> e09cd95a884f
+[3/4] STEP 15/15: RUN printf '%s\n'         '#!/bin/sh'         '# Proxenos Firecracker init trampoline (RO ext4 rootdisk, no initramfs):'         '# mount the pseudo-filesystems, then exec PID 1. virtio is built-in.'         'mount -t proc     proc   /proc    2>/dev/null'         'mount -t sysfs    sysfs  /sys     2>/dev/null'         'pty_off() { echo "proxenos-init: $1 failed; sandbox attach (PTY) is unavailable in this guest" >&2; }'         'if mkdir -p /dev/pts; then'         '  mount -t devpts devpts /dev/pts -o nosuid,noexec,newinstance,ptmxmode=0666,mode=0620 || pty_off "mount devpts on /dev/pts"'         'else pty_off "mkdir /dev/pts"; fi'         'ln -sf pts/ptmx /dev/ptmx || pty_off "ln -sf pts/ptmx /dev/ptmx"'         'exec /sbin/proxenos-agent-entrypoint "$@"'     > /sbin/proxenos-init  && chmod 0755 /sbin/proxenos-init  && sh -n /sbin/proxenos-init
+--> Using cache c89db1a7ae5609e9eb9ab6534113be9aa8b2224f44e75e5f0f300bc2710707c9
+--> c89db1a7ae56
+[4/4] STEP 1/2: FROM c89db1a7ae5609e9eb9ab6534113be9aa8b2224f44e75e5f0f300bc2710707c9 AS builder
+[4/4] STEP 2/2: RUN apt-get update  && apt-get install -y --no-install-recommends         e2fsprogs  && rm -rf /var/lib/apt/lists/*
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9678 kB]
+Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [4412 B]
+Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [269 kB]
+Fetched 10.2 MB in 1s (11.4 MB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libext2fs2t64 libss2 logsave
+Suggested packages:
+  gpart parted fuse2fs e2fsck-static libarchive13t64
+Recommended packages:
+  e2fsprogs-l10n
+The following NEW packages will be installed:
+  e2fsprogs libext2fs2t64 libss2 logsave
+0 upgraded, 4 newly installed, 0 to remove and 24 not upgraded.
+Need to get 859 kB of archives.
+After this operation, 2287 kB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main amd64 libext2fs2t64 amd64 1.47.2-3+b12 [213 kB]
+Get:2 http://deb.debian.org/debian trixie/main amd64 libss2 amd64 1.47.2-3+b12 [29.7 kB]
+Get:3 http://deb.debian.org/debian trixie/main amd64 logsave amd64 1.47.2-3+b12 [24.9 kB]
+Get:4 http://deb.debian.org/debian trixie/main amd64 e2fsprogs amd64 1.47.2-3+b12 [591 kB]
+Fetched 859 kB in 0s (26.4 MB/s)
+Selecting previously unselected package libext2fs2t64:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 12123 files and directories currently installed.)
+Preparing to unpack .../libext2fs2t64_1.47.2-3+b12_amd64.deb ...
+Adding 'diversion of /lib/x86_64-linux-gnu/libe2p.so.2 to /lib/x86_64-linux-gnu/libe2p.so.2.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/x86_64-linux-gnu/libe2p.so.2.3 to /lib/x86_64-linux-gnu/libe2p.so.2.3.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/x86_64-linux-gnu/libext2fs.so.2 to /lib/x86_64-linux-gnu/libext2fs.so.2.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/x86_64-linux-gnu/libext2fs.so.2.4 to /lib/x86_64-linux-gnu/libext2fs.so.2.4.usr-is-merged by libext2fs2t64'
+Unpacking libext2fs2t64:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package libss2:amd64.
+Preparing to unpack .../libss2_1.47.2-3+b12_amd64.deb ...
+Unpacking libss2:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package logsave.
+Preparing to unpack .../logsave_1.47.2-3+b12_amd64.deb ...
+Unpacking logsave (1.47.2-3+b12) ...
+Setting up libext2fs2t64:amd64 (1.47.2-3+b12) ...
+Setting up libss2:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package e2fsprogs.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 12152 files and directories currently installed.)
+Preparing to unpack .../e2fsprogs_1.47.2-3+b12_amd64.deb ...
+Unpacking e2fsprogs (1.47.2-3+b12) ...
+Setting up logsave (1.47.2-3+b12) ...
+Setting up e2fsprogs (1.47.2-3+b12) ...
+Processing triggers for libc-bin (2.41-12+deb13u2) ...
+[4/4] COMMIT proxenos-firecracker-guest-builder-903452
+--> 56bfb2b744af
+Successfully tagged localhost/proxenos-firecracker-guest-builder-903452:latest
+56bfb2b744aff1e0c43bb78d043eb412bf70165974da240fcb35bf77a12be2a3
+build-firecracker-guest: [3/6] exporting rootfs
+build-firecracker-guest: [4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)
+  rootfs=397300KB disk=475136KB
+build-firecracker-guest: [5/6] building kernel via build-kernel.sh
+build-firecracker-kernel: [1/2] building linux-6.6.87 vmlinux (virtio + MAC delta) in podman
+  kernel: fetching linux-6.6.87.tar.xz (v6.x)
+linux.tar.xz: OK
+  HOSTCC  scripts/basic/fixdep
+  HOSTCC  scripts/kconfig/conf.o
+  HOSTCC  scripts/kconfig/confdata.o
+  HOSTCC  scripts/kconfig/expr.o
+  LEX     scripts/kconfig/lexer.lex.c
+  YACC    scripts/kconfig/parser.tab.[ch]
+  HOSTCC  scripts/kconfig/lexer.lex.o
+  HOSTCC  scripts/kconfig/menu.o
+  HOSTCC  scripts/kconfig/parser.tab.o
+  HOSTCC  scripts/kconfig/preprocess.o
+  HOSTCC  scripts/kconfig/symbol.o
+  HOSTCC  scripts/kconfig/util.o
+  HOSTLD  scripts/kconfig/conf
+*** Default configuration is based on 'x86_64_defconfig'
+#
+# configuration written to .config
+#
+#
+# configuration written to .config
+#
+  kernel: compiling vmlinux (-j32)
+  kernel: done
+build-firecracker-kernel: [2/2] ok -> /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/fc/vmlinux (51000016 bytes, linux-6.6.87)
+build-firecracker-kernel:   sha256 = d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8  vmlinux (51000016 bytes, linux-6.6.87)
+build-firecracker-guest: [6/6] packing proxenos-firecracker-guest.tar.zst (vmlinux + rootdisk.ext4)
+build-firecracker-guest: ok -> /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/fc/proxenos-firecracker-guest.tar.zst (119759441 bytes)
+build-firecracker-guest:   sha256 = 36251127f0c3c860892a290b871ed8924b8e7016decbceb56abb263650294591
+36251127f0c3c860892a290b871ed8924b8e7016decbceb56abb263650294591  proxenos-firecracker-guest.tar.zst (119759441 bytes)
+>> Windows guest image
+build-windows-guest: [1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)
+build-windows-guest:   entrypoint: 1.5M
+build-windows-guest: [2/6] building rootfs + builder images (podman, linux/amd64)
+[1/3] STEP 1/1: FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+--> c93bce62b190
+[2/3] STEP 1/1: FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+--> b83f73cbb4f6
+[3/3] STEP 1/12: FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+[3/3] STEP 2/12: ENV DEBIAN_FRONTEND=noninteractive
+--> 7574d0d63628
+[3/3] STEP 3/12: RUN apt-get update  && apt-get install -y --no-install-recommends         ca-certificates         curl         git  && rm -rf /var/lib/apt/lists/*
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9678 kB]
+Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [4412 B]
+Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [269 kB]
+Fetched 10.2 MB in 1s (14.9 MB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  git-man libbrotli1 libcom-err2 libcurl3t64-gnutls libcurl4t64 liberror-perl
+  libexpat1 libffi8 libgdbm-compat4t64 libgdbm6t64 libgnutls30t64
+  libgssapi-krb5-2 libidn2-0 libk5crypto3 libkeyutils1 libkrb5-3
+  libkrb5support0 libldap2 libnghttp2-14 libnghttp3-9 libngtcp2-16
+  libngtcp2-crypto-gnutls8 libp11-kit0 libperl5.40 libpsl5t64 librtmp1
+  libsasl2-2 libsasl2-modules-db libssh2-1t64 libssl3t64 libtasn1-6
+  libunistring5 openssl openssl-provider-legacy perl perl-base
+  perl-modules-5.40
+Suggested packages:
+  gettext-base git-doc git-email git-gui gitk gitweb git-cvs git-mediawiki
+  git-svn gdbm-l10n gnutls-bin krb5-doc krb5-user sensible-utils perl-doc
+  libterm-readline-gnu-perl | libterm-readline-perl-perl make
+  libtap-harness-archive-perl
+Recommended packages:
+  bash-completion patch less ssh-client krb5-locales libldap-common
+  publicsuffix libsasl2-modules netbase
+The following NEW packages will be installed:
+  ca-certificates curl git git-man libbrotli1 libcom-err2 libcurl3t64-gnutls
+  libcurl4t64 liberror-perl libexpat1 libffi8 libgdbm-compat4t64 libgdbm6t64
+  libgnutls30t64 libgssapi-krb5-2 libidn2-0 libk5crypto3 libkeyutils1
+  libkrb5-3 libkrb5support0 libldap2 libnghttp2-14 libnghttp3-9 libngtcp2-16
+  libngtcp2-crypto-gnutls8 libp11-kit0 libperl5.40 libpsl5t64 librtmp1
+  libsasl2-2 libsasl2-modules-db libssh2-1t64 libtasn1-6 libunistring5 openssl
+  perl perl-modules-5.40
+The following packages will be upgraded:
+  libssl3t64 openssl-provider-legacy perl-base
+3 upgraded, 37 newly installed, 0 to remove and 24 not upgraded.
+Need to get 30.5 MB of archives.
+After this operation, 124 MB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main amd64 perl-base amd64 5.40.1-6+deb13u1 [1666 kB]
+Get:2 http://deb.debian.org/debian-security trixie-security/main amd64 libexpat1 amd64 2.9.0-1~deb13u1 [126 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security/main amd64 openssl-provider-legacy amd64 3.5.7-1~deb13u3 [316 kB]
+Get:4 http://deb.debian.org/debian-security trixie-security/main amd64 libssl3t64 amd64 3.5.7-1~deb13u3 [2458 kB]
+Get:5 http://deb.debian.org/debian-security trixie-security/main amd64 openssl amd64 3.5.7-1~deb13u3 [1508 kB]
+Get:6 http://deb.debian.org/debian trixie/main amd64 ca-certificates all 20250419 [162 kB]
+Get:7 http://deb.debian.org/debian trixie/main amd64 perl-modules-5.40 all 5.40.1-6+deb13u1 [3014 kB]
+Get:8 http://deb.debian.org/debian trixie/main amd64 libgdbm6t64 amd64 1.24-2 [75.2 kB]
+Get:9 http://deb.debian.org/debian trixie/main amd64 libgdbm-compat4t64 amd64 1.24-2 [50.3 kB]
+Get:10 http://deb.debian.org/debian trixie/main amd64 libperl5.40 amd64 5.40.1-6+deb13u1 [4326 kB]
+Get:11 http://deb.debian.org/debian trixie/main amd64 perl amd64 5.40.1-6+deb13u1 [268 kB]
+Get:12 http://deb.debian.org/debian trixie/main amd64 libbrotli1 amd64 1.1.0-2+b7 [307 kB]
+Get:13 http://deb.debian.org/debian trixie/main amd64 libkrb5support0 amd64 1.21.3-5+deb13u1 [33.1 kB]
+Get:14 http://deb.debian.org/debian trixie/main amd64 libcom-err2 amd64 1.47.2-3+b12 [25.0 kB]
+Get:15 http://deb.debian.org/debian trixie/main amd64 libk5crypto3 amd64 1.21.3-5+deb13u1 [81.2 kB]
+Get:16 http://deb.debian.org/debian trixie/main amd64 libkeyutils1 amd64 1.6.3-6 [9456 B]
+Get:17 http://deb.debian.org/debian trixie/main amd64 libkrb5-3 amd64 1.21.3-5+deb13u1 [326 kB]
+Get:18 http://deb.debian.org/debian trixie/main amd64 libgssapi-krb5-2 amd64 1.21.3-5+deb13u1 [138 kB]
+Get:19 http://deb.debian.org/debian trixie/main amd64 libunistring5 amd64 1.3-2 [477 kB]
+Get:20 http://deb.debian.org/debian trixie/main amd64 libidn2-0 amd64 2.3.8-2 [109 kB]
+Get:21 http://deb.debian.org/debian trixie/main amd64 libsasl2-modules-db amd64 2.1.28+dfsg1-9 [19.8 kB]
+Get:22 http://deb.debian.org/debian trixie/main amd64 libsasl2-2 amd64 2.1.28+dfsg1-9 [57.5 kB]
+Get:23 http://deb.debian.org/debian trixie/main amd64 libldap2 amd64 2.6.10+dfsg-1 [194 kB]
+Get:24 http://deb.debian.org/debian trixie/main amd64 libnghttp2-14 amd64 1.64.0-1.1+deb13u1 [76.2 kB]
+Get:25 http://deb.debian.org/debian trixie/main amd64 libnghttp3-9 amd64 1.8.0-1 [67.7 kB]
+Get:26 http://deb.debian.org/debian trixie/main amd64 libpsl5t64 amd64 0.21.2-1.1+b1 [57.2 kB]
+Get:27 http://deb.debian.org/debian trixie/main amd64 libffi8 amd64 3.4.8-2 [24.1 kB]
+Get:28 http://deb.debian.org/debian trixie/main amd64 libp11-kit0 amd64 0.25.5-3 [425 kB]
+Get:29 http://deb.debian.org/debian trixie/main amd64 libtasn1-6 amd64 4.20.0-2+deb13u1 [50.1 kB]
+Get:30 http://deb.debian.org/debian trixie/main amd64 libgnutls30t64 amd64 3.8.9-3+deb13u4 [1469 kB]
+Get:31 http://deb.debian.org/debian trixie/main amd64 librtmp1 amd64 2.4+20151223.gitfa8646d.1-2+b5 [58.8 kB]
+Get:32 http://deb.debian.org/debian trixie/main amd64 libssh2-1t64 amd64 1.11.1-1+deb13u2 [245 kB]
+Get:33 http://deb.debian.org/debian-security trixie-security/main amd64 libcurl4t64 amd64 8.14.1-2+deb13u7 [392 kB]
+Get:34 http://deb.debian.org/debian-security trixie-security/main amd64 curl amd64 8.14.1-2+deb13u7 [270 kB]
+Get:35 http://deb.debian.org/debian trixie/main amd64 libngtcp2-16 amd64 1.11.0-1+deb13u1 [132 kB]
+Get:36 http://deb.debian.org/debian trixie/main amd64 libngtcp2-crypto-gnutls8 amd64 1.11.0-1+deb13u1 [29.5 kB]
+Get:37 http://deb.debian.org/debian-security trixie-security/main amd64 libcurl3t64-gnutls amd64 8.14.1-2+deb13u7 [385 kB]
+Get:38 http://deb.debian.org/debian trixie/main amd64 liberror-perl all 0.17030-1 [26.9 kB]
+Get:39 http://deb.debian.org/debian trixie/main amd64 git-man all 1:2.47.3-0+deb13u1 [2205 kB]
+Get:40 http://deb.debian.org/debian trixie/main amd64 git amd64 1:2.47.3-0+deb13u1 [8862 kB]
+Preconfiguring packages ...
+Fetched 30.5 MB in 1s (59.5 MB/s)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4936 files and directories currently installed.)
+Preparing to unpack .../perl-base_5.40.1-6+deb13u1_amd64.deb ...
+Unpacking perl-base (5.40.1-6+deb13u1) over (5.40.1-6) ...
+Setting up perl-base (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libexpat1:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4936 files and directories currently installed.)
+Preparing to unpack .../libexpat1_2.9.0-1~deb13u1_amd64.deb ...
+Unpacking libexpat1:amd64 (2.9.0-1~deb13u1) ...
+Preparing to unpack .../openssl-provider-legacy_3.5.7-1~deb13u3_amd64.deb ...
+Unpacking openssl-provider-legacy (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+Setting up openssl-provider-legacy (3.5.7-1~deb13u3) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4945 files and directories currently installed.)
+Preparing to unpack .../libssl3t64_3.5.7-1~deb13u3_amd64.deb ...
+Unpacking libssl3t64:amd64 (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+Setting up libssl3t64:amd64 (3.5.7-1~deb13u3) ...
+Selecting previously unselected package openssl.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4945 files and directories currently installed.)
+Preparing to unpack .../00-openssl_3.5.7-1~deb13u3_amd64.deb ...
+Unpacking openssl (3.5.7-1~deb13u3) ...
+Selecting previously unselected package ca-certificates.
+Preparing to unpack .../01-ca-certificates_20250419_all.deb ...
+Unpacking ca-certificates (20250419) ...
+Selecting previously unselected package perl-modules-5.40.
+Preparing to unpack .../02-perl-modules-5.40_5.40.1-6+deb13u1_all.deb ...
+Unpacking perl-modules-5.40 (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libgdbm6t64:amd64.
+Preparing to unpack .../03-libgdbm6t64_1.24-2_amd64.deb ...
+Unpacking libgdbm6t64:amd64 (1.24-2) ...
+Selecting previously unselected package libgdbm-compat4t64:amd64.
+Preparing to unpack .../04-libgdbm-compat4t64_1.24-2_amd64.deb ...
+Unpacking libgdbm-compat4t64:amd64 (1.24-2) ...
+Selecting previously unselected package libperl5.40:amd64.
+Preparing to unpack .../05-libperl5.40_5.40.1-6+deb13u1_amd64.deb ...
+Unpacking libperl5.40:amd64 (5.40.1-6+deb13u1) ...
+Selecting previously unselected package perl.
+Preparing to unpack .../06-perl_5.40.1-6+deb13u1_amd64.deb ...
+Unpacking perl (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libbrotli1:amd64.
+Preparing to unpack .../07-libbrotli1_1.1.0-2+b7_amd64.deb ...
+Unpacking libbrotli1:amd64 (1.1.0-2+b7) ...
+Selecting previously unselected package libkrb5support0:amd64.
+Preparing to unpack .../08-libkrb5support0_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libkrb5support0:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libcom-err2:amd64.
+Preparing to unpack .../09-libcom-err2_1.47.2-3+b12_amd64.deb ...
+Unpacking libcom-err2:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package libk5crypto3:amd64.
+Preparing to unpack .../10-libk5crypto3_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libk5crypto3:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libkeyutils1:amd64.
+Preparing to unpack .../11-libkeyutils1_1.6.3-6_amd64.deb ...
+Unpacking libkeyutils1:amd64 (1.6.3-6) ...
+Selecting previously unselected package libkrb5-3:amd64.
+Preparing to unpack .../12-libkrb5-3_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libkrb5-3:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libgssapi-krb5-2:amd64.
+Preparing to unpack .../13-libgssapi-krb5-2_1.21.3-5+deb13u1_amd64.deb ...
+Unpacking libgssapi-krb5-2:amd64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libunistring5:amd64.
+Preparing to unpack .../14-libunistring5_1.3-2_amd64.deb ...
+Unpacking libunistring5:amd64 (1.3-2) ...
+Selecting previously unselected package libidn2-0:amd64.
+Preparing to unpack .../15-libidn2-0_2.3.8-2_amd64.deb ...
+Unpacking libidn2-0:amd64 (2.3.8-2) ...
+Selecting previously unselected package libsasl2-modules-db:amd64.
+Preparing to unpack .../16-libsasl2-modules-db_2.1.28+dfsg1-9_amd64.deb ...
+Unpacking libsasl2-modules-db:amd64 (2.1.28+dfsg1-9) ...
+Selecting previously unselected package libsasl2-2:amd64.
+Preparing to unpack .../17-libsasl2-2_2.1.28+dfsg1-9_amd64.deb ...
+Unpacking libsasl2-2:amd64 (2.1.28+dfsg1-9) ...
+Selecting previously unselected package libldap2:amd64.
+Preparing to unpack .../18-libldap2_2.6.10+dfsg-1_amd64.deb ...
+Unpacking libldap2:amd64 (2.6.10+dfsg-1) ...
+Selecting previously unselected package libnghttp2-14:amd64.
+Preparing to unpack .../19-libnghttp2-14_1.64.0-1.1+deb13u1_amd64.deb ...
+Unpacking libnghttp2-14:amd64 (1.64.0-1.1+deb13u1) ...
+Selecting previously unselected package libnghttp3-9:amd64.
+Preparing to unpack .../20-libnghttp3-9_1.8.0-1_amd64.deb ...
+Unpacking libnghttp3-9:amd64 (1.8.0-1) ...
+Selecting previously unselected package libpsl5t64:amd64.
+Preparing to unpack .../21-libpsl5t64_0.21.2-1.1+b1_amd64.deb ...
+Unpacking libpsl5t64:amd64 (0.21.2-1.1+b1) ...
+Selecting previously unselected package libffi8:amd64.
+Preparing to unpack .../22-libffi8_3.4.8-2_amd64.deb ...
+Unpacking libffi8:amd64 (3.4.8-2) ...
+Selecting previously unselected package libp11-kit0:amd64.
+Preparing to unpack .../23-libp11-kit0_0.25.5-3_amd64.deb ...
+Unpacking libp11-kit0:amd64 (0.25.5-3) ...
+Selecting previously unselected package libtasn1-6:amd64.
+Preparing to unpack .../24-libtasn1-6_4.20.0-2+deb13u1_amd64.deb ...
+Unpacking libtasn1-6:amd64 (4.20.0-2+deb13u1) ...
+Selecting previously unselected package libgnutls30t64:amd64.
+Preparing to unpack .../25-libgnutls30t64_3.8.9-3+deb13u4_amd64.deb ...
+Unpacking libgnutls30t64:amd64 (3.8.9-3+deb13u4) ...
+Selecting previously unselected package librtmp1:amd64.
+Preparing to unpack .../26-librtmp1_2.4+20151223.gitfa8646d.1-2+b5_amd64.deb ...
+Unpacking librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Selecting previously unselected package libssh2-1t64:amd64.
+Preparing to unpack .../27-libssh2-1t64_1.11.1-1+deb13u2_amd64.deb ...
+Unpacking libssh2-1t64:amd64 (1.11.1-1+deb13u2) ...
+Selecting previously unselected package libcurl4t64:amd64.
+Preparing to unpack .../28-libcurl4t64_8.14.1-2+deb13u7_amd64.deb ...
+Unpacking libcurl4t64:amd64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package curl.
+Preparing to unpack .../29-curl_8.14.1-2+deb13u7_amd64.deb ...
+Unpacking curl (8.14.1-2+deb13u7) ...
+Selecting previously unselected package libngtcp2-16:amd64.
+Preparing to unpack .../30-libngtcp2-16_1.11.0-1+deb13u1_amd64.deb ...
+Unpacking libngtcp2-16:amd64 (1.11.0-1+deb13u1) ...
+Selecting previously unselected package libngtcp2-crypto-gnutls8:amd64.
+Preparing to unpack .../31-libngtcp2-crypto-gnutls8_1.11.0-1+deb13u1_amd64.deb ...
+Unpacking libngtcp2-crypto-gnutls8:amd64 (1.11.0-1+deb13u1) ...
+Selecting previously unselected package libcurl3t64-gnutls:amd64.
+Preparing to unpack .../32-libcurl3t64-gnutls_8.14.1-2+deb13u7_amd64.deb ...
+Unpacking libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package liberror-perl.
+Preparing to unpack .../33-liberror-perl_0.17030-1_all.deb ...
+Unpacking liberror-perl (0.17030-1) ...
+Selecting previously unselected package git-man.
+Preparing to unpack .../34-git-man_1%3a2.47.3-0+deb13u1_all.deb ...
+Unpacking git-man (1:2.47.3-0+deb13u1) ...
+Selecting previously unselected package git.
+Preparing to unpack .../35-git_1%3a2.47.3-0+deb13u1_amd64.deb ...
+Unpacking git (1:2.47.3-0+deb13u1) ...
+Setting up libexpat1:amd64 (2.9.0-1~deb13u1) ...
+Setting up libkeyutils1:amd64 (1.6.3-6) ...
+Setting up libgdbm6t64:amd64 (1.24-2) ...
+Setting up libgdbm-compat4t64:amd64 (1.24-2) ...
+Setting up libbrotli1:amd64 (1.1.0-2+b7) ...
+Setting up libnghttp2-14:amd64 (1.64.0-1.1+deb13u1) ...
+Setting up libcom-err2:amd64 (1.47.2-3+b12) ...
+Setting up libkrb5support0:amd64 (1.21.3-5+deb13u1) ...
+Setting up libsasl2-modules-db:amd64 (2.1.28+dfsg1-9) ...
+Setting up libunistring5:amd64 (1.3-2) ...
+Setting up libk5crypto3:amd64 (1.21.3-5+deb13u1) ...
+Setting up libsasl2-2:amd64 (2.1.28+dfsg1-9) ...
+Setting up libnghttp3-9:amd64 (1.8.0-1) ...
+Setting up libffi8:amd64 (3.4.8-2) ...
+Setting up perl-modules-5.40 (5.40.1-6+deb13u1) ...
+Setting up libtasn1-6:amd64 (4.20.0-2+deb13u1) ...
+Setting up git-man (1:2.47.3-0+deb13u1) ...
+Setting up libngtcp2-16:amd64 (1.11.0-1+deb13u1) ...
+Setting up libkrb5-3:amd64 (1.21.3-5+deb13u1) ...
+Setting up libssh2-1t64:amd64 (1.11.1-1+deb13u2) ...
+Setting up openssl (3.5.7-1~deb13u3) ...
+Setting up libldap2:amd64 (2.6.10+dfsg-1) ...
+Setting up libidn2-0:amd64 (2.3.8-2) ...
+Setting up libperl5.40:amd64 (5.40.1-6+deb13u1) ...
+Setting up ca-certificates (20250419) ...
+Updating certificates in /etc/ssl/certs...
+150 added, 0 removed; done.
+Setting up perl (5.40.1-6+deb13u1) ...
+Setting up libp11-kit0:amd64 (0.25.5-3) ...
+Setting up libgssapi-krb5-2:amd64 (1.21.3-5+deb13u1) ...
+Setting up libgnutls30t64:amd64 (3.8.9-3+deb13u4) ...
+Setting up libpsl5t64:amd64 (0.21.2-1.1+b1) ...
+Setting up liberror-perl (0.17030-1) ...
+Setting up librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Setting up libngtcp2-crypto-gnutls8:amd64 (1.11.0-1+deb13u1) ...
+Setting up libcurl4t64:amd64 (8.14.1-2+deb13u7) ...
+Setting up libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...
+Setting up git (1:2.47.3-0+deb13u1) ...
+Setting up curl (8.14.1-2+deb13u7) ...
+Processing triggers for libc-bin (2.41-12+deb13u2) ...
+Processing triggers for ca-certificates (20250419) ...
+Updating certificates in /etc/ssl/certs...
+0 added, 0 removed; done.
+Running hooks in /etc/ca-certificates/update.d...
+done.
+--> 6d397b0a9927
+[3/3] STEP 4/12: COPY --from=node /usr/local/bin/node /usr/local/bin/node
+--> 4119d3ee94aa
+[3/3] STEP 5/12: COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+--> bd57494a6018
+[3/3] STEP 6/12: RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+--> 6389d3c36b24
+[3/3] STEP 7/12: COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+--> 712fb1c38f32
+[3/3] STEP 8/12: COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+--> 1000acdf8fdb
+[3/3] STEP 9/12: RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+--> 4fac8397ac6b
+[3/3] STEP 10/12: RUN mkdir -p /workspace /scratch /harness /proc /dev /sys
+--> 9876ec9579f7
+[3/3] STEP 11/12: RUN printf '%s\n'         '#!/bin/sh'         '# Proxenos HCS init trampoline (VHDX root): mount'         '# the pseudo-filesystems the entrypoint needs, then exec PID 1.'         'mkdir -p /proc /dev /sys'         'mount -t proc     proc /proc 2>/dev/null'         'mount -t devtmpfs dev  /dev  2>/dev/null'         'mount -t sysfs    sys  /sys  2>/dev/null'         'exec /sbin/proxenos-agent-entrypoint "$@"'     > /sbin/proxenos-init  && chmod 0755 /sbin/proxenos-init
+--> aec8d55a794a
+[3/3] STEP 12/12: RUN ln -s /sbin/proxenos-init /init
+[3/3] COMMIT proxenos-windows-guest-rootfs-949404
+--> f9992d630087
+Successfully tagged localhost/proxenos-windows-guest-rootfs-949404:latest
+f9992d63008767069659264553195c6d37a22dd89c72e46741ec7f2fa1e19c26
+[1/4] STEP 1/1: FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+--> c93bce62b190
+[2/4] STEP 1/1: FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+--> b83f73cbb4f6
+[3/4] STEP 1/12: FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+[3/4] STEP 2/12: ENV DEBIAN_FRONTEND=noninteractive
+--> Using cache 7574d0d63628d5d22ed6a23d709a6531d4b4da13fb9d389d95acd6a07ef71062
+--> 7574d0d63628
+[3/4] STEP 3/12: RUN apt-get update  && apt-get install -y --no-install-recommends         ca-certificates         curl         git  && rm -rf /var/lib/apt/lists/*
+--> Using cache 6d397b0a9927ac124086399dd83e86587091b2c6df4aa9b7c90b9c5df13e8fc4
+--> 6d397b0a9927
+[3/4] STEP 4/12: COPY --from=node /usr/local/bin/node /usr/local/bin/node
+--> Using cache 4119d3ee94aad278621d829ad7294bdf7c775fc8b4021e7937a3730e5ca0e904
+--> 4119d3ee94aa
+[3/4] STEP 5/12: COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+--> Using cache bd57494a60184e4e5084a7d248ae68ce77e92cac51104949f2190af434a69e0b
+--> bd57494a6018
+[3/4] STEP 6/12: RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+--> Using cache 6389d3c36b2439b1ffa1853165ed6d695d171ed90aeb2fda58e980917c2408c2
+--> 6389d3c36b24
+[3/4] STEP 7/12: COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+--> Using cache 712fb1c38f327fa4ebf005afad14ebbee4ea014dc13b8be04ae1a35468c95d94
+--> 712fb1c38f32
+[3/4] STEP 8/12: COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+--> Using cache 1000acdf8fdb912afb0813384264bc07411fdd142c49e1109fbbb25bc89f0ad3
+--> 1000acdf8fdb
+[3/4] STEP 9/12: RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+--> Using cache 4fac8397ac6b5d0f3c3605072bcb8141c40194cc57f50e160f9e3b66b5d59f01
+--> 4fac8397ac6b
+[3/4] STEP 10/12: RUN mkdir -p /workspace /scratch /harness /proc /dev /sys
+--> Using cache 9876ec9579f73c70d2ee2f5d83a5ff84bfa87e8f627c0e527bb421b4c5a660bc
+--> 9876ec9579f7
+[3/4] STEP 11/12: RUN printf '%s\n'         '#!/bin/sh'         '# Proxenos HCS init trampoline (VHDX root): mount'         '# the pseudo-filesystems the entrypoint needs, then exec PID 1.'         'mkdir -p /proc /dev /sys'         'mount -t proc     proc /proc 2>/dev/null'         'mount -t devtmpfs dev  /dev  2>/dev/null'         'mount -t sysfs    sys  /sys  2>/dev/null'         'exec /sbin/proxenos-agent-entrypoint "$@"'     > /sbin/proxenos-init  && chmod 0755 /sbin/proxenos-init
+--> Using cache aec8d55a794acc1d2701e19e9329b21a6d709a1fb3870e5594eab13c0388dda2
+--> aec8d55a794a
+[3/4] STEP 12/12: RUN ln -s /sbin/proxenos-init /init
+--> Using cache f9992d63008767069659264553195c6d37a22dd89c72e46741ec7f2fa1e19c26
+--> f9992d630087
+[4/4] STEP 1/2: FROM f9992d63008767069659264553195c6d37a22dd89c72e46741ec7f2fa1e19c26 AS builder
+[4/4] STEP 2/2: RUN apt-get update  && apt-get install -y --no-install-recommends         e2fsprogs         qemu-utils         findutils  && rm -rf /var/lib/apt/lists/*
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9678 kB]
+Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [4412 B]
+Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [269 kB]
+Fetched 10.2 MB in 1s (17.5 MB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+findutils is already the newest version (4.10.0-3).
+findutils set to manually installed.
+The following additional packages will be installed:
+  libaio1t64 libatomic1 libext2fs2t64 libfuse3-4 libglib2.0-0t64 libnuma1
+  libss2 liburing2 logsave
+Suggested packages:
+  gpart parted fuse2fs e2fsck-static libarchive13t64 fuse3 low-memory-monitor
+Recommended packages:
+  e2fsprogs-l10n libglib2.0-data shared-mime-info xdg-user-dirs
+  qemu-block-extra
+The following NEW packages will be installed:
+  e2fsprogs libaio1t64 libatomic1 libext2fs2t64 libfuse3-4 libglib2.0-0t64
+  libnuma1 libss2 liburing2 logsave qemu-utils
+0 upgraded, 11 newly installed, 0 to remove and 24 not upgraded.
+Need to get 4575 kB of archives.
+After this operation, 20.3 MB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main amd64 libext2fs2t64 amd64 1.47.2-3+b12 [213 kB]
+Get:2 http://deb.debian.org/debian trixie/main amd64 libss2 amd64 1.47.2-3+b12 [29.7 kB]
+Get:3 http://deb.debian.org/debian trixie/main amd64 logsave amd64 1.47.2-3+b12 [24.9 kB]
+Get:4 http://deb.debian.org/debian trixie/main amd64 e2fsprogs amd64 1.47.2-3+b12 [591 kB]
+Get:5 http://deb.debian.org/debian trixie/main amd64 libaio1t64 amd64 0.3.113-8+b1 [14.9 kB]
+Get:6 http://deb.debian.org/debian trixie/main amd64 libatomic1 amd64 14.2.0-19 [9308 B]
+Get:7 http://deb.debian.org/debian trixie/main amd64 libfuse3-4 amd64 3.17.2-3 [98.7 kB]
+Get:8 http://deb.debian.org/debian trixie/main amd64 libglib2.0-0t64 amd64 2.84.4-3~deb13u5 [1521 kB]
+Get:9 http://deb.debian.org/debian trixie/main amd64 libnuma1 amd64 2.0.19-1 [22.2 kB]
+Get:10 http://deb.debian.org/debian trixie/main amd64 liburing2 amd64 2.9-1 [26.4 kB]
+Get:11 http://deb.debian.org/debian trixie/main amd64 qemu-utils amd64 1:10.0.13+ds-0+deb13u1 [2024 kB]
+Fetched 4575 kB in 0s (57.5 MB/s)
+Selecting previously unselected package libext2fs2t64:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 9070 files and directories currently installed.)
+Preparing to unpack .../libext2fs2t64_1.47.2-3+b12_amd64.deb ...
+Adding 'diversion of /lib/x86_64-linux-gnu/libe2p.so.2 to /lib/x86_64-linux-gnu/libe2p.so.2.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/x86_64-linux-gnu/libe2p.so.2.3 to /lib/x86_64-linux-gnu/libe2p.so.2.3.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/x86_64-linux-gnu/libext2fs.so.2 to /lib/x86_64-linux-gnu/libext2fs.so.2.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/x86_64-linux-gnu/libext2fs.so.2.4 to /lib/x86_64-linux-gnu/libext2fs.so.2.4.usr-is-merged by libext2fs2t64'
+Unpacking libext2fs2t64:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package libss2:amd64.
+Preparing to unpack .../libss2_1.47.2-3+b12_amd64.deb ...
+Unpacking libss2:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package logsave.
+Preparing to unpack .../logsave_1.47.2-3+b12_amd64.deb ...
+Unpacking logsave (1.47.2-3+b12) ...
+Setting up libext2fs2t64:amd64 (1.47.2-3+b12) ...
+Setting up libss2:amd64 (1.47.2-3+b12) ...
+Selecting previously unselected package e2fsprogs.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 9099 files and directories currently installed.)
+Preparing to unpack .../0-e2fsprogs_1.47.2-3+b12_amd64.deb ...
+Unpacking e2fsprogs (1.47.2-3+b12) ...
+Selecting previously unselected package libaio1t64:amd64.
+Preparing to unpack .../1-libaio1t64_0.3.113-8+b1_amd64.deb ...
+Unpacking libaio1t64:amd64 (0.3.113-8+b1) ...
+Selecting previously unselected package libatomic1:amd64.
+Preparing to unpack .../2-libatomic1_14.2.0-19_amd64.deb ...
+Unpacking libatomic1:amd64 (14.2.0-19) ...
+Selecting previously unselected package libfuse3-4:amd64.
+Preparing to unpack .../3-libfuse3-4_3.17.2-3_amd64.deb ...
+Unpacking libfuse3-4:amd64 (3.17.2-3) ...
+Selecting previously unselected package libglib2.0-0t64:amd64.
+Preparing to unpack .../4-libglib2.0-0t64_2.84.4-3~deb13u5_amd64.deb ...
+Unpacking libglib2.0-0t64:amd64 (2.84.4-3~deb13u5) ...
+Selecting previously unselected package libnuma1:amd64.
+Preparing to unpack .../5-libnuma1_2.0.19-1_amd64.deb ...
+Unpacking libnuma1:amd64 (2.0.19-1) ...
+Selecting previously unselected package liburing2:amd64.
+Preparing to unpack .../6-liburing2_2.9-1_amd64.deb ...
+Unpacking liburing2:amd64 (2.9-1) ...
+Selecting previously unselected package qemu-utils.
+Preparing to unpack .../7-qemu-utils_1%3a10.0.13+ds-0+deb13u1_amd64.deb ...
+Unpacking qemu-utils (1:10.0.13+ds-0+deb13u1) ...
+Setting up libatomic1:amd64 (14.2.0-19) ...
+Setting up logsave (1.47.2-3+b12) ...
+Setting up libnuma1:amd64 (2.0.19-1) ...
+Setting up libaio1t64:amd64 (0.3.113-8+b1) ...
+Setting up libfuse3-4:amd64 (3.17.2-3) ...
+Setting up liburing2:amd64 (2.9-1) ...
+Setting up e2fsprogs (1.47.2-3+b12) ...
+Setting up libglib2.0-0t64:amd64 (2.84.4-3~deb13u5) ...
+No schema files found: doing nothing.
+Setting up qemu-utils (1:10.0.13+ds-0+deb13u1) ...
+Processing triggers for libc-bin (2.41-12+deb13u2) ...
+[4/4] COMMIT proxenos-windows-guest-builder-949404
+--> b36588c1afad
+Successfully tagged localhost/proxenos-windows-guest-builder-949404:latest
+b36588c1afadc33ecd2952ff6b4e3bd4f91538f24d37c6ecf586b5a930c2c146
+build-windows-guest: [3/6] exporting rootfs
+build-windows-guest: [4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d) + qemu-img -> dynamic VHDX
+  rootfs=387389KB disk=458752KB
+build-windows-guest: [5/6] building kernel via build-kernel.sh
+build-windows-kernel: [1/2] building linux-6.6.87 bzImage (hv_sock delta) in podman
+  kernel: fetching linux-6.6.87.tar.xz (v6.x)
+  HOSTCC  scripts/basic/fixdep
+  HOSTCC  scripts/kconfig/conf.o
+  HOSTCC  scripts/kconfig/confdata.o
+  HOSTCC  scripts/kconfig/expr.o
+  LEX     scripts/kconfig/lexer.lex.c
+  YACC    scripts/kconfig/parser.tab.[ch]
+  HOSTCC  scripts/kconfig/lexer.lex.o
+  HOSTCC  scripts/kconfig/menu.o
+  HOSTCC  scripts/kconfig/parser.tab.o
+  HOSTCC  scripts/kconfig/preprocess.o
+  HOSTCC  scripts/kconfig/symbol.o
+  HOSTCC  scripts/kconfig/util.o
+  HOSTLD  scripts/kconfig/conf
+*** Default configuration is based on 'x86_64_defconfig'
+#
+# configuration written to .config
+#
+#
+# configuration written to .config
+#
+  kernel: compiling bzImage (-j32)
+  kernel: done
+build-windows-kernel: [2/2] ok -> /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/win/bzImage (13067264 bytes, linux-6.6.87)
+build-windows-kernel:   sha256 = e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc  bzImage (13067264 bytes, linux-6.6.87)
+build-windows-guest: [6/6] packing proxenos-windows-guest.tar.zst (bzImage + rootdisk.vhdx)
+build-windows-guest: ok -> /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/win/proxenos-windows-guest.tar.zst (117801060 bytes)
+build-windows-guest:   rootdisk.raw  sha256 = 3efd633277f74df5dae89a3cd6a9d54f0ec340f0d17cf13906f0f0d2a4989855  (byte-stable ext4 anchor; not shipped)
+build-windows-guest:   rootdisk.vhdx sha256 = d4dc38d68135c54a906750324f136e678c4a5a0e27d387efa2ff046e1529faa3  (452984832 bytes; per-capture -- GUIDs vary)
+build-windows-guest:   archive       sha256 = b9fd887d423579ad7824e9b256da66511b56f0da0bbb6ffd28353eaf37112825
+b9fd887d423579ad7824e9b256da66511b56f0da0bbb6ffd28353eaf37112825  proxenos-windows-guest.tar.zst (117801060 bytes)
+b9fd887d423579ad7824e9b256da66511b56f0da0bbb6ffd28353eaf37112825  /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/win/proxenos-windows-guest.tar.zst
+e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc  /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/win/unpacked/bzImage
+d4dc38d68135c54a906750324f136e678c4a5a0e27d387efa2ff046e1529faa3  /home/dustin/.cache/proxenos-t7-05-cad77539f40f22676ab385f5b345afee81c0c62a/win/unpacked/rootdisk.vhdx
+>> FC live arm
+FC-EXEC-WALL: elapsed 3.001761817s at a 3s wall; deadline -> exit observed in 1.761817ms
+        PASS [  10.080s] (1/1) proxenos-sandbox::integration firecracker::live_fc_per_exec_wall_clock
+fc-live exit=0
+>> container live arm (base image built by build.rs from this tree)
+CONTAINER-EXEC-WALL: elapsed 3.000996247s at a 3s wall; deadline -> exit observed in 996.247µs
+        PASS [  20.444s] (1/1) proxenos-sandbox::integration native_linux::exec_per_exec_wall_clock
+container-live exit=0

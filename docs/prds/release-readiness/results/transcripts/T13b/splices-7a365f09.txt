@@ -1,0 +1,31 @@
+# T13b splices — run by a non-author verifier (fresh Opus 5.5 subagent) on the Mac at 7a365f09, 2026-10-19.
+# Each splice applied, the named pin run RED, the splice reverted with `git apply -R` (a hook refuses
+# `git checkout --`), the pin re-run GREEN, `git status --short` clean at the end.
+
+S1  crates/proxenos-kernel/src/dispatch/sandbox.rs handle_sandbox_destroy: after the capability check,
+    refuse unless the sandbox's created_by_session == the calling session.
+    cargo nextest run -p proxenos-kernel --test integration a_later_owner_session_destroys_an_orphan
+    RED: sandbox::a_later_owner_session_destroys_an_orphan_with_its_own_lifecycle_capability —
+         tests/integration/sandbox.rs:735 `assertion failed: matches!(recv_frame(&mut b).await.body, ...SandboxDestroy(_))`
+    GREEN after revert: 1 passed.
+
+S2  crates/proxenos-test-client/src/main.rs sandbox_lifecycle_cap: `.find(|c| c.grant_kind == "sandbox_lifecycle" && !c.revoked)`
+    -> `.find(|c| c.grant_kind == "sandbox_lifecycle")`
+    cargo nextest run -p proxenos-test-client sandbox_lifecycle_cap_tests
+    RED: without_the_flag_both_doors_use_the_sessions_live_lifecycle_capability (left Some("revoked-lc"), right Some("live-lc"));
+         without_a_held_lifecycle_capability_nothing_is_sent (unwrap_err on Ok: sent the revoked cap)
+    GREEN after revert: 3/3.
+
+S3  main.rs sandbox_dispatch Signal+Destroy arms: ignore an explicit --lifecycle-cap (always discover).
+    RED: an_explicit_flag_is_sent_as_given_without_discovery ("expected a destroy or a signal, got ListCapabilities")
+    GREEN after revert: 3/3.
+
+S4  crates/proxenos-test-client/src/cli.rs Destroy: `#[arg(long)]` -> `#[arg(long, required = true)]` (Option kept).
+    cargo nextest run -p proxenos-test-client sandbox_destroy_and_signal_take_an_optional_lifecycle_cap
+    RED: cli::tests::sandbox_destroy_and_signal_take_an_optional_lifecycle_cap — cli.rs:1415 MissingRequiredArgument --lifecycle-cap
+    (the plain `Option<String>` -> `String` change is a compile failure against the pin and the dispatch, stated as such)
+    GREEN after revert: 1 passed.
+
+The code these splices ran against at 7a365f09 is the record rev's (2aaa2535) except one doc comment in main.rs
+(`git diff 7a365f09 2aaa2535 -- crates/`). A round-1 owner-label filter (654af9bb, splice-verified separately) was
+reverted in f6e8161b and is not part of the shipped tree.

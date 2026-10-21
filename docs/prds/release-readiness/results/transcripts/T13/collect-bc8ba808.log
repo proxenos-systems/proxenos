@@ -1,0 +1,11 @@
+== HOST macOS 27.0.1 arm64 uid=501 rev=bc8ba808
+== LEG openssh
+OpenSSH_10.3p1, LibreSSL 3.3.6
+== LEG the crate, per-test output
+nextest_exit=0
+     Summary [   0.456s] 75 tests run: 75 passed, 0 skipped
+DEFERRED lines: 0
+        PASS [   0.006s] (37/75) proxenos-ssh::bin/proxenos-ssh enable::tests::moved_door_table
+        PASS [   0.022s] (45/75) proxenos-ssh::bin/proxenos-ssh enable::tests::moved_door_never_follows_a_symlink
+        PASS [   0.049s] (22/75) proxenos-ssh::bin/proxenos-ssh enable::tests::a_stale_include_asks_for_force_only_when_its_door_moved
+        PASS [   0.266s] (41/75) proxenos-ssh::cli dial_warns_about_a_moved_door_and_proceeds

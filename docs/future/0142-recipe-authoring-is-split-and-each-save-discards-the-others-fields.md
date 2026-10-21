@@ -6,11 +6,23 @@
 > **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Building any
 > non-seeded recipe takes both surfaces — the CLI for Ssh destinations,
-> `--agent-brokering` and `--agent-forward`; the app for setup, entrypoint,
+> signing approval and tier controls; the app for setup, entrypoint,
 > `extra_env`, limits and HTTPS hosts — and each surface saves by re-registering
 > the whole descriptor from its own view. A CLI re-register drops the app's
 > edits; an app older than a field drops that field on save (app 0.24.1 silently
 > set `agent_brokering = false`). Every app save also mints a new recipe id.
+> **Note:** Ruled 2026-10-12 (the UX PRD, docs/prds/release-readiness/ux.md,
+> W-A, final 2026-10-13): the cheapest plus option C — the app's editor gains
+> the CLI-only fields and says beside Save that a save re-registers under a
+> new id; `recipe get` prints the full descriptor; and the app REFUSES to save
+> while its version differs from the daemon's (exact equality, compared in
+> the app core from Ping's `daemon_version`; absent or empty = refuse), since a
+> mismatch in either direction silently drops fields. No IPC body. Options 1
+> and 4 stay this note's remaining fix, not a release gate; ids still change
+> per save. C guards the save moment only: a stored row that predates a
+> daemon field is still read with the field's default (no migration — a
+> repair path is permanent mechanism). Option 5 below is recorded, not
+> chosen.
 > **Trigger:** the next recipe-authoring work in the app or CLI, or the
 > first operator-authored recipe that loses a field in the wild.
 > **Related:** [future/0141](0141-a-recipe-launch-asks-for-two-folders.md),
@@ -54,7 +66,28 @@ Seen again building the subscription dev sandbox (2026-09-25):
 The working order today is CLI first, app second, and never re-register
 after an app edit (`harness-recipes.md` §`claude-code-subscription`).
 
-## Options, none chosen
+## Anchor correction and guard coverage (2026-10-13)
+
+The historical observations above describe the older app. At the PRD anchor
+`e0aaeea6`, model, credentials, brokering and forwarding already have editor
+controls (`RecipesPane.svelte:1060-1135,1298`). The remaining CLI-only
+controls include SSH destinations, requested isolation and `agent_approval`;
+new app recipes default to `native` and `deny` without controls for either.
+The current model control also supersedes the historical model-only-through-CLI
+observation below. T4 keeps existing controls and adds these missing ones.
+
+The exact-version guard belongs on every app descriptor write, including
+`recipe_set_enabled` (`recipes.rs:493-508`), which replaces the whole row.
+An editor loaded before a reconnect/switch must be reloaded before saving;
+equal versions on the new connection do not validate the old snapshot.
+None, empty, older, newer and equal versions discriminate the guard, and
+refusal must precede remove/register on both mutation doors. The guard does
+not repair newer stored rows read by a downgraded daemon, fields lost earlier,
+or same-version builds with different schemas. CLI writers remain outside
+this app guard. Options 1 + 4 remain the preserving-update work; option 5 is
+only recorded.
+
+## Options and remaining work
 
 1. **An update RPC that preserves unknown fields**: the app edits the stored
    descriptor, not its own form's projection of it. Removes the version-skew
@@ -66,6 +99,11 @@ after an app edit (`harness-recipes.md` §`claude-code-subscription`).
    devcontainer input.
 4. **Stable ids across saves**: an in-place update rather than
    remove-then-register, so sessions and scripts keep a valid id.
+
+5. **Stamp the daemon version on the row at save** (a new stored field,
+   permanent): lets the app say "last saved by 0.28.0" and name the fields
+   added since, so an operator reviews them instead of trusting defaults.
+   Pairs with option C's guard; cheap, but a store and wire addition.
 
 `recipe get` printing the full descriptor is a small fix that stands on its
 own.

@@ -178,6 +178,36 @@ it through `PROXENOS_ENTITLEMENT_DB` anyway.)
 
 ---
 
+## Which purchases redeem
+
+Admitting a product id (`PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS`) lets a
+purchase BIND. It does not make the purchase buy a voucher. `/v1/voucher`
+redeems through a compiled-in `(rail, plan)` table (`store::redemption_tier`,
+release-readiness T8.1's RT2-03):
+
+| rail | plan | buys |
+|---|---|---|
+| `comp` | none | PAID |
+| `app_store` | `systems.proxenos.relay.yearly` | PAID |
+| `app_store` | `systems.proxenos.beta.relay.yearly` | PAID |
+| anything else | | nothing |
+
+A root whose rows buy nothing answers `404 unknown_root`, as if it had none.
+The table applies before a row is selected, so a row of another product never
+hides a paying one. Adding a product to the table is a release, not a
+configuration change.
+
+A PAID voucher runs 7 days from the fetch, but never past the selected row's
+period end plus 48 hours (`VOUCHER_PERIOD_GRACE_SECS`). A subscription that
+lapses at its period end therefore admits no new relay connection after about
+two days, and the relay drops the live ones a day after that (its 24-hour
+sweep slack). A refund that lands MID-period is not bounded by the clamp: the
+row goes inactive at once, but a voucher already issued admits new
+connections until its 7-day ceiling (a relay verifies vouchers offline and
+cannot revoke one), and live ones last a day more: ~8 days worst case, as
+byzantion/phase-10 decision 7 recorded. An
+open-ended `comp` row is not clamped.
+
 # Runbook 2 — the issuer ceremony
 
 The issuer key is what relays pin. It is generated once, never enters the
@@ -282,8 +312,12 @@ Two riders worth knowing:
   and Root needs IAP plus keychain sharing.
 - **The sandbox product ids are NAMESPACED, not identical to production.**
   *(AS-BUILT, 2026-07-27 — this rider previously asked for identical ids.)* The
-  rehearsal registers `dustin.douglas.relay.monthly` / `.yearly`; production
-  keeps `systems.proxenos.relay.monthly` / `.yearly`.
+  rehearsal registered `dustin.douglas.relay.monthly` / `.yearly`. Production
+  is `systems.proxenos.relay.yearly` only (§3), and the beta ring
+  `systems.proxenos.beta.relay.yearly`. *(Since release-readiness T8.1,
+  2026-10-16, a product id must also be in the compiled-in redemption table,
+  "Which purchases redeem": the rehearsal ids are not, so a rehearsal purchase
+  binds but never redeems.)*
 
   The original reasoning stands as far as it goes — product ids are unique per
   *account*, so a personal-team claim should not block the PBC team — but the
@@ -331,14 +365,18 @@ require it.
 
 ### 3. The subscription group and products
 
-One subscription group; two products:
-
-| product | price |
-|---|---|
-| `…relay.monthly` | $2.99 / month |
-| `…relay.yearly` | $29.99 / year |
+One subscription group with ONE product: the yearly plan at **$9.99 a year**
+(ADR 0028's amendment, ratified 2026-10-15; yearly only at launch). Its id is
+`systems.proxenos.relay.yearly` in production and
+`systems.proxenos.beta.relay.yearly` in the beta app. Product ids are unique
+per account and never reusable, so **never register a monthly id**: it buys
+nothing here (see "Which purchases redeem").
 
 Add the **14-day introductory offer** to the group.
+
+**Billing Grace Period: OFF.** Turning it on requires grace modelling first
+(`future/0264`). With it off, Apple treats a failed renewal as not entitled
+during billing retry, which is what the voucher's period-end clamp assumes.
 
 ### 4. Paid Applications agreement + tax and banking — ACTIVE
 

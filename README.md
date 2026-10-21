@@ -279,9 +279,10 @@ LM Studio is the proven local engine there.
   `xcode-select --install`). A plain `cargo build` does not need it; the bundle,
   DMG and selfhost builds do.
 - **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
-  the local cross-check of the Windows CI lane's clippy (`rustup target add
-  x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install mingw-w64` /
-  `dnf install mingw64-gcc`); the pre-push hook runs it on any Rust change.
+  the local cross-check of the Windows CI lane's clippy and rustdoc (`rustup
+  target add x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install
+  mingw-w64` / `dnf install mingw64-gcc`); the pre-push hook runs it on any
+  Rust change.
 
 | Platform | Install command |
 | --- | --- |
@@ -297,9 +298,13 @@ One Linux *runtime* prerequisite is separate from the build: the virtualized
 (micro-VM) tier runs an external `firecracker` binary (v1.16.x — version-checked at
 daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
-`PATH`). Without it — or without `/dev/kvm` — micro-VM launches refuse with a typed
-error and the container tier still works. The container tier expects a cgroups-v2
-host; full rootless isolation parity needs Landlock (kernel ≥ 6.2).
+`PATH`). Recipes and the CLI request this virtualized tier by default; without the
+binary — or without `/dev/kvm` — a micro-VM launch refuses with a typed error. The
+container tier (the host's shared kernel) is opt-in: set `allow_container = true`
+under `[sandbox]` in `<state_dir>/config.toml`, restart proxd, and request
+`--tier container` ([ADR 0038](docs/decisions/0038-linux-container-tier-is-opt-in.md)).
+It expects a cgroups-v2 host; full rootless isolation parity needs Landlock
+(kernel ≥ 6.2).
 
 A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
 `pcscd` + `libpcsclite.so.1`, `systemd-logind`, and a PIN prompt program at a logged-in

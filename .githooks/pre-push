@@ -5,10 +5,12 @@
 #   win  — when a push touches Rust (every workspace member — crates/ and
 #          app/src-tauri/ — proto/, the manifests), run
 #          `scripts/gate.sh win`: the Windows lane's clippy cross-checked for
-#          x86_64-pc-windows-gnu (~30 s warm). An item behind `#[cfg(unix)]`
-#          named from a file every backend compiles builds on macOS AND Linux
-#          and fails only on the Windows CI lane, which the pull_request trigger
-#          alone runs — this hook is the pre-push instrument for that class.
+#          x86_64-pc-windows-gnu (~30 s warm), then CI's rustdoc for the host
+#          and that target (a cfg-gated intra-doc link breaks on one target
+#          only). An item behind `#[cfg(unix)]` named from a file every
+#          backend compiles builds on macOS AND Linux and fails only on the
+#          Windows CI lane, which the pull_request trigger alone runs — this
+#          hook is the pre-push instrument for that class.
 #          A host without the target + mingw-w64 gets a loud SKIP and the push
 #          goes through (install lines in gate.sh's header).
 #   evidence — when a push touches an evidence record or its tool, run
@@ -21,6 +23,19 @@
 #          a rev that is unpushed, unknown, or not an ancestor stops here. CI's
 #          docs-tracker job is the hard check; no `node` here is a loud SKIP.
 #          (win and avf still check the working tree — a known, older gap.)
+#
+#   addresses — on every push, the lines each pushed ref ADDS (against the
+#          remote tip, or the merge-base with origin/main for a new branch) run
+#          through `scripts/check-private-addresses.py --diff`: no new
+#          private-network literal outside an allow-listed file (CI's tree
+#          check is the hard one and pins those), and nothing on the LOCAL
+#          public-infrastructure denylist anywhere — the only place that list
+#          is read for code. Each pushed commit's MESSAGE gets `--message -`
+#          (the commit-msg hook's check, which `--no-verify` skips and CI never
+#          runs), except commits already on origin/main (history, brought in by
+#          a merge of main). Milliseconds. The allow-list read is the working
+#          tree's, not the pushed tip's (the same older gap as win and avf).
+#          No python3 or no script: skipped; an unscoped push: a loud SKIP.
 #
 #   launchd — on macOS, the live launchd bootout tripwire, at the first push
 #          after the OS build changes (and when a push touches the code it
@@ -36,7 +51,11 @@
 #          reach the remote unvalidated. AVF cannot run on hosted CI (no nested
 #          virtualization / no `com.apple.security.virtualization` entitlement),
 #          so this LOCAL hook is the only enforcement point until a self-hosted
-#          Apple-Silicon runner exists.
+#          Apple-Silicon runner exists. `gate.sh avf` takes the mac-dev lock
+#          itself (a push already wrapped in that lock runs inside it). A
+#          refusal by the lock (exit 75; fleet-lock's own lines say which
+#          cause and what to do) and a gate that could not start (exit 2)
+#          each block the push with their own message, never as a red suite.
 #
 # Activate once (per clone):  git config core.hooksPath .githooks
 set -uo pipefail
@@ -57,15 +76,18 @@ AVF_PATHS='^(crates/proxenos-sandbox/|crates/proxenos-recipes/|crates/proxenos-a
 changed=''
 undetermined=0
 pushed=()
+ranges=()   # base..tip per pushed ref, for the address lane (base empty: unscoped)
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "${local_sha:-}" ] && continue
   [ "$local_sha" = "$ZERO" ] && continue   # branch deletion — nothing to test
   pushed+=("$local_sha")
   if [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
     changed+=$'\n'"$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null)"
+    ranges+=("$remote_sha..$local_sha")
   else
     # New branch on the remote: scope against the merge-base with origin/main.
     base="$(git merge-base "$local_sha" origin/main 2>/dev/null || true)"
+    ranges+=("$base..$local_sha")
     if [ -n "$base" ]; then
       changed+=$'\n'"$(git diff --name-only "$base" "$local_sha" 2>/dev/null)"
     else
@@ -79,7 +101,41 @@ done
 # `pipefail` turns into a non-match — a lane silently skipped.
 touches() { [ "$undetermined" -ne 0 ] || grep -qE "$1" <<<"$changed"; }
 
-# --- win: the Windows lane's clippy, locally --------------------------------
+# --- addresses: no new private or denylisted address literal ----------------
+lint="$(git rev-parse --show-toplevel)/scripts/check-private-addresses.py"
+if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
+  for pair in ${ranges[@]+"${ranges[@]}"}; do
+    base="${pair%%..*}" tip="${pair##*..}"
+    if [ -z "$base" ]; then
+      echo "pre-push: SKIPPED the address check at ${tip:0:12} — no base to diff against."
+      continue
+    fi
+    # Every knob the parser depends on is pinned: a user's diff.noprefix,
+    # diff.mnemonicPrefix, textconv or external diff would otherwise reshape
+    # the `+++ b/` headers and leave every added line unchecked.
+    if ! git diff -U0 --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ \
+         "$base" "$tip" | python3 -I "$lint" --diff; then
+      echo "pre-push: address check FAILED at ${tip:0:12} — push blocked. Use a hostname or a"
+      echo "          documentation-range address, or re-push with --no-verify if intentional."
+      exit 1
+    fi
+    # Messages of this push's OWN commits: one already on origin/main (a merge
+    # of main brings them in) predates the check and is history, never re-read.
+    not_main=()
+    git rev-parse -q --verify origin/main >/dev/null && not_main=(--not origin/main)
+    for c in $(git rev-list "$base..$tip" ${not_main[@]+"${not_main[@]}"}); do
+      if ! git log -1 --no-show-signature --format=%B "$c" | python3 -I "$lint" --message - 2>/dev/null; then
+        echo "pre-push: commit ${c:0:12}'s MESSAGE carries a private or denylisted address"
+        echo "          (or the check itself failed) — push blocked. Reword it with a hostname or"
+        echo "          a documentation-range address; a stale origin/main re-reads merged-in main"
+        echo "          commits, so 'git fetch' first; or re-push with --no-verify."
+        exit 1
+      fi
+    done
+  done
+fi
+
+# --- win: the Windows lane's clippy + rustdoc, locally ----------------------
 if touches "$WIN_PATHS"; then
   if [ "$undetermined" -ne 0 ]; then
     echo "pre-push: could not scope the diff; running the Windows cross-check to be safe."
@@ -165,8 +221,15 @@ if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
 fi
 
 echo "pre-push: running scripts/gate.sh avf   (bypass with: git push --no-verify)"
-if scripts/gate.sh avf; then
-  exit 0
-fi
+scripts/gate.sh avf
+case $? in
+  0) exit 0 ;;
+  75) echo "pre-push: fleet-lock refused the mac-dev lock — its lines above say why and what to do — so the"
+      echo "          AVF suite did NOT run. Push blocked; not a red suite."
+      exit 1 ;;
+  2) echo "pre-push: gate.sh avf could not start (above: a lock usage error such as a non-numeric"
+     echo "          FLEET_LOCK_WAIT, or a missing tool), so the AVF suite did NOT run — push blocked."
+     exit 1 ;;
+esac
 echo "pre-push: AVF suite FAILED — push blocked. Fix it, or re-push with --no-verify if intentional."
 exit 1

@@ -8,7 +8,89 @@
 
 use crate::spec::EnvEntry;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// Why a caller stopped its in-flight exec
+/// ([`SandboxRegistry::exec_in_until`](crate::registry::SandboxRegistry::exec_in_until),
+/// `owed/release-readiness/t13/03`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecStopCause {
+    /// The client disconnected (EOF or a closed peer; a client that
+    /// half-closes its write side looks the same and counts as gone).
+    ClientDisconnected,
+    /// The client sent a frame, readable or not, while its sync exec was in
+    /// flight.
+    RequestDuringExec,
+    /// The daemon began shutting down.
+    DaemonShutdown,
+}
+
+impl ExecStopCause {
+    /// The `sandbox.exec_failed` reason (append-only set,
+    /// `proto/audit_events.proto`); the ONE mapping for this enum.
+    pub fn reason_str(self) -> &'static str {
+        match self {
+            Self::ClientDisconnected => "client_disconnected",
+            Self::RequestDuringExec => "request_during_exec",
+            Self::DaemonShutdown => "daemon_shutdown",
+        }
+    }
+}
+
+/// A caller's stop for one in-flight exec: fired at most once, with its
+/// cause, which the exec's `sandbox.exec_failed` row names.
+#[derive(Clone, Debug, Default)]
+pub struct ExecStop {
+    token: CancellationToken,
+    cause: Arc<OnceLock<ExecStopCause>>,
+    ended: Arc<AtomicBool>,
+}
+
+impl ExecStop {
+    /// A stop that has not fired; never firing it is plain `exec_in`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fire the stop. The first cause wins; later calls are no-ops.
+    pub fn stop(&self, cause: ExecStopCause) {
+        // Set before the cancel, so every waiter woken by it sees a cause.
+        let _ = self.cause.set(cause);
+        self.token.cancel();
+    }
+
+    /// Whether the stop has fired.
+    pub fn is_stopped(&self) -> bool {
+        self.token.is_cancelled()
+    }
+
+    /// Resolves once the stop fires, with its cause.
+    pub async fn stopped(&self) -> ExecStopCause {
+        self.token.cancelled().await;
+        // Always set: only `stop` cancels the private token, after setting.
+        // A debug build fails loudly if that ever breaks; a release build
+        // never panics on the exec path.
+        let cause = self.cause.get().copied();
+        debug_assert!(cause.is_some(), "an ExecStop fired without a cause");
+        cause.unwrap_or(ExecStopCause::ClientDisconnected)
+    }
+
+    /// Record that the stop ended the operation: an exec it signalled or
+    /// never started, or a wait it cut short. Set by whoever acts on the
+    /// stop, so the caller can tell a result the stop caused from one that
+    /// finished on its own.
+    pub fn mark_ended(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the stop ended the operation ([`Self::mark_ended`]).
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+}
 
 /// One command to execute inside an existing native sandbox via
 /// `exec_in`. The supervisor enforces the wall-clock independently
@@ -31,9 +113,13 @@ pub struct ExecCommand {
     pub capture_stdout: bool,
     /// Whether the supervisor captures stderr into the report.
     pub capture_stderr: bool,
-    /// Hard wall-clock for this exec invocation. After this
-    /// elapses, the supervisor sends [`Signal::Term`] then
-    /// [`Signal::Kill`] (with a brief grace).
+    /// Hard wall-clock for this exec invocation; zero disables it.
+    /// After this elapses, the daemon sends the exec [`Signal::Term`]
+    /// then [`Signal::Kill`] (with a brief grace each) and reports
+    /// [`TerminationReason::WallClockExceeded`](crate::TerminationReason::WallClockExceeded),
+    /// whether or not the guest confirms the exit. A request the control
+    /// channel never took before then gets the same report with no signal
+    /// sent; the audit row's detail says which case happened.
     pub wall_time: Duration,
 }
 
@@ -79,4 +165,23 @@ pub enum Signal {
     Usr1,
     /// SIGUSR2 (user-defined).
     Usr2,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `sandbox.exec_failed` reasons are append-only: each cause's string
+    /// is pinned here, so a rename cannot ship green.
+    #[test]
+    fn exec_stop_cause_reason_strs_are_the_pinned_table() {
+        let table = [
+            (ExecStopCause::ClientDisconnected, "client_disconnected"),
+            (ExecStopCause::RequestDuringExec, "request_during_exec"),
+            (ExecStopCause::DaemonShutdown, "daemon_shutdown"),
+        ];
+        for (cause, reason) in table {
+            assert_eq!(cause.reason_str(), reason, "{cause:?}");
+        }
+    }
 }

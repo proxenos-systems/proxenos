@@ -204,6 +204,16 @@ pub trait SandboxRegistry: Send + Sync {
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError>;
 
+    // 2026-10-20 (owed/release-readiness/t13/03, on the operator's ruling):
+    // a SIBLING was added beside exec_in, whose signature above is unchanged:
+    //   async fn exec_in_until(&self, pass: CapabilityCheckPass,
+    //       sandbox_id: SandboxId, command: ExecCommand, stop: ExecStop)
+    //       -> Result<ExecutionReport, SandboxError>;
+    // A fired `stop` (the caller's client disconnected, sent a request
+    // mid-exec, or the daemon is shutting down) stops that exec and names
+    // the cause in its sandbox.exec_failed row; exec_in is exec_in_until
+    // with a stop that never fires.
+
     /// Invoke a function in a WASM sandbox. Requires WasmModuleExec { module_patterns }.
     async fn invoke_wasm(
         &self,

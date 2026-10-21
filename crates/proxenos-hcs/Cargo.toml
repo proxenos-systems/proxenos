@@ -38,6 +38,14 @@ windows-sys = { workspace = true, features = [
     # Win32_Security above.
     "Win32_System_Threading",
     "Win32_Security_Authorization",
+    # Release-readiness harness image: CreateVirtualDisk / OpenVirtualDisk /
+    # GetVirtualDiskInformation (Win32_Storage_Vhd); the image lock and the
+    # adopt checks' LockFileEx / UnlockFileEx / GetFileInformationByHandle
+    # (Win32_Storage_FileSystem); the OVERLAPPED both signatures take
+    # (Win32_System_IO).
+    "Win32_Storage_Vhd",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
 ] }
 # `rt`: `tokio::task::spawn_blocking` for the blocking WinSock accept (the per-UVM
 # control listener accepts ~once; tokio/IOCP integration of an AF_HYPERV socket is

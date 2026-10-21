@@ -1,0 +1,17 @@
+[
+  {
+    "authorizing_capability": "cc90f298-a3b7-44e6-86f8-b88def8ab57f",
+    "cpu_millicores": 2000,
+    "created_at": "2026-10-14T05:58:52.4215209Z",
+    "created_by_session": "e58af605-e32a-48e3-a3d8-c4cd7122d6db",
+    "id": "4189e340-60a1-48b3-812d-d498e816ffab",
+    "kind": "native_windows_vm",
+    "memory_bytes": 4294967296,
+    "name": "lp-pi-4189e340",
+    "owner_user": "1d584fd5-5eda-4c95-aeb3-e0384f9ac000",
+    "owning_task": null,
+    "recipe_content_hash": "4d08452dfd68fc9f9806f139d609c5f4945ebfeaa890576746e1f7f39176fa31",
+    "terminated_at": null,
+    "termination_reason": null
+  }
+]

@@ -103,7 +103,7 @@ retirement.
 > driving the network. There is no per-app metering and no developer revenue
 > share, so the one-token-per-device contract below stands as written.
 > Revenue comes from paid relays instead: ADR 0028's amendment, proposed
-> 2026-10-01 and pending ratification
+> 2026-10-01 and ratified 2026-10-15
 > ([ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md)).
 
 > **Refreshed (2026-10-01): three facts in this section have moved.**

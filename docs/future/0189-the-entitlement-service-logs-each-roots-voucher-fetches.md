@@ -1,6 +1,6 @@
 # future/0189 — The entitlement service logs each root's voucher fetches, with no retention bound
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** **Gate RELEASE** via the free-tier track (T8) of the
 > release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
@@ -14,6 +14,9 @@
 > **Related:** `docs/prds/byzantion/phase-10-billing-and-subscription.md` (the
 > data inventory, item 2), ADR 0012 §2's ADR 0028 note, `future/0188` (the same
 > class of gap at the relay).
+> **Resolved:** release-readiness/T8.1 (2026-10-16) — option 3: no per-root
+> identifier at `info` or above on any route, and a 14-day retention through
+> journald (N17). The host's own setting is ops (`future/0283`). See the close.
 
 ## What is true today
 
@@ -43,3 +46,31 @@ activity history held next to the one table that says which roots pay.
 2. **Bound the log.** Configure a retention in days (a logging driver limit, or
    journald on the host) and state it in the inventory.
 3. **Both.** Option 1 removes the identity; option 2 bounds whatever is left.
+
+## Close (release-readiness/T8.1, 2026-10-16)
+
+- **Shipped:** option 3.
+  - Every `info`/`warn`/`error` line on every route drops its per-root
+    identifiers, matching ADR 0028 binding rule 10's list: the root hash,
+    row ids (the mint line, the notification fold, the environment-scope
+    warning, the rebind refusals) and the purchase's transaction id.
+  - reqwest renders a request URL into its transport error. The App Store
+    status URL ends in the original transaction id, so the bind path's
+    rail-unavailable `error` line now takes the error `without_url()`.
+  - `compose.yaml` sends the container's logs to journald and names the
+    bound: 14 days, through the host's `MaxRetentionSec` (N17, ruled
+    2026-10-15). Docker's `json-file` and `local` drivers rotate by size
+    only, so a bound in days lives in the host's journal.
+- **Deviation:** the 14 days is configured in the repo but enforced on the
+  host, and a host setting is ops. `future/0283` carries it with the move
+  of the hosting infrastructure. journald's default has no age limit, so
+  until then the bound is unenforced. Both entitlementd compose projects
+  share that host's journal and its one bound.
+- **Pinning test, proved to discriminate:**
+  `entitlementd::no_route_logs_a_per_root_identifier` runs a bind, a rebind
+  to another root, mints, an unknown root and a folded notification at
+  `info`. It greps the log for each root's hash and key (as hex prefixes),
+  the hash as a `[u8]` array, and the transaction id. It fails with
+  `root = %hash_hex` spliced back into the mint line, and again into the
+  bind line. Row ids are small integers no value grep can tell apart from
+  other digits; their removal is pinned by review.

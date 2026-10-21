@@ -37,3 +37,9 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
   lint-enforced (`tools/tracker`); README indexes are generated regions;
   GitHub issues are a one-way generated mirror (ADR 0025).
+- A phase's deferrals are owed items under `docs/prds/<track>/owed/<phase>/`,
+  linted and indexed but never mirrored (`sync` loads only corpora with an
+  `issue` spec, `sync.test.mjs`); the close triage gives each a fate, and
+  `lint` refuses an `Owed` item in a closed dir and a Follow-up past the next
+  close. A later diff that edits a record's cited pin needs `Re-verified:`
+  (`evidence.mjs touched`, CI `docs-tracker`).

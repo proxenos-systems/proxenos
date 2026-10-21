@@ -38,7 +38,7 @@ use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{Guid, SandboxId, UserId};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::sync::RwLock;
@@ -100,6 +100,14 @@ pub(super) struct Context {
     /// Active-UVM map. Cleared on termination so a subsequent `destroy()` is a
     /// no-op (returns `Ok(())`).
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::native_windows_vm::ActiveUvm>>>,
+    /// The control host's flush-id allocator, `Some` iff the sandbox attaches
+    /// a harness image (release-readiness harness image): the wall-clock arm
+    /// flushes it before the stop, as `destroy()` does.
+    pub harness_image_flush_ids: Option<Arc<AtomicU64>>,
+    /// Where the harness image's hold goes when the wall-clock stop is not
+    /// confirmed: kept for the daemon's life, never released after an
+    /// unobserved stop.
+    pub stranded_images: Arc<std::sync::Mutex<Vec<super::native_windows_vm::HarnessImageHold>>>,
 }
 
 impl std::fmt::Debug for Context {
@@ -121,6 +129,20 @@ pub(super) fn spawn(ctx: Context) -> tokio::task::JoinHandle<()> {
 
 async fn run(ctx: Context) {
     wait_for_terminal(ctx.wall_time).await;
+    // R1: flush the harness image before the stop, OUTSIDE the gate, so the
+    // bound never holds a concurrent destroy. A destroy that already claimed
+    // cleanup flushed on its own path.
+    if let Some(flush_ids) = &ctx.harness_image_flush_ids
+        && !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire)
+    {
+        super::control_host::flush_harness_image_on(
+            &ctx.live_control_channels,
+            flush_ids,
+            "native_windows_vm",
+            ctx.sandbox_id,
+        )
+        .await;
+    }
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
 
     // If destroy() already claimed cleanup, exit silently (it owns the row).
@@ -139,8 +161,12 @@ async fn run(ctx: Context) {
     let reason = TerminationReason::WallClockExceeded;
 
     // Best-effort graceful poweroff — delegated to the privileged helper by
-    // `vm_id` (mirrors `destroy()`; the daemon holds no HCS handle).
-    let _ = ctx.helper.shutdown_uvm(ctx.vm_id).await;
+    // `vm_id` (mirrors `destroy()`; the daemon holds no HCS handle). Its
+    // outcome decides only the harness image's release below: the row close
+    // that follows a FAILED shutdown here is pre-existing and owed
+    // (`owed/release-readiness/t7/11`), but the image's lock and ACE never
+    // follow it.
+    let stopped = ctx.helper.shutdown_uvm(ctx.vm_id).await.is_ok();
 
     // Walk-back of all per-sandbox state. Match destroy()'s cleanup order so the
     // post-condition is identical regardless of which path won.
@@ -150,7 +176,13 @@ async fn run(ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    super::native_windows_vm::settle_harness_image(
+        removed.and_then(|mut active| active.take_harness_image()),
+        stopped,
+        &ctx.stranded_images,
+        ctx.sandbox_id,
+    );
     ctx.pending_credentials
         .write()
         .await

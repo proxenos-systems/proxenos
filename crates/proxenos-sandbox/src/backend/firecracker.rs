@@ -8,7 +8,9 @@
 //!
 //! The VMM is an **external process** driven over its Unix-socket JSON
 //! API — process spawn + UDS + serde_json, all safe Rust (ADR 0023
-//! decision 1; this module adds no `unsafe`). The control channel is
+//! decision 1) but for ONE `pre_exec` that keeps the harness image's lock
+//! descriptor open across the VMM's exec (the operator's D13 ruling,
+//! 2026-10-20). The control channel is
 //! Firecracker's hybrid vsock: the guest entrypoint dials `AF_VSOCK`
 //! CID 2 port 52000 exactly as under AVF/HCS (`proxenos.transport=vsock`,
 //! the unchanged in-guest ABI), and the connection surfaces host-side
@@ -62,7 +64,7 @@ use crate::backend::native_linux::DESTROY_KILL_BOUND;
 use crate::backend::supervisor_task::{read_proc_stat, wait_for_death};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
@@ -95,24 +97,47 @@ use uuid::Uuid;
 /// precedent) — keep the two in lockstep.
 pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
 
-/// A host-probe failure — why the micro-VM tier is absent on this
+/// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY
+/// lives in `proxenos-doctor`'s Linux `virtualization` arm (that binary is
+/// backend-crate-free); its test reads this file and fails if they drift.
+pub const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinned VMM beside \
+     proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` \
+     override that points elsewhere; a source checkout fetches the pinned VMM with \
+     assets/firecracker-vmm/fetch.sh and points that override at it";
+
+/// Why the tier is absent on a host without `/dev/kvm`. A LOCKSTEP COPY
+/// lives in `proxenos-doctor` beside [`FIRECRACKER_BINARY_REMEDY`]'s.
+pub const KVM_MISSING_REASON: &str = "/dev/kvm does not exist on this host (the kernel \
+     exposes no hardware virtualization: the kvm module is not loaded, virtualization is \
+     off in firmware, or this is a VM without nested virtualization); the container tier \
+     is unaffected";
+
+/// Why the tier is absent when the embedded guest image is empty. A bundle
+/// always embeds the guest, so only a source-built proxd lacks one.
+pub const EMPTY_GUEST_IMAGE_REASON: &str = "embedded Firecracker guest image is empty: this \
+     proxd was built without it (a Linux proxd bundle embeds it; a source build needs \
+     PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<path to proxenos-firecracker-guest.tar.zst>, \
+     see assets/firecracker-guest/build.sh)";
+
+/// A host-probe failure — one reason the micro-VM tier is absent on this
 /// daemon. The `Display` text is what the daemon logs and what the
 /// registry's `TierUnavailable` refusal carries (ledger 4: the typed
 /// refusal names the missing prerequisite and the remedy).
 #[derive(Debug, thiserror::Error)]
 pub enum FirecrackerProbeError {
-    /// `/dev/kvm` could not be opened read-write.
+    /// `/dev/kvm` does not exist: the host exposes no hardware
+    /// virtualization to this kernel. Most such hosts never wanted the
+    /// tier, so the text says what is missing rather than a group fix.
+    #[error("{KVM_MISSING_REASON}")]
+    KvmMissing,
+    /// `/dev/kvm` exists but could not be opened read-write.
     #[error("/dev/kvm not usable: {detail} (on 0660-KVM distros, add the user to the `kvm` group)")]
     Kvm {
         /// The underlying open error.
         detail: String,
     },
     /// The pinned binary is missing or not executable.
-    #[error(
-        "firecracker binary not runnable at `{path}`: {detail} (install per \
-         docs/decisions/0023-evidence/spike/get-firecracker.sh, or set \
-         `firecracker_binary` in config.toml / PROXENOS_FIRECRACKER_BINARY)"
-    )]
+    #[error("firecracker binary not runnable at `{path}`: {detail} ({FIRECRACKER_BINARY_REMEDY})")]
     Binary {
         /// The path (or PATH-resolved name) that failed to run.
         path: PathBuf,
@@ -122,7 +147,7 @@ pub enum FirecrackerProbeError {
     /// The binary runs but reports a version outside the pinned line.
     #[error(
         "firecracker version mismatch: `{path}` reports {found:?}, the pinned line is \
-         {FIRECRACKER_PINNED_VERSION_LINE}x"
+         {FIRECRACKER_PINNED_VERSION_LINE}x ({FIRECRACKER_BINARY_REMEDY})"
     )]
     Version {
         /// The binary that answered `--version`.
@@ -132,30 +157,70 @@ pub enum FirecrackerProbeError {
     },
 }
 
-/// Startup probe: the micro-VM tier is offered iff `/dev/kvm` opens
-/// read-write AND the pinned `firecracker` binary resolves and reports
-/// the pinned version line. Failure ⇒ the tier is ABSENT and requests
-/// refuse `unavailable` — never a silent container downgrade (ADR
-/// 0008: degraded hosts are observable).
-pub fn probe_host(binary: &Path) -> Result<(), FirecrackerProbeError> {
-    probe_kvm()?;
-    probe_binary_version(binary)
+/// Whether the daemon offers the micro-VM tier, and if not, why.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TierDecision {
+    /// Every prerequisite holds.
+    Offered,
+    /// At least one prerequisite is missing; the reason names EVERY one, so
+    /// fixing the first does not restart into a second (`future/0185`).
+    Absent(String),
 }
 
-fn probe_kvm() -> Result<(), FirecrackerProbeError> {
+/// The tier decision over the three startup checks. Pure, so every
+/// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
+/// `/dev/kvm` opens read-write AND the pinned binary answers AND the
+/// embedded guest unpacked. Absence is never a silent container downgrade
+/// (ADR 0008: degraded hosts are observable).
+pub fn tier_decision(
+    kvm: Result<(), FirecrackerProbeError>,
+    binary: Result<(), FirecrackerProbeError>,
+    image_ready: bool,
+) -> TierDecision {
+    let mut reasons: Vec<String> = [kvm.err(), binary.err()]
+        .into_iter()
+        .flatten()
+        .map(|e| e.to_string())
+        .collect();
+    if !image_ready {
+        reasons.push(EMPTY_GUEST_IMAGE_REASON.to_string());
+    }
+    // Each reason may hold "; " itself, so more than one is numbered and
+    // joined by " | ", which no reason text holds.
+    match reasons.len() {
+        0 => TierDecision::Offered,
+        1 => TierDecision::Absent(reasons.remove(0)),
+        n => TierDecision::Absent(format!(
+            "{n} prerequisites missing: {}",
+            reasons
+                .iter()
+                .enumerate()
+                .map(|(i, r)| format!("({}) {r}", i + 1))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        )),
+    }
+}
+
+/// `/dev/kvm` opens read-write.
+pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
     match std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/kvm")
     {
         Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(FirecrackerProbeError::KvmMissing)
+        }
         Err(e) => Err(FirecrackerProbeError::Kvm {
             detail: e.to_string(),
         }),
     }
 }
 
-fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> {
+/// The pinned `firecracker` binary runs and reports the pinned version line.
+pub fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> {
     let output = std::process::Command::new(binary)
         .arg("--version")
         .output()
@@ -325,6 +390,9 @@ pub(super) struct ActiveVm {
     _p9_fd_reservation: Option<tokio::sync::OwnedSemaphorePermit>,
     /// The per-sandbox socket dir, removed on teardown.
     sandbox_dir: PathBuf,
+    /// Whether the VM has the recipe's harness image attached, so every
+    /// stop flushes it before the kill (R1).
+    harness_image: bool,
 }
 
 impl ActiveVm {
@@ -483,6 +551,7 @@ impl FirecrackerBackend {
     /// is reachable only by code that was compiled against it.
     #[doc(hidden)]
     pub fn new_with_landlock(deps: FirecrackerBackendDeps, landlock: LandlockSupport) -> Self {
+        super::warn_once_if_no_cgroup_swap_accounting();
         let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
         let p9_share_capacity = super::fc_shares::p9_share_capacity(soft);
         Self {
@@ -675,10 +744,35 @@ impl FirecrackerBackend {
         // client files land there. Then `/tmp`, this tier's twin of the
         // container tier's `/tmp` tmpfs (where `attach --tmux` keeps its
         // socket), unless a spec mount is at or under `/tmp`.
+        // release-readiness harness image: open (or create), check and lock
+        // the recipe's image before anything else exists, so a held or a
+        // planted image refuses with nothing to roll back. The format
+        // decision rides the guest's `proxenos.disk` token. proxd's copy of
+        // the locked descriptor is closed right after the VMM is spawned:
+        // the VMM inherits it and is then the image lock's ONLY holder, so
+        // the lock lives exactly as long as the writer (R6), through a
+        // daemon crash and an unconfirmed destroy alike.
+        let mut opened_image = match spec.mounts.iter().find_map(|m| match m {
+            Mount::HarnessImage { image, .. } => Some(image),
+            _ => None,
+        }) {
+            // Blocking file calls (open, fstat, flock, ftruncate), off the
+            // async workers as the HCS twin's open is.
+            Some(path) => {
+                let path = path.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || super::harness_image::open_and_lock(&path))
+                        .await
+                        .map_err(|e| SandboxError::Backend(format!("harness image task: {e}")))??,
+                )
+            }
+            None => None,
+        };
         let (mount_tokens, p9_shares) = super::cmdline::firecracker_mount_tokens(
             &spec.mounts,
             spec.limits.memory_bytes,
             landlock_for_shares,
+            opened_image.as_ref().map(|o| o.format.as_ref()),
         )?;
 
         let p9_fd_reservation = if p9_shares.is_empty() {
@@ -744,6 +838,7 @@ impl FirecrackerBackend {
             super::cmdline::GuestCmdlineShape::Firecracker,
             sandbox_id,
             &nonce_hex,
+            spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
         )?;
@@ -930,6 +1025,26 @@ impl FirecrackerBackend {
             .stderr(std::process::Stdio::piped())
             .process_group(0)
             .kill_on_drop(false);
+        if let Some(opened) = &opened_image {
+            use std::os::fd::AsRawFd;
+            let fd = opened.fd.as_raw_fd();
+            // SAFETY: the closure runs in the forked child before `execve`,
+            // where only async-signal-safe calls are allowed; it makes two
+            // `fcntl(2)` calls (async-signal-safe) on `fd`, a descriptor the
+            // parent keeps open across the spawn, clearing FD_CLOEXEC on it
+            // in the CHILD only so the VMM inherits the image's flock (R6;
+            // the operator's D13 ruling, 2026-10-20). The parent's
+            // descriptor flags are untouched.
+            unsafe {
+                command.pre_exec(move || {
+                    let flags = libc::fcntl(fd, libc::F_GETFD);
+                    if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -943,6 +1058,12 @@ impl FirecrackerBackend {
                 return Err(err);
             }
         };
+        // R6: the VMM now holds the image's lock through the descriptor it
+        // inherited under the same number; proxd closes its own copy.
+        let image_fd = opened_image.take().map(|opened| {
+            use std::os::fd::AsRawFd;
+            opened.fd.as_raw_fd()
+        });
         let pid = child.id().unwrap_or_default() as i32;
         let pgid = pid; // process_group(0): the child leads its own group
         let handle = FcHandle {
@@ -1015,7 +1136,7 @@ impl FirecrackerBackend {
         let api = FcApiClient::new(api_sock.clone());
         let (vcpu_count, effective_cpu_millicores) =
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
-        let puts: [(&str, serde_json::Value); 5] = [
+        let mut puts: Vec<(&str, serde_json::Value)> = vec![
             (
                 "/machine-config",
                 serde_json::json!({
@@ -1048,6 +1169,37 @@ impl FirecrackerBackend {
                 serde_json::json!({ "action_type": "InstanceStart" }),
             ),
         ];
+        // The harness image, read-write, never root, attached THROUGH the
+        // VMM's own inherited, locked descriptor so the attach and the lock
+        // name one inode (M2). As a drive (the guest's `/dev/vdb`),
+        // `Writeback` advertises flush to the guest, so its `syncfs` reaches
+        // the host (R3); as a virtio-pmem device (`/dev/pmem0`, mounted DAX)
+        // the guest's writes land in the host's mapping of the file.
+        if let Some(fd) = image_fd {
+            let path_on_host = format!("/proc/self/fd/{fd}");
+            let attach = match super::harness_image::FIRECRACKER_ATTACH {
+                super::harness_image::FirecrackerAttach::Block => (
+                    "/drives/harness",
+                    serde_json::json!({
+                        "drive_id": "harness",
+                        "path_on_host": path_on_host,
+                        "is_root_device": false,
+                        "is_read_only": false,
+                        "cache_type": "Writeback",
+                    }),
+                ),
+                super::harness_image::FirecrackerAttach::Pmem => (
+                    "/pmem/harness",
+                    serde_json::json!({
+                        "id": "harness",
+                        "path_on_host": path_on_host,
+                        "root_device": false,
+                        "read_only": false,
+                    }),
+                ),
+            };
+            puts.insert(3, attach);
+        }
         let configure = async {
             api.wait_ready(Duration::from_secs(5)).await?;
             for (path, body) in &puts {
@@ -1066,6 +1218,19 @@ impl FirecrackerBackend {
             self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
                 .await;
             return Err(err);
+        }
+        // proxd never uses the API socket after `InstanceStart`, and a live
+        // one lets any holder of its path re-point a running VM's drives
+        // (`PATCH /drives/{id}`, measured: F4; owed t7/09, closed by the
+        // operator's D8 ruling, 2026-10-20). Unlinked, a later `connect`
+        // fails; the VMM keeps serving the VM. Best effort: a failure only
+        // leaves today's exposure, so it WARNs.
+        if let Err(error) = std::fs::remove_file(&api_sock) {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                %error,
+                "could not unlink the firecracker API socket after InstanceStart"
+            );
         }
 
         let now = OffsetDateTime::now_utc();
@@ -1124,6 +1289,9 @@ impl FirecrackerBackend {
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
             vmm_cgroup,
+            harness_image_flush_ids: image_fd
+                .is_some()
+                .then(|| self.control.next_flush_id.clone()),
         });
         let control_accept_task = tokio::spawn(run_control_accept_loop(
             control_listener,
@@ -1229,6 +1397,7 @@ impl FirecrackerBackend {
                 p9_share_tasks,
                 _p9_fd_reservation: p9_fd_reservation,
                 sandbox_dir: dir,
+                harness_image: image_fd.is_some(),
             },
         );
 
@@ -1301,7 +1470,20 @@ impl FirecrackerBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        self.control.exec_in(pass, sandbox_id, command).await
+        self.exec_in_until(pass, sandbox_id, command, ExecStop::new())
+            .await
+    }
+
+    /// [`Self::exec_in`] that also ends the exec when `stop` fires
+    /// (`owed/release-readiness/t13/03`; `ControlHost::exec_in` has the rules).
+    pub async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.control.exec_in(pass, sandbox_id, command, stop).await
     }
 
     /// Delegates to `ControlHost::attach_in`.
@@ -1390,14 +1572,14 @@ impl FirecrackerBackend {
     ///   NO entry, so a retry reads "no entry" and cannot close it; the next
     ///   start's reconcile does (future/0238).
     async fn close_vm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
-        let gate = match self
+        let (gate, harness_image) = match self
             .active_vms
             .read()
             .await
             .get(&sandbox_id)
-            .map(|active| Arc::clone(&active.gate))
+            .map(|active| (Arc::clone(&active.gate), active.harness_image))
         {
-            Some(gate) => gate,
+            Some(found) => found,
             None => {
                 // Already gone: the supervisor's walk-back unregisters
                 // the policy too, so this is the idempotent belt. It
@@ -1409,6 +1591,12 @@ impl FirecrackerBackend {
                 return Ok(false);
             }
         };
+        // R1: flush the harness image before the kill, OUTSIDE the gate, so
+        // the bound never holds a concurrent destroy or the supervisor. A VM
+        // that exits meanwhile ends the flush at once (its channel closes).
+        if harness_image {
+            self.control.flush_harness_image(sandbox_id).await;
+        }
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let handle = {
             let active_vms = self.active_vms.read().await;
@@ -1838,6 +2026,99 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 mod tests {
     use super::*;
 
+    /// `future/0185`: the decision names EVERY missing prerequisite, in
+    /// check order, over all eight (kvm × binary × image) combinations. The
+    /// old `probe_kvm()?` short-circuit and the image arm reached only on a
+    /// passing probe each drop a reason from the multi-failure rows.
+    #[test]
+    fn tier_decision_names_every_missing_prerequisite() {
+        let kvm_err = || FirecrackerProbeError::KvmMissing;
+        let bin_err = || FirecrackerProbeError::Binary {
+            path: PathBuf::from("/nonexistent/firecracker"),
+            detail: "No such file or directory (os error 2)".into(),
+        };
+        let kvm = kvm_err().to_string();
+        let bin = bin_err().to_string();
+        let img = EMPTY_GUEST_IMAGE_REASON;
+        let absent = |s: String| TierDecision::Absent(s);
+        // Literal expectations, row by row: the format is pinned here, not
+        // re-derived from production code.
+        let rows: [(bool, bool, bool, TierDecision); 8] = [
+            (true, true, true, TierDecision::Offered),
+            (true, true, false, absent(img.to_string())),
+            (true, false, true, absent(bin.clone())),
+            (
+                true,
+                false,
+                false,
+                absent(format!("2 prerequisites missing: (1) {bin} | (2) {img}")),
+            ),
+            (false, true, true, absent(kvm.clone())),
+            (
+                false,
+                true,
+                false,
+                absent(format!("2 prerequisites missing: (1) {kvm} | (2) {img}")),
+            ),
+            (
+                false,
+                false,
+                true,
+                absent(format!("2 prerequisites missing: (1) {kvm} | (2) {bin}")),
+            ),
+            (
+                false,
+                false,
+                false,
+                absent(format!(
+                    "3 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {img}"
+                )),
+            ),
+        ];
+        for (kvm_ok, bin_ok, image_ready, expected) in rows {
+            let kvm_r = if kvm_ok { Ok(()) } else { Err(kvm_err()) };
+            let bin_r = if bin_ok { Ok(()) } else { Err(bin_err()) };
+            assert_eq!(
+                tier_decision(kvm_r, bin_r, image_ready),
+                expected,
+                "kvm_ok={kvm_ok} bin_ok={bin_ok} image_ready={image_ready}"
+            );
+        }
+    }
+
+    /// Each reason names a remedy an operator can act on from a bundle
+    /// install, and the `/dev/kvm` reason says whether the device exists
+    /// (operator ruling 2026-10-15: always WARN, the text tells the cases apart).
+    #[test]
+    fn tier_absent_reasons_name_their_remedy() {
+        let missing = FirecrackerProbeError::KvmMissing.to_string();
+        assert!(missing.contains("does not exist"), "{missing}");
+        assert!(!missing.contains("kvm` group"), "{missing}");
+        let unusable = FirecrackerProbeError::Kvm {
+            detail: "Permission denied (os error 13)".into(),
+        }
+        .to_string();
+        assert!(unusable.contains("kvm` group"), "{unusable}");
+        for e in [
+            FirecrackerProbeError::Binary {
+                path: PathBuf::from("firecracker"),
+                detail: "not found".into(),
+            },
+            FirecrackerProbeError::Version {
+                path: PathBuf::from("firecracker"),
+                found: "Firecracker v1.15.0".into(),
+            },
+        ] {
+            let text = e.to_string();
+            assert!(text.contains(FIRECRACKER_BINARY_REMEDY), "{text}");
+            assert!(
+                !text.contains("get-firecracker.sh"),
+                "stale spike remedy: {text}"
+            );
+        }
+        assert!(EMPTY_GUEST_IMAGE_REASON.contains("Linux proxd bundle embeds it"));
+    }
+
     struct DestroyFixture {
         backend: Arc<FirecrackerBackend>,
         _tmp: tempfile::TempDir,
@@ -2115,6 +2396,7 @@ mod tests {
                 active_vms: backend.active_vms.clone(),
                 sandbox_dir: dir.clone(),
                 vmm_cgroup: None,
+                harness_image_flush_ids: None,
             });
         backend.active_vms.write().await.insert(
             sandbox_id,
@@ -2130,6 +2412,7 @@ mod tests {
                 p9_share_tasks: Vec::new(),
                 _p9_fd_reservation: None,
                 sandbox_dir: dir.clone(),
+                harness_image: false,
             },
         );
         DestroyFixture {
@@ -2181,6 +2464,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "placement-test".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "placement-test".into(),
         };
@@ -2762,6 +3046,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "landlock-table".into(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
             name_hint: "landlock-table".into(),
         };

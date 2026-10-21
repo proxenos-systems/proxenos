@@ -196,6 +196,13 @@ struct Devices {
     scsi: Option<BTreeMap<String, Scsi>>,
 }
 
+/// Every key [`Devices`] can put on the wire (its fields, PascalCased). The
+/// helper refuses any other `Devices` key: a disk can ride a device its reader
+/// never looks at (`VirtualPMem`, `VirtualSmb`, a `scsi` that a
+/// case-insensitive consumer would honour), and proxd emits none of them. A
+/// test pins this against a builder document with every device present.
+const DEVICE_KEYS: [&str; 4] = ["HvSocket", "ComPorts", "Plan9", "Scsi"];
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct VirtualMachine {
@@ -237,6 +244,7 @@ pub struct ComputeSystemDocument {
     services: BTreeMap<String, ServiceConfig>,
     plan9_shares: Vec<Plan9Share>,
     scsi_rootdisk: Option<String>,
+    scsi_harness_image: Option<String>,
 }
 
 impl ComputeSystemDocument {
@@ -254,6 +262,7 @@ impl ComputeSystemDocument {
             services: BTreeMap::new(),
             plan9_shares: Vec::new(),
             scsi_rootdisk: None,
+            scsi_harness_image: None,
         }
     }
 
@@ -354,6 +363,17 @@ impl ComputeSystemDocument {
         self
     }
 
+    /// Attach the recipe's harness image `vhdx_path` READ-WRITE at SCSI
+    /// controller 0, LUN 1 (release-readiness harness image): behind the
+    /// LUN-0 rootdisk, so the guest enumerates it as `/dev/sdb` — the node the
+    /// `proxenos.disk` token names. Materializes as
+    /// `Devices.Scsi["0"].Attachments["1"] = {Type:"VirtualDisk", Path,
+    /// ReadOnly: false}`.
+    pub fn scsi_harness_image(mut self, vhdx_path: impl Into<String>) -> Self {
+        self.scsi_harness_image = Some(vhdx_path.into());
+        self
+    }
+
     /// Serialize to the HCS compute-system-document JSON.
     pub fn to_json(&self) -> String {
         let mut com_ports = BTreeMap::new();
@@ -404,16 +424,7 @@ impl ComputeSystemDocument {
                     plan9: (!self.plan9_shares.is_empty()).then(|| Plan9 {
                         shares: self.plan9_shares.clone(),
                     }),
-                    scsi: self.scsi_rootdisk.as_ref().map(|path| {
-                        let mut attachments = BTreeMap::new();
-                        attachments.insert(
-                            "0".to_string(),
-                            Attachment {
-                                attachment_type: "VirtualDisk".to_string(),
-                                path: path.clone(),
-                                read_only: true,
-                            },
-                        );
+                    scsi: self.scsi_attachments().map(|attachments| {
                         let mut scsi = BTreeMap::new();
                         scsi.insert("0".to_string(), Scsi { attachments });
                         scsi
@@ -424,6 +435,198 @@ impl ComputeSystemDocument {
         // The document is plain data (no maps with non-string keys, no floats), so
         // serialization is infallible.
         serde_json::to_string(&doc).expect("compute-system document always serializes")
+    }
+
+    /// Controller 0's LUN map: the read-only rootdisk at LUN 0, the writable
+    /// harness image at LUN 1; `None` (no `Scsi` device) when neither is set.
+    fn scsi_attachments(&self) -> Option<BTreeMap<String, Attachment>> {
+        let mut attachments = BTreeMap::new();
+        for (lun, path, read_only) in [
+            ("0", &self.scsi_rootdisk, true),
+            ("1", &self.scsi_harness_image, false),
+        ] {
+            if let Some(path) = path {
+                attachments.insert(
+                    lun.to_string(),
+                    Attachment {
+                        attachment_type: "VirtualDisk".to_string(),
+                        path: path.clone(),
+                        read_only,
+                    },
+                );
+            }
+        }
+        (!attachments.is_empty()).then_some(attachments)
+    }
+}
+
+/// One SCSI disk attachment a compute-system document names, as the helper
+/// reads it back (the M5 check: it never trusts the daemon's document shape).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskAttachment {
+    /// The SCSI controller key (`"0"`).
+    pub controller: String,
+    /// The LUN key (`"0"`, `"1"`, …).
+    pub lun: String,
+    /// The host file the worker will open.
+    pub path: String,
+    /// Whether the attachment is read-only.
+    pub read_only: bool,
+}
+
+/// Every `VirtualMachine.Devices.Scsi.<controller>.Attachments.<lun>` entry
+/// of a compute-system document. The document must read the same here as in
+/// HCS, so it is refused outright when it repeats a key anywhere (see
+/// `NoDuplicateKeys`), names a `Devices` key outside `DEVICE_KEYS`, or
+/// spells a key this reader follows in another case. A malformed `Scsi`
+/// section (a non-object, an attachment without a string `Path`, a
+/// non-boolean `ReadOnly`) is an `Err`, never a silently skipped disk; an
+/// absent `ReadOnly` reads as writable (the stricter reading); a document
+/// without `Scsi` has none.
+pub fn document_disk_attachments(document_json: &str) -> Result<Vec<DiskAttachment>, String> {
+    serde_json::from_str::<NoDuplicateKeys>(document_json)
+        .map_err(|e| format!("document is not strict JSON: {e}"))?;
+    let doc: serde_json::Value =
+        serde_json::from_str(document_json).map_err(|e| format!("document is not JSON: {e}"))?;
+    let devices = match field(&doc, "VirtualMachine", "the document")? {
+        Some(vm) => field(vm, "Devices", "VirtualMachine")?,
+        None => None,
+    };
+    let Some(devices) = devices else {
+        return Ok(Vec::new());
+    };
+    let devices = devices
+        .as_object()
+        .ok_or("VirtualMachine.Devices is not an object")?;
+    if let Some(key) = devices.keys().find(|k| !DEVICE_KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "refusing device {key:?}: proxd emits only {}",
+            DEVICE_KEYS.join(", ")
+        ));
+    }
+    let Some(scsi) = devices.get("Scsi") else {
+        return Ok(Vec::new());
+    };
+    let controllers = scsi.as_object().ok_or("Devices.Scsi is not an object")?;
+    let mut out = Vec::new();
+    for (controller, body) in controllers {
+        let at = format!("Scsi.{controller}");
+        let Some(attachments) = field(body, "Attachments", &at)? else {
+            continue;
+        };
+        let attachments = attachments
+            .as_object()
+            .ok_or_else(|| format!("{at}.Attachments is not an object"))?;
+        for (lun, attachment) in attachments {
+            let at = format!("{at}.Attachments.{lun}");
+            let path = field(attachment, "Path", &at)?
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| format!("{at} has no string Path"))?;
+            let read_only = match field(attachment, "ReadOnly", &at)? {
+                None => false,
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| format!("{at}.ReadOnly is not a boolean"))?,
+            };
+            out.push(DiskAttachment {
+                controller: controller.clone(),
+                lun: lun.clone(),
+                path: path.to_string(),
+                read_only,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// `value[name]`, refusing a key that matches `name` only ignoring ASCII case:
+/// a case-insensitive consumer would read that key where this reader would
+/// not. Unambiguous because [`NoDuplicateKeys`] has already refused two keys
+/// that fold to one.
+fn field<'a>(
+    value: &'a serde_json::Value,
+    name: &str,
+    at: &str,
+) -> Result<Option<&'a serde_json::Value>, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{at} is not an object"))?;
+    match object.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+        None => Ok(None),
+        Some((k, v)) if k == name => Ok(Some(v)),
+        Some((k, _)) => Err(format!("{at} spells {name:?} as {k:?}")),
+    }
+}
+
+/// The strict-JSON pass: walks any JSON value, keeps nothing, and errors on
+/// an object that repeats a key (compared ignoring ASCII case).
+/// `serde_json::Value` keeps the LAST of two equal keys where another parser
+/// may keep the first, so a repeated `Scsi` lets the checked view and the
+/// effective one differ; the case fold covers a consumer that matches keys
+/// case-insensitively. Depth stays bounded by serde_json's recursion limit.
+struct NoDuplicateKeys;
+
+impl<'de> serde::Deserialize<'de> for NoDuplicateKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(NoDuplicateKeys)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for NoDuplicateKeys {
+    type Value = NoDuplicateKeys;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value without a repeated object key")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self, A::Error> {
+        while seq.next_element::<NoDuplicateKeys>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            // proxd's builder emits ASCII keys only; a non-ASCII one could
+            // fold onto a followed key under a Unicode case mapping (`ſ`
+            // uppercases to `S`) that the ASCII fold below cannot see.
+            if !key.is_ascii() {
+                return Err(serde::de::Error::custom(format_args!(
+                    "non-ASCII key {key:?}"
+                )));
+            }
+            if !seen.insert(key.to_ascii_lowercase()) {
+                return Err(serde::de::Error::custom(format_args!(
+                    "duplicate key {key:?}"
+                )));
+            }
+            map.next_value::<NoDuplicateKeys>()?;
+        }
+        Ok(self)
     }
 }
 
@@ -594,6 +797,208 @@ mod tests {
         assert_eq!(att["ReadOnly"], true);
         // The Windows path is backslash-escaped on the wire.
         assert!(json.contains(r"C:\\Users\\Public\\rootdisk.vhdx"));
+    }
+
+    /// Release-readiness harness image: the image rides controller 0 LUN 1,
+    /// read-write, beside the read-only LUN-0 rootdisk (so the guest sees
+    /// `/dev/sdb`), and the helper's reader returns both, exactly.
+    #[test]
+    fn harness_image_attaches_read_write_at_lun_1() {
+        let json = ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\k", "console=ttyS0")
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .scsi_harness_image(r"C:\r\id\harness_image.vhdx")
+            .to_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let atts = &v["VirtualMachine"]["Devices"]["Scsi"]["0"]["Attachments"];
+        assert_eq!(atts["0"]["Path"], r"C:\g\rootdisk.vhdx");
+        assert_eq!(atts["0"]["ReadOnly"], true);
+        assert_eq!(atts["1"]["Type"], "VirtualDisk");
+        assert_eq!(atts["1"]["Path"], r"C:\r\id\harness_image.vhdx");
+        assert_eq!(atts["1"]["ReadOnly"], false);
+        assert_eq!(atts.as_object().unwrap().len(), 2);
+        assert_eq!(
+            document_disk_attachments(&json).unwrap(),
+            vec![
+                DiskAttachment {
+                    controller: "0".into(),
+                    lun: "0".into(),
+                    path: r"C:\g\rootdisk.vhdx".into(),
+                    read_only: true,
+                },
+                DiskAttachment {
+                    controller: "0".into(),
+                    lun: "1".into(),
+                    path: r"C:\r\id\harness_image.vhdx".into(),
+                    read_only: false,
+                },
+            ]
+        );
+        // Without the image, LUN 0 alone — the existing rootdisk shape.
+        let json = ComputeSystemDocument::new("proxenos")
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .to_json();
+        assert_eq!(document_disk_attachments(&json).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_attachment_reader_fails_closed_on_a_malformed_scsi_section() {
+        assert_eq!(document_disk_attachments("{}").unwrap(), vec![]);
+        for bad in [
+            "not json",
+            r#"{"VirtualMachine":{"Devices":{"Scsi":[]}}}"#,
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":[]}}}}}"#,
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Type":"VirtualDisk"}}}}}}}"#,
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\x","ReadOnly":"no"}}}}}}}"#,
+        ] {
+            assert!(document_disk_attachments(bad).is_err(), "{bad}");
+        }
+        // An absent ReadOnly is writable (the stricter reading).
+        let atts = document_disk_attachments(
+            r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\x"}}}}}}}"#,
+        )
+        .unwrap();
+        assert!(!atts[0].read_only);
+    }
+
+    /// A builder document with every optional device present.
+    fn every_device_json() -> String {
+        ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\k", "console=ttyS0")
+            .com0_named_pipe(r"\\.\pipe\proxenos-com0")
+            .service(
+                &crate::service_guid_for_port(52000),
+                true,
+                &[SID_LOCAL_SYSTEM],
+            )
+            .plan9_share("proxenos_mount_0", r"C:\host\ws", false)
+            .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
+            .scsi_harness_image(r"C:\r\id\harness_image.vhdx")
+            .to_json()
+    }
+
+    /// `json` with `Devices[key] = body` added (or replaced).
+    fn with_device(json: &str, key: &str, body: &str) -> String {
+        let mut v: Value = serde_json::from_str(json).unwrap();
+        v["VirtualMachine"]["Devices"][key] = serde_json::from_str(body).unwrap();
+        v.to_string()
+    }
+
+    const SMUGGLED: &str =
+        r#"{"0":{"Attachments":{"0":{"Path":"C:\\Windows\\System32\\config\\SAM"}}}}"#;
+
+    /// The allow-list is exactly the builder's device set, so the check never
+    /// refuses a document proxd builds, and a builder device added without an
+    /// allow-list entry fails here before it fails on a Windows seat.
+    #[test]
+    fn the_device_allow_list_is_exactly_what_the_builder_emits() {
+        let json = every_device_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let mut keys: Vec<&str> = v["VirtualMachine"]["Devices"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let mut allowed = DEVICE_KEYS.to_vec();
+        allowed.sort_unstable();
+        assert_eq!(keys, allowed);
+        assert_eq!(document_disk_attachments(&json).unwrap().len(), 2);
+    }
+
+    /// A disk on a device the reader does not follow is refused, the device
+    /// named; a case variant of an allowed key is such a device (alone it
+    /// fails the allow-list, beside its canonical twin the duplicate pass).
+    #[test]
+    fn a_device_outside_the_allow_list_is_refused() {
+        let initrd_only = sample_json();
+        for key in ["VirtualPMem", "VirtualSmb", "scsi", "SCSI", "plan9"] {
+            let err =
+                document_disk_attachments(&with_device(&initrd_only, key, SMUGGLED)).unwrap_err();
+            assert!(err.contains(&format!("refusing device {key:?}")), "{err}");
+        }
+        let err = document_disk_attachments(&with_device(&every_device_json(), "scsi", SMUGGLED))
+            .unwrap_err();
+        assert!(err.contains(r#"duplicate key "scsi""#), "{err}");
+    }
+
+    /// serde_json keeps the last of two equal keys, so without the strict
+    /// pass the first `Scsi` (the SAM disk) would go unread; repeats deeper
+    /// down, in an array, or differing only in case are refused alike.
+    #[test]
+    fn a_repeated_key_anywhere_is_refused() {
+        let benign = r#"{"0":{"Attachments":{"1":{"Path":"C:\\u\\image.vhdx"}}}}"#;
+        let twice =
+            format!(r#"{{"VirtualMachine":{{"Devices":{{"Scsi":{SMUGGLED},"Scsi":{benign}}}}}}}"#);
+        let last_wins: Value = serde_json::from_str(&twice).unwrap();
+        assert_eq!(
+            last_wins.pointer("/VirtualMachine/Devices/Scsi/0/Attachments/1/Path"),
+            Some(&Value::from(r"C:\u\image.vhdx"))
+        );
+        let err = document_disk_attachments(&twice).unwrap_err();
+        assert!(err.contains(r#"duplicate key "Scsi""#), "{err}");
+        for (bad, key) in [
+            (
+                r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\a","Path":"C:\\b"}}}}}}}"#,
+                "Path",
+            ),
+            (
+                r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"0":{"Path":"C:\\a","ReadOnly":true,"readonly":false}}}}}}}"#,
+                "readonly",
+            ),
+            (
+                r#"{"VirtualMachine":{"Devices":{"Plan9":{"Shares":[{"Path":"C:\\a","Path":"C:\\b"}]}}}}"#,
+                "Path",
+            ),
+            (r#"{"Owner":"a","Owner":"b"}"#, "Owner"),
+        ] {
+            let err = document_disk_attachments(bad).unwrap_err();
+            assert!(
+                err.contains(&format!("duplicate key {key:?}")),
+                "{bad}: {err}"
+            );
+        }
+    }
+
+    /// A non-ASCII key is refused anywhere: `Attachmentſ` (U+017F
+    /// uppercases to `S`) escapes the ASCII fold, and a Unicode
+    /// case-insensitive consumer would read it as `Attachments`.
+    #[test]
+    fn a_non_ascii_key_is_refused() {
+        let bad = r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachmentſ":{"1":{"Path":"C:\\Windows\\System32\\config\\SAM"}}}}}}}"#;
+        let err = document_disk_attachments(bad).unwrap_err();
+        assert!(err.contains("non-ASCII key"), "{err}");
+        // A non-ASCII VALUE (a path) is unaffected.
+        let path = r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"1":{"Path":"C:\\Users\\zoë\\image.vhdx"}}}}}}}"#;
+        assert_eq!(document_disk_attachments(path).unwrap().len(), 1);
+    }
+
+    /// A key the reader follows, spelled in another case, would hide its
+    /// subtree from this reader but not from a case-insensitive HCS.
+    #[test]
+    fn a_key_on_the_read_path_in_another_case_is_refused() {
+        for (bad, spelled) in [
+            (
+                r#"{"virtualMachine":{"Devices":{"VirtualPMem":{}}}}"#,
+                "virtualMachine",
+            ),
+            (
+                r#"{"VirtualMachine":{"devices":{"VirtualPMem":{}}}}"#,
+                "devices",
+            ),
+            (
+                r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"attachments":{"1":{"Path":"C:\\x"}}}}}}}"#,
+                "attachments",
+            ),
+            (
+                r#"{"VirtualMachine":{"Devices":{"Scsi":{"0":{"Attachments":{"0":{"Path":"C:\\x","readOnly":true}}}}}}}"#,
+                "readOnly",
+            ),
+        ] {
+            let err = document_disk_attachments(bad).unwrap_err();
+            assert!(err.contains(&format!("as {spelled:?}")), "{bad}: {err}");
+        }
     }
 
     #[test]

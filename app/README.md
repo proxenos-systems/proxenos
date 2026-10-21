@@ -36,7 +36,7 @@ own, and no daemon code path knows the app is the caller (Principle 17).
 - `src/lib/ipc.ts` — typed invoke wrappers; the only file that names
   command strings.
 - `src/App.svelte` — the shell: sidebar nav + panes. All surfaces are
-  live (Setup/onboarding · Status · Sandbox Recipes · Pools · Routing ·
+  live (Setup/onboarding · Status · Sandboxes · Pools · Routing ·
   Fleet · Grants · Credentials · Terminal · Settings; 8.3–8.6, plus the
   read-only Fleet (byzantion/6.2) and Grants (gortyn/1.1) panes); the
   Terminal pane stays mounted across pane switches (a switch must never
