@@ -63,7 +63,9 @@ const WALL_CLOCK_RETRY_CAP: Duration = Duration::from_secs(300);
 /// The wait before retry number `failed_attempts + 1` of a supervisor's
 /// wall-clock stop (future/0118): 10 s, doubling, capped at 300 s; unlimited
 /// attempts — the sandbox stays enforced until a stop is observed or
-/// `destroy()` claims it. One schedule for every backend's wall-clock arm.
+/// `destroy()` claims it. One schedule for the native-Linux, AVF and HCS
+/// wall-clock arms; Firecracker's signals the VMM's group once and reaps it,
+/// with no retry (`fc_supervisor_task.rs`).
 pub(crate) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {
     let doublings = failed_attempts.saturating_sub(1).min(31);
     WALL_CLOCK_RETRY_FIRST
