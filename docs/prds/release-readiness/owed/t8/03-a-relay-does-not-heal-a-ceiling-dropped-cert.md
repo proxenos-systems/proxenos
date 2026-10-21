@@ -1,0 +1,25 @@
+# owed/release-readiness/t8/03 — A relay does not heal a ceiling-dropped cert
+> **Status:** Owed
+> **Kind:** deferred-feature
+> **Owed-because:** later-phase
+> **Filed:** 2026-10-21 — T8.3 (B2), plan consequence (e), accepted by the operator (rr-t8-b2-1)
+
+T8.3's ceiling reaches the agora relay through `verify_cert`
+(`crates/proxenos-agora/src/boot.rs`, `verify_snapshot_bytes`). Suppose a
+relay's clock runs behind the signer's by more than the 1-day allowance. The
+relay then drops that member's cert from the set it installs, and keeps it
+dropped until a newer epoch arrives or the relay restarts.
+
+The seat supervisor heals the same case: once its clock would admit the
+cert, it re-verifies the same installed bytes
+(`snapshot_installed{source=reevaluate}`). The agora's install path does not
+do this. The ruling for B2 cited the seat supervisor only.
+
+Bounds: the paid relay's clock is an NTP-served box, so the case needs that
+box's time sync to fail. A free relay (T8.6) enforces the same ceiling
+through binding rule 2, so the item belongs with T8.6's free mode.
+
+Candidate fix: the seat's shape at the agora's install store. Keep the
+ceiling-drop expiries in the installed set (`AuthorizedSet::ceiling_heal_due`
+already exposes them). When a drop becomes due, rebuild from the stored
+bytes at the same epoch. A rebuild that fails is not retried.

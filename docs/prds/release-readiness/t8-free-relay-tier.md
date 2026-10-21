@@ -886,7 +886,7 @@ after T8.7.
   endpoint before the iroh handshake completes, so that pushes to former
   seats cost less? Nothing is measured yet.
 
-### D8. The member-cert ceiling's form (RULED 2026-10-15: option A; S open)
+### D8. The member-cert ceiling's form (RULED 2026-10-15: option A; S ruled 2026-10-18)
 
 Root mints every member cert with `not_before = 0`
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:472`; R4 keeps it),
@@ -909,8 +909,24 @@ under enforcement `on`.
   ordering constraint on the fleet.
 
 **Ruled 2026-10-15:** option A. The operator approved the remaining-life
-wording for decision 20 and rule 2 before #653 merged. S (N23) is still the
-operator's, and is needed before B2's boundary tests.
+wording for decision 20 and rule 2 before #653 merged.
+
+**S ruled 2026-10-18 (N23): S = 86,400 s (1 day).** The basis, paraphrased:
+- The fleet's clocks agree within ±5 s in steady state (measured
+  2026-10-18).
+- One measured first-boot event ran 7 hours behind: a fresh Windows
+  install, before it had a network.
+- Cited mechanisms that cause larger offsets: RTCs kept in local time (up
+  to 12 hours off), Windows' 15-hour cap on a time correction, boards with
+  no RTC, and paused VMs.
+- Cost: S is about 1.1% of N1, added to D8's residual.
+
+With the ruling, a seat behind by more than S refuses a fresh cert with a
+typed refusal that names its clock (D-b). The seat re-verifies the same
+installed bytes once the clock would admit the cert, so it heals when its
+clock corrects (D-c). The status-read figure (D-d) and the Linux unit's
+time-sync ordering (D-e) are owed:
+`owed/release-readiness/t8/01` and `owed/release-readiness/t8/02`.
 
 **Qualification approved 2026-10-15:** option A stays; a bound measured
 from removal additionally depends on every retained cert having been
@@ -1140,7 +1156,7 @@ is saturated.
 | N20 | per-box `tc` egress rate | derived: N7 ÷ the month |
 | N21 | revocation entries held per root (if D7) | hypothesis H11; the operator confirms |
 | N22 | a free-relay cert ceiling below 90 days (D7's complement) | the operator's, only with an ADR change and a shorter default |
-| N23 | the ceiling's clock-skew allowance S (D8 option A) | the operator's |
+| N23 | the ceiling's clock-skew allowance S (D8 option A): 86,400 s (1 day) | ruled 2026-10-18 (D8) |
 | N24 | the per-mesh share used to plan N2 for steady connections; not a guaranteed share under churn | QUESTION FOR OPERATOR |
 | N25 | the gate-trigger thresholds, three tiers (§The abuse catalog) | ruled 2026-10-15 as hypotheses; re-baselined after the first weeks of T8.10 |
 | N26 | Prometheus retention for the free boxes' metrics | the operator's |
@@ -1219,7 +1235,7 @@ file. B-numbers are build sessions (§Session plan).
 
 - The ceiling as ruled (D8, option A): `verify_cert` refuses
   `not_after > now + N1 + S`, on seats and (later) free relays alike.
-  Strictness-only. B2 needs the operator's S (N23).
+  Strictness-only. S = 1 day (N23, ruled 2026-10-18).
 - Root: an optional SHORTER lifetime chosen at the ceremony (90 the
   default and the maximum), with the cost copy.
 - Sequencing: Root's `CeremonyEngine` change follows R4 (`55c113b2`, the
@@ -1491,7 +1507,7 @@ their items' Warrant lines.
 |---|---|---|---|---|
 | B1 | T8.1 | 4–5 | the preconditions and RT2-03 are paid-side and must land first | unattended-OK |
 | M1 | T8.2 | 1–2 | needs the operator's seats; runs in parallel from B1 | ATTENDED |
-| B2 | T8.3 | 3–4 | a verifier change on every seat; small, reviewed alone | needs N23 |
+| B2 | T8.3 | 3–4 | a verifier change on every seat; small, reviewed alone | N23 ruled 2026-10-18 |
 | B3 | T8.4 | 4–6 | the signed formats; one Codex round before merge | D2 ruled; starts with step 0's naming (attended) |
 | B4 | T8.5 | 4–5 | entitlementd only | after B3 |
 | B5 | T8.6 | 5–7 | agora free mode; the D1 work | rig run attended |
