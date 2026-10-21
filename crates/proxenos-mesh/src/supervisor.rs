@@ -5030,7 +5030,6 @@ mod tests {
     use proxenos_mesh_cert::{CertPayload, MeshRoot};
     use std::path::Path;
 
-    const NEVER_EXPIRES: u64 = u64::MAX;
     /// Generous outer bound for every await (the ~20x multiplier discipline).
     const PATIENCE: Duration = Duration::from_secs(15);
 
@@ -5048,7 +5047,9 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: NEVER_EXPIRES,
+            // A live-fleet-shaped lifetime: the member-cert ceiling refuses
+            // a far-future expiry at the real clock these tests install at.
+            not_after_unix: now_unix() + 30 * 86_400,
             format_version: 0, // stamped by mint
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
@@ -13750,10 +13751,12 @@ mod tests {
             .to_vec();
         let mut pay_self = member_payload(id_self, "00000000-0000-4000-8000-00000000d5e1");
         pay_self.user_id = "operator".to_string();
-        pay_self.not_after_unix = 1_900_000_000; // 2030-03-17T17:46:40Z
+        // Inside the member-cert ceiling at the real clock the gate installs at.
+        let not_after = now_unix() + 30 * 86_400;
+        pay_self.not_after_unix = not_after;
         pay_self.capability_pubkey = capability.clone();
         let mut pay_b = member_payload(id_b, "00000000-0000-4000-8000-0000000000db");
-        pay_b.not_after_unix = 1_900_000_000;
+        pay_b.not_after_unix = not_after;
         let certs = vec![root.mint(pay_self).unwrap(), root.mint(pay_b).unwrap()];
         let entries = vec![
             proxenos_mesh_cert::RelayEntry {
@@ -13823,11 +13826,7 @@ mod tests {
         assert_eq!(m_self.endpoint_id, id_self.to_vec());
         assert_eq!(m_self.user_id, "operator");
         assert_eq!(m_self.capability_pubkey, capability);
-        assert!(
-            m_self.not_after.starts_with("2030-03-17T"),
-            "{}",
-            m_self.not_after
-        );
+        assert_eq!(m_self.not_after, rfc3339_unix(not_after));
         assert!(
             s.members
                 .iter()

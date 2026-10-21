@@ -48,7 +48,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: u64::MAX,
+            not_after_unix: crate::boot::now_unix() + 30 * 86_400,
             format_version: 0,
             capability_pubkey: vec![],
             transport_key_kind: 0,

@@ -551,6 +551,7 @@ mod tests {
     use std::sync::{Mutex, RwLock};
 
     const NOW: u64 = 1_800_000_000;
+    const CERT_NOT_AFTER: u64 = NOW + proxenos_mesh_cert::MEMBER_CERT_MAX_REMAINING_LIFE_SECS;
     const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
     const OTHER: &str = "00000000-0000-4000-8000-00000000bee2";
     const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
@@ -1089,8 +1090,10 @@ mod tests {
                             // Long-lived deliberately. A cert lapsing tomorrow
                             // is a real aging-band trigger, and these tests are
                             // about the install gate — a one-day fixture cert
-                            // would put every one of them in the band.
-                            not_after_unix: NOW + 180 * 86_400,
+                            // would put every one of them in the band. The
+                            // longest a verifier admits is the member-cert
+                            // ceiling's 90 days, R4's default lifetime.
+                            not_after_unix: CERT_NOT_AFTER,
                             capability_pubkey: vec![],
                             transport_key_kind: 0,
                             not_before_unix: NOW - 86_400,
@@ -1265,8 +1268,7 @@ mod tests {
         );
         assert_eq!(row.ceiling_source, "local", "the set declared no cadence");
         assert_eq!(
-            row.cert_not_after_unix,
-            NOW + 180 * 86_400,
+            row.cert_not_after_unix, CERT_NOT_AFTER,
             "the seat's OWN deadline, resolved from the installed snapshot"
         );
 
