@@ -16,10 +16,16 @@
 # image build, a mutation sweep, an FC live arm. `remote-gate` wraps itself
 # because it is heavy by definition.
 #
-# WHY THE LOCK LIVES ON THE REMOTE: `remote-gate` ends in `exec ssh -tt`, so the
-# local process is REPLACED and a local trap could never release a remote lock.
-# Acquire, run and release therefore all happen inside one remote command, in
-# this script, with a trap that fires on exit and on INT/TERM/HUP.
+# WHY THE LOCK LIVES ON THE REMOTE: a local trap in `remote-gate` cannot release
+# a lock on another box, and a client that dies runs no trap at all. Acquire,
+# run and release therefore all happen inside one remote command, in this
+# script, with a trap that fires on exit and on INT/TERM/HUP.
+#
+# THE LOCK LIVES AS LONG AS THE WRAPPED PROCESS GROUP: the command runs in a
+# process group of its own; INT/TERM/HUP to this wrapper go to that whole group,
+# and the lock is released only once the group is empty, after a signal or a
+# normal exit alike. A process that leaves the group (setsid, or nextest's
+# per-test groups, which nextest stops itself on these signals) is not waited for.
 #
 # WHY `mkdir`: it is the one filesystem primitive that is atomic and portable
 # (`flock(1)` is absent on macOS, and tells you nothing about WHO holds the lock
@@ -121,6 +127,18 @@ pid_alive() {
   return 1
 }
 
+# Does any process remain in process group PGID? The wrapped command runs in
+# its own group (pgid = the published child pid), and a group outlives its
+# leader: a grandchild orphaned by a killed child is reparented but stays in it.
+# `ps` first for the same reason as pid_alive: kill(2) says EPERM for another
+# user's process (a setuid helper inside a gate), which would read as empty.
+group_alive() {
+  case "${1:-}" in (''|*[!0-9]*) return 1 ;; esac
+  ps -A -o pgid= 2>/dev/null | tr -d ' ' | grep -qx "$1" && return 0
+  kill -0 -- "-$1" 2>/dev/null && return 0
+  return 1
+}
+
 read_field() { [ -r "$LOCK_DIR/$1" ] && head -n 1 "$LOCK_DIR/$1" 2>/dev/null || printf ''; }
 
 # One spelling per lock: macOS's /tmp is a symlink to /private/tmp, and the
@@ -171,6 +189,23 @@ show_holder() {
   fi
 }
 
+# For a LIVE holder only (the busy and timed-out messages). A holder whose
+# client vanished (a remote gate whose laptop slept, whose VPN dropped, or whose
+# ssh was killed -9) gets no signal on the box and holds the lock until its
+# command ends by itself; nothing here can tell that from a live gate, so say
+# how to look.
+show_holder_check() {
+  check_pid="$(read_field pid)"
+  [ -n "$check_pid" ] || return 0
+  check_child="$(read_field child_pid)"
+  printf '    check it: ps -o pid,ppid,lstart,args -p %s\n' "$check_pid" >&2
+  [ -z "$check_child" ] \
+    || printf '              pgrep -l -g %s   (the wrapped command and its process group)\n' "$check_child" >&2
+  printf '    a holder whose client vanished (laptop asleep, VPN dropped, ssh killed -9) keeps the lock\n' >&2
+  printf '    until its command ends on its own. Its owner can stop it with kill -TERM %s:\n' "$check_pid" >&2
+  printf '    the wrapper stops the whole group, then releases.\n' >&2
+}
+
 # --- staleness --------------------------------------------------------------
 # Returns 0 when the existing lock is provably abandoned. Every uncertain case
 # answers "not stale": we would rather wait for a lock nobody holds than break
@@ -197,6 +232,9 @@ is_stale() {
 
   pid_alive "$is_stale_pid" && return 1
   pid_alive "$is_stale_child" && return 1
+  # A SIGKILLed wrapper whose child has also gone can still leave the heavy
+  # work running further down the child's process group (nextest, a VM).
+  group_alive "$is_stale_child" && return 1
 
   if [ -z "$is_stale_child" ] && [ -e "$LOCK_DIR/child_pending" ]; then
     is_stale_child_mt="$(mtime_of "$LOCK_DIR/child_pending")"
@@ -204,7 +242,7 @@ is_stale() {
     [ "$(( $(now) - is_stale_child_mt ))" -gt "$STALE_GRACE" ] || return 1
   fi
 
-  STALE_WHY="holder pid ${is_stale_pid} and wrapped child ${is_stale_child:-<unpublished>} are gone"
+  STALE_WHY="holder pid ${is_stale_pid} and wrapped child ${is_stale_child:-<unpublished>} (and its process group) are gone"
   return 0
 }
 
@@ -325,6 +363,7 @@ acquire() {
         say "${LOCK_DIR} is held; waiting up to ${WAIT_SECS}s for the box to come free."
       fi
       show_holder
+      show_holder_check
     fi
 
     acquire_now="$(now)"
@@ -734,6 +773,126 @@ self_test() {
   fi
   rm -f "$st_tmp/alias"
 
+  # --- 9. the lock lives exactly as long as the wrapped process group --------
+  # Each wrapped command records a GRANDCHILD's pid (the heavy work: nextest,
+  # cargo) one shell below the wrapped child. `watch_release` then samples
+  # until the grandchild is dead AND the lock is gone, failing the first time
+  # it sees the lock gone while the grandchild still runs (owed t9/06), and
+  # failing on the deadline when either never happens (a deferred signal, as
+  # in owed t9/07, holds both). Its stderr is dropped because the shell prints
+  # its "Terminated" notice for the signalled wrapper while it samples.
+  st_gc="$st_tmp/grandchild.pid"
+  wait_for_file() {
+    st_spin=0
+    while [ ! -s "$1" ] && [ "$st_spin" -lt 100 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  }
+  watch_release() {
+    st_gcpid="$(cat "$st_gc" 2>/dev/null || printf '')"
+    st_early=0
+    st_spin=0
+    while [ "$st_spin" -lt 200 ]; do
+      if [ ! -d "$st_lock" ]; then
+        pid_alive "$st_gcpid" && st_early=1
+        break
+      fi
+      sleep 0.05; st_spin=$((st_spin+1))
+    done
+    if [ "$st_early" = 0 ] && [ ! -d "$st_lock" ] && [ -n "$st_gcpid" ] && ! pid_alive "$st_gcpid"; then
+      return 0
+    fi
+    WATCH_WHY="lock $([ -d "$st_lock" ] && echo 'still held' || echo released)$([ "$st_early" = 1 ] && echo ' while the grandchild ran'), grandchild ${st_gcpid:-<unknown>} $(pid_alive "$st_gcpid" && echo alive || echo gone)"
+    kill -9 "$st_gcpid" 2>/dev/null || true
+    return 1
+  }
+  # The intermediate bash runs the grandchild in the FOREGROUND, as gate.sh
+  # runs nextest. `; true` stops bash exec'ing it.
+  # shellcheck disable=SC2016  # $0/$$ belong to the inner shells, by design
+  st_gc_cmd='sh -c "echo \$\$ > \"\$0\"; exec sleep 30" "$0"; true'
+
+  rm -rf "$st_lock" "$st_gc"
+  hold --wait 0 --name t906 -- bash -c "$st_gc_cmd" "$st_gc"
+  wait_for_file "$st_gc"
+  kill -TERM "$st_holder" 2>/dev/null || true
+  if watch_release 2>/dev/null; then
+    pass "9a SIGTERM to the wrapper: the grandchild is dead before the lock is released"
+  else
+    bad "9a SIGTERM to the wrapper: ${WATCH_WHY}"
+  fi
+  wait "$st_holder" 2>/dev/null || true
+
+  # remote-gate's promote script traps HUP, so its bash defers the signal
+  # while its foreground command runs: a HUP to that bash alone stops nothing.
+  rm -rf "$st_lock" "$st_gc"
+  hold --wait 0 --name t907 -- bash -c "trap 'exit 130' INT TERM HUP; $st_gc_cmd" "$st_gc"
+  wait_for_file "$st_gc"
+  kill -HUP "$st_holder" 2>/dev/null || true
+  if watch_release 2>/dev/null; then
+    pass "9b SIGHUP to the wrapper (the box's side of a closed ssh) stops a trapping, deferring child's work and releases"
+  else
+    bad "9b SIGHUP to the wrapper: ${WATCH_WHY}"
+  fi
+  wait "$st_holder" 2>/dev/null || true
+
+  # Ctrl-C: the terminal sends SIGINT to its foreground process GROUP. The
+  # wrapper is started in a group of its own here (`set -m`) so the self-test
+  # can play the terminal, and so it does not start with SIGINT ignored itself.
+  rm -rf "$st_lock" "$st_gc"
+  set -m
+  "$SELF" --lock-dir "$st_lock" --wait 0 --name ctrl-c -- bash -c "$st_gc_cmd" "$st_gc" >/dev/null 2>&1 &
+  st_holder=$!
+  set +m
+  wait_for_file "$st_gc"
+  kill -INT -- "-$st_holder" 2>/dev/null || true
+  if watch_release 2>/dev/null; then
+    pass "9c Ctrl-C (SIGINT to the wrapper's terminal group) stops the wrapped work and releases"
+  else
+    bad "9c Ctrl-C: ${WATCH_WHY} — the wrapped tree ignores SIGINT, or the wrapper did not forward it"
+  fi
+  wait "$st_holder" 2>/dev/null || true
+
+  # A SIGKILLed wrapper: its child exits, but the work it started lives on in
+  # the child's group; the lock is not stale until the group is empty.
+  rm -rf "$st_lock" "$st_gc"
+  # shellcheck disable=SC2016  # $0/$! belong to the inner sh, by design
+  hold --wait 0 --name sigkill-group -- sh -c 'sleep 4 & echo $! > "$0"; sleep 1' "$st_gc"
+  wait_for_file "$st_gc"
+  st_gcpid="$(cat "$st_gc" 2>/dev/null || printf '')"
+  kill -9 "$st_holder" 2>/dev/null || true
+  wait "$st_holder" 2>/dev/null || true
+  st_child="$(cat "$st_lock/child_pid" 2>/dev/null || printf '')"
+  st_spin=0
+  while pid_alive "$st_child" && [ "$st_spin" -lt 40 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  st_rc=0; run_locked --wait 0 --name premature -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ] && pid_alive "$st_gcpid"; then
+    pass "9d a SIGKILLed wrapper whose child exited leaves the group's live work holding the lock"
+  else
+    bad "9d the lock was judged stale with the group's work still running (exit $st_rc, grandchild ${st_gcpid:-<unknown>})"
+  fi
+  st_spin=0
+  while pid_alive "$st_gcpid" && [ "$st_spin" -lt 80 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  st_rc=0; run_locked --wait 0 --name after-group -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "9e … and becomes stale once the group is empty"
+  else
+    bad "9e the lock did not clear after the group emptied (exit $st_rc)"
+    kill -9 "$st_gcpid" 2>/dev/null || true
+  fi
+
+  # A normal exit: work the command left running in its group (a `gate.sh avf
+  # &` inside it) keeps the lock until it ends.
+  rm -rf "$st_lock" "$st_gc"
+  st_rc=0
+  # shellcheck disable=SC2016  # $0/$! belong to the inner sh, by design
+  run_locked --wait 0 --name leaves-work -- sh -c 'sleep 2 & echo $! > "$0"' "$st_gc" >/dev/null 2>&1 || st_rc=$?
+  st_gcpid="$(cat "$st_gc" 2>/dev/null || printf '')"
+  if [ "$st_rc" = 0 ] && [ -n "$st_gcpid" ] && ! pid_alive "$st_gcpid" && [ ! -d "$st_lock" ]; then
+    pass "9f a command's leftover background work holds the lock until it ends, then the lock goes"
+  else
+    bad "9f the wrapper released with the command's background work still running (exit $st_rc, pid ${st_gcpid:-<unknown>} $(pid_alive "$st_gcpid" && echo alive || echo gone))"
+    kill -9 "$st_gcpid" 2>/dev/null || true
+  fi
+  rm -rf "$st_lock" "$st_gc"
+
   printf '\n'
   # The count is DERIVED, never a literal: a check that silently stops running
   # would otherwise leave the summary line reading exactly as before.
@@ -822,6 +981,7 @@ case "$ACQ" in
        say "TIMED OUT after ${WAIT_SECS}s — the box is still busy, so this refuses rather than piling on."
      fi
      show_holder
+     show_holder_check
      say "wait and retry, or override with FLEET_LOCK=0 if you know the box is yours."
      exit "$EX_TEMPFAIL" ;;
   *) warn "proceeding WITHOUT a lock — concurrent heavy work on this box is now possible."
@@ -829,12 +989,27 @@ case "$ACQ" in
 esac
 
 trap 'release' EXIT
+
+# The lock's lifetime is the wrapped command's PROCESS GROUP, not its direct
+# child. Signalling only the child released the lock while its descendants ran
+# on (owed t9/06), and when that child was a bash with a foreground command of
+# its own (remote-gate's promote script running gate.sh) it deferred the signal
+# until that command ended, so a cancelled remote gate kept the box's lock and
+# its cargo under pid 1 (owed t9/07, traced on odin 2026-10-21).
+# Stop the group; then hold the lock until nothing in it is left.
+wait_for_group() {
+  group_alive "$CHILD" || return 0
+  say "waiting for the rest of process group ${CHILD} to exit before releasing ${LOCK_DIR}"
+  while group_alive "$CHILD"; do sleep 1; done
+}
 # shellcheck disable=SC2329  # invoked from the traps installed just below
 on_signal() {
-  if [ -n "${CHILD:-}" ]; then
-    kill -"$1" "$CHILD" 2>/dev/null || true
-    wait "$CHILD" 2>/dev/null || true
-  fi
+  # Caught between the fork and `CHILD=$!`: replay it once the pid is known,
+  # rather than release with the child already started.
+  if [ -z "${CHILD:-}" ]; then PENDING_SIGNAL="$1"; return 0; fi
+  kill -"$1" -- "-$CHILD" 2>/dev/null || kill -"$1" "$CHILD" 2>/dev/null || true
+  wait "$CHILD" 2>/dev/null || true
+  wait_for_group
   release
   trap - "$1"
   kill -"$1" $$
@@ -846,14 +1021,26 @@ trap 'on_signal HUP'  HUP
 # Backgrounded and waited on, NOT exec'd and NOT run in the foreground: `exec`
 # would replace this process and lose the release, and a foreground child makes
 # bash defer signal handling until it exits, so `kill -TERM` on the wrapper
-# would leave the lock held while the command ran on.  Job control is off in a
-# script, so the child stays in this process group and keeps the pty — cargo's
-# progress output is unaffected.
+# would leave the lock held while the command ran on.
+# `set -m` for the launch only, for two things measured on macOS bash 3.2 and
+# Linux bash 5.3: the child leads its OWN process group (pgid = its pid), which
+# is what on_signal and the stale check address; and it no longer starts with
+# SIGINT and SIGQUIT ignored, which bash does to a background command when job
+# control is off, so Ctrl-C reached the wrapped tree and nothing in it died.
+# The cost: the child is not the terminal's foreground group, so a terminal
+# Ctrl-C reaches this wrapper, which forwards it to the group; output to the
+# pty is unaffected (`tostop` is off and isatty / the window size still read),
+# but a wrapped command that opens the terminal to READ it (a password prompt;
+# stdin stays /dev/null, as before) stops on SIGTTIN on macOS. Setting `-m`
+# neither moves this process into a new group nor takes the terminal.
 # A fresh bash (rather than a `( ... )` subshell) makes `$$` the child pid even
 # on macOS's Bash 3.2, which has no BASHPID. It publishes before exec. If the
 # wrapper is SIGKILLed in the fork/publication window, the child still records
 # itself; child_pending protects the window until publication or grace expiry.
 # The child (and everything under it) learns which locks it runs inside.
+# `</dev/null` keeps the stdin the child always had: bash gives a background
+# command /dev/null when job control is off, and would not with `-m` on.
+set -m
 # shellcheck disable=SC2016  # the -c body's $1/$@ belong to the child bash
 FLEET_LOCK_HELD_DIRS="${FLEET_LOCK_HELD_DIRS:+$FLEET_LOCK_HELD_DIRS:}$LOCK_DIR" "${BASH:-bash}" -c '
   lock_dir=$1
@@ -862,9 +1049,14 @@ FLEET_LOCK_HELD_DIRS="${FLEET_LOCK_HELD_DIRS:+$FLEET_LOCK_HELD_DIRS:}$LOCK_DIR" 
   mv "$lock_dir/child_pid.tmp" "$lock_dir/child_pid"
   rm -f "$lock_dir/child_pending"
   exec "$@"
-' fleet-lock-child "$LOCK_DIR" "$@" &
+' fleet-lock-child "$LOCK_DIR" "$@" </dev/null &
 CHILD=$!
+set +m
+[ -z "${PENDING_SIGNAL:-}" ] || on_signal "$PENDING_SIGNAL"
 STATUS=0
 wait "$CHILD" || STATUS=$?
+# A normal exit too: anything the command left running in its group (a
+# `gate.sh avf &` inside it) still holds the box.
+wait_for_group
 release
 exit "$STATUS"
