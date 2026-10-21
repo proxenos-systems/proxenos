@@ -265,7 +265,7 @@ where
             return;
         }
 
-        let trigger = match event {
+        let mut trigger = match event {
             Event::Observed(Outcome::Paused) => Trigger::Paused,
             Event::Observed(Outcome::Stopped) => {
                 return close(&ctx, observed_reason(false, enforcing, stop_sent)).await;
@@ -284,6 +284,10 @@ where
             VirtualMachineState::Error => {
                 return close(&ctx, observed_reason(true, enforcing, stop_sent)).await;
             }
+            // Paused since the last poll, at the wall clock: the pause is the
+            // stop's first cause (the precedence puts its reason above
+            // `WallClockExceeded`). Only the first attempt decides.
+            VirtualMachineState::Paused if enforcing.is_none() => trigger = Trigger::Paused,
             _ => {}
         }
 

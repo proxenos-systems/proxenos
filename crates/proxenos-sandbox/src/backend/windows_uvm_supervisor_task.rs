@@ -226,7 +226,11 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(mut active) = ctx.active_vms.write().await.remove(&ctx.sandbox_id) {
+    // Bound first, so the map's write guard drops at this statement: the
+    // hold's release below does blocking Win32 work (ACE revoke, unlock,
+    // close), never under the daemon-wide map lock.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
         // A dropped JoinHandle detaches its task: abort the accept loops,
         // as `destroy()` does.
         active.abort_accept_tasks();

@@ -3930,6 +3930,17 @@ mod tests {
             backoff: fn(u32) -> StdDuration,
         ) -> tokio::task::JoinHandle<()> {
             let state = Arc::clone(&self.state);
+            self.spawn_supervisor_over(wall_time, backoff, move || *state.lock().unwrap())
+        }
+
+        /// [`Self::spawn_supervisor`] over a caller's state source (counted
+        /// in `state_reads` all the same).
+        fn spawn_supervisor_over(
+            &self,
+            wall_time: StdDuration,
+            backoff: fn(u32) -> StdDuration,
+            state: impl Fn() -> VirtualMachineState + Send + Sync + 'static,
+        ) -> tokio::task::JoinHandle<()> {
             let reads = Arc::clone(&self.state_reads);
             let stops = self.stops_tx.clone();
             avf_supervisor::spawn_with(
@@ -3952,7 +3963,7 @@ mod tests {
                 },
                 move || {
                     reads.fetch_add(1, Ordering::SeqCst);
-                    *state.lock().unwrap()
+                    state()
                 },
                 move || {
                     let (answer, reply) = tokio::sync::oneshot::channel();
@@ -4239,6 +4250,41 @@ mod tests {
             "the supervisor wrote no row: destroy owns it"
         );
         assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
+    }
+
+    /// future/0118: a VM that paused since the last poll, as the wall clock
+    /// fires, is stopped for the pause: the re-read under the gate sees
+    /// `Paused`, and the precedence puts the Paused reason above
+    /// `WallClockExceeded`. The state source turns `Paused` on its third read:
+    /// the poll reads at ~0 and ~100 ms and sleeps to ~200 ms, so the 150 ms
+    /// deadline wins and the third read is the one under the gate.
+    #[tokio::test]
+    async fn a_vm_paused_at_the_wall_clock_records_the_paused_reason() {
+        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let supervisor =
+            rig.spawn_supervisor_over(StdDuration::from_millis(150), avf_retry_slow, move || {
+                if reads.fetch_add(1, Ordering::SeqCst) + 1 >= 3 {
+                    VirtualMachineState::Paused
+                } else {
+                    VirtualMachineState::Running
+                }
+            });
+        let stop = rig.next_stop("the stop at the wall clock").await;
+        // Three reads ⇒ the deadline path: two polls, then the read under the
+        // gate. A poll that saw the pause first would read a fourth time.
+        assert_eq!(
+            rig.state_reads.load(Ordering::SeqCst),
+            3,
+            "the stop must follow the deadline's read under the gate"
+        );
+        stop.send(Ok(())).unwrap();
+        rig.wait_for_close().await;
+        join_supervisor(supervisor).await;
+        rig.assert_closed(TerminationReason::BackendError(
+            "vm entered paused state unexpectedly".into(),
+        ))
+        .await;
     }
 
     /// future/0118: a Paused VM's failed stop is retried on the backoff, not

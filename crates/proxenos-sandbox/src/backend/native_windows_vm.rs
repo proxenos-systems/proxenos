@@ -147,8 +147,8 @@ pub(super) struct ActiveUvm {
 impl ActiveUvm {
     /// Abort the per-UVM accept loops. Dropping the entry would only detach
     /// them, leaving the control loop parked in its blocking HvSocket
-    /// `accept`; `destroy()` aborts them itself, and the wall-clock arm calls
-    /// this (the AVF twin's `abort_accept_tasks`).
+    /// `accept`; both cleanup owners (`close_uvm` and the wall-clock arm) call
+    /// this, the AVF twin's `abort_accept_tasks`.
     pub(super) fn abort_accept_tasks(&self) {
         self.control_accept_task.abort();
         if let Some(egress_task) = &self.egress_task {
@@ -1296,13 +1296,7 @@ impl NativeWindowsVmBackend {
         // moved-in `HvSocketListener`, whose `Drop` closes the socket and releases
         // the parked blocking `accept`. (egress/inference tasks are `None` in M12.3.)
         active.supervisor.abort();
-        active.control_accept_task.abort();
-        if let Some(egress_task) = &active.egress_task {
-            egress_task.abort();
-        }
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
+        active.abort_accept_tasks();
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
@@ -4142,8 +4136,9 @@ mod tests {
         let pipe = scripted_helper_pipe("destroy-then-wall-clock");
         let mut helper = ScriptedHelper::serve(&pipe);
         let rig = WallClockRig::new(&pipe).await;
-        let supervisor = rig.spawn_supervisor(Duration::from_millis(1500), retry_fast);
 
+        // destroy() runs to its unconfirmed end BEFORE the supervisor exists,
+        // so the helper's first request is destroy's on any host's timing.
         let pass = destroy_pass(&rig).await;
         let destroy = {
             let backend = Arc::clone(&rig.env.backend);
@@ -4163,6 +4158,7 @@ mod tests {
             .expect_err("an unconfirmed destroy must not claim success");
         rig.assert_retained("after an unconfirmed destroy").await;
 
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
         helper
             .answer_next(
                 rig.vm_id,
