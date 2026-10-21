@@ -23,7 +23,7 @@
 
 <!-- owed/release-readiness/t4/10: unfiled -->
 
-<!-- owed/release-readiness/t4/11: unfiled -->
+**[11](./11-the-guest-wide-writeback-sysctls-cost-on-a-workspace-share-is-unmeasured.md)** The guest-wide writeback sysctls' cost on a workspace share is unmeasured — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t4/12: unfiled -->
 
@@ -42,5 +42,25 @@
 <!-- owed/release-readiness/t4/19: unfiled -->
 
 <!-- owed/release-readiness/t4/20: unfiled -->
+
+<!-- owed/release-readiness/t4/21: unfiled -->
+
+<!-- owed/release-readiness/t4/22: unfiled -->
+
+<!-- owed/release-readiness/t4/23: unfiled -->
+
+<!-- owed/release-readiness/t4/24: unfiled -->
+
+<!-- owed/release-readiness/t4/25: unfiled -->
+
+<!-- owed/release-readiness/t4/26: unfiled -->
+
+<!-- owed/release-readiness/t4/27: unfiled -->
+
+<!-- owed/release-readiness/t4/28: unfiled -->
+
+<!-- owed/release-readiness/t4/29: unfiled -->
+
+<!-- owed/release-readiness/t4/30: unfiled -->
 
 <!-- tracker:index:end -->

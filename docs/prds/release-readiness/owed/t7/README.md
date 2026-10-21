@@ -33,7 +33,7 @@
 
 **[15](./15-a-pre-boot-api-socket-connection-outlives-the-unlink.md)** A connection made to the Firecracker API socket before boot outlives its unlink — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t7/16: unfiled -->
+**[16](./16-a-stopped-hcs-uvm-keeps-its-harness-image-until-destroy.md)** A stopped HCS UVM keeps its harness image until destroy — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t7/17: unfiled -->
 

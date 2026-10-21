@@ -1593,6 +1593,12 @@ registered in `results/evidence-registry.json`.)*
   tier, and with it this folder, needs `allow_container = true` under
   `[sandbox]`. The B-lite behaviour above holds unchanged wherever a
   launch runs on a binding tier.
+  Superseded in part by the release-readiness harness image, 2026-10-20:
+  on Linux Firecracker and on Windows HCS (both kinds) the harness role is
+  the recipe's harness image, kept across launches, so the Windows
+  guest-tmpfs cost above ends and `--tier container` no longer changes the
+  Windows harness form. The managed folder remains the Linux container
+  tier's, and macOS AVF's until its own build.
 
 *Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
 T9's block above: the item below is indexed by `results/T7d.jsonl`,

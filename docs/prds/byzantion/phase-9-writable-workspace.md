@@ -748,6 +748,12 @@ because the directory is SHARED — a `bin-links=false` `node_modules`
 follows the operator back onto the host and breaks their host-side
 `npm run` too.
 
+*Superseded by the release-readiness harness image, 2026-10-20:* on
+Firecracker the harness role is now the recipe's harness image, an ext4
+block device kept across launches rather than a share, so the symlink
+objection above does not arise; a supplied `--harness` path is still a
+typed `bad_request`, now naming the image.
+
 *The exit proof (recorded).* Against the SEEDED recipe, unedited:
 **A** `recipe launch <id> --workspace <dir>` → sandbox
 `2b1443cd-e20d-467b-a76e-dac25a4dd218`, `kind=native_linux_vm`,

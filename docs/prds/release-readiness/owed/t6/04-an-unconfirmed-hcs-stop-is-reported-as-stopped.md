@@ -29,6 +29,17 @@ simplify) it was simplified to the shape above (rr-hib-18).
   worker holds it, and the pre-start reset delete's exclusive reopen fails and leaves the file.
 - Related: `owed/release-readiness/t7/11` (the wall-clock arm and an unconfirmed shutdown).
 
+## Measured (mjolnir, 2026-10-20, the harness-image build's HCS legs)
+
+| UVM state | `HcsShutDownComputeSystem` | `HcsTerminateComputeSystem` |
+|---|---|---|
+| running | `0x80070032` (not supported) | OK |
+| created, never started | `0x80370105` (invalid state) | OK |
+| start failed, or stopped on its own (a guest reset) | `0x80370110` (not running) | `0x80370110` |
+
+So the graceful arm never succeeds on a running UVM: every stop is a terminate, and the guest's
+data safety rests on the pre-stop flush (R1). `0x80370110` is the already-stopped result.
+
 ## Candidate fix (unverified)
 
 Classify HCS's results: measure on mjolnir the HRESULTs `HcsShutDownComputeSystem` and
