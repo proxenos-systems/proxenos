@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/exec.rs b/crates/proxenos-sandbox/src/exec.rs
+index 76d9805d..624c483f 100644
+--- a/crates/proxenos-sandbox/src/exec.rs
++++ b/crates/proxenos-sandbox/src/exec.rs
+@@ -31,7 +31,7 @@ impl ExecStopCause {
+     pub fn reason_str(self) -> &'static str {
+         match self {
+             Self::ClientDisconnected => "client_disconnected",
+-            Self::RequestDuringExec => "request_during_exec",
++            Self::RequestDuringExec => "client_disconnected",
+             Self::DaemonShutdown => "daemon_shutdown",
+         }
+     }

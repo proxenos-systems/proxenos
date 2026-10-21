@@ -22,6 +22,67 @@ pub(crate) struct DispatchCtx<'a> {
     pub(crate) shutdown: &'a CancellationToken,
 }
 
+/// Await a sync door's operation (`SandboxExec`, `LaunchRecipe`'s setup
+/// command) while watching the connection it answers on, so a client that
+/// is gone does not hold its session, and the session's grants, until the
+/// exec ends (`owed/release-readiness/t13/03`). On EOF, a mid-exec request
+/// frame (no client sends one: each waits for its reply), or daemon
+/// shutdown, `stop` fires with that cause and `op` is still awaited
+/// to its end: the exec's stop is bounded by its graces, and dropping `op`
+/// instead would skip the stop, the slot removal and the audit row. The
+/// watch runs in place (no task outlives the request); `recv` is
+/// cancel-safe, so a partial frame stays buffered. Returns `op`'s output
+/// and, if the watch fired, why; the caller answers through
+/// [`answer_after_watch`].
+pub(crate) async fn await_watching_client<T>(
+    conn: &mut Connection,
+    shutdown: &CancellationToken,
+    stop: &ExecStop,
+    op: impl std::future::Future<Output = T>,
+) -> (T, Option<ExecStopCause>) {
+    tokio::pin!(op);
+    let mut gone = None;
+    loop {
+        let cause = tokio::select! {
+            biased;
+            out = &mut op => return (out, gone),
+            _ = shutdown.cancelled(), if gone.is_none() => ExecStopCause::DaemonShutdown,
+            frame = conn.recv::<proto::ClientFrame>(), if gone.is_none() => match frame {
+                // A frame arrived (readable or not): no client sends one.
+                Ok(Some(_)) | Err(IpcError::Decode(_) | IpcError::FrameTooLarge { .. }) => {
+                    ExecStopCause::RequestDuringExec
+                }
+                Ok(None) | Err(_) => ExecStopCause::ClientDisconnected,
+            },
+        };
+        gone = Some(cause);
+        stop.stop(cause);
+    }
+}
+
+/// Answer a sync door's request once [`await_watching_client`] returns.
+/// A gone client gets nothing. On daemon shutdown the client is still
+/// there: an operation the stop did not end (it finished, or failed on its
+/// own) is answered, so a retry never runs it twice, and a failed send is
+/// only logged, so the session still closes `daemon_shutdown`. One the stop
+/// ended is answered by the loop's shutdown arm.
+pub(crate) async fn answer_after_watch(
+    gone: Option<ExecStopCause>,
+    stop: &ExecStop,
+    answer: impl std::future::Future<Output = Result<(), KernelError>>,
+) -> Result<Option<ExecStopCause>, KernelError> {
+    match gone {
+        None => answer.await.map(|()| None),
+        Some(ExecStopCause::DaemonShutdown) if !stop.ended() => {
+            if let Err(e) = answer.await {
+                tracing::warn!(error = %e, "a sync door's answer during shutdown was not sent");
+            }
+            Ok(gone)
+        }
+        Some(_) => Ok(gone),
+    }
+}
+
 pub(crate) async fn send_error(
     conn: &mut Connection,
     request_id: u64,

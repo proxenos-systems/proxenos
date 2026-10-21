@@ -4278,3 +4278,58 @@ async fn live_fc_a_signalled_guest_keeps_its_unsynced_writes() {
         .await
         .unwrap();
 }
+
+/// owed/release-readiness/t13/03: a caller's stop on a REAL Firecracker
+/// micro-VM (the shared arm, `exec_stop`). Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_exec_caller_stop() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let id = sandbox.id;
+    let fx_ref = &fx;
+    crate::exec_stop::assert_exec_stop(
+        "FC",
+        &fx.audit,
+        id,
+        &|argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
+            Box::pin(async move {
+                let pass = fx_ref.mint_pass().await;
+                let fut = fx_ref.backend.exec_in_until(
+                    pass,
+                    id,
+                    proxenos_sandbox::ExecCommand {
+                        argv: argv.iter().map(|a| a.to_string()).collect(),
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: true,
+                        capture_stderr: true,
+                        wall_time: Duration::ZERO,
+                    },
+                    stop,
+                );
+                crate::exec_stop::capped(argv, fut).await
+            })
+        },
+    )
+    .await;
+    fx.backend
+        .destroy(fx.mint_pass().await, id, "test done".into())
+        .await
+        .unwrap();
+}

@@ -29,6 +29,19 @@ unbounded until the sandbox's own lifetime limit.
   a stalled spawn, which already breaks that sandbox's exec path (the reaper
   WARNs on a spawn in flight past 10 s, `reaper.rs` `STALL_WARN_AFTER`).
 - The audit row is honest (`exit not observed`); the caller is released.
+- A second trigger since PR #699 (`owed/release-readiness/t13/03`,
+  2026-10-20): a sync exec's caller that goes away, sends a request
+  mid-exec, or meets daemon shutdown fires the same per-exec stop, and it
+  can fire milliseconds after the request rather than at a wall time.
+  Measured on odin's container tier, stops sent 0, 2, 5, 10, 15 and 20 ms
+  after the exec request, three runs each, in two sweeps (36 runs, at
+  `b9ab223e` and `50387a18`): 30 of 30 at 2–20 ms were caught by SIGTERM
+  with the exit observed. At 0 ms, one run hit this race: its SIGTERM was
+  dropped and the SIGKILL one 5 s grace later ended the command
+  (`exit observed: exit_code=-1 signal=9`). Two runs never started, and
+  three were caught by SIGTERM. None was dropped entirely. Severity stays
+  low: the lost SIGTERM is bounded by the SIGKILL, and the caller's
+  session never waits on the command; it closes one grace late.
 
 ## Candidate fixes (unverified)
 

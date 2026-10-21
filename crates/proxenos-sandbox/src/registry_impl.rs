@@ -30,7 +30,7 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::registry::SandboxRegistry;
 use crate::sandbox::{Sandbox, SandboxKind};
 use crate::spec::{SandboxKindRequest, SandboxSpec};
@@ -411,6 +411,17 @@ impl SandboxRegistry for SandboxRegistryImpl {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
+        self.exec_in_until(pass, sandbox_id, command, ExecStop::new())
+            .await
+    }
+
+    async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
         let _kind = self.ensure_native(sandbox_id, "exec_in").await?;
         // byzantion/8.1: kind-keyed routing between the two resident
         // Linux backends. A `NativeLinuxVm` row on a tier-less daemon
@@ -419,11 +430,13 @@ impl SandboxRegistry for SandboxRegistryImpl {
         #[cfg(target_os = "linux")]
         if _kind == SandboxKind::NativeLinuxVm {
             return match &self.vm {
-                Some(vm) => vm.exec_in(pass, sandbox_id, command).await,
+                Some(vm) => vm.exec_in_until(pass, sandbox_id, command, stop).await,
                 None => Err(SandboxError::NotFound),
             };
         }
-        self.native.exec_in(pass, sandbox_id, command).await
+        self.native
+            .exec_in_until(pass, sandbox_id, command, stop)
+            .await
     }
 
     async fn attach_in(

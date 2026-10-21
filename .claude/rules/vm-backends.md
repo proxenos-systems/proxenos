@@ -28,6 +28,8 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   reconcile is identity-checked `killpg` then orphan; no `unsafe` but the one
   `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
   `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
+  (2026-10-20: gained the sibling `exec_in_until`,
+  `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
   typed); each connection serves on a dedicated landlocked thread — the SOLE
   fs boundary, refused at create where landlock cannot be ARMED (the LSM's
@@ -58,7 +60,9 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
-  0013, the AVF twin; 2026-09-28: `create` gained the `SshDial` id, gortyn/5);
+  0013, the AVF twin; 2026-09-28: `create` gained the `SshDial` id, gortyn/5;
+  2026-10-20: gained the sibling `exec_in_until`,
+  `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.);
   three per-UVM HvSocket ports mirror the vsock split; `proxenos-hcs` is the
   sole NEW allowed-`unsafe` crate (Windows-only).
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —

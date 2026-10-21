@@ -1,0 +1,9 @@
+0668d09ce6a3e311 crates/proxenos-kernel/src/dispatch/mod.rs
+2a6d9f9ceba25e34 crates/proxenos-kernel/src/dispatch/recipes.rs
+fc83e053f5607f99 crates/proxenos-kernel/src/dispatch/sandbox.rs
+0e84754789968b6f crates/proxenos-kernel/src/dispatch/shared.rs
+938fe37798a903e5 crates/proxenos-kernel/src/recipe_launch.rs
+54e0dc687930862e crates/proxenos-kernel/tests/integration/recipe_dispatch.rs
+3d11fe9e3d21ca57 crates/proxenos-kernel/tests/integration/recipe_launch.rs
+a498abea1b0aee5f crates/proxenos-sandbox/src/backend/control_host.rs
+abdeb90d4fb45232 crates/proxenos-sandbox/src/exec.rs

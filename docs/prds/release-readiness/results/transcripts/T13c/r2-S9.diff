@@ -1,0 +1,20 @@
+diff --git a/.claude/r2-pristine/crates/proxenos-sandbox/src/backend/control_host.rs b/crates/proxenos-sandbox/src/backend/control_host.rs
+index d181ea11..4f2b4899 100644
+--- a/.claude/r2-pristine/crates/proxenos-sandbox/src/backend/control_host.rs
++++ b/crates/proxenos-sandbox/src/backend/control_host.rs
+@@ -636,7 +636,6 @@ impl ControlHost {
+                     "exec_request not sent: the command never started",
+                 )
+                 .await;
+-                stop.mark_ended();
+                 return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
+             }
+             Ok(Some(Ok(()))) => {}
+@@ -731,7 +730,6 @@ impl ControlHost {
+                     let _ = stderr_collector.await;
+                     self.audit_exec_failed(sandbox_id, &argv_hash, cause.reason_str(), &observed)
+                         .await;
+-                    stop.mark_ended();
+                     return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
+                 }
+                 let elapsed = started_at.elapsed();

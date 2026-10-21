@@ -1,0 +1,13 @@
+diff --git a/.claude/r2-pristine/crates/proxenos-kernel/src/dispatch/mod.rs b/crates/proxenos-kernel/src/dispatch/mod.rs
+index b483722a..3d535193 100644
+--- a/.claude/r2-pristine/crates/proxenos-kernel/src/dispatch/mod.rs
++++ b/crates/proxenos-kernel/src/dispatch/mod.rs
+@@ -479,7 +479,7 @@ fn end_after_exec(
+     *close_reason = match gone {
+         ExecStopCause::DaemonShutdown => return None,
+         ExecStopCause::ClientDisconnected => "client_disconnect",
+-        ExecStopCause::RequestDuringExec => "request_during_exec",
++        ExecStopCause::RequestDuringExec => "request_during_exec2",
+     };
+     Some(Ok(()))
+ }

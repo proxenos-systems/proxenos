@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+────────────
+ Nextest run ID c8d12242-d7fd-449c-bcbc-662538a1975b with nextest profile: default
+    Starting 10 tests across 1 binary (143 tests skipped)
+        PASS [   0.010s] ( 1/10) proxenos-sandbox backend::control_host::tests::silent_peer_is_dropped_at_the_control_hello_deadline
+        PASS [   0.010s] ( 2/10) proxenos-sandbox backend::control_host::tests::prompt_peer_is_read_under_the_same_deadline
+        PASS [   0.010s] ( 3/10) proxenos-sandbox codec::tests::execution_report_round_trips_killed_by_wall_clock
+        PASS [   0.028s] ( 4/10) proxenos-sandbox backend::control_host::tests::an_exit_just_before_the_deadline_completes_normally
+        PASS [   0.130s] ( 5/10) proxenos-sandbox backend::control_host::tests::an_exec_that_stops_on_sigterm_reports_wall_clock_without_a_sigkill
+        PASS [   0.131s] ( 6/10) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_deadline_is_still_wall_clock
+        PASS [   0.132s] ( 7/10) proxenos-sandbox backend::control_host::tests::a_stop_during_the_wall_clock_stop_keeps_wall_clock
+        PASS [   0.233s] ( 8/10) proxenos-sandbox backend::control_host::tests::a_request_the_guest_never_drains_is_released_at_the_wall_time
+        PASS [   2.240s] ( 9/10) proxenos-sandbox backend::control_host::tests::a_silent_guest_is_released_at_the_wall_time_with_wall_clock
+        PASS [   3.032s] (10/10) proxenos-sandbox backend::control_host::tests::a_zero_wall_time_sets_no_deadline
+────────────
+     Summary [   3.032s] 10 tests run: 10 passed, 143 skipped

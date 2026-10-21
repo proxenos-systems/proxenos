@@ -5133,3 +5133,170 @@ pub async fn drive_live_claude_code_interactive_broker(
     );
     Ok(())
 }
+
+/// owed/release-readiness/t13/03 end to end: the shipped CLI runs a sync
+/// `sandbox exec` of `sleep 120` (no per-exec wall time) in `sandbox_id`
+/// and is KILLED mid-exec. Asserts the CLI's session closes
+/// `client_disconnect` well before the command's own end (within 15 s of
+/// the kill: two 5 s stop graces plus slack), and that the trail is
+/// `sandbox.exec_failed{client_disconnected}`, then `capability.revoked`,
+/// then that `session.closed`. Prints `{tier}-E2E-DEAD-CLI: ...`.
+pub async fn assert_killed_cli_closes_its_session(
+    d: &mut LiveDaemon,
+    sandbox_id: &str,
+    tier: &str,
+) -> Result<()> {
+    let cli = locate_test_client_bin()
+        .context("proxenos-test-client is not built beside proxd (build the workspace)")?;
+    // Each CLI invocation is its own session, so the exec grant must be
+    // user-bound to reach it (the CLI's own `--exec-cap` contract).
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::IssueCapability(proto::IssueCapabilityRequest {
+            grant_payload: encode_grant(&CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec!["*".into()],
+            }),
+            binding: "user".into(),
+            expires_at: String::new(),
+            label: "t13-03-e2e".into(),
+        }),
+    )
+    .await?;
+    let exec_cap = expect_ok(body, |b| match b {
+        proto::server_frame::Body::IssueCapability(r) => Some(r.capability_id),
+        _ => None,
+    })?;
+    let pool = open_side_pool(d.state_dir.path()).await?;
+    let count = |kind: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM audit_entries WHERE event_kind = ?")
+                .bind(kind)
+                .fetch_one(&pool)
+                .await
+        }
+    };
+    let started_before = count("sandbox.exec_started").await?;
+    // The sessions open before the CLI connects (the harness's own): the
+    // CLI's is the one open session not among them.
+    let open_before: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM sessions WHERE closed_at IS NULL")
+            .fetch_all(&pool)
+            .await?;
+
+    let mut child = Command::new(&cli)
+        .arg("--state-dir")
+        .arg(d.state_dir.path())
+        .args([
+            "sandbox",
+            "exec",
+            sandbox_id,
+            "--exec-cap",
+            &exec_cap,
+            "--arg=sh",
+            "--arg=-c",
+            "--arg=sleep 120",
+            "--wall-time-ms",
+            "0",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("spawn proxenos-test-client")?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count("sandbox.exec_started").await? == started_before {
+        if let Some(status) = child.try_wait()? {
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                use tokio::io::AsyncReadExt as _;
+                let _ = pipe.read_to_string(&mut stderr).await;
+            }
+            anyhow::bail!("{tier}: the CLI exited before its exec started ({status}): {stderr}");
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "{tier}: the CLI's exec never started"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let cli_sessions: Vec<String> =
+        sqlx::query_scalar::<_, String>("SELECT id FROM sessions WHERE closed_at IS NULL")
+            .fetch_all(&pool)
+            .await?
+            .into_iter()
+            .filter(|id| !open_before.contains(id))
+            .collect();
+    let [cli_session] = cli_sessions.as_slice() else {
+        anyhow::bail!("{tier}: expected exactly one new open session, got {cli_sessions:?}");
+    };
+    let cli_session = cli_session.clone();
+    child.kill().await.context("kill the CLI")?;
+    let killed_at = Instant::now();
+    let (close_reason, took) = loop {
+        let row: (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT closed_at, close_reason FROM sessions WHERE id = ?")
+                .bind(&cli_session)
+                .fetch_one(&pool)
+                .await?;
+        if row.0.is_some() {
+            break (row.1, killed_at.elapsed());
+        }
+        anyhow::ensure!(
+            killed_at.elapsed() < Duration::from_secs(60),
+            "{tier}: the killed CLI's session is still open 60 s later"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    eprintln!("{tier}-E2E-DEAD-CLI: kill -> session.closed in {took:?} (exec: sleep 120, no wall)");
+    anyhow::ensure!(
+        close_reason.as_deref() == Some("client_disconnect"),
+        "{tier}: close reason {close_reason:?}"
+    );
+    anyhow::ensure!(
+        took < Duration::from_secs(15),
+        "{tier}: the session closed {took:?} after the kill, not well before the command's end"
+    );
+
+    // The trail after the kill, in order.
+    let rows: Vec<(i64, String, Vec<u8>, Option<String>)> = sqlx::query_as(
+        "SELECT sequence, event_kind, payload, actor_session FROM audit_entries \
+         WHERE event_kind IN ('sandbox.exec_failed', 'capability.revoked', 'session.closed') \
+         ORDER BY sequence",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let failed = rows
+        .iter()
+        .filter(|(_, k, _, _)| k == "sandbox.exec_failed")
+        .map(|(seq, _, p, _)| {
+            (
+                *seq,
+                audit_proto::SandboxExecFailedPayload::decode(p.as_slice()),
+            )
+        })
+        .filter_map(|(seq, p)| p.ok().map(|p| (seq, p)))
+        .find(|(_, p)| p.reason == "client_disconnected")
+        .with_context(|| format!("{tier}: no exec_failed{{client_disconnected}} row"))?;
+    let closed_seq = rows
+        .iter()
+        .find(|(_, k, _, actor)| {
+            k == "session.closed" && actor.as_deref() == Some(cli_session.as_str())
+        })
+        .map(|(seq, _, _, _)| *seq)
+        .with_context(|| format!("{tier}: no session.closed row for the CLI's session"))?;
+    let revoked_between = rows
+        .iter()
+        .filter(|(seq, k, _, _)| k == "capability.revoked" && *seq > failed.0 && *seq < closed_seq)
+        .count();
+    anyhow::ensure!(
+        failed.0 < closed_seq && revoked_between > 0,
+        "{tier}: expected exec_failed (#{}) < capability.revoked x N ({revoked_between}) < \
+         session.closed (#{closed_seq})",
+        failed.0
+    );
+    Ok(())
+}

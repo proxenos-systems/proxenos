@@ -135,7 +135,7 @@ pub use base_image::{
 };
 pub use egress::{EgressError, EgressProxy};
 pub use error::SandboxError;
-pub use exec::{ExecCommand, ExecutionReport, Signal};
+pub use exec::{ExecCommand, ExecStop, ExecStopCause, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::{EgressCapabilities, SandboxRegistry};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]

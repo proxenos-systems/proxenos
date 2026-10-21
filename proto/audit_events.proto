@@ -232,6 +232,8 @@ message SandboxExecFailedPayload {
   string sandbox_id = 1;
   string argv_hash = 2;
   string reason = 3;                     // 'wall_clock' | 'entrypoint_disconnected' | 'child_spawn' | 'internal'
+                                         //   | 'client_disconnected' | 'request_during_exec' | 'daemon_shutdown'
+                                         //   (the last three: a stopped sync exec's cause, owed/release-readiness/t13/03)
   string detail = 4;
 }
 

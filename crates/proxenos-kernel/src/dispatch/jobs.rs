@@ -46,6 +46,7 @@ pub(crate) async fn launch_recipe_operation(
     user_id: UserId,
     session_id: SessionId,
     req: proto::LaunchRecipeRequest,
+    stop: ExecStop,
 ) -> Result<Result<proto::LaunchRecipeResponse, JobFailure>, KernelError> {
     match check_supplied_capability_value(
         kernel,
@@ -81,7 +82,7 @@ pub(crate) async fn launch_recipe_operation(
     };
     // recipe_launch does its own registry-absent / backend-absent fail-fast
     // (before any capability is minted), so there is no registry guard here.
-    match recipe_launch(kernel, user_id, session_id, recipe_id, params).await {
+    match recipe_launch_until(kernel, user_id, session_id, recipe_id, params, stop).await {
         Ok(outcome) => {
             let setup_report_payload = outcome
                 .setup_report
@@ -139,14 +140,17 @@ pub(crate) async fn handle_submit_launch_recipe(
     };
     let k = kernel.clone();
     tokio::spawn(async move {
-        let outcome = match launch_recipe_operation(&k, user_id, session_id, inner).await {
-            Ok(Ok(resp)) => Ok(resp.encode_to_vec()),
-            Ok(Err(failure)) => Err(failure),
-            Err(e) => {
-                tracing::warn!(error = %e, "recipe_launch job: internal kernel error");
-                Err((error_codes::INTERNAL, "internal error".to_string()).into())
-            }
-        };
+        // A stop that never fires: the job runs on after its client
+        // (v1.0/8.2's detach; owed/release-readiness/t13/11 tracks it).
+        let outcome =
+            match launch_recipe_operation(&k, user_id, session_id, inner, ExecStop::new()).await {
+                Ok(Ok(resp)) => Ok(resp.encode_to_vec()),
+                Ok(Err(failure)) => Err(failure),
+                Err(e) => {
+                    tracing::warn!(error = %e, "recipe_launch job: internal kernel error");
+                    Err((error_codes::INTERNAL, "internal error".to_string()).into())
+                }
+            };
         k.jobs.complete(session_id, job_id, outcome);
     });
     conn.send(&proto::ServerFrame {
