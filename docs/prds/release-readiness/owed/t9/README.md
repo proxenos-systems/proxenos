@@ -16,7 +16,7 @@
 
 **[06](./06-fleet-lock-releases-while-the-wrapped-commands-descendants-run.md)** fleet-lock releases while the wrapped command's descendants run — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t9/07: unfiled -->
+**[07](./07-a-cancelled-remote-gate-keeps-the-fleet-lock-on-the-box.md)** a cancelled remote gate keeps the fleet lock on the box — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/08: unfiled -->
 
