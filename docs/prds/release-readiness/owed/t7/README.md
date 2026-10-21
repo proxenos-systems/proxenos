@@ -35,7 +35,7 @@
 
 **[16](./16-a-stopped-hcs-uvm-keeps-its-harness-image-until-destroy.md)** A stopped HCS UVM keeps its harness image until destroy — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t7/17: unfiled -->
+**[17](./17-the-container-live-tests-pick-a-stale-base-image-from-target.md)** the container live tests can pick a stale base image from `target/` — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t7/18: unfiled -->
 
