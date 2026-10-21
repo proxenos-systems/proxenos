@@ -188,6 +188,32 @@ fn deploy_executable_copy_to(src: &Path, dest: &Path) -> Result<PathBuf, AppErro
     Ok(dest.to_path_buf())
 }
 
+/// The line in the bundled AppArmor profile (`assets/apparmor/proxd`) that
+/// the deploy step replaces with the stable proxd's path.
+const APPARMOR_STABLE_MARKER: &str = "# @@PROXENOS_STABLE_PROXD@@";
+
+/// The AppArmor profile (future/0278) filled in for `stable`: the grant
+/// attaches to the installing user's own proxd, not to every home (operator
+/// ruling, 2026-10-21). `None` when the path holds a character outside the
+/// plain set: AppArmor reads `,`, `{`, `*` and others as globbing even inside
+/// quotes (measured on AppArmor 5.0.2, T7h), so such a path is left for the
+/// user to add by hand rather than escaped here.
+fn apparmor_profile_for(template: &str, stable: &Path) -> Option<String> {
+    let path = stable.to_str()?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+- ".contains(c);
+    if !path.starts_with('/')
+        || !path.chars().all(plain)
+        || template.matches(APPARMOR_STABLE_MARKER).count() != 1
+    {
+        return None;
+    }
+    Some(template.replacen(
+        APPARMOR_STABLE_MARKER,
+        &format!("@{{proxd_paths}}+=\"{path}\""),
+        1,
+    ))
+}
+
 /// Copy a BUNDLED `proxd` to the stable path, and the Firecracker VMM the
 /// bundle carries beside it (`<dir of proxd>/firecracker`) to the stable
 /// path's sibling — where the daemon looks for it. A bundle with no VMM
@@ -211,6 +237,51 @@ fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppEr
                 return Err(AppError::local(
                     "io",
                     format!("remove stale {}: {e}", stable_vmm.display()),
+                ));
+            }
+        },
+    }
+    // The AppArmor profile rides as a template in the bundle
+    // (`usr/share/proxenos/apparmor/proxd`) and lands filled in at
+    // `<state_dir>/apparmor/proxd`, for the user to load as root. A bundle
+    // without one, or a path the fill refuses, removes a stale copy: a profile
+    // naming another path would grant nothing to this proxd.
+    let Some(profile) = stable
+        .parent()
+        .and_then(Path::parent)
+        .map(|state| state.join("apparmor/proxd"))
+    else {
+        return Ok(());
+    };
+    let filled = proxd_source
+        .parent()
+        .and_then(Path::parent)
+        .map(|usr| usr.join("share/proxenos/apparmor/proxd"))
+        .and_then(|t| std::fs::read_to_string(t).ok())
+        .and_then(|t| apparmor_profile_for(&t, stable));
+    match filled {
+        Some(text) => {
+            let dir = profile
+                .parent()
+                .ok_or_else(|| AppError::local("io", "profile path has no parent"))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| AppError::local("io", format!("create {}: {e}", dir.display())))?;
+            let tmp = profile.with_extension("tmp");
+            std::fs::write(&tmp, text)
+                .map_err(|e| AppError::local("io", format!("write {}: {e}", tmp.display())))?;
+            std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+                .map_err(|e| AppError::local("io", format!("chmod {}: {e}", tmp.display())))?;
+            std::fs::rename(&tmp, &profile).map_err(|e| {
+                AppError::local("io", format!("install {}: {e}", profile.display()))
+            })?;
+        }
+        None => match std::fs::remove_file(&profile) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(AppError::local(
+                    "io",
+                    format!("remove stale {}: {e}", profile.display()),
                 ));
             }
         },
@@ -640,6 +711,88 @@ mod tests {
             "a stale VMM from an earlier bundle must not linger"
         );
         // And again, with nothing to remove: not an error.
+        deploy_bundled_copies(&proxd, &stable).unwrap();
+    }
+
+    /// The shipped profile carries the marker once, and the fill writes only
+    /// a plain absolute path: AppArmor globs `,`, `{`, `*` and others even
+    /// inside quotes, so any other path gets no profile rather than an
+    /// attachment that matches something else.
+    #[test]
+    fn the_apparmor_profile_fills_only_a_plain_absolute_path() {
+        let template = include_str!("../../../assets/apparmor/proxd");
+        let fill = |p: &str| apparmor_profile_for(template, Path::new(p));
+        let text = fill("/home/a b/.local/share/proxenos/bin/proxd").expect("plain path");
+        assert!(
+            text.contains("\n@{proxd_paths}+=\"/home/a b/.local/share/proxenos/bin/proxd\"\n"),
+            "{text}"
+        );
+        assert!(!text.contains(APPARMOR_STABLE_MARKER));
+        assert!(text.contains("profile proxd @{proxd_paths} flags=(unconfined) {"));
+        for refused in [
+            "/home/p,q/.local/share/proxenos/bin/proxd",
+            "/home/{x}/proxd",
+            "/home/*/proxd",
+            "/home/a\"b/proxd",
+            "/home/@{HOME}/proxd",
+            "/home/a\nb/proxd",
+            "relative/proxd",
+        ] {
+            assert_eq!(fill(refused), None, "{refused:?}");
+        }
+        assert_eq!(
+            apparmor_profile_for("no marker", Path::new("/usr/bin/proxd")),
+            None
+        );
+    }
+
+    /// The bundled profile template lands filled in at
+    /// `<state_dir>/apparmor/proxd`, 0644; a bundle without one, or a stable
+    /// path the fill refuses, removes a stale copy.
+    #[test]
+    fn deploy_bundled_copies_writes_the_apparmor_profile_and_drops_a_stale_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let appdir_bin = dir.path().join("AppDir/usr/bin");
+        let share = dir.path().join("AppDir/usr/share/proxenos/apparmor");
+        std::fs::create_dir_all(&appdir_bin).unwrap();
+        std::fs::create_dir_all(&share).unwrap();
+        let proxd = appdir_bin.join("proxd");
+        std::fs::write(&proxd, b"proxd").unwrap();
+        std::fs::write(
+            share.join("proxd"),
+            include_str!("../../../assets/apparmor/proxd"),
+        )
+        .unwrap();
+        let stable = dir.path().join("state/bin/proxd");
+        let profile = dir.path().join("state/apparmor/proxd");
+
+        deploy_bundled_copies(&proxd, &stable).unwrap();
+        let text = std::fs::read_to_string(&profile).unwrap();
+        assert!(
+            text.contains(&format!("@{{proxd_paths}}+=\"{}\"", stable.display())),
+            "{text}"
+        );
+        let mode = std::fs::metadata(&profile).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+        assert!(!profile.with_extension("tmp").exists());
+
+        // A stable path the fill refuses: no profile, the stale one goes.
+        let odd = dir.path().join("st,ate/bin/proxd");
+        let odd_profile = dir.path().join("st,ate/apparmor/proxd");
+        std::fs::create_dir_all(odd_profile.parent().unwrap()).unwrap();
+        std::fs::write(&odd_profile, b"stale").unwrap();
+        deploy_bundled_copies(&proxd, &odd).unwrap();
+        assert!(odd.exists());
+        assert!(
+            !odd_profile.exists(),
+            "a refused path must not keep a stale profile"
+        );
+
+        // A bundle with no template: the stale profile goes.
+        std::fs::remove_file(share.join("proxd")).unwrap();
+        deploy_bundled_copies(&proxd, &stable).unwrap();
+        assert!(!profile.exists(), "a stale profile must not linger");
         deploy_bundled_copies(&proxd, &stable).unwrap();
     }
 
