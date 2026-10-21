@@ -63,6 +63,9 @@ client.
   rescheduled on its own (dated paraphrase).
   Built as (b) in PR #699 (2026-10-20) for both sync doors; the close
   triage records this item's fate.
+  Ruled 2026-10-20 (operator, paraphrased): the stop is built as a sibling
+  `SandboxRegistry::exec_in_until`, with `exec_in` unchanged (the fix's
+  plan, Q1); the frozen-registry sentences carry a dated note saying so.
 - **(a) Close the session and let the exec run on, detached.** A
   dispatch-only change at the two awaited doors (exec, the launch's setup
   command): revocation lands at the kill, the command keeps running inside

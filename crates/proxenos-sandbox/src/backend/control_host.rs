@@ -636,6 +636,7 @@ impl ControlHost {
                     "exec_request not sent: the command never started",
                 )
                 .await;
+                stop.mark_ended();
                 return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
             }
             Ok(Some(Ok(()))) => {}
@@ -696,27 +697,28 @@ impl ControlHost {
             buf
         });
 
+        enum Waited<E> {
+            Exited(E),
+            WallClock,
+            Stopped(crate::exec::ExecStopCause),
+        }
         // An exit frame already there wins over both stops (biased), so a
-        // finished command keeps its own report and row. `Err(None)` is the
-        // wall clock, `Err(Some(cause))` the caller's stop.
+        // finished command keeps its own report and row.
         let waited = tokio::select! {
             biased;
-            exited = &mut exit_rx => Ok(exited),
-            _ = deadline_or_never() => Err(None),
-            cause = stop.stopped() => Err(Some(cause)),
+            exited = &mut exit_rx => Waited::Exited(exited),
+            _ = deadline_or_never() => Waited::WallClock,
+            cause = stop.stopped() => Waited::Stopped(cause),
         };
         let exited = match waited {
-            Ok(exited) => exited,
-            Err(stopped_by) => {
+            Waited::Exited(exited) => exited,
+            stopped_by => {
                 let stopped = stop_timed_out_exec(&sender, exec_id, &mut exit_rx).await;
                 // The slot goes whether or not the exit was seen: that drops
                 // the output senders, so both collectors end. A late exit
                 // frame for this id then finds no slot and is dropped. Removed
                 // through the channel already held (as above).
                 ch.active_execs.lock().await.remove(&exec_id);
-                let elapsed = started_at.elapsed();
-                let stdout_bytes = stdout_collector.await.unwrap_or_default();
-                let stderr_bytes = stderr_collector.await.unwrap_or_default();
                 let observed = match stopped {
                     Ok(exit) => format!(
                         "exit observed: exit_code={} signal={}",
@@ -724,11 +726,17 @@ impl ControlHost {
                     ),
                     Err(why) => format!("exit not observed: {why}"),
                 };
-                if let Some(cause) = stopped_by {
+                if let Waited::Stopped(cause) = stopped_by {
+                    let _ = stdout_collector.await;
+                    let _ = stderr_collector.await;
                     self.audit_exec_failed(sandbox_id, &argv_hash, cause.reason_str(), &observed)
                         .await;
+                    stop.mark_ended();
                     return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
                 }
+                let elapsed = started_at.elapsed();
+                let stdout_bytes = stdout_collector.await.unwrap_or_default();
+                let stderr_bytes = stderr_collector.await.unwrap_or_default();
                 self.audit_exec_failed(
                     sandbox_id,
                     &argv_hash,
@@ -3357,6 +3365,7 @@ mod tests {
         };
         let (result, ()) = tokio::join!(exec, guest);
         assert_stopped(result);
+        assert!(stop.ended(), "the stop ended this exec");
         assert!(begun.elapsed() >= 2 * EXEC_STOP_GRACE);
         assert!(rig.active_execs.lock().await.is_empty(), "slot released");
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, stopped_row());
@@ -3422,6 +3431,7 @@ mod tests {
         let (result, ()) = tokio::join!(exec, guest);
         let report = result.unwrap();
         assert_eq!((report.exit_code, report.termination), (Some(0), None));
+        assert!(!stop.ended(), "the exec finished on its own");
         assert!(rig.guest_rx.try_recv().is_err(), "no signal was sent");
         assert_eq!(
             exec_outcome_rows(&rig.th.pool).await,
@@ -3444,10 +3454,11 @@ mod tests {
                 rig.pass,
                 rig.sandbox_id,
                 sleep_exec(std::time::Duration::from_secs(5)),
-                stop,
+                stop.clone(),
             )
             .await;
         assert_stopped(result);
+        assert!(stop.ended(), "the stop ended this exec");
         assert!(rig.guest_rx.try_recv().is_err(), "no request was sent");
         assert!(rig.active_execs.lock().await.is_empty(), "slot released");
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, stopped_row());
@@ -3553,6 +3564,7 @@ mod tests {
             result.unwrap().termination,
             Some(TerminationReason::WallClockExceeded)
         );
+        assert!(!stop.ended(), "the wall clock ended this exec");
         assert_eq!(exec_outcome_rows(&rig.th.pool).await, wall_clock_row());
     }
 }

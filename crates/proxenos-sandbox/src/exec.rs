@@ -8,6 +8,7 @@
 
 use crate::spec::EnvEntry;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -45,6 +46,7 @@ impl ExecStopCause {
 pub struct ExecStop {
     token: CancellationToken,
     cause: Arc<OnceLock<ExecStopCause>>,
+    ended: Arc<AtomicBool>,
 }
 
 impl ExecStop {
@@ -74,6 +76,19 @@ impl ExecStop {
         let cause = self.cause.get().copied();
         debug_assert!(cause.is_some(), "an ExecStop fired without a cause");
         cause.unwrap_or(ExecStopCause::ClientDisconnected)
+    }
+
+    /// Record that the stop ended the operation: an exec it signalled or
+    /// never started, or a wait it cut short. Set by whoever acts on the
+    /// stop, so the caller can tell a result the stop caused from one that
+    /// finished on its own.
+    pub fn mark_ended(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the stop ended the operation ([`Self::mark_ended`]).
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
     }
 }
 

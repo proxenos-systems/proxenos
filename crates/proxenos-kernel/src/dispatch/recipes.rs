@@ -614,36 +614,29 @@ pub(crate) async fn handle_launch_recipe(
         launch_recipe_operation(kernel, user_id, session_id, req, stop.clone()),
     )
     .await;
-    if gone.is_some() {
-        // A gone client gets nothing; a kernel fault is still worth a line.
-        // On shutdown the client is still there: a launch that completed
-        // anyway still answers (a retry would launch twice).
-        match &outcome {
-            Err(e) => {
-                tracing::warn!(error = %e, "launch_recipe: kernel error after its client went away");
-            }
-            Ok(Ok(resp)) if gone == Some(ExecStopCause::DaemonShutdown) => {
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        // Nobody to answer; a kernel fault is still worth a line.
+        Err(e) if gone.is_some() => {
+            tracing::warn!(error = %e, "launch_recipe: kernel error after its watch fired");
+            return Ok(gone);
+        }
+        Err(e) => return Err(e),
+    };
+    answer_after_watch(gone, &stop, async {
+        match outcome {
+            Ok(resp) => {
                 conn.send(&proto::ServerFrame {
                     request_id,
-                    body: Some(proto::server_frame::Body::LaunchRecipe(resp.clone())),
+                    body: Some(proto::server_frame::Body::LaunchRecipe(resp)),
                 })
                 .await?;
             }
-            Ok(_) => {}
+            Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
         }
-        return Ok(gone);
-    }
-    match outcome? {
-        Ok(resp) => {
-            conn.send(&proto::ServerFrame {
-                request_id,
-                body: Some(proto::server_frame::Body::LaunchRecipe(resp)),
-            })
-            .await?;
-        }
-        Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
-    }
-    Ok(None)
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

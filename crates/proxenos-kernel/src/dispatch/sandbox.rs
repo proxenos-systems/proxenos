@@ -607,41 +607,24 @@ pub(crate) async fn handle_sandbox_exec(
         registry.exec_in_until(pass, sandbox_id, command, stop.clone()),
     )
     .await;
-    // A gone client gets nothing. On shutdown the client is still there: an
-    // exec that finished anyway (its exit won the race) still answers, so a
-    // retry never runs it twice; a stopped one is answered by the loop's
-    // shutdown arm.
-    if gone.is_some() {
-        if gone == Some(ExecStopCause::DaemonShutdown)
-            && let Ok(report) = &result
-        {
-            conn.send(&proto::ServerFrame {
-                request_id,
-                body: Some(proto::server_frame::Body::SandboxExec(
-                    proto::SandboxExecResponse {
-                        report_payload: sandbox_codec::encode_execution_report(report),
-                    },
-                )),
-            })
-            .await?;
+    answer_after_watch(gone, &stop, async {
+        match result {
+            Ok(report) => {
+                conn.send(&proto::ServerFrame {
+                    request_id,
+                    body: Some(proto::server_frame::Body::SandboxExec(
+                        proto::SandboxExecResponse {
+                            report_payload: sandbox_codec::encode_execution_report(&report),
+                        },
+                    )),
+                })
+                .await?;
+            }
+            Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
         }
-        return Ok(gone);
-    }
-    match result {
-        Ok(report) => {
-            conn.send(&proto::ServerFrame {
-                request_id,
-                body: Some(proto::server_frame::Body::SandboxExec(
-                    proto::SandboxExecResponse {
-                        report_payload: sandbox_codec::encode_execution_report(&report),
-                    },
-                )),
-            })
-            .await?;
-        }
-        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
-    }
-    Ok(None)
+        Ok(())
+    })
+    .await
 }
 
 /// `SandboxAttach` (tag 91, v1.0/8.1): start an interactive PTY exec

@@ -674,13 +674,20 @@ pub async fn recipe_launch_until(
                 .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
                 .await
             {
-                Err(SandboxError::NotFound)
-                    if tokio::time::Instant::now() < deadline && !stop.is_stopped() =>
-                {
-                    // The stop ends the wait at once, not a poll later.
+                // The stop ends the wait at once, not a poll later, and
+                // never tries the exec again: no command starts, no row.
+                Err(SandboxError::NotFound) if stop.is_stopped() => {
+                    stop.mark_ended();
+                    break Err(SandboxError::NotFound);
+                }
+                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
                     tokio::select! {
+                        biased;
+                        _ = stop.stopped() => {
+                            stop.mark_ended();
+                            break Err(SandboxError::NotFound);
+                        }
                         _ = tokio::time::sleep(SETUP_READY_POLL) => {}
-                        _ = stop.stopped() => {}
                     }
                 }
                 other => break other,

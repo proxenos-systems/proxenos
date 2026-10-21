@@ -78,8 +78,8 @@ pub(crate) struct ExecHold {
     pub(crate) finished: Arc<std::sync::atomic::AtomicU32>,
     /// The cause the stop fired with.
     pub(crate) cause: Arc<Mutex<Option<proxenos_sandbox::ExecStopCause>>>,
-    /// Return a normal report after the release, as an exec whose exit
-    /// won the race against the stop does.
+    /// Return a report with the fake's exit code after the release, as an
+    /// exec whose exit won the race against the stop does.
     pub(crate) finish_ok: bool,
 }
 
@@ -114,6 +114,9 @@ pub(crate) struct FakeSandboxRegistry {
     exec_hold: Mutex<Option<ExecHold>>,
     /// When set, `get` fails — a holder whose row cannot be read.
     fail_get: Mutex<bool>,
+    /// `exec_in_until` calls made with the caller's stop already fired
+    /// (`owed/release-readiness/t13/03`: a stopped launch never tries again).
+    pub(crate) execs_after_stop: std::sync::atomic::AtomicU32,
 }
 
 impl FakeSandboxRegistry {
@@ -131,6 +134,7 @@ impl FakeSandboxRegistry {
             create_gate: Mutex::new(None),
             exec_hold: Mutex::new(None),
             fail_get: Mutex::new(false),
+            execs_after_stop: std::sync::atomic::AtomicU32::new(0),
         }
     }
 
@@ -287,6 +291,10 @@ impl SandboxRegistry for FakeSandboxRegistry {
         command: ExecCommand,
         stop: proxenos_sandbox::ExecStop,
     ) -> Result<ExecutionReport, SandboxError> {
+        if stop.is_stopped() {
+            self.execs_after_stop
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         let hold = self.exec_hold.lock().unwrap().take();
         if let Some(hold) = hold {
             hold.entered.notify_one();
@@ -297,7 +305,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if hold.finish_ok {
                 return Ok(ExecutionReport {
-                    exit_code: Some(0),
+                    exit_code: Some(self.exec_exit_code),
                     termination: None,
                     stdout: Some(Vec::new()),
                     stderr: Some(Vec::new()),
@@ -305,6 +313,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
                     peak_memory_bytes: 0,
                 });
             }
+            stop.mark_ended();
             return Err(SandboxError::Backend(
                 "exec stopped: its caller is gone".into(),
             ));

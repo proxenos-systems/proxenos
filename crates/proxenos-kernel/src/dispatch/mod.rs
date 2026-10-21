@@ -869,3 +869,29 @@ mod os_identity_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod end_after_exec_tests {
+    use super::end_after_exec;
+    use proxenos_sandbox::ExecStopCause;
+
+    /// The session close reasons a stopped sync exec writes are
+    /// append-only (`owed/release-readiness/t13/03`); daemon shutdown
+    /// leaves the reason to the loop's shutdown arm.
+    #[test]
+    fn exec_stop_close_reasons_are_the_pinned_table() {
+        for (cause, want) in [
+            (ExecStopCause::ClientDisconnected, Some("client_disconnect")),
+            (
+                ExecStopCause::RequestDuringExec,
+                Some("request_during_exec"),
+            ),
+            (ExecStopCause::DaemonShutdown, None),
+        ] {
+            let mut reason = "unset";
+            let end = end_after_exec(cause, &mut reason);
+            assert_eq!(end.is_some(), want.is_some(), "{cause:?}");
+            assert_eq!(reason, want.unwrap_or("unset"), "{cause:?}");
+        }
+    }
+}
