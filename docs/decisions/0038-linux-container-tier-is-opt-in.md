@@ -64,6 +64,11 @@ no container tier: both kinds run the platform VM.
   managed harness folder (`launch_realization`). So a new `--interactive` or app recipe there
   also logs in on each launch until harness images land; `--tier container` (no key needed)
   restores the managed folder. macOS realizes both kinds alike, so nothing changes there.
+
+> **Since the harness image (release-readiness, 2026-10-20):** on Linux Firecracker and Windows
+> HCS (both kinds) the harness role is the recipe's harness image, kept across launches, so the
+> two accepted costs above end. On Windows `--tier container` no longer changes the harness form.
+
 - **Who needs the key:** KVM-less hosts (VPSes without nested virtualization, VT-x off, a user
   outside the `kvm` group, WSL2), read-only binds, login persistence, and stored container-tier
   rows from earlier releases, which refuse at launch until the key is set or the row is

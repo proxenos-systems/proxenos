@@ -19,7 +19,7 @@
 
 **[08](./08-telemetry-file-growth-in-a-persisted-home.md)** Telemetry file growth in a persisted harness home — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t4/09: unfiled -->
+**[09](./09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md)** A host-crash durability test of the AVF image's disk sync mode — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t4/10: unfiled -->
 

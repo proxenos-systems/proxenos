@@ -234,6 +234,12 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   managed harness collection, unless it is the HARNESS role's path to the
   recipe's own folder (lexical; configured + canonical collection spelling).
   Stricter than N12's warn on purpose; raw create is unchecked (not a boundary).
+- A harness image (`<collection>/<recipe id>/harness_image`, `.vhdx` on HCS) is
+  created, locked, attached and deleted by proxd alone: no host component mounts
+  or interprets its FILESYSTEM (antivirus still reads the bytes); raw create
+  cannot name one.
+- A harness image: one VM writes it at a time; the guest syncs it on every exit
+  and every proxd stop flushes it first, bounded, then kills (WARN).
 - A VM-tier env literal is ONE kernel-cmdline token to both readers (R24): no
   whitespace, control, `"`, or character whose UTF-8 holds a byte the guest
   kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
@@ -316,6 +322,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Tier-aware role mounts are per-ROLE; every builder requests the VM floor; on
   Linux the container tier is opt-in (`[sandbox] allow_container`), refused
   typed without it.
+- On Firecracker and HCS the harness role is the recipe's harness image (guest
+  tmpfs when the lifecycle lacks `allow_writable_binds`).
 
 ### Routing & inference endpoint
 (Full text: invariants.md §Routing + §Inference endpoint; deep-dives

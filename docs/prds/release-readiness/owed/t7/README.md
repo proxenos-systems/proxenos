@@ -23,7 +23,7 @@
 
 **[10](./10-the-container-off-startup-line-is-not-pinned-end-to-end.md)** the container-off startup line is not pinned end to end — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t7/11: unfiled -->
+**[11](./11-the-hcs-wall-clock-arm-closes-a-row-on-an-unconfirmed-shutdown.md)** The HCS wall-clock arm closes a row on an unconfirmed shutdown — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t7/12: unfiled -->
 
