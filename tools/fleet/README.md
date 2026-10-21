@@ -186,6 +186,33 @@ podman image build, a mutation sweep, an FC live arm.
 The lock is keyed to the **box**, not to `FLEET_LINUX_DIR`: two different synced
 trees on one machine contend with each other, which is the point.
 
+- **Nesting runs inside, never waits on itself.** A command already inside a lock
+  that reaches a second acquire of the SAME lock dir runs straight through,
+  taking and releasing nothing, when the holder exported that dir to its child
+  (`FLEET_LOCK_HELD_DIRS`, set by the script, never by hand) AND the lock's
+  recorded pid is the caller or an ancestor of it. Either alone does not count:
+  an inherited marker can be stale, and a pid can be recycled. An ancestor
+  holding the lock WITHOUT the marker (a wrapper from an older `fleet-lock.sh`)
+  is refused with 75 at once, naming the cause, rather than waited on — that
+  wait would be on itself. A different lock dir is acquired as usual. Paths are compared after resolving the parent's
+  symlinks, so `/tmp/…` and `/private/tmp/…` on macOS are one lock.
+
+### The mac-dev lock: the AVF gate takes it
+
+`scripts/gate.sh avf` on macOS runs under `/tmp/proxenos-macdev.lock.d`, and so
+does the full or fast tier with `PROXENOS_LIVE_AVF_TESTS` set (to any value: the
+tests count `=0` as on), which runs the same VMs and holds the lock for its whole
+run, so a measurement queued behind it waits that long (on
+2026-10-20 the pre-push hook ran the AVF suite beside an AVF cost measurement
+holding that lock, and 15 chunks had to be re-run). The tier takes the lock
+itself, so the pre-push hook, a hand-run and a builder's run all wait; a held
+lock waits `FLEET_LOCK_WAIT` (default 3600 s), then exits 75 with the suite not
+run, and the hook blocks the push saying so. A `git push` already wrapped in the
+lock (`FLEET_LOCK_DIR=/tmp/proxenos-macdev.lock.d tools/fleet/fleet-lock.sh
+--wait 3600 --name … -- git push …`) still works: the hook's run nests inside it.
+Wrapping is no longer needed for the hook's sake, only to hold the box across
+the whole push. `scripts/gate-avf-lock-table.sh` pins the tier's behaviour.
+
 ## wave-preview — predict a merge wave
 
 On 2026-10-02 #459 and #468 were each green alone, but together they carried two

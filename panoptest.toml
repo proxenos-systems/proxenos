@@ -43,12 +43,26 @@ expect = "pass"
 timeout = "1m"
 description = "the gate's app tier routes its cargo steps through the ci-app shim — plain exec with no trigger, the container (labelled, RUSTDOCFLAGS forwarded) with either trigger — and still fails on a red step or bindings drift, with mocked cargo and podman"
 
+[suite.gate-avf-lock-table]
+cmd = ["scripts/gate-avf-lock-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "gate.sh avf on macOS runs under the mac-dev lock: two at once never overlap (the second waits), one already inside the lock runs at once, a lock held past the wait exits 75 with the suite not run, a red suite exits 1 and releases, Linux takes no lock and FLEET_LOCK=0 bypasses; the full or fast tier with PROXENOS_LIVE_AVF_TESTS set to any value (0 included) waits for the same lock before its first step, and without it takes none; a failing mktemp makes the table and fleet-lock's self-test exit nonzero with the caller's cwd untouched, with mocked cargo and uname and a private lock dir"
+
+[suite.fleet-lock-self-test]
+cmd = ["tools/fleet/fleet-lock.sh", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "3m"
+description = "fleet-lock.sh's own check set: a positive control (the lock engages and the refusal is the lock's), serialization, a bounded wait naming the holder, stale-lock rules, release on every exit path, the bypass, the degraded root, and nesting (the same lock runs inside its ancestor's and leaves it held; a different lock, a marker without ancestry, or ancestry without the marker still refuse; two spellings of one lock nest)"
+
 [suite.pre-push-table]
 cmd = [".githooks/pre-push-table.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "5m"
-description = "the pre-push hook's evidence lane checks every pushed ref's tip in a temporary worktree (a bad second tip blocks the push) and never skips a lane when the changed-path list outgrows the pipe buffer, with a fake validator"
+description = "the pre-push hook's evidence lane checks every pushed ref's tip in a temporary worktree (a bad second tip blocks the push) and never skips a lane when the changed-path list outgrows the pipe buffer, with a fake validator; its avf lane blocks a push whose gate.sh avf exits 75 (fleet-lock refused the mac-dev lock) or 2 (the gate could not start), each with its own message and never as a red suite"
 
 [suite.watch-pr-checks-table]
 cmd = ["tools/fleet/test-watch-pr-checks.sh"]
