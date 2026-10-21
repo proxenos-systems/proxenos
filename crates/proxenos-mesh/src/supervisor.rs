@@ -192,8 +192,9 @@ pub enum MeshEvent {
         suppressed: u32,
     },
     /// A peer left the set at an epoch advance, or at a same-epoch ceiling
-    /// heal (a cert that expired since the install) — ONCE per peer per
-    /// epoch (the old ∖ new diff), never per connection.
+    /// heal (a cert that expired since the install) — once per DEPARTURE
+    /// (each old ∖ new diff), never per connection. A heal can re-admit a
+    /// peer the install dropped, so one peer can depart twice in an epoch.
     PeerRemoved {
         /// The departed `EndpointId`.
         peer: MeshId,
@@ -9954,7 +9955,7 @@ mod tests {
         assert!(drain_events(&mut ev).is_empty());
     }
 
-    /// The tick wiring, at the REAL clock: a cert two seconds past the
+    /// The tick wiring, at the REAL clock: a cert five seconds past the
     /// ceiling at install is admitted by `on_tick` once the clock moves —
     /// no new bytes, no new epoch.
     #[tokio::test]
@@ -9973,14 +9974,14 @@ mod tests {
                 &root,
                 id_b,
                 "00000000-0000-4000-8000-0000000000e2",
-                t0 + CEILING_SECS + 2,
+                t0 + CEILING_SECS + 5,
             ),
         ];
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
         assert!(core.try_install(&snap, SnapshotSource::File).installed());
         assert!(
             !authorized.read().unwrap().contains(&id_b),
-            "two seconds past the ceiling at install"
+            "five seconds past the ceiling at install"
         );
         core.last_snapshot_bytes = Some(snap.clone());
         let deadline = tokio::time::Instant::now() + PATIENCE;
@@ -9992,7 +9993,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             core.on_tick(Some(snap.clone()));
         }
-        assert!(now_unix() >= t0 + 2, "admitted only once the clock moved");
+        assert!(now_unix() >= t0 + 5, "admitted only once the clock moved");
         assert_eq!(authorized.read().unwrap().epoch(), 1);
     }
 
@@ -14381,7 +14382,15 @@ mod tests {
         assert_eq!(m_self.endpoint_id, id_self.to_vec());
         assert_eq!(m_self.user_id, "operator");
         assert_eq!(m_self.capability_pubkey, capability);
-        assert_eq!(m_self.not_after, rfc3339_unix(not_after));
+        // An independent oracle, not `rfc3339_unix` itself: the wire string
+        // is UTC `Z` and parses back to the cert's exact second.
+        assert!(m_self.not_after.ends_with('Z'), "{}", m_self.not_after);
+        let parsed = time::OffsetDateTime::parse(
+            &m_self.not_after,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", m_self.not_after));
+        assert_eq!(parsed.unix_timestamp(), not_after as i64);
         assert!(
             s.members
                 .iter()

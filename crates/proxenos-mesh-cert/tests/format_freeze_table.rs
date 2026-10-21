@@ -2701,6 +2701,8 @@ fn over_ceiling(not_after: u64, now: u64) -> Result<(), CertError> {
 #[test]
 fn ceiling_constants_are_the_ruled_values() {
     // N1 = 90 days (decision 20), S = 1 day (N23, ruled 2026-10-18).
+    // `CertError::RemainingLifeExceedsCeiling`'s operator-approved text names
+    // both values in words: a change here must change that text too.
     assert_eq!(N1, 7_776_000);
     assert_eq!(S, 86_400);
 }

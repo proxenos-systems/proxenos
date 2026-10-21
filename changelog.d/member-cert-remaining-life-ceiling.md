@@ -1,6 +1,6 @@
 section: Security
 
-- **Seats refuse a member cert that expires more than 91 days past their
-  clock** (90 days plus a 1-day clock-skew allowance), naming the clock as the
-  likely fault. A seat whose clock was behind admits the member again once the
-  clock corrects.
+- **Seats and relays refuse a member cert that expires more than 90 days
+  (plus a one-day clock-skew allowance) past their clock.** A seat whose clock
+  was behind admits the member again once its clock corrects; a relay does
+  not, so sync a relay's clock before it starts.

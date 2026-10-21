@@ -551,7 +551,13 @@ mod tests {
     use std::sync::{Mutex, RwLock};
 
     const NOW: u64 = 1_800_000_000;
-    const CERT_NOT_AFTER: u64 = NOW + proxenos_mesh_cert::MEMBER_CERT_MAX_REMAINING_LIFE_SECS;
+    // The longest life a verifier admits at NOW (90 days plus the one-day
+    // skew allowance). It must stay OUT of the aging band at
+    // NOW + DEFAULT_MAX_SET_STALENESS_SECS / 2 + 1, where 46 days less a
+    // second remain, so the aging test isolates the set-age arm.
+    const CERT_NOT_AFTER: u64 = NOW
+        + proxenos_mesh_cert::MEMBER_CERT_MAX_REMAINING_LIFE_SECS
+        + proxenos_mesh_cert::MEMBER_CERT_CLOCK_SKEW_SECS;
     const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
     const OTHER: &str = "00000000-0000-4000-8000-00000000bee2";
     const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
@@ -1090,9 +1096,8 @@ mod tests {
                             // Long-lived deliberately. A cert lapsing tomorrow
                             // is a real aging-band trigger, and these tests are
                             // about the install gate — a one-day fixture cert
-                            // would put every one of them in the band. The
-                            // longest a verifier admits is the member-cert
-                            // ceiling's 90 days, R4's default lifetime.
+                            // would put every one of them in the band. See
+                            // CERT_NOT_AFTER for why it is the ceiling's max.
                             not_after_unix: CERT_NOT_AFTER,
                             capability_pubkey: vec![],
                             transport_key_kind: 0,
