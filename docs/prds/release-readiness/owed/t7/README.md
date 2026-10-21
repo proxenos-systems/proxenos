@@ -39,9 +39,9 @@
 
 **[18](./18-the-app-does-not-show-the-sandbox-posture.md)** the app does not show the Linux sandbox posture — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t7/19: unfiled -->
+**[19](./19-the-appimage-profile-path-has-not-run-on-a-desktop.md)** the AppImage's AppArmor profile path has not run on a desktop — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t7/20: unfiled -->
+**[20](./20-the-startup-caveat-names-a-profile-file-that-may-not-exist.md)** the startup caveat names a profile file that may not exist — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t7/21: unfiled -->
 
@@ -62,5 +62,25 @@
 <!-- owed/release-readiness/t7/29: unfiled -->
 
 <!-- owed/release-readiness/t7/30: unfiled -->
+
+<!-- owed/release-readiness/t7/31: unfiled -->
+
+<!-- owed/release-readiness/t7/32: unfiled -->
+
+<!-- owed/release-readiness/t7/33: unfiled -->
+
+<!-- owed/release-readiness/t7/34: unfiled -->
+
+<!-- owed/release-readiness/t7/35: unfiled -->
+
+<!-- owed/release-readiness/t7/36: unfiled -->
+
+<!-- owed/release-readiness/t7/37: unfiled -->
+
+<!-- owed/release-readiness/t7/38: unfiled -->
+
+<!-- owed/release-readiness/t7/39: unfiled -->
+
+<!-- owed/release-readiness/t7/40: unfiled -->
 
 <!-- tracker:index:end -->
