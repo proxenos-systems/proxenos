@@ -3269,7 +3269,7 @@ mod nofile_tests {
     #[test]
     fn main_wipes_the_base_image_after_the_native_reconcile() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         // Up to main's closing brace, so this test's own literals don't count.
         let body = &body[..body.find("\n}\n").expect("the end of main")];
         let linux = body
