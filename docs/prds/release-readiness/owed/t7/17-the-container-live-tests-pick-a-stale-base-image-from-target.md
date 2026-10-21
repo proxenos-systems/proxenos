@@ -52,19 +52,22 @@ feature unification not decisive; the per-arm table is in
   Landlock-required refusal, per-exec signals).
 - Records whose odin container passes ran `remote-gate` with the image
   "built from the tree" (`results/T7g.jsonl`, `results/T13c.jsonl`) did not
-  record the gate tree's candidate dirs, so a stale pick cannot be ruled out
-  for those runs. Their runs in fresh exports started from an empty
-  `target/`. The records are pinned and not edited.
+  record the gate tree's candidate dirs. Their passes on tests that need
+  #690's entrypoint rule out an image older than it (the measured 10 s
+  failures, `t7/04`); which build's image ran is not recorded. The records
+  are pinned and not edited.
 - Independent of `owed/release-readiness/t7/04`: fixing the fleet gate's
   cached image leaves this; fixing this leaves the fleet gate's pin.
 
 ## Candidate fixes (unverified)
 
 - Have the fixture unpack the image its library embeds instead of scanning
-  `target/`: `proxenos_sandbox::base_image::unpack_if_needed(state_dir)`
-  already unpacks `BASE_IMAGE_TARBALL` to `rootfs_path(state_dir)` (the
-  `base-image` dir the fixture inflates into today), which also removes the
-  fixture's duplicate inflate. `PROXENOS_PREBUILT_BASE_IMAGE` keeps working:
-  `build.rs` copies it into the embed.
+  `target/`, for example through
+  `proxenos_sandbox::base_image::unpack_if_needed(state_dir)`, which unpacks
+  `BASE_IMAGE_TARBALL` to `rootfs_path(state_dir)` (the `base-image` dir the
+  fixture inflates into today). It is not a drop-in: it sets the daemon's
+  modes and writes `.hash`, and the variable would then act only at build
+  time, so naming a tarball at test time (t7/04's per-arm method) would need
+  its own hook.
 - Short of that, refuse (or loudly name) more than one candidate, or pick the
   one whose hash matches `proxenos_sandbox::base_image::embedded_hash()`.

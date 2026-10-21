@@ -21,7 +21,9 @@ than the cached one (measured 2026-10-21, below).
 
 On odin, `native_linux::exec_caller_stop` (#699) and
 `native_linux::exec_per_exec_wall_clock` (#690) failed deterministically in
-the fleet gate's tree and in a copy of it, with a 10.0 s stop (two 5 s stop
+the fleet gate's tree (through `remote-gate`, the variable set: this item)
+and in a copy of that tree run with the variable unset (the directory scan,
+`t7/17`), with a 10.0 s stop (two 5 s stop
 graces: neither stop signal was confirmed within its grace), and passed in a
 fresh export of the same commit. The cause is the image, not the build:
 each tree's test binary was run directly against each tarball, two runs per
@@ -52,8 +54,12 @@ gate's tree with visible success output passed all 3424 tests that ran (16
 skipped; 13 `DEFERRED` lines: 6 `firecracker-tier`, 7 `opt-in`). Run alone,
 `exec_caller_stop` returned 326 µs after the stop, and
 `exec_per_exec_wall_clock` observed the exit 1.4 ms after the deadline.
-After the cold run, both `proxenos-sandbox` build-script dirs in the gate's
-`target/` (`5615fe50…`, `9cbbb509…`) held the tree's image (`f4a607b9…`).
+The gate's `target/` had been emptied by `cargo clean` on 2026-10-20 (the
+operator) before these runs; the copy measured in `t7/17` was taken earlier
+and held three such dirs. After the cold run, the two `proxenos-sandbox`
+build-script dirs holding a tarball in the gate's `target/debug/`
+(`5615fe50…`, `9cbbb509…`) held the tree's image (`f4a607b9…`), and
+`target/release/` held none.
 That includes `5615fe50…`, which an aborted run minutes earlier had filled
 with the cached image: cargo re-ran its build script in place when the
 variable changed, so the fixture's scan had only the tree's image to find.
@@ -79,13 +85,15 @@ tests. The shared cached image is as it was; it was not refreshed.
 ## Note: prose that says an unset image skips the container tests (2026-10-21)
 
 On Linux `build.rs` builds the real base image when
-`PROXENOS_PREBUILT_BASE_IMAGE` is unset (and fails without podman), and the
-fixture then finds it in `target/`. So an unset variable does not make the
-container tests self-skip, as the run above shows. Four comments say it does:
-`tools/fleet/README.md` (the "Privileged container tests need a rootfs"
-bullet), `tools/fleet/fleet.env.example` (the `FLEET_BASE_IMAGE` entry),
-and `tools/m85/run-odin.sh` (its usage header and the unset warning). They
-are filed here, not corrected, because they recommend setting
+`PROXENOS_PREBUILT_BASE_IMAGE` is unset, or fails the build. The
+native-Linux fixture then finds the image in `target/`, and `proxd` embeds
+it. So an unset variable does not make the container tests self-skip, as the
+run above shows. Four comments say it does: `tools/fleet/README.md` (the
+"Privileged container tests need a rootfs" bullet) and
+`tools/fleet/fleet.env.example` (the `FLEET_BASE_IMAGE` entry), about the
+native-Linux fixture; and `tools/m85/run-odin.sh` (its usage header and the
+unset warning), about the daemon's coexistence arm, which runs `proxd`'s
+embedded image. They are filed here, not corrected, because they recommend setting
 `FLEET_BASE_IMAGE`, which the candidate fixes below may drop.
 
 ## Note: stopping a fleet gate from the Mac (2026-10-21)
