@@ -6,9 +6,9 @@
 
 **[01](./01-the-hcs-helper-runs-as-localsystem.md)** The HCS helper runs as LocalSystem — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t6/02: unfiled -->
+**[02](./02-document-keys-outside-devices-go-unchecked.md)** Document keys outside Devices go unchecked — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t6/03: unfiled -->
+**[03](./03-plan9-share-host-paths-are-not-owner-checked.md)** Plan9 share host paths are not owner-checked — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t6/04: unfiled -->
 
