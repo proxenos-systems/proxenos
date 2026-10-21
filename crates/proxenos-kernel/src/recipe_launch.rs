@@ -838,9 +838,11 @@ async fn managed_image(
     Ok(Some((reservation, image)))
 }
 
-/// Create or adopt the reserved image's directory — after every other
-/// refusal and before the first mint, with the reservation travelling into
-/// the blocking task exactly as [`prepare_managed_harness`]'s does.
+/// Create or adopt the reserved image's directory — after every refusal made
+/// before create and before the first mint, with the reservation travelling
+/// into the blocking task exactly as [`prepare_managed_harness`]'s does. A
+/// refusal AT create (a VM tier this host lacks) leaves the directory, empty
+/// (owed release-readiness/t4/12).
 async fn prepare_harness_image_dir(
     recipe: &HarnessRecipe,
     image: PathBuf,
@@ -881,9 +883,10 @@ fn declares_harness(recipe: &HarnessRecipe) -> bool {
         .any(|m| m.role == MountRole::Harness)
 }
 
-/// Create or adopt the reserved folder — after every other refusal, so a
-/// launch turned away for another reason leaves nothing on disk, and before
-/// the first capability is minted.
+/// Create or adopt the reserved folder — after every refusal made before
+/// create, so a launch refused there leaves nothing on disk, and before the
+/// first capability is minted. A refusal AT create (the tier unavailable,
+/// the backend failing) leaves the folder; the reservation is released.
 ///
 /// The reservation travels INTO the blocking task: if the launch future is
 /// dropped mid-prepare, the folder stays held until the detached work is

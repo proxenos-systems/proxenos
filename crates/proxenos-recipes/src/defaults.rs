@@ -624,7 +624,9 @@ fn openai_broker_recipe(
 /// Claude Code is installed and is the registry's latest — or the registry
 /// cannot be asked (offline), and the installed one runs. The registry ask
 /// takes no retries and a short timeout, so an unreachable registry costs a
-/// launch seconds, not npm's default retry backoff.
+/// launch seconds, not npm's default retry backoff. Measured 2026-10-20
+/// (odin, no TTY, a fresh `HOME`): `claude --version` prints
+/// `2.1.305 (Claude Code)`, whose first field equals `npm view`'s `2.1.305`.
 const CLAUDE_CODE_IS_LATEST: &str = "{ latest=$(npm view --fetch-retries=0 --fetch-timeout=15000 @anthropic-ai/claude-code version 2>/dev/null || true); \
      installed=$(claude --version 2>/dev/null | awk '{print $1}'); \
      [ -n \"$installed\" ] && { [ -z \"$latest\" ] || [ \"$installed\" = \"$latest\" ]; }; }";
@@ -647,8 +649,7 @@ fn install_unless_installed(check: &str, install: &str) -> String {
 /// the installed harness's `bin --version` output, through `filter`, must be
 /// exactly the pin's version. Measured 2026-10-20 (odin, no TTY, a fresh
 /// `HOME`): `pi --version` prints `0.80.2` and `opencode --version`
-/// `1.17.11`, each one line; `claude --version` prints
-/// `2.1.305 (Claude Code)`, whose first field `npm view` matches.
+/// `1.17.11`, each one line.
 fn install_unless_pinned(bin: &str, filter: &str, package: &str, install: &str) -> String {
     let version = package
         .rsplit_once('@')

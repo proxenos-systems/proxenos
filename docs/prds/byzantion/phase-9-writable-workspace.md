@@ -807,6 +807,13 @@ edit uses `--permission-mode acceptEdits` (auto-accepts file edits headlessly).
 hermetic-gate attestation is a phase-close concern (9.10 + merge), not a
 per-milestone criterion.
 
+*Superseded by the release-readiness harness image, 2026-10-20:* the harness
+role on linux × `NativeVm` is no longer guest tmpfs but the recipe's harness
+image, kept across launches; a supplied harness path is still a typed
+`bad_request`, now naming the image (the `fc_vm_floor_launch_refusals_*` test
+asserts that text). The M9.6 and M8.5 records keep the refusal text they
+measured.
+
 *The exit proof (recorded).* `live_fc_recipe_launch_claude_code_workspace_rw`
 (vLLM `gpt-oss-120b`): sandbox `9a8da2ce-dbba-418f-9cf9-2262caaea5d5`
 (`kind=native_linux_vm`) launched with a 9p `/workspace` share. In-sandbox

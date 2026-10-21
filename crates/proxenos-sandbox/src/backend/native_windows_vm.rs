@@ -211,7 +211,8 @@ impl HarnessImageHold {
                             image = %path.display(),
                             error = %delete,
                             "could not delete the harness image this launch created and could \
-                             not lock; a later launch fails its check until it is deleted"
+                             not lock: if another proxd holds it, it is theirs; otherwise a \
+                             later launch fails its check until it is deleted"
                         );
                     }
                     refuse(e)

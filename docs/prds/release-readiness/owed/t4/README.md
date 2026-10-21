@@ -25,7 +25,7 @@
 
 **[11](./11-the-guest-wide-writeback-sysctls-cost-on-a-workspace-share-is-unmeasured.md)** The guest-wide writeback sysctls' cost on a workspace share is unmeasured — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t4/12: unfiled -->
+**[12](./12-a-vm-tier-create-refusal-leaves-the-recipe-directory.md)** A VM-tier create refusal leaves the recipe's directory behind — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t4/13: unfiled -->
 

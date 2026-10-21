@@ -1595,10 +1595,14 @@ registered in `results/evidence-registry.json`.)*
   launch runs on a binding tier.
   Superseded in part by the release-readiness harness image, 2026-10-20:
   on Linux Firecracker and on Windows HCS (both kinds) the harness role is
-  the recipe's harness image, kept across launches, so the Windows
-  guest-tmpfs cost above ends and `--tier container` no longer changes the
-  Windows harness form. The managed folder remains the Linux container
-  tier's, and macOS AVF's until its own build.
+  the recipe's harness image, kept across launches. So on Windows an
+  omitted harness path no longer realizes the managed folder (B-lite above)
+  on either kind, the guest-tmpfs cost above ends for recipe launches, and
+  `--tier container` no longer changes the Windows harness form. The
+  managed folder remains the Linux container tier's, and macOS AVF's until
+  its own build. `launch_realization`'s rows for a launcher without the
+  writable-binds axis stay guest tmpfs on the VM tiers; no such launcher
+  exists yet (`recipe_launch` always holds the axis).
 
 *Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
 T9's block above: the item below is indexed by `results/T7d.jsonl`,
