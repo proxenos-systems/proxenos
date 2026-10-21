@@ -27,7 +27,7 @@
 
 <!-- owed/release-readiness/t7/12: unfiled -->
 
-<!-- owed/release-readiness/t7/13: unfiled -->
+**[13](./13-a-container-tier-request-is-not-refused-on-windows-or-macos.md)** A container-tier request is not refused on Windows or macOS — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t7/14: unfiled -->
 
