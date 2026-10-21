@@ -42,3 +42,11 @@ Killing the LOCAL `tools/fleet/remote-gate` does NOT stop the remote gate: the r
 had to kill the process group on odin by hand. That is the opposite failure to the gap above (the
 lock held after its owner is gone, rather than released while the work runs); both are "the lock's
 lifetime is not the process tree's", so one fix should settle both.
+
+## Note: a dead holder's pid reused by an ancestor (PR #702 delta review, 2026-10-21)
+
+The same family, lock identity vs process identity: when a holder dies and its pid is reused by a
+long-lived ancestor of the caller (a login shell, tmux), the lock is never judged stale (a live pid
+never is, before #702 and after), so every acquire from under that ancestor refuses (since #702 at
+once, with a message that tells the person to remove the lock). Automatic detection would compare
+the lock's `started` with that ancestor's start time (`ps -o lstart=`); not built (review rule B).

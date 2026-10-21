@@ -99,11 +99,16 @@ a_started=no
 # shellcheck disable=SC2016  # evaluated by wait_for
 wait_for 'grep -q "start A" "$FAKE_LOG"' && a_started=yes
 row "1 setup: A reached its suite within 10 s" yes "$a_started"
-rc_b=0; FAKE_ID=B FLEET_LOCK_WAIT=30 "$gate" avf >"$t/b.out" 2>&1 || rc_b=$?
-rc_a=0; wait "$a" || rc_a=$?
-row "1 two at once → the suites run one after the other" "start A end A start B end B" "$(log)"
-row "1 … both pass" "0 0" "$rc_a $rc_b"
-row "1 … the second said it waited" yes "$(grep -q 'is held; waiting' "$t/b.out" && echo yes || echo no)"
+if [ "$a_started" = yes ]; then
+  rc_b=0; FAKE_ID=B FLEET_LOCK_WAIT=30 "$gate" avf >"$t/b.out" 2>&1 || rc_b=$?
+  rc_a=0; wait "$a" || rc_a=$?
+  row "1 two at once → the suites run one after the other" "start A end A start B end B" "$(log)"
+  row "1 … both pass" "0 0" "$rc_a $rc_b"
+  row "1 … the second said it waited" yes "$(grep -q 'is held; waiting' "$t/b.out" && echo yes || echo no)"
+else
+  echo "void 1 the order rows: A never started, so they would blame the lock for a slow host"
+  wait "$a" || true
+fi
 row "1 … the lock is released" no "$([ -d "$lock" ] && echo yes || echo no)"
 row "1 … the overridden lock dir is said aloud" yes \
   "$(grep -q 'PROXENOS_AVF_LOCK_DIR=.*moves the lock' "$t/a.out" && echo yes || echo no)"
