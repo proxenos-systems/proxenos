@@ -126,6 +126,7 @@ mod tests {
             cgroup_v2: true,
             userns_clone_disabled: false,
             apparmor_restricts_userns: false,
+            apparmor_label: host_posture::AppArmorLabel::Unconfined,
             session_bus: true,
             busctl: true,
             max_user_namespaces_zero: false,
