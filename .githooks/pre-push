@@ -51,7 +51,10 @@
 #          reach the remote unvalidated. AVF cannot run on hosted CI (no nested
 #          virtualization / no `com.apple.security.virtualization` entitlement),
 #          so this LOCAL hook is the only enforcement point until a self-hosted
-#          Apple-Silicon runner exists.
+#          Apple-Silicon runner exists. `gate.sh avf` takes the mac-dev lock
+#          itself (a push already wrapped in that lock runs inside it); a lock
+#          that stays held past FLEET_LOCK_WAIT (default 3600 s) blocks the
+#          push with its own message — contention, not a red suite.
 #
 # Activate once (per clone):  git config core.hooksPath .githooks
 set -uo pipefail
@@ -217,8 +220,12 @@ if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
 fi
 
 echo "pre-push: running scripts/gate.sh avf   (bypass with: git push --no-verify)"
-if scripts/gate.sh avf; then
-  exit 0
-fi
+scripts/gate.sh avf
+case $? in
+  0) exit 0 ;;
+  75) echo "pre-push: the mac-dev lock stayed held (holder above), so the AVF suite did NOT run — push blocked."
+      echo "          This is contention, not a red suite: push again once the lock is free."
+      exit 1 ;;
+esac
 echo "pre-push: AVF suite FAILED — push blocked. Fix it, or re-push with --no-verify if intentional."
 exit 1
