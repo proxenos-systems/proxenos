@@ -1,9 +1,10 @@
 # owed/release-readiness/t9/06 — fleet-lock releases while the wrapped command's descendants run
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
 > **Filed:** 2026-10-21 — the rr-prepush-lock adversarial reader (lens: deadlock / skipped suite / overlap), on the prepush-macdev-lock branch (commits 175027dc..0d491ad1)
+> **Fixed:** 86ee731f, 1431204e (2026-10-21) — `fleet-lock.sh` launches the wrapped command under `set -m` (its own process group, SIGINT no longer ignored), sends INT/TERM/HUP to the whole group and holds the lock until the group is empty, after a normal exit too, and a live group keeps a SIGKILLed wrapper's lock from going stale; deviation: the group route the item named as the design question, taken after measuring its job-control cost on both bashes (output to the pty unaffected; a wrapped command that opens the terminal to read stops on SIGTTIN), with no KILL escalation and no timeout (a stopped group is sent SIGCONT after the signal), and Ctrl-C, which this item called unaffected, found broken and fixed by the same change; pinned by self-test rows 9a–9f, each red under a splice in a fresh temp dir (the signal sent to the child only: 9a 9b 9c; no `set -m`: 9a 9b 9c 9d 9f; the stale check ignoring the group: 9d; no wait after a normal exit: 9f; the pre-fix script with the rows grafted in: 9a 9b 9c 9d 9f), and by the adversarial read's rows (no SIGCONT to the group: 9g; no `set +e` on the signal path: 9h; messages not best-effort: 9i), 37/37 on macOS and odin; residual: a process that leaves the group (`setsid`, nextest's per-test groups, which nextest stops itself) is not waited for.
 
 ## The gap
 
@@ -19,6 +20,12 @@ command (`gate.sh avf &`): it passes through by the nesting rule and outlives th
 
 Not affected: Ctrl-C and a terminal hangup, which reach the whole foreground process group. Not
 checked: how a tool timeout or an agent harness's task stop delivers its kill (pid vs group).
+
+**Measured correction (2026-10-21, odin trace, rr-fleet-lock-lifetime):** Ctrl-C WAS affected.
+It reaches the whole foreground group, but bash starts a background command with SIGINT and
+SIGQUIT ignored when job control is off (the wrapped tree showed `SigIgn 0x6`), so nothing under
+the wrapper stopped; the wrapper forwarded the ignored INT and waited. A terminal hangup reaches
+only the session leader (the wrapper, on a remote gate), and goes no further while it lives.
 
 Demonstrated by the reader with a stub (`gate-like.sh`: bash running `sleep 30` in the foreground):
 after TERM to the wrapper, the lock dir was gone and the grandchild alive.
