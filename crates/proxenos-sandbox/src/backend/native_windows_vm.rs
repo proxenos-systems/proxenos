@@ -270,18 +270,9 @@ impl HarnessImageHold {
     }
 }
 
-/// Test seam: a delay, in ms, the hold's release sleeps before its Win32
-/// work, standing in for a slow ACE revoke or close.
-#[cfg(test)]
-static TEST_RELEASE_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 impl Drop for HarnessImageHold {
     fn drop(&mut self) {
         let Some(lock) = self.lock.take() else { return };
-        #[cfg(test)]
-        std::thread::sleep(std::time::Duration::from_millis(
-            TEST_RELEASE_DELAY_MS.load(Ordering::SeqCst),
-        ));
         if let Some(vm_id) = self.vm_ace.take()
             && let Err(e) = lock.revoke_vm_ace(&vm_id)
         {
@@ -324,25 +315,6 @@ fn image_refusal(path: &Path, e: proxenos_hcs::ImageError) -> SandboxError {
         proxenos_hcs::ImageError::Io { .. } => {
             SandboxError::Backend(format!("harness image {}: {e}", path.display()))
         }
-    }
-}
-
-/// Release a harness-image hold after an OBSERVED stop, off the async worker:
-/// the drop's ACE revoke, unlock and close are blocking Win32 calls, so they
-/// run on the blocking pool. The two cleanup owners (`close_uvm` and the
-/// wall-clock arm) await it under the sandbox's gate, so the image is released
-/// before the row closes: the gate is held for the release by design, and only
-/// the worker thread is freed. A dropped await leaves the blocking task
-/// running, and a task shutdown cancels before it starts drops its closure,
-/// and with it the hold: either way the hold is released.
-pub(super) async fn release_harness_image(hold: Option<HarnessImageHold>) {
-    let Some(hold) = hold else { return };
-    if let Err(e) = tokio::task::spawn_blocking(move || drop(hold)).await {
-        tracing::warn!(
-            error = %e,
-            "the harness image's release task failed; the next start's reconcile \
-             sweep removes a leftover ACE"
-        );
     }
 }
 
@@ -1318,7 +1290,7 @@ impl NativeWindowsVmBackend {
                 .expect("active entry was rechecked while holding its cleanup gate")
         };
         // The stop is observed: only now may the image's ACE and lock go.
-        release_harness_image(active.harness_image.take()).await;
+        drop(active.harness_image.take());
 
         // Cancel the supervisor + accept loop. Aborting the accept loop drops the
         // moved-in `HvSocketListener`, whose `Drop` closes the socket and releases
@@ -4203,53 +4175,6 @@ mod tests {
             .await;
         assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
         assert_eq!(rig.events("sandbox.destroyed").await, 0);
-    }
-
-    /// The harness image's release runs off the async worker: both cleanup
-    /// owners await `release_harness_image`, whose blocking Win32 work (here
-    /// slowed by the test seam) runs on the blocking pool. On this
-    /// current-thread runtime a sibling task keeps running through the
-    /// release; an inline drop would block the only worker, and the sibling
-    /// would not tick at all. The release still completes: the lock is free
-    /// and the VM's ACE revoked.
-    #[tokio::test]
-    async fn the_harness_image_release_runs_off_the_async_worker() {
-        let tmp = TempDir::new().unwrap();
-        let image = tmp.path().join("harness_image.vhdx");
-        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
-        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
-        let (mut hold, _format) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
-        // A started UVM's image: the release must not delete the file.
-        hold.started();
-
-        let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let ticker = {
-            let ticks = Arc::clone(&ticks);
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                    ticks.fetch_add(1, Ordering::SeqCst);
-                }
-            })
-        };
-        tokio::task::yield_now().await;
-        TEST_RELEASE_DELAY_MS.store(400, Ordering::SeqCst);
-        let before = ticks.load(Ordering::SeqCst);
-        release_harness_image(Some(hold)).await;
-        let during = ticks.load(Ordering::SeqCst) - before;
-        TEST_RELEASE_DELAY_MS.store(0, Ordering::SeqCst);
-        ticker.abort();
-        assert!(
-            during >= 5,
-            "the runtime must keep running through a slow release: {during} ticks in 400 ms"
-        );
-        let reopened =
-            proxenos_hcs::ImageLock::acquire(&image).expect("the release freed the image's lock");
-        assert_eq!(
-            reopened.revoke_vm_ace(&vm_id).unwrap(),
-            0,
-            "the release revoked the VM's ACE"
-        );
     }
 
     async fn destroy_pass(rig: &WallClockRig) -> CapabilityCheckPass {

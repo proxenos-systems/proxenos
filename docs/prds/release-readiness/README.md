@@ -1931,6 +1931,10 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
   - **Supersedes.** Supersedes HarnessImage's D17, and H3's wall-clock
     clause: the wall-clock arm keeps its entry and retries; D6 holds as
     written (the wall-clock arm is now a path that keeps its entry).
+  - **Owed.** The harness image's release still blocks an async worker on
+    every path (destroy's, the wall-clock arm's, a failed create's): a
+    fix built in this PR was reverted after its review, and the gap is
+    `owed/release-readiness/t7/24`.
 
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,

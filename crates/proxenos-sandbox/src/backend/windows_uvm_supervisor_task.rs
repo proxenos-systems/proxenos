@@ -235,7 +235,7 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
         // as `destroy()` does.
         active.abort_accept_tasks();
         // The stop is observed: only now may the image's ACE and lock go.
-        super::native_windows_vm::release_harness_image(active.take_harness_image()).await;
+        drop(active.take_harness_image());
     }
     ctx.pending_credentials
         .write()
