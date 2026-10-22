@@ -1973,6 +1973,13 @@ red, `20261015-092433Z-63898-000000`):*
 - **P7-23 L1** (decision 12). **P7-24 L2.** **P7-25 The close** (`0.30.0`,
   `verify-close.sh`, the phase-7 entry CLOSED, `docs/versioning.md`).
 
+*Close texts (2026-10-22, gortyn/7.5 — the SELECTION flip, the legs and the close; L1 on
+odin-dev at its desktop and L2 on mac-dev, the operator at both seats for every touch and
+PIN, on `d519ce7b` from branch-bundles run 39846164156; the flip's sub-PR #722 (its `/review`
+rounds closed at the cap, the rule-F simplest version by the operator's ruling of
+2026-10-22); the close's own review on #722's close head; the record `results/M7.5.jsonl`;
+P7-20…P7-22 shipped at 7.4 and are closed here):*
+
 - **P7-20 — The ADR 0034 amendment** Shipped at 7.4 (#719, merged `91502ccb`): ADR 0034's
   "Amendment 2026-10-21 — gortyn/phase-7" (`0f0e0726`)
   (its PRD's decisions 1, 5, 6, 7, 8, as the ADR states). The custody consequence names
@@ -2140,7 +2147,9 @@ red, `20261015-092433Z-63898-000000`):*
   (operator ruling, 2026-10-22). `Dark` stays as the rollback, which is three edits.
 - **P7-18:** the dark clause reads "prefer_factor is read but not routed (the selection is
   dark)", reachable only after a rollback. Both live clauses are pinned: `ORDERED`
-  (`cae3374b`) and `NATIVE` (`d519ce7b`). Each was proved red by a splice of its arm.
+  (`cae3374b`) and `NATIVE` (`d519ce7b`). Each was proved red by a splice of its arm. The
+  close's review round added two rows with no preference set (the default on mac-dev since
+  7.5), proved red by routing an unset preference to `ORDERED`'s arm.
 - **P7-19:** the two-factor build follows `SELECTION`, Live since 7.5. It pins whichever
   selection production runs, and a rollback re-points it (operator ruling, 2026-10-22,
   `d519ce7b`). Residual: under Live, a pre-`ready` fault row spawns two fake helpers inside

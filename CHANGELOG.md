@@ -36,13 +36,16 @@ the fragments under a new `## <version> — <date>` heading with their PR links.
   ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
 - **A recipe launch no longer asks for a harness folder.** On the Linux
   container tier, macOS and Windows `container`, proxd keeps one per recipe in
-  `~/.proxenos/recipes/<name>/harness` (`%LOCALAPPDATA%\proxenos-recipes` on
+  `~/.proxenos/recipes/<recipe id>/harness` (`%LOCALAPPDATA%\proxenos-recipes` on
   Windows). The workspace is still required.
   ([#629](https://github.com/proxenos-systems/proxenos/pull/629))
 - **`[approval] prefer_factor` picks which enrolled factor an approval asks first.**
   By default Touch ID goes first and a YubiKey is the fallback; the next factor is
-  tried only if one fails before its prompt appears. Remove the line before rolling
-  back below 0.30.0, which refuses it at startup.
+  tried only if one fails before its prompt appears. Known issue on a Mac set to
+  `"yubikey_piv"`: a PIN dialog left open by a timed-out ask holds the token, so
+  later asks wait out their deadline with no Touch ID fallback until someone answers
+  it at the Mac (`future/0315`). Remove the line before rolling back below 0.30.0,
+  which refuses it at startup.
   ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
 - **Linux: proxd and `proxenos-factor enroll` warn when the hard core-file limit is 0.** The
   YubiKey PIN prompt then runs at a core limit of 0, and a crash handler such as Apport could
@@ -181,8 +184,8 @@ the fragments under a new `## <version> — <date>` heading with their PR links.
   ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
 - **Launching a recipe asks for one folder, and remembers it.** The app
   remembers each recipe's workspace folder and keeps the harness's own home,
-  with its tools and logins, at `~/.proxenos/recipes/<name>/harness`
-  (`%LOCALAPPDATA%\proxenos-recipes\<name>\harness` on Windows).
+  with its tools and logins, at `~/.proxenos/recipes/<recipe id>/harness`
+  (`%LOCALAPPDATA%\proxenos-recipes\<recipe id>\harness` on Windows).
   Removing a recipe keeps that folder.
   ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
 - **Building on Linux now needs the pcsc-lite development files**

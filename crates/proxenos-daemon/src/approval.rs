@@ -676,7 +676,8 @@ mod tests {
     /// P7-18: on a `unix` seat the startup line names `prefer_factor`; where
     /// it describes asks (posture `on`, a helper) it states the selection —
     /// when dark, that the key is read but not routed; when live, the order
-    /// with or without the preference leading; at `audit` and
+    /// with or without the preference leading (no preference set is native
+    /// first, the default since mac-dev removed the key); at `audit` and
     /// `on` a preferred kind with no helper in the map is said never to lead
     /// here (review F12), and then that is the one clause about the
     /// preference; at `off` neither. Each row gets its own state directory;
@@ -685,10 +686,6 @@ mod tests {
     #[test]
     fn the_startup_line_names_prefer_factor_and_whether_it_can_lead_here() {
         use proxenos_kernel::EnforcePosture::{Audit, Off, On};
-        let settings = Settings {
-            timeout_secs: 30,
-            prefer_factor: Some(FactorKind::MacosSecureEnclave),
-        };
         let dark =
             crate::grants::signing::ask::SELECTION == crate::grants::signing::ask::Selection::Dark;
         const NO_HELPER: &str = "no helper on this seat, so it never leads here";
@@ -704,17 +701,25 @@ mod tests {
             /// No helper at all.
             Empty,
         }
-        // (the helper map, posture, "never leads here" expected)
+        let touch_id = Some(FactorKind::MacosSecureEnclave);
+        // (the helper map, posture, prefer_factor, "never leads here" expected)
         let rows = [
-            (Map::YubikeyOnly, On, true),
-            (Map::YubikeyOnly, Audit, true),
-            (Map::YubikeyOnly, Off, false),
-            (Map::Both, On, false),
-            (Map::Both, Audit, false),
-            (Map::Empty, On, true),
-            (Map::Empty, Off, false),
+            (Map::YubikeyOnly, On, touch_id, true),
+            (Map::YubikeyOnly, Audit, touch_id, true),
+            (Map::YubikeyOnly, Off, touch_id, false),
+            (Map::YubikeyOnly, On, None, false),
+            (Map::Both, On, touch_id, false),
+            (Map::Both, Audit, touch_id, false),
+            (Map::Both, On, None, false),
+            (Map::Empty, On, touch_id, true),
+            (Map::Empty, Off, touch_id, false),
         ];
-        for (map, posture, never_leads) in rows {
+        for (map, posture, prefer_factor, never_leads) in rows {
+            let settings = Settings {
+                timeout_secs: 30,
+                prefer_factor,
+            };
+            let preferred = prefer_factor.is_some();
             let state = tempfile::tempdir().unwrap();
             let helper = state.path().join("helper");
             let helpers = match map {
@@ -742,24 +747,24 @@ mod tests {
                 .find(|l| l.contains("runtime approval: posture"))
                 .unwrap_or_else(|| panic!("no startup line in {text:?}"));
             let label = format!("{posture:?}, {} helper(s): {line}", helpers.iter().count());
-            assert!(line.contains("macos_secure_enclave"), "{label}");
+            assert_eq!(line.contains("prefer_factor="), preferred, "{label}");
             assert!(line.contains("timeout_secs=30"), "{label}");
             assert_eq!(line.contains(NO_HELPER), never_leads, "{label}");
             let asks = posture == On && !helpers.is_empty();
             assert_eq!(line.contains("an ask"), asks, "{label}");
             assert_eq!(
                 line.contains(ROUTED),
-                dark && asks && !never_leads,
+                dark && asks && preferred && !never_leads,
                 "{label}"
             );
             assert_eq!(
                 line.contains(ORDERED),
-                !dark && asks && !never_leads,
+                !dark && asks && preferred && !never_leads,
                 "{label}"
             );
             assert_eq!(
                 line.contains(NATIVE),
-                !dark && asks && never_leads,
+                !dark && asks && (never_leads || !preferred),
                 "{label}"
             );
             // One clause about the preference, whatever SELECTION is: the
