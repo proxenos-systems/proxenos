@@ -820,9 +820,12 @@ links here rather than carrying the detail inline.
   closure, no `@tauri-apps/*` entry — the npm side moves in lockstep with
   the Rust `tauri` crates — and no key naming a different package than its
   id); and the registry and package-age check below. It then publishes the
-  lockfile as the `bun-autofix-verified` artifact, with a run summary
-  giving its sha256 and the commands for a person to commit it, signed, as
-  a normal PR. The checks verify scope, registry provenance and age, not
+  lockfile as the `bun-autofix-verified` artifact and logs its sha256 in
+  its own job log. A person takes it with
+  `scripts/advisories/fetch-verified-lock.sh <run-id>`, which trusts only
+  that job's conclusion and log, never the run summary (the fix job's npm
+  code can write there; #717's review), and commits it, signed, as a
+  normal PR. The checks verify scope, registry provenance and age, not
   which in-range version or placement `bun audit fix` chose (bun's frozen
   install enforces no ranges; `owed/release-readiness/t9/17`), so the
   person reads the listed changes. The earlier designs failed twice: a

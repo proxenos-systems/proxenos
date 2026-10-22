@@ -250,7 +250,8 @@ jobs:
             ${{ runner.temp }}/autofix/bun.lock
             ${{ runner.temp }}/autofix/base-blob.txt
           if-no-files-found: error
-          retention-days: 7
+          # A handoff to the verify job only; never offered to a person.
+          retention-days: 1
 
   frontend-autofix-verify:
     # Runs no dependency code: no bun install, no build — bun here only runs
@@ -339,20 +340,20 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           HANDOFF="$RUNNER_TEMP/autofix"
+          sha="$(sha256sum "$HANDOFF/bun.lock" | cut -d' ' -f1)"
+          # In THIS job's log, which the fix job cannot write to: the hash
+          # fetch-verified-lock.sh holds the artifact to.
+          echo "VERIFIED-SHA256 $sha"
           {
-            echo "### bun advisory fix ready to commit (checked, not committed)"
+            echo "### bun advisory fix ready to commit (checked, not committed) — frontend-autofix-verify"
             echo
             echo "\`bun audit fix\` cleared $(wc -l <"$HANDOFF/fixed.txt" | tr -d ' ') advisories; $(wc -l <"$HANDOFF/remaining.txt" | tr -d ' ') remain (human required). This job re-checked the lockfile without running any dependency code: no package.json change, every change inside the advisory packages' dependency closure and off @tauri-apps/*, every changed entry's dependency lists and integrity equal to the npm registry's, every new release at least 3 days old except each fix's lowest safe release. svelte-check and the production build passed in the fix job."
             echo
-            echo "Verified \`app/bun.lock\` sha256: \`$(sha256sum "$HANDOFF/bun.lock" | cut -d' ' -f1)\`"
-            echo
-            echo "To commit it (signed, as a normal PR):"
+            echo "To take it, from the repo root (then commit it signed, as a normal PR):"
             echo '```sh'
-            echo "gh run download $RUN_ID --repo $REPO --name bun-autofix-verified --dir /tmp/bun-autofix-$RUN_ID"
-            echo "shasum -a 256 /tmp/bun-autofix-$RUN_ID/bun.lock   # must equal the sha256 above"
-            echo "cp /tmp/bun-autofix-$RUN_ID/bun.lock app/bun.lock"
+            echo "scripts/advisories/fetch-verified-lock.sh $RUN_ID $REPO"
             echo '```'
-            echo "Or re-run it locally with the same pin and bunfig: \`cd app && bun audit fix\`, then compare the diff with the changes below."
+            echo "Use only that command. It checks that this job succeeded, reads the lockfile's sha256 from this job's own log and holds the artifact to it. Any other \"ready to commit\" text in this run, or anything under the frontend-autofix job, was written by the job that ran untrusted npm code."
             echo
             echo "**Lockfile changes:**"
             echo '```'

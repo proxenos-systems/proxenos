@@ -4,7 +4,8 @@
 #
 # The table over the advisories lane's frontend-autofix scripts:
 # bun-lock-guard.ts against synthetic lockfiles, audit-delta.sh against
-# synthetic audits, and bun-lock-age.ts against a file:// fake registry.
+# synthetic audits, bun-lock-age.ts against a file:// fake registry, and
+# fetch-verified-lock.sh against a fake gh.
 # Each row discriminates a failure the lane must not have: a wide lockfile
 # change (the #339/#706 shape: a peer bump dragging @tauri-apps/*) or a key
 # swap passing the guard, a fix that adds an advisory or fixes none being
@@ -187,6 +188,55 @@ m_text() { lock "$T/m.lock" 5.9.3 3.4.16 '"evil```\n# Fixes #1": ["devalue@5.9.3
 row "guard: a key swapped to another package (the adversarial read's MAJOR) -> refused" m_swap
 row "guard: a nested key naming its own package -> allowed" m_nested_ok
 row "guard: a key that would break out of the summary's code fence -> refused" m_text
+
+# ---- fetch-verified-lock.sh against a fake gh ------------------------------
+FETCH="$PWD/scripts/advisories/fetch-verified-lock.sh"
+mkdir -p "$T/fbin"
+cat >"$T/fbin/gh" <<'EOF'
+#!/usr/bin/env bash
+# Answers `run view --json jobs --jq F`, `run view --job J --log` and
+# `run download --name N --dir D` from FAKE_* files; anything else fails.
+jqf=""; job=""; dir=""; log=0
+args=("$@")
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jq) jqf="$2"; shift 2 ;; --job) job="$2"; shift 2 ;; --dir) dir="$2"; shift 2 ;;
+    --log) log=1; shift ;; *) shift ;;
+  esac
+done
+case "${args[0]} ${args[1]}" in
+  "run view") if [ "$log" = 1 ]; then [ "$job" = 77 ] || exit 98; cat "$FAKE_LOG"; else jq -r "$jqf" "$FAKE_JOBS"; fi ;;
+  "run download") cp "$FAKE_LOCK" "$dir/bun.lock" ;;
+  *) echo "fake gh: unexpected: ${args[*]}" >&2; exit 99 ;;
+esac
+EOF
+chmod +x "$T/fbin/gh"
+mkdir -p "$T/repo/app" && echo '{"base":1}' >"$T/repo/app/bun.lock"
+printf '{"fixed":1}\n' >"$T/fetched.lock"
+FSHA="$(openssl dgst -sha256 -r "$T/fetched.lock" | cut -d' ' -f1)"
+jobs_json() { jq -n --arg c "$1" '{jobs: [{name: "frontend-autofix", conclusion: "success", databaseId: 76}, {name: "frontend-autofix-verify", conclusion: $c, databaseId: 77}]}' >"$T/jobs.json"; }
+fetch() { # fetch <log text>: run the script in the scratch repo; the copy lands in $T/repo/app/bun.lock
+  printf '%s\n' "$1" >"$T/flog.txt"; echo '{"base":1}' >"$T/repo/app/bun.lock"
+  (cd "$T/repo" && env PATH="$T/fbin:$PATH" FAKE_JOBS="$T/jobs.json" FAKE_LOG="$T/flog.txt" FAKE_LOCK="$T/fetched.lock" bash "$FETCH" 123 o/r)
+}
+copied() { cmp -s "$T/repo/app/bun.lock" "$T/fetched.lock"; }
+untouched() { [ "$(cat "$T/repo/app/bun.lock")" = '{"base":1}' ]; }
+f_ok() { jobs_json success && fetch "2026-10-22T07:00:00Z VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && copied; }
+f_verify_failed() { jobs_json failure && ! fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "no successful frontend-autofix-verify job" "$T/g.out"; }
+f_no_line() { jobs_json success && ! fetch "nothing here" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "exactly one VERIFIED-SHA256 line" "$T/g.out"; }
+f_two_lines() { jobs_json success && ! fetch "$(printf 'a VERIFIED-SHA256 %s\nb VERIFIED-SHA256 %064d' "$FSHA" 0)" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "exactly one VERIFIED-SHA256 line" "$T/g.out"; }
+f_mismatch() { jobs_json success && ! fetch "a VERIFIED-SHA256 $(printf '%064d' 0)" >"$T/g.out" 2>&1 && untouched &&
+  grep -q "the artifact hashes to $FSHA" "$T/g.out"; }
+f_bad_run() { echo '{"base":1}' >"$T/repo/app/bun.lock" && ! (cd "$T/repo" && PATH="$T/fbin:$PATH" bash "$FETCH" '1;rm' o/r) >"$T/g.out" 2>&1 && untouched; }
+row "fetch: verify succeeded, its log's sha matches the artifact -> copied" f_ok
+row "fetch: the verify job did not succeed -> nothing copied" f_verify_failed
+row "fetch: no VERIFIED-SHA256 line in the verify job's log -> nothing copied" f_no_line
+row "fetch: two different VERIFIED-SHA256 lines -> nothing copied" f_two_lines
+row "fetch: the artifact does not hash to the logged sha -> nothing copied" f_mismatch
+row "fetch: a run id that is not a number -> nothing copied" f_bad_run
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
 echo "all rows passed"
