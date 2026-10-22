@@ -265,7 +265,7 @@ and the touch happens at the seat — and the full channel must stay additive to
 it (the PRD's §Additivity walks a YubiKey factor and the phone against every
 seam this phase ships).
 
-### gortyn/phase-7 — YubiKey PIV as a screenless factor (Linux and macOS) — **PLANNED** ([PRD](phase-7-yubikey-approval.md))
+### gortyn/phase-7 — YubiKey PIV as a screenless factor (Linux and macOS) — **CLOSED (`0.30.0`)** ([PRD](phase-7-yubikey-approval.md); 7.1–7.3's [code security review](phase-7-code-security-review.md))
 
 A seat without a Touch ID sensor gets the same screenless factor: a YubiKey
 PIV key in slot 9c (P-256, PIN ALWAYS + touch ALWAYS) signs the same
@@ -294,6 +294,18 @@ behind a code-complete
 security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
 odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
 scope are later phases.
+
+*Closed 2026-10-22 (gortyn/7.5):* the security review's dispositions landed, and
+`SELECTION` flipped `Live` (#722). L1 on odin-dev at its desktop ran its seven arms:
+the four that reach the prompt spent one use each, and the three refused before it
+spent nothing. L2 on mac-dev ran its four: the token first under `prefer_factor`,
+Touch ID on `token_absent`, Touch ID with the preference removed, and one wrong PIN.
+macOS re-asks in place, so that arm ends declined, not `pin_wrong`. The security
+review's G-item S7 was measured: an orphaned CryptoTokenKit dialog stalls a
+token-first seat's next ask, unspent (`future/0315`). Every spend was checked against the chain; the
+allowances came from the shared seq-13 ceremony. odin stays at `on`; mac-dev ends
+Touch ID first, without the preference. Verdict PASS: `results/M7.5.jsonl`, with the
+per-item close texts P7-20–P7-25 in the PRD.
 
 ### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **PLANNED (2026-10-12)** ([PRD](phase-8-windows-fleet-ssh.md))
 

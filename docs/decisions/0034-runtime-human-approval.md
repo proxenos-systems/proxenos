@@ -16,6 +16,9 @@
 > splices (`M6.1.jsonl`); (7) every lane green, the audit-kind total still
 > 60, and no new IPC oneof tag (the one new tag is the sandbox control
 > frame's 18).
+> **Amendment ratified:** 2026-10-22 — the gortyn/7.5 legs on the real fleet (L1 on odin-dev,
+> L2 on mac-dev; `docs/prds/gortyn/results/M7.5.jsonl`): the 2026-10-21 amendment's YubiKey
+> factor asked, spent and refused as written on both platforms.
 > **Note:** Drafted 2026-08-18 from the Proxenos × nono assessment. Extends
 > `future/0063` with a third legitimate role for a screenless hardware factor;
 > `future/0063` now records that role and points here for it. Paired with

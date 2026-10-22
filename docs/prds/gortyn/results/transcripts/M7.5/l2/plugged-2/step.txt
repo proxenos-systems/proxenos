@@ -1,0 +1,10 @@
+sandbox b5cff5f4-bd4b-45a7-9d07-71971bbd9224 kind native_macos_vm destroyed True
+exit 0 wall_ms 384
+stdout: 2026-10-22T21:29:30.307025046Z
+rc=255
+2026-10-22T21:29:30.674000338Z
+
+stderr: /bin/sh: 1: cannot create /tmp/k.pub: Read-only file system
+Warning: Identity file /tmp/k.pub not accessible: No such file or directory.
+git@github.com: Permission denied (publickey).
+

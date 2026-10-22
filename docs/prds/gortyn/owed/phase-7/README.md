@@ -3,9 +3,9 @@
 
 <!-- tracker:index:begin -->
 
-**[01](./01-the-linux-enroll-does-not-create-the-factors-directory.md)** the Linux `enroll` does not create the factors directory — Owed · defect · low · cost.
+**[01](./01-the-linux-enroll-does-not-create-the-factors-directory.md)** the Linux `enroll` does not create the factors directory — Follow-up · defect · low · cost. Follow-up: the next gortyn phase close (operator ruling, 2026-10-22): candidate 1, `enroll` creates the directory 0700 + a test row, in a later sub-PR
 
-<!-- owed/gortyn/phase-7/02: unfiled -->
+**[02](./02-an-orphaned-cryptotokenkit-dialog-stalls-a-token-first-mac-seat.md)** an orphaned CryptoTokenKit dialog stalls a token-first Mac seat's next ask — Promoted · defect · low · cost. Promoted-to: future/0315
 
 <!-- owed/gortyn/phase-7/03: unfiled -->
 

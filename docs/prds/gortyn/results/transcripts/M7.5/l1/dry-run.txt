@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "56c5e1a1-a219-4e4b-8fc2-d7d3a3532305",
+    "kind": "native_linux_vm",
+    "lifecycle_capability_id": "76fce35b-8f1c-48a3-baa4-690ab0024b64",
+    "network_policy_capability_id": "3c03bbb3-2e28-48d8-b06a-0871ca7268e8",
+    "sandbox_id": "795c3428-5786-4ad4-bb45-4c4e8c5ce3b2",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gNHMK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 4955
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "printf \"%s\\n\" \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFarOWx9iDrfmqE/0QvsVi5Wxaeda62ZocJ/C2vKIa0n\" > /tmp/k.pub; ssh -V; ls -l /run/proxenos/; ssh-add -l; ssh -G -o IdentitiesOnly=yes -i /tmp/k.pub git@github.com | grep -E \"^(identityagent|proxycommand|globalknownhostsfile|identityfile) \""
+      ],
+      "ended_ns": 1792702656043051215,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792702656015608816,
+      "stderr_base64": "T3BlblNTSF8xMC4wcDIgRGViaWFuLTcrZGViMTN1NCwgT3BlblNTTCAzLjUuNyA5IEp1biAyMDI2ClBzZXVkby10ZXJtaW5hbCB3aWxsIG5vdCBiZSBhbGxvY2F0ZWQgYmVjYXVzZSBzdGRpbiBpcyBub3QgYSB0ZXJtaW5hbC4NCg==",
+      "stdout_base64": "dG90YWwgOApzcnctLS0tLS0tIDEgcm9vdCByb290ICAgIDAgT2N0IDIyIDIwOjU3IGFnZW50LnNvY2sKLXJ3LXItLXItLSAxIHJvb3Qgcm9vdCAxMjExIE9jdCAyMiAyMDo1NyBrbm93bl9ob3N0cwotcnctci0tci0tIDEgcm9vdCByb290ICA0NTAgT2N0IDIyIDIwOjU3IHNzaF9jb25maWcKMjU2IFNIQTI1NjowVzR0V0NSdEh0UVMwQ0xYK1NEcTlqV1NUVW1kcUNGVENFZ21xUjQxVHVvIFNIQTI1NjowVzR0V0NSdEh0UVMwQ0xYK1NEcTlqV1NUVW1kcUNGVENFZ21xUjQxVHVvIHByb3hlbm9zOiBzb21lIHVzZXMgbWF5IG5lZWQgaHVtYW4gYXBwcm92YWw7IHdoeTogL3J1bi9wcm94ZW5vcy9hZ2VudC1yZWZ1c2FsIChFRDI1NTE5KQppZGVudGl0eWFnZW50IC9ydW4vcHJveGVub3MvYWdlbnQuc29jawppZGVudGl0eWZpbGUgL3RtcC9rLnB1YgpnbG9iYWxrbm93bmhvc3RzZmlsZSAvcnVuL3Byb3hlbm9zL2tub3duX2hvc3RzCnByb3h5Y29tbWFuZCAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgJWggJXAK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 26
+    }
+  ]
+}

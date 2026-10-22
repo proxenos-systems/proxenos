@@ -1,10 +1,11 @@
 # owed/gortyn/phase-7/01 — the Linux `enroll` does not create the factors directory
 
-> **Status:** Owed
+> **Status:** Follow-up
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
 > **Filed:** 2026-10-21 — gortyn/7.4 builder, the local read-only pre-check of the 7.4 docs PR
+> **Follow-up:** the next gortyn phase close (operator ruling, 2026-10-22): candidate 1, `enroll` creates the directory 0700 + a test row, in a later sub-PR
 
 ## The gap
 
