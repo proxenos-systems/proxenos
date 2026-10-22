@@ -321,11 +321,24 @@ jobs:
           grep '^fixed: ' "$HANDOFF/delta.txt" | sed 's/^fixed: //' >"$HANDOFF/fixed.txt"
           { grep '^remaining: ' "$HANDOFF/delta.txt" || true; } | sed 's/^remaining: //' >"$HANDOFF/remaining.txt"
           # Every package entry the fix adds is at least 3 days old (operator
-          # ruling 2026-10-21), except the packages this delta lists as
-          # fixed. bunfig's minimumReleaseAge only steers a resolve; this
-          # rejects a lock from a fix job that skipped or subverted it.
-          # shellcheck disable=SC2046 # package names hold no spaces
-          bun scripts/advisories/bun-lock-age.ts app/bun.lock "$HANDOFF/bun.lock" $(cut -d' ' -f1 "$HANDOFF/fixed.txt" | sort -u)
+          # ruling 2026-10-21), except each fixed package's lowest safe
+          # release, exactly: the targets of this job's own `bun audit fix
+          # --dry-run` over the base lock. bunfig's minimumReleaseAge only
+          # steers a resolve; this rejects a lock from a fix job that skipped
+          # or subverted it, including a fresher release of a fixed package.
+          # The dry-run runs on a copy and must write nothing and install
+          # nothing (asserted below, every run): no dependency code in the
+          # job that mints the token.
+          mkdir "$HANDOFF/plan"
+          cp app/package.json app/bun.lock app/bunfig.toml "$HANDOFF/plan/"
+          (cd "$HANDOFF/plan" && bun audit fix --dry-run --json 2>/dev/null) >"$HANDOFF/plan.json" || true
+          jq -e '.dryRun == true and (.fixes | type == "array")' "$HANDOFF/plan.json" >/dev/null \
+            || { echo "::error::bun audit fix --dry-run gave no plan"; cat "$HANDOFF/plan.json"; exit 1; }
+          cmp -s "$HANDOFF/plan/bun.lock" app/bun.lock && [ ! -e "$HANDOFF/plan/node_modules" ] \
+            || { echo "::error::bun audit fix --dry-run wrote to its copy; refusing to go on in the token job"; exit 1; }
+          jq -r '.fixes[] | "\(.name)@\(.to)"' "$HANDOFF/plan.json" >"$HANDOFF/targets.txt"
+          # shellcheck disable=SC2046 # name@version ids hold no spaces
+          bun scripts/advisories/bun-lock-age.ts app/bun.lock "$HANDOFF/bun.lock" $(cat "$HANDOFF/targets.txt")
       - name: Mint the app installation token
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2

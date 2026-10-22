@@ -892,7 +892,9 @@ links here rather than carrying the detail inline.
   The setting never rejects a lockfile, so the autofix's commit job also
   runs `scripts/advisories/bun-lock-age.ts` before minting the token: every
   entry the fix adds must be at least 3 days old by the registry's publish
-  time, except the packages its own recomputed delta lists as fixed. A
+  time, except each fixed package's lowest safe release exactly, as the
+  job's own `bun audit fix --dry-run` plans it over the base lock (a run
+  asserts the dry-run wrote and installed nothing). A
   person's `bun.lock` change gets the setting only
   (`owed/release-readiness/t9/15`).
   Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every

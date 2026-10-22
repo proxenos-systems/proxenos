@@ -241,9 +241,10 @@ packument trusted-helper 1.0.0=$((3 * 86400)) 1.0.1=$((3 * 86400 - 1))
 age() { NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" "$BUN" "$AGE" "$T/base.lock" "$@"; }
 a_old() { lock "$T/a.lock" 5.9.3 3.4.13 && age "$T/a.lock" >"$T/g.out" && grep -qx "OK    devalue@5.9.3 — published 10 d ago" "$T/g.out"; }
 a_young() { lock "$T/a.lock" 5.9.4 3.4.13 && refuses "FAIL  devalue@5.9.4 — published 24 h ago, under the 72 h minimum" age "$T/a.lock"; }
-a_exempt() { lock "$T/a.lock" 5.9.3 3.4.16 && age "$T/a.lock" dompurify >"$T/g.out" &&
-  grep -qx "OK    dompurify@3.4.16 — an advisory package this fix clears, exempt" "$T/g.out"; }
-a_not_exempt() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" devalue; }
+a_exempt() { lock "$T/a.lock" 5.9.3 3.4.16 && age "$T/a.lock" dompurify@3.4.16 >"$T/g.out" &&
+  grep -qx "OK    dompurify@3.4.16 — the lowest safe release of a package this fix clears, exempt" "$T/g.out"; }
+a_other_version() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" dompurify@3.4.14; }
+a_name_only() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" dompurify; }
 a_boundary() { DP_EXTRA_DEP=', "trusted-helper": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
   '"trusted-helper": ["trusted-helper@1.0.0", "", {}, "sha512-G=="],' && age "$T/a.lock" >"$T/g.out" &&
   grep -qx "OK    trusted-helper@1.0.0 — published 3 d ago" "$T/g.out"; }
@@ -257,8 +258,9 @@ a_off_registry() { DP_REG="https://evil.example/dompurify.tgz" lock "$T/a.lock" 
 a_unchanged() { age "$T/base.lock" >"$T/g.out" && grep -qx "OK    no package entry added" "$T/g.out"; }
 row "age: a 10-day-old release added -> pass" a_old
 row "age: a 1-day-old release added -> refused" a_young
-row "age: a 1-hour-old release of a package the delta lists as fixed -> exempt" a_exempt
-row "age: the exemption is per package (another fixed package exempts nothing here) -> refused" a_not_exempt
+row "age: a 1-hour-old release that is exactly the dry-run's target -> exempt" a_exempt
+row "age: a fresher release of a fixed package than its target -> refused" a_other_version
+row "age: a bare package name exempts nothing -> refused" a_name_only
 row "age: exactly the minimum -> pass" a_boundary
 row "age: one second under the minimum -> refused" a_boundary_minus
 row "age: no registry answer -> refused (never passes on a missing answer)" a_no_answer

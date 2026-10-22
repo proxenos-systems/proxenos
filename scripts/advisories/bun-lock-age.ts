@@ -6,15 +6,17 @@
 // the App token is minted). Run by the repo-pinned bun (.bun-version); no
 // dependencies; network only for the npm registry's publish times.
 //
-//   bun-lock-age.ts <base.lock> <new.lock> [<fixed package>...]
+//   bun-lock-age.ts <base.lock> <new.lock> [<name@version>...]
 //
 // Every registry package entry new.lock has and base.lock does not (by
 // name@version) must have been published at least MIN_AGE_SECONDS ago
 // (default 3 days, operator ruling 2026-10-21), by the registry's
-// `time[<version>]`. The packages named on the command line are exempt:
-// they are the ones the commit job's own recomputed audit delta lists as
-// fixed, whose fresh fixed release is the point of the PR (`bun audit fix`
-// lets exactly those through app/bunfig.toml's minimumReleaseAge too).
+// `time[<version>]`. The exact name@version ids on the command line are
+// exempt: the targets of the commit job's own `bun audit fix --dry-run`
+// over the base lock, whose fresh fixed release is the point of the PR
+// (`bun audit fix` lets exactly those through app/bunfig.toml's
+// minimumReleaseAge too). Exact, never by name: a fix job that picked a
+// fresher release of a fixed package than the lowest safe one is refused.
 //
 // Why a check and not only the bunfig: minimumReleaseAge steers a resolve
 // and never rejects a lockfile, and the fix job that produced new.lock ran
@@ -35,15 +37,15 @@ const idVersion = (id: string) => id.slice(id.lastIndexOf("@") + 1);
 const isRegistryEntry = (e: unknown[]) =>
   e.length === 4 && typeof e[0] === "string" && e[1] === "" && typeof e[2] === "object" && typeof e[3] === "string";
 
-const [basePath, newPath, ...fixed] = process.argv.slice(2);
+const [basePath, newPath, ...targets] = process.argv.slice(2);
 if (!basePath || !newPath) {
-  console.error("usage: bun-lock-age.ts <base.lock> <new.lock> [<fixed package>...]");
+  console.error("usage: bun-lock-age.ts <base.lock> <new.lock> [<name@version>...]");
   process.exit(2);
 }
 const minAge = Number(process.env.MIN_AGE_SECONDS ?? 259200);
 const registry = (process.env.NPM_REGISTRY ?? "https://registry.npmjs.org").replace(/\/$/, "");
 const now = Number(process.env.NOW_EPOCH ?? Math.floor(Date.now() / 1000));
-const exempt = new Set(fixed);
+const exempt = new Set(targets);
 
 const had = new Set(Object.values((await readLock(basePath)).packages).map((e) => e[0]));
 const added = new Map<string, unknown[]>();
@@ -60,8 +62,8 @@ const times = new Map<string, Record<string, string>>();
 for (const [id, e] of [...added].sort(([a], [b]) => a.localeCompare(b))) {
   const name = idName(id);
   const version = idVersion(id);
-  if (exempt.has(name)) {
-    console.log(`OK    ${id} — an advisory package this fix clears, exempt`);
+  if (exempt.has(id)) {
+    console.log(`OK    ${id} — the lowest safe release of a package this fix clears, exempt`);
     continue;
   }
   if (!isRegistryEntry(e)) {
