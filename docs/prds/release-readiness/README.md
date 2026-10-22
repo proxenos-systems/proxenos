@@ -1631,6 +1631,9 @@ registered in `results/evidence-registry.json`.)*
     is ONE line naming the opt-in (INFO; WARN as root) and the caveats, the
     AppArmor restriction included, are `proxenos-doctor sandbox`'s; with the
     key set, the reporting above holds unchanged.
+    Superseded in part by release-readiness T7h, 2026-10-21: the relabel holds
+    unless proxd's label is exactly `proxd (unconfined)`, and the hint names
+    the shipped profile, a user's own `proxd` profile and the sysctl.
   - **Root mode** is unsupported for this release and WARNs so at every
     start (`future/0248`, `future/0276`).
   - **The privilege audit and root-mode docs** are

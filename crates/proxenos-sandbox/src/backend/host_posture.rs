@@ -362,8 +362,9 @@ pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> Str
              (and for anything running as you that replaces that binary)",
             p.display()
         ),
-        None => "an AppArmor profile for proxd allowing `userns` (Proxenos ships one as \
-                 `assets/apparmor/proxd`), then restart proxd"
+        None => "an AppArmor profile for proxd allowing `userns` (Proxenos ships one: \
+                 `usr/share/proxenos/apparmor/proxd` inside the AppImage, or \
+                 `assets/apparmor/proxd` in its source), then restart proxd"
             .to_string(),
     };
     format!(

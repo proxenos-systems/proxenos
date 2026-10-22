@@ -319,7 +319,7 @@ probed:
 A rootless host on Landlock ABI 1–2, or under the AppArmor userns restriction
 without the shipped profile, still runs, with the caveat WARNed once at startup.
 Under the restriction without it, a create that then fails inside libcontainer
-is refused `unavailable` with a hedged "likely cause" and both fixes, and its
+is refused `unavailable` with a hedged "likely cause" and the fixes, and its
 detail goes to the log. The rows marked "not probed" still fail late, as `internal`.
 
 ### Root mode: UNSUPPORTED in this release
