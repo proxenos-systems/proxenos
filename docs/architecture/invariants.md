@@ -1376,11 +1376,7 @@ See also `docs/architecture/sandboxing.md`,
   attempts that issued nothing (nothing addressable) leave the reason to the
   destroy hint or `Graceful`. A `destroy()` between attempts owns the row as
   above and the supervisor's later observation is the silent loser: one
-  terminal writer throughout. Three residuals stay Open in `future/0118`: the
-  pidfd arm treats an `AsyncFd::readable` error as an exit without an
-  observation, and the Windows (`windows_uvm_supervisor_task.rs`) and macOS
-  (`vm_supervisor_task.rs`) wall-clock arms still finalize on an unconfirmed
-  stop. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
+  terminal writer throughout. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
   (kill failed, live init at the bound, nothing addressable, `/proc` unreadable),
   `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
   `destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row` and
@@ -1390,6 +1386,54 @@ See also `docs/architecture/sandboxing.md`,
   `the_wall_clock_grace_waits_only_after_a_sigterm`,
   `the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed`,
   `wall_clock_retry_backoff_table`, and the live `wall_clock_terminates`.
+  **The macOS (AVF) and Windows (HCS) supervisors follow the same rule**
+  (`future/0118`, ruled 2026-10-21). Each attempt takes the gate and rechecks the
+  claim. Only an observed stop closes the row: on AVF, `stop()` returning `Ok` (it
+  polled `Stopped`); on HCS, the helper's `shutdown_uvm` `Ok`, the reply
+  `destroy()` already treats as the observation. An unconfirmed attempt records
+  and releases NOTHING (the entry, the attribution, the pending maps, the egress
+  policy, and on HCS the harness image's lock and ACE). It logs one WARN, releases
+  the gate and retries on the shared `wall_clock_retry_backoff` (10 s, doubling to
+  a 300 s cap, without limit) until a stop is observed or `destroy()` claims. HCS
+  flushes the harness image before every attempt, outside the gate, and its
+  confirmed stop aborts the UVM's accept loops. On AVF a VM that entered `Paused`
+  is stopped the same way; while a stop is being enforced, `Paused` is not
+  terminal to the state poll. A close the AVF supervisor records follows one
+  precedence: the `Error` state (`BackendError("avf error state")`), then the
+  Paused reason if a Paused VM started the stop, then `WallClockExceeded` if any
+  attempt SENT the stop (a dispatched stop not seen `Stopped` in time; once sent,
+  always sent), else `Graceful`.
+  Accepted residuals:
+  - HCS: the observation is only as truthful as the helper. It replies `Ok` when
+    both HCS stop calls failed (`owed/release-readiness/t6/04`).
+  - HCS: a crashed helper's handle close only starts the teardown, so a retry's
+    "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
+    The window is about the retry delay plus the helper's restart; it is
+    unmeasured.
+  - HCS: a helper that accepts and never answers parks the supervisor, and any
+    `destroy()`, under the gate. There is no helper-call timeout (`future/0090`;
+    0118's timeout acceptance is descoped by the operator's ruling).
+  - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
+    reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
+    queue answers.
+  - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
+    without an observation. That error fires only when tokio's I/O driver shuts
+    down (daemon exit), whose row write needs the same runtime, and the next
+    start's reconcile orphans every Linux survivor.
+  Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
+  (refused, closed without a response, nothing listening),
+  `repeated_hcs_wall_clock_attempts_close_the_row_once`,
+  `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row`,
+  `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (an ordering
+  pin), `an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active`,
+  `repeated_avf_wall_clock_attempts_close_the_row_once`,
+  `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`,
+  `a_destroy_claim_between_avf_attempts_owns_the_row` (the destroy side pinned at
+  the gate: an unsigned test builds no AVF VM),
+  `a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason`,
+  `a_vm_paused_at_the_wall_clock_records_the_paused_reason`,
+  `wall_clock_retry_backoff_table` (now on every lane), and the live
+  `vm_wall_clock_exit_cancels_agent_listener`.
   The oom counter is sampled BEFORE the `ExitGate` mutex is awaited
   (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
   as its teardown takes, and the emptied cgroup

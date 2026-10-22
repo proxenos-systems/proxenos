@@ -49,7 +49,7 @@
 
 <!-- owed/release-readiness/t7/23: unfiled -->
 
-<!-- owed/release-readiness/t7/24: unfiled -->
+**[24](./24-the-hcs-harness-image-release-blocks-an-async-worker.md)** The HCS harness image's release blocks an async worker — Owed · defect · low · fix-optimization.
 
 <!-- owed/release-readiness/t7/25: unfiled -->
 
