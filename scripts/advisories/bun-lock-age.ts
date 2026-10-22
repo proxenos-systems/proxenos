@@ -106,9 +106,19 @@ for (const [key, e] of changed) {
     continue;
   }
   const meta = e[2] as Manifest;
-  const forged = (["dependencies", "optionalDependencies"] as const).filter(
-    (f) => canon(meta[f] ?? {}) !== canon(manifest[f] ?? {}),
-  );
+  // A registry manifest may list an optional dependency under BOTH
+  // dependencies and optionalDependencies (dompurify@3.4.17 does); bun
+  // writes it once, as optional. So `dependencies` is compared with the
+  // optional names removed on both sides; a forged extra still differs.
+  const own = (m: Manifest) => {
+    const d = { ...((m.dependencies ?? {}) as Record<string, string>) };
+    for (const k of Object.keys(m.optionalDependencies ?? {})) delete d[k];
+    return d;
+  };
+  const forged = [
+    canon(own(meta)) !== canon(own(manifest)) && "dependencies",
+    canon(meta.optionalDependencies ?? {}) !== canon(manifest.optionalDependencies ?? {}) && "optionalDependencies",
+  ].filter((f): f is string => typeof f === "string");
   if (forged.length) {
     fail(`${key}: ${id} — ${forged.join(" and ")} differ from the registry's`);
     continue;

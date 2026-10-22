@@ -111,19 +111,23 @@ AGE="$PWD/scripts/advisories/bun-lock-age.ts"
 NOW=1792929600 # 2026-10-26T12:00:00Z
 DP_OPT='{"@types/trusted-types":"^2.0.7"}'
 mkdir -p "$T/npm"
-# release <name> <version> <seconds before NOW> <integrity> [optionalDependencies json]:
+# release <name> <version> <seconds before NOW> <integrity> [optionalDependencies json] [dependencies json]:
 # add one version to the fake packument, matching what lock() writes for it.
 release() {
   local f="$T/npm/${1//\//%2f}"
   [ -s "$f" ] || echo '{"time":{},"versions":{}}' >"$f"
-  jq --arg v "$2" --arg t "$(jq -nr --argjson s "$((NOW - $3))" '$s | todateiso8601')" --arg i "$4" --argjson o "${5:-null}" \
-    '.time[$v] = $t | .versions[$v] = ({dist: {integrity: $i}} + (if $o then {optionalDependencies: $o} else {} end))' "$f" >"$f.new" && mv "$f.new" "$f"
+  jq --arg v "$2" --arg t "$(jq -nr --argjson s "$((NOW - $3))" '$s | todateiso8601')" --arg i "$4" \
+    --argjson o "${5:-null}" --argjson d "${6:-null}" \
+    '.time[$v] = $t | .versions[$v] = ({dist: {integrity: $i}} + (if $o then {optionalDependencies: $o} else {} end) + (if $d then {dependencies: $d} else {} end))' \
+    "$f" >"$f.new" && mv "$f.new" "$f"
 }
 release devalue 5.9.0 $((400 * 86400)) sha512-D5.9.0==
 release devalue 5.9.3 $((10 * 86400)) sha512-D5.9.3==
 release devalue 5.9.4 $((1 * 86400)) sha512-D5.9.4==
 release dompurify 3.4.13 $((400 * 86400)) sha512-E3.4.13== "$DP_OPT"
 release dompurify 3.4.16 3600 sha512-E3.4.16== "$DP_OPT"
+# The real dompurify@3.4.17 shape: the optional dependency repeated under dependencies.
+release dompurify 3.4.17 3600 sha512-E3.4.17== "$DP_OPT" "$DP_OPT"
 release trusted-helper 1.0.0 $((3 * 86400)) sha512-G==
 release trusted-helper 1.0.1 $((3 * 86400 - 1)) sha512-G==
 age() { NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" "$BUN" "$AGE" "$T/base.lock" "$@"; }
@@ -149,6 +153,10 @@ a_forged_same_version() { DP_EXTRA_DEP=', "attacker-pkg": "*"' lock "$T/a.lock" 
   refuses "FAIL  dompurify: dompurify@3.4.13 — optionalDependencies differ from the registry's" age "$T/a.lock"; }
 a_forged_integrity() { lock "$T/a.lock" 5.9.3 3.4.13 && sed -i.bak 's/sha512-D5.9.3==/sha512-EVIL==/' "$T/a.lock" &&
   refuses "FAIL  devalue: devalue@5.9.3 — integrity differs from the registry's" age "$T/a.lock"; }
+a_dup_optional() { lock "$T/a.lock" 5.9.0 3.4.17 && age "$T/a.lock" dompurify@3.4.17 >"$T/g.out" &&
+  grep -q "OK    dompurify: dompurify@3.4.17 — matches the registry" "$T/g.out"; }
+a_dup_optional_forged() { DP_EXTRA_DEP=', "attacker-pkg": "*"' lock "$T/a.lock" 5.9.0 3.4.17 &&
+  refuses "FAIL  dompurify: dompurify@3.4.17 — optionalDependencies differ" age "$T/a.lock" dompurify@3.4.17; }
 a_unchanged() { age "$T/base.lock" >"$T/g.out" && grep -qx "OK    no package entry changed" "$T/g.out"; }
 row "age: a 10-day-old release added -> pass" a_old
 row "age: a 1-day-old release added -> refused" a_young
@@ -163,6 +171,8 @@ row "age: an added entry off the default registry -> refused, even when exempt" 
 row "registry: a forged dependency list on the fixed release -> refused, even when exempt" a_forged_deps
 row "registry: a forged dependency list on an unchanged version -> refused" a_forged_same_version
 row "registry: a forged integrity -> refused" a_forged_integrity
+row "registry: an optional dependency the registry repeats under dependencies (dompurify@3.4.17) -> pass" a_dup_optional
+row "registry: that shape with a forged extra optional dependency -> still refused" a_dup_optional_forged
 row "age: nothing changed -> pass, says so" a_unchanged
 
 # ---- the MAJOR's shape end to end: a swap + a forged list ------------------
