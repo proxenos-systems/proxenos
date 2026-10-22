@@ -271,6 +271,9 @@ mod run_loop {
                     }
                 }
                 _ = tick.tick() => {
+                    // The ceiling heal first, so a member it removes is swept
+                    // by this tick (release-readiness T8 D2(b)).
+                    state.reevaluate(crate::boot::now_unix());
                     // Periodic re-sweep against the installed set — every
                     // tick, never only on change (the admit-vs-register race).
                     if let Some(service) = &relay_service {
@@ -513,6 +516,9 @@ mod run_loop {
                 }
                 _ = tick.tick() => {
                     let now = crate::boot::now_unix();
+                    // The ceiling heal first, per slot, so a member it removes
+                    // is swept by this tick (release-readiness T8 D2(b)).
+                    registry.reevaluate(now);
                     let swept = registry.sweep(relay_service.clients(), now);
                     if swept.iter().any(|s| s.found) {
                         tracing::info!(count = swept.len(), "periodic re-sweep disconnected connection(s)");
@@ -534,6 +540,27 @@ mod run_loop {
     #[cfg(test)]
     mod tests {
         use std::path::PathBuf;
+
+        /// The ceiling heal's tick wiring (release-readiness T8 D2(b)): both
+        /// run loops — `run` and `run_hosted` — re-evaluate on every tick,
+        /// BEFORE that tick's sweep. Scraped, because no test rig runs the
+        /// loops; the heal itself is pinned in `store` and `slots`.
+        #[test]
+        fn both_tick_arms_reevaluate_before_they_sweep() {
+            let src = include_str!("lib.rs");
+            let arms: Vec<&str> = src
+                .split(concat!("_ = tick", ".tick() => {"))
+                .skip(1)
+                .map(|arm| &arm[..arm.find("sweep(").expect("each tick arm sweeps")])
+                .collect();
+            assert_eq!(arms.len(), 2, "the single-mesh and the hosted tick arm");
+            for arm in arms {
+                assert!(
+                    arm.contains(".reevaluate("),
+                    "a tick arm sweeps without re-evaluating first:{arm}"
+                );
+            }
+        }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};
 

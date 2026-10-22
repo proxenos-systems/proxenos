@@ -10,11 +10,13 @@
 (`crates/proxenos-mesh-cert/src/lib.rs`, the drop arm). That happens before
 the per-cert revocation skip and the keep-first duplicate skip, because a
 refused cert yields no payload to check. When the clock later admits such a
-cert, the seat's heal (`SupervisorCore::heal_ceiling_drops`) rebuilds the set
-from the same bytes. The rebuilt cert is then skipped as revoked, or as a
-LATER duplicate of an admitted `device_uuid`, so membership is unchanged. The
-heal still writes one `mesh.snapshot_installed{source=reevaluate}` row at the
-unchanged epoch.
+cert, the heal (the install gate's same-bytes re-evaluate: the seat's
+`SupervisorCore::reevaluate`, and since T8 D2(b) the relay's
+`AgoraState::reevaluate`) rebuilds the set from the same bytes. The rebuilt
+cert is then skipped as revoked, or as a LATER duplicate of an admitted
+`device_uuid`, so membership is unchanged. A seat's heal still writes one
+`mesh.snapshot_installed{source=reevaluate}` row at the unchanged epoch; a
+relay's logs `snapshot_installed` and pushes the unchanged epoch.
 
 Bounds: one row per such cert, at most once per epoch: the rebuild clears the
 record, so the heal is never due again for it. In these two cases nothing is
