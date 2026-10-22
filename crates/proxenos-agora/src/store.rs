@@ -39,7 +39,8 @@
 //! observability-contract idiom; agora-side events are an operational
 //! stream, never a seat's tamper-evident chain).
 
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 
 use proxenos_ipc::MeshId;
 use proxenos_mesh::coord::NodeAddr;
@@ -63,11 +64,41 @@ pub enum IngestSource {
 
 impl std::fmt::Display for IngestSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl IngestSource {
+    fn as_str(self) -> &'static str {
         match self {
-            Self::Boot => write!(f, "boot"),
-            Self::Publish => write!(f, "publish"),
+            Self::Boot => "boot",
+            Self::Publish => "publish",
         }
     }
+}
+
+/// The `snapshot_installed` source string of the same-bytes re-evaluate
+/// ([`Intake::Reevaluate`]) — the seat's word for the same heal.
+const REEVALUATE_SOURCE: &str = "reevaluate";
+
+/// What the ONE install gate ([`AgoraState::gate`]) is handed — the seat's
+/// two intakes, on agora.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Intake<'a> {
+    /// Bytes an intake channel offers: verify, then install-iff-greater.
+    Offer {
+        /// The candidate bytes.
+        bytes: &'a [u8],
+        /// The channel (log attribution).
+        source: IngestSource,
+    },
+    /// The same-bytes re-evaluate (release-readiness T8 D2(b), closing
+    /// `owed/release-readiness/t8/03`): re-verify the gate's OWN installed
+    /// bytes at the gate's clock, so a cert dropped for the member-cert
+    /// ceiling is admitted once this box's clock admits it. It carries no
+    /// bytes on purpose: it can never install anything but what is already
+    /// installed.
+    Reevaluate,
 }
 
 /// Outcome of one pass through the install gate.
@@ -136,6 +167,9 @@ pub struct AgoraState {
     /// the expensive part, and holding a lock across it would serialize
     /// signature checks for no benefit.
     install: Mutex<()>,
+    /// The installed epoch whose re-evaluate refused: never retried until a
+    /// newer install, so a refusal costs one WARN, not one per tick.
+    reevaluate_refused: Mutex<Option<u64>>,
 }
 
 impl AgoraState {
@@ -158,6 +192,7 @@ impl AgoraState {
             installed,
             coord,
             install: Mutex::new(()),
+            reevaluate_refused: Mutex::new(None),
         }
     }
 
@@ -259,22 +294,104 @@ impl AgoraState {
         floor: u64,
         require_self_included: Option<[u8; 32]>,
     ) -> InstallOutcome {
+        self.gate(
+            Intake::Offer { bytes, source },
+            floor,
+            require_self_included,
+            crate::boot::now_unix(),
+        )
+    }
+
+    /// The ceiling heal on agora: the gate's same-bytes
+    /// `Intake::Reevaluate` at `now`. Both tick loops drive it (a hosted
+    /// relay through [`MeshSlot`](crate::slots::MeshSlot), per slot). Silent
+    /// [`AlreadyCurrent`](InstallOutcome::AlreadyCurrent) unless the installed
+    /// set holds a ceiling drop that `now` would admit.
+    pub fn reevaluate(&self, now: u64) -> InstallOutcome {
+        self.gate(Intake::Reevaluate, 0, None, now)
+    }
+
+    /// THE gate behind every entrance. An [`Intake::Offer`] is
+    /// [`install_gated`](Self::install_gated)'s contract. An
+    /// [`Intake::Reevaluate`] runs only while the installed set holds a cert
+    /// dropped for the member-cert ceiling that `now` would admit
+    /// ([`AuthorizedSet::ceiling_heal_due`]): it re-verifies the INSTALLED
+    /// bytes at `now` and commits the result at the unchanged epoch, the set a
+    /// fresh boot at `now` builds from those bytes (a cert that EXPIRED since
+    /// the install drops in the same pass). Its decision is taken under the
+    /// `install` mutex like an offer's: the bytes it verified must still be
+    /// the installed bytes (a byte compare, never an epoch compare), at the
+    /// same epoch. The floor, the self-inclusion clause and the
+    /// already-current check are an offer's: the re-evaluate brings no new
+    /// bytes to floor, no publisher to include, and is by definition the
+    /// installed bytes. A refused rebuild keeps the set, WARNs, and latches
+    /// its epoch until a newer install. `now` is the clock for every
+    /// cert-validity check.
+    pub(crate) fn gate(
+        &self,
+        intake: Intake<'_>,
+        floor: u64,
+        require_self_included: Option<[u8; 32]>,
+        now: u64,
+    ) -> InstallOutcome {
+        // `heal_epoch` is the epoch a re-evaluate found heal-due; its bytes are
+        // read as one pair with that epoch, and it commits only at that epoch.
+        // Publishes run concurrently here, so the set, the bytes and the
+        // commit are each read separately and must all name the same epoch.
+        let (bytes, source, heal_epoch) = match intake {
+            Intake::Offer { bytes, source } => (Cow::Borrowed(bytes), Some(source), 0),
+            Intake::Reevaluate => {
+                let epoch = {
+                    let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
+                    if !set.ceiling_heal_due(now) {
+                        return InstallOutcome::AlreadyCurrent { epoch: set.epoch() };
+                    }
+                    set.epoch()
+                };
+                let latched = *self
+                    .reevaluate_refused
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let installed = self
+                    .installed
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                match &installed.bytes {
+                    Some(bytes) if installed.epoch == epoch && latched != Some(epoch) => {
+                        (Cow::Owned(bytes.clone()), None, epoch)
+                    }
+                    _ => {
+                        return InstallOutcome::AlreadyCurrent {
+                            epoch: installed.epoch,
+                        };
+                    }
+                }
+            }
+        };
+        let refuse_reevaluate = |reason: String| {
+            tracing::warn!(target: "agora", epoch = heal_epoch, reason = %reason, "snapshot_reevaluate_refused");
+            *self
+                .reevaluate_refused
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(heal_epoch);
+            InstallOutcome::Invalid { reason }
+        };
         let candidate = match crate::boot::verify_snapshot_bytes(
             self.coord.authority(),
-            bytes,
+            &bytes,
             self.policy,
+            now,
         ) {
             Ok(c) => c,
             Err(e) => {
                 let reason = e.to_string();
+                let Some(source) = source else {
+                    return refuse_reevaluate(reason);
+                };
                 tracing::warn!(target: "agora", source = %source, reason = %reason, "snapshot_rejected");
                 return InstallOutcome::Invalid { reason };
             }
         };
-
-        // Everything from here to the push is ONE install (byzantion/10.4a):
-        // the decision and both commits, so concurrent publishes cannot
-        // interleave their writes. See the field's docs.
 
         // Everything from here to the push is ONE install (byzantion/10.4a):
         // the decision and both commits, so concurrent publishes cannot
@@ -283,6 +400,32 @@ impl AgoraState {
         // decision — otherwise two racing strangers could both observe an
         // empty slot.
         let _install = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+
+        let Some(source) = source else {
+            let still_installed = self
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .bytes
+                .as_deref()
+                == Some(&*bytes);
+            let cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
+            if !still_installed || cur.epoch() != heal_epoch {
+                // A newer install landed since the reads; it verified at its
+                // own clock, so there is nothing left to heal.
+                return InstallOutcome::AlreadyCurrent { epoch: cur.epoch() };
+            }
+            // The installed bytes ARE the installed epoch's; anything else
+            // means the two slots skewed, and the heal must not paper over it.
+            if candidate.epoch() != cur.epoch() {
+                let (current, cand) = (cur.epoch(), candidate.epoch());
+                drop(cur);
+                return refuse_reevaluate(format!(
+                    "epoch skew: installed={current} candidate={cand}"
+                ));
+            }
+            return self.commit(cur, candidate, &bytes, REEVALUATE_SOURCE);
+        };
 
         // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
         // is empty; see the method docs.
@@ -313,58 +456,76 @@ impl AgoraState {
                 .installed
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            if installed.bytes.as_deref() == Some(bytes) {
+            if installed.bytes.as_deref() == Some(&*bytes) {
                 return InstallOutcome::AlreadyCurrent {
                     epoch: installed.epoch,
                 };
             }
         }
 
-        let (epoch, members, removed) = {
-            let mut cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
-            let installed = cur.epoch();
-            // Two rules, deliberately separate. A candidate strictly BELOW
-            // anything ever installed for this root is a replay (H3); a
-            // candidate not strictly newer than what IS installed is the
-            // ordinary install-iff-greater refusal. Folding them into one `<=`
-            // against `max(installed, floor)` permanently locks a returning
-            // mesh out of a slot recreated after a prune: there the installed
-            // epoch is 0 while the floor is the mesh's own live epoch, so its
-            // CURRENT snapshot refuses itself and nothing can ever fill the
-            // slot again. H3's threat is a revoked ex-member's retained
-            // snapshot, necessarily at an epoch strictly below the one that
-            // revoked them — `<` defeats it, and the `<=` bought only the
-            // honest refill's permanent denial.
-            if candidate.epoch() < floor || candidate.epoch() <= installed {
-                let cand = candidate.epoch();
-                // Honest in the refusal: report the effective bar the
-                // candidate failed, so a recreated slot names the remembered
-                // floor rather than its own 0. `installed`/`floor` ride the
-                // tracing line so the operator can tell the two rules apart.
-                let current = installed.max(floor);
-                drop(cur);
-                tracing::warn!(
-                    target: "agora",
-                    source = %source,
-                    current,
-                    candidate = cand,
-                    installed,
-                    floor,
-                    "snapshot_rollback_refused"
-                );
-                return InstallOutcome::RollbackRefused {
-                    current,
-                    candidate: cand,
-                };
-            }
-            let removed: Vec<[u8; 32]> = cur
-                .member_ids()
-                .filter(|id| !candidate.contains(id))
-                .copied()
-                .collect();
-            *cur = candidate;
-            (cur.epoch(), cur.len(), removed)
-        };
+        let cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
+        let installed = cur.epoch();
+        // Two rules, deliberately separate. A candidate strictly BELOW
+        // anything ever installed for this root is a replay (H3); a
+        // candidate not strictly newer than what IS installed is the
+        // ordinary install-iff-greater refusal. Folding them into one `<=`
+        // against `max(installed, floor)` permanently locks a returning
+        // mesh out of a slot recreated after a prune: there the installed
+        // epoch is 0 while the floor is the mesh's own live epoch, so its
+        // CURRENT snapshot refuses itself and nothing can ever fill the
+        // slot again. H3's threat is a revoked ex-member's retained
+        // snapshot, necessarily at an epoch strictly below the one that
+        // revoked them — `<` defeats it, and the `<=` bought only the
+        // honest refill's permanent denial.
+        if candidate.epoch() < floor || candidate.epoch() <= installed {
+            let cand = candidate.epoch();
+            // Honest in the refusal: report the effective bar the
+            // candidate failed, so a recreated slot names the remembered
+            // floor rather than its own 0. `installed`/`floor` ride the
+            // tracing line so the operator can tell the two rules apart.
+            let current = installed.max(floor);
+            drop(cur);
+            tracing::warn!(
+                target: "agora",
+                source = %source,
+                current,
+                candidate = cand,
+                installed,
+                floor,
+                "snapshot_rollback_refused"
+            );
+            return InstallOutcome::RollbackRefused {
+                current,
+                candidate: cand,
+            };
+        }
+        self.commit(cur, candidate, &bytes, source.as_str())
+    }
+
+    /// Commit a verified candidate: swap it in, record the installed bytes,
+    /// then log `snapshot_installed` and run the shared post-install hook. The
+    /// ONE tail behind both intakes, called under the `install` mutex.
+    ///
+    /// A re-evaluate pushes its UNCHANGED epoch too, unlike the seat's (which
+    /// only prunes its directory): agora's coord connections re-check
+    /// membership only on that signal, while a seat's tick sweep closes its
+    /// own. So a member the rebuild removes is closed the way an epoch
+    /// advance closes it, and a receiver's fetch answers not-newer.
+    fn commit(
+        &self,
+        mut cur: RwLockWriteGuard<'_, AuthorizedSet>,
+        candidate: AuthorizedSet,
+        bytes: &[u8],
+        source: &'static str,
+    ) -> InstallOutcome {
+        let removed: Vec<[u8; 32]> = cur
+            .member_ids()
+            .filter(|id| !candidate.contains(id))
+            .copied()
+            .collect();
+        *cur = candidate;
+        let (epoch, members) = (cur.epoch(), cur.len());
+        drop(cur);
 
         {
             let mut installed = self
@@ -375,6 +536,8 @@ impl AgoraState {
             installed.epoch = epoch;
         }
 
+        // Display, not the bare `&str`: the journal prints a str field through
+        // Debug (quoted), and these lines are parsing-stable (`source=publish`).
         tracing::info!(target: "agora", source = %source, epoch, members, "snapshot_installed");
         // The shared post-install hook: prune the advisory directory to
         // current members, then push — receivers (live coord connections)
@@ -766,5 +929,413 @@ mod tests {
             IngestSource::Publish,
         );
         assert!(!rx.has_changed().unwrap());
+    }
+
+    // The same-bytes re-evaluate (release-readiness T8 D2(b), t8/03).
+
+    const CEILING_SECS: u64 = proxenos_mesh_cert::MEMBER_CERT_MAX_REMAINING_LIFE_SECS
+        + proxenos_mesh_cert::MEMBER_CERT_CLOCK_SKEW_SECS;
+
+    fn cert_expiring(
+        root: &MeshRoot,
+        id: [u8; 32],
+        device: &str,
+        not_after: u64,
+    ) -> proxenos_mesh_cert::DeviceCert {
+        let mut p = payload(id, device);
+        p.not_after_unix = not_after;
+        root.mint(p).unwrap()
+    }
+
+    /// Offer `bytes` at an injected clock (the boot file's channel).
+    fn offer_at(state: &AgoraState, bytes: &[u8], now: u64) -> InstallOutcome {
+        state.gate(
+            Intake::Offer {
+                bytes,
+                source: IngestSource::Boot,
+            },
+            0,
+            None,
+            now,
+        )
+    }
+
+    fn members_of(state: &AgoraState) -> Vec<[u8; 32]> {
+        let mut v: Vec<[u8; 32]> = state.shared.read().unwrap().member_ids().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// The t8/03 pin: a relay whose clock ran behind refuses a cert at install,
+    /// then admits it once its clock moves — from the SAME installed bytes, at
+    /// the SAME epoch, with the unchanged epoch pushed to subscribers.
+    #[test]
+    fn a_relay_heals_a_ceiling_drop_on_the_same_bytes() {
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let now = crate::boot::now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                idv[0],
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            // An hour past the ceiling at `now`: the signer's clock leads ours.
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        let state = state_for(&root);
+        assert!(matches!(
+            offer_at(&state, &snap, now),
+            InstallOutcome::Installed { .. }
+        ));
+        assert!(!state.is_member(&idv[1]), "refused at install");
+        let mut rx = state.subscribe();
+        let _ = *rx.borrow_and_update();
+
+        assert!(matches!(
+            state.reevaluate(now + 3599),
+            InstallOutcome::AlreadyCurrent { epoch: 1 }
+        ));
+        assert!(!state.is_member(&idv[1]));
+        assert!(!rx.has_changed().unwrap(), "not due: nothing pushed");
+
+        match state.reevaluate(now + 3600) {
+            InstallOutcome::Installed {
+                epoch,
+                members,
+                removed,
+            } => {
+                assert_eq!((epoch, members), (1, 2));
+                assert!(removed.is_empty());
+            }
+            other => panic!("expected the heal, got {other:?}"),
+        }
+        assert!(state.is_member(&idv[1]), "healed");
+        assert_eq!(state.epoch(), 1, "no new epoch");
+        assert_eq!(
+            state.installed.read().unwrap().bytes.as_deref(),
+            Some(snap.as_slice()),
+            "the same installed bytes"
+        );
+        assert!(rx.has_changed().unwrap(), "the unchanged epoch is pushed");
+        assert_eq!(*rx.borrow_and_update(), 1);
+
+        // Healed: nothing left to re-verify.
+        assert!(matches!(
+            state.reevaluate(now + 7200),
+            InstallOutcome::AlreadyCurrent { epoch: 1 }
+        ));
+    }
+
+    /// The README's lockout: a relay that boots before time sync drops every
+    /// member at the boot install, and heals from the boot bytes on the first
+    /// tick with a corrected clock — no restart, no new epoch.
+    #[test]
+    fn a_relay_booted_before_clock_sync_heals_when_the_clock_corrects() {
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let members = [
+            (idv[0], "00000000-0000-4000-8000-0000000000e1"),
+            (idv[1], "00000000-0000-4000-8000-0000000000e2"),
+        ];
+        let snap = snapshot_bytes(&root, 1, &members, &[]);
+        let state = state_for(&root);
+        // A 1970 clock: every 30-day cert is decades past the ceiling.
+        assert!(matches!(
+            offer_at(&state, &snap, 1_000),
+            InstallOutcome::Installed { members: 0, .. }
+        ));
+        assert!(state.membership_is_empty());
+        assert!(matches!(
+            state.reevaluate(crate::boot::now_unix()),
+            InstallOutcome::Installed { members: 2, .. }
+        ));
+        assert_eq!(members_of(&state).len(), 2);
+    }
+
+    /// The heal rebuilds at the new clock, so a cert that EXPIRED since the
+    /// install drops in the same pass and is reported in `removed` (the
+    /// sweeps' kill list).
+    #[test]
+    fn a_relay_heal_drops_a_cert_that_expired_since_the_install() {
+        let root = MeshRoot::generate();
+        let idv = ids(3);
+        let now = crate::boot::now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                idv[0],
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 60,
+            ),
+            cert_expiring(
+                &root,
+                idv[2],
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        let state = state_for(&root);
+        offer_at(&state, &snap, now);
+        assert!(state.is_member(&idv[1]));
+        match state.reevaluate(now + 3600) {
+            InstallOutcome::Installed { removed, .. } => assert_eq!(removed, vec![idv[1]]),
+            other => panic!("expected the heal, got {other:?}"),
+        }
+        assert!(state.is_member(&idv[2]) && !state.is_member(&idv[1]));
+    }
+
+    /// The re-evaluate builds exactly the set a fresh relay builds from the
+    /// same bytes at the same clock.
+    #[test]
+    fn a_relay_reevaluate_equals_a_fresh_install_at_the_same_clock() {
+        let root = MeshRoot::generate();
+        let idv = ids(4);
+        let now = crate::boot::now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                idv[0],
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+            cert_expiring(
+                &root,
+                idv[2],
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 60,
+            ),
+            cert_expiring(
+                &root,
+                idv[3],
+                "00000000-0000-4000-8000-0000000000e4",
+                now + 30 * 86_400,
+            ),
+        ];
+        let snap = root
+            .sign_snapshot(1, &certs, &["00000000-0000-4000-8000-0000000000e4"])
+            .unwrap()
+            .encode_to_vec();
+        let healed = state_for(&root);
+        offer_at(&healed, &snap, now);
+        assert!(matches!(
+            healed.reevaluate(now + 3600),
+            InstallOutcome::Installed { .. }
+        ));
+        let fresh = state_for(&root);
+        offer_at(&fresh, &snap, now + 3600);
+        assert_eq!(members_of(&healed), members_of(&fresh));
+        assert_eq!(members_of(&healed), {
+            let mut v = vec![idv[0], idv[1]];
+            v.sort_unstable();
+            v
+        });
+        assert_eq!(healed.epoch(), fresh.epoch());
+    }
+
+    /// The re-evaluate is reachable only with the INSTALLED bytes: equal-epoch
+    /// NEW bytes stay refused by install-iff-greater while a heal is due.
+    #[test]
+    fn equal_epoch_new_bytes_stay_refused_while_a_relay_heal_is_due() {
+        let root = MeshRoot::generate();
+        let idv = ids(3);
+        let now = crate::boot::now_unix();
+        let own = cert_expiring(
+            &root,
+            idv[0],
+            "00000000-0000-4000-8000-0000000000e1",
+            now + 30 * 86_400,
+        );
+        let over = cert_expiring(
+            &root,
+            idv[1],
+            "00000000-0000-4000-8000-0000000000e2",
+            now + CEILING_SECS + 3600,
+        );
+        let snap = root
+            .sign_snapshot(1, &[own.clone(), over.clone()], &[])
+            .unwrap()
+            .encode_to_vec();
+        let other = root
+            .sign_snapshot(
+                1,
+                &[
+                    own,
+                    over,
+                    cert_expiring(
+                        &root,
+                        idv[2],
+                        "00000000-0000-4000-8000-0000000000e3",
+                        now + 30 * 86_400,
+                    ),
+                ],
+                &[],
+            )
+            .unwrap()
+            .encode_to_vec();
+        let state = state_for(&root);
+        offer_at(&state, &snap, now);
+        assert!(matches!(
+            state.gate(
+                Intake::Offer {
+                    bytes: &other,
+                    source: IngestSource::Publish,
+                },
+                0,
+                None,
+                now + 3600,
+            ),
+            InstallOutcome::RollbackRefused {
+                current: 1,
+                candidate: 1
+            }
+        ));
+        assert!(!state.is_member(&idv[1]));
+        assert!(matches!(
+            state.reevaluate(now + 3600),
+            InstallOutcome::Installed { .. }
+        ));
+        assert!(state.is_member(&idv[1]) && !state.is_member(&idv[2]));
+        assert_eq!(
+            state.installed.read().unwrap().bytes.as_deref(),
+            Some(snap.as_slice())
+        );
+    }
+
+    /// A healed cert colliding on a binding refuses the rebuild: the set is
+    /// kept and the epoch latched, so later ticks never re-verify those bytes;
+    /// a newer install clears the latch.
+    #[test]
+    fn a_refused_relay_heal_keeps_the_set_and_is_not_retried() {
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let now = crate::boot::now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                idv[0],
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 30 * 86_400,
+            ),
+            // The same EndpointId under a second device_uuid, over the
+            // ceiling: dropped (not a refusal) at install.
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e4",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+        let state = state_for(&root);
+        offer_at(&state, &snap, now);
+        let before = members_of(&state);
+        assert!(matches!(
+            state.reevaluate(now + 3600),
+            InstallOutcome::Invalid { .. }
+        ));
+        assert_eq!(*state.reevaluate_refused.lock().unwrap(), Some(1));
+        assert_eq!(members_of(&state), before, "set kept");
+
+        // The latch, not the bytes, stops the retry: installed bytes that
+        // WOULD rebuild cleanly at this epoch are never re-verified.
+        let clean = [
+            cert_expiring(
+                &root,
+                idv[0],
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e4",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        state.installed.write().unwrap().bytes =
+            Some(root.sign_snapshot(1, &clean, &[]).unwrap().encode_to_vec());
+        assert!(matches!(
+            state.reevaluate(now + 3600),
+            InstallOutcome::AlreadyCurrent { epoch: 1 }
+        ));
+        assert!(state.shared.read().unwrap().ceiling_heal_due(now + 3600));
+
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &[(idv[0], "00000000-0000-4000-8000-0000000000e1")],
+            &[],
+        );
+        assert!(matches!(
+            offer_at(&state, &snap2, now),
+            InstallOutcome::Installed { epoch: 2, .. }
+        ));
+        assert!(!state.shared.read().unwrap().ceiling_heal_due(u64::MAX));
+    }
+
+    /// The skew guard: installed bytes whose epoch is not the installed set's
+    /// refuse the heal (latched, set kept) rather than installing a different
+    /// epoch outside install-iff-greater.
+    #[test]
+    fn a_relay_heal_refuses_installed_bytes_of_another_epoch() {
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let now = crate::boot::now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                idv[0],
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            cert_expiring(
+                &root,
+                idv[1],
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+        ];
+        let state = state_for(&root);
+        offer_at(
+            &state,
+            &root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec(),
+            now,
+        );
+        state.installed.write().unwrap().bytes =
+            Some(root.sign_snapshot(2, &certs, &[]).unwrap().encode_to_vec());
+        assert!(matches!(
+            state.reevaluate(now + 3600),
+            InstallOutcome::Invalid { .. }
+        ));
+        assert_eq!(*state.reevaluate_refused.lock().unwrap(), Some(1));
+        assert_eq!(state.epoch(), 1);
+        assert!(!state.is_member(&idv[1]));
     }
 }

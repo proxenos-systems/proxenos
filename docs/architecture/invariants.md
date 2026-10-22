@@ -92,8 +92,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
   joined at byzantion/5.4 — an inbound coord publish that installs is the
   seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
-  release-readiness T8.3: the seat's same-epoch ceiling heal, installed rows
-  only); payload growth is append-only
+  release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
+  rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
+  per epoch); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -4410,12 +4411,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
   (equal/lower refused, the set kept). Its ONE same-epoch exception is the
-  member-cert ceiling heal (release-readiness T8.3): while the installed set
-  holds a cert dropped for the remaining-life ceiling and the clock would now
-  admit it, the supervisor rebuilds the set from the SAME installed bytes. No
-  new bytes, no epoch move; audited as `snapshot_installed{source=reevaluate}`;
-  a refused rebuild keeps the set and is not retried. Every other drop is
-  sticky until a newer epoch. Relays do not heal. **Mesh dispatch exists and is
+  member-cert ceiling heal (release-readiness T8.3; inside the gate since T8
+  D2(b)): the gate's same-bytes re-evaluate. While the installed set holds a
+  cert dropped for the remaining-life ceiling and the clock would now admit
+  it, the gate re-verifies the SAME installed bytes. The mode takes no bytes
+  and commits only while the installed bytes are byte-identical to those it
+  verified, at the unchanged epoch. No new bytes, no epoch move; audited as
+  `snapshot_installed{source=reevaluate}`; a refused rebuild keeps the set and
+  is not retried. It heals a clock that was BEHIND the signer's; a cert
+  dropped as expired (a clock that was ahead) and every other drop stay
+  sticky until a newer epoch. The relay heals the same way (§the base
+  coordinator). **Mesh dispatch exists and is
   envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
   connections carry presence, and — on `proxenos/a2a/1` only —
   envelope-gated dispatch: every a2a operation presents a signed capability
@@ -4568,7 +4574,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   per source — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
-  the chain never under-reports silently. Two of the three sources are
+  the chain never under-reports silently. The one exception is a refused
+  same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
+  T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
+  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
   `Publish` per stream) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
@@ -4735,7 +4744,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ORDINARY member (its own transport key + phone-signed cert; no root key, no
   other device's key) and serves the authority-keyed latest `SignedSnapshot`
   over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
-  and applies the caller-owned install-iff-greater — hygiene, not trust:
+  and applies the caller-owned install-iff-greater, with the seat's one
+  same-epoch exception, the same-bytes ceiling re-evaluate (release-readiness
+  T8 D2(b)): every sweep tick (single-mesh, and each hosted slot) re-verifies
+  the installed bytes once this box's clock admits a ceiling-dropped cert,
+  and pushes the unchanged epoch so coord connections re-check membership —
+  hygiene, not trust:
   consumers ALWAYS re-verify against their own pinned root under their own
   explicit policy (H9). Any member may publish (the artifact is
   self-authenticating). Push-on-change is a latency optimization, NEVER the

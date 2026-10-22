@@ -52,9 +52,10 @@ only cross-cutting rules.
   admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
   file-only, `verifier_policy` absent = Production.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
-  the last check) and DROPS a cert, never refuses a snapshot; a seat heals
-  a ceiling drop on the SAME installed bytes at the same epoch
-  (`source=reevaluate`), never re-verifying otherwise; relays don't heal.
+  the last check) and DROPS a cert, never refuses a snapshot; seats and
+  relays heal a ceiling drop (a clock that was behind) inside the install
+  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`),
+  never re-verifying otherwise; an expired drop stays sticky.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.
@@ -74,7 +75,8 @@ only cross-cutting rules.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
+  a refused re-evaluate's row is bounded by its per-epoch latch instead).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,

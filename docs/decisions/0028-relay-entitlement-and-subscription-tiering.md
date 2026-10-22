@@ -507,8 +507,9 @@ carries a note.
     - Free relays enforce the same ceiling, through binding rule 2's
       `verify_cert` call.
     - The hosted relay enforces the same ceiling, through the same
-      `verify_cert` (2026-10-21). It does not yet re-verify when its clock
-      corrects (`owed/release-readiness/t8/03`).
+      `verify_cert` (2026-10-21). Since release-readiness T8 D2(b) it
+      re-verifies when its clock corrects, as a seat does (a clock that was
+      behind; an expired drop stays sticky).
     - The ceiling lands before free admission.
 
 ### What changes in decisions 1–5 and 7

@@ -1002,11 +1002,14 @@ async fn install_gate_parity_across_personas() {
     // garbage/tampered/foreign-authority → Invalid; strictly-greater →
     // Installed; rollback and equal-epoch-different-bytes → refused;
     // byte-identical → the silent idempotent arm; greater again → Installed.
+    // `snap2` is minted once: the byte-identical case must replay these bytes,
+    // and a mint stamps `now_unix()` into `not_after`.
+    let snap2 = snap(2, false);
     let cases: Vec<(Vec<u8>, Class)> = vec![
         (b"not a snapshot".to_vec(), Class::Invalid),
         (tampered, Class::Invalid),
         (foreign, Class::Invalid),
-        (snap(2, false), Class::Installed(2)),
+        (snap2.clone(), Class::Installed(2)),
         (
             snap(1, false),
             Class::Rollback {
@@ -1021,7 +1024,7 @@ async fn install_gate_parity_across_personas() {
                 candidate: 2,
             },
         ),
-        (snap(2, false), Class::AlreadyCurrent(2)),
+        (snap2, Class::AlreadyCurrent(2)),
         (snap(3, false), Class::Installed(3)),
     ];
 
