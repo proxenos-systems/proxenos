@@ -306,9 +306,9 @@ change the outcome would teach the human to touch without reading.
 - **Custody consequence.** The PIN is held by the OS smart-card stack, the
   prompt program and, on Linux, the helper until its one VERIFY; never by
   proxd, and never on disk, with three exceptions: the prompt's register state
-  where the hard core limit is 0 and the crash handler ignores the limit, and
-  a crash of a prompter the helper does not start (pinentry-gnome3's
-  gcr-prompter, whose limit is the session's; `future/0305`), and, if an
+  where the hard core limit is 0 and the crash handler ignores the limit; a
+  crash of a prompter the helper does not start (pinentry-gnome3's
+  gcr-prompter, whose limit is the session's; `future/0305`); and, if an
   operator turns on pcscd's or libccid's APDU tracing (off by default; the
   runbook forbids it), the system journal (the code security review's S14).
 
