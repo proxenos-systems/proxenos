@@ -25,7 +25,7 @@
 
 **[11](./11-an-async-launch-mints-grants-after-its-session-closed.md)** an async launch mints live grants after its session closed — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/12: unfiled -->
+**[12](./12-a-pre-move-ssh-connection-wedges-new-dials.md)** a pre-move ssh connection wedges new dials — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/13: unfiled -->
 

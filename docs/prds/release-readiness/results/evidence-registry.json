@@ -44,6 +44,11 @@
       "id_pattern": "t13/\\d{2}",
       "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "
     },
+    "T8.3": {
+      "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
+      "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
+      "anchor": "*Close texts (2026-10-21, release-readiness/T8.3 — "
+    },
     "T7h": {
       "anchor": "*Close texts (2026-10-21, release-readiness/T7h — "
     }

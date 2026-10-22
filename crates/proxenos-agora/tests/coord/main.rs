@@ -112,7 +112,6 @@ fn assert_names_none(lines: &[String], ids: &[&[u8]]) {
     }
 }
 
-const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
 
@@ -124,7 +123,7 @@ fn payload(id: [u8; 32], device: &str) -> CertPayload {
         role: "member".to_string(),
         chain_depth: 1,
         allowed_routes: vec![],
-        not_after_unix: NEVER_EXPIRES,
+        not_after_unix: proxenos_agora::boot::now_unix() + 30 * 86_400,
         format_version: 0, // stamped by mint
         capability_pubkey: vec![],
         transport_key_kind: 0, // stamped by mint
@@ -153,7 +152,7 @@ fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
     AuthorizedSet::from_snapshot(
         &SignedSnapshot::decode(bytes).unwrap(),
         root_pub,
-        1_800_000_000,
+        proxenos_agora::boot::now_unix(),
         VerifierPolicy::AllowDevSoftware,
     )
     .unwrap()

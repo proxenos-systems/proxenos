@@ -605,6 +605,7 @@ mod tests {
                 ]),
                 epoch: 1,
                 relay_entries: vec![],
+                ceiling_dropped_not_after: vec![],
             },
             issuer_key: CapabilityKey::generate(),
             issuer_endpoint,
