@@ -27,7 +27,7 @@
 > (the typed-tool door, which reuses this attach point),
 > [future/0030](0030-terminal-pane-broker-env.md) (the interactive-broker
 > exception), `docs/architecture/invariants.md` §Credentials and §Sandboxing
-> (egress; the vsock port bullet).
+> (egress; the vsock port bullet),
 > [future/0166](0166-a-target-cannot-tell-which-sandbox-opened-an-ssh-stream.md)
 > (attribution at a seat a peer dials), ADR 0034 (runtime human approval).
 > **Owner:** founder
@@ -62,9 +62,11 @@ Properties a plan carries over:
 
 - **Client auth dies at every door,** as the inference endpoint strips it at
   ingress today. The guest holds a placeholder only so a CLI agrees to run.
-  The placeholder is worthless outside the sandbox, because attribution is
-  per sandbox by construction: the model the egress, inference and SSH-agent
-  doors already share.
+  The placeholder is worthless outside the sandbox, because the daemon
+  attributes each request to its sandbox and the guest asserts nothing, as on
+  the egress, inference and SSH-agent doors today (on the Linux container
+  tier, egress by a peer lookup on its shared socket, not at a per-sandbox
+  listener).
 - **Correct by construction.** A PROPOSED `BrokeredRequest` value is buildable
   only by the attach point, after the capability check and the binding match
   (the `CapabilityCheckPass` pattern), so no door can attach a credential any
@@ -80,8 +82,11 @@ Properties a plan carries over:
 - **A narrow credential where the provider allows one.** The attach point
   mints a down-scoped, short-lived upstream credential per sandbox (an
   installation token limited to named repositories and permissions; a cloud
-  session with a session policy) from the root credential it holds. That is
-  the SSH agent's pattern: proxd holds the key, and the guest gets operations.
+  session with a session policy) from the root credential it holds. The guest
+  gets operations, never the credential, as with the SSH agent; unlike the SSH
+  agent, whose keys stay in the operator's upstream agent and never enter
+  proxd (sandboxing.md), the attach point holds the root credential itself,
+  as the credential broker holds an inference key today.
 - **No redirect is followed with a credential attached.** The attach point's
   upstream client follows no redirect: a 3xx goes back to the guest as it
   came, and the guest's re-request to a host with no binding passes through
@@ -121,10 +126,10 @@ Properties a plan carries over:
   cross-seat Touch ID on that ground). Today a `human_in_loop` record is
   spendable only at the local agent door of the seat holding the factor, and
   the `proxenos/agent/1` tenant never prompts (invariants.md §Factor-signed
-  grant plane). Routing an approval to another seat's human stays an
-  EE-track question (the operator's direction of 2026-10-15). Whether the
-  credential's owner may approve at their own seat stays an open-product
-  question, settled with the attribution ruling.
+  grant plane). Any approval of a remote sandbox's request, whether routed to
+  another seat's human or given by the credential's owner at their own seat,
+  is an EE-track feature, not part of the open product before release (the
+  operator's directions of 2026-10-15 and 2026-10-21).
 
 ### Door 1 — a credentialed reverse proxy
 
@@ -253,8 +258,7 @@ These are the design's hypotheses, not facts:
 - "Ask" at the attach point: a fourth grant-plane enforcement point and an
   askable class beyond `ssh-signing` (the bindings bullet above).
 - A mesh binding's attribution and scope at the attaching seat, which sees
-  the dialing seat only (future/0166), and with it whether the credential's
-  owner may approve an "ask" at their own seat (the mesh bullet above).
+  the dialing seat only (future/0166).
 - Whether a credential binding on a brokered recipe is an exception to "a
   brokered recipe takes no credential" (future/0030 is the one today).
 - Which track this lands in.

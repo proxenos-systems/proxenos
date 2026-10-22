@@ -33,8 +33,8 @@ spec-in-waiting so the v1.x implementor doesn't re-derive the surface.
 `mitm_enabled` had **no runtime consumer** — the proxy never read it — so a harness that set
 it expecting interception would have silently received plaintext passthrough. v1.0 closes that
 latent surprise by **refusing** the mode at sandbox-create:
-`proxenos-kernel::sandbox_create::create_sandbox_in_process` (reached from
-`dispatch/sandbox.rs` → `handle_sandbox_create`), at the top of the
+`proxenos-kernel::sandbox_create::create_sandbox_in_process` (the create core
+behind both the wire create and `recipe_launch`), at the top of the
 `NetworkingMode::DnsAllowList` arm, rejects any policy with `mitm_enabled = true` with
 `bad_request` ("mitm_enabled is reserved for a future release and not supported in v1.0"),
 before the backend-availability guard. Host-independent, hermetically tested by
@@ -74,8 +74,8 @@ untouched — a grant carrying `mitm_enabled = true` is valid but inert.
   `NETWORK_DENIAL_REASONS` (`proxenos-audit/src/lib.rs`), reserved but never emitted.
 - **Splice hook:** the v1.0 proxy splices with `copy_bidirectional` in
   `proxenos-sandbox/src/egress/proxy.rs` (`serve`); MITM replaces that single call with a
-  conditional TLS-terminate-and-inspect path. Every backend shares `serve` (its one call
-  site is `egress/mod.rs`), so the engine lands in one place.
+  conditional TLS-terminate-and-inspect path. Every backend shares `serve`, so the engine
+  lands in one place.
 
 ## The deferred design (sketch for the v1.x implementor)
 
@@ -139,7 +139,7 @@ CLAUDE.md, and this note's deep-audit revisit trigger all stand until 0256's pla
 ## Pointers
 
 - Guardrail: `crates/proxenos-kernel/src/sandbox_create.rs` → `create_sandbox_in_process`
-  (DnsAllowList arm), reached from `dispatch/sandbox.rs` → `handle_sandbox_create`.
+  (DnsAllowList arm).
 - Guardrail test: `crates/proxenos-daemon/tests/integration/sandbox_e2e.rs` → case (d).
 - Splice point: `crates/proxenos-sandbox/src/egress/proxy.rs` → `serve` (`copy_bidirectional`).
 - Policy type + lattice: `crates/proxenos-capabilities/src/policy.rs`; proto: `…/codec.rs`.

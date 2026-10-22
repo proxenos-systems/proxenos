@@ -38,8 +38,10 @@
   and exec framing, and the guest needs a socket the harness can dial.
 - **Each call is checked and recorded.** Each call is capability-checked,
   attributed to the listener, and audited as a typed event. A binding marked
-  "ask" spends a grant-plane allowance with a human-in-loop approval, as
-  `ssh-signing` does.
+  "ask" would spend a grant-plane allowance with a human-in-loop approval, as
+  `ssh-signing` does; that is a normative change and one of future/0256's
+  open rulings (a fourth enforcement point, an askable class beyond
+  `ssh-signing`).
 
 ## Runtime choice
 
