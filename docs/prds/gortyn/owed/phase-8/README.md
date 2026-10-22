@@ -6,9 +6,9 @@
 
 **[01](./01-windows-moved-door-warning-never-fires.md)** the moved-door warning never fires on Windows — Owed · defect · low · later-phase.
 
-<!-- owed/gortyn/phase-8/02: unfiled -->
+**[02](./02-a-byte-range-lock-at-boot-refuses-startup-at-once.md)** a byte-range lock at boot refuses startup at once — Owed · defect · low · fix-optimization.
 
-<!-- owed/gortyn/phase-8/03: unfiled -->
+**[03](./03-the-policy-for-a-failed-audit-append.md)** the policy for a failed audit append — Owed · design-input · fix-optimization.
 
 <!-- owed/gortyn/phase-8/04: unfiled -->
 

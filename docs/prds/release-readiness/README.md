@@ -942,7 +942,11 @@ carries:
   ruled the same day — they ride W3's signing 2 if gortyn/8.0 has produced
   mjolnir's key before the manifest freeze, else a dedicated small grant
   signing within a week of 8.2 + 8.4 landing — never the December standing
-  renewal, which would push REL-7), the minor bump.
+  renewal, which would push REL-7), the minor bump. *(2026-10-21, Q6b
+  re-ruled, operator paraphrase: separate ceremonies are fine when W3's
+  signing can't be shared because the PBC team isn't in place yet, so
+  phase-8's records take a dedicated small signing. Records (a) and (b) rode
+  the 2026-10-15 signing at epoch 30 / grant seq 12.)*
 - **The successor phase, after the first release** (the original design's
   "8.5–8.7", now the unnumbered successor phase): the HCS agent door (HvSocket on the guest's port
   52007; fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey
