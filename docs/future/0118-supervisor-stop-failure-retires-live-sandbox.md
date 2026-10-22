@@ -1,18 +1,19 @@
 # future/0118 — supervisor stop failures can retire a sandbox that remains live
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** **Gate RELEASE** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux arm is fixed
-> (T7a, 2026-10-12; see the as-built at the end). Still open, owner the release-readiness
-> coordinator: the Windows arm (`windows_uvm_supervisor_task.rs` ignores `shutdown_uvm`'s
-> error; proof needs mjolnir: a helper refusal and a transport/timeout failure), the macOS arm
-> (`vm_supervisor_task.rs` ignores `stop_vm_async`'s error; needs a deterministic stop seam),
-> and the native-Linux pidfd arm's residual: an `AsyncFd::readable` error is treated as an exit
-> without an observation. On an Unaddressable target the native-Linux wall-clock arm records
-> nothing and retries (operator ruling 2026-10-12, "Use a) for the orphan case"); killing
-> through the held pidfd is deferred to future/0239.
+> **Resolved:** release-readiness T7 (2026-10-21) — every wall-clock arm (native Linux,
+> AVF, HCS) keeps the sandbox ACTIVE after an unconfirmed stop and retries; residuals
+> accepted or tracked (future/0090, owed/release-readiness/t6/04).
+> **Blocking:** Was **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux arm was fixed
+> at T7a (2026-10-12) and the macOS and Windows arms on 2026-10-21 (see the as-builts at the
+> end). On an Unaddressable target the native-Linux wall-clock arm records nothing and
+> retries (operator ruling 2026-10-12, "Use a) for the orphan case"); killing through the
+> held pidfd is deferred to future/0239. The Windows helper-call timeout is deferred to
+> future/0090 by the operator's ruling of 2026-10-21, and the native-Linux pidfd residual is
+> an accepted risk (invariants.md §Sandboxing, the `TerminationReason` bullet).
 > **First flagged:** PR #331 independent review, Q5 (2026-09-17); deferred explicitly during confirmation of the exit-path fixes.
 > **Owner:** founder
 
@@ -102,3 +103,18 @@ evidence shapes), `repeated_wall_clock_attempts_close_the_row_once_on_the_first_
 `wall_clock_retry_backoff_table`; the live `wall_clock_terminates` covers the
 confirming path. Proved to discriminate on odin by hand splice: the
 finalize-on-unconfirmed fall-through restored ⇒ the first three red.
+
+## As-built: the macOS and Windows arms (release-readiness, 2026-10-21)
+
+As-built (release-readiness, 2026-10-21): the macOS and Windows supervisors keep a sandbox
+ACTIVE after an unconfirmed stop and retry on T7a's shared backoff. On HCS a confirmed retry
+releases the harness image and aborts the accept loops; on AVF a later observation records by
+the ruled precedence. Deviation: the Windows timeout acceptance is deferred to future/0090 by
+ruling, and the pidfd residual is accepted. Proved to discriminate by splice (finalize-on-error
+restored): on mjolnir the first three HCS pins went red and the ordering pin stayed green; on
+mac-dev the five AVF pins went red; the Paused-arm, sticky-sent and accept-loop splices each
+turned their pins red.
+
+The rule, its residuals and its pins are in docs/architecture/invariants.md §Sandboxing (the
+`TerminationReason` bullet); the evidence record is
+docs/prds/release-readiness/results/T7i.jsonl (the PRD's T7i close texts).

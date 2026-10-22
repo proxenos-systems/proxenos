@@ -10,13 +10,17 @@
 > harness's TOOLS need: a `gh` token for GitHub's API, Hermes's messaging
 > gateway tokens (Telegram, Discord, Slack, WhatsApp, Signal). Today the only
 > paths are an operator typing the token into the guest, where it lands in
-> the harness folder in plaintext, or not having the feature.
+> the harness folder in plaintext (on Firecracker and HCS since 2026-10-20,
+> the recipe's harness image), or not having the feature.
 > **Trigger:** the dev-sandbox runbook needing `gh` (PR work from a sandbox),
 > or a Hermes deployment wanting its gateway.
 > **Related:** [future/0030](0030-terminal-pane-broker-env.md)
 > (the one exception), [future/0110](0110-ssh-certificates-user-and-host.md),
 > `docs/architecture/invariants.md` §Credentials, `harness-recipes.md` §Hermes
-> Agent.
+> Agent, [future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
+> (the HTTP-API half's direction since 2026-10-13),
+> [future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
+> (typed tools).
 
 ## What the demo showed
 
@@ -56,3 +60,38 @@ under an operator identity in `/harness/.gitconfig`; the push and the PR
 (panoptest#9) were done from the host after review
 (`docs/prds/gortyn/results/hermes-daily.md` §S3). A sandbox that opens its
 own PRs would need this item.
+
+## 2026-10-13: the direction is a daemon-side attach point, not in-guest delivery
+
+The operator's direction: a tool credential never reaches the guest.
+[future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
+records the proposed answer: one daemon-side attach point, reached by a credentialed
+reverse-proxy door and (a normative change, still to be ruled) by selective
+TLS termination on the egress channel.
+[future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
+records the typed-tool surface on top of it.
+
+0256 answers this item's HTTP-API half only: a `gh` token, or any credential
+that rides a request header to a declared API host. For that half, "The shape
+of an answer" above, a second scoped exception that delivers the key into the
+guest by `CredentialEnv`, is superseded as the direction. Its text stays as
+the record of what was first proposed. Its open questions carry over as
+follows:
+
+- **Env or file delivery** no longer arises, because the guest holds only a
+  placeholder.
+- **The grant-plane `api-token` question** becomes 0256's "ask" rule.
+- **Per-repository scoping** becomes 0256's per-sandbox down-scoped upstream
+  credential.
+
+The messaging-gateway half stays OPEN here, with no direction yet. Telegram
+carries its bot token in the URL path (`/bot<token>/…`), which a header-attach
+model does not cover (0256 lists path substitution as an open ruling).
+Slack's Socket Mode and Discord's Gateway hold long-lived WebSockets, where a
+per-request "ask" does not fit. Signal, one of the gateways listed above, may
+not carry its credential as a per-request HTTP header at all, and WhatsApp's
+transport under Hermes is not classified either (neither checked). This half
+has no settled shape. The original shape above is not its direction either:
+it delivers the token into the guest, which the operator's direction above
+(a tool credential never reaches the guest) rules out for both halves, so
+reviving it for the gateways would need that direction revisited first.

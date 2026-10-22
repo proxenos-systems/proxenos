@@ -14,34 +14,54 @@
 
 **[05](./05-windows-binaries-are-unsigned.md)** Windows binaries are unsigned, and Defender flags the helper — Owed · hardening · later-phase.
 
-**[06](./06-fleet-lock-releases-while-the-wrapped-commands-descendants-run.md)** fleet-lock releases while the wrapped command's descendants run — Owed · defect · low · second-opinion.
+**[06](./06-fleet-lock-releases-while-the-wrapped-commands-descendants-run.md)** fleet-lock releases while the wrapped command's descendants run — Fixed · defect · low · second-opinion. Fixed: 86ee731f, 1431204e, 2f66fafd, dabb7c2c (2026-10-21) — `fleet-lock.sh` launches the wrapped command under `set -m` (its own process group, SIGINT no longer ignored), sends INT/TERM/HUP to the whole group and holds the lock until the group is empty, after a normal exit too, and a live group keeps a SIGKILLed wrapper's lock from going stale; deviation: the group route the item named as the design question, taken after measuring its job-control cost on both bashes (output to the pty unaffected; a wrapped command that prompts on the terminal stops), with no KILL escalation and no timeout (a stopped group is sent SIGCONT after the signal), and Ctrl-C, which this item called unaffected, found broken and fixed by the same change; pinned by self-test rows 9a–9f, each red under a splice in a fresh temp dir (the signal sent to the child only: 9a 9b 9c; no `set -m`: 9a 9b 9c 9d 9f; the stale check ignoring the group: 9d; no wait after a normal exit: 9f; the pre-fix script with the rows grafted in: 9a 9b 9c 9d 9f), by the adversarial read's rows (no SIGCONT to the group: 9g; no `set +e` on the signal path: 9h; messages not best-effort: 9i), and by the PR review's (zombies counted as members: 9j; the release's redirect order: 9k; a fixed `--help` range: 10), 40/40 on macOS and odin; residuals: a process that leaves the group (`setsid`, nextest's per-test groups, which nextest stops itself) is not waited for; a wrapped command that prompts on the terminal stops, and the run waits silently until a signal, which the wrapper CONT-backs (owed t9/09); and a SIGKILL to the caller's group kills only the wrapper; the work keeps the lock until it ends (both kept by the operator's ruling of 2026-10-21 on the PR review).
 
-**[07](./07-a-cancelled-remote-gate-keeps-the-fleet-lock-on-the-box.md)** a cancelled remote gate keeps the fleet lock on the box — Owed · defect · medium · cost.
+**[07](./07-a-cancelled-remote-gate-keeps-the-fleet-lock-on-the-box.md)** a cancelled remote gate keeps the fleet lock on the box — Fixed · defect · medium · cost. Fixed: 86ee731f, 71a5a9ba, 1431204e, 2f66fafd, dabb7c2c (2026-10-21) — traced on odin first (the box's wrapper DID get SIGHUP when the Mac's ssh exited, forwarded it to its direct child only, and that bash deferred it behind its foreground command, so the wrapper blocked holding the lock: t9/06's cause), then fixed by t9/06's group lifetime in `fleet-lock.sh` plus `remote-gate` running ssh in the background and forwarding INT/TERM/HUP to it while ssh is still in the job table (a signal to remote-gate itself had been deferred until ssh exited), a cancel exiting 130 as before when ssh ended on a signal (a gate that had already finished keeps its own status), and the busy message naming the holder, how to check it on the box, and that a vanished client holds until its command ends; deviation: a client that dies without exiting (SIGKILLed, a laptop asleep, a VPN gone) still holds the box's lock until its gate ends — the trace saw no hangup for 95 s and 240 s after a kill -9 — owed to t9/08's lease by the operator's ruling of 2026-10-21 (no lease in this fix); pinned by `test-remote-gate.sh`'s cancel row (TERM to remote-gate: the box's work stopped, its lock released, and remote-gate itself exiting within 10 s with 130; red with remote-gate's foreground ssh spliced back in, re-run against this row, and red without the 130 mapping, each in a fresh temp dir) and fleet-lock self-test 9b (a HUP to the wrapper over a trapping, deferring child; red with the signal sent to the child only, and red on the pre-fix script) and 9h (a failed write on the signal path, as to a hung-up terminal, must not release early; red without `set +e` there), green on macOS and odin, and the trace re-run live on odin with the fixed script (TERM and ^C: no lock and no stub within 6 s).
 
-<!-- owed/release-readiness/t9/08: unfiled -->
+**[08](./08-a-remote-gate-whose-client-dies-keeps-the-box-lock.md)** a remote gate whose client dies without exiting keeps the box's lock until its gate ends — Owed · defect · medium · fix-optimization.
 
-<!-- owed/release-readiness/t9/09: unfiled -->
+**[09](./09-a-prompt-in-a-wrapped-command-stops-it.md)** a terminal prompt inside a fleet-locked command stops it until a signal — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t9/10: unfiled -->
+**[10](./10-cargo-lock-alignment-is-refused-not-automated.md)** a url/IDNA bump in one Cargo.lock is refused, not carried to the other locks — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t9/11: unfiled -->
+**[11](./11-cargo-min-publish-age-at-the-1-100-toolchain-bump.md)** set Cargo's `global-min-publish-age` at the 1.100 toolchain bump — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/12: unfiled -->
+**[12](./12-no-age-check-on-new-action-shas-or-image-digests.md)** no age check on a newly pinned action SHA or image digest — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/13: unfiled -->
+**[13](./13-dependabot-cooldown-with-version-updates.md)** add Dependabot `cooldown` if version updates are ever turned on — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t9/14: unfiled -->
+**[14](./14-no-age-gate-on-in-sandbox-harness-installs.md)** no minimum package age on installs a harness makes inside its sandbox — Owed · design-input · later-phase.
 
-<!-- owed/release-readiness/t9/15: unfiled -->
+**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/16: unfiled -->
+**[16](./16-cargo-age-exceptions-are-self-service.md)** a Cargo age exception is not checked against advisory-db — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/17: unfiled -->
+**[17](./17-bun-lock-ranges-and-platform-fields-are-not-verified.md)** the bun fix's in-range choice, placement and platform fields are not verified — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t9/18: unfiled -->
+**[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/19: unfiled -->
 
 <!-- owed/release-readiness/t9/20: unfiled -->
+
+<!-- owed/release-readiness/t9/21: unfiled -->
+
+<!-- owed/release-readiness/t9/22: unfiled -->
+
+<!-- owed/release-readiness/t9/23: unfiled -->
+
+<!-- owed/release-readiness/t9/24: unfiled -->
+
+<!-- owed/release-readiness/t9/25: unfiled -->
+
+<!-- owed/release-readiness/t9/26: unfiled -->
+
+<!-- owed/release-readiness/t9/27: unfiled -->
+
+<!-- owed/release-readiness/t9/28: unfiled -->
+
+<!-- owed/release-readiness/t9/29: unfiled -->
+
+<!-- owed/release-readiness/t9/30: unfiled -->
 
 <!-- tracker:index:end -->

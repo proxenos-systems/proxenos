@@ -52,7 +52,7 @@ use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy, root_pub_hash};
 use tokio::sync::Notify;
 
 use crate::events::EventLog;
-use crate::store::{AgoraState, IngestSource, InstallOutcome};
+use crate::store::{AgoraState, IngestSource, InstallOutcome, Intake};
 
 /// Slack past a slot's entitlement horizon before it is eligible for pruning
 /// while idle — the RAM-reclaim bound, not a security bound. A never-filled
@@ -285,10 +285,25 @@ impl MeshSlot {
     /// fill evicts squatters; a revocation sweeps — both ride the run loop's
     /// next sweep, bounded by one `sweep_secs`).
     fn install(&self, bytes: &[u8], source: IngestSource) -> InstallOutcome {
-        self.install_by(bytes, source, None)
+        self.install_by(
+            Intake::Offer { bytes, source },
+            None,
+            crate::boot::now_unix(),
+        )
     }
 
-    /// [`install`](Self::install) attributing the candidate to its publisher.
+    /// The slot's same-bytes re-evaluate ([`AgoraState::reevaluate`]) through
+    /// the same tail as an install: a detached slot refuses, and a heal that
+    /// fills an empty slot (a boot install whose clock dropped every cert)
+    /// reports `slot_filled` and wakes the sweep. The epoch does not move, so
+    /// the floor does not either.
+    fn reevaluate(&self, now: u64) -> InstallOutcome {
+        self.install_by(Intake::Reevaluate, None, now)
+    }
+
+    /// The slot's ONE gate entrance — [`install`](Self::install),
+    /// [`reevaluate`](Self::reevaluate) and an inbound publish all land here —
+    /// attributing an offered candidate to its publisher.
     ///
     /// `publisher` is `Some` only for an inbound coord `Publish`, and carries
     /// H3's self-inclusion requirement into the gate: while this slot's
@@ -298,9 +313,9 @@ impl MeshSlot {
     /// publisher to include.
     fn install_by(
         &self,
-        bytes: &[u8],
-        source: IngestSource,
+        intake: Intake<'_>,
         publisher: Option<[u8; 32]>,
+        now: u64,
     ) -> InstallOutcome {
         // A detached slot takes no installs. `epoch_floors` is SHARED across
         // every slot for a root, so an install here would advance the floor
@@ -321,7 +336,7 @@ impl MeshSlot {
             .get(&self.root_pub_hash)
             .unwrap_or(&0);
         let was_empty = self.state.membership_is_empty();
-        let outcome = self.state.install_gated(bytes, source, floor, publisher);
+        let outcome = self.state.gate(intake, floor, publisher, now);
         if let InstallOutcome::Installed { epoch, .. } = &outcome {
             {
                 let mut floors = self
@@ -351,7 +366,14 @@ impl CoordInstallSink for MeshSlot {
         // router bound this connection on the warming relaxation rather than
         // on membership, and only the snapshot itself can say whether this
         // peer belongs (H3, byzantion/10.5.0).
-        match self.install_by(&bytes, IngestSource::Publish, Some(peer)) {
+        match self.install_by(
+            Intake::Offer {
+                bytes: &bytes,
+                source: IngestSource::Publish,
+            },
+            Some(peer),
+            crate::boot::now_unix(),
+        ) {
             InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
             InstallOutcome::AlreadyCurrent { epoch } => {
                 InstallDisposition::AlreadyCurrent { epoch }
@@ -514,6 +536,22 @@ impl SlotRegistry {
                 .emit_slot("slot_created", None, None, Some(key), None);
         }
         slot.install(boot_bytes, IngestSource::Boot)
+    }
+
+    /// Run the same-bytes re-evaluate on every registered slot at `now` — the
+    /// hosted tick's ceiling heal. Returns how many slots healed.
+    pub fn reevaluate(&self, now: u64) -> usize {
+        let slots: Vec<Arc<MeshSlot>> = self
+            .slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        slots
+            .iter()
+            .filter(|slot| matches!(slot.reevaluate(now), InstallOutcome::Installed { .. }))
+            .count()
     }
 
     /// Resolve a slot by its key (never creates — the coordinator router).
@@ -871,7 +909,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: u64::MAX,
+            not_after_unix: crate::boot::now_unix() + 30 * 86_400,
             format_version: 0,
             capability_pubkey: vec![],
             transport_key_kind: 0,
@@ -1809,5 +1847,53 @@ mod tests {
             ),
             InstallOutcome::Installed { epoch: 5, .. }
         ));
+    }
+
+    /// The hosted tick's heal (release-readiness T8 D2(b), t8/03): a slot whose
+    /// install ran on a clock far behind dropped every cert; the registry's
+    /// re-evaluate at a corrected clock fills it from the same bytes and wakes
+    /// the sweep, while a detached slot is never re-evaluated.
+    #[tokio::test]
+    async fn the_registry_reevaluate_heals_a_slot_and_skips_a_detached_one() {
+        let reg = registry();
+        let wake = reg.wake_handle();
+        let (root_a, root_b) = (MeshRoot::generate(), MeshRoot::generate());
+        let idv = ids(2);
+        let members = [
+            (idv[0], "00000000-0000-4000-8000-0000000000e1"),
+            (idv[1], "00000000-0000-4000-8000-0000000000e2"),
+        ];
+        let offer_at_1970 = |slot: &MeshSlot, root: &MeshRoot| {
+            slot.install_by(
+                Intake::Offer {
+                    bytes: &snapshot_bytes(root, 1, &members, &[]),
+                    source: IngestSource::Boot,
+                },
+                None,
+                1_000,
+            )
+        };
+        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
+        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+        assert!(matches!(
+            offer_at_1970(&a, &root_a),
+            InstallOutcome::Installed { members: 0, .. }
+        ));
+        assert!(matches!(
+            offer_at_1970(&b, &root_b),
+            InstallOutcome::Installed { members: 0, .. }
+        ));
+        b.detached.store(true, Ordering::Release);
+        // Drain the installs' wake permit.
+        tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
+            .await
+            .expect("the installs woke the sweep");
+
+        assert_eq!(reg.reevaluate(crate::boot::now_unix()), 1);
+        assert!(a.is_member(&idv[0]) && a.is_member(&idv[1]), "healed");
+        assert!(!b.is_member(&idv[0]), "a detached slot is not re-evaluated");
+        tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
+            .await
+            .expect("the heal woke the sweep");
     }
 }

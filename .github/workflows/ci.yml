@@ -1175,6 +1175,11 @@ jobs:
           [ -z "$untracked" ] || { while IFS= read -r f; do echo "untracked binding: $f"; done <<<"$untracked"; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
+      - name: advisories lockfile scripts' table (scripts/advisories/autofix-table.sh)
+        # The advisories lane runs these scripts only when a fix is offered;
+        # this catches a regression (or a .bun-version change in how bun
+        # reads a lockfile) at the PR instead. No network.
+        run: ../scripts/advisories/autofix-table.sh
       - name: Frontend tests (vitest, under Node)
         run: bun run test
       - name: Production build
@@ -2552,9 +2557,26 @@ jobs:
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must
         # resolve from crates.io ([sources] in deny.toml — no git deps).
+        # The version is pinned: an unpinned install builds and runs the
+        # newest cargo-deny release on every PR, however young (the package-
+        # age rule; advisories.yml's install-action pin resolves the same).
         run: |
-          cargo install cargo-deny --locked
+          cargo install cargo-deny --locked --version 0.20.2
           cargo deny check licenses sources
+      - name: Cargo.lock package-age table (scripts/check-cargo-lock-age-table.sh)
+        run: scripts/check-cargo-lock-age-table.sh
+      - name: Cargo.lock package age (crates.io packages a PR adds are at least 3 days old)
+        # The package-age rule (operator ruling 2026-10-21): every crates.io
+        # package a PR adds to any checked-in Cargo.lock was published at
+        # least 3 days ago, or is listed in .github/cargo-lock-age-exceptions.txt
+        # as an advisory's fixed release. Cargo's own min-publish-age gates
+        # only a local resolve and fails no build (rust-lang/cargo#17246), so
+        # this is the check. PRs only: the base is the merge commit's first
+        # parent; the merge queue and main pushes carry what a PR passed.
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          scripts/check-cargo-lock-age.sh HEAD^1
       - name: third-party vendored-tree drift check
         # Each third_party/<crate> must equal (crates.io tarball at the pinned
         # version) + (the committed sibling .patch) — the .patch files stay
@@ -2597,7 +2619,7 @@ jobs:
         run: cargo test --manifest-path ee/Cargo.toml
       - name: cargo-deny license + sources gate (ee/)
         run: |
-          cargo install cargo-deny --locked
+          cargo install cargo-deny --locked --version 0.20.2
           cargo deny --manifest-path ee/Cargo.toml check licenses sources
 
   msrv:

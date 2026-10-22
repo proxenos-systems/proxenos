@@ -6283,7 +6283,7 @@ mod tests {
                 role: "member".to_string(),
                 chain_depth: 1,
                 allowed_routes: vec![],
-                not_after_unix: u64::MAX,
+                not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
                 format_version: 0, // stamped by mint
                 capability_pubkey: vec![],
                 transport_key_kind: 0, // stamped by mint
@@ -6311,7 +6311,7 @@ mod tests {
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
-            1,
+            crate::supervisor::now_unix(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
@@ -6749,7 +6749,7 @@ mod tests {
                 role: "member".to_string(),
                 chain_depth: 1,
                 allowed_routes: vec![],
-                not_after_unix: u64::MAX,
+                not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
                 format_version: 0,
                 capability_pubkey: vec![],
                 transport_key_kind: 0,
@@ -6778,7 +6778,7 @@ mod tests {
             AuthorizedSet::from_snapshot(
                 &snapshot,
                 &root.root_public_sec1(),
-                1,
+                crate::supervisor::now_unix(),
                 VerifierPolicy::AllowDevSoftware,
             )
             .unwrap(),
@@ -6926,7 +6926,7 @@ mod tests {
             user_id: "u".to_string(),
             role: "member".to_string(),
             chain_depth: 1,
-            not_after_unix: u64::MAX,
+            not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
             ..Default::default()
         };
         let certs = vec![
@@ -6938,7 +6938,7 @@ mod tests {
         AuthorizedSet::from_snapshot(
             &root.sign_snapshot(1, &certs, &[]).unwrap(),
             &root.root_public_sec1(),
-            1,
+            crate::supervisor::now_unix(),
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap()
