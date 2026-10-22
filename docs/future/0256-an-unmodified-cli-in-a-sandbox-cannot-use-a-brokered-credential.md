@@ -5,7 +5,8 @@
 > **Blocking:** Not blocking. A tool credential (a `gh` token, a cloud CLI
 > key, a package-registry token) reaches a sandbox today only by an operator
 > typing it into the guest (future/0145), where it sits in plaintext in the
-> harness folder. The operator's direction of 2026-10-13: a tool credential
+> harness folder (on Firecracker and HCS since 2026-10-20, the recipe's
+> harness image). The operator's direction of 2026-10-13: a tool credential
 > never reaches the guest; the daemon attaches it on the way out. The design's
 > residual risk: a binding that allowed a credential-issuing endpoint would
 > return a real credential to the guest, and the proposed default refuses such
@@ -27,6 +28,8 @@
 > [future/0030](0030-terminal-pane-broker-env.md) (the interactive-broker
 > exception), `docs/architecture/invariants.md` §Credentials and §Sandboxing
 > (egress; the vsock port bullet).
+> [future/0166](0166-a-target-cannot-tell-which-sandbox-opened-an-ssh-stream.md)
+> (attribution at a seat a peer dials), ADR 0034 (runtime human approval).
 > **Owner:** founder
 
 ## The direction (operator, 2026-10-13)
@@ -59,9 +62,9 @@ Properties a plan carries over:
 
 - **Client auth dies at every door,** as the inference endpoint strips it at
   ingress today. The guest holds a placeholder only so a CLI agrees to run.
-  The placeholder is worthless outside the sandbox, because the per-sandbox
-  listener is the identity: the attribution model the egress, inference and
-  SSH-agent doors already share.
+  The placeholder is worthless outside the sandbox, because attribution is
+  per sandbox by construction: the model the egress, inference and SSH-agent
+  doors already share.
 - **Correct by construction.** A PROPOSED `BrokeredRequest` value is buildable
   only by the attach point, after the capability check and the binding match
   (the `CapabilityCheckPass` pattern), so no door can attach a credential any
@@ -69,7 +72,11 @@ Properties a plan carries over:
 - **Bindings** are a host set plus method/path rules that resolve to allow,
   ask or deny. "Ask" spends a grant-plane allowance with a human-in-loop
   approval, the way `ssh-signing` does on gortyn/phase-6's Touch ID path. That
-  answers future/0145's `api-token` class question.
+  is a normative change of its own on either door: the grant plane has exactly
+  three enforcement points today (invariants.md §Factor-signed grant plane),
+  and gortyn/phase-6's decision 7 keeps `ssh-signing` the only class a touch
+  approves. It takes up future/0145's `api-token` class question (the class
+  shape is an open ruling below).
 - **A narrow credential where the provider allows one.** The attach point
   mints a down-scoped, short-lived upstream credential per sandbox (an
   installation token limited to named repositories and permissions; a cloud
@@ -102,7 +109,15 @@ Properties a plan carries over:
   for mesh inference today. No secret crosses the wire. The same residual
   risk applies as on one machine: a binding that allowed a credential-issuing
   endpoint would return a real credential, here across the wire, and the
-  proposed default refuses such rules.
+  proposed default refuses such rules. Two properties above do not carry over
+  as they stand. "Ask": a `human_in_loop` record is spendable only at the
+  local agent door of the seat holding the factor, the `proxenos/agent/1`
+  tenant never prompts (invariants.md §Factor-signed grant plane), and a touch
+  at one seat approving another seat's act is fleet scope, which ADR 0034
+  decision 6 puts at PIN + touch (gortyn/phase-6 decision 2 rejected it on
+  that ground). Attribution: the attaching seat sees the dialing seat, not
+  the sandbox, as on the ssh path today (future/0166). Both are open rulings
+  below.
 
 ### Door 1 — a credentialed reverse proxy
 
@@ -120,16 +135,17 @@ tunnel: the structural reason its recorded invariant would rest on.
 
 Door 1 is still a normative change, a smaller one than door 2, though not
 because inference set an egress-exception precedent. The inference door is
-not among the egress invariant's named exceptions (invariants.md §Sandboxing,
+not the egress invariant's named exception (invariants.md §Sandboxing,
 "Network egress is the sole BYTE-STREAM off-box path", whose forwarding agent
 door is "the ONE exception"): invariants.md records it in its own §Inference
 endpoint section as dedicated plumbing, with CONNECT-only standing for
 egress. What makes door 1 normative is what made inference normative. It adds
-a per-sandbox listener on a new data-plane port to every backend, which needs
-the documented justification the vsock-port bullet demands, and it is a new
-guest-reachable off-box path that proxd opens on the guest's behalf. Door 1
+a new per-sandbox data-plane listener to every backend (a new port on the VM
+tiers), which needs the documented justification the vsock-port bullet
+demands, and it is a new guest-reachable off-box path that proxd opens on the
+guest's behalf. Door 1
 needs its own recorded invariant, either a section parallel to §Inference
-endpoint or an entry in the egress invariant's named exceptions (the form
+endpoint or a second named exception in the egress invariant (the form
 the agent-forward door got at gortyn/4.3). Which form is part of the ruling.
 
 ### Door 2 — selective TLS termination on the egress channel (NORMATIVE)
@@ -163,11 +179,17 @@ CONNECT stays passthrough.
 - **Upstream verification is unchanged:** 0013's rationale 2 holds as written.
 
 This door is a normative change. The egress invariant reads "CONNECT-passthrough
-only … MITM refused (`future/0013`)" in CLAUDE.md and invariants.md, and it
+only … MITM refused (`future/0013`)" in CLAUDE.md ("v1.0 egress is
+CONNECT-passthrough only; MITM deep-audit is … refused at sandbox-create" in
+invariants.md §Sandboxing), and it
 inverts 0013's planned conflict rule (refuse `mitm_enabled` when the spec
 carries brokered credentials, the reserved `mitm_with_brokered_credentials`
 reason): here, termination exists *for* brokered credentials. Neither changes
 without a plan and a ruling, and until then the v1.0/3.9 guardrail stands.
+The egress channel's no-handshake rule also names MITM as a trigger ("Add a
+handshake only if … egress becomes secret-carrying (e.g. MITM, v1.x)",
+invariants.md §Sandboxing), so whether door 2 needs that handshake is part
+of its ruling.
 `tokio-rustls` and `rcgen` are already in `Cargo.lock` transitively (0.26 and
 0.14 as of 2026-10-13) but are not direct workspace dependencies; flag them
 before adding.
@@ -203,9 +225,10 @@ These are the design's hypotheses, not facts:
 ## Open rulings
 
 - Door 1's recorded invariant: a section parallel to §Inference endpoint, or
-  an entry in the egress invariant's named exceptions.
+  a second named exception in the egress invariant.
 - Door 2 in the per-sandbox, memory-only CA form above, and with it the
-  egress invariant change and 0013's inverted conflict rule.
+  egress invariant change, the egress channel's handshake trigger and 0013's
+  inverted conflict rule.
 - Door 2's delivery of the certificate and the trust variables to each tier,
   and what a failed delivery does.
 - The credential-issuing-endpoint default above: minting daemon-only, and
@@ -220,4 +243,14 @@ These are the design's hypotheses, not facts:
   fields, GraphQL operations).
 - The grant-class shape for "ask": one `api-token`-style class, or a class
   per binding.
+- "Ask" at the attach point: a fourth grant-plane enforcement point and an
+  askable class beyond `ssh-signing` (the bindings bullet above).
+- Whether a binding attached at another seat (the mesh bullet above) may
+  carry "ask", given that approvals happen today only at the local agent
+  door of the factor's seat and fleet scope needs PIN + touch (ADR 0034
+  decision 6; gortyn/phase-6 decision 2).
+- A mesh binding's attribution and scope at the attaching seat, which sees
+  the dialing seat only (future/0166).
+- Whether a credential binding on a brokered recipe is an exception to "a
+  brokered recipe takes no credential" (future/0030 is the one today).
 - Which track this lands in.

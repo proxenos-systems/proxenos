@@ -3,7 +3,8 @@
 > **Status:** Open
 > **Kind:** design-input
 > **Blocking:** Not blocking. future/0256's doors broker a credential for an
-> HTTP request a CLI already makes, and can police only its method and path.
+> HTTP request a CLI already makes, and as proposed can police only its
+> method and path.
 > A tool whose policy needs more has no surface: a typed operation ("open a
 > pull request in this repository"), a structured result, or several upstream
 > calls approved as one step. The operator's plan of 2026-10-13: tools as
@@ -20,7 +21,8 @@
 ## The shape
 
 - **Tools run in a tool-sandbox VM, never inside proxd.** Tools are
-  WebAssembly components run by `wasmtime` in a sandbox role of their own.
+  WebAssembly components run by a WebAssembly runtime (§Runtime choice) in a
+  sandbox role of their own.
   proxd runs no third-party code behind the inference or SSH-agent doors
   today; a WebAssembly host inside the broker would put tool code in the
   trusted component.
@@ -30,10 +32,10 @@
   response. A component's interface can learn that a credential exists, never
   its bytes.
 - **The harness sees the tools over MCP on a per-sandbox door.** Its
-  data-plane justification is the SSH-agent door's (invariants.md, the vsock
-  port bullet), not throughput. The harness is the adversary, so its MCP bytes
-  stay off the control connection that carries credential delivery and exec
-  framing, and the guest needs a socket the harness can dial.
+  data-plane justification would rest on the SSH-agent door's (invariants.md,
+  the vsock port bullet), not throughput. The harness is the adversary, so its
+  MCP bytes stay off the control connection that carries credential delivery
+  and exec framing, and the guest needs a socket the harness can dial.
 - **Each call is checked and recorded.** Each call is capability-checked,
   attributed to the listener, and audited as a typed event. A binding marked
   "ask" spends a grant-plane allowance with a human-in-loop approval, as
@@ -60,3 +62,6 @@ Neither runtime is a workspace dependency today; flag before adding.
   Attribution must stay per harness sandbox either way.
 - Whether a harness's own MCP configuration can be pointed at the door
   without a harness-specific shim (Principle 17).
+- Which runtime: `wasmtime` in the tool-sandbox VM, or Hyperlight where it
+  runs (the operator's plan named both), and where a Hyperlight host would
+  live, given that tools never run inside proxd.

@@ -33,7 +33,8 @@ spec-in-waiting so the v1.x implementor doesn't re-derive the surface.
 `mitm_enabled` had **no runtime consumer** — the proxy never read it — so a harness that set
 it expecting interception would have silently received plaintext passthrough. v1.0 closes that
 latent surprise by **refusing** the mode at sandbox-create:
-`proxenos-kernel::dispatch::handle_sandbox_create`, at the top of the
+`proxenos-kernel::sandbox_create::create_sandbox_in_process` (reached from
+`dispatch/sandbox.rs` → `handle_sandbox_create`), at the top of the
 `NetworkingMode::DnsAllowList` arm, rejects any policy with `mitm_enabled = true` with
 `bad_request` ("mitm_enabled is reserved for a future release and not supported in v1.0"),
 before the backend-availability guard. Host-independent, hermetically tested by
@@ -43,7 +44,9 @@ untouched — a grant carrying `mitm_enabled = true` is valid but inert.
 ## Why it was deferred (the rationale to weigh against the next request)
 
 1. **A CA private key on disk is a categorically new at-rest asset.** Today the daemon holds
-   **zero** signing keys (credentials live in the OS keychain). A MITM CA can mint a trusted
+   **zero** signing keys (credentials live in the OS keychain); that was true at v1.0/3.9.
+   It now holds the mesh transport and capability keys at rest (`<state_dir>/mesh/`,
+   `proxenos-mesh/src/keyfile.rs`), each of which can impersonate one device at most. A MITM CA can mint a trusted
    cert for *any* host — its leak makes every MITM sandbox's trust forgeable. That is a
    permanent security-audit liability, not a feature toggle.
 2. **TLS-termination correctness is load-bearing.** The re-encrypted **outbound** leg MUST
@@ -71,8 +74,8 @@ untouched — a grant carrying `mitm_enabled = true` is valid but inert.
   `NETWORK_DENIAL_REASONS` (`proxenos-audit/src/lib.rs`), reserved but never emitted.
 - **Splice hook:** the v1.0 proxy splices with `copy_bidirectional` in
   `proxenos-sandbox/src/egress/proxy.rs` (`serve`); MITM replaces that single call with a
-  conditional TLS-terminate-and-inspect path. Both backends (Linux UDS, macOS vsock 52001)
-  share `serve`, so the engine lands in one place.
+  conditional TLS-terminate-and-inspect path. Every backend shares `serve` (its one call
+  site is `egress/mod.rs`), so the engine lands in one place.
 
 ## The deferred design (sketch for the v1.x implementor)
 
@@ -121,20 +124,22 @@ termination is how a brokered tool credential gets attached, not a deep-audit mo
 refuse brokered credentials: the guest holds a placeholder, and proxd terminates TLS only for
 hosts with a credential binding and attaches the credential there.
 [future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md) tracks
-it as its door 2, and differs from the sketch above in three ways:
+it as its door 2, and proposes three differences from the sketch above, each an open ruling
+there:
 
-- **The CA.** A per-sandbox CA held only in memory replaces the CA-on-disk sketch.
-- **Guest trust.** A CA bundle on the guest tmpfs plus the CA environment variables replace
+- **The CA.** A per-sandbox CA held only in memory would replace the CA-on-disk sketch.
+- **Guest trust.** A CA bundle on the guest tmpfs plus the CA environment variables would replace
   trust-store mutation.
 - **The conflict check is inverted.** The planned `mitm_with_brokered_credentials` refusal
-  becomes the opposite: termination exists for brokered credentials.
+  would become the opposite: termination exists for brokered credentials.
 
 Nothing changes yet. The v1.0/3.9 guardrail, the egress invariant in invariants.md and
 CLAUDE.md, and this note's deep-audit revisit trigger all stand until 0256's plan is ruled.
 
 ## Pointers
 
-- Guardrail: `crates/proxenos-kernel/src/dispatch.rs` → `handle_sandbox_create` (DnsAllowList arm).
+- Guardrail: `crates/proxenos-kernel/src/sandbox_create.rs` → `create_sandbox_in_process`
+  (DnsAllowList arm), reached from `dispatch/sandbox.rs` → `handle_sandbox_create`.
 - Guardrail test: `crates/proxenos-daemon/tests/integration/sandbox_e2e.rs` → case (d).
 - Splice point: `crates/proxenos-sandbox/src/egress/proxy.rs` → `serve` (`copy_bidirectional`).
 - Policy type + lattice: `crates/proxenos-capabilities/src/policy.rs`; proto: `…/codec.rs`.

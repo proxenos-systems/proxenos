@@ -10,7 +10,8 @@
 > harness's TOOLS need: a `gh` token for GitHub's API, Hermes's messaging
 > gateway tokens (Telegram, Discord, Slack, WhatsApp, Signal). Today the only
 > paths are an operator typing the token into the guest, where it lands in
-> the harness folder in plaintext, or not having the feature.
+> the harness folder in plaintext (on Firecracker and HCS since 2026-10-20,
+> the recipe's harness image), or not having the feature.
 > **Trigger:** the dev-sandbox runbook needing `gh` (PR work from a sandbox),
 > or a Hermes deployment wanting its gateway.
 > **Related:** [future/0030](0030-terminal-pane-broker-env.md)
@@ -64,7 +65,7 @@ own PRs would need this item.
 
 The operator's direction: a tool credential never reaches the guest.
 [future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
-records the answer: one daemon-side attach point, reached by a credentialed
+records the proposed answer: one daemon-side attach point, reached by a credentialed
 reverse-proxy door and (a normative change, still to be ruled) by selective
 TLS termination on the egress channel.
 [future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
@@ -86,7 +87,7 @@ follows:
 The messaging-gateway half stays OPEN here, with no direction yet. Telegram
 carries its bot token in the URL path (`/bot<token>/…`), which a header-attach
 model does not cover (0256 lists path substitution as an open ruling).
-Discord's and Slack's socket modes hold long-lived WebSockets, where a
+Slack's Socket Mode and Discord's Gateway hold long-lived WebSockets, where a
 per-request "ask" does not fit. Signal, one of the gateways listed above, may
 not carry its credential as a per-request HTTP header at all, and WhatsApp's
 transport under Hermes is not classified either (neither checked). This half
