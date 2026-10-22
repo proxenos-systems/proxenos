@@ -3696,7 +3696,7 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   never a quiet addition. `proxenos-factor` and `proxenos-piv-attestation`
   have no `unsafe` (amended at gortyn/7.4, ahead of the gortyn/phase-7
   close; operator ruling 2026-10-13). Both lists are enumerated identically in `README.md`
-  ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
+  ("How it's built") and the `CLAUDE.md` "Code conventions" checklist —
   changing either is an invariants amendment, never a quiet edit. The
   `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
   four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is

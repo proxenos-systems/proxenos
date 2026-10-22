@@ -2165,8 +2165,8 @@ at the session's close.
   `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`,
   `proxenos-hcs`, and the two out-of-workspace C-interface shims
   `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`; each block has a
-  `// SAFETY:`". The THIRD site 7.4 writes: `README.md`'s "Building from
-  source" bullet ("except in four crates", `README.md:646`), since the
+  `// SAFETY:`". The THIRD site 7.4 writes: `README.md`'s "How it's
+  built" bullet ("except in four crates", `README.md:646`), since the
   invariant says the list is enumerated identically in README.md and the
   CLAUDE.md checklist (invariants.md `:3481-3483` at the review's base).
 - **§The daemon launch-defaults config file**, the `[approval]` entry of
