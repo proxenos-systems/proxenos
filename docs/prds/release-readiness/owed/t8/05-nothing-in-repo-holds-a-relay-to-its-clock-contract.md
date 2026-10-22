@@ -7,8 +7,9 @@
 `crates/proxenos-agora/README.md` states a box contract: the box clock is
 synced before agora starts, meaning its system unit orders after
 `time-sync.target` and a wait unit is enabled. It is the relay's only defence
-against the T8.3 lockout: a boot clock far behind drops every member at the
-boot install, and the agora does not heal (`owed/release-readiness/t8/03`).
+against a boot clock far off: a boot clock far ahead drops every member as
+expired, which does not heal (a clock far behind heals since T8 D2(b),
+`owed/release-readiness/t8/03`).
 The repo carries no agora unit and no check that a deployed relay meets the
 contract. `tools/m105a/stand-up.sh` launches agora directly, but it is a
 disposable loopback rig, not a deployment.
@@ -23,4 +24,4 @@ Candidate fixes, all in-repo:
   system reports the clock unsynchronized (for example, the
   `NTPSynchronized` property), or while the clock reads earlier than the
   build's own timestamp;
-- or make the contract moot by landing t8/03 (the relay heal).
+- t8/03 landed (T8 D2(b)); it covers only the behind half.
