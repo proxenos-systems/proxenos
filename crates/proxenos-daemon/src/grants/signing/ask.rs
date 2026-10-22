@@ -26,8 +26,8 @@
 //! the sheet's names from the daemon's records (P6-24) — reads only;
 //!    withdrawal, then the deadline, above them — nothing spent
 //! readiness (`ready`) — a fault spends nothing (review F1); the candidates
-//!    in order, the next only after a fault (gortyn/7.3, P7-17; `SELECTION`,
-//!    Live since gortyn/7.5)
+//!    in order, the next only after a fault (gortyn/7.3, P7-17; under a live
+//!    `SELECTION`)
 //! withdrawal / deadline again — nothing spent
 //! the fresh spend-last call (Q04) — NEVER cancelled: withdrawal and deadline
 //!    are retained and read after it; its own result first (R2-Q03)
@@ -95,8 +95,8 @@ pub(crate) struct Approvals {
     factors_dir: PathBuf,
     /// `[approval] prefer_factor`: the kind tried first (decision 16).
     prefer_factor: Option<FactorKind>,
-    /// Whether the ask routes the ordered selection (gortyn/7.3; production
-    /// since gortyn/7.5) or keeps the first enrolled factor ([`SELECTION`]).
+    /// Whether the ask routes the ordered selection (gortyn/7.3) or keeps
+    /// the first enrolled factor ([`SELECTION`] in production).
     selection: Selection,
     /// The daemon's own uid: the only owner an enrollment is trusted from.
     uid: u32,
@@ -265,10 +265,12 @@ const NEVER_CLOSED: &str = "the approval semaphores are never closed";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Selection {
     /// One try, the first enrolled factor by file name; `prefer_factor` read
-    /// and logged, not routed. Kept as the review's rollback, whose whole
-    /// lifecycle the two-factor build still pins: flipping back is S22's
-    /// three edits in reverse — [`SELECTION`], this `expect(dead_code)` back
-    /// onto `Live`, and the pin `the_production_selection_is_live_after_the_review`.
+    /// and logged, not routed. Kept as the review's rollback: flipping back
+    /// is S22's three edits in reverse — [`SELECTION`], this
+    /// `expect(dead_code)` back onto `Live`, and the pin
+    /// `the_production_selection_is_live_after_the_review`. Nothing else: the
+    /// two-factor build and the startup line's test follow [`SELECTION`], so
+    /// the rollback's own gate run pins `Dark`'s whole lifecycle.
     #[cfg_attr(
         not(test),
         expect(
@@ -1283,10 +1285,9 @@ where
 
 // The ask's tables against the rig's fake helpers. Compiled three times: here
 // with ONE enrolled factor (Touch ID's); in `two_factor` with a YubiKey factor
-// enrolled beside it under the rollback `Dark` selection (production is
-// `Live` since gortyn/7.5), Touch ID answering; in `token_first` with the same
-// two, `Live` and
-// `prefer_factor = "yubikey_piv"`, the YubiKey answering (gortyn/7.3, P7-19).
+// enrolled beside it under the production selection, `SELECTION`, Touch ID
+// answering; in `token_first` with the same two, `Live` and `prefer_factor =
+// "yubikey_piv"`, the YubiKey answering (gortyn/7.3, P7-19).
 // Tables that fix their own enrolled set sit under `one_factor_only!` and run
 // once.
 #[cfg(test)]

@@ -475,8 +475,8 @@ async fn prefer_factor_tries_the_token_first_and_touch_id_answers_without_it() {
 
 /// Native first is NOT file-name order: a Touch ID file named to sort after
 /// the token's (format 1 has no file-name rule) still leads when the selection
-/// is live. Dark (the production path until the security review): the first
-/// file by name, alone — its failure before `ready` ends the ask, no fallback.
+/// is live. Dark: the first file by name, alone — its failure before `ready`
+/// ends the ask, no fallback.
 #[tokio::test]
 async fn native_first_is_not_file_name_order_and_dark_keeps_the_first_file() {
     for selection in [Selection::Live, Selection::Dark] {

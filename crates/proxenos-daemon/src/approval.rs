@@ -383,10 +383,10 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// P7-18: Linux maps its YubiKey helper since gortyn/7.2a); Windows has no
 /// agent door, reads nothing and says "no factor on this platform". Every
 /// platform names `prefer_factor` (decision 16). Where the line describes
-/// asks — posture `on`, at least one helper — it adds the selection: when
-/// dark (`ask::SELECTION`, decision 10; the rollback since gortyn/7.5) that
-/// the key is read but not routed and an ask uses the first served file by
-/// name; when live, the order. At `audit` and `on`, a `prefer_factor` whose kind has NO helper in
+/// asks — posture `on`, at least one helper — it adds the selection
+/// (`ask::SELECTION`, decision 10): when dark, that the key is read but not
+/// routed and an ask uses the first served file by name; when live, the
+/// order. At `audit` and `on`, a `prefer_factor` whose kind has NO helper in
 /// `helpers` is said never to lead here (review F12) — the one clause about
 /// the preference then: the map is resolved once and fixed for the run, so
 /// that is a fact of the seat, unlike a helper file's presence or an
@@ -675,8 +675,8 @@ mod tests {
 
     /// P7-18: on a `unix` seat the startup line names `prefer_factor`; where
     /// it describes asks (posture `on`, a helper) it states the selection —
-    /// when dark, that the key is read but not routed; when live with the
-    /// preference served, the order it leads; at `audit` and
+    /// when dark, that the key is read but not routed; when live, the order
+    /// with or without the preference leading; at `audit` and
     /// `on` a preferred kind with no helper in the map is said never to lead
     /// here (review F12), and then that is the one clause about the
     /// preference; at `off` neither. Each row gets its own state directory;
@@ -694,6 +694,7 @@ mod tests {
         const NO_HELPER: &str = "no helper on this seat, so it never leads here";
         const ROUTED: &str = "prefer_factor is read but not routed";
         const ORDERED: &str = "in order (prefer_factor, then native first)";
+        const NATIVE: &str = "tries the enrolled factors native first";
         #[derive(Clone, Copy)]
         enum Map {
             /// Linux's shape: the preferred Touch ID kind has no helper.
@@ -754,6 +755,11 @@ mod tests {
             assert_eq!(
                 line.contains(ORDERED),
                 !dark && asks && !never_leads,
+                "{label}"
+            );
+            assert_eq!(
+                line.contains(NATIVE),
+                !dark && asks && never_leads,
                 "{label}"
             );
             // One clause about the preference, whatever SELECTION is: the
