@@ -407,7 +407,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Flag new deps before adding. Already-registered `[workspace.dependencies]`
   entries are fine to wire in via `workspace = true`.
 - `unsafe` only in `proxenos-ipc`, `proxenos-sandbox`,
-  `proxenos-agent-entrypoint`, `proxenos-hcs`; each block has a `// SAFETY:`.
+  `proxenos-agent-entrypoint`, `proxenos-hcs`, and the two out-of-workspace
+  C-interface shims `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`; each
+  block has a `// SAFETY:`.
 - Every authored source file carries the SPDX + copyright header (CI `license`
   job).
 - `time` crate (not `chrono`); RFC 3339 `Z` via

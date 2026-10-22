@@ -1625,6 +1625,9 @@ mod tests {
 
         // NULL relay columns with relay_count > 0 are refused before any
         // read.
+        // SAFETY: cert_count == 0, so the NULL cert columns are legal; the
+        // NULL relay columns are refused before any read; the issuer slice
+        // lives for the call; out-ptrs valid.
         let code = unsafe {
             pxm_external_snapshot_signing_bytes(
                 1,

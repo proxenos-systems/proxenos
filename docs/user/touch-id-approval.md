@@ -7,7 +7,8 @@ allows this (an **allowance**), what the agent inside the sandbox sees, and how
 to back out.
 
 The words on the phone, on the Touch ID sheet and in the notices are quoted
-from the code.
+from the code. To approve with a YubiKey instead, on Linux or a Mac, see the
+[YubiKey approval runbook](yubikey-approval.md).
 
 ## What it does
 
@@ -61,7 +62,7 @@ pushes, ask.
 
 1. **A Mac with Touch ID and at least one enrolled fingerprint.** proxd needs a
    build that ships `proxenos-approval` beside it. With selfhost,
-   `selfhost status` prints `approval : helper present
+   `selfhost status` prints a line `approval      : helper present
    (builds/<sha>/proxenos-approval)` and whether a factor is enrolled.
 2. **Enroll this Mac once, with the lid open:**
 
@@ -309,7 +310,8 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   pane says so.
 - **`on`:** the sandbox's permission decides. `deny` (the default) is refused
   `prompt_unavailable`, and `prompt` raises the sheet. A seat with no enrolled
-  factor, or a Linux seat, refuses `prompt_unavailable` too.
+  factor refuses `prompt_unavailable` too; a Linux seat has no Touch ID, so it
+  asks only with an enrolled YubiKey.
 
 ## Rolling back
 
@@ -318,10 +320,12 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
 - **A selfhost rollback keeps each build's helper with its daemon.** Each build
   lives in its own `bin/builds/<sha>/`, with `proxenos-approval` beside its
   `proxd`.
-- **Stop the sheets without a ceremony.** Remove
-  `<state_dir>/approval/factors/macos_secure_enclave.json`: proxd reads it per
-  ask, so every ask from then on is refused `prompt_unavailable`, and nothing
-  else changes. Re-enrolling later makes a new key. Re-registering a recipe
+- **Stop the sheets without a ceremony.** Remove EVERY file in
+  `<state_dir>/approval/factors/`: `macos_secure_enclave.json` and any
+  `yubikey_piv-*.json`, since an enrolled YubiKey keeps asking without Touch
+  ID. proxd reads the directory per ask, so every ask from then on is refused
+  `prompt_unavailable`, and nothing else changes. Re-enrolling Touch ID later
+  makes a new key. Re-registering a recipe
   with `deny` reaches only sandboxes launched afterwards, because a running
   sandbox keeps the permission it was launched with.
 - **Withdraw an allowance** by omitting it at the next ceremony. Revocation is

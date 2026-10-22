@@ -122,8 +122,9 @@ only cross-cutting rules.
   triggers, one of which (an a2a grant-read op) fails open.
 - Runtime approval CONSUMES, never creates (gortyn/phase-6, ADR 0034): a
   `human_in_loop` record spends only at the local agent door of the seat with
-  the enrolled factor, after every standing candidate, one sheet daemon-wide;
-  its four reasons are local-only and the tenant never prompts.
+  the enrolled factor (Touch ID, or a YubiKey PIN + touch at that seat), after
+  every standing candidate, one sheet daemon-wide, fallback only before
+  readiness; its four reasons are local-only and the tenant never prompts.
 
 ### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
 - BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
