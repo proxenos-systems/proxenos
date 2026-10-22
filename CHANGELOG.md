@@ -11,6 +11,392 @@ There is no Unreleased section. The commit that bumps the workspace version
 runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
 the fragments under a new `## <version> — <date>` heading with their PR links.
 
+## 0.30.0 — 2026-10-22
+
+### Added
+
+- **Linux: an AppArmor profile lets container sandboxes run on Ubuntu 24.04+.** The AppImage writes
+  one for your proxd to `~/.local/share/proxenos/apparmor/proxd`; load it once with the `sudo`
+  commands a failed container create prints (with the container tier on, proxd's startup line
+  names them too), then restart proxd. It lifts Ubuntu's unprivileged-user-namespace restriction
+  for proxd and the programs it starts (and for anything running as you that replaces that
+  binary), unlike setting the sysctl to 0. The default virtualized tier never needed it.
+  ([#715](https://github.com/proxenos-systems/proxenos/pull/715))
+- **A `recipe.updated` audit row records what each edit changed.** It names
+  every changed field, with old and new values for the security-relevant ones
+  (tier, egress, mounts, credentials, inference target, limits).
+  ([#691](https://github.com/proxenos-systems/proxenos/pull/691))
+- **proxd reports its Linux sandbox mode and guarantee at startup.** One log
+  line says root or rootless and what holds the sandbox rootfs read-only, or
+  WARNs each caveat; `proxenos-doctor sandbox` prints the same report.
+  ([#664](https://github.com/proxenos-systems/proxenos/pull/664))
+- **The Grants pane lists the signing keys its records name.** Each key
+  shows the records that cover it, what each covers, and whether this
+  seat's posture would ask. Keys no decoded record names are not listed.
+  ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
+- **A recipe launch no longer asks for a harness folder.** On the Linux
+  container tier, macOS and Windows `container`, proxd keeps one per recipe in
+  `~/.proxenos/recipes/<name>/harness` (`%LOCALAPPDATA%\proxenos-recipes` on
+  Windows). The workspace is still required.
+  ([#629](https://github.com/proxenos-systems/proxenos/pull/629))
+- **`[approval] prefer_factor` picks which enrolled factor an approval asks first.**
+  By default Touch ID goes first and a YubiKey is the fallback; the next factor is
+  tried only if one fails before its prompt appears. Remove the line before rolling
+  back below 0.30.0, which refuses it at startup.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **Linux: proxd and `proxenos-factor enroll` warn when the hard core-file limit is 0.** The
+  YubiKey PIN prompt then runs at a core limit of 0, and a crash handler such as Apport could
+  keep PIN digits; proxd warns at startup or its first ask with a YubiKey enrolled
+  (enforcement `on`).
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **Linux: `proxenos-factor`, the YubiKey PIV approval helper.** It asks for the PIN
+  with the desktop's askpass or pinentry, showing the whole approval line, and refuses
+  before spending anything when no unlocked desktop session or prompt is in reach.
+  `proxenos-factor enroll` enrolls a YubiKey after one PIN entry and one touch prove
+  the slot's key. Each ask also posts a desktop notification naming the request, and
+  Linux bundles now carry the helper beside `proxd`.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **A Mac can approve with a YubiKey.** `proxenos-approval enroll --kind
+  yubikey_piv` enrolls slot 9c from its attestation. Each ask then shows a
+  banner and Apple's PIN dialog naming the request, then waits for a touch.
+  Before it shows anything, it checks the token itself: a missing or busy
+  YubiKey, a different key in slot 9c, or a blocked PIN fails the ask with
+  nothing spent. `enroll` also checks the token against its attestation, and
+  refuses an attestation-issuer file that is not DER (export it with `-F der`).
+  Apple's dialog asks again after a wrong PIN, so one ask can use every
+  remaining try; three wrong entries block the PIN until it is reset with the
+  PUK, outside Proxenos.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **A YubiKey approval runbook, `docs/user/yubikey-approval.md`.** It covers
+  generating the key once and enrolling it at each seat, Linux's pcscd and
+  polkit, `prefer_factor`, PIN recovery and why a YubiKey might never ask.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **proxd reads a YubiKey PIV enrollment (format 2) and checks it against its
+  attestation on every read.** On Linux the `proxenos-factor` helper serves it,
+  and on a Mac `proxenos-approval` does; Windows reads none this phase. An older
+  proxd refuses such a file as malformed; on a Mac it keeps using Touch ID. The
+  startup line names each helper by factor kind.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **A wrong YubiKey PIN ends the ask and spends its use.** Once the key is
+  ready and the prompt is shown, the ask counts as answered: on Linux the
+  prompt is not shown again, so one ask uses at most one PIN retry.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **The desktop app follows your system's dark mode.** Every pane, dialog
+  and badge re-colours with the OS appearance setting; the Terminal keeps
+  its dark background in both. Light-mode status badges are slightly darker
+  so their text stays readable.
+  ([#626](https://github.com/proxenos-systems/proxenos/pull/626))
+- **Host groups in the recipe editor.** Node.js, GitHub, Python, Rust and Go
+  groups show how much of each a recipe's egress allows; a click adds the
+  missing hosts. The seeded allow-list is unchanged.
+  ([#596](https://github.com/proxenos-systems/proxenos/pull/596))
+- **proxd warns at startup about a stored recipe that allows a wildcard
+  host.** Each `*.<domain>` row in a stored recipe gets one WARN per start,
+  naming what the wildcard admits (for `*.github.com`, GitHub's SSH-over-443
+  endpoint) and how to narrow it. The recipe editor shows the same text on
+  a **⚠ wildcard** badge beside each such row. Nothing is refused: an
+  enabled recipe still launches, and a disabled one is named as what it
+  would allow once re-enabled.
+  ([#596](https://github.com/proxenos-systems/proxenos/pull/596))
+
+### Changed
+
+- **On Linux Firecracker and Windows HCS a recipe's harness home now persists
+  between launches,** in one per-recipe disk image (`harness_image`) proxd
+  manages; sign in once. Recent harness writes may be lost if the host or proxd
+  crashes; delete the image to reset.
+  ([#701](https://github.com/proxenos-systems/proxenos/pull/701))
+- **Breaking (Linux): the container tier is opt-in; recipes and the CLI default to virtualized.**
+  Container creates and stored container-tier recipes refuse until `allow_container = true` is set
+  under `[sandbox]` in `config.toml`. `--interactive` logs in each launch until harness images
+  land; so does a new `--interactive` or app recipe on Windows, where `--tier container` keeps the
+  recipe's harness folder. Remove the key before downgrading: older proxd refuses it.
+  ([#698](https://github.com/proxenos-systems/proxenos/pull/698))
+- **A recipe keeps its id across edits, and its harness folder moves to
+  `<collection>/<recipe id>/harness`.** A save or toggle updates it in place, so
+  the folder and sign-in survive a rename. Sign-ins in name-keyed folders are
+  not carried over.
+  ([#691](https://github.com/proxenos-systems/proxenos/pull/691))
+- **A recipe launch refuses a folder that contains the harness collection.** A
+  workspace of `~`, `~/.proxenos` or `/` (Windows `C:\Users\<you>`) is refused,
+  as is another recipe's harness folder; choose a folder that does not contain
+  `~/.proxenos/recipes`.
+  ([#691](https://github.com/proxenos-systems/proxenos/pull/691))
+- **A sandbox-wide signal now reaches every process in the sandbox.**
+  That includes attach sessions and `setsid`'d processes, so a HUP, USR1 or
+  USR2 ends any of them that has no handler for it.
+  ([#690](https://github.com/proxenos-systems/proxenos/pull/690))
+- **A Linux host that cannot confine a container sandbox now refuses the
+  create up front.** It returns `unavailable` naming the fix, where it used
+  to fail later as `internal`; `proxenos-doctor sandbox` lists the checks.
+  ([#664](https://github.com/proxenos-systems/proxenos/pull/664))
+- **When the Linux micro-VM tier is unavailable, proxd now names every
+  missing prerequisite, not just the first.** The startup warning and the
+  refusal a micro-VM sandbox gets list each of `/dev/kvm`, the `firecracker`
+  binary and the embedded guest image that is missing, so fixing one no
+  longer reveals the next on the following restart. A host with no
+  `/dev/kvm` at all is told that, distinctly from one that only lacks permission,
+  and the binary's remedy now matches `proxenos-doctor virtualization`'s (a
+  Linux proxd bundle ships it).
+  ([#660](https://github.com/proxenos-systems/proxenos/pull/660))
+- **Firecracker sandboxes now accept non-ASCII env values, and a malformed
+  sandbox spec reads "invalid sandbox spec".** A literal such as
+  `GIT_AUTHOR_NAME=José` used to be refused on the Linux micro-VM tier; it
+  now reaches the sandbox as it does on macOS and Windows. Separately, an
+  env value that cannot ride a VM's kernel command line, a command line over
+  the backend's ceiling, and a malformed or reserved guest mount path used
+  to read as "invalid resource limits" or "feature not supported". The
+  error code is still `bad_request`.
+  ([#660](https://github.com/proxenos-systems/proxenos/pull/660))
+- **A merge to `main` no longer builds `proxd` bundles.** Run
+  `gh workflow run ci.yml --ref main` before `selfhost update --from latest`;
+  `latest` installs the newest dispatched build, or an older per-merge one
+  while it lasts.
+  ([#650](https://github.com/proxenos-systems/proxenos/pull/650))
+- **Fleet's relay list is reviewed before it is saved.** Ticking a relay
+  writes nothing until Save and restart now or Save, restart later; each
+  row shows one Status, and the Fleet sidebar entry carries a dot while
+  changes are unsaved or wait for a restart.
+  ([#635](https://github.com/proxenos-systems/proxenos/pull/635))
+- **The Fleet pane names seats by their confirmation words.** Each seat
+  shows the same four words the phone shows, with a toggle back to UUIDs
+  and an optional local label. "This seat" adds its eight key-binding words
+  and a `rotation pending` badge when its live keys differ from the
+  installed ones.
+  ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
+- **The Grants pane shows enforcement as a table.** Each enforcement point
+  reads `allowed`, `logged only` or `required` at each posture, with this
+  seat's column marked. A human-in-the-loop record no longer reads "inert";
+  it shows what this seat's posture does with it.
+  ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
+- **The recipe editor covers the remaining CLI-only fields and refuses a
+  version mismatch.** It edits SSH destinations, Require virtualized and
+  Signing approval. Save and Enable are refused unless the app and daemon
+  versions match.
+  ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
+- **The recipe editor marks hosts that no host group lists.** Each allowed
+  host shows which group lists it, or "not in any group", and a summary
+  counts the outside hosts. A wildcard row is always outside, and its
+  warning is a triangle with the full text on hover.
+  ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
+- **Launching a recipe asks for one folder, and remembers it.** The app
+  remembers each recipe's workspace folder and keeps the harness's own home,
+  with its tools and logins, at `~/.proxenos/recipes/<name>/harness`
+  (`%LOCALAPPDATA%\proxenos-recipes\<name>\harness` on Windows).
+  Removing a recipe keeps that folder.
+  ([#632](https://github.com/proxenos-systems/proxenos/pull/632))
+- **Building on Linux now needs the pcsc-lite development files**
+  (`libpcsclite-dev` on Debian and Ubuntu, `pcsc-lite-devel` on Fedora) for
+  the YubiKey helper. README's "Building from source" lists them.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **Proxenos Root's allowance card no longer names an approval method.** It
+  says each use needs a user-verified human approval at the seat, by any
+  factor enrolled there.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **The desktop app's sidebar is grouped: Run, Models, Fleet, Daemon.**
+  "Sandbox Recipes" is now "Sandboxes", and each entry has an icon. Setup
+  leaves the list: a Setup button sits at the bottom of the sidebar until
+  the app connects, and Status offers "Run setup again".
+  ([#626](https://github.com/proxenos-systems/proxenos/pull/626))
+- **Each desktop pane opens with one short line instead of a paragraph.**
+  The longer explanation moves into an About sheet behind the (i) beside
+  it, and hints next to headings and controls become (i) glyphs with the
+  same text on hover.
+  ([#626](https://github.com/proxenos-systems/proxenos/pull/626))
+- **The desktop app uses one word for each thing.** A sandbox runs
+  "virtualized" or as a "container", and a machine in your fleet is a
+  "seat". The Kind and Isolation columns are gone; on Linux, a sandbox
+  running as a container carries a warning glyph that says what that means.
+  ([#626](https://github.com/proxenos-systems/proxenos/pull/626))
+- **Firecracker sandbox processes hold no Linux capabilities.** The guest's
+  init drops every capability, the bounding set included, before it serves
+  an exec, as the container tier's does. A workload that relied on guest
+  root's capabilities (mount, raw sockets, chown) no longer has them.
+  ([#625](https://github.com/proxenos-systems/proxenos/pull/625))
+- **Container and Firecracker sandboxes no longer swap.** A sandbox's memory
+  limit now caps its whole memory: a workload that spilled into swap is
+  stopped at its limit instead. On a host without per-cgroup swap accounting,
+  limits cap RAM only, and proxd warns at startup.
+  ([#625](https://github.com/proxenos-systems/proxenos/pull/625))
+- **A daemon start no longer rewrites stored seeded recipes.** A new default
+  reaches fresh installs and new registrations only. An install that ran any
+  0.27.1–0.29.x build already holds today's seeded rows. One that never did
+  keeps its older rows: from before 0.20.0, the seeded `claude-code`, `pi`
+  and `opencode` stay at the container tier instead of the VM floor; from
+  before 0.23.0, Pi keeps its one pinned model instead of listing the
+  broker's models; from before 0.27.1, the seeded rows keep `*.github.com`.
+  Only the last is named at startup (a WARN). For any of them, upgrade
+  through 0.29.x first, or remove and re-register the seeded recipes.
+  ([#596](https://github.com/proxenos-systems/proxenos/pull/596))
+- **Proxenos Root shows when the member certificates it signs expire.**
+  Its baseline and restore warnings are one line each, with the full text a
+  tap away, and errors share one style, with a code on the approval screen.
+  ([#594](https://github.com/proxenos-systems/proxenos/pull/594))
+- **CI-built proxd bundles now carry an SPDX 2.3 SBOM (`sbom.spdx.json`)
+  instead of a copy of `Cargo.lock`.** Every producer refuses a bundle without
+  one; its bytes are normalized so a same-host rebuild still matches.
+  ([#592](https://github.com/proxenos-systems/proxenos/pull/592))
+- **A connection whose OS identity is not the store's owner is refused
+  `unauthenticated`, not `internal`.** proxd's log names the stored and the
+  presented identity; the answer names neither.
+  ([#541](https://github.com/proxenos-systems/proxenos/pull/541))
+
+### Fixed
+
+- **A failed wall-clock stop no longer retires a live macOS or Windows
+  sandbox.** When a sandbox's time limit expired and the VM's stop did not
+  confirm, the daemon still marked the sandbox terminated and dropped its
+  tracking, so the VM could keep running with no way to destroy it. The
+  sandbox now stays listed as active, the daemon logs a warning and retries
+  the stop (10 s, doubling to every 5 minutes) until it is confirmed or you
+  destroy the sandbox, as native Linux already did.
+  ([#710](https://github.com/proxenos-systems/proxenos/pull/710))
+- **A sync `sandbox exec` or `recipe launch` setup command now stops when
+  its client goes away.** Its session closes within seconds, grants
+  revoked. A request sent mid-exec, or a client half-closing its write
+  side, ends it too; a proxd restart stops the command at once.
+  ([#699](https://github.com/proxenos-systems/proxenos/pull/699))
+- **`sandbox destroy` and `sandbox signal` no longer need `--lifecycle-cap`.**
+  They use the calling session's own owner capability, so a sandbox left
+  running by an exited `recipe launch` can be ended from the CLI instead of
+  only from the app. An explicit `--lifecycle-cap` still works as before.
+  ([#692](https://github.com/proxenos-systems/proxenos/pull/692))
+- **A sandbox exec's wall time is now enforced.** Past it, the daemon stops
+  that exec alone and reports `wall_clock_exceeded`; the test-client's 30 s
+  default now applies (`--wall-time-ms 0` or `--exec-wall-ms 0` disables it).
+  ([#690](https://github.com/proxenos-systems/proxenos/pull/690))
+- **`proxenos-ssh dial` now warns when the include's `IdentityAgent` door has
+  moved.** The line is fixed at `enable` time; if proxd restarts under another
+  runtime directory, ssh offers `.mesh` hosts no keys. `dial` names both paths
+  and `enable --force --identity-agent` to re-run, or `enable --force` to drop
+  the line.
+  ([#683](https://github.com/proxenos-systems/proxenos/pull/683))
+- **Firecracker and Windows guests built on an SELinux host no longer differ
+  from build to build because of the SELinux label.** `mkfs.ext4` no longer
+  copies the build container's per-run label into every inode. Hosted-CI
+  Firecracker guests never carried it.
+  ([#681](https://github.com/proxenos-systems/proxenos/pull/681))
+- **Two running copies of the app can no longer overwrite each other's
+  config.toml edits.** A relay-selection save made against an older file
+  is refused and asks for a review; every app write now replaces the file
+  whole.
+  ([#635](https://github.com/proxenos-systems/proxenos/pull/635))
+- **`selfhost update` and `install` no longer overwrite the running or rollback build.**
+  A candidate with the same build stamp as `current` or `lkg` (an uncommitted tree stamps
+  `<sha>-dirty` every time) is refused before any file changes: commit, or install another
+  build first.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
+- **Sandboxes now reap orphaned processes.** On the container, Firecracker
+  and macOS tiers the sandbox's init collects processes reparented to it, so
+  a killed process group no longer leaves zombies holding PID slots for the
+  sandbox's life.
+  ([#625](https://github.com/proxenos-systems/proxenos/pull/625))
+- **Firecracker and macOS VM sandboxes now apply a recipe's `pids_max` and
+  always cap their commands' memory, and the seeded `pids_max` is 4,096.** A
+  runaway is stopped before the guest freezes (on macOS a guest-root process
+  can lift both). Windows VMs don't yet; saved recipes keep their value.
+  ([#625](https://github.com/proxenos-systems/proxenos/pull/625))
+- **A Linux sandbox whose creation fails at the final audit write is now torn
+  down.** It used to keep running, unlisted to the caller (container and
+  Firecracker tiers).
+  ([#607](https://github.com/proxenos-systems/proxenos/pull/607))
+- **A container sandbox that exits on its own no longer leaves its state
+  behind.** proxd now removes `<state_dir>/sandbox-state/<id>` once the exit
+  is observed. Directories left by earlier versions for sandboxes that are no
+  longer running can be deleted by hand.
+  ([#607](https://github.com/proxenos-systems/proxenos/pull/607))
+- **A container sandbox past its wall-clock limit is only recorded as stopped
+  once proxd sees it die.** A stop that cannot be confirmed keeps the sandbox
+  listed and destroyable, logs a warning, and is retried.
+  ([#607](https://github.com/proxenos-systems/proxenos/pull/607))
+- **Corepack and Yarn 4 now reach allowed hosts from a sandbox.** Sandboxes
+  with an egress allow-list also set `NODE_USE_ENV_PROXY=1` and
+  `YARN_HTTPS_PROXY` (a recipe's own value wins). On the VM tiers this adds
+  92 bytes to the boot command line (seeded `claude-code` shape: 1,120 →
+  1,212 of 2,047 bytes; Firecracker 1,441 of 1,952), so a recipe already near
+  the limit can now be refused at create.
+  ([#596](https://github.com/proxenos-systems/proxenos/pull/596))
+- **The app now notices when proxd restarts under it.** A command that finds
+  the daemon connection gone drops the session and the sidebar reads
+  "disconnected", instead of "connected" over panes failing with a broken
+  pipe; Connect starts a new session.
+  ([#593](https://github.com/proxenos-systems/proxenos/pull/593))
+- **The app's auto-refresh now defaults to every 10 s on a fresh profile.**
+  It read Off until a cadence was picked in Settings; a cadence already
+  chosen, Off included, is kept.
+  ([#593](https://github.com/proxenos-systems/proxenos/pull/593))
+- **A seat's coordinator connection now retries when a dial hangs, instead of
+  waiting on it forever.** Each attempt is bounded at 30 s, like the peer
+  redials, and a timed-out attempt logs `coordinator dial timed out` at INFO.
+  ([#590](https://github.com/proxenos-systems/proxenos/pull/590))
+- **A seat whose mesh root changed no longer presents the old root's cached
+  relay voucher.** At startup proxd skips and removes a cached voucher that
+  names another root or does not decode; the refresh task can then fetch one
+  for the new root. Root-switch runbooks still clear the cache by hand.
+  ([#585](https://github.com/proxenos-systems/proxenos/pull/585))
+- **Two first connections to an empty store can no longer both become its
+  owner.** On Windows LocalSystem and the daemon's account could race; the
+  same account connecting twice at once no longer drops a connection.
+  ([#541](https://github.com/proxenos-systems/proxenos/pull/541))
+- **Migration checksums no longer depend on a checkout's line endings.** A
+  store a Windows bundle created before this fix is healed once, with a WARN;
+  those bundles then refuse it.
+  ([#541](https://github.com/proxenos-systems/proxenos/pull/541))
+
+### Security
+
+- **proxd no longer trusts the compromised eMudhra CA keys.** `webpki-roots`
+  1.0.10 drops `emSign ECC Root CA - G3`, and `rustls-webpki` 0.103.16 refuses
+  the distrusted emSign intermediates whose private keys were recovered in
+  October 2026 (RUSTSEC-2026-0381, RUSTSEC-2026-0382). proxd's hosted-backend
+  and mesh HTTPS clients trust the bundled roots, so update every seat.
+  ([#712](https://github.com/proxenos-systems/proxenos/pull/712))
+- **Seats and relays refuse a member cert that expires more than 90 days
+  (plus a one-day clock-skew allowance) past their clock.** A seat or relay
+  whose clock was behind admits the member again once its clock corrects. A
+  clock that runs ahead still refuses members as expired until a restart, so
+  sync a relay's clock before it starts.
+  ([#709](https://github.com/proxenos-systems/proxenos/pull/709))
+- **A rootless Linux sandbox's rootfs is now a read-only mount.** A sandbox can
+  no longer chmod, chown, retime or set xattrs on the shared base image; writes
+  there fail `EROFS`. On Linux this release replaces the base image at its
+  first start, which discards any change a sandbox made to it earlier: it
+  first kills every surviving sandbox it can identify, then restores owner
+  access to any directory a sandbox locked. If that start still fails on the
+  wipe, stop any leftover sandbox (`systemctl --user stop 'proxenos-*.scope'`)
+  and proxd, find an entry the daemon's user cannot chmod (`find
+  <state_dir>/base-image ! -user "$(id -un)"`, such as one created as root),
+  fix it by hand, delete `<state_dir>/base-image` and start proxd.
+  ([#682](https://github.com/proxenos-systems/proxenos/pull/682))
+- **agora's journal no longer records client addresses or endpoint ids.**
+  Only agora's own targets log below `error`, and a line prints no span field
+  and only allow-listed, identity-free fields, whatever `RUST_LOG` says.
+  ([#666](https://github.com/proxenos-systems/proxenos/pull/666))
+- **A paid relay refuses a voucher of another tier as an unknown issuer.**
+  The refusal and its log line no longer name the tier.
+  ([#666](https://github.com/proxenos-systems/proxenos/pull/666))
+- **proxd's TLS stack moves to rustls 0.23.46**, which fixes four advisories
+  published 2026-10-14 (RUSTSEC-2026-0346 through 0349). None is reachable
+  in proxd's configuration: no brotli certificate compression, no Encrypted
+  Client Hello, no custom session store, and no hybrid post-quantum key
+  exchange to downgrade. Nothing to do beyond updating.
+  ([#645](https://github.com/proxenos-systems/proxenos/pull/645))
+- **The include `proxenos-ssh enable` writes now quotes `%h` so that a
+  `HostName` line holding `"` (OpenSSH 8.5–9.8) or splitting the hook's
+  arguments (Windows) can no longer break out.** OpenSSH 9.6 and later, and
+  distributions' patched older builds, refuse such names on the command
+  line. `dial` warns while an old include is on disk and names the command
+  to re-run: `proxenos-ssh enable` with the include's flags,
+  `--identity-agent` for a live door line on Unix, and `--force` where it
+  can tell one is needed. Both hooks now refuse (exit 255) any host argument
+  that is not a plain hostname (whitespace included; it is no longer
+  trimmed), under any Match.
+  ([#565](https://github.com/proxenos-systems/proxenos/pull/565))
+- **proxd's TLS stack no longer accepts TLS 1.3 handshake messages across
+  encryption-level boundaries** (rustls 0.23.45, GHSA-2mjx-qc3c-rqvc), on the
+  mesh's QUIC links and its HTTPS clients alike. Nothing to do beyond updating.
+  ([#538](https://github.com/proxenos-systems/proxenos/pull/538))
+
 ## 0.29.0 — 2026-10-07
 
 ### Added
