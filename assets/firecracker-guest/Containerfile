@@ -59,8 +59,9 @@ RUN apt-get update \
         tmux \
         ncurses-term \
         e2fsprogs \
- && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
+ && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
       ge 20250419+deb13u1 \
+      || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
  && rm -rf /var/lib/apt/lists/*
 
 # Git's SSH transport must be runnable in the packaged rootfs.

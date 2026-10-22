@@ -115,6 +115,7 @@ re-runs `build.sh` when one of these inputs changes:
 - `crates/proxenos-agent-entrypoint/src/` (the whole directory — watching
   only `main.rs` would silently ship a stale entrypoint)
 - `crates/proxenos-agent-entrypoint/Cargo.toml`
+- `assets/guest-trust-check.sh` (the trust check all four guest images run)
 
 Cold build (first time, or after touching one of those inputs):
 3–5 minutes. Every cached build after that: milliseconds.

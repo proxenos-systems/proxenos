@@ -91,8 +91,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git wget bash openssh-client \
       tmux ncurses-term \
- && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
+ && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
       ge 20250419+deb13u1 \
+      || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
  && apt-get clean
 
 # Aggressive cleanup. The savings: ~10-15 MB compressed depending on
