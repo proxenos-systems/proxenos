@@ -34,15 +34,7 @@
 // Environment (tests override): MIN_AGE_SECONDS, NPM_REGISTRY, NOW_EPOCH.
 // Prints one line per changed entry; exit 1 if any failed.
 
-type Lock = { packages: Record<string, unknown[]> };
-
-const readLock = async (path: string): Promise<Lock> => Bun.JSONC.parse(await Bun.file(path).text()) as Lock;
-const idName = (id: string) => id.slice(0, id.lastIndexOf("@"));
-const idVersion = (id: string) => id.slice(id.lastIndexOf("@") + 1);
-// A default-registry entry: [id, "", meta, integrity]. Anything else is the
-// closure guard's to refuse; here it fails too: the registry cannot vouch for it.
-const isRegistryEntry = (e: unknown[]) =>
-  e.length === 4 && typeof e[0] === "string" && e[1] === "" && typeof e[2] === "object" && typeof e[3] === "string";
+import { canon, idName, idVersion, isRegistryEntry, readLock } from "./bun-lock.ts";
 
 const [basePath, newPath, ...targets] = process.argv.slice(2);
 if (!basePath || !newPath) {
@@ -53,14 +45,6 @@ const minAge = Number(process.env.MIN_AGE_SECONDS ?? 259200);
 const registry = (process.env.NPM_REGISTRY ?? "https://registry.npmjs.org").replace(/\/$/, "");
 const now = Number(process.env.NOW_EPOCH ?? Math.floor(Date.now() / 1000));
 const exempt = new Set(targets);
-
-// Bun.JSONC keeps the file's key order; compare order-free.
-const canon = (v: unknown): string =>
-  Array.isArray(v)
-    ? `[${v.map(canon).join(",")}]`
-    : v && typeof v === "object"
-      ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(",")}}`
-      : JSON.stringify(v);
 
 type Manifest = { dependencies?: object; optionalDependencies?: object; dist?: { integrity?: string } };
 type Packument = { time?: Record<string, string>; versions?: Record<string, Manifest> };

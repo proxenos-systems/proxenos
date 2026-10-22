@@ -17,8 +17,10 @@
 #
 # Rules:
 #   - Locks are every tracked Cargo.lock (`git ls-files`). An entry is ADDED
-#     when its name@version is in the lock now and not in the same lock at
-#     <base-rev> (a lock absent at the base adds all its entries).
+#     when its name@version AND source are in some lock now and in NO lock at
+#     <base-rev>: a release any lock already held was vetted then, and a
+#     same-version change of source is added (so it reaches the source
+#     check).
 #   - Only crates.io entries are checked (both the git and the sparse index
 #     spellings). An added entry from any other source fails: deny.toml's
 #     [sources] gate admits crates.io only, so this never fires on a tree
@@ -84,17 +86,20 @@ if [ -f "$exceptions" ]; then
   done <"$exceptions"
 fi
 
-# Added entries across every lock.
+# The base: every lock's entries at <base-rev>, keyed name@version + source.
+# Read in BEGIN below, not by the NR == FNR idiom: with no lock at the base
+# the file is empty, and the idiom would then file the new entries as "had".
+: >"$work/before.tsv"
+while IFS= read -r -d '' lock; do
+  [ "${lock##*/}" = Cargo.lock ] || continue
+  git show "$base:$lock" | entries >>"$work/before.tsv"
+done < <(git ls-tree -r -z --name-only "$base")
 : >"$work/added.tsv"
 while IFS= read -r -d '' lock; do
   [ "${lock##*/}" = Cargo.lock ] && [ -f "$lock" ] || continue
-  { git show "$base:$lock" 2>/dev/null || true; } | entries >"$work/before.tsv"
-  # The base entries are read in BEGIN, not by the NR == FNR idiom: a lock new
-  # since the base has an empty before.tsv, and the idiom would then file the
-  # lock's own entries as "had".
   entries <"$lock" | awk -F'\t' -v lock="$lock" -v before="$work/before.tsv" '
-    BEGIN { while ((getline line < before) > 0) { split(line, f, "\t"); had[f[1]] = 1 } }
-    $2 != "" && !($1 in had) { print $1 "\t" $2 "\t" lock }' >>"$work/added.tsv"
+    BEGIN { while ((getline line < before) > 0) had[line] = 1 }
+    $2 != "" && !(($1 "\t" $2) in had) { print $1 "\t" $2 "\t" lock }' >>"$work/added.tsv"
 done < <(git ls-files -z -- '*Cargo.lock')
 # One line per name@version AND source: a crate added from crates.io in one
 # lock and from a git source in another must reach the source check.
@@ -116,7 +121,9 @@ while IFS=$'\t' read -r spec source lock; do
   [ "$first" = 1 ] || sleep "$gap"
   first=0
   name="${spec%@*}"; version="${spec#*@}"
-  if ! body="$(curl -fsS -A "$ua" "$api/crates/$name/$version" </dev/null)"; then
+  # A transient 5xx/429 or a hung connection is retried, bounded; a
+  # persistent failure still fails the check.
+  if ! body="$(curl -fsS --retry 3 --retry-all-errors --max-time 30 -A "$ua" "$api/crates/$name/$version" </dev/null)"; then
     fail "$spec — no publish time from $api (the gate never passes on a missing answer)"
     continue
   fi

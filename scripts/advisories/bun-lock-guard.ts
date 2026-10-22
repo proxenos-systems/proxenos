@@ -28,14 +28,10 @@
 // bun-lock-age.ts holds every changed entry's lists and integrity to the
 // registry's; the verify job runs both before it vouches for the lockfile.
 
-type Meta = Record<string, Record<string, string> | unknown>;
-type Entry = [string, string, Meta, string] | unknown[];
-type Lock = { packages: Record<string, Entry>; [k: string]: unknown };
+import { canon, type Entry, idName, isRegistryEntry, type Meta, readLock } from "./bun-lock.ts";
 
 const OWN_DEP_FIELDS = ["dependencies", "optionalDependencies"];
 
-const readLock = async (path: string): Promise<Lock> => Bun.JSONC.parse(await Bun.file(path).text()) as Lock;
-const idName = (id: string) => id.slice(0, id.lastIndexOf("@"));
 const entryName = (e: Entry) => (typeof e[0] === "string" ? idName(e[0]) : "");
 // A bun.lock key is a path of package names ("vitest/picomatch",
 // "@vitest/mocker/magic-string"); the entry is the last one.
@@ -46,18 +42,8 @@ const keyName = (key: string) => {
 const NAME = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
 const KEY = /^((@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*\/)*(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9a-z.-]+)?(\+[0-9a-z.-]+)?$/i;
-const isRegistryEntry = (e: Entry) =>
-  e.length === 4 && typeof e[0] === "string" && e[1] === "" && typeof e[2] === "object" && typeof e[3] === "string";
 const depMap = (meta: unknown, field: string) =>
   ((meta as Meta | undefined)?.[field] ?? {}) as Record<string, string>;
-// Bun.JSONC keeps the file's key order and bun serializes deterministically,
-// but compare order-free anyway: a reorder is not a change.
-const canon = (v: unknown): string =>
-  Array.isArray(v)
-    ? `[${v.map(canon).join(",")}]`
-    : v && typeof v === "object"
-      ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(",")}}`
-      : JSON.stringify(v);
 
 function fail(code: number, msg: string): never {
   console.error(msg);

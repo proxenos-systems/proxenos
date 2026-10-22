@@ -8,8 +8,9 @@
 
 The package-age rule (3 days in every ecosystem, operator ruling 2026-10-21) is enforced for bun in
 two places: `app/bunfig.toml`'s `minimumReleaseAge` steers every resolve, and the advisories lane's
-commit job runs `scripts/advisories/bun-lock-age.ts` over the bot's own lockfile before it mints the
-App token. A `bun.lock` change in a person's PR gets only the first: a resolve that skips the setting
+verify job (`frontend-autofix-verify`, report-only, no token) runs `scripts/advisories/bun-lock-age.ts`
+over the lane's own lockfile before it offers it. A `bun.lock` change in a person's PR (including one
+committing the lane's offered lockfile by hand) gets only the first: a resolve that skips the setting
 (another bun version, `--minimum-release-age=0`) or a hand edit can add a fresh release, and only
 review would catch it. Cargo's twin of this check runs on every PR
 (`scripts/check-cargo-lock-age.sh`).

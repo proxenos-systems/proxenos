@@ -241,7 +241,7 @@ jobs:
           bun run build
           cp bun.lock "$out/bun.lock"
           echo "state=fixed" >>"$GITHUB_OUTPUT"
-      - name: Hand the fixed lockfile to the commit job
+      - name: Hand the fixed lockfile to the verify job
         if: steps.fix.outputs.state == 'fixed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

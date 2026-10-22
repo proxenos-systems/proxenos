@@ -24,7 +24,7 @@ row() { # row <name> <command...>: PASS iff the command succeeds
   if "$@" >"$T/row.out" 2>&1; then echo "PASS  $name"; else echo "FAIL  $name"; sed 's/^/      /' "$T/row.out"; fails=$((fails + 1)); fi
 }
 
-NOW=1792929600 # 2026-10-26T12:00:00Z
+NOW=1792929600 # 2026-10-25T12:00:00Z
 DAY=86400
 CRATES=registry+https://github.com/rust-lang/crates.io-index
 # publish <name> <version> <seconds before NOW> [created_at suffix]: one fake API answer.
@@ -106,6 +106,10 @@ r_same_spec_two_sources() { repo && mkdir -p sub && { pkg serde 1.0.0; pkg evil 
   { pkg serde 1.0.0; pkg evil 0.1.0 "git+https://example.com/evil#abc"; } | lockfile >sub2.lock && mkdir -p sub2 && mv sub2.lock sub2/Cargo.lock &&
   publish evil 0.1.0 $((400 * DAY)) && git add sub sub2 &&
   refuses "FAIL  evil@0.1.0 (sub2/Cargo.lock): source git+https://example.com/evil#abc is not crates.io"; }
+r_source_swap_in_place() { repo && { pkg app 0.1.0 -; pkg serde 1.0.0 "git+https://example.com/evil#abc"; } | lockfile >Cargo.lock &&
+  refuses "FAIL  serde@1.0.0 (Cargo.lock): source git+https://example.com/evil#abc is not crates.io"; }
+r_known_in_another_lock() { repo && mkdir -p sub && { pkg serde 1.0.0; } | lockfile >sub/Cargo.lock && git add sub &&
+  passes && grep -q "no crates.io package added" "$T/g.out"; }
 r_bad_base() { repo && (cd "$R" && CRATES_API="file://$T/api" bash "$GATE" deadbeef) >"$T/g.out" 2>&1;
   [ $? = 1 ] && grep -q "base deadbeef is not a commit" "$T/g.out"; }
 
@@ -127,6 +131,8 @@ row "an added path package -> not checked" r_path_pkg
 row "a lock absent at the base, in a subdirectory -> every entry checked" r_new_nested_lock
 row "a file merely ending in Cargo.lock -> not read" r_not_a_lock
 row "one name@version added from crates.io in one lock and git in another -> the git one refused" r_same_spec_two_sources
+row "the same version switched to a git source in place -> refused" r_source_swap_in_place
+row "a new lock holding a release another lock already had -> not looked up" r_known_in_another_lock
 row "a base that is not a commit -> exit 1" r_bad_base
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi

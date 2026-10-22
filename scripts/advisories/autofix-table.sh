@@ -98,6 +98,7 @@ d_new() { merge "$T/mocker.json" "$T/svelte.json" >"$T/new.json" && delta "$T/ne
 d_moved() { adv vite GHSA-cccc-cccc-cccc >"$T/moved.json" && delta "$T/moved.json" && d_rc 4; }
 d_empty() { : >"$T/empty.json" && delta "$T/empty.json" && d_rc 2; }
 d_garbled() { echo '[1]' >"$T/arr.json" && delta "$T/arr.json" && d_rc 2; }
+d_error_object() { echo '{"error":"registry unreachable"}' >"$T/err.json" && delta "$T/err.json" && d_rc 2; }
 row "delta: one advisory fixed, a human-required one left -> offered, the rest listed as remaining" d_partial
 row "delta: everything fixed -> offered, nothing remaining" d_full
 row "delta: nothing fixed -> exit 3, nothing offered" d_none
@@ -105,10 +106,11 @@ row "delta: the fix adds an advisory (while fixing others) -> exit 4, nothing of
 row "delta: an advisory on a different package counts as new -> exit 4" d_moved
 row "delta: an empty audit file is never read as clean -> exit 2" d_empty
 row "delta: a non-object audit output -> exit 2" d_garbled
+row "delta: an error-shaped object is never read as clean -> exit 2" d_error_object
 
 # ---- bun-lock-age.ts against a file:// fake registry --------------------
 AGE="$PWD/scripts/advisories/bun-lock-age.ts"
-NOW=1792929600 # 2026-10-26T12:00:00Z
+NOW=1792929600 # 2026-10-25T12:00:00Z
 DP_OPT='{"@types/trusted-types":"^2.0.7"}'
 mkdir -p "$T/npm"
 # release <name> <version> <seconds before NOW> <integrity> [optionalDependencies json] [dependencies json]:
