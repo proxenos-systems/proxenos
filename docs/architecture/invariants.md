@@ -3688,9 +3688,16 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
   recorded at v1.0/phase-12 M0). Every `unsafe` block in these crates carries a
   `// SAFETY:` comment naming the invariant it upholds; no other crate may
-  introduce `unsafe`. The list is enumerated identically in `README.md`
+  introduce `unsafe`. A SECOND enumerated list names the C-interface shims
+  OUTSIDE the main workspace that link into a signed app — `ios/mesh-cert-ffi`
+  (already shipping: the pre-existing, previously unlisted exception this
+  amendment regularizes) and `macos/proxenos-factor-ffi` (gortyn/phase-7) —
+  under the same per-block `// SAFETY:` rule; a further shim is an amendment,
+  never a quiet addition. `proxenos-factor` and `proxenos-piv-attestation`
+  have no `unsafe` (amended at gortyn/7.4, ahead of the gortyn/phase-7
+  close; operator ruling 2026-10-13). Both lists are enumerated identically in `README.md`
   ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
-  changing it is an invariants amendment, never a quiet edit. The
+  changing either is an invariants amendment, never a quiet edit. The
   `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
   four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is
   encapsulated by the `windows-service` crate, and its pipe-ACL `unsafe` lives in

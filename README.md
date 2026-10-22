@@ -675,7 +675,9 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 - **`unsafe` is disallowed** except in four crates that genuinely need it —
   `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and `proxenos-hcs`
   (the Windows-only HCS / HvSocket FFI binding, `cfg(target_os="windows")`) — and every
-  block there carries a `// SAFETY:` comment naming the invariant it upholds.
+  block there carries a `// SAFETY:` comment naming the invariant it upholds. Outside the
+  main workspace, the two C-interface shims that link into a signed app,
+  `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`, carry `unsafe` under the same rule.
 
 Contributor conventions, the normative invariants, and the full design rationale live in
 [`CLAUDE.md`](CLAUDE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and
