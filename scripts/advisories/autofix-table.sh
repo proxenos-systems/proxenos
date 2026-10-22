@@ -3,12 +3,14 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The table over the advisories lane's frontend-autofix scripts: the signed
-# commit path (signed-commit.sh) against a fake `gh`, and bun-lock-guard.ts
-# against synthetic lockfiles. Each row discriminates a failure the lane must
-# not have: an unsigned or mis-parented commit reaching the standing branch, a
-# reset that touches the branch before the commit is Verified, a stale base
-# committed over, a wide lockfile change (the #339/#706 shape: a peer bump
-# dragging @tauri-apps/*) passing the guard.
+# commit path (signed-commit.sh) against a fake `gh`, bun-lock-guard.ts
+# against synthetic lockfiles, and audit-delta.sh against synthetic audits.
+# Each row discriminates a failure the lane must not have: an unsigned or
+# mis-parented commit reaching the standing branch, a reset that touches the
+# branch before the commit is Verified, a stale base committed over, a wide
+# lockfile change (the #339/#706 shape: a peer bump dragging @tauri-apps/*)
+# passing the guard, a fix that adds an advisory or fixes none opening a PR,
+# an empty audit read as clean.
 #
 # No GitHub and no npm: the fake `gh` answers from canned JSON through the
 # script's REAL --jq filters and logs every call. Needs bash, jq, base64 and
@@ -190,6 +192,38 @@ g_tauri_in_closure() { TAURI_API=2.12.1 lock "$T/t.lock" 5.9.0 3.4.13 &&
   refuses "@tauri-apps/api: @tauri-apps/api@2.11.1 -> @tauri-apps/api@2.12.1  \[@tauri-apps moves with the Rust tauri crates\]" \
     "$BUN" "$GUARD" "$T/base.lock" "$T/t.lock" @tauri-apps/api; }
 row "guard: the advisory package itself is @tauri-apps/* -> refused, lockstep with the crates" g_tauri_in_closure
+
+# ---- audit-delta.sh --------------------------------------------------------
+DELTA="$PWD/scripts/advisories/audit-delta.sh"
+adv() { # adv <pkg> <ghsa>...: one `bun audit --json`-shaped object
+  local pkg="$1"; shift
+  jq -nc --arg p "$pkg" '{($p): [$ARGS.positional[] | {id: 1, url: ("https://github.com/advisories/" + .), title: ("t " + .), severity: "high", vulnerable_versions: "<1"}]}' --args "$@"
+}
+merge() { jq -sc 'add' "$@"; }
+adv vite GHSA-aaaa-aaaa-aaaa GHSA-bbbb-bbbb-bbbb >"$T/vite.json"
+adv @vitest/mocker GHSA-cccc-cccc-cccc >"$T/mocker.json"
+adv svelte GHSA-dddd-dddd-dddd >"$T/svelte.json"
+merge "$T/vite.json" "$T/mocker.json" >"$T/before.json"
+echo '{}' >"$T/clean.json"
+delta() { "$DELTA" "$T/before.json" "$1" >"$T/d.out" 2>&1; echo $? >"$T/d.rc"; }
+d_rc() { [ "$(cat "$T/d.rc")" = "$1" ] || { echo "exit $(cat "$T/d.rc"), want $1"; cat "$T/d.out"; return 1; }; }
+d_partial() { delta "$T/mocker.json" && d_rc 0 &&
+  grep -qx "fixed: vite https://github.com/advisories/GHSA-aaaa-aaaa-aaaa t GHSA-aaaa-aaaa-aaaa" "$T/d.out" &&
+  grep -qx "remaining: @vitest/mocker https://github.com/advisories/GHSA-cccc-cccc-cccc t GHSA-cccc-cccc-cccc" "$T/d.out"; }
+d_full() { delta "$T/clean.json" && d_rc 0 && [ "$(grep -c '^fixed: ' "$T/d.out")" = 3 ] && ! grep -q '^remaining: ' "$T/d.out"; }
+d_none() { delta "$T/before.json" && d_rc 3; }
+d_new() { merge "$T/mocker.json" "$T/svelte.json" >"$T/new.json" && delta "$T/new.json" && d_rc 4 &&
+  grep -q "new: svelte https://github.com/advisories/GHSA-dddd-dddd-dddd" "$T/d.out"; }
+d_moved() { adv vite GHSA-cccc-cccc-cccc >"$T/moved.json" && delta "$T/moved.json" && d_rc 4; }
+d_empty() { : >"$T/empty.json" && delta "$T/empty.json" && d_rc 2; }
+d_garbled() { echo '[1]' >"$T/arr.json" && delta "$T/arr.json" && d_rc 2; }
+row "delta: one advisory fixed, a human-required one left -> PR, the rest listed as remaining" d_partial
+row "delta: everything fixed -> PR, nothing remaining" d_full
+row "delta: nothing fixed -> exit 3, no PR" d_none
+row "delta: the fix adds an advisory (while fixing others) -> exit 4, no PR" d_new
+row "delta: an advisory on a different package counts as new -> exit 4" d_moved
+row "delta: an empty audit file is never read as clean -> exit 2" d_empty
+row "delta: a non-object audit output -> exit 2" d_garbled
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
 echo "all rows passed"

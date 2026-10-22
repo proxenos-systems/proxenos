@@ -142,8 +142,10 @@ jobs:
     # app/bunfig.toml's minimumReleaseAge holds the rest of that closure to
     # releases at least 3 days old; `bun audit fix` lets the advisory target
     # itself through (measured on 1.4.2). Guarantees: lockfile-only (any package.json diff
-    # aborts, no PR); narrow (the closure guard); validated in-run (re-audit
-    # clean + svelte-check + production build) BEFORE the PR opens; ONE
+    # aborts, no PR); narrow (the closure guard); a strict reduction (every
+    # advisory left was there before and at least one is gone, operator
+    # ruling 2026-10-21; the rest are listed in the PR as human-required);
+    # validated in-run (svelte-check + production build) BEFORE the PR opens; ONE
     # standing branch/PR (advisories/bun-autofix, reset onto main each
     # firing) so missed days are caught up in a single review. This job
     # never merges — a human does.
@@ -197,7 +199,7 @@ jobs:
           fi
           # `bun audit fix` exits 1 whenever ANY advisory remains (a partial
           # fix included), so its status decides nothing: the manifest check,
-          # the clean re-audit and the closure guard below do.
+          # the re-audit's strict-reduction check and the closure guard below do.
           bun audit fix || true
           if ! git diff --quiet package.json; then
             echo "::warning::the re-resolve modified package.json — refusing to auto-PR a manifest change; human required"
@@ -207,11 +209,21 @@ jobs:
           # Validate the lockfile exactly as every lane will install it.
           rm -rf node_modules
           bun install --frozen-lockfile
-          if ! bun audit 2>&1 | tee "$out/audit-after.txt"; then
-            echo "::warning::advisories survive \`bun audit fix\` — no in-range lockfile-only fix exists; human required"
-            echo "state=unfixable" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # A PR opens on any strict reduction (operator ruling, 2026-10-21):
+          # every advisory left was there before, and at least one is gone.
+          # The rest are listed in the PR as human-required.
+          bun audit --json >"$out/audit-after.json" 2>/dev/null || true
+          rc=0
+          ../scripts/advisories/audit-delta.sh "$out/audit.json" "$out/audit-after.json" >"$out/delta.txt" || rc=$?
+          cat "$out/delta.txt"
+          case "$rc" in
+            0) ;;
+            3) echo "::warning::\`bun audit fix\` cleared no advisory — no in-range lockfile-only fix exists; human required"
+               echo "state=unfixable" >>"$GITHUB_OUTPUT"; exit 0 ;;
+            4) echo "::warning::\`bun audit fix\` left an advisory the base did not have — refusing to auto-PR; human required"
+               echo "state=new-advisory" >>"$GITHUB_OUTPUT"; exit 0 ;;
+            *) exit "$rc" ;;
+          esac
           # shellcheck disable=SC2046 # one package name per line, no spaces
           if ! bun "$guard" "$out/base.lock" bun.lock $(cat "$out/vuln-pkgs.txt") >"$out/guard.txt" 2>&1; then
             cat "$out/guard.txt"
@@ -244,7 +256,7 @@ jobs:
     # no bun install, no build — bun here only executes this repo's own
     # scripts and `bun audit`, which reads bun.lock without installing. It
     # trusts nothing from the fix job but the lockfile bytes: the advisory
-    # list, the narrow-closure guard and the clean re-audit are recomputed
+    # list, the narrow-closure guard and the strict-reduction re-audit are recomputed
     # from its own checkout before the token is minted.
     #
     # The commit goes through the GitHub API (scripts/advisories/
@@ -294,16 +306,19 @@ jobs:
             echo "::error::the fix job started from a different app/bun.lock than this checkout holds"
             exit 1
           fi
-          (cd app && bun audit --json 2>/dev/null) | jq -r 'keys[]' >"$HANDOFF/vuln-pkgs.txt" || true
+          (cd app && bun audit --json 2>/dev/null) >"$HANDOFF/audit-before.json" || true
+          jq -r 'keys[]' "$HANDOFF/audit-before.json" >"$HANDOFF/vuln-pkgs.txt" || true
           [ -s "$HANDOFF/vuln-pkgs.txt" ] || { echo "::error::no vulnerable packages read back from the base lockfile"; exit 1; }
           # shellcheck disable=SC2046 # one package name per line, no spaces
           bun scripts/advisories/bun-lock-guard.ts app/bun.lock "$HANDOFF/bun.lock" $(cat "$HANDOFF/vuln-pkgs.txt") \
             | tee "$HANDOFF/changes.txt"
-          (cd app && bun audit 2>&1) | sed -e $'s/\x1b\\[[0-9;]*m//g' >"$HANDOFF/audit-before.txt" || true
           mkdir "$HANDOFF/after"
           cp app/package.json "$HANDOFF/after/"
           cp "$HANDOFF/bun.lock" "$HANDOFF/after/"
-          (cd "$HANDOFF/after" && bun audit)
+          (cd "$HANDOFF/after" && bun audit --json 2>/dev/null) >"$HANDOFF/audit-after.json" || true
+          scripts/advisories/audit-delta.sh "$HANDOFF/audit-before.json" "$HANDOFF/audit-after.json" | tee "$HANDOFF/delta.txt"
+          grep '^fixed: ' "$HANDOFF/delta.txt" | sed 's/^fixed: //' >"$HANDOFF/fixed.txt"
+          { grep '^remaining: ' "$HANDOFF/delta.txt" || true; } | sed 's/^remaining: //' >"$HANDOFF/remaining.txt"
       - name: Mint the app installation token
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
@@ -328,9 +343,12 @@ jobs:
           set -o pipefail
           HANDOFF="$RUNNER_TEMP/autofix"
           {
-            echo "From the advisories lane's frontend-autofix job: a failing bun audit, then each vulnerable package moved to the lowest release that clears its advisories inside every existing range. Re-audited clean, package.json untouched, the lockfile change inside the advisory packages' own dependency closure, svelte-check + production build green in the generating run."
+            echo "From the advisories lane's frontend-autofix job: a failing bun audit, then \`bun audit fix\` (each vulnerable package to the lowest safe release inside every dependent's range). Re-audited with no new advisories and $(wc -l <"$HANDOFF/remaining.txt" | tr -d ' ') remaining, package.json untouched, the lockfile change inside the advisory packages' own dependency closure, svelte-check + production build green in the generating run."
             echo
             cat "$HANDOFF/changes.txt"
+            echo
+            echo "Fixes:"
+            cat "$HANDOFF/fixed.txt"
             echo
             echo "Generating run: $RUN_URL"
           } >"$HANDOFF/commit-body.txt"
@@ -346,7 +364,7 @@ jobs:
           fi
           echo "signed commit $oid is now the head of $HEAD_BRANCH"
           {
-            echo "A narrow re-resolve of just the vulnerable packages after a failing audit — lockfile-only (package.json verified untouched), each moved to the lowest release that clears its advisories inside every existing range, re-audited clean, \`bun run check\` + \`bun run build\` green in the generating run. The commit is made through the GitHub API by the proxenos-autofix App, so GitHub signs it."
+            echo "A narrow \`bun audit fix\` after a failing audit — lockfile-only (package.json verified untouched), each vulnerable package moved to the lowest safe release inside every dependent's range, re-audited with no new advisories, \`bun run check\` + \`bun run build\` green in the generating run. The commit is made through the GitHub API by the proxenos-autofix App, so GitHub signs it."
             echo
             echo "**Lockfile changes** (nothing outside the advisory packages' own dependency closure):"
             echo '```'
@@ -355,8 +373,15 @@ jobs:
             echo
             echo "**Advisories this fixes:**"
             echo '```'
-            cat "$HANDOFF/audit-before.txt"
+            cat "$HANDOFF/fixed.txt"
             echo '```'
+            if [ -s "$HANDOFF/remaining.txt" ]; then
+              echo
+              echo "**Remaining — human required** (no lockfile-only fix inside the existing ranges; often an exact pin in package.json):"
+              echo '```'
+              cat "$HANDOFF/remaining.txt"
+              echo '```'
+            fi
             echo
             echo "Generating run: $RUN_URL"
           } >"$HANDOFF/pr-body.md"

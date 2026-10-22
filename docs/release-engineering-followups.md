@@ -810,8 +810,12 @@ links here rather than carrying the detail inline.
   inside every dependent's range), refuses a lockfile change outside those
   packages' own dependency closure or touching any `@tauri-apps/*` entry
   (the npm side moves in lockstep with the Rust `tauri` crates), aborts on
-  any package.json diff, validates in-run (a clean re-audit + svelte-check +
-  build), and moves ONE standing branch/PR (`advisories/bun-autofix`) to a
+  any package.json diff, re-audits (it opens a PR on any strict reduction:
+  every advisory left was there before and at least one is gone, operator
+  ruling 2026-10-21, so one advisory that needs a person never holds back
+  the others; the PR lists the remaining ones as human-required),
+  validates in-run (svelte-check + build), and moves ONE standing
+  branch/PR (`advisories/bun-autofix`) to a
   single commit made through the GitHub API, which GitHub signs, for human
   merge. `app/bunfig.toml`'s `minimumReleaseAge` (3 days, operator
   2026-10-02) holds the rest of the re-resolve to releases at least that
@@ -823,10 +827,10 @@ links here rather than carrying the detail inline.
   — bun discards a lockfile with a dangling reference and re-resolves the
   whole tree (#339: ~50 packages under 1.3.14; #706: 53 of 109 under 1.4.2,
   `@tauri-apps/api` 2.11 → 2.12 against the 2.11 crate, `lockfileVersion`
-  1 → 2). `scripts/advisories/` carries the guard, the signed-commit path
-  and their fake-backed table. The write token lives only in a separate
+  1 → 2). `scripts/advisories/` carries the guard, the audit delta, the
+  signed-commit path and their fake-backed table. The write token lives only in a separate
   commit job that runs no dependency code and re-derives the advisory list,
-  the closure guard and the clean re-audit from its own checkout — via a
+  the closure guard and the strict-reduction re-audit from its own checkout — via a
   short-lived installation token from the org's `proxenos-autofix` GitHub
   App (contents + pull-requests, this repo only; key custody = the Actions
   secret alone, rotatable from the App page), which never enters
