@@ -1103,6 +1103,11 @@ jobs:
           [ -z "$untracked" ] || { while IFS= read -r f; do echo "untracked binding: $f"; done <<<"$untracked"; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
+      - name: advisories lockfile scripts' table (scripts/advisories/autofix-table.sh)
+        # The advisories lane runs these scripts only when a fix is offered;
+        # this catches a regression (or a .bun-version change in how bun
+        # reads a lockfile) at the PR instead. No network.
+        run: ../scripts/advisories/autofix-table.sh
       - name: Frontend tests (vitest, under Node)
         run: bun run test
       - name: Production build
