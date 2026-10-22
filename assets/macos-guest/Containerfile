@@ -27,13 +27,13 @@
 # v1.0 ships Node in the guest image (v1.0/phase-4 design-notes
 # decision 4 — every first-class harness is Node; layering refinement
 # tracked in docs/future/0015). Same multi-arch index digest as
-# `assets/base-image/Containerfile`'s donor stage (captured 2026-06-09;
-# Node v24.16.0, Active LTS until 2028-04) — Docker resolves the arm64
+# `assets/base-image/Containerfile`'s donor stage (captured 2026-10-21;
+# Node v24.22.1, Active LTS until 2028-04) — Docker resolves the arm64
 # manifest under `--platform linux/arm64`; bump both pins in lockstep.
 # Donor-only, COPY'd below — trixie's packaged nodejs is 20.x (past
 # upstream EOL), and the donor's trixie userland means the binary's
 # shared-lib needs are already met by the rootfs stage.
-FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 
 # ---- Stage 0b: Bun donor ----
 # Same role + pin as the Linux base image's Bun donor

@@ -16,14 +16,16 @@
 # than apt-install, because trixie's packaged nodejs is 20.x (past
 # upstream EOL) while harnesses target the active LTS.
 #
-# Pinning: multi-arch index digest captured 2026-06-09 via
+# Pinning: multi-arch index digest captured 2026-10-21 via
 #   `docker buildx imagetools inspect node:24-trixie-slim`
-# (Node v24.16.0; 24 'Krypton' is Active LTS until 2028-04). The SAME
+# (Node v24.22.1; 24 'Krypton' is Active LTS until 2028-04). 24.22.1 is
+# the floor: it drops `emSign ECC Root CA - G3` from the bundled roots and
+# refuses the eight compromised eMudhra intermediates by key. The SAME
 # digest pins the arm64 manifest in assets/macos-guest/Containerfile —
 # bump both in lockstep. The donor's base is the same Debian release
 # as the pin above, so the node binary's shared-lib needs (libstdc++,
 # libgcc_s) are satisfied by the trixie userland as-is.
-FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 
 # ---- Donor stage: Bun ----
 # Bun joins Node as a guest JS runtime. Concrete driver: the in-repo

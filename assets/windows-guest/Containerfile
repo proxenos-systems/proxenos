@@ -41,12 +41,12 @@
 
 # ---- Stage 0: Node.js 24 LTS donor ----
 # Same multi-arch index digest as assets/macos-guest/Containerfile's donor
-# (Node v24.16.0, Active LTS until 2028-04); Docker/podman resolves the amd64
+# (Node v24.22.1, Active LTS until 2028-04); Docker/podman resolves the amd64
 # manifest under `--platform linux/amd64`. Donor-only, COPY'd below — trixie's
 # packaged nodejs is 20.x (past EOL), and the donor's trixie userland means the
 # binary's shared-lib needs are already met by the rootfs stage. Bump in lockstep
 # with the macOS guest.
-FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 
 # ---- Stage 0b: Bun donor ----
 # Same role + pin as the macOS/Linux guests' Bun donor: the single binary links

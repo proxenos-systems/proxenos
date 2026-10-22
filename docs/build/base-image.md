@@ -74,14 +74,15 @@ Current pins (in `assets/base-image/Containerfile`):
 
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
-FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
 ```
 
 Debian digest captured 2026-05-07 via `skopeo inspect
 docker://debian:trixie-slim`. Node donor digest (multi-arch index;
-Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
-imagetools inspect node:24-trixie-slim`. Bun donor digest (multi-arch
+Node v24.22.1, the Active LTS) captured 2026-10-21 via `docker buildx
+imagetools inspect node:24-trixie-slim` (was Node v24.16.0, `05c08ce4…`,
+captured 2026-06-09; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
 index; Bun 1.4.2, matching `.bun-version`) captured 2026-10-01 via
 `docker buildx imagetools inspect oven/bun:1.4.2-debian` (was Bun 1.3.14,
 `9dba1a1b…`, captured 2026-06-17). The same three digests (Debian +
