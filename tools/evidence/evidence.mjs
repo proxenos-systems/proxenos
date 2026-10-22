@@ -182,11 +182,29 @@ function parseBlock(prd, anchor, idPattern, end) {
   return { items, splices };
 }
 
+// A close that holds only in part, or an item the operator dropped, says so
+// in its bold headline; the status mirrors that word so a reader of the
+// fields alone is not told MET (M8.4's P8-25 and P8-27 were `evaluated`
+// because nothing else existed). Uppercase only: the headline word, never
+// prose that happens to mention it.
+const HEADLINE_STATUS = [["PARTLY MET", "partly_met"], ["DESCOPED", "descoped"]];
+const STATUSES = ["evaluated", ...HEADLINE_STATUS.map(([, s]) => s)];
+
+// The status a headline names, or `null` when it names more than one.
+function statusOf(expected) {
+  const named = HEADLINE_STATUS.filter(([word]) => expected.includes(word));
+  if (named.length > 1) return null;
+  return named.length ? named[0][1] : "evaluated";
+}
+
 function criterion(item) {
   // Every item in a close-text block is a CLOSED item by construction: the
   // block only exists for items that shipped. A criterion that did not hold
-  // would not have a close text, it would have an open question.
-  return { id: item.id, expected: item.expected, close_text_line: item.close_text_line, pass: true, status: "evaluated" };
+  // would not have a close text, it would have an open question. So `pass`
+  // is always true (the close text holds), and only `status` says how.
+  const status = statusOf(item.expected);
+  if (status === null) throw new Error(`item ${item.id}'s headline names more than one of ${HEADLINE_STATUS.map(([w]) => w).join(", ")}: ${JSON.stringify(item.expected)}`);
+  return { id: item.id, expected: item.expected, close_text_line: item.close_text_line, pass: true, status };
 }
 
 // An author-sourced field is history, and `JSON.parse` → `JSON.stringify` is
@@ -339,7 +357,14 @@ function validateRecord(repo, scope, reg, name) {
     else if (keys.length !== CRITERION_KEYS.length || CRITERION_KEYS.some((k) => !(k in c))) fail(`criterion ${c.id ?? "?"} keys are ${keys.join(",")}, not ${CRITERION_KEYS.join(",")}`);
     if (seen.has(c.id)) fail(`duplicate criterion id ${c.id}`);
     seen.add(c.id);
-    if (c.status !== "evaluated") fail(`criterion ${c.id} status is ${c.status}, not evaluated`);
+    if (!STATUSES.includes(c.status)) fail(`criterion ${c.id} status is ${c.status}, not one of ${STATUSES.join(", ")}`);
+    else if (typeof c.expected === "string") {
+      // Both directions: a PARTLY MET headline left `evaluated` reads as MET,
+      // and a `partly_met` beside a plain headline claims a gap no text names.
+      const named = statusOf(c.expected);
+      if (named === null) fail(`criterion ${c.id}'s headline names more than one of ${HEADLINE_STATUS.map(([w]) => w).join(", ")}`);
+      else if (c.status !== named) fail(`criterion ${c.id} status is ${c.status}, its headline says ${named}`);
+    }
     if (c.pass !== true) fail(`criterion ${c.id} pass is ${c.pass}`);
   }
 
@@ -663,6 +688,8 @@ function selfTest() {
 
 - **U-1 — the other phase's item.** Shipped. Splice \`20260102-000000Z-1-000003\`.
 - **U-2 — and its second.** Shipped.
+- **U-4 — the third: PARTLY MET; the rest is \`future/0001\`.** Shipped in part.
+- **U-5 — the fourth: DESCOPED by the operator's ruling.** Not built.
 
 **Next window**
 
@@ -738,10 +765,13 @@ function selfTest() {
     const p0 = validate(opts);
     if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
     const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
-    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
+    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
     const wantShape = "T-1@11 T-2@13 | T-3a@19 SR-1@20 | a headline that is long enough to be hard-wrapped onto a second line | added by the review";
     if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`);
+    // One criterion per status, each derived from its headline alone.
+    const statuses = [t11.criteria[0], ...t21.criteria].map((c) => `${c.id}:${c.status}`).join(" ");
+    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped") throw new Error(`self-test: statuses built ${statuses}`);
     if (Object.keys(t11).join(",") !== "hypothesis,run_id,ci_run,host,pin,criteria_source,derivation,criteria,criteria_count,verdict,notes") throw new Error(`self-test: key order is ${Object.keys(t11)}`);
     if (build({ ...opts, record: "T1.1", rev, base: built["T1.1"], scrapeSplices: true }) !== built["T1.1"]) throw new Error("self-test: re-emitting a record from itself is not byte-identical");
     const kept = '"derivation":{"gates_local":"g \\u2014 \\"q\\"","elapsed_secs":75.0,"tests":"t","splices":{"instrument":"i","run_ids_in_close_texts":["20260101-000000Z-1-000001"],"count_in_close_texts":1}},';
@@ -762,6 +792,12 @@ function selfTest() {
     mutate("T1.1", (r) => { delete r.criteria[0].status; }); expectFail("a criterion missing a key", "keys are");
     mutate("T1.1", (r) => { r.criteria[1] = { ...r.criteria[1], id: "T-1" }; }); expectFail("a duplicate id", "duplicate criterion id T-1");
     mutate("T1.1", (r) => { r.criteria[0].pass = false; }); expectFail("a failing criterion", "pass is false");
+    mutate("T2.1", (r) => { r.criteria[2].status = "evaluated"; }); expectFail("a PARTLY MET headline left evaluated", "U-4 status is evaluated, its headline says partly_met");
+    mutate("T2.1", (r) => { r.criteria[3].status = "evaluated"; }); expectFail("a DESCOPED headline left evaluated", "U-5 status is evaluated, its headline says descoped");
+    mutate("T2.1", (r) => { r.criteria[2].status = "descoped"; }); expectFail("a status naming the other gap", "U-4 status is descoped, its headline says partly_met");
+    mutate("T1.1", (r) => { r.criteria[0].status = "partly_met"; }); expectFail("partly_met beside a plain headline", "T-1 status is partly_met, its headline says evaluated");
+    mutate("T1.1", (r) => { r.criteria[0].status = "descoped"; }); expectFail("descoped beside a plain headline", "T-1 status is descoped, its headline says evaluated");
+    mutate("T1.1", (r) => { r.criteria[0].status = "deferred"; }); expectFail("a status outside the grammar", "T-1 status is deferred, not one of");
     mutate("T1.1", (r) => { r.criteria_source.rev = "deadbeef"; }); expectFail("an unknown rev", "does not resolve");
     mutate("T1.1", (r) => { delete r.criteria_source.rev; }); expectFail("a dropped rev", "must never be dropped");
     mutate("T1.1", (r) => { r.criteria_source.file = "other.md"; }); expectFail("another source file", "the registry says");
@@ -795,6 +831,7 @@ function selfTest() {
       g("add", "-A"); g("commit", "-qm", "the end moved");
       return build({ ...opts, record: "T2.1", rev: g("rev-parse", "--short=8", "HEAD"), base: stub("T2.1") });
     });
+    expectThrow("a headline naming both statuses", "names more than one of", at(prd().replace("the first headline.", "the first headline: PARTLY MET, then DESCOPED.")));
     expectThrow("an item the pattern loses", "the scrape lost 1 of 2", at(prd().replace("- **T-2 — a headline", "- **T-2 - a headline")));
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));

@@ -76,8 +76,16 @@ Each criterion is exactly `{id, expected, close_text_line, pass, status}`:
   `.` removed.
 - `close_text_line` — 1-based line of the item's `- **<id> — ` in `file`
   **as of `rev`**.
-- `pass: true`, `status: "evaluated"` — a close-text block only lists items
+- `pass: true` — the close text holds: a close-text block only lists items
   that shipped; one that did not hold has an open question, not a close text.
+- `status` — how it holds, read from the headline alone: `"partly_met"` when
+  the headline carries `PARTLY MET` (the item holds in part), `"descoped"`
+  when it carries `DESCOPED` (dropped by an operator ruling), `"evaluated"`
+  otherwise. Uppercase only. `build` derives
+  it; `validate` refuses a status that disagrees with the headline in either
+  direction, a headline that carries both words, and any other value. The two
+  values are additive: every record built before them is `"evaluated"` and
+  still validates (operator-approved wording, 2026-10-22).
 - **`actual` is refused.** The copied form does not creep back.
 
 `derivation.splices.run_ids_in_close_texts` / `count_in_close_texts`, when
@@ -140,7 +148,8 @@ exit 1 — never the instrument gap) · an unregistered record · a registered
 record that is missing · more than one
 JSON line · a missing key · `hypothesis` ≠ filename · `criteria_count` ≠ the
 array · an `actual` key, or any criterion key set but the five · a duplicate
-id · `pass` ≠ true · a `file` that is not the registry's · a `rev` that is
+id · `pass` ≠ true · a `status` outside the three, one that disagrees
+with its headline, or a headline carrying both words · a `file` that is not the registry's · a `rev` that is
 absent, malformed, ambiguous or unknown · a `rev` that is not an ancestor of
 HEAD · a missing, extra or reordered item against the block at `rev` · a
 changed headline · a changed line · **a cited line that does not start its
