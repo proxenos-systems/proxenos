@@ -199,8 +199,10 @@ while jobs -p | grep -qx "$ssh_pid"; do
 done
 trap 'exit 130' INT TERM HUP
 # A cancel exits 130, as it always has, not with the TERM'd ssh's 255 or 143,
-# which read as a connection failure.
-[ -z "$cancel" ] || gate_status=130
+# which read as a connection failure. Only when ssh ended on a signal or a
+# connection error (over 128): a gate that had already finished keeps its own
+# status (0, 1, 75) even if a signal arrived before ssh was collected.
+if [ -n "$cancel" ] && [ "$gate_status" -gt 128 ]; then gate_status=130; fi
 set -e
 cleanup_staged_upload
 trap - EXIT INT TERM HUP

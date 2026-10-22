@@ -306,11 +306,13 @@ RELEASED=0
 release() {
   [ "$HELD" = 1 ] || return 0
   [ "$RELEASED" = 0 ] || return 0
-  RELEASED=1
+  # RELEASED is set only once the release is done: a signal that ends this
+  # process part-way through (the main path drops its traps before releasing)
+  # leaves the EXIT trap's call to finish the job, not to skip it.
   # The lock is simply gone — a stale-breaker moved it aside and nobody has
   # taken the path since, or something cleaned /tmp. Nothing to release and
   # nothing surprising to say about it.
-  [ -d "$LOCK_DIR" ] || return 0
+  [ -d "$LOCK_DIR" ] || { RELEASED=1; return 0; }
   # Only remove a lock we still own. If a stale-breaker took ours away and
   # another holder now owns the path, deleting it would hand the box to two
   # processes at once.
@@ -324,6 +326,7 @@ release() {
   else
     warn "not releasing ${LOCK_DIR}: it is no longer ours (pid ${release_pid} != $$)"
   fi
+  RELEASED=1
 }
 
 # Write identity into the lock we just won. `pid` FIRST and by itself: it is
@@ -428,6 +431,7 @@ self_test() {
   st_lock="$st_tmp/lock.d"
 
   st_ran=0
+  st_skipped=0
   pass() { st_ran=$((st_ran + 1)); printf 'PASS  %s\n' "$*"; }
   bad()  { st_ran=$((st_ran + 1)); printf 'FAIL  %s\n' "$*"; st_fail=1; }
 
@@ -979,6 +983,7 @@ self_test() {
     kill "$st_zparent" 2>/dev/null || true
     wait "$st_zparent" 2>/dev/null || true
   else
+    st_skipped=$((st_skipped + 1))
     printf 'SKIP  9j no perl to stand in for a non-reaping parent\n'
   fi
 
@@ -1007,7 +1012,9 @@ self_test() {
   # The count is DERIVED, never a literal: a check that silently stops running
   # would otherwise leave the summary line reading exactly as before.
   if [ "$st_fail" = 0 ]; then
-    printf 'fleet-lock self-test: all %s checks passed.\n' "$st_ran"
+    # A skipped check is named in the summary, never silently subtracted.
+    printf 'fleet-lock self-test: all %s checks passed%s.\n' "$st_ran" \
+      "$([ "$st_skipped" = 0 ] || printf ' (%s skipped: see SKIP above)' "$st_skipped")"
   else
     printf 'fleet-lock self-test: FAILURES above (%s checks ran).\n' "$st_ran"
   fi
@@ -1188,7 +1195,7 @@ wait "$CHILD" || STATUS=$?
 # `gate.sh avf &` inside it) still holds the box.
 wait_for_group
 # The group is empty, and its number reusable: a signal from here on takes the
-# default action, and the EXIT trap releases.
+# default action, and the EXIT trap releases (finishing a release it cut short).
 trap - INT TERM HUP
 release
 exit "$STATUS"
