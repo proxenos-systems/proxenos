@@ -823,6 +823,33 @@ pub const KEY_PROVENANCE_DEV_SOFTWARE: u32 = 3;
 // known-provenance certs still pass) until upgraded — ADR 0016's intended
 // fail-closed. format_version gates changes to the field's *semantics*.
 
+/// The member-cert ceiling N1 (ADR 0028 decision 20): [`verify_cert`] refuses a
+/// cert whose `not_after_unix` is more than this, plus
+/// [`MEMBER_CERT_CLOCK_SKEW_SECS`], past the verifier's clock. A
+/// REMAINING-LIFE bound, not a window: Root mints every cert with
+/// `not_before = 0` and the cert carries no signing time, so a window check
+/// would refuse every live cert. What a pass guarantees is that expiry is at
+/// most N1 + S ahead of THAT verifier's clock.
+pub const MEMBER_CERT_MAX_REMAINING_LIFE_SECS: u64 = 90 * 24 * 3600;
+
+/// The ceiling's clock-skew allowance S (N23, ruled 2026-10-18): without it a
+/// verifier whose clock runs behind the phone's would refuse a fresh cert of
+/// the default lifetime, which equals the ceiling.
+pub const MEMBER_CERT_CLOCK_SKEW_SECS: u64 = 86_400;
+
+/// Whether `not_after_unix` is within the ceiling at `now_unix`. A sum that
+/// overflows `u64` bounds nothing a `u64` expiry can exceed, so it passes —
+/// the check never panics and never wraps into a refusal.
+fn within_remaining_life_ceiling(not_after_unix: u64, now_unix: u64) -> bool {
+    match now_unix
+        .checked_add(MEMBER_CERT_MAX_REMAINING_LIFE_SECS)
+        .and_then(|t| t.checked_add(MEMBER_CERT_CLOCK_SKEW_SECS))
+    {
+        Some(ceiling) => not_after_unix <= ceiling,
+        None => true,
+    }
+}
+
 /// The signed body of a DeviceCert. Canonical bytes = `encode_to_vec()` (prost
 /// encodes non-map fields in tag order, deterministic within this impl).
 /// Field tags are append-only and **frozen at byzantion/1.2**.
@@ -1159,6 +1186,22 @@ pub enum CertError {
     /// the direct-`verify_cert` callers the crate anticipates.
     #[error("endpoint_id is not a 32-byte iroh EndpointId")]
     MalformedEndpointId,
+    /// `not_after_unix` is beyond the remaining-life ceiling
+    /// ([`MEMBER_CERT_MAX_REMAINING_LIFE_SECS`] +
+    /// [`MEMBER_CERT_CLOCK_SKEW_SECS`]) from `now_unix`. An honest signer never
+    /// mints a lifetime over the ceiling, so the likely fault is THIS clock
+    /// running behind the signer's — which is why the inputs ride the variant:
+    /// the drop WARN reports how far behind, at least.
+    #[error(
+        "cert expiry is beyond the remaining-life ceiling (90 days plus 1 day of clock skew) \
+         from this verifier's clock; this clock may be behind the signer's"
+    )]
+    RemainingLifeExceedsCeiling {
+        /// The cert's signed expiry.
+        not_after_unix: u64,
+        /// The verifier's clock the ceiling was measured from.
+        now_unix: u64,
+    },
 }
 
 /// A mesh root signer: a P-256 signing key that mints DeviceCerts and signs
@@ -1633,7 +1676,8 @@ fn verify_sig(vk: &VerifyingKey, msg: &[u8], sig_bytes: &[u8]) -> Result<(), Cer
 /// the **resolved pinned** key → enforce the semantic guards (`format_version`
 /// and `transport_key_kind` reject-unknown, `chain_depth` must be 1, the
 /// closed provenance enum under `policy`, the validity window, the forbidden
-/// key-slot unification). v1 input has no intermediates, so the walk
+/// key-slot unification, and last the remaining-life ceiling
+/// ([`MEMBER_CERT_MAX_REMAINING_LIFE_SECS`]). v1 input has no intermediates, so the walk
 /// terminates at the anchor in one step; certs minted before byzantion/1.2
 /// (no provenance, empty issuer) fail closed — re-mint, never convert.
 ///
@@ -1714,6 +1758,16 @@ pub fn verify_cert(
     {
         return Err(CertError::WeakCapabilityKey);
     }
+    // LAST on purpose: a ceiling refusal then means every other check passed,
+    // so the only thing that can change the verdict is the clock (the seat's
+    // heal re-verifies the same bytes on exactly that), and a permanent fault
+    // is named over this temporary one.
+    if !within_remaining_life_ceiling(payload.not_after_unix, now_unix) {
+        return Err(CertError::RemainingLifeExceedsCeiling {
+            not_after_unix: payload.not_after_unix,
+            now_unix,
+        });
+    }
     Ok(payload)
 }
 
@@ -1779,6 +1833,9 @@ pub struct AuthorizedSet {
     epoch: u64,
     /// The verified relay ceiling (byzantion/5.1) — see [`Self::relays`].
     relay_entries: Vec<RelayEntry>,
+    /// The `not_after_unix` of every cert this build dropped for the
+    /// remaining-life ceiling — see [`Self::ceiling_heal_due`].
+    ceiling_dropped_not_after: Vec<u64>,
 }
 
 /// One authorized member's cert-derived facts (see [`AuthorizedSet::members`]).
@@ -1856,6 +1913,7 @@ impl AuthorizedSet {
         }
         let mut ids = HashSet::new();
         let mut members: HashMap<String, MemberRecord> = HashMap::new();
+        let mut ceiling_dropped_not_after = Vec::new();
         for cert in &payload.certs {
             // A cert that fails verification DROPS (fail-closed: the member is
             // simply not in the set) rather than refusing the whole snapshot,
@@ -1865,6 +1923,28 @@ impl AuthorizedSet {
             // version of this loop is what made a malformed slot undiagnosable.
             let cert_payload = match verify_cert(cert, root_public_sec1, now_unix, policy) {
                 Ok(p) => p,
+                Err(
+                    err @ CertError::RemainingLifeExceedsCeiling {
+                        not_after_unix: not_after,
+                        now_unix: now,
+                    },
+                ) => {
+                    // An honest signer mints at most N1 of life, so the
+                    // excess over N1 is a lower bound on how far this clock
+                    // runs behind the signer's.
+                    let behind = not_after
+                        .saturating_sub(now)
+                        .saturating_sub(MEMBER_CERT_MAX_REMAINING_LIFE_SECS);
+                    tracing::warn!(
+                        %err,
+                        not_after_unix = not_after,
+                        now_unix = now,
+                        behind_signer_at_least_secs = behind,
+                        "snapshot cert dropped: verification failed"
+                    );
+                    ceiling_dropped_not_after.push(not_after);
+                    continue;
+                }
                 Err(err) => {
                     tracing::warn!(%err, "snapshot cert dropped: verification failed");
                     continue;
@@ -1946,6 +2026,23 @@ impl AuthorizedSet {
             members,
             epoch: payload.epoch,
             relay_entries: parse_relay_entries(&payload.relays),
+            ceiling_dropped_not_after,
+        })
+    }
+
+    /// Whether a cert this set dropped for the remaining-life ceiling would
+    /// pass it at `now_unix` — the seat's cue to rebuild from the SAME
+    /// installed snapshot bytes (operator ruling D-c, 2026-10-18), so a seat
+    /// whose clock ran behind heals when it corrects instead of waiting for a
+    /// newer epoch. Arithmetic only: no verify, no log. A ceiling refusal is
+    /// `verify_cert`'s last check, so the clock is the only input that moves
+    /// the verdict; every other drop stays sticky until a newer epoch. A
+    /// dropped cert that has EXPIRED by `now_unix` is never due: the rebuild
+    /// would drop it again (as `Expired`) and the heal would audit an
+    /// admission that admits nothing.
+    pub fn ceiling_heal_due(&self, now_unix: u64) -> bool {
+        self.ceiling_dropped_not_after.iter().any(|&not_after| {
+            now_unix <= not_after && within_remaining_life_ceiling(not_after, now_unix)
         })
     }
 
@@ -2328,6 +2425,7 @@ mod tests {
             members,
             epoch: 1,
             relay_entries: Vec::new(),
+            ceiling_dropped_not_after: Vec::new(),
         };
 
         assert_eq!(
@@ -2375,7 +2473,7 @@ mod tests {
         assert_eq!(old_ids, vec![a, b]);
 
         // The byzantion/2.1 consumer shape: old ∖ new = the departed peers
-        // (once per peer per epoch, never per connection).
+        // (once per departure, never per connection).
         let removed: Vec<_> = old
             .member_ids()
             .filter(|id| !new.contains(id))
@@ -2601,6 +2699,32 @@ mod tests {
                 VerifierPolicy::Production
             ),
             Err(CertError::DevSoftwareRejected)
+        );
+    }
+
+    #[test]
+    fn remaining_life_ceiling_is_the_last_check() {
+        // A permanent fault is named over the clock-dependent one, so a
+        // ceiling refusal means every other check passed — what the seat's
+        // same-bytes heal relies on.
+        let root = MeshRoot::generate();
+        let mut p = valid_raw_payload(&root, [22u8; 32], "00000000-0000-4000-8000-000000000022");
+        p.not_before_unix = 0;
+        p.not_after_unix = NOW + 10 * MEMBER_CERT_MAX_REMAINING_LIFE_SECS;
+        p.capability_pubkey = IDENTITY_POINT.to_vec();
+        let cert = root.sign_raw_for_tests(&p);
+        assert_eq!(
+            verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
+            Err(CertError::WeakCapabilityKey)
+        );
+        p.capability_pubkey = vec![];
+        let cert = root.sign_raw_for_tests(&p);
+        assert_eq!(
+            verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
+            Err(CertError::RemainingLifeExceedsCeiling {
+                not_after_unix: p.not_after_unix,
+                now_unix: NOW,
+            })
         );
     }
 
