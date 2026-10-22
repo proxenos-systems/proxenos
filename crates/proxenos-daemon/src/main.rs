@@ -367,26 +367,6 @@ async fn daemon_main() -> anyhow::Result<()> {
         .context("resolve node identity")?;
     tracing::info!(node = %node, "resolved node identity");
 
-    // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
-    // if the embedded archive's hash differs from the on-disk
-    // `.hash`. The native-Linux backend (4.4+) bind-mounts the
-    // resulting `${state_dir}/base-image/` tree read-only into
-    // every sandbox it spawns. On non-Linux daemons this is a
-    // no-op (the macOS AVF backend in 4.5 brings its own image).
-    let unpack =
-        proxenos_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
-    match &unpack {
-        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
-            tracing::info!(hash = %hash, "base image unpacked");
-        }
-        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-            tracing::info!("base image up-to-date");
-        }
-        proxenos_sandbox::UnpackOutcome::NotApplicable => {
-            tracing::debug!("base image: skipped on non-Linux target");
-        }
-    }
-
     // Phase 4 / milestone 4.5d: unpack the bundled macOS AVF guest
     // image (kernel + initrd + rootdisk) if the embedded archive's
     // hash differs from the on-disk `.hash`. The macOS AVF backend
@@ -953,6 +933,13 @@ async fn daemon_main() -> anyhow::Result<()> {
     // sandbox-management RPCs. Its control-channel handshake is served
     // by a per-sandbox, control-channel-only listener the backend owns
     // (ADR 0007), not via the shared host socket.
+    // release-readiness T7f (ADR 0038): the container-tier opt-in, built
+    // once so the registry's create gate and the launch's pre-mint refusal
+    // read one value.
+    let container_opt_in = proxenos_sandbox::ContainerOptIn {
+        allowed: launch.allow_container,
+        config_path: state_dir.join("config.toml"),
+    };
     #[cfg(target_os = "linux")]
     let native_linux_registry = {
         use proxenos_sandbox::backend::NativeLinuxBackend;
@@ -1012,6 +999,28 @@ async fn daemon_main() -> anyhow::Result<()> {
             orphaned_terminated = report.orphaned_terminated,
             "native sandbox backend reconcile complete"
         );
+        // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
+        // if the embedded archive's hash differs from the on-disk
+        // `.hash`; the backend bind-mounts `${state_dir}/base-image/`
+        // into every sandbox it spawns. This runs only after reconcile's
+        // kill pass over the daemon-restart survivors: a pre-T7e survivor
+        // can chmod the tree, so it could re-lock a directory under the
+        // wipe, and a failed wipe stops startup before reconcile would
+        // ever kill it (owed/release-readiness/t7/02). Nothing above
+        // reads the tree; the backend takes only its path.
+        let unpack =
+            proxenos_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
+        match &unpack {
+            proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+                tracing::info!(hash = %hash, "base image unpacked");
+            }
+            proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+                tracing::info!("base image up-to-date");
+            }
+            proxenos_sandbox::UnpackOutcome::NotApplicable => {
+                tracing::debug!("base image: not applicable on this target");
+            }
+        }
         // 4.7: compose the registry over the same backend, a store on
         // the shared pool, and the SAME attribution the backend
         // registers PIDs into. The sandbox-management IPC RPCs (4.8)
@@ -1020,7 +1029,12 @@ async fn daemon_main() -> anyhow::Result<()> {
             backend.clone(),
             SandboxStore::new(store.pool().clone()),
             attribution.clone(),
-        );
+        )
+        // release-readiness T7f (ADR 0038): the container tier shares the
+        // host kernel and is opt-in; without the key a `Native` create
+        // refuses `unavailable` naming it and this file.
+        .with_container_tier(container_opt_in.clone());
+        backend.log_posture(launch.allow_container);
 
         // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
         // first runtime two-backend composition. The startup probe
@@ -1030,7 +1044,8 @@ async fn daemon_main() -> anyhow::Result<()> {
         // naming the probe finding — never a silent container downgrade.
         {
             use proxenos_sandbox::backend::firecracker::{
-                FirecrackerBackend, FirecrackerBackendDeps, probe_host,
+                FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
+                probe_kvm, tier_decision,
             };
             // R3: an opened 9p fid can own two host fds. Admission derives a
             // daemon-wide share capacity from the ACTUAL post-raise soft
@@ -1051,14 +1066,15 @@ async fn daemon_main() -> anyhow::Result<()> {
             // path override: the embedded image is the only source, so a real
             // sandbox always runs the SHA-256-validated guest (an env override
             // would bypass that validation). The tier is OFFERED iff the probe
-            // passes AND the image unpacked.
+            // passes AND the image unpacked; every check runs, so an ABSENT
+            // reason names each missing prerequisite (`future/0185`).
             let image_ready = matches!(
                 firecracker_unpack,
                 proxenos_sandbox::UnpackOutcome::Unpacked { .. }
                     | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
             );
-            match (probe_host(&fc_binary), image_ready) {
-                (Ok(()), true) => {
+            match tier_decision(probe_kvm(), probe_binary_version(&fc_binary), image_ready) {
+                TierDecision::Offered => {
                     let paths =
                         proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
                     let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
@@ -1095,17 +1111,12 @@ async fn daemon_main() -> anyhow::Result<()> {
                     );
                     registry = registry.with_firecracker(fc);
                 }
-                (Ok(()), false) => {
-                    let reason = "embedded Firecracker guest image is empty — build proxd with \
-                                  PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<path to \
-                                  proxenos-firecracker-guest.tar.zst> (assets/firecracker-guest/\
-                                  build.sh)";
+                // WARN on every arm: an operator reads this line to learn why
+                // a `NativeVm` create refuses; the reason itself says whether
+                // the host has `/dev/kvm` at all.
+                TierDecision::Absent(reason) => {
                     tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
-                    registry = registry.with_vm_tier_absent_reason(reason.to_string());
-                }
-                (Err(probe_err), _) => {
-                    tracing::info!("firecracker (micro-VM) tier ABSENT: {probe_err}");
-                    registry = registry.with_vm_tier_absent_reason(probe_err.to_string());
+                    registry = registry.with_vm_tier_absent_reason(reason);
                 }
             }
         }
@@ -1283,6 +1294,24 @@ async fn daemon_main() -> anyhow::Result<()> {
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),
                 helper,
+                // release-readiness harness image: the reconcile's ACE sweep
+                // reads the collection the kernel launches from (the same
+                // derivation as `kernel.harness_collection` below, from
+                // `LOCALAPPDATA`) and the image name inside each recipe folder.
+                harness_images: proxenos_recipes::harness_folder::collection_dir(
+                    true,
+                    None,
+                    std::env::var_os("LOCALAPPDATA")
+                        .map(std::path::PathBuf::from)
+                        .as_deref(),
+                )
+                .ok()
+                .map(|collection| {
+                    (
+                        collection,
+                        proxenos_recipes::harness_folder::IMAGE_FILE_VHDX,
+                    )
+                }),
             }));
             let report = backend
                 .reconcile_at_startup()
@@ -1459,6 +1488,31 @@ async fn daemon_main() -> anyhow::Result<()> {
     // the hook keeps the spelling as given.
     let n12_state_dir = std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());
     let _ = kernel.state_dir.set(n12_state_dir);
+    // release-readiness future/0141 B-lite: the managed harness folder
+    // collection, from this daemon's environment (`HOME`; `LOCALAPPDATA` on
+    // Windows, never the roaming profile). An unavailable location is kept as
+    // the reason, which a launch that needs the folder reports.
+    let collection = proxenos_recipes::harness_folder::collection_dir(
+        cfg!(windows),
+        std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .as_deref(),
+        std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .as_deref(),
+    );
+    // release-readiness T13 (Q5): the collection's canonical spelling too,
+    // once, so the launch's collection refusal catches a collection-side
+    // alias (`/home` -> `/var/home`) — the runtime-dir precedent below.
+    if let Ok(collection) = &collection
+        && let Some(canonical) = proxenos_kernel::harness_folder::canonical_spelling(collection)
+    {
+        let _ = kernel.harness_collection_canonical.set(canonical);
+    }
+    let _ = kernel.harness_collection.set(collection);
+    // release-readiness T7f: the launch's pre-mint copy of the registry's
+    // container-tier gate, the same value.
+    let _ = kernel.container_opt_in.set(container_opt_in);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`proxenos_ipc::host_pipe_name()`, the fixed
@@ -3207,6 +3261,40 @@ mod nofile_tests {
             }
             assert_eq!(set.map(|set| set.current), expected.map(Some), "{case}");
         }
+    }
+
+    /// The base-image wipe runs inside the Linux block, after the native
+    /// reconcile's kill pass over the daemon-restart survivors, so a survivor
+    /// cannot re-lock a directory under it (owed/release-readiness/t7/02).
+    #[test]
+    fn main_wipes_the_base_image_after_the_native_reconcile() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
+        // Up to main's closing brace, so this test's own literals don't count.
+        let body = &body[..body.find("\n}\n").expect("the end of main")];
+        let linux = body
+            .find("let native_linux_registry = {")
+            .expect("main builds the native Linux backend");
+        let reconcile = body
+            .find(".context(\"reconcile native sandbox backend on startup\")")
+            .expect("main reconciles the native backend");
+        let unpack = body
+            .find("proxenos_sandbox::unpack_if_needed(&state_dir)")
+            .expect("main unpacks the base image");
+        assert_eq!(
+            body.matches("proxenos_sandbox::unpack_if_needed(").count(),
+            1,
+            "one base-image unpack"
+        );
+        // The block's closing `};` is the first at its own 4-space indent.
+        let linux_end = linux
+            + body[linux..]
+                .find("\n    };")
+                .expect("the native Linux block ends");
+        assert!(
+            linux < reconcile && reconcile < unpack && unpack < linux_end,
+            "the unpack follows the native reconcile, inside the Linux block"
+        );
     }
 
     /// The raise runs before the store opens and before the IPC listener

@@ -487,3 +487,434 @@ async fn register_refuses_a_malformed_seat_over_the_wire() {
     drop(conn);
     h.shutdown().await;
 }
+
+fn update_frame(
+    req_id: u64,
+    cap: &str,
+    recipe: Option<proxenos_proto::recipes::HarnessRecipeProto>,
+    expected: &str,
+) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::UpdateRecipe(
+            proto::UpdateRecipeRequest {
+                capability_id: cap.into(),
+                recipe,
+                expected_content_hash: expected.into(),
+            },
+        )),
+    }
+}
+
+/// release-readiness T13: tag 104 over the wire — the gate, the two
+/// required fields, the in-place update (same id, the new revision's hash
+/// back), the stale-token refusal through the recipe-error mapper, and an
+/// unknown id.
+#[tokio::test]
+async fn update_recipe_over_the_wire() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    conn.send(&register_frame(3, &cap, "wire-recipe"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&get_frame(4, &cap, &recipe_id)).await.unwrap();
+    let loaded = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => {
+            proxenos_recipes::codec::proto_to_recipe(r.recipe.unwrap()).unwrap()
+        }
+        other => panic!("expected GetRecipe, got {other:?}"),
+    };
+    let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
+    let mut next = loaded.clone();
+    next.recipe_version = "2".into();
+
+    // The gate runs first: an unknown capability is opaque.
+    conn.send(&update_frame(
+        5,
+        &Uuid::new_v4().to_string(),
+        Some(recipe_to_proto(&next)),
+        &loaded_hash,
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "capability not found");
+
+    conn.send(&update_frame(6, &cap, None, &loaded_hash))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 6, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "recipe is required");
+
+    conn.send(&update_frame(7, &cap, Some(recipe_to_proto(&next)), ""))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 7, error_codes::BAD_REQUEST).await;
+    assert!(
+        msg.starts_with("expected_content_hash is required"),
+        "{msg}"
+    );
+
+    conn.send(&update_frame(
+        8,
+        &cap,
+        Some(recipe_to_proto(&next)),
+        &loaded_hash,
+    ))
+    .await
+    .unwrap();
+    let new_hash = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::UpdateRecipe(r)) => r.recipe_content_hash,
+        other => panic!("expected UpdateRecipe, got {other:?}"),
+    };
+    assert_eq!(new_hash, proxenos_recipes::content_hash(&next).unwrap());
+    conn.send(&get_frame(9, &cap, &recipe_id)).await.unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => {
+            let got = proxenos_recipes::codec::proto_to_recipe(r.recipe.unwrap()).unwrap();
+            assert_eq!(got, next, "same id, the new descriptor");
+        }
+        other => panic!("expected GetRecipe, got {other:?}"),
+    }
+
+    // The same save again, from the now-stale token.
+    conn.send(&update_frame(
+        10,
+        &cap,
+        Some(recipe_to_proto(&next)),
+        &loaded_hash,
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 10, error_codes::BAD_REQUEST).await;
+    assert!(
+        msg.starts_with("the recipe changed since it was loaded"),
+        "{msg}"
+    );
+
+    let ghost = proxenos_recipes::HarnessRecipe {
+        id: proxenos_recipes::RecipeId(Uuid::new_v4()),
+        ..next.clone()
+    };
+    conn.send(&update_frame(
+        11,
+        &cap,
+        Some(recipe_to_proto(&ghost)),
+        &new_hash,
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 11, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "recipe not found");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// release-readiness T13 (R-8): a remove names the harness folder it leaves
+/// behind — by this daemon's collection, and only when one exists.
+#[tokio::test]
+async fn remove_names_the_kept_harness_folder() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let home = tempfile::TempDir::new().unwrap();
+    let collection = home.path().join(".proxenos").join("recipes");
+    h.kernel
+        .harness_collection
+        .set(Ok(collection.clone()))
+        .unwrap();
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    let mut kept = Vec::new();
+    for (i, name) in ["with-folder", "without-folder"].into_iter().enumerate() {
+        let req = 3 + 2 * i as u64;
+        conn.send(&register_frame(req, &cap, name)).await.unwrap();
+        let recipe_id = match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+            other => panic!("expected RegisterRecipe, got {other:?}"),
+        };
+        let folder = collection.join(&recipe_id).join("harness");
+        if i == 0 {
+            std::fs::create_dir_all(&folder).unwrap();
+        }
+        conn.send(&proto::ClientFrame {
+            request_id: req + 1,
+            body: Some(proto::client_frame::Body::RemoveRecipe(
+                proto::RemoveRecipeRequest {
+                    capability_id: cap.clone(),
+                    recipe_id,
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::RemoveRecipe(r)) => {
+                kept.push((r.kept_harness_folder, folder));
+            }
+            other => panic!("expected RemoveRecipe, got {other:?}"),
+        }
+    }
+    assert_eq!(kept[0].0, kept[0].1.display().to_string());
+    assert!(kept[0].1.is_dir(), "never deleted");
+    assert_eq!(kept[1].0, "", "no folder, nothing named");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// owed/release-readiness/t13/03, the sync launch door: a client that
+/// disconnects while the recipe's setup command runs stops it, writes
+/// nothing, and the session closes `client_disconnect` once the setup has
+/// ended, with the launch's pre-issued grants revoked.
+#[tokio::test]
+async fn a_client_gone_during_the_setup_command_stops_it_and_closes_the_session() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "held-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    let hold = crate::recipe_launch::ExecHold::default();
+    fake.hold_next_exec(hold.clone());
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the setup command started");
+    drop(conn);
+    tokio::time::timeout(wait, hold.stopped.notified())
+        .await
+        .expect("the setup command's stop fired");
+    assert_eq!(
+        *hold.cause.lock().unwrap(),
+        Some(proxenos_sandbox::ExecStopCause::ClientDisconnected)
+    );
+
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    let session_row = || async {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT closed_at, close_reason FROM sessions",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        session_row().await,
+        (None, None),
+        "closed before the setup ended"
+    );
+    hold.release.notify_one();
+    let row = tokio::time::timeout(wait, async {
+        loop {
+            let row = session_row().await;
+            if row.0.is_some() {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session closed after the setup ended");
+    assert_eq!(row.1.as_deref(), Some("client_disconnect"));
+    assert_eq!(hold.finished.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM capabilities WHERE bound_to_session IS NOT NULL AND revoked_at IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0, "no launch grant outlives the client");
+    h.shutdown().await;
+}
+
+/// owed/release-readiness/t13/03, the sync launch door while the sandbox is
+/// not yet ready: a client gone during the setup-ready wait ends that wait
+/// at once and never tries the exec again (no command started, no row).
+/// A wait that polled on would try once more after the stop.
+#[tokio::test]
+async fn a_client_gone_during_the_setup_ready_wait_ends_it() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(u32::MAX));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "never-ready"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    // Let the create land and the ready-wait begin.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+    drop(conn);
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    let reason = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let row: (Option<String>, Option<String>) =
+                sqlx::query_as("SELECT closed_at, close_reason FROM sessions")
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if row.0.is_some() {
+                return row.1;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session closed within 5 s, not after the 30 s ready-wait");
+    assert_eq!(reason.as_deref(), Some("client_disconnect"));
+    assert_eq!(
+        fake.execs_after_stop
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the stop ended the wait without trying the exec again"
+    );
+    h.shutdown().await;
+}
+
+/// Shutdown during a launch's setup command. With `finish_ok` the setup
+/// finishes anyway (its exit won the race against the stop): the
+/// still-connected client gets its launch's own answer for its request id,
+/// which this returns. Without it the stop ends the setup and nothing
+/// answers the request. Either way the loop's `unavailable` (request id 0)
+/// follows.
+async fn shutdown_mid_setup(setup_exit_code: i32, finish_ok: bool) -> Option<proto::ServerFrame> {
+    let fake = Arc::new(FakeSandboxRegistry::new(setup_exit_code));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "shutdown-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    let hold = crate::recipe_launch::ExecHold {
+        finish_ok,
+        ..Default::default()
+    };
+    fake.hold_next_exec(hold.clone());
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the setup command started");
+    h.shutdown.cancel();
+    tokio::time::timeout(wait, hold.stopped.notified())
+        .await
+        .expect("the setup command's stop fired");
+    hold.release.notify_one();
+    let answer = if finish_ok {
+        let answer = recv_frame(&mut conn).await;
+        assert_eq!(answer.request_id, 4, "the launch's own request id");
+        Some(answer)
+    } else {
+        None
+    };
+    let msg = expect_error(&mut conn, 0, error_codes::UNAVAILABLE).await;
+    assert_eq!(msg, "daemon shutting down");
+    h.shutdown().await;
+    answer
+}
+
+/// owed/release-readiness/t13/03: shutdown stops a launch's setup command
+/// at once; the stopped launch is not answered, only the loop's
+/// `unavailable`.
+#[tokio::test]
+async fn a_shutdown_mid_setup_stops_it_and_answers_only_unavailable() {
+    assert!(shutdown_mid_setup(0, false).await.is_none());
+}
+
+/// owed/release-readiness/t13/03: a launch whose setup finished during
+/// shutdown is answered, so a retry never launches twice.
+#[tokio::test]
+async fn a_shutdown_mid_setup_still_answers_a_launch_that_finished() {
+    let answer = shutdown_mid_setup(0, true).await.expect("answered");
+    assert!(
+        matches!(
+            answer.body,
+            Some(proto::server_frame::Body::LaunchRecipe(_))
+        ),
+        "the finished launch's response: {answer:?}"
+    );
+}
+
+/// owed/release-readiness/t13/03: a setup that failed on its own during
+/// shutdown is answered with its refusal, which names the sandbox it left.
+#[tokio::test]
+async fn a_shutdown_mid_setup_still_answers_a_setup_that_failed() {
+    let answer = shutdown_mid_setup(3, true).await.expect("answered");
+    match answer.body {
+        Some(proto::server_frame::Body::Error(e)) => {
+            assert!(
+                e.message.contains("setup command failed in sandbox"),
+                "{e:?}"
+            );
+        }
+        other => panic!("expected the setup's refusal, got {other:?}"),
+    }
+}

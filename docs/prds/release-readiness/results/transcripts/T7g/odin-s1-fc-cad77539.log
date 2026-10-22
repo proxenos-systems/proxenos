@@ -1,0 +1,301 @@
+warning: ignoring --success-output because --no-capture is specified
+   Compiling proc-macro2 v1.0.106
+   Compiling quote v1.0.45
+   Compiling unicode-ident v1.0.24
+   Compiling cfg-if v1.0.4
+   Compiling libc v0.2.185
+   Compiling autocfg v1.5.0
+   Compiling serde_core v1.0.228
+   Compiling once_cell v1.21.4
+   Compiling serde v1.0.228
+   Compiling bitflags v2.11.1
+   Compiling memchr v2.8.0
+   Compiling shlex v1.3.0
+   Compiling find-msvc-tools v0.1.9
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.0
+   Compiling getrandom v0.4.2
+   Compiling pkg-config v0.3.33
+   Compiling pin-project-lite v0.2.17
+   Compiling bytes v1.11.1
+   Compiling fastrand v2.4.1
+   Compiling futures-core v0.3.32
+   Compiling regex-syntax v0.8.10
+   Compiling rustix v1.1.4
+   Compiling log v0.4.29
+   Compiling linux-raw-sys v0.12.1
+   Compiling equivalent v1.0.2
+   Compiling anyhow v1.0.104
+   Compiling thiserror v2.0.18
+   Compiling smallvec v1.15.1
+   Compiling subtle v2.6.1
+   Compiling scopeguard v1.2.0
+   Compiling hashbrown v0.17.0
+   Compiling parking_lot_core v0.9.12
+   Compiling lock_api v0.4.14
+   Compiling cpufeatures v0.2.17
+   Compiling futures-task v0.3.32
+   Compiling untrusted v0.9.0
+   Compiling slab v0.4.12
+   Compiling futures-io v0.3.32
+   Compiling unicode-joining-type v1.0.0
+   Compiling crossbeam-utils v0.8.21
+   Compiling tinyvec_macros v0.1.1
+   Compiling unicode-bidi v0.3.18
+   Compiling percent-encoding v2.3.2
+   Compiling rustls v0.23.46
+   Compiling itoa v1.0.18
+   Compiling zeroize v1.9.0
+   Compiling generic-array v0.14.7
+   Compiling tinyvec v1.11.0
+   Compiling tracing-core v0.1.36
+   Compiling futures-sink v0.3.32
+   Compiling foldhash v0.1.5
+   Compiling zmij v1.0.21
+   Compiling form_urlencoded v1.2.2
+   Compiling num-traits v0.2.19
+   Compiling utf8_iter v1.0.4
+   Compiling allocator-api2 v0.2.21
+   Compiling parking v2.2.1
+   Compiling rustls-pki-types v1.14.0
+   Compiling crc-catalog v2.4.0
+   Compiling serde_json v1.0.149
+   Compiling vcpkg v0.2.15
+   Compiling spin v0.9.9
+   Compiling prettyplease v0.2.37
+   Compiling aho-corasick v1.1.4
+   Compiling crc v3.4.0
+   Compiling heck v0.5.0
+   Compiling hex v0.4.3
+   Compiling unicode-normalization v0.1.25
+   Compiling futures-util v0.3.32
+   Compiling cfg_aliases v0.2.2
+   Compiling ryu v1.0.23
+   Compiling fixedbitset v0.5.7
+   Compiling fnv v1.0.7
+   Compiling heck v0.4.1
+   Compiling hashbrown v0.15.5
+   Compiling thiserror v1.0.69
+   Compiling base64 v0.22.1
+   Compiling multimap v0.10.1
+   Compiling concurrent-queue v2.5.0
+   Compiling indexmap v2.14.0
+   Compiling crossbeam-queue v0.3.12
+   Compiling webpki-roots v1.0.7
+   Compiling flume v0.11.1
+   Compiling futures-channel v0.3.32
+   Compiling memoffset v0.9.1
+   Compiling rustix v0.38.44
+   Compiling strsim v0.11.1
+   Compiling syn v2.0.117
+   Compiling ident_case v1.0.1
+   Compiling event-listener v5.4.1
+   Compiling indexmap v1.9.3
+   Compiling webpki-roots v0.26.11
+   Compiling dotenvy v0.15.7
+   Compiling protobuf v3.2.0
+   Compiling linux-raw-sys v0.4.15
+   Compiling home v0.5.11
+   Compiling hashbrown v0.12.3
+   Compiling nix v0.31.2
+   Compiling libdbus-sys v0.2.7
+   Compiling time-core v0.1.9
+   Compiling crc32fast v1.5.0
+   Compiling idna_mapping v1.1.0
+   Compiling num-conv v0.2.2
+   Compiling powerfmt v0.2.0
+   Compiling deranged v0.5.8
+   Compiling rustversion v1.0.22
+   Compiling adler2 v2.0.1
+   Compiling simd-adler32 v0.3.9
+   Compiling iana-time-zone v0.1.65
+   Compiling unicode-xid v0.2.6
+   Compiling konst_macro_rules v0.2.19
+   Compiling paste v1.0.15
+   Compiling num-integer v0.1.46
+   Compiling atoi v2.0.0
+   Compiling num-complex v0.4.6
+   Compiling hashlink v0.10.0
+   Compiling const_format_proc_macros v0.2.34
+   Compiling jobserver v0.1.34
+   Compiling getrandom v0.2.17
+   Compiling mio v1.2.0
+   Compiling socket2 v0.6.3
+   Compiling idna_adapter v1.1.0
+   Compiling konst v0.2.20
+   Compiling miniz_oxide v0.8.9
+   Compiling nix v0.29.0
+   Compiling proxenos-store v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-store)
+   Compiling idna v1.1.0
+   Compiling getrandom v0.3.4
+   Compiling procfs v0.17.0
+   Compiling num-bigint v0.4.6
+   Compiling cc v1.2.60
+   Compiling petgraph v0.7.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling parking_lot v0.12.5
+   Compiling block-padding v0.3.3
+   Compiling num-iter v0.1.45
+   Compiling libseccomp-sys v0.3.0
+   Compiling digest v0.10.7
+   Compiling libseccomp v0.4.0
+   Compiling zstd-safe v7.2.4
+   Compiling static_assertions v1.1.0
+   Compiling inout v0.1.4
+   Compiling strum v0.27.2
+   Compiling tokio v1.52.1
+   Compiling cipher v0.4.4
+   Compiling futures-intrusive v0.5.0
+   Compiling url v2.5.8
+   Compiling sha2 v0.10.9
+   Compiling hmac v0.12.1
+   Compiling regex-automata v0.4.14
+   Compiling errno v0.3.14
+   Compiling tempfile v3.27.0
+   Compiling signal-hook-registry v1.4.8
+   Compiling cbc v0.1.2
+   Compiling const_format v0.2.36
+   Compiling aes v0.8.4
+   Compiling dbus v0.9.11
+   Compiling hkdf v0.12.4
+   Compiling flate2 v1.1.9
+   Compiling time v0.3.55
+   Compiling netlink-packet-core v0.8.1
+   Compiling pathrs v0.2.4
+   Compiling zerocopy v0.8.48
+   Compiling rand_core v0.9.5
+   Compiling netlink-sys v0.8.8
+   Compiling filetime v0.2.27
+   Compiling num-rational v0.4.2
+   Compiling netlink-packet-route v0.26.0
+   Compiling safe-path v0.1.0
+   Compiling caps v0.5.6
+   Compiling proxenos-sandbox v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-sandbox)
+   Compiling uuid v1.23.1
+   Compiling sha1 v0.10.6
+   Compiling prctl v1.0.0
+   Compiling vsock v0.5.4
+   Compiling wait-timeout v0.2.1
+   Compiling bit-vec v0.8.0
+   Compiling quick-error v1.2.3
+   Compiling lazy_static v1.5.0
+   Compiling num v0.4.3
+   Compiling rand_xorshift v0.4.0
+   Compiling rand v0.9.4
+   Compiling seccompiler v0.5.0
+   Compiling sharded-slab v0.1.7
+   Compiling bit-set v0.8.0
+   Compiling tracing-log v0.2.0
+   Compiling thread_local v1.1.9
+   Compiling unarray v0.1.4
+   Compiling nu-ansi-term v0.50.3
+   Compiling ring v0.17.14
+   Compiling libsqlite3-sys v0.30.1
+   Compiling zstd-sys v2.0.16+zstd.1.5.7
+   Compiling nc v0.9.7
+   Compiling futures-executor v0.3.32
+   Compiling regex v1.12.3
+   Compiling darling_core v0.20.11
+   Compiling zstd v0.13.3
+   Compiling matchers v0.2.0
+   Compiling serde_derive v1.0.228
+   Compiling thiserror-impl v2.0.18
+   Compiling tracing-attributes v0.1.31
+   Compiling zeroize_derive v1.5.0
+   Compiling tokio-macros v2.7.0
+   Compiling futures-macro v0.3.32
+   Compiling thiserror-impl v1.0.69
+   Compiling async-trait v0.1.89
+   Compiling getset v0.1.7
+   Compiling enumflags2_derive v0.7.12
+   Compiling strum_macros v0.27.2
+   Compiling p9_wire_format_derive v0.3.0
+   Compiling tokio-stream v0.1.18
+   Compiling rustls-webpki v0.103.15
+   Compiling enumflags2 v0.7.12
+   Compiling dbus-secret-service v4.1.0
+   Compiling tracing v0.1.44
+   Compiling darling_macro v0.20.11
+   Compiling landlock v0.4.4
+   Compiling protobuf-support v3.2.0
+   Compiling tracing-subscriber v0.3.23
+   Compiling xattr v1.6.1
+   Compiling keyring v3.6.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling tar v0.4.46
+   Compiling darling v0.20.11
+   Compiling rusty-fork v0.3.1
+   Compiling derive_builder_core v0.20.2
+   Compiling rand_chacha v0.9.0
+   Compiling proptest v1.11.0
+   Compiling derive_builder_macro v0.20.2
+   Compiling derive_builder v0.20.2
+   Compiling either v1.15.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling proxenos-types v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-types)
+   Compiling chrono v0.4.44
+   Compiling oci-spec v0.9.0
+   Compiling p9 v0.3.2 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/third_party/p9)
+   Compiling itertools v0.14.0
+   Compiling which v4.4.2
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+   Compiling procfs-core v0.17.0
+   Compiling prost-derive v0.13.5
+   Compiling sqlx-core v0.8.6
+   Compiling protobuf-parse v3.2.0
+   Compiling prost v0.13.5
+   Compiling prost-types v0.13.5
+   Compiling tokio-util v0.7.18
+   Compiling protobuf-codegen v3.2.0
+   Compiling prost-build v0.13.5
+   Compiling libcgroups v0.6.0
+   Compiling sqlx-sqlite v0.8.6
+   Compiling proxenos-proto v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-proto)
+   Compiling rust-criu v0.4.0
+   Compiling libcontainer v0.6.0
+   Compiling sqlx-macros-core v0.8.6
+   Compiling sqlx-macros v0.8.6
+   Compiling sqlx v0.8.6
+   Compiling proxenos-audit v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-audit)
+   Compiling proxenos-ipc v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-ipc)
+   Compiling proxenos-agent-entrypoint v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-agent-entrypoint)
+   Compiling proxenos-capabilities v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-capabilities)
+   Compiling proxenos-identity v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-identity)
+   Compiling proxenos-credentials v0.29.0 (/var/home/dustin/fleet/t7-05-s1-cad77539f40f22676ab385f5b345afee81c0c62a/crates/proxenos-credentials)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.74s
+────────────
+ Nextest run ID 46142428-9b6e-4402-a472-f79b52d06a55 with nextest profile: default
+    Starting 1 test across 1 binary (140 tests skipped)
+       START [         ] (1/1) proxenos-sandbox::integration firecracker::live_fc_per_exec_wall_clock
+
+running 1 test
+
+thread 'firecracker::live_fc_per_exec_wall_clock' (1028374) panicked at crates/proxenos-sandbox/tests/integration/exec_wall_clock.rs:89:21:
+called `Result::unwrap()` on an `Err` value: "exec_in(\"sh -c sleep 30; true\") timed out after 13s (guest not responding)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test firecracker::live_fc_per_exec_wall_clock ... FAILED
+
+failures:
+
+failures:
+    firecracker::live_fc_per_exec_wall_clock
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 140 filtered out; finished in 14.90s
+
+        FAIL [  14.901s] (1/1) proxenos-sandbox::integration firecracker::live_fc_per_exec_wall_clock
+  Cancelling due to test failure
+────────────
+     Summary [  14.902s] 1 test run: 0 passed, 1 failed, 140 skipped
+        FAIL [  14.901s] (1/1) proxenos-sandbox::integration firecracker::live_fc_per_exec_wall_clock
+error: test run failed

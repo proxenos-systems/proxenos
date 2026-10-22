@@ -1513,8 +1513,8 @@ Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
 tcp4       0      0  127.0.0.1.22           *.*                    LISTEN
 tcp6       0      0  ::1.22                 *.*                    LISTEN'
   netstat_wild='tcp4       0      0  *.22                   *.*                    LISTEN'
-  netstat_lan='tcp4       0      0  192.168.1.25.22        *.*                    LISTEN'
-  netstat_est='tcp4       0      0  192.168.1.25.22        192.168.1.88.51234     ESTABLISHED'
+  netstat_lan='tcp4       0      0  192.0.2.25.22        *.*                    LISTEN'
+  netstat_est='tcp4       0      0  192.0.2.25.22        192.0.2.88.51234     ESTABLISHED'
   netstat_other='tcp4       0      0  *.2222                 *.*                    LISTEN'
   chk 'classify loopback (v4+v6)' "$(printf '%s\n' "$netstat_lo" | classify)" loopback
   chk 'classify wildcard' "$(printf '%s\n' "$netstat_wild" | classify)" wildcard

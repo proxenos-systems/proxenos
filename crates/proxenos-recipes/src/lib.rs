@@ -22,7 +22,9 @@
 
 pub mod codec;
 pub mod defaults;
+pub mod diff;
 pub mod error;
+pub mod harness_folder;
 pub mod launch;
 pub mod registry;
 pub mod registry_impl;
@@ -36,7 +38,7 @@ pub use defaults::{
 pub use error::RecipeError;
 pub use launch::{
     KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, ResolvedLaunch,
-    VM_ROLE_TMPFS_SIZE_BYTES, resolve_launch,
+    VM_ROLE_TMPFS_SIZE_BYTES, launch_realization, resolve_launch,
 };
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
@@ -61,8 +63,12 @@ pub use proxenos_capabilities::{AgentApproval, AllowedDestination, DnsHostPatter
 /// SHA-256 of the validated, canonical stored recipe descriptor. Computing
 /// this at launch records the exact recipe revision that created a sandbox.
 pub fn content_hash(recipe: &HarnessRecipe) -> Result<String, RecipeError> {
+    Ok(hash_of_encoded(&codec::encode_recipe(recipe)?))
+}
+
+/// [`content_hash`] over bytes already encoded — the STORED descriptor
+/// blob, which the registry hashes as stored, never re-encoded.
+pub(crate) fn hash_of_encoded(bytes: &[u8]) -> String {
     use sha2::{Digest as _, Sha256};
-    Ok(proxenos_types::hex(&Sha256::digest(codec::encode_recipe(
-        recipe,
-    )?)))
+    proxenos_types::hex(&Sha256::digest(bytes))
 }

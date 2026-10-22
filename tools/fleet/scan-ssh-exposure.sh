@@ -470,7 +470,7 @@ if [[ "$self_test" == 1 ]]; then
   lo_ss='LISTEN 0 128 127.0.0.1:22 0.0.0.0:*'
   wild_ss='LISTEN 0 128 0.0.0.0:22 0.0.0.0:*
 LISTEN 0 128 [::]:22 [::]:*'
-  lan_ss='LISTEN 0 128 192.168.1.9:22 0.0.0.0:*'
+  lan_ss='LISTEN 0 128 192.0.2.9:22 0.0.0.0:*'
   lo6_ss='LISTEN 0 128 [::1]:22 [::]:*'
   # macOS: `netstat -an -p tcp` rows (the header + a non-LISTEN row must be
   # ignored; the port hangs off a dot, so `::1.22` and `*.22` are real).
@@ -480,8 +480,8 @@ tcp4       0      0  127.0.0.1.22           *.*                    LISTEN
 tcp6       0      0  ::1.22                 *.*                    LISTEN'
   wild_netstat='tcp4       0      0  *.22                   *.*                    LISTEN
 tcp6       0      0  *.22                   *.*                    LISTEN'
-  lan_netstat='tcp4       0      0  192.168.1.25.22        *.*                    LISTEN'
-  established_netstat='tcp4       0      0  192.168.1.25.22        192.168.1.88.51234     ESTABLISHED'
+  lan_netstat='tcp4       0      0  192.0.2.25.22        *.*                    LISTEN'
+  established_netstat='tcp4       0      0  192.0.2.25.22        192.0.2.88.51234     ESTABLISHED'
   chk 'classify linux loopback'   "$(printf '%s\n' "$lo_ss"       | classify_on_node linux)" loopback
   chk 'classify linux loopback6'  "$(printf '%s\n' "$lo6_ss"      | classify_on_node linux)" loopback
   chk 'classify linux wildcard'   "$(printf '%s\n' "$wild_ss"     | classify_on_node linux)" wildcard

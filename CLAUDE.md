@@ -32,15 +32,15 @@ Maintainer notes (stripped from agent context; visible on Read):
 `docs/prds/gortyn/`); phase-6 = Touch ID runtime approval on a local Mac
 (ADR 0034's screenless tier, Accepted 2026-10-07; verdict PASS, `M6.5.jsonl`).
 Release readiness (PR #519) is next.
-Fleet at epoch 29 / grant seq 11 / 5 members (the 2026-09-30 trim moved frigg
+Fleet at epoch 30 / grant seq 12 / 5 members (the 2026-09-30 trim moved frigg
 and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
 stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
 still answer on :22); enforcement `on` at mac-dev — STANDING — off elsewhere,
-so the certs-only re-mint before the certs lapse 2026-11-05 (owed by
-2026-10-29; the standing grants and K_U 2026-12-20) is load-bearing: under
+so the certs-only re-mint before the certs lapse 2026-11-14 (owed by
+2026-11-07; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.29.0** (the
+Registered audit kinds total **61**; workspace version **0.29.0** (the
 gortyn/phase-6 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
@@ -138,7 +138,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **60** (test `proto_audited_markers_match_registered_kinds`; the
+  total **61** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
@@ -230,16 +230,28 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
 - Every guest mount path is validated at create (registry + each backend door;
-  recipes at register and launch): absolute, normal form, not `/` nor at or
-  under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
+  recipes at register, update and launch): absolute, normal form, not `/` nor at
+  or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
   whitespace — refused, never rewritten.
+- A recipe launch refuses any role's host path inside or containing the
+  managed harness collection, unless it is the HARNESS role's path to the
+  recipe's own folder (lexical; configured + canonical collection spelling).
+  Stricter than N12's warn on purpose; raw create is unchecked (not a boundary).
+- A harness image (`<collection>/<recipe id>/harness_image`, `.vhdx` on HCS) is
+  created, locked, attached and deleted by proxd alone: no host component mounts
+  or interprets its FILESYSTEM (antivirus still reads the bytes); raw create
+  cannot name one.
+- A harness image: one VM writes it at a time; the guest syncs it on every exit
+  and every proxd stop flushes it first, bounded, then kills (WARN).
 - A VM-tier env literal is ONE kernel-cmdline token to both readers (R24): no
   whitespace, control, `"`, or character whose UTF-8 holds a byte the guest
-  kernel's `isspace` accepts (0xA0 included); Firecracker's loader also needs
-  ASCII — refused `bad_request` at create.
+  kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
+  create; non-ASCII rides whole on every VM tier, Firecracker included.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
-- Rootless is the default, root the auto-detected fallback (ADR 0008);
-  degraded-host warn/ack is a pre-release step.
+- Rootless is the shipped mode (ADR 0008); root is unsupported for this release;
+  the Linux container tier is OFF unless opted in (ADR 0038). A host missing a
+  probed prerequisite refuses create typed (`unavailable` + the fix), named in
+  the startup posture line (WARN if degraded) — never a silent unconfined run.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `destroy()` and the native-Linux (container) wall-clock arm close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
@@ -281,9 +293,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
   `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
-- Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups` and
-  `arcbox-vz` version pins (vendored under `third_party/`) are each a security
-  review.
+- Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
+  registry pins (`=0.6.0`) and the `arcbox-vz` pin (`=0.1.6`, vendored under
+  `third_party/`) are each a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
 
@@ -307,10 +319,14 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `allow_hosted` (guard tests each); per-adapter probe rules are normative in
   invariants.md.
 - Harness recipes: `recipe_launch` pre-issues EXACTLY the recipe's declared
-  grants — never an unbounded factory; the 3 `recipe.*` kinds are append-only;
-  the default seed is silent + sentinel-gated.
-- Tier-aware role mounts are per-ROLE; the seeded brokered recipes request the
-  VM floor, the interactive + `register` variants pin container.
+  grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
+  a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
+  CAS on the loaded content hash); the default seed is silent + sentinel-gated.
+- Tier-aware role mounts are per-ROLE; every builder requests the VM floor; on
+  Linux the container tier is opt-in (`[sandbox] allow_container`), refused
+  typed without it.
+- On Firecracker and HCS the harness role is the recipe's harness image (guest
+  tmpfs when the lifecycle lacks `allow_writable_binds`).
 
 ### Routing & inference endpoint
 (Full text: invariants.md §Routing + §Inference endpoint; deep-dives
@@ -349,6 +365,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
   `disabled` (followups §"Merge queue on `main`").
+- **A deferral found during a phase is an owed item**
+  (`docs/prds/<track>/owed/<phase>/`), never `docs/future/`; the close triages each.
 - **A numbered normative item does not close without a per-item close-text
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a

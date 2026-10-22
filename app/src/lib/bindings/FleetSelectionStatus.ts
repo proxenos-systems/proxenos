@@ -40,4 +40,11 @@ selection: Array<string> | null,
  * `relay_selection` isn't an array of strings): the editor
  * disables and writes refuse — never clobber. `None` = healthy.
  */
-parse_error: string | null, };
+parse_error: string | null, 
+/**
+ * The revision of the bytes this status was read from (a hash, or
+ * `"absent"` for no file). A save carries it back; the app core
+ * refuses with code `conflict` when the file changed since
+ * (release-readiness T4 E, config_write.rs).
+ */
+revision: string, };

@@ -393,6 +393,11 @@ impl AuditPayload for proxenos_proto::audit::RecipeLaunchedPayload {
     const KIND: &'static str = "recipe.launched";
 }
 
+// release-readiness T13 (0268): the diff of an in-place recipe update.
+impl AuditPayload for proxenos_proto::audit::RecipeUpdatedPayload {
+    const KIND: &'static str = "recipe.updated";
+}
+
 // v1.0/phase-6 routing — the route-alias registry kinds (6.1).
 // Operator/session-attributed (the pool.override_set precedent).
 impl AuditPayload for proxenos_proto::audit::RouteAliasSetPayload {
@@ -553,6 +558,7 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::RecipeRegisteredPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RecipeRemovedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RecipeLaunchedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::RecipeUpdatedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RouteAliasSetPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RouteAliasRemovedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RouteDecidedPayload as AuditPayload>::KIND,

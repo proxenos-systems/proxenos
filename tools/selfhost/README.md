@@ -173,13 +173,21 @@ deploy itself reported success. The build belongs in CI.
 **How `latest` picks a build.** From commits, not from `gh run list`: GitHub's
 run listing is intermittently stale (on 2026-10-02 the same query returned
 09-28 runs first, then today's half an hour later). `selfhost` reads main's
-HEAD, then walks the commit listing, checking at most 40 commits with
-**CI push runs on main** and each run's `proxd-artifact-<os>` job. Commits
-without a matching push run consume only the separate 100-commit probe budget,
-which includes the prepended HEAD. The first success wins. If HEAD itself has no green
-build for this platform (still building, failed, or its run not registered
-yet) it says so and installs the newest green one, naming how many builds it
-passed over. An API error stops the install; it is never read as "no run". The
+HEAD, then walks the commit listing, checking at most 40 **builds**: commits
+whose **CI run on main** ran the `proxd-artifact-<os>` job. A commit's
+`workflow_dispatch` runs are asked first, then its push runs, and the commit
+gets one verdict across both. Main builds bundles on demand since 2026-10-14
+(`gh workflow run ci.yml --ref main`); before that every push run carried
+them, and those stay installable while they live. A commit with no run, or
+whose runs skipped the producer (every push run since 2026-10-14), is not a
+build: it consumes only the separate 100-commit probe budget, which includes
+the prepended HEAD, so a run of merges since the last dispatch cannot crowd
+it out. A commit committed after the cutover (`LATEST_PUSH_PRODUCERS_UNTIL`,
+set a little after it) is not asked for push runs at all; HEAD always is.
+The first success wins. If HEAD itself has no green build for this
+platform (never dispatched, still building, failed, or its run not
+registered yet) it says so, names the dispatch that would build it, and
+installs the newest green one, naming how many builds it passed over. An API error stops the install; it is never read as "no run". The
 attested manifest must name the commit it resolved. (`branch:` walks the same
 way: see "How `branch:` picks a build" below.) The budgets are not a time
 window; a green main build outside either limit requires an explicit source
@@ -447,7 +455,7 @@ SELFHOST_BACKENDS='--kind mlx --paging-policy demand-paged --endpoint http://127
 
 # LM Studio (local) + LAN oMLX, on one install:
 SELFHOST_BACKENDS='--kind lm-studio --paging-policy demand-paged --endpoint http://127.0.0.1:1234/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok
---kind mlx --paging-policy demand-paged --endpoint http://192.168.1.34:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
+--kind mlx --paging-policy demand-paged --endpoint http://192.0.2.34:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
   tools/selfhost/selfhost install
 ```
 

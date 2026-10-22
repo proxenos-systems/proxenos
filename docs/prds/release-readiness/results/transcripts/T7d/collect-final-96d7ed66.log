@@ -1,0 +1,101 @@
+== HOST 7.2.9-201.fc44.x86_64 uid=1000 rev=96d7ed66 NAME="Aurora" VERSION="latest-44.20261013.1 (Kinoite)" 
+== LEG doctor
+Linux container sandbox tier (ADR 0008):
+  mode: rootless (this shell's real uid)
+  guarantee: sandbox rootfs held by Landlock against data writes, creates, unlinks, renames and truncate(); NOT against metadata writes (chmod, chown, utime, xattrs), which Landlock cannot restrict
+OK: this host meets the container tier's prerequisites in this mode (a check of host facts, not a sandbox run).
+  note: the session bus and `busctl` are probed from THIS shell's environment; a systemd unit's environment can differ (proxd logs its own view at startup).
+doctor_exit=0
+Linux container sandbox tier (ADR 0008):
+  mode: root (as asked with --mode)
+  guarantee: sandbox rootfs read-only by mount, with Landlock as defence in depth
+  WARN: root mode is unsupported in this release: a root proxd serves only root clients, so the app, the CLI and every harness would run as root, and a root container create has failed at youki's exec stage on a measured host (future/0248). Fix: run proxd rootless (the shipped systemd --user unit).
+OK (with warnings): this host meets the container tier's prerequisites in this mode, with the caveats above (a check of host facts, not a sandbox run).
+  note: the session bus and `busctl` are probed from THIS shell's environment; a systemd unit's environment can differ (proxd logs its own view at startup).
+doctor_root_exit=0
+== LEG require-gated suites
+nextest_exit=0
+     Summary [ 144.258s] 966 tests run: 966 passed, 1 skipped
+DEFERRED lines: 13
+      6 DEFERRED[firecracker-tier]
+      1 DEFERRED[live-sandbox]
+      6 DEFERRED[opt-in]
+== LEG splices
+        PASS [   0.003s] ( 1/14) proxenos-sandbox backend::host_posture::tests::the_apparmor_relabel_is_rootless_under_the_restriction_only
+        PASS [   0.003s] ( 2/14) proxenos-sandbox backend::host_posture::tests::session_bus_mirrors_libcgroups
+        PASS [   0.003s] ( 3/14) proxenos-sandbox backend::host_posture::tests::scenario_table
+        PASS [   0.003s] ( 4/14) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        PASS [   0.003s] ( 5/14) proxenos-sandbox backend::host_posture::tests::uid_map_is_initial_only_for_the_full_identity_map
+        PASS [   0.003s] ( 6/14) proxenos-sandbox backend::host_posture::tests::every_remedy_names_a_fix
+        PASS [   0.003s] ( 7/14) proxenos-sandbox backend::host_posture::tests::on_path_searches_each_entry
+        PASS [   0.003s] ( 8/14) proxenos-sandbox backend::host_posture::tests::no_remedy_points_at_the_unsupported_root_mode
+        PASS [   0.003s] ( 9/14) proxenos-sandbox backend::host_posture::tests::the_apparmor_likely_cause_is_hedged_and_names_both_fixes
+        PASS [   0.003s] (10/14) proxenos-sandbox backend::host_posture::tests::sysctl_flag_parses_only_zero_and_one
+        PASS [   0.013s] (11/14) proxenos-sandbox backend::native_linux::tests::spec_refusals_precede_the_posture_refusal
+        PASS [   0.023s] (12/14) proxenos-sandbox backend::native_linux::tests::a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause
+        PASS [   0.032s] (13/14) proxenos-sandbox backend::native_linux::tests::a_capable_or_caveated_host_is_not_refused_by_the_posture
+        PASS [   0.071s] (14/14) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+     Summary [   0.071s] 14 tests run: 14 passed, 232 skipped
+VERDICT arm=baseline nextest_exit=0
+hits=1
+        PASS [   0.003s] ( 1/14) proxenos-sandbox backend::host_posture::tests::on_path_searches_each_entry
+        PASS [   0.003s] ( 2/14) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        PASS [   0.003s] ( 3/14) proxenos-sandbox backend::host_posture::tests::uid_map_is_initial_only_for_the_full_identity_map
+        PASS [   0.003s] ( 4/14) proxenos-sandbox backend::host_posture::tests::no_remedy_points_at_the_unsupported_root_mode
+        PASS [   0.004s] ( 5/14) proxenos-sandbox backend::host_posture::tests::the_apparmor_relabel_is_rootless_under_the_restriction_only
+        PASS [   0.004s] ( 6/14) proxenos-sandbox backend::host_posture::tests::the_apparmor_likely_cause_is_hedged_and_names_both_fixes
+        PASS [   0.004s] ( 7/14) proxenos-sandbox backend::host_posture::tests::sysctl_flag_parses_only_zero_and_one
+        PASS [   0.004s] ( 8/14) proxenos-sandbox backend::host_posture::tests::session_bus_mirrors_libcgroups
+        PASS [   0.004s] ( 9/14) proxenos-sandbox backend::host_posture::tests::every_remedy_names_a_fix
+        PASS [   0.004s] (10/14) proxenos-sandbox backend::host_posture::tests::scenario_table
+        PASS [   0.013s] (11/14) proxenos-sandbox backend::native_linux::tests::spec_refusals_precede_the_posture_refusal
+        FAIL [   0.014s] (12/14) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+        PASS [   0.024s] (13/14) proxenos-sandbox backend::native_linux::tests::a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause
+        PASS [   0.033s] (14/14) proxenos-sandbox backend::native_linux::tests::a_capable_or_caveated_host_is_not_refused_by_the_posture
+     Summary [   0.034s] 14 tests run: 13 passed, 1 failed, 232 skipped
+        FAIL [   0.014s] (12/14) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+VERDICT arm=refusal-removed nextest_exit=100
+hits=1
+        PASS [   0.003s] ( 1/14) proxenos-sandbox backend::host_posture::tests::uid_map_is_initial_only_for_the_full_identity_map
+        PASS [   0.004s] ( 2/14) proxenos-sandbox backend::host_posture::tests::the_apparmor_likely_cause_is_hedged_and_names_both_fixes
+        PASS [   0.004s] ( 3/14) proxenos-sandbox backend::host_posture::tests::sysctl_flag_parses_only_zero_and_one
+        PASS [   0.004s] ( 4/14) proxenos-sandbox backend::host_posture::tests::the_apparmor_relabel_is_rootless_under_the_restriction_only
+        PASS [   0.004s] ( 5/14) proxenos-sandbox backend::host_posture::tests::on_path_searches_each_entry
+        PASS [   0.004s] ( 6/14) proxenos-sandbox backend::host_posture::tests::every_remedy_names_a_fix
+        FAIL [   0.004s] ( 7/14) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        PASS [   0.004s] ( 8/14) proxenos-sandbox backend::host_posture::tests::no_remedy_points_at_the_unsupported_root_mode
+        PASS [   0.004s] ( 9/14) proxenos-sandbox backend::host_posture::tests::session_bus_mirrors_libcgroups
+        FAIL [   0.004s] (10/14) proxenos-sandbox backend::host_posture::tests::scenario_table
+        PASS [   0.013s] (11/14) proxenos-sandbox backend::native_linux::tests::spec_refusals_precede_the_posture_refusal
+        FAIL [   0.014s] (12/14) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+        PASS [   0.024s] (13/14) proxenos-sandbox backend::native_linux::tests::a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause
+        PASS [   0.033s] (14/14) proxenos-sandbox backend::native_linux::tests::a_capable_or_caveated_host_is_not_refused_by_the_posture
+     Summary [   0.034s] 14 tests run: 11 passed, 3 failed, 232 skipped
+        FAIL [   0.004s] ( 7/14) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        FAIL [   0.004s] (10/14) proxenos-sandbox backend::host_posture::tests::scenario_table
+        FAIL [   0.014s] (12/14) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+VERDICT arm=nolandlock-row-removed nextest_exit=100
+== LEG measurement (b): RO remount of a bind in an unprivileged user+mount ns
+uid_map: ['0', '1000', '1']  src=/home/dustin/fleet/t7d-measure/home-1792132584/src  src_mount=('/', 'ro,relatime')
+[bare] ro: ok -> now ro,relatime ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+[locked-flags-restated] ro: ok (restated ['relatime']) -> now ro,relatime ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+[mount_setattr] ro: ok -> now ro,relatime ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+uid_map: ['0', '1000', '1']  src=/tmp/t7d-measure-1792132584/src  src_mount=('/tmp', 'rw,nosuid,nodev')
+[bare] ro: Operation not permitted -> now rw,nosuid,nodev ; chmod=allowed utime=allowed write=allowed
+[locked-flags-restated] ro: ok (restated ['nosuid', 'nodev']) -> now ro,nosuid,nodev ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+[mount_setattr] ro: ok -> now ro,nosuid,nodev ; chmod=Read-only file system utime=Read-only file system write=Read-only file system
+== LEG measurement (a): metadata write across two rootless sandboxes
+        PASS [  11.408s] (1/1) proxenos-sandbox::integration native_linux::t7d_measure_metadata_write_crosses_sandboxes
+    T7D-MEASURE sandbox A:
+    uid=0(root) gid=0(root) groups=0(root),65534(nogroup)
+    before mode=644 mtime=1 owner=0
+    chmod_rc=0
+    touch_rc=0
+    append_rc=2
+    unlink_rc=1
+    after mode=0 mtime=946684800
+    T7D-MEASURE sandbox B:
+    B sees mode=0 mtime=946684800
+    cat_rc=1
+    T7D-MEASURE host: uid=1000 
+== DONE rev=96d7ed66

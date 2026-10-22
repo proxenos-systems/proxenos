@@ -332,9 +332,10 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
 /// what an earlier build wrote for those parts ([`unedited_generated_form`])
 /// with the executable `current_exe` names. Under ssh that is the include's
 /// own executable, so the check matters for a `dial` run by hand; the
-/// command says a bare `proxenos-ssh`, whichever one PATH runs. The door
-/// `enable` would derive is not checked here either — it needs the daemon's
-/// socket path. Where the plain update cannot apply after all, `enable`
+/// command says a bare `proxenos-ssh`, whichever one PATH runs. A door that
+/// moved away from `current_door` is [`moved_door_warning`]'s line; here it
+/// only adds `--force`, since a plain `enable` cannot update to another door.
+/// Where the plain update cannot apply after all, `enable`
 /// refuses and names `--force` itself. A later template change gets this for
 /// free by giving its old form a [`IncludeForm::stale_reason`]. The form is
 /// read from the hook line, so a hand-edited stale include warns too — as long
@@ -346,6 +347,7 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
 pub fn stale_include_warning(
     path: &Path,
     current_exe: Option<&Path>,
+    current_door: Option<&Path>,
     on_windows: bool,
 ) -> Option<String> {
     let existing = std::fs::read_to_string(path).ok()?;
@@ -361,13 +363,68 @@ pub fn stale_include_warning(
     let door = embedded_identity_agent(&existing).is_some();
     let identity_agent = if door { " --identity-agent" } else { "" };
     let plain_update = unedited_generated_form(&existing, on_windows) == Some(form)
-        && current_exe.and_then(Path::to_str) == Some(exe.as_str());
+        && current_exe.and_then(Path::to_str) == Some(exe.as_str())
+        && moved_door(&existing, current_door).is_none();
     let force = if plain_update { "" } else { " --force" };
     Some(format!(
         "proxenos-ssh: warning: {} (if your ssh config includes it) was written by an earlier \
          proxenos-ssh; re-run: proxenos-ssh{flags} enable{identity_agent}{force}",
         path.display()
     ))
+}
+
+/// The one stderr line `dial` prints when the include at `path` has a live
+/// `IdentityAgent` line naming a door other than `current_door`, or `None`.
+///
+/// `current_door` is the door the daemon's CURRENT socket path derives
+/// (`proxenos_ipc::agent_door_socket_path`, the derivation `enable` wrote the
+/// line from); `None` where there is none to derive — no readable discovery
+/// file (the dial then fails naming it), a socket path without a door sibling,
+/// or Windows, which has no socket path and refuses `--identity-agent`. The
+/// line is frozen at `enable` time while the hooks follow the socket path, so
+/// a daemon started under another runtime directory leaves it naming nothing,
+/// and ssh does NOT fall back to the operator's own agent (measured, gortyn/4.4
+/// probe 2): every `.mesh` key vanishes without a word. Best effort, like
+/// [`stale_include_warning`]: it reads the `HOME` include, which need not be
+/// the one ssh read (`docs/future/0139`), and cannot see an earlier
+/// `IdentityAgent` of the operator's that wins; a missing include, an
+/// unreadable hook line or no live line says nothing. "Would now be at":
+/// `current_door` is derived, never observed, and the door may not exist yet
+/// (proxd opens it only while `ssh_agent_forward_seat` is set). Then the
+/// command refuses naming that key, so the line also names the way out that
+/// needs no door: `enable --force` without the flag drops the line. Both
+/// clauses are unconditional, since checking the door's existence is the
+/// `lstat` the warning leaves out. The command carries the hook line's own
+/// daemon flags. Under ssh those are also the flags `dial` ran
+/// with, so `current_door` is that daemon's; a `dial` run by HAND with other
+/// flags compares against another daemon's door and can warn falsely — its
+/// command, carrying the include's flags, then rewrites the same door.
+pub fn moved_door_warning(path: &Path, current_door: Option<&Path>) -> Option<String> {
+    let existing = std::fs::read_to_string(path).ok()?;
+    let (_, flags, _) = embedded_hook(&existing)?;
+    let (frozen, current) = moved_door(&existing, current_door)?;
+    Some(format!(
+        "proxenos-ssh: warning: {} (if your ssh config includes it) points IdentityAgent at \
+         {frozen}, but proxd's host agent door would now be at {}: ssh offers `.mesh` hosts \
+         no keys through the old path; re-run: proxenos-ssh{flags} enable --force \
+         --identity-agent (or `enable --force` without the flag to drop the line)",
+        path.display(),
+        current.display()
+    ))
+}
+
+/// The include's live door and `current_door`, when they differ. Compared as
+/// paths, never resolved: `enable` writes the door un-canonicalized from the
+/// discovery text (see [`absolute_flag_path`]), so one daemon gives one
+/// spelling, and following a symlink is what the door standard refuses. Only
+/// an absolute value is a door `enable` could have written; a hand-set
+/// `none`, `SSH_AUTH_SOCK` or `~/…` is the operator's choice, and the warning's
+/// command would overwrite it. Judged by the leading `/`, not
+/// `Path::is_absolute`, so the table means the same on every lane.
+fn moved_door<'a>(include: &str, current_door: Option<&'a Path>) -> Option<(String, &'a Path)> {
+    let frozen = embedded_identity_agent(include).filter(|door| door.starts_with('/'))?;
+    let current = current_door?;
+    (Path::new(&frozen) != current).then_some((frozen, current))
 }
 
 /// The command that arms the host agent door — the daemon's own
@@ -2134,6 +2191,116 @@ mod tests {
         }
     }
 
+    /// future/0129: the frozen door against the one the current socket path
+    /// derives, compared as paths and never resolved. Every lane: the
+    /// comparison is pure, though only Unix ever has a current door.
+    #[test]
+    fn moved_door_table() {
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        let hook = "    ProxyCommand \"/x\" dial -- '%h'\n";
+        let live = format!("{hook}    IdentityAgent \"{DOOR}\"\n");
+        let commented = format!("{hook}    # IdentityAgent: not set.\n");
+        let hand_set = |value: &str| format!("{hook}    IdentityAgent {value}\n");
+        let none = hand_set("none");
+        let env = hand_set("SSH_AUTH_SOCK");
+        let tilde = hand_set("\"~/.ssh/agent.sock\"");
+        // (label, include, current door, moved)
+        let rows: [(&str, &str, Option<&str>, bool); 9] = [
+            ("the same door", &live, Some(DOOR), false),
+            (
+                "another runtime dir",
+                &live,
+                Some("/tmp/proxenos-1000-agent.sock"),
+                true,
+            ),
+            (
+                "the same path, spelled with `//`",
+                &live,
+                Some("/run/user//1000/proxenos-1000-agent.sock"),
+                false,
+            ),
+            // Lexical: a symlinked spelling (`/var` → `/private/var`) warns.
+            (
+                "a symlinked spelling",
+                &live,
+                Some("/private/run/user/1000/proxenos-1000-agent.sock"),
+                true,
+            ),
+            ("no live line", &commented, Some("/tmp/a.sock"), false),
+            ("no current door", &live, None, false),
+            // The operator's own value, never one `enable` writes.
+            ("a hand-set `none`", &none, Some(DOOR), false),
+            ("a hand-set `SSH_AUTH_SOCK`", &env, Some(DOOR), false),
+            ("a hand-set `~` path", &tilde, Some(DOOR), false),
+        ];
+        for (label, include, current, moved) in rows {
+            assert_eq!(
+                moved_door(include, current.map(Path::new)).is_some(),
+                moved,
+                "{label}"
+            );
+        }
+    }
+
+    /// The table's symlinked row names paths that do not exist, so a
+    /// comparison that resolved them with a fallback would still pass it.
+    /// Here both spellings reach ONE real file through a real symlink, and
+    /// the comparison must still call it moved: it never follows a link.
+    #[cfg(unix)]
+    #[test]
+    fn moved_door_never_follows_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        std::fs::write(real.join("proxenos-1000-agent.sock"), "").unwrap();
+        let frozen = alias.join("proxenos-1000-agent.sock");
+        let current = real.join("proxenos-1000-agent.sock");
+        assert_eq!(
+            std::fs::canonicalize(&frozen).unwrap(),
+            std::fs::canonicalize(&current).unwrap(),
+            "the control: one file, two spellings"
+        );
+        let include = format!(
+            "    ProxyCommand \"/x\" dial -- '%h'\n    IdentityAgent \"{}\"\n",
+            frozen.display()
+        );
+        assert!(moved_door(&include, Some(&current)).is_some());
+    }
+
+    /// The stale line's `--force` follows the door: a plain `enable` cannot
+    /// update to another door, so a moved one needs `--force`; the same door,
+    /// or none to compare (Windows), keeps the plain update. Every lane, with
+    /// the Unix arm passed in — the end-to-end twin is Unix-only.
+    #[test]
+    fn a_stale_include_asks_for_force_only_when_its_door_moved() {
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxenos");
+        std::fs::write(
+            &path,
+            render_include_parts(EXE, "", Some(DOOR), IncludeForm::Legacy),
+        )
+        .unwrap();
+        // (label, current door, the command's tail)
+        let rows: [(&str, Option<&str>, &str); 3] = [
+            ("not moved", Some(DOOR), "enable --identity-agent"),
+            (
+                "moved",
+                Some("/tmp/proxenos-1000-agent.sock"),
+                "enable --identity-agent --force",
+            ),
+            ("no current door", None, "enable --identity-agent"),
+        ];
+        for (label, current, tail) in rows {
+            let warning =
+                stale_include_warning(&path, Some(Path::new(EXE)), current.map(Path::new), false)
+                    .unwrap();
+            assert!(warning.ends_with(tail), "{label}: {warning}");
+        }
+    }
+
     /// A forced regenerate's warnings are printed only once the file is
     /// WRITTEN, and an include this build cannot parse still has its live
     /// `IdentityAgent` line named when the regenerate drops it.
@@ -2998,7 +3165,7 @@ mod tests {
         let path = dir.path().join("proxenos");
         let warn = |text: &str, exe: &str, on_windows: bool| {
             std::fs::write(&path, text).unwrap();
-            stale_include_warning(&path, Some(Path::new(exe)), on_windows)
+            stale_include_warning(&path, Some(Path::new(exe)), None, on_windows)
         };
         let old = old_door_note_windows_include(door);
         let warning = warn(&old, EXE, true).expect("the old door note warns");

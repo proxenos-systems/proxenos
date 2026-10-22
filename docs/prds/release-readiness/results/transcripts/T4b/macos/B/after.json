@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "9fbee7be-0e1e-44be-ab9f-676532627e14",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "1f3b8684-373f-4f70-b4ac-53d6a986e8b7",
+    "network_policy_capability_id": "faa6b3c5-eb8d-4ac8-bfbf-57dc9f9789e7",
+    "sandbox_id": "637b6128-0ff5-4cdd-9085-bf3f5559b941",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQK",
+      "stdout_base64": "CmNoYW5nZWQgMTQwIHBhY2thZ2VzIGluIDhzCgoxOCBwYWNrYWdlcyBhcmUgbG9va2luZyBmb3IgZnVuZGluZwogIHJ1biBgbnBtIGZ1bmRgIGZvciBkZXRhaWxzCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 13217
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cat /harness/marker-P /harness/marker-P-B 2>&1; ls -la /harness"
+      ],
+      "ended_ns": 1791957911437377000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957911434451000,
+      "stderr_base64": "",
+      "stdout_base64": "QS0yMDI2LTEwLTE0VDA2OjA0OjU2WgpjYXQ6IC9oYXJuZXNzL21hcmtlci1QLUI6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkKdG90YWwgNApkcnd4LS0tLS0tIDggcm9vdCByb290IDI1NiBPY3QgMTQgMDY6MDQgLgpkcnd4ci14ci14IDUgcm9vdCByb290IDE2MCBPY3QgMTQgMDY6MDQgLm5wbQpkcnd4ci14ci14IDQgcm9vdCByb290IDEyOCBPY3QgMTQgMDY6MDQgLm5wbS1nbG9iYWwKZHJ3eHIteHIteCAzIHJvb3Qgcm9vdCAgOTYgT2N0IDE0IDA2OjA0IC5waQotcnctci0tci0tIDEgcm9vdCByb290ICAyMyBPY3QgMTQgMDY6MDQgbWFya2VyLVAKZHJ3eHIteHIteCAzIHJvb3Qgcm9vdCAgOTYgT2N0IDE0IDA2OjA0IG5vZGUtY29tcGlsZS1jYWNoZQotcnctci0tci0tIDEgcm9vdCByb290ICAgMCBPY3QgMTQgMDY6MDQgcmVsZWFzZS1QCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 2
+    }
+  ]
+}

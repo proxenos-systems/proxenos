@@ -2,6 +2,9 @@
 
 > **Status:** Accepted
 > **Date:** 2026-06-03
+> **Note:** [ADR 0038](0038-linux-container-tier-is-opt-in.md) (Proposed, 2026-10-19,
+> release-readiness T7f) makes this container tier opt-in on Linux: off unless
+> `[sandbox] allow_container = true` in `<state_dir>/config.toml`.
 > **Related:** [ADR 0007](0007-sandbox-session-authority-hardening.md) (sandbox containment), [Amendment 06](../architecture/amendments/06-platform-with-sandboxed-harnesses.md) (sandboxed harnesses), [principles.md](../architecture/principles.md) (Principle 7 containment, least privilege), [architecture/invariants.md](../architecture/invariants.md) (rootless cgroup / rootfs-RO rules), [docs/future/0005](../future/0005-rootless-linux-cgroups.md) (rootless cgroups, Resolved). Follows the 4.9 rootless bring-up (commit landing the live `native_linux` suite).
 
 ## Context
@@ -72,6 +75,26 @@ is modern systemd hosts, where rootless is strictly the better posture. Building
 root as a genuine auto-fallback means the systemd/old-kernel constraints become
 "that host runs the root fallback" rather than blockers — so they argue for
 *building the fallback well*, not for shipping root-default.
+
+*As built (release-readiness T7d, 2026-10-15).*
+- **Decision 1:** the shipped units run `proxd` as the logged-in user
+  (`systemd --user`), not a dedicated account: the IPC listener admits only the
+  daemon's uid, and harness homes are owner-checked against its euid.
+- **Decision 2:** root is descoped for this release. A root `proxd` serves root
+  clients only, and the one root create on record failed (`future/0248`). It is
+  reported unsupported at startup and in the doctor, with `future/0248` +
+  `future/0276` as the way back.
+- **Decision 3:** as built: one posture line per start; `proxenos-doctor
+  sandbox`; typed `unavailable` refusals for no cgroup v2 or
+  `max_user_namespaces=0` (either mode), and for no Landlock, systemd not
+  booted, no session bus, no `busctl` or `unprivileged_userns_clone=0`
+  (rootless). The Ubuntu AppArmor restriction WARNs and labels a late failure
+  "likely cause" (`future/0278`, `future/0279`).
+- **Decision 4:** unchanged (no kernel floor).
+
+*As built (release-readiness T7e, 2026-10-18).* The rootless rootfs is a
+read-only mount too (`oci_spec::rootfs_ro_mount`, future/0277); the "Against
+rootless" weaker-headline-RO argument no longer holds.
 
 ## What this change includes vs. defers
 

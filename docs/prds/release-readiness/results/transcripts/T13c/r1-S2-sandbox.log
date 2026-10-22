@@ -1,0 +1,49 @@
+   Compiling proxenos-sandbox v0.29.0 (<worktree>/crates/proxenos-sandbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.34s
+────────────
+ Nextest run ID 93c29731-dccc-4d78-81a2-ffd699b5b3fe with nextest profile: default
+    Starting 11 tests across 1 binary (142 tests skipped)
+        PASS [   0.015s] ( 1/11) proxenos-sandbox exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table
+        PASS [   0.015s] ( 2/11) proxenos-sandbox backend::control_host::tests::the_stop_takes_an_exit_that_already_arrived_without_sending
+        PASS [   0.049s] ( 3/11) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected
+        PASS [   0.049s] ( 4/11) proxenos-sandbox backend::control_host::tests::an_exit_already_there_wins_over_the_stop
+        PASS [   0.152s] ( 5/11) proxenos-sandbox backend::control_host::tests::a_channel_closing_mid_stop_is_named_in_the_row
+        PASS [   0.152s] ( 6/11) proxenos-sandbox backend::control_host::tests::a_stop_during_the_wall_clock_stop_keeps_wall_clock
+        PASS [   0.152s] ( 7/11) proxenos-sandbox backend::control_host::tests::an_exec_that_stops_on_sigterm_reports_wall_clock_without_a_sigkill
+        PASS [   2.056s] ( 8/11) proxenos-sandbox backend::control_host::tests::the_row_names_the_stops_first_cause
+        PASS [   2.056s] ( 9/11) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+        FAIL [   2.057s] (10/11) proxenos-sandbox backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+  stdout ───
+
+    running 1 test
+    test backend::control_host::tests::a_stop_before_the_send_never_starts_the_command ... FAILED
+
+    failures:
+
+    failures:
+        backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 152 filtered out; finished in 2.04s
+
+  stderr ───
+
+    thread 'backend::control_host::tests::a_stop_before_the_send_never_starts_the_command' (27266540) panicked at crates/proxenos-sandbox/src/backend/control_host.rs:3467:9:
+    no request was sent
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        SLOW [>120.000s] (─────) proxenos-sandbox backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command
+        SLOW [>240.000s] (─────) proxenos-sandbox backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command
+ TERMINATING [>360.000s] (─────) proxenos-sandbox backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command
+     TIMEOUT [ 360.007s] (11/11) proxenos-sandbox backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command
+  stdout ───
+
+    running 1 test
+    test backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command has been running for over 60 seconds
+
+    (test timed out)
+
+────────────
+     Summary [ 360.008s] 11 tests run: 9 passed, 1 failed, 1 timed out, 142 skipped
+        FAIL [   2.057s] (10/11) proxenos-sandbox backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+     TIMEOUT [ 360.007s] (11/11) proxenos-sandbox backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command
+error: test run failed

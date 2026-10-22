@@ -1,0 +1,48 @@
+fleet-lock: /tmp/proxenos-fleet.lock.d is held; waiting up to 1800s for the box to come free.
+        PASS [   0.003s] (1/9) proxenos-sandbox backend::host_posture::tests::on_path_searches_each_entry
+        PASS [   0.003s] (2/9) proxenos-sandbox backend::host_posture::tests::scenario_table
+        PASS [   0.003s] (3/9) proxenos-sandbox backend::host_posture::tests::every_remedy_names_a_fix
+        PASS [   0.003s] (4/9) proxenos-sandbox backend::host_posture::tests::sysctl_flag_parses_only_zero_and_one
+        PASS [   0.003s] (5/9) proxenos-sandbox backend::host_posture::tests::session_bus_mirrors_libcgroups
+        PASS [   0.003s] (6/9) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        PASS [   0.013s] (7/9) proxenos-sandbox backend::native_linux::tests::spec_refusals_precede_the_posture_refusal
+        PASS [   0.041s] (8/9) proxenos-sandbox backend::native_linux::tests::a_capable_or_caveated_host_is_not_refused_by_the_posture
+        PASS [   0.054s] (9/9) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+     Summary [   0.055s] 9 tests run: 9 passed, 230 skipped
+VERDICT arm=baseline nextest_exit=0
+1
+        PASS [   0.003s] (1/9) proxenos-sandbox backend::host_posture::tests::every_remedy_names_a_fix
+        PASS [   0.003s] (2/9) proxenos-sandbox backend::host_posture::tests::scenario_table
+        PASS [   0.003s] (3/9) proxenos-sandbox backend::host_posture::tests::on_path_searches_each_entry
+        PASS [   0.003s] (4/9) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        PASS [   0.003s] (5/9) proxenos-sandbox backend::host_posture::tests::sysctl_flag_parses_only_zero_and_one
+        PASS [   0.003s] (6/9) proxenos-sandbox backend::host_posture::tests::session_bus_mirrors_libcgroups
+        PASS [   0.013s] (7/9) proxenos-sandbox backend::native_linux::tests::spec_refusals_precede_the_posture_refusal
+        FAIL [   0.015s] (8/9) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+    test backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 238 filtered out; finished in 0.01s
+        PASS [   0.043s] (9/9) proxenos-sandbox backend::native_linux::tests::a_capable_or_caveated_host_is_not_refused_by_the_posture
+     Summary [   0.044s] 9 tests run: 8 passed, 1 failed, 230 skipped
+        FAIL [   0.015s] (8/9) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+VERDICT arm=refusal-removed nextest_exit=100
+1
+        PASS [   0.003s] (1/9) proxenos-sandbox backend::host_posture::tests::sysctl_flag_parses_only_zero_and_one
+        PASS [   0.003s] (2/9) proxenos-sandbox backend::host_posture::tests::every_remedy_names_a_fix
+        PASS [   0.003s] (3/9) proxenos-sandbox backend::host_posture::tests::session_bus_mirrors_libcgroups
+        FAIL [   0.003s] (4/9) proxenos-sandbox backend::host_posture::tests::scenario_table
+    test backend::host_posture::tests::scenario_table ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 238 filtered out; finished in 0.00s
+        FAIL [   0.004s] (5/9) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+    test backend::host_posture::tests::refusal_message_names_mode_and_every_remedy ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 238 filtered out; finished in 0.00s
+        PASS [   0.004s] (6/9) proxenos-sandbox backend::host_posture::tests::on_path_searches_each_entry
+        PASS [   0.013s] (7/9) proxenos-sandbox backend::native_linux::tests::spec_refusals_precede_the_posture_refusal
+        FAIL [   0.014s] (8/9) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+    test backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 238 filtered out; finished in 0.01s
+        PASS [   0.043s] (9/9) proxenos-sandbox backend::native_linux::tests::a_capable_or_caveated_host_is_not_refused_by_the_posture
+     Summary [   0.043s] 9 tests run: 6 passed, 3 failed, 230 skipped
+        FAIL [   0.003s] (4/9) proxenos-sandbox backend::host_posture::tests::scenario_table
+        FAIL [   0.004s] (5/9) proxenos-sandbox backend::host_posture::tests::refusal_message_names_mode_and_every_remedy
+        FAIL [   0.014s] (8/9) proxenos-sandbox backend::native_linux::tests::a_degraded_host_refuses_create_typed_before_allocating
+VERDICT arm=nolandlock-row-removed nextest_exit=100

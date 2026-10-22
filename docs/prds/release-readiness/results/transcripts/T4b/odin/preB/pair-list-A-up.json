@@ -1,0 +1,17 @@
+[
+  {
+    "authorizing_capability": "e029c732-089a-4eeb-b0b1-0e0fa5b70373",
+    "cpu_millicores": 2000,
+    "created_at": "2026-10-14T05:40:03.788129051Z",
+    "created_by_session": "eba3dd66-e206-410d-ac58-ad1668e59263",
+    "id": "4752a4d5-961a-40d3-8194-eb1c5bc26af7",
+    "kind": "native_linux",
+    "memory_bytes": 4294967296,
+    "name": "lp-pi-4752a4d5",
+    "owner_user": "243189d3-4b86-4022-a9e3-b7aa850b51ae",
+    "owning_task": null,
+    "recipe_content_hash": "97e0d3ba53e91983c1b6adc388844d19b197c8a042375ab0fc70ce13e2cd9499",
+    "terminated_at": null,
+    "termination_reason": null
+  }
+]

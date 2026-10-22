@@ -120,6 +120,35 @@ pub struct Subscription {
     pub updated_at: i64,
 }
 
+/// The product ids that buy a PAID relay voucher (release-readiness T8.1,
+/// RT2-03): the production and beta yearly subscriptions. Each ring's
+/// deployment admits only its own id (`PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS`),
+/// so listing both here widens neither ring. The monthly id was never
+/// registered and maps to nothing.
+const PAID_RELAY_PLANS: [&str; 2] = [
+    "systems.proxenos.relay.yearly",
+    "systems.proxenos.beta.relay.yearly",
+];
+
+/// The redemption table: the voucher tier a row of `(rail, plan)` buys, or
+/// `None` when it buys none (RT2-03).
+///
+/// Pure and compiled in, deliberately: admitting a product id at the App Store
+/// rail is configuration, and before this table any configured id (a tip jar,
+/// a retired plan) redeemed as a paid relay. Configuration may now admit a
+/// purchase; only a release can make it buy a tier. A comp row is the
+/// operator's own grant and carries no plan; a comp row WITH a plan is not a
+/// shape anything writes, so it buys nothing.
+pub fn redemption_tier(rail: Rail, plan: Option<&str>) -> Option<u32> {
+    match (rail, plan) {
+        (Rail::Comp, None) => Some(proxenos_mesh_cert::VOUCHER_TIER_PAID),
+        (Rail::AppStore, Some(plan)) if PAID_RELAY_PLANS.contains(&plan) => {
+            Some(proxenos_mesh_cert::VOUCHER_TIER_PAID)
+        }
+        _ => None,
+    }
+}
+
 /// What a redemption accepts BEYOND status and period.
 ///
 /// Deliberately a struct rather than a bare environment argument: the
@@ -178,17 +207,22 @@ impl Subscription {
     }
 }
 
-/// What the store knows about a root at `now` — the `/v1/voucher` decision
-/// input. The two refusal arms are deliberately distinct (PRD 10.3): the
-/// caller holds the full root key (the hash preimage — the 0046 §11 Q3 auth
-/// bar), so lapsed-vs-never is not an oracle worth collapsing.
+/// What the store knows about a root at `now`, for ONE requested tier — the
+/// `/v1/voucher` decision input. The two refusal arms are deliberately
+/// distinct (PRD 10.3): the caller holds the full root key (the hash
+/// preimage — the 0046 §11 Q3 auth bar), so lapsed-vs-never is not an oracle
+/// worth collapsing. Both are judged over the rows that redeem for the
+/// requested tier ([`redemption_tier`]); a row of another plan is invisible.
 #[derive(Debug)]
 pub enum RootStatus {
-    /// No row exists for this root — never subscribed (the 404 arm).
-    Unknown,
-    /// Rows exist but none entitles at `now` (the 403 arm).
-    Inactive,
-    /// At least one row entitles at `now`; carries one such row.
+    /// No row of the requested tier exists for this root (the 404 arm).
+    /// `unredeemable`: an ACTIVE row's plan buys no tier at all (RT2-03's
+    /// table), so the route can warn the operator; the answer is the same.
+    Unknown { unredeemable: bool },
+    /// Rows of the tier exist but none entitles at `now` (the 403 arm).
+    /// `unredeemable` as for [`Self::Unknown`].
+    Inactive { unredeemable: bool },
+    /// A row of the tier entitles at `now`; carries the one selected.
     ///
     /// Boxed: `Subscription` grew past clippy's large-variant threshold with
     /// migration 0002's columns, and the two refusal arms carry no data. One
@@ -249,8 +283,6 @@ pub enum BindOutcome {
     Rebound {
         /// The new active row.
         id: i64,
-        /// The row deactivated in the same transaction.
-        previous_id: i64,
         /// The new cumulative count for this period.
         rebind_count: i64,
         /// The period the new row holds — `max(prior, presented)`, so a rebind
@@ -260,13 +292,11 @@ pub enum BindOutcome {
 }
 
 /// The result of [`SqliteSubscriptionRepo::apply_notification`]: what the fold
-/// decided, and which row (if any) it concerned.
+/// decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedFold {
     /// The decision — see [`crate::appstore::fold::RowMutation`].
     pub mutation: RowMutation,
-    /// The row the event concerned; `None` when no row holds the transaction.
-    pub row_id: Option<i64>,
 }
 
 /// Why a bind was refused. Distinct from [`StoreError`] because the rate arm
@@ -419,6 +449,7 @@ pub trait SubscriptionRepo: Send + Sync {
     async fn root_status(
         &self,
         root_pub_hash: &str,
+        tier: u32,
         now_unix: i64,
         policy: RedemptionPolicy,
     ) -> Result<RootStatus, StoreError>;
@@ -754,7 +785,6 @@ impl SqliteSubscriptionRepo {
 
                     BindOutcome::Rebound {
                         id,
-                        previous_id: prior_id,
                         rebind_count,
                         current_period_end: period,
                     }
@@ -871,7 +901,7 @@ impl SqliteSubscriptionRepo {
         }
 
         tx.commit().await?;
-        Ok(AppliedFold { mutation, row_id })
+        Ok(AppliedFold { mutation })
     }
 
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
@@ -892,12 +922,31 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
     async fn root_status(
         &self,
         root_pub_hash: &str,
+        tier: u32,
         now_unix: i64,
         policy: RedemptionPolicy,
     ) -> Result<RootStatus, StoreError> {
-        let rows = self.rows_for_root(root_pub_hash).await?;
+        // The tier filter comes FIRST, before activity, scope or selection
+        // (RT2-03). Filtering after selection would let an older row of
+        // another plan be the one selected and hide a valid row of this tier.
+        let all = self.rows_for_root(root_pub_hash).await?;
+        // On either refusal: does an ACTIVE row's plan buy no tier at all (a
+        // plan outside the table)? That is the operator's signal for a paying
+        // customer the table does not list; a row of ANOTHER tier is not it.
+        // Computed only when nothing redeems.
+        let unredeemable = |all: &[Subscription]| {
+            all.iter().any(|row| {
+                row.active_at(now_unix) && redemption_tier(row.rail, row.plan.as_deref()).is_none()
+            })
+        };
+        let rows: Vec<&Subscription> = all
+            .iter()
+            .filter(|row| redemption_tier(row.rail, row.plan.as_deref()) == Some(tier))
+            .collect();
         if rows.is_empty() {
-            return Ok(RootStatus::Unknown);
+            return Ok(RootStatus::Unknown {
+                unredeemable: unredeemable(&all),
+            });
         }
         // A live row this deployment may not redeem is the case worth a line:
         // it is the sandbox->production flip on an un-wiped volume, and an
@@ -907,7 +956,6 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         for row in &rows {
             if row.active_at(now_unix) && !policy.admits(row) {
                 tracing::warn!(
-                    row = row.id,
                     recorded = row.environment.as_deref().unwrap_or("<none>"),
                     admitted = policy
                         .app_store_environment
@@ -916,12 +964,24 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
                 );
             }
         }
-        match rows
+        // Among the rows that redeem, the one entitled longest (an open-ended
+        // comp row first), ties to the oldest. The voucher's tier, environment
+        // and expiry clamp are all read from this one row.
+        let selected = rows
             .into_iter()
-            .find(|row| row.redeemable_at(now_unix, policy))
-        {
+            .filter(|row| row.redeemable_at(now_unix, policy))
+            .min_by_key(|row| {
+                (
+                    std::cmp::Reverse(row.current_period_end.unwrap_or(i64::MAX)),
+                    row.id,
+                )
+            })
+            .cloned();
+        match selected {
             Some(row) => Ok(RootStatus::Active(Box::new(row))),
-            None => Ok(RootStatus::Inactive),
+            None => Ok(RootStatus::Inactive {
+                unredeemable: unredeemable(&all),
+            }),
         }
     }
 }
@@ -958,6 +1018,8 @@ fn row_to_subscription(row: &SqliteRow) -> Result<Subscription, StoreError> {
 mod tests {
     use super::*;
 
+    const PAID: u32 = proxenos_mesh_cert::VOUCHER_TIER_PAID;
+
     async fn temp_repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let pool = open(&dir.path().join("test.db")).await.expect("open store");
@@ -968,10 +1030,10 @@ mod tests {
     async fn fresh_root_is_unknown() {
         let (_dir, repo) = temp_repo().await;
         let status = repo
-            .root_status(&"0".repeat(64), 1_000, RedemptionPolicy::default())
+            .root_status(&"0".repeat(64), PAID, 1_000, RedemptionPolicy::default())
             .await
             .expect("status");
-        assert!(matches!(status, RootStatus::Unknown));
+        assert!(matches!(status, RootStatus::Unknown { .. }));
     }
 
     #[tokio::test]
@@ -984,23 +1046,23 @@ mod tests {
 
         // Strictly before the end: active.
         assert!(matches!(
-            repo.root_status(&hash, 1_999, RedemptionPolicy::default())
+            repo.root_status(&hash, PAID, 1_999, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)
         ));
         // AT the end (exclusive bound): inactive, and distinguishable from unknown.
         assert!(matches!(
-            repo.root_status(&hash, 2_000, RedemptionPolicy::default())
+            repo.root_status(&hash, PAID, 2_000, RedemptionPolicy::default())
                 .await
                 .expect("status"),
-            RootStatus::Inactive
+            RootStatus::Inactive { .. }
         ));
         // Open-ended comp never lapses.
         let hash2 = "b".repeat(64);
         repo.insert_comp(&hash2, None, 1_000).await.expect("insert");
         assert!(matches!(
-            repo.root_status(&hash2, i64::MAX - 1, RedemptionPolicy::default())
+            repo.root_status(&hash2, PAID, i64::MAX - 1, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)

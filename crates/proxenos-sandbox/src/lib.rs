@@ -58,7 +58,10 @@
 //! - [`base_image`] — embedded base-image rootfs
 //!   ([`BASE_IMAGE_TARBALL`]) plus [`unpack_if_needed`] which the
 //!   Linux daemon calls at startup to materialize
-//!   `${state_dir}/base-image/`. macOS daemons use the AVF guest
+//!   `${state_dir}/base-image/`. A caller must run it only after the
+//!   native-Linux backend's `reconcile_at_startup`: a survivor from
+//!   before the read-only rootfs mount can chmod the tree it wipes
+//!   (`owed/release-readiness/t7/02`). macOS daemons use the AVF guest
 //!   image (4.5) and short-circuit this path.
 //! - [`macos_guest_image`] — embedded AVF guest image
 //!   (`MACOS_GUEST_IMAGE_TARBALL`) plus
@@ -132,15 +135,15 @@ pub use base_image::{
 };
 pub use egress::{EgressError, EgressProxy};
 pub use error::SandboxError;
-pub use exec::{ExecCommand, ExecutionReport, Signal};
+pub use exec::{ExecCommand, ExecStop, ExecStopCause, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::{EgressCapabilities, SandboxRegistry};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub use registry_impl::SandboxRegistryImpl;
+pub use registry_impl::{ContainerOptIn, SandboxRegistryImpl, container_gate};
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{
-    EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
-    WasiFeatures,
+    EnvEntry, EnvValue, HARNESS_IMAGE_BYTES, Mount, NetworkingMode, ResourceLimits,
+    SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 pub use ssh_plumbing::SeatPinLookup;
 // Re-exports for callers constructing `NetworkingMode::DnsAllowList`

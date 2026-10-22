@@ -1,0 +1,30 @@
+   Compiling proxenos-sandbox v0.29.0 (<worktree>/crates/proxenos-sandbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.30s
+────────────
+ Nextest run ID 40256f1d-8baa-42f5-857e-ca9df95aacd8 with nextest profile: default
+    Starting 1 test across 1 binary (152 tests skipped)
+        FAIL [   0.009s] (1/1) proxenos-sandbox exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table
+  stdout ───
+
+    running 1 test
+    test exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table ... FAILED
+
+    failures:
+
+    failures:
+        exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 152 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table' (27330085) panicked at crates/proxenos-sandbox/src/exec.rs:166:13:
+    assertion `left == right` failed: RequestDuringExec
+      left: "client_disconnected"
+     right: "request_during_exec"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.010s] 1 test run: 0 passed, 1 failed, 152 skipped
+        FAIL [   0.009s] (1/1) proxenos-sandbox exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table
+error: test run failed

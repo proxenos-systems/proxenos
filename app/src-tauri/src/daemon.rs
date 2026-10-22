@@ -142,6 +142,18 @@ impl DaemonSession {
         &self.state_dir
     }
 
+    /// This session's id: the identity a pane snapshots when it opens an
+    /// editor, so a write can refuse a draft opened under another session.
+    pub(crate) fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// The version the daemon reported at connect (`PingResponse`; empty when
+    /// it reported none — the proto3 string has no presence).
+    pub(crate) fn daemon_version(&self) -> &str {
+        &self.daemon_version
+    }
+
     fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: true,
@@ -490,6 +502,12 @@ impl DaemonSession {
             cap_cache: HashMap::new(),
             transport_failure: None,
         }
+    }
+
+    /// Stand in for a daemon reporting `version` at connect.
+    pub(crate) fn with_daemon_version(mut self, version: &str) -> Self {
+        self.daemon_version = version.to_string();
+        self
     }
 }
 

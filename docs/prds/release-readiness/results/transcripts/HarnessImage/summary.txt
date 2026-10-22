@@ -1,0 +1,122 @@
+# Harness image — FC (odin) counted rounds 2-6 (n=5 fresh images/VMs per arm); method/analyze.py fc-hh.log fc 2
+# fc: rounds >= 2; comparator = tmpfs; reference margin = max(1.5x, +1.0 s)
+diskA_fsck+mount           | imgu: n=5 med=0.02s min=0.02 max=0.02 | imgw: n=5 med=0.03s min=0.03 max=0.04 | tmpfs: -
+diskB_fsck+mount           | imgu: n=5 med=0.10s min=0.08 max=0.13 | imgw: n=5 med=0.14s min=0.10 max=0.15 | tmpfs: -
+diskC_fsck+mount           | imgu: n=5 med=0.07s min=0.04 max=0.11 | imgw: n=5 med=0.07s min=0.07 max=0.13 | tmpfs: -
+launchA_host               | imgu: n=5 med=35.34s min=34.94 max=36.47 | imgw: n=5 med=35.92s min=35.44 max=36.61 | tmpfs: n=5 med=34.66s min=34.23 max=35.08 imgu/tmpfs=1.02x within-ref imgw/tmpfs=1.04x within-ref
+launchA_setup              | imgu: n=5 med=5.59s min=5.45 max=5.82 | imgw: n=5 med=5.67s min=5.49 max=5.81 | tmpfs: n=5 med=5.62s min=5.46 max=5.71 imgu/tmpfs=0.99x within-ref imgw/tmpfs=1.01x within-ref
+launchB_host               | imgu: n=5 med=48.05s min=47.80 max=53.18 | imgw: n=5 med=48.25s min=48.13 max=48.52 | tmpfs: n=5 med=48.98s min=48.66 max=49.44 imgu/tmpfs=0.98x within-ref imgw/tmpfs=0.99x within-ref
+launchB_setup              | imgu: n=5 med=4.67s min=4.56 max=4.80 | imgw: n=5 med=4.66s min=4.59 max=4.73 | tmpfs: n=5 med=5.47s min=5.38 max=5.79 imgu/tmpfs=0.85x within-ref imgw/tmpfs=0.85x within-ref
+launchC_host               | imgu: n=5 med=6.58s min=6.54 max=6.67 | imgw: n=5 med=6.74s min=6.58 max=10.40 | tmpfs: n=5 med=11.44s min=10.57 max=11.84 imgu/tmpfs=0.57x within-ref imgw/tmpfs=0.59x within-ref
+launchC_setup              | imgu: n=5 med=4.58s min=4.56 max=4.64 | imgw: n=5 med=4.66s min=4.54 max=4.71 | tmpfs: n=5 med=5.57s min=5.44 max=6.54 imgu/tmpfs=0.82x within-ref imgw/tmpfs=0.84x within-ref
+w1_cold_cc                 | imgu: n=5 med=3.62s min=3.43 max=4.42 | imgw: n=5 med=3.69s min=3.63 max=4.25 | tmpfs: n=5 med=3.46s min=3.43 max=3.83 imgu/tmpfs=1.05x within-ref imgw/tmpfs=1.07x within-ref
+w1_cold_pi                 | imgu: n=5 med=5.56s min=5.43 max=5.74 | imgw: n=5 med=5.72s min=5.59 max=5.97 | tmpfs: n=5 med=5.55s min=5.39 max=5.67 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.03x within-ref
+w2_warm_cc                 | imgu: n=5 med=1.67s min=1.59 max=1.69 | imgw: n=5 med=1.66s min=1.65 max=1.68 | tmpfs: n=5 med=1.60s min=1.57 max=1.61 imgu/tmpfs=1.04x within-ref imgw/tmpfs=1.04x within-ref
+w2_warm_pi                 | imgu: n=5 med=3.36s min=3.27 max=3.49 | imgw: n=5 med=3.36s min=3.31 max=3.50 | tmpfs: n=5 med=3.37s min=3.27 max=3.44 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.00x within-ref
+w3_first_claude@A          | imgu: n=5 med=0.01s min=0.00 max=0.01 | imgw: n=5 med=0.01s min=0.01 max=0.01 | tmpfs: n=5 med=0.01s min=0.01 max=0.01 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.00x within-ref
+w3_first_claude@B          | imgu: n=5 med=0.01s min=0.01 max=0.01 | imgw: n=5 med=0.01s min=0.01 max=0.01 | tmpfs: n=5 med=0.01s min=0.01 max=0.01 imgu/tmpfs=2.40x within-ref imgw/tmpfs=2.20x within-ref
+w3_first_pi@A              | imgu: n=5 med=0.38s min=0.36 max=0.40 | imgw: n=5 med=0.38s min=0.37 max=0.38 | tmpfs: n=5 med=0.36s min=0.34 max=0.36 imgu/tmpfs=1.04x within-ref imgw/tmpfs=1.03x within-ref
+w3_first_pi@B              | imgu: n=5 med=0.65s min=0.64 max=0.66 | imgw: n=5 med=0.64s min=0.63 max=0.65 | tmpfs: n=5 med=0.36s min=0.34 max=0.36 imgu/tmpfs=1.81x within-ref imgw/tmpfs=1.78x within-ref
+w3_rep_claude@A            | imgu: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | imgw: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | tmpfs: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.00x within-ref
+w3_rep_claude@B            | imgu: n=20 med=0.00s min=0.00 max=0.01 IQR=0.00-0.00 | imgw: n=20 med=0.00s min=0.00 max=0.01 IQR=0.00-0.00 | tmpfs: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.33x within-ref
+w3_rep_pi@A                | imgu: n=20 med=0.36s min=0.34 max=0.38 IQR=0.35-0.37 | imgw: n=20 med=0.36s min=0.35 max=0.38 IQR=0.36-0.37 | tmpfs: n=20 med=0.36s min=0.33 max=0.39 IQR=0.35-0.37 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.01x within-ref
+w3_rep_pi@B                | imgu: n=20 med=0.36s min=0.33 max=0.37 IQR=0.34-0.36 | imgw: n=20 med=0.36s min=0.34 max=0.40 IQR=0.35-0.37 | tmpfs: n=20 med=0.36s min=0.33 max=0.37 IQR=0.35-0.36 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.02x within-ref
+w3p_claude_p_refused       | imgu: - FAILED=5 | imgw: - FAILED=5 | tmpfs: - FAILED=5
+w3s_setup_cc               | imgu: n=5 med=2.75s min=2.71 max=2.79 | imgw: n=5 med=2.79s min=2.78 max=2.86 | tmpfs: n=5 med=3.56s min=3.38 max=3.91 imgu/tmpfs=0.77x within-ref imgw/tmpfs=0.78x within-ref
+w3s_setup_pi               | imgu: n=5 med=3.68s min=3.44 max=3.69 | imgw: n=5 med=3.65s min=3.53 max=3.74 | tmpfs: n=5 med=5.58s min=5.49 max=5.67 imgu/tmpfs=0.66x within-ref imgw/tmpfs=0.65x within-ref
+w3sskip_cc                 | imgu: n=5 med=0.05s min=0.05 max=0.05 | imgw: n=5 med=0.05s min=0.05 max=0.05 | tmpfs: n=5 med=3.88s min=3.43 max=4.82 imgu/tmpfs=0.01x within-ref imgw/tmpfs=0.01x within-ref
+w3sskip_pi                 | imgu: n=5 med=0.61s min=0.61 max=0.64 | imgw: n=5 med=0.69s min=0.61 max=4.29 | tmpfs: n=5 med=0.36s min=0.34 max=0.38 imgu/tmpfs=1.71x within-ref imgw/tmpfs=1.95x within-ref
+w3sskip_pi_NOSKIP          | imgu: - | imgw: - FAILED=2 | tmpfs: -
+w3sskip_total              | imgu: n=5 med=0.66s min=0.66 max=0.69 | imgw: n=5 med=0.75s min=0.66 max=4.35 | tmpfs: n=5 med=4.22s min=3.79 max=5.21 imgu/tmpfs=0.16x within-ref imgw/tmpfs=0.18x within-ref
+w4a_atomic200              | imgu: n=10 med=0.01s min=0.01 max=0.78 IQR=0.01-0.02 | imgw: n=10 med=0.02s min=0.01 max=0.02 IQR=0.01-0.02 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=14.00x within-ref imgw/tmpfs=16.50x within-ref
+w4a_atomic_fsync50         | imgu: n=10 med=0.02s min=0.01 max=4.46 IQR=0.01-0.50 | imgw: n=10 med=0.28s min=0.26 max=0.29 IQR=0.27-0.29 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=infx within-ref imgw/tmpfs=infx within-ref
+w4b_append1000             | imgu: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.00 | imgw: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.00x within-ref
+w4c_mkdirlock200           | imgu: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | imgw: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=infx within-ref imgw/tmpfs=infx within-ref
+w4d_symlink200             | imgu: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.01 | imgw: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.01 | tmpfs: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.00x within-ref
+w4e_du                     | imgu: n=10 med=0.02s min=0.02 max=0.03 IQR=0.02-0.02 | imgw: n=10 med=0.02s min=0.02 max=0.02 IQR=0.02-0.02 | tmpfs: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 imgu/tmpfs=1.40x within-ref imgw/tmpfs=1.40x within-ref
+w4e_find                   | imgu: n=10 med=0.02s min=0.02 max=0.03 IQR=0.02-0.02 | imgw: n=10 med=0.02s min=0.02 max=0.02 IQR=0.02-0.02 | tmpfs: n=10 med=0.01s min=0.01 max=0.02 IQR=0.01-0.01 imgu/tmpfs=1.21x within-ref imgw/tmpfs=1.21x within-ref
+w4e_statwalk               | imgu: n=10 med=0.06s min=0.05 max=0.07 IQR=0.05-0.06 | imgw: n=10 med=0.06s min=0.05 max=0.06 IQR=0.05-0.06 | tmpfs: n=10 med=0.05s min=0.05 max=0.05 IQR=0.05-0.05 imgu/tmpfs=1.13x within-ref imgw/tmpfs=1.12x within-ref
+w4f_npmls                  | imgu: n=10 med=0.18s min=0.17 max=0.19 IQR=0.17-0.18 | imgw: n=10 med=0.18s min=0.17 max=0.18 IQR=0.17-0.18 | tmpfs: n=10 med=0.18s min=0.17 max=0.18 IQR=0.17-0.18 imgu/tmpfs=1.00x within-ref imgw/tmpfs=1.01x within-ref
+
+# W6 persistence: entries + content digest (A end vs B start), and the tail marker A wrote last.
+# (The metadata digest is not compared: the tail write changes HOME's own mtime after A's manifest.)
+imgu r1: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgu r2: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgu r3: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgu r4: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgu r5: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgu r6: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgw r1: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgw r2: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgw r3: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgw r4: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgw r5: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+imgw r6: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+tmpfs r1: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+tmpfs r2: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+tmpfs r3: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+tmpfs r4: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+tmpfs r5: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+tmpfs r6: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+w6sync-imgu r1: entries A=21413 B=21413 content MATCH tail=survived => PASS
+w6sync-imgu r2: entries A=21413 B=21413 content MATCH tail=survived => PASS
+w6sync-imgu r3: entries A=21413 B=21413 content MATCH tail=survived => PASS
+
+# Harness image — AVF (mac-dev) counted rounds 2-6 timings; analyze.py avf-hh-r1.log avf 2
+# r1 W6/w3p/launchB rows are VOID (instrument: /tmp is read-only in the AVF guest; fixed for r2). B's W3 on img fails for a real reason: the previous destroy tore the install.
+# avf: rounds >= 2; comparator = vfs; reference margin = max(1.1x, +0.3 s)
+diskA_fsck+mount           | img: n=5 med=0.08s min=0.06 max=0.10 | vfs: -
+diskB_fsck+mount           | img: n=5 med=0.14s min=0.13 max=0.15 | vfs: -
+diskC_fsck+mount           | img: n=5 med=0.10s min=0.08 max=0.17 | vfs: -
+launchA_host               | img: n=5 med=37.03s min=36.69 max=39.10 | vfs: n=5 med=55.28s min=53.80 max=55.51 img/vfs=0.67x within-ref
+launchA_setup              | img: n=5 med=7.52s min=7.31 max=8.34 | vfs: n=5 med=12.00s min=10.93 max=12.02 img/vfs=0.63x within-ref
+launchB_host               | img: - FAILED=5 | vfs: - FAILED=5
+launchB_setup              | img: - | vfs: -
+launchC_host               | img: n=5 med=11.76s min=11.68 max=12.06 | vfs: n=5 med=14.06s min=14.03 max=14.11 img/vfs=0.84x within-ref
+launchC_setup              | img: n=5 med=7.07s min=6.99 max=7.17 | vfs: n=5 med=12.78s min=12.77 max=12.83 img/vfs=0.55x within-ref
+w1_cold_cc                 | img: n=5 med=3.14s min=2.90 max=3.60 | vfs: n=5 med=5.07s min=4.92 max=5.35 img/vfs=0.62x within-ref
+w1_cold_pi                 | img: n=5 med=4.20s min=4.19 max=5.02 | vfs: n=5 med=7.34s min=7.21 max=7.36 img/vfs=0.57x within-ref
+w2_warm_cc                 | img: n=5 med=1.40s min=1.34 max=1.43 | vfs: n=5 med=2.75s min=2.68 max=2.85 img/vfs=0.51x within-ref
+w2_warm_pi                 | img: n=5 med=2.04s min=2.03 max=2.14 | vfs: n=5 med=5.08s min=5.07 max=5.21 img/vfs=0.40x within-ref
+w3_first_claude@A          | img: n=5 med=0.01s min=0.00 max=0.01 | vfs: n=5 med=0.03s min=0.02 max=0.03 img/vfs=0.19x within-ref
+w3_first_claude@B          | img: n=1 med=0.01s min=0.01 max=0.01 FAILED=4 | vfs: n=5 med=0.02s min=0.02 max=0.03 img/vfs=0.25x within-ref
+w3_first_pi@A              | img: n=5 med=0.26s min=0.25 max=0.27 | vfs: n=5 med=0.58s min=0.57 max=0.61 img/vfs=0.44x within-ref
+w3_first_pi@B              | img: n=3 med=0.26s min=0.26 max=0.27 FAILED=2 | vfs: n=5 med=0.55s min=0.54 max=0.56 img/vfs=0.48x within-ref
+w3_rep_claude@A            | img: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | vfs: n=20 med=0.02s min=0.02 max=0.03 IQR=0.02-0.02 img/vfs=0.10x within-ref
+w3_rep_claude@B            | img: n=4 med=0.00s min=0.00 max=0.03 FAILED=16 | vfs: n=20 med=0.02s min=0.02 max=0.03 IQR=0.02-0.02 img/vfs=0.24x within-ref
+w3_rep_pi@A                | img: n=20 med=0.25s min=0.24 max=0.26 IQR=0.24-0.25 | vfs: n=20 med=0.53s min=0.43 max=0.62 IQR=0.52-0.55 img/vfs=0.46x within-ref
+w3_rep_pi@B                | img: n=12 med=0.25s min=0.24 max=0.27 IQR=0.24-0.25 FAILED=8 | vfs: n=20 med=0.53s min=0.48 max=0.54 IQR=0.53-0.53 img/vfs=0.46x within-ref
+w3s_setup_cc               | img: n=5 med=1.43s min=1.38 max=1.46 | vfs: n=5 med=2.86s min=2.86 max=2.88 img/vfs=0.50x within-ref
+w3s_setup_pi               | img: n=5 med=2.15s min=2.12 max=2.20 | vfs: n=5 med=7.26s min=7.21 max=7.30 img/vfs=0.30x within-ref
+w3sskip_cc                 | img: n=5 med=1.49s min=1.45 max=1.50 | vfs: n=5 med=0.02s min=0.02 max=0.02 img/vfs=67.82x OUTSIDE-ref
+w3sskip_cc_NOSKIP          | img: - FAILED=5 | vfs: -
+w3sskip_pi                 | img: n=5 med=2.40s min=2.33 max=2.55 | vfs: n=5 med=0.62s min=0.61 max=0.62 img/vfs=3.88x OUTSIDE-ref
+w3sskip_pi_NOSKIP          | img: - FAILED=5 | vfs: -
+w3sskip_total              | img: n=5 med=3.90s min=3.81 max=4.05 | vfs: n=5 med=0.64s min=0.63 max=0.65 img/vfs=6.07x OUTSIDE-ref
+w4a_atomic200              | img: n=10 med=0.01s min=0.01 max=0.05 IQR=0.01-0.02 | vfs: n=10 med=0.08s min=0.05 max=0.10 IQR=0.07-0.08 img/vfs=0.19x within-ref
+w4a_atomic_fsync50         | img: n=10 med=0.45s min=0.43 max=0.53 IQR=0.43-0.52 | vfs: n=10 med=0.02s min=0.01 max=0.02 IQR=0.02-0.02 img/vfs=21.88x OUTSIDE-ref
+w4b_append1000             | img: n=10 med=0.01s min=0.00 max=0.01 IQR=0.00-0.01 | vfs: n=10 med=0.14s min=0.09 max=0.15 IQR=0.14-0.14 img/vfs=0.05x within-ref
+w4c_mkdirlock200           | img: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.00 | vfs: n=10 med=0.04s min=0.03 max=0.04 IQR=0.04-0.04 img/vfs=0.10x within-ref
+w4d_symlink200             | img: n=10 med=0.01s min=0.00 max=0.01 IQR=0.00-0.01 | vfs: n=10 med=0.05s min=0.04 max=0.05 IQR=0.05-0.05 img/vfs=0.13x within-ref
+w4e_du                     | img: n=10 med=0.02s min=0.02 max=0.02 IQR=0.02-0.02 | vfs: n=10 med=0.43s min=0.28 max=0.44 IQR=0.42-0.43 img/vfs=0.05x within-ref
+w4e_find                   | img: n=10 med=0.01s min=0.01 max=0.01 IQR=0.01-0.01 | vfs: n=10 med=0.28s min=0.28 max=0.29 IQR=0.28-0.29 img/vfs=0.05x within-ref
+w4e_statwalk               | img: n=10 med=0.06s min=0.04 max=0.07 IQR=0.05-0.06 | vfs: n=10 med=0.93s min=0.86 max=0.97 IQR=0.91-0.96 img/vfs=0.07x within-ref
+w4f_npmls                  | img: n=10 med=0.15s min=0.14 max=0.15 IQR=0.14-0.15 | vfs: n=10 med=0.23s min=0.23 max=0.24 IQR=0.23-0.24 img/vfs=0.64x within-ref
+
+
+# AVF r2 (after the /tmp fix): W6 un-synced n=5 per arm, W6-sync n=3
+# W6 persistence: entries + content digest (A end vs B start), and the tail marker A wrote last.
+# (The metadata digest is not compared: the tail write changes HOME's own mtime after A's manifest.)
+img r2: entries A=21417 B=20235 content DIFF tail=LOST => FAIL
+img r3: entries A=21417 B=12186 content DIFF tail=LOST => FAIL
+img r4: entries A=21417 B=2495 content DIFF tail=LOST => FAIL
+img r5: entries A=21417 B=6492 content DIFF tail=LOST => FAIL
+img r6: entries A=21417 B=18231 content DIFF tail=LOST => FAIL
+vfs r2: entries A=21417 B=21417 content MATCH tail=survived => PASS
+vfs r3: entries A=21417 B=21417 content MATCH tail=survived => PASS
+vfs r4: entries A=21417 B=21417 content MATCH tail=survived => PASS
+vfs r5: entries A=21417 B=21417 content MATCH tail=survived => PASS
+vfs r6: entries A=21417 B=21417 content MATCH tail=survived => PASS
+w6sync-img r1: entries A=21417 B=21417 content MATCH tail=survived => PASS
+w6sync-img r2: entries A=21417 B=21417 content MATCH tail=survived => PASS
+w6sync-img r3: entries A=21417 B=21417 content MATCH tail=survived => PASS

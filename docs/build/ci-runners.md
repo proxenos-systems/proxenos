@@ -19,8 +19,9 @@ it, and what to check when something queues.
 | `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
-| `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |
-| the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above) | — | — |
+| `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` (with `bundle-sbom`) | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware); ON DEMAND since 2026-10-14: only a `workflow_dispatch` of `ci.yml` on `main` runs them, never a push; that run skips the test lanes, a dispatch off `main` fails in `preflight`, and dispatches never cancel each other | — | — |
+| `guest-image-firecracker` | HOSTED permanently (its image ends up in the attested Linux bundle); runs on every pull request, queue entry and push to `main` (the push run saves main's kernel cache, about 4 hosted minutes per merge) and on a `ci.yml` dispatch on `main`; skips a dispatch off `main` | — | — |
+| the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above, which is dispatched from `main` only) | — | — |
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
 
@@ -132,9 +133,23 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45 on
   the guests and 75 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.
-- **Bundle consumption:** `selfhost update --from latest` resolves the
-  newest main run whose `proxd-artifact-<os>` job succeeded — per-platform,
-  exact job-name match. Producers are hosted-only by trust design.
+- **Bundle consumption:** a merge builds no bundle (operator ruling
+  2026-10-14). Before a fleet update or a version close, build main's tip:
+  `gh workflow run ci.yml --ref main`, then find the run with
+  `gh run list --workflow ci.yml --event workflow_dispatch --branch main
+  --limit 1` (or `gh run watch` on its id) and wait for the
+  `proxd-artifact-<os>` jobs; the run skips the test lanes and `ci-gate`,
+  since the queue tested the commit. A dispatch builds the branch's TIP, so
+  a version close dispatches while the bump is still main's tip, and
+  `tools/release/verify-close.sh` then judges that run (it re-reads main's
+  tip from GitHub and says when a dispatch can no longer build the bump).
+  A second dispatch of the same commit waits for the first rather than
+  cancelling it. `selfhost update --from latest` resolves the newest main
+  commit with a ci.yml `workflow_dispatch` run, or failing that a `push` run
+  (the producers rode every push until 2026-10-14; those bundles stay
+  installable for their 14 days), whose `proxd-artifact-<os>` job succeeded
+  — per-platform, exact job-name match. Commits whose runs built no bundle
+  cost the walk no budget. Producers are hosted-only by trust design.
   `--from run:<id>` / `branch:<name>` install a pre-merge branch bundle
   instead — UNATTESTED by design, so every invocation requires the explicit
   `--accept-unattested` ack; checksums, os/arch, and the manifest commit

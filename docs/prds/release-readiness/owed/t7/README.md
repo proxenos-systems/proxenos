@@ -1,0 +1,66 @@
+# owed/release-readiness/t7 — owed items
+> **Phase:** Open
+
+<!-- tracker:index:begin -->
+
+**[01](./01-youki-mount-points-land-in-the-shared-base-image.md)** youki writes mount points into the shared base image — Owed · defect · low · cost.
+
+**[02](./02-a-pre-fix-tampered-base-image-survives-the-upgrade.md)** a base image tampered before the fix survives the upgrade — Fixed · defect · low · cost. Fixed: #682 (2026-10-18) — the wipe in `unpack_if_needed` first restores owner `rwx` on every directory (`restore_owner_dir_access`, never following a symlink), the daemon runs it only after the native reconcile's kill pass over the restart survivors it can identify, and T7e's changed image re-unpacks every upgraded host; deviation: the robust wipe and the reorder in place of the release-note remedy first ruled, and no forced re-unpack (operator rulings, 2026-10-18); pinned by `a_locked_tree_re_unpacks` (red without the repair; defers as root, and fails there under `PROXENOS_REQUIRE_LIVE_SANDBOX`) and `the_wipe_leaves_a_symlinks_target_untouched` (red when the walk follows symlinks: both no-follow guards removed; either alone stays green), each under a verifier splice on odin; the order is pinned only by `main_wipes_the_base_image_after_the_native_reconcile`, a source-order pin and not a behavioural proof (red with the unpack moved back before the native reconcile, a verifier splice on odin and the Mac); no live pin is possible for it; residuals: an unidentifiable survivor, and an entry the daemon's user cannot chmod (both fail-closed).
+
+**[03](./03-bump-libcontainer-to-0-7-before-release.md)** bump libcontainer/libcgroups 0.6.0 → 0.7.x before release — Owed · hardening · later-phase.
+
+**[04](./04-the-fleet-gate-runs-a-cached-entrypoint.md)** the fleet gate's live suites run a cached image's entrypoint — Owed · limitation · cost.
+
+**[05](./05-the-per-exec-wall-time-is-not-enforced.md)** the per-exec wall time is not enforced — Owed · defect · medium · cost.
+
+**[06](./06-the-micro-vm-tier-refuses-read-only-binds.md)** the micro-VM tier refuses read-only binds — Owed · limitation · later-phase.
+
+**[07](./07-a-long-runtime-dir-fails-sandbox-create-untyped.md)** a long runtime directory fails sandbox create as an untyped error — Owed · defect · low · cost.
+
+**[08](./08-a-stop-signal-that-beats-the-exec-registration-is-dropped.md)** a per-exec stop signal that beats the exec's registration is dropped — Owed · defect · low · second-opinion.
+
+**[09](./09-the-firecracker-api-socket-stays-live-after-boot.md)** The Firecracker API socket stays live after boot — Fixed · defect · medium · cost. Fixed: 8dcdca26 (2026-10-20) — proxd unlinks `${state_dir}/fc/<id>/api.sock` right after `InstanceStart`, in the harness-image build (PR A), not the egress-hardening round (operator ruling D8 (a), 2026-10-20), so no new connection can reach the VMM's API once the VM runs; a failed unlink WARNs and the create goes on; deviation: the FC `PATCH /drives` arm was not run, and the unlink removes only the name: a process that connected in the boot window, before `InstanceStart`, keeps its connection (proxd's own connections, one per PUT, are closed by then; owed release-readiness/t7/15); pinned by `live_fc_the_running_vmm_alone_holds_the_image_lock` (the path is gone once the VM runs; red with the unlink spliced out, a non-author verifier on odin, 2026-10-20).
+
+**[10](./10-the-container-off-startup-line-is-not-pinned-end-to-end.md)** the container-off startup line is not pinned end to end — Owed · hardening · second-opinion.
+
+**[11](./11-the-hcs-wall-clock-arm-closes-a-row-on-an-unconfirmed-shutdown.md)** The HCS wall-clock arm closes a row on an unconfirmed shutdown — Owed · defect · minor · later-phase.
+
+**[12](./12-the-windows-daemon-e2e-falls-through-to-a-live-seat.md)** the Windows daemon end to end falls through to a live seat — Owed · defect · low · cost.
+
+**[13](./13-a-container-tier-request-is-not-refused-on-windows-or-macos.md)** A container-tier request is not refused on Windows or macOS — Owed · defect · minor · later-phase.
+
+**[14](./14-a-nested-mount-needs-its-mount-point.md)** A mount nested under the harness image or a tmpfs needs its mount point — Owed · limitation · later-phase.
+
+**[15](./15-a-pre-boot-api-socket-connection-outlives-the-unlink.md)** A connection made to the Firecracker API socket before boot outlives its unlink — Owed · defect · low · later-phase.
+
+**[16](./16-a-stopped-hcs-uvm-keeps-its-harness-image-until-destroy.md)** A stopped HCS UVM keeps its harness image until destroy — Owed · defect · minor · later-phase.
+
+**[17](./17-the-container-live-tests-pick-a-stale-base-image-from-target.md)** the container live tests can pick a stale base image from `target/` — Owed · defect · medium · cost.
+
+<!-- owed/release-readiness/t7/18: unfiled -->
+
+<!-- owed/release-readiness/t7/19: unfiled -->
+
+<!-- owed/release-readiness/t7/20: unfiled -->
+
+<!-- owed/release-readiness/t7/21: unfiled -->
+
+<!-- owed/release-readiness/t7/22: unfiled -->
+
+<!-- owed/release-readiness/t7/23: unfiled -->
+
+<!-- owed/release-readiness/t7/24: unfiled -->
+
+<!-- owed/release-readiness/t7/25: unfiled -->
+
+<!-- owed/release-readiness/t7/26: unfiled -->
+
+<!-- owed/release-readiness/t7/27: unfiled -->
+
+<!-- owed/release-readiness/t7/28: unfiled -->
+
+<!-- owed/release-readiness/t7/29: unfiled -->
+
+<!-- owed/release-readiness/t7/30: unfiled -->
+
+<!-- tracker:index:end -->

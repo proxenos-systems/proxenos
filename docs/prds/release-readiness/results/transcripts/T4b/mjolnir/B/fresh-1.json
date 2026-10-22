@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "08fdb7e2-9e6c-46dc-a66e-c9dad7debbc5",
+    "kind": "native_windows_vm",
+    "lifecycle_capability_id": "52794d08-4a71-4a61-9e2f-f0a2b0076bf4",
+    "network_policy_capability_id": "19bd6c69-8e38-4f31-a526-ed194c7fd591",
+    "sandbox_id": "204a5fbd-5e67-4010-b881-7cc2c887a090",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQKbnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMi4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjIuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4yLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDE0MCBwYWNrYWdlcyBpbiAxbQoKMTggcGFja2FnZXMgYXJlIGxvb2tpbmcgZm9yIGZ1bmRpbmcKICBydW4gYG5wbSBmdW5kYCBmb3IgZGV0YWlscwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 84606
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "id; date -u +persist-%FT%TZ > /harness/persist.txt; ls -la /harness"
+      ],
+      "ended_ns": 1791957426050107100,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957425798669900,
+      "stderr_base64": "",
+      "stdout_base64": "dWlkPTAocm9vdCkgZ2lkPTAocm9vdCkgZ3JvdXBzPTAocm9vdCkKdG90YWwgMQpkcnd4cnd4cnd4ICAxIHJvb3Qgcm9vdCA0MDk2IE9jdCAxNCAgMjAyNiAuCmRyd3hyLXhyLXggMjEgcm9vdCByb290IDEwMjQgSmFuICAxICAxOTcwIC4uCmRyd3hyLXhyLXggIDEgcm9vdCByb290IDQwOTYgT2N0IDE0ICAyMDI2IC5ucG0KZHJ3eHIteHIteCAgMSByb290IHJvb3QgNDA5NiBPY3QgMTQgIDIwMjYgLm5wbS1nbG9iYWwKZHJ3eHIteHIteCAgMSByb290IHJvb3QgNDA5NiBPY3QgMTQgIDIwMjYgLnBpCmRyd3hyLXhyLXggIDEgcm9vdCByb290IDQwOTYgT2N0IDE0ICAyMDI2IG5vZGUtY29tcGlsZS1jYWNoZQotcnctci0tci0tICAxIHJvb3Qgcm9vdCAgIDI5IE9jdCAxNCAgMjAyNiBwZXJzaXN0LnR4dAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 16
+    }
+  ]
+}

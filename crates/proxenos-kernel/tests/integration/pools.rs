@@ -416,7 +416,7 @@ async fn nonlocal_local_backend_is_refused() {
     conn.send(&register_frame(
         3,
         &cap,
-        config(BackendKind::Mlx, "http://192.168.1.9:8080"),
+        config(BackendKind::Mlx, "http://192.0.2.9:8080"),
     ))
     .await
     .unwrap();

@@ -374,12 +374,16 @@ pub enum SandboxCommand {
         /// create.
         #[arg(long)]
         lifecycle_cap: String,
-        /// Requested kind: "native" | "native-vm" | "wasm". `native-vm`
-        /// requests the virtualized floor (byzantion/8.3 — Linux:
-        /// Firecracker, or `unavailable` on a KVM-less host; macOS/Windows:
-        /// resolves to the platform VM). (wasm is rejected until milestone
-        /// 4.6 — useful for exercising the FeatureUnsupported path.)
-        #[arg(long, default_value = "native")]
+        /// Requested kind: "native-vm" (the default) | "native" | "wasm".
+        /// `native-vm` requests the virtualized floor (byzantion/8.3 —
+        /// Linux: Firecracker, or `unavailable` on a KVM-less host;
+        /// macOS/Windows: resolves to the platform VM). `native` is the
+        /// platform primitive — on Linux the container tier, which is opt-in
+        /// (`[sandbox] allow_container` in the daemon's config.toml) and
+        /// refused `unavailable` without it (release-readiness T7f). (wasm is
+        /// rejected until milestone 4.6 — useful for exercising the
+        /// FeatureUnsupported path.)
+        #[arg(long, default_value = "native-vm")]
         kind: String,
         /// Optional owning-task UUID; empty = session-scoped.
         #[arg(long, default_value = "")]
@@ -508,18 +512,21 @@ pub enum SandboxCommand {
         /// One of: term | kill | int | hup | usr1 | usr2.
         #[arg(long)]
         signal: String,
-        /// CapabilityId of the `SandboxLifecycle` cap.
+        /// CapabilityId of the `SandboxLifecycle` cap. Default: this
+        /// session's own owner lifecycle cap (`main.rs::sandbox_lifecycle_cap`).
         #[arg(long)]
-        lifecycle_cap: String,
+        lifecycle_cap: Option<String>,
     },
-    /// Destroy a sandbox.
+    /// Destroy a sandbox — any of the caller's, including one whose
+    /// launching session has closed (future/0073's orphan).
     Destroy {
         sandbox_id: String,
         #[arg(long, default_value = "client_requested")]
         reason: String,
-        /// CapabilityId of the `SandboxLifecycle` cap.
+        /// CapabilityId of the `SandboxLifecycle` cap. Default: this
+        /// session's own owner lifecycle cap (`main.rs::sandbox_lifecycle_cap`).
         #[arg(long)]
-        lifecycle_cap: String,
+        lifecycle_cap: Option<String>,
     },
     /// List the calling user's sandboxes.
     List {
@@ -742,16 +749,20 @@ pub enum RecipeCommand {
         #[arg(long, default_value_t = false)]
         interactive: bool,
         /// Isolation tier the registered recipe requests (byzantion/8.3).
-        /// `container` (the default) is the platform's default primitive —
-        /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
-        /// Linux hosts. `virtualized` requests the VM floor (the seeded
-        /// defaults' posture): on Linux it requires the Firecracker micro-VM
-        /// tier (role mounts are guest tmpfs scratch unless `--workspace` /
-        /// `--harness` supply host paths at launch — byzantion/9.5); on
+        /// `virtualized` (the default, release-readiness T7f) requests the VM
+        /// floor, the seeded defaults' posture: on Linux it requires the
+        /// Firecracker micro-VM tier (the workspace is guest tmpfs scratch
+        /// unless `--workspace` supplies a host path at launch, and the
+        /// harness always is — byzantion/9.5, so an `--interactive`
+        /// subscription login lasts one launch). `container` is the
+        /// platform's default primitive — on Linux the youki container, which
+        /// is opt-in (`[sandbox] allow_container` in the daemon's
+        /// config.toml) and refused `unavailable` at launch without it. On
         /// macOS/Windows the platform sandbox is already a VM, so both values
-        /// run the same VM there. Applies to `--interactive` too (the
-        /// subscription runbook was widened to the VM tier on 2026-09-24).
-        #[arg(long, value_enum, default_value = "container")]
+        /// run the same VM there; on Windows `virtualized` makes the harness
+        /// VM scratch (an `--interactive` login lasts one launch) while
+        /// `container` binds the recipe's managed harness folder.
+        #[arg(long, value_enum, default_value = "virtualized")]
         tier: TierArg,
         /// Broker the operator's SSH agent into this recipe's sandbox (every
         /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
@@ -789,7 +800,9 @@ pub enum RecipeCommand {
         #[arg(long = "ssh", value_name = "HOST[:PORT]")]
         ssh: Vec<String>,
     },
-    /// Remove a recipe by id.
+    /// Remove a recipe by id. Its harness folder, if it has one, is kept on
+    /// disk and named in the output; no later recipe reaches it (except a
+    /// re-seeded default, which carries the same fixed id).
     Remove { recipe_id: String },
     /// List recipes. Disabled recipes are hidden unless asked for.
     List {
@@ -803,21 +816,32 @@ pub enum RecipeCommand {
     Policy { recipe_id: String },
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
-    /// Each is required iff the recipe declares that role — EXCEPT on Linux
-    /// for a VM-floor (`virtualized`) recipe (byzantion/9.5), where
-    /// `--workspace` is OPTIONAL (omit it for VM-private tmpfs scratch,
-    /// supply it to share the directory in over 9p) and `--harness` is
-    /// REFUSED: that role is always VM-private there, because harness
-    /// provisioning writes symlinks and the 9p share plane has none.
+    ///
+    /// On a Linux or Windows VM-floor (`virtualized`) recipe, `--workspace`
+    /// is OPTIONAL (omit it for VM-private tmpfs scratch, supply it to share
+    /// the directory in) and `--harness` is REFUSED: that role is always
+    /// VM-private there (byzantion/9.5, 9.10). Everywhere else — the Linux
+    /// container tier, macOS (either tier), Windows `container` —
+    /// `--workspace` is required when the recipe declares it, and an omitted
+    /// `--harness` uses the recipe's harness folder, which proxd creates on
+    /// first launch and keeps: `~/.proxenos/recipes/<recipe id>/harness`
+    /// (`%LOCALAPPDATA%\proxenos-recipes\<recipe id>\harness` on Windows),
+    /// kept across edits of the recipe. One sandbox at a time uses it on this
+    /// daemon; `--harness` with a folder outside that collection is the
+    /// override. Any path inside the collection other than the recipe's own
+    /// harness folder, or one CONTAINING the collection (such as `~` as the
+    /// workspace), is refused.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
         /// Host path bound at the recipe's `workspace` mount role. Optional
-        /// on a Linux VM-floor recipe (omit for guest tmpfs scratch).
+        /// on a Linux or Windows VM-floor recipe (omit for guest tmpfs
+        /// scratch).
         #[arg(long)]
         workspace: Option<String>,
         /// Host path bound at the recipe's `harness` mount role, if it has
-        /// one. Refused on a Linux VM-floor recipe (always VM-private there).
+        /// one. Omit it to use the recipe's harness folder; refused on a
+        /// Linux or Windows VM-floor recipe (always VM-private there).
         #[arg(long)]
         harness: Option<String>,
         /// Submit as an async job (tag 92, v1.0/8.2): print the job id
@@ -860,10 +884,11 @@ pub enum RecipeCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TierArg {
     /// The platform's default sandbox primitive (Linux: the youki
-    /// container) — the register default.
+    /// container, opt-in via `[sandbox] allow_container`).
     Container,
     /// The VM floor ("at least a separate kernel"; Linux: a Firecracker
-    /// micro-VM — refused `unavailable` on a KVM-less host).
+    /// micro-VM — refused `unavailable` on a KVM-less host) — the register
+    /// default (release-readiness T7f).
     #[value(name = "virtualized")]
     SeparateKernel,
 }
@@ -1396,6 +1421,39 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_destroy_and_signal_take_an_optional_lifecycle_cap() {
+        let parse = |argv: &[&str]| {
+            Args::try_parse_from(["proxenos-test-client", "sandbox"].iter().chain(argv))
+                .unwrap()
+                .command
+        };
+        match parse(&["destroy", "sbx"]) {
+            Command::Sandbox(SandboxCommand::Destroy {
+                sandbox_id,
+                reason,
+                lifecycle_cap,
+            }) => {
+                assert_eq!(sandbox_id, "sbx");
+                assert_eq!(reason, "client_requested");
+                assert_eq!(lifecycle_cap, None);
+            }
+            other => panic!("expected Sandbox Destroy, got {other:?}"),
+        }
+        match parse(&["destroy", "sbx", "--lifecycle-cap", "lc"]) {
+            Command::Sandbox(SandboxCommand::Destroy { lifecycle_cap, .. }) => {
+                assert_eq!(lifecycle_cap.as_deref(), Some("lc"));
+            }
+            other => panic!("expected Sandbox Destroy, got {other:?}"),
+        }
+        match parse(&["signal", "sbx", "--signal", "term"]) {
+            Command::Sandbox(SandboxCommand::Signal { lifecycle_cap, .. }) => {
+                assert_eq!(lifecycle_cap, None);
+            }
+            other => panic!("expected Sandbox Signal, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn parses_sandbox_create_defaults() {
         let args = Args::try_parse_from([
             "proxenos-test-client",
@@ -1414,7 +1472,7 @@ mod tests {
                 ..
             }) => {
                 assert_eq!(lifecycle_cap, "00000000-0000-0000-0000-000000000001");
-                assert_eq!(kind, "native");
+                assert_eq!(kind, "native-vm");
                 assert_eq!(task, "");
                 assert_eq!(cpu_millicores, 1000);
             }
@@ -1631,8 +1689,8 @@ mod tests {
         }
     }
 
-    /// `--tier virtualized` selects the VM floor, the default stays
-    /// `container`, and the pre-rename value `separate-kernel` is REFUSED —
+    /// `--tier virtualized` selects the VM floor and is the default
+    /// (release-readiness T7f), `container` still parses, and the pre-rename value `separate-kernel` is REFUSED —
     /// the rename took no alias. The refusal's KIND is pinned: `is_err()`
     /// alone would also pass on a typo in the argv.
     #[test]
@@ -1656,7 +1714,7 @@ mod tests {
             tier_of(register(Some("container")).unwrap()),
             TierArg::Container
         );
-        assert_eq!(tier_of(register(None).unwrap()), TierArg::Container);
+        assert_eq!(tier_of(register(None).unwrap()), TierArg::SeparateKernel);
         assert_eq!(
             register(Some("separate-kernel"))
                 .expect_err("the old value must not parse")

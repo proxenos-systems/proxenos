@@ -8,8 +8,11 @@
 #   scripts/gate.sh fast     inner-loop:     lockfiles, fmt, clippy, spike check, nextest
 #                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
-#                            x86_64-pc-windows-gnu (~30 s warm; see below)
-#   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
+#                            x86_64-pc-windows-gnu, plus CI's rustdoc for the
+#                            host and that target (~30 s warm; see below)
+#   scripts/gate.sh avf      the opt-in macOS AVF VM suite, under the mac-dev
+#                            lock on macOS (as is full/fast with
+#                            PROXENOS_LIVE_AVF_TESTS set; see below)
 #   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
 #                            checks (~6 s warm; ALSO run by the full tier)
 #
@@ -87,6 +90,17 @@ if [ "$tier" = win ]; then
     exit 2
   fi
   run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --all-targets -- -D warnings
+  # CI's rustdoc step, as the linux, macos and windows jobs all run it. An
+  # intra-doc link to an item behind cfg(windows), cfg(unix) or a test seam
+  # resolves on one target and is a broken link on another, so it fails CI
+  # with every clippy green (gortyn/8.3's PR #648 lost a round to it). The
+  # host build is CI's command for this host's own lane (a Mac does not see a
+  # cfg(target_os = "linux") link); the gnu target stands in for the windows
+  # lane, as clippy does above. Measured on a Mac (2026-10-14): both together
+  # add ~3 s after an edit to a leaf crate, ~15-18 s after an edit to
+  # proxenos-types, ~27 s when no doc output exists yet.
+  run "win (doc host)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+  run "win (doc $win_target)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --target "$win_target"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (win)"; exit 1; fi
   echo "GATE: PASSED (win)"; exit 0
 fi
@@ -97,6 +111,32 @@ fi
 # `PROXENOS_LIVE_AVF_TESTS=1 scripts/gate.sh` — the whole gate with AVF on.) AVF needs
 # Apple Silicon + a non-empty embedded guest image; on other hosts the tests self-skip.
 # The avf-vms nextest group bounds the host-wide concurrent-VM count.
+#
+# On macOS the tier runs under the mac-dev lock (tools/fleet/fleet-lock.sh,
+# /tmp/proxenos-macdev.lock.d): on 2026-10-20 the pre-push hook ran this suite
+# beside an AVF cost measurement holding that lock, and 15 contaminated chunks
+# had to be re-run. The lock lives HERE, not in the hook, so a hand-run or a
+# builder's run waits too. The tier re-execs itself through the lock with an
+# argv marker (argv, so no inherited variable skips the lock);
+# a run already inside the lock (a `git push` wrapped in it, whose hook lands
+# here) passes straight through by fleet-lock's nesting rule. A held lock waits
+# FLEET_LOCK_WAIT (default 3600 s), then exits 75 with the suite not run;
+# FLEET_LOCK=0 bypasses. PROXENOS_AVF_LOCK_DIR exists for
+# scripts/gate-avf-lock-table.sh; it moves the lock, so a set one is said aloud.
+# The full or fast tier with PROXENOS_LIVE_AVF_TESTS set runs the same VMs, so it
+# takes the same lock, for its whole run. Set to ANY value, because that is what
+# the tests themselves check (`var_os(..).is_none()`): `=0` still runs the VMs.
+avf_on=0
+case "$tier" in
+  avf) avf_on=1 ;;
+  full|fast) [ -n "${PROXENOS_LIVE_AVF_TESTS+set}" ] && avf_on=1 ;;
+esac
+if [ "$avf_on" = 1 ] && [ "$(uname -s)" = Darwin ] && [ "${2:-}" != --under-lock ]; then
+  [ -z "${PROXENOS_AVF_LOCK_DIR:-}" ] \
+    || echo "gate.sh: WARNING — PROXENOS_AVF_LOCK_DIR=$PROXENOS_AVF_LOCK_DIR (a test knob) moves the lock: this run takes that one, not the mac-dev lock." >&2
+  exec tools/fleet/fleet-lock.sh --lock-dir "${PROXENOS_AVF_LOCK_DIR:-/tmp/proxenos-macdev.lock.d}" \
+    --name "gate.sh $tier ($PWD)" -- "$PWD/scripts/gate.sh" "$tier" --under-lock
+fi
 if [ "$tier" = avf ]; then
   command -v cargo-nextest >/dev/null 2>&1 || { echo "gate.sh avf needs cargo-nextest" >&2; exit 2; }
   export PROXENOS_LIVE_AVF_TESTS=1
@@ -195,7 +235,7 @@ app_desktop_gates() {
   fi
   local frontend_where="platform-neutral: the Mac gate and CI's app job run it"
   if ! command -v bun >/dev/null 2>&1; then
-    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the production build did not run here ($frontend_where)"
+    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the frontend tests + the production build did not run here ($frontend_where)"
     return
   fi
   if [ ! -d app/node_modules ]; then
@@ -203,7 +243,20 @@ app_desktop_gates() {
     return
   fi
   run "app (frontend check)" bash -c 'cd app && bun run check'
+  run "app (frontend test)"  bash -c 'cd app && bun run test'
   run "app (frontend build)" bash -c 'cd app && bun run build'
+  # The app's pure-TS pins (app/tests/*.test.mjs, PR #632 F10): plain
+  # `node:test` over TypeScript, which needs type stripping on by default
+  # (Node 22.18+ on the 22 line, 23.6+ after; per the Node release notes, not
+  # measured here). CI's app job runs the same files (ci.yml, "Frontend unit
+  # tests").
+  if node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit((a===22&&b>=18)||(a===23&&b>=6)||a>23?0:1)' 2>/dev/null; then
+    # Files named, not the directory: a bare directory argument is not
+    # searched on every Node line.
+    run "app (frontend unit)" bash -c 'ls app/tests/*.test.mjs >/dev/null && node --test app/tests/*.test.mjs'
+  else
+    echo "SKIP  app (frontend unit): needs Node 22.18+ or 23.6+ on PATH for node --test over TypeScript (CI's app job runs it and fails on a too-old Node)"
+  fi
 }
 
 if [ "$tier" = app ]; then

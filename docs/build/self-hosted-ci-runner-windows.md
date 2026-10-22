@@ -151,7 +151,7 @@ passwordless sudo" analog is the both-directions elevation assert.
 Since #321 the two arms issue **identical cargo invocations** —
 full-workspace clippy, nextest, doctests, rustdoc — and both run the §5.1
 report step (three executed hermetic IPC tests counted separately from the
-twelve collected live-gated cases). What differs is mechanical, never
+thirteen collected live-gated cases). What differs is mechanical, never
 coverage. Hosted-only (guarded on `runner.environment`):
 `Swatinem/rust-cache`, the cargo-nextest and protoc installs, and the z3
 install — the upstream `z3-5.1.0-x64-win.zip`, SHA-256-verified against the

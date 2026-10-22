@@ -21,8 +21,10 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   drift is a build error (ts-rs codegen, CI-checked).
 - No UI element shifts already-placed elements (no-CLS): transient content
   fills a reserved slot or goes out-of-flow.
-- The Fleet + Grants panes are ordinary READ surfaces (tags 98/99) — no new
-  authority, nothing persisted; Grants decodes with the enforcement codecs.
+- The Fleet + Grants panes are ordinary READ surfaces over the wire (tags
+  98/99), with no new authority. Their one write is the app core's key-scoped
+  `[mesh].relay_selection` config edit. Grants decodes with the enforcement
+  codecs.
 - Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
   core; the daemon helper updates with the app (one bundle, one version); no
   Mac App Store.

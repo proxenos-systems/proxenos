@@ -1,0 +1,1 @@
+Error: daemon error: code=bad_request message=harness folder /private/tmp/lp0141b.ejUeK4/macos/B/home/.proxenos/recipes/lp-pi/harness is in use by sandbox 9ae665d1-73a4-499e-b0dc-b3bb1fb714e6: destroy it first, or launch with an explicit harness path

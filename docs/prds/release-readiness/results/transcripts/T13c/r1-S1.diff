@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/control_host.rs b/crates/proxenos-sandbox/src/backend/control_host.rs
+index ec6267fb..c5bfa450 100644
+--- a/crates/proxenos-sandbox/src/backend/control_host.rs
++++ b/crates/proxenos-sandbox/src/backend/control_host.rs
+@@ -713,7 +713,7 @@ impl ControlHost {
+             biased;
+             exited = &mut exit_rx => Waited::Exited(exited),
+             _ = deadline_or_never => Waited::WallClock,
+-            cause = stop.stopped() => Waited::Stopped(cause),
++            _ = std::future::pending::<()>() => unreachable!(),
+         } {
+             Waited::Exited(exited) => exited,
+             Waited::Stopped(cause) => {
