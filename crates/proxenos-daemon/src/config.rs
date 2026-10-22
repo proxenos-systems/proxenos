@@ -1310,7 +1310,7 @@ mod tests {
     fn sandbox_table_resolves_allow_container_and_refuses_unknown_keys() {
         let m = matches_from(&["proxd"]);
         let a = args_from(&m);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         let resolved = |body: Option<&str>| {
             let path = dir.path().join("config.toml");
             match body {
