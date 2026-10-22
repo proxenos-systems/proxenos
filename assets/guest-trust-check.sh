@@ -17,22 +17,23 @@
 # This check fails a build that ships any of those trust paths again: a stale
 # cached apt layer, an older Node donor, or a Bun bump that still bundles G3.
 #
-# Certificates are matched by SHA-256 fingerprint. The slim userland has no
-# openssl CLI, so node parses the PEMs.
+# Every certificate is matched by the SHA-256 of its DER bytes, hashed here
+# in Node for all three lists (the system store, Node's bundled roots, Bun's
+# bundled roots as raw PEMs), so no runtime's fingerprint string format can
+# blind the match. An empty list fails too: a check that sees nothing passes
+# nothing. The slim userland has no openssl CLI, so node parses the PEMs.
 set -eu
 
 node - <<'EOF'
 const fs = require("fs");
 const path = require("path");
-const { X509Certificate } = require("crypto");
+const { X509Certificate, createHash } = require("crypto");
 const { execFileSync } = require("child_process");
 
 // The distrust set: Debian's deb13u1 removals, measured 2026-10-21 from the
-// trixie 20250419 bundle.
-const AAA =
-  "D7:A7:A0:FB:5D:7E:27:31:D7:71:E9:48:4E:BC:DE:F7:1D:5F:0C:3E:0A:29:48:78:2B:C8:3E:E0:EA:69:9E:F4";
-const G3 =
-  "86:A1:EC:BA:08:9C:4A:8D:3B:BE:27:34:C6:12:BA:34:1D:81:3E:04:3C:F9:E8:A8:62:CD:5C:57:A3:6B:BE:6B";
+// trixie 20250419 bundle (SHA-256 of the DER, lowercase hex).
+const AAA = "d7a7a0fb5d7e2731d771e9484ebcdef71d5f0c3e0a2948782bc83ee0ea699ef4";
+const G3 = "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b";
 const DISTRUSTED = {
   [AAA]: "AAA Certificate Services (mozilla/Comodo_AAA_Services_root.crt)",
   [G3]: "emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)",
@@ -51,18 +52,26 @@ function pems(text) {
 }
 
 function distrustedIn(list) {
-  return list.map((p) => new X509Certificate(p).fingerprint256).filter((fp) => fp in DISTRUSTED);
+  return list
+    .map((p) => createHash("sha256").update(new X509Certificate(p).raw).digest("hex"))
+    .filter((h) => h in DISTRUSTED);
 }
 
 // The system store: the bundle and every file OpenSSL can load from the
 // directory (the .pem links and the hash links), followed to their targets.
 const dir = "/etc/ssl/certs";
+let systemCerts = 0;
 for (const name of fs.readdirSync(dir)) {
   const file = path.join(dir, name);
   if (!fs.statSync(file).isFile()) continue;
-  for (const fp of distrustedIn(pems(fs.readFileSync(file, "utf8")))) {
-    failures.push(`${file}: ${DISTRUSTED[fp]}`);
+  const list = pems(fs.readFileSync(file, "utf8"));
+  systemCerts += list.length;
+  for (const h of distrustedIn(list)) {
+    failures.push(`${file}: distrusted ${DISTRUSTED[h]}`);
   }
+}
+if (systemCerts === 0) {
+  failures.push(`${dir}: no certificates parsed; the check cannot see the system store`);
 }
 
 const nodeVersion = process.versions.node.split(".").map(Number);
@@ -70,28 +79,33 @@ const belowFloor = nodeVersion.findIndex((n, i) => n !== NODE_FLOOR[i]);
 if (belowFloor !== -1 && nodeVersion[belowFloor] < NODE_FLOOR[belowFloor]) {
   failures.push(`node ${process.versions.node} is below ${NODE_FLOOR.join(".")}`);
 }
-for (const fp of distrustedIn(require("tls").rootCertificates)) {
-  failures.push(`node ${process.versions.node} bundled roots: ${DISTRUSTED[fp]}`);
+const nodeRoots = require("tls").rootCertificates;
+if (nodeRoots.length === 0) {
+  failures.push(`node ${process.versions.node}: no bundled roots; the check cannot see them`);
+}
+for (const h of distrustedIn(nodeRoots)) {
+  failures.push(`node ${process.versions.node} bundled roots: distrusted ${DISTRUSTED[h]}`);
 }
 
 const bun = JSON.parse(
   execFileSync("bun", [
     "-e",
-    'const { X509Certificate } = require("crypto");' +
-      "console.log(JSON.stringify({ version: Bun.version," +
-      ' fps: require("tls").rootCertificates.map((p) => new X509Certificate(p).fingerprint256) }))',
+    'console.log(JSON.stringify({ version: Bun.version, pems: require("tls").rootCertificates }))',
   ]).toString(),
 );
-for (const fp of bun.fps.filter((fp) => fp in DISTRUSTED)) {
-  if (fp === G3 && bun.version === BUN_G3_EXCEPTION) {
-    console.log(`guest-trust-check: bun ${bun.version} still bundles ${DISTRUSTED[fp]} (owed/release-readiness/t7/25)`);
+if (bun.pems.length === 0) {
+  failures.push(`bun ${bun.version}: no bundled roots; the check cannot see them`);
+}
+for (const h of distrustedIn(bun.pems)) {
+  if (h === G3 && bun.version === BUN_G3_EXCEPTION) {
+    console.log(`guest-trust-check: bun ${bun.version} still bundles ${DISTRUSTED[h]} (owed/release-readiness/t7/25)`);
     continue;
   }
-  failures.push(`bun ${bun.version} bundled roots: ${DISTRUSTED[fp]}`);
+  failures.push(`bun ${bun.version} bundled roots: distrusted ${DISTRUSTED[h]}`);
 }
 
 if (failures.length > 0) {
-  for (const f of failures) console.error(`guest-trust-check: DISTRUSTED ${f}`);
+  for (const f of failures) console.error(`guest-trust-check: FAIL ${f}`);
   process.exit(1);
 }
 console.log(`guest-trust-check: ok (node ${process.versions.node}, bun ${bun.version})`);

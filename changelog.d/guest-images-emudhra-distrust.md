@@ -8,7 +8,8 @@ section: Security
   G3` and `AAA Certificate Services` (each eMudhra intermediate is
   cross-signed by AAA). System tools in a sandbox (curl, git, anything that
   reads `/etc/ssl/certs`) therefore fail TLS to a server whose only chain
-  runs through AAA. The image build now fails if a guest's trust store
-  regains either root. Bun 1.4.2 still bundles `emSign ECC Root CA - G3`; it
-  moves when a Bun release carries the upstream fix. Update proxd on every
-  seat: the new images unpack on its next start.
+  runs through AAA. The image build now fails if a guest's system store or
+  its Node regains either root, or its Node is older than 24.22.1. Bun 1.4.2
+  still bundles `emSign ECC Root CA - G3` (the build allows it for that
+  version only); it moves when a Bun release carries the upstream fix.
+  Update proxd on every seat: the new images unpack on its next start.
