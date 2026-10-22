@@ -14,6 +14,7 @@
 //! (the `SqlitePoolRegistry` pattern). Both 4.2 kinds are operator-driven
 //! and carry the acting session.
 
+use crate::codec::{decode_recipe, encode_recipe};
 use crate::error::RecipeError;
 use crate::registry::RecipeRegistry;
 use crate::store::RecipeStore;
@@ -21,6 +22,7 @@ use crate::types::HarnessRecipe;
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
+use proxenos_sandbox::codec::kind_request_str;
 use proxenos_types::{RecipeId, SessionId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -62,7 +64,7 @@ impl SqliteRecipeRegistry {
         let mut inserted = 0;
         for recipe in recipes {
             match self.store.insert_recipe(recipe).await {
-                Ok(()) => inserted += 1,
+                Ok(_) => inserted += 1,
                 // Already present (an enabled recipe of that name exists) —
                 // idempotent, not an error.
                 Err(RecipeError::Conflict(_)) => {}
@@ -101,11 +103,13 @@ impl RecipeRegistry for SqliteRecipeRegistry {
             id: RecipeId(Uuid::new_v4()),
             ..descriptor
         };
-        self.store.insert_recipe(&recipe).await?;
+        let recipe_content_hash = self.store.insert_recipe(&recipe).await?;
         let payload = audit_proto::RecipeRegisteredPayload {
             recipe_id: recipe.id.0.to_string(),
             name: recipe.name.clone(),
             recipe_version: recipe.recipe_version.clone(),
+            recipe_content_hash,
+            kind_requested: kind_request_str(recipe.kind_requested).to_string(),
         };
         self.audit
             .append(build_event(payload, None, Some(actor), None, None))
@@ -113,11 +117,69 @@ impl RecipeRegistry for SqliteRecipeRegistry {
         Ok(recipe.id)
     }
 
+    async fn update_recipe(
+        &self,
+        descriptor: HarnessRecipe,
+        expected_content_hash: &str,
+        actor: SessionId,
+    ) -> Result<String, RecipeError> {
+        let stored = self
+            .store
+            .get_stored(&descriptor.id)
+            .await?
+            .ok_or(RecipeError::NotFound("recipe"))?;
+        // The STORED bytes, never a re-encode: a client that decoded with a
+        // field it does not know dropped computes another hash, and is
+        // refused rather than allowed to reset that field.
+        let prior_content_hash = crate::hash_of_encoded(&stored);
+        if prior_content_hash != expected_content_hash {
+            return Err(RecipeError::Stale(crate::store::STALE));
+        }
+        let old = decode_recipe(&stored)?;
+        if encode_recipe(&descriptor)? == stored {
+            return Ok(prior_content_hash);
+        }
+        let recipe_content_hash = self.store.update_recipe(&descriptor, &stored).await?;
+        let diff = crate::diff::diff(&old, &descriptor);
+        let payload = audit_proto::RecipeUpdatedPayload {
+            recipe_id: descriptor.id.0.to_string(),
+            name: descriptor.name.clone(),
+            prior_content_hash,
+            recipe_content_hash: recipe_content_hash.clone(),
+            changed_fields: diff
+                .changed_fields
+                .iter()
+                .map(|f| (*f).to_owned())
+                .collect(),
+            changes: diff
+                .changes
+                .into_iter()
+                .map(|c| audit_proto::RecipeFieldChange {
+                    field: c.field.to_owned(),
+                    old_value: c.old_value,
+                    new_value: c.new_value,
+                    added: c.added,
+                    removed: c.removed,
+                })
+                .collect(),
+        };
+        self.audit
+            .append(build_event(payload, None, Some(actor), None, None))
+            .await?;
+        Ok(recipe_content_hash)
+    }
+
     async fn remove_recipe(&self, id: &RecipeId, actor: SessionId) -> Result<(), RecipeError> {
-        let name = self.store.remove_recipe(id).await?;
+        let stored = self
+            .store
+            .get_stored(id)
+            .await?
+            .ok_or(RecipeError::NotFound("recipe"))?;
+        let (name, recipe_content_hash) = self.store.remove_recipe(id, &stored).await?;
         let payload = audit_proto::RecipeRemovedPayload {
             recipe_id: id.0.to_string(),
             name,
+            recipe_content_hash,
         };
         self.audit
             .append(build_event(payload, None, Some(actor), None, None))

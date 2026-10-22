@@ -40,8 +40,8 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   at `/run/proxenos/agent.sock` and the backend sets `SSH_AUTH_SOCK` to it (a
   recipe env entry naming `SSH_AUTH_SOCK` conflicts and refuses `bad_request`).
   The backend also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's
-  landlock pass confines the rootless container's writable rootfs to the
-  declared paths.
+  landlock pass confines the container to the declared writable paths,
+  beneath its read-only rootfs mount (`docs/future/0277`).
 - **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
   `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
@@ -90,7 +90,7 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
 AVF and Firecracker reserve the declared `/run/proxenos` guest path for this
 platform tmpfs. Before starting a VM, either backend refuses `Bind` (read-only
 or writable) and `Tmpfs` destinations equal to, above, or below that path as
-`bad_request` through the existing `FeatureUnsupported` error. Comparison is
+`bad_request` through `InvalidSpec`. Comparison is
 component-wise after folding `.`/`..` and the shipped `/var/run` → `/run` alias
 while walking the path: `/var/run/..` is `/`, so it is also refused. A neighbor
 such as `/run/proxenos-data` is outside this reservation. The declared-path
@@ -424,7 +424,7 @@ control-channel-only listener above, which cannot carry an `OpenSession`.
   native backend.
 - **Errors.** `map_sandbox_error_to_wire` folds every `SandboxError` onto the
   eight existing wire codes (no new codes): `NotFound`/`AlreadyTerminated` →
-  `not_found`, `FeatureUnsupported`/`InvalidLimits`/`KindMismatch` →
+  `not_found`, `FeatureUnsupported`/`InvalidLimits`/`InvalidSpec`/`KindMismatch` →
   `bad_request`, `CapabilityDenied` → the capability mapper, everything internal
   → `internal`; a `None` registry → `unavailable`.
 

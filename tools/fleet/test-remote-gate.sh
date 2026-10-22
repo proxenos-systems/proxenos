@@ -39,7 +39,14 @@ printf '%s\n' \
   'shift' \
   'printf "%s\n" "$*" >> "$SSH_LOG"' \
   'cd "$FAKE_REMOTE_HOME"' \
-  'exec bash -c "$1"' > "$fake_bin/ssh"
+  '# Real ssh carries no local environment: drop what the gate must forward itself.' \
+  'for v in $(env | sed -n "s/^\\(PROXENOS_REQUIRE_[A-Z0-9_]*\\)=.*/\\1/p"); do unset "$v"; done' \
+  '[[ -n "${FAKE_SSH_HANGUP:-}" ]] || exec bash -c "$1"' \
+  '# The session end as traced on odin (2026-10-21): ssh exiting on TERM, and the' \
+  '# box sending SIGHUP to the session leader, which is the remote command.' \
+  'bash -c "$1" & remote=$!' \
+  'trap "kill -HUP $remote 2>/dev/null; wait $remote; exit 255" TERM' \
+  'wait "$remote"' > "$fake_bin/ssh"
 
 printf '%s\n' \
   '#!/usr/bin/env bash' \
@@ -60,7 +67,10 @@ printf '%s\n' \
   'set -euo pipefail' \
   'grep -qx candidate-one marker' \
   'test -f target/keep' \
-  'printf "ran\n" > gate-ran' > "$repo/scripts/gate.sh"
+  'printf "ran\n" > gate-ran' \
+  '# The heavy work, one shell down and in the foreground (as nextest runs).' \
+  '[[ -z "${FAKE_GATE_PIDFILE:-}" ]] || sh -c "echo \$\$ > \"\$0\"; exec sleep 30" "$FAKE_GATE_PIDFILE"' \
+  'env | grep "^PROXENOS_REQUIRE_" | sort > gate-require-env || true' > "$repo/scripts/gate.sh"
 chmod +x "$repo/scripts/gate.sh"
 
 printf '%s\n' \
@@ -142,5 +152,48 @@ touch "$release"
 wait "$holder_pid"
 holder_pid=""
 pass "a refused gate cleans staging and never promotes"
+
+printf 'candidate-one\n' > "$repo/marker"
+# One switch set (unexported) in the sourced fleet.env, two in the environment.
+printf '%s\n' 'PROXENOS_REQUIRE_SSH_TOOLS=1' >> "$repo/tools/fleet/fleet.env"
+PROXENOS_REQUIRE_LANDLOCK=1 PROXENOS_REQUIRE_SECCOMP_PROBE='a b' \
+  "$repo/tools/fleet/remote-gate" fast >"$test_root/gate-three.log" 2>&1 \
+  || { sed -n '1,240p' "$test_root/gate-three.log" >&2; fail "the env-forwarding gate failed"; }
+[[ "$(cat "$stable/gate-require-env")" == "$(printf '%s\n' \
+  'PROXENOS_REQUIRE_LANDLOCK=1' 'PROXENOS_REQUIRE_SECCOMP_PROBE=a b' \
+  'PROXENOS_REQUIRE_SSH_TOOLS=1')" ]] \
+  || fail "PROXENOS_REQUIRE_* did not reach the remote gate intact: $(cat "$stable/gate-require-env")"
+pass "every PROXENOS_REQUIRE_* switch set locally (env or fleet.env) reaches the remote gate, quoted"
+
+# A cancelled remote gate (owed t9/07): TERM to the local remote-gate must reach
+# ssh, and the session's end must stop the box's gate and release its lock.
+printf 'candidate-one\n' > "$repo/marker"
+gate_work="$test_root/gate-work.pid"
+rm -f "$gate_work"
+FAKE_SSH_HANGUP=1 FAKE_GATE_PIDFILE="$gate_work" \
+  "$repo/tools/fleet/remote-gate" fast >"$test_root/gate-four.log" 2>&1 &
+gate_pid=$!
+for _ in $(seq 1 200); do [[ -s "$gate_work" ]] && break; sleep 0.05; done
+[[ -s "$gate_work" ]] || { sed -n '1,240p' "$test_root/gate-four.log" >&2; fail "the remote stub never started"; }
+work_pid="$(cat "$gate_work")"
+kill -TERM "$gate_pid"
+for _ in $(seq 1 200); do
+  { kill -0 "$work_pid" 2>/dev/null || [[ -d "$lock_dir" ]]; } || break
+  sleep 0.05
+done
+if kill -0 "$work_pid" 2>/dev/null || [[ -d "$lock_dir" ]]; then
+  left="the box's work $(kill -0 "$work_pid" 2>/dev/null && echo alive || echo gone), its lock $([[ -d "$lock_dir" ]] && echo held || echo released)"
+  kill -9 "$work_pid" 2>/dev/null || true
+  fail "a cancelled remote-gate left work or lock behind ($left)"
+fi
+for _ in $(seq 1 200); do kill -0 "$gate_pid" 2>/dev/null || break; sleep 0.05; done
+kill -0 "$gate_pid" 2>/dev/null && fail "remote-gate itself did not exit after the cancel"
+cancel_status=0
+wait "$gate_pid" || cancel_status=$?
+gate_pid=""
+[[ "$cancel_status" == 130 ]] || fail "a cancelled remote-gate exited $cancel_status, expected 130"
+find "$remote_home" -maxdepth 1 -type d -name 'stable.upload.*' | grep -q . \
+  && fail "cancelled gate leaked its staging tree"
+pass "TERM to remote-gate ends the ssh session; the box's gate work is stopped, its lock released, and remote-gate exits 130"
 
 printf '\nremote-gate staging test: all checks passed.\n'

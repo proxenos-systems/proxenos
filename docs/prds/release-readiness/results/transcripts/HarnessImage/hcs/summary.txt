@@ -1,0 +1,61 @@
+# hcs: rounds >= 2; comparators = ['nvm', 'native']; reference margin: tmpfs/nvm max(1.5x, +1.0 s), vfs/native max(1.1x, +0.3 s)
+diskA_fsck+mount           | img: n=5 med=0.08s min=0.07 max=0.09 | nvm: - | native: -
+diskB_fsck+mount           | img: n=5 med=0.18s min=0.16 max=0.20 | nvm: - | native: -
+diskC_fsck+mount           | img: n=5 med=0.20s min=0.18 max=0.20 | nvm: - | native: -
+launchA_host               | img: n=5 med=48.19s min=40.89 max=56.21 | nvm: n=5 med=47.89s min=40.76 max=48.62 | native: n=5 med=764.75s min=758.19 max=768.98 img/nvm=1.01x within-ref img/native=0.06x within-ref
+launchA_setup              | img: n=5 med=6.92s min=6.71 max=14.56 | nvm: n=5 med=14.25s min=6.85 max=14.48 | native: n=5 med=88.35s min=86.50 max=88.89 img/nvm=0.49x within-ref img/native=0.08x within-ref
+launchB_host               | img: n=5 med=48.97s min=46.27 max=55.26 | nvm: n=5 med=59.07s min=52.16 max=59.60 | native: n=5 med=707.37s min=705.45 max=709.36 img/nvm=0.83x within-ref img/native=0.07x within-ref
+launchB_setup              | img: n=5 med=5.46s min=5.44 max=5.53 | nvm: n=5 med=6.90s min=6.79 max=7.09 | native: n=5 med=103.48s min=102.58 max=104.46 img/nvm=0.79x within-ref img/native=0.05x within-ref
+launchC_host               | img: n=5 med=12.47s min=12.22 max=12.75 | nvm: n=5 med=13.12s min=12.84 max=20.46 | native: n=5 med=144.82s min=143.47 max=144.93 img/nvm=0.95x within-ref img/native=0.09x within-ref
+launchC_setup              | img: n=5 med=5.50s min=5.39 max=5.51 | nvm: n=5 med=7.12s min=6.81 max=14.47 | native: n=5 med=103.40s min=102.27 max=103.52 img/nvm=0.77x within-ref img/native=0.05x within-ref
+w1_cold_cc                 | img: n=5 med=3.52s min=3.40 max=3.70 | nvm: n=5 med=3.63s min=3.56 max=3.68 | native: n=5 med=8.89s min=8.71 max=8.98 img/nvm=0.97x within-ref img/native=0.40x within-ref
+w1_cold_pi                 | img: n=5 med=14.40s min=6.96 max=14.52 | nvm: n=5 med=6.84s min=6.73 max=14.61 | native: n=5 med=87.09s min=85.84 max=87.70 img/nvm=2.10x OUTSIDE-ref img/native=0.17x within-ref
+w2_warm_cc                 | img: n=5 med=2.15s min=2.10 max=2.19 | nvm: n=5 med=2.09s min=2.07 max=2.15 | native: n=5 med=5.94s min=5.92 max=6.13 img/nvm=1.03x within-ref img/native=0.36x within-ref
+w2_warm_pi                 | img: n=5 med=4.64s min=4.51 max=4.70 | nvm: n=5 med=4.89s min=4.69 max=5.07 | native: n=5 med=85.30s min=83.74 max=86.68 img/nvm=0.95x within-ref img/native=0.05x within-ref
+w3_first_claude@A          | img: n=5 med=0.01s min=0.01 max=0.01 | nvm: n=5 med=0.01s min=0.01 max=0.01 | native: n=5 med=0.17s min=0.16 max=0.18 img/nvm=1.00x within-ref img/native=0.03x within-ref
+w3_first_claude@B          | img: n=5 med=0.01s min=0.01 max=0.01 | nvm: n=5 med=0.01s min=0.01 max=0.01 | native: n=5 med=0.17s min=0.16 max=0.18 img/nvm=1.00x within-ref img/native=0.03x within-ref
+w3_first_pi@A              | img: n=5 med=0.41s min=0.39 max=0.41 | nvm: n=5 med=0.39s min=0.39 max=0.40 | native: n=5 med=35.37s min=35.13 max=37.05 img/nvm=1.03x within-ref img/native=0.01x within-ref
+w3_first_pi@B              | img: n=1 med=0.40s min=0.40 max=0.40 FAILED=3 | nvm: n=5 med=0.39s min=0.39 max=0.39 | native: n=5 med=36.51s min=36.13 max=36.72 img/nvm=1.02x within-ref img/native=0.01x within-ref
+w3_first_pi@B_TORN         | img: - FAILED=1 | nvm: - | native: -
+w3_rep_claude@A            | img: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | nvm: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=20 med=0.16s min=0.15 max=0.17 IQR=0.16-0.16 img/nvm=1.33x within-ref img/native=0.03x within-ref
+w3_rep_claude@B            | img: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | nvm: n=20 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=20 med=0.17s min=0.15 max=0.18 IQR=0.16-0.17 img/nvm=1.00x within-ref img/native=0.02x within-ref
+w3_rep_pi@A                | img: n=20 med=0.39s min=0.39 max=0.40 IQR=0.39-0.39 | nvm: n=20 med=0.39s min=0.37 max=0.40 IQR=0.38-0.39 | native: n=20 med=35.51s min=34.86 max=36.11 IQR=35.14-35.82 img/nvm=1.01x within-ref img/native=0.01x within-ref
+w3_rep_pi@B                | img: n=4 med=0.38s min=0.38 max=0.38 FAILED=12 | nvm: n=20 med=0.39s min=0.38 max=0.41 IQR=0.38-0.39 | native: n=20 med=36.00s min=35.48 max=36.46 IQR=35.63-36.29 img/nvm=0.98x within-ref img/native=0.01x within-ref
+w3_rep_pi@B_TORN           | img: - FAILED=4 | nvm: - | native: -
+w3p_claude_p_refused       | img: - FAILED=5 | nvm: - FAILED=5 | native: - FAILED=5
+w3s_setup_cc               | img: n=5 med=2.02s min=1.88 max=2.12 | nvm: n=5 med=3.60s min=3.49 max=3.76 | native: n=5 med=6.75s min=6.59 max=6.91 img/nvm=0.56x within-ref img/native=0.30x within-ref
+w3s_setup_pi               | img: n=5 med=4.98s min=4.91 max=13.69 | nvm: n=5 med=14.22s min=6.92 max=14.47 | native: n=5 med=103.93s min=103.48 max=103.96 img/nvm=0.35x within-ref img/native=0.05x within-ref
+w3sskip_cc                 | img: n=5 med=0.10s min=0.08 max=0.10 | nvm: n=5 med=3.65s min=3.57 max=3.96 | native: n=5 med=0.17s min=0.16 max=0.18 img/nvm=0.03x within-ref img/native=0.58x within-ref
+w3sskip_pi                 | img: n=5 med=5.09s min=4.93 max=5.37 | nvm: n=5 med=0.39s min=0.38 max=0.40 | native: n=5 med=39.34s min=39.20 max=39.55 img/nvm=13.04x OUTSIDE-ref img/native=0.13x within-ref
+w3sskip_pi_NOSKIP          | img: - FAILED=5 | nvm: - | native: -
+w3sskip_total              | img: n=5 med=5.19s min=5.01 max=5.47 | nvm: n=5 med=4.03s min=3.97 max=4.36 | native: n=5 med=39.53s min=39.38 max=39.72 img/nvm=1.29x within-ref img/native=0.13x within-ref
+w4a_atomic200              | img: n=10 med=0.02s min=0.02 max=0.03 IQR=0.02-0.03 | nvm: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.90s min=0.73 max=0.95 IQR=0.86-0.91 img/nvm=22.50x within-ref img/native=0.03x within-ref
+w4a_atomic_fsync50         | img: n=10 med=0.14s min=0.12 max=0.15 IQR=0.13-0.15 | nvm: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.28s min=0.26 max=0.30 IQR=0.28-0.29 img/nvm=infx within-ref img/native=0.48x within-ref
+w4b_append1000             | img: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | nvm: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=1.74s min=1.47 max=1.84 IQR=1.69-1.75 img/nvm=1.00x within-ref img/native=0.00x within-ref
+w4c_mkdirlock200           | img: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | nvm: n=10 med=0.00s min=0.00 max=0.00 IQR=0.00-0.00 | native: n=10 med=0.83s min=0.78 max=0.89 IQR=0.82-0.85 img/nvm=infx within-ref img/native=0.00x within-ref
+w4d_symlink200             | img: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.01 | nvm: n=10 med=0.00s min=0.00 max=0.01 IQR=0.00-0.00 | native: n=10 med=2.33s min=2.29 max=2.44 IQR=2.30-2.37 img/nvm=1.33x within-ref img/native=0.00x within-ref
+w4e_du                     | img: n=10 med=0.03s min=0.03 max=0.03 IQR=0.03-0.03 | nvm: n=10 med=0.02s min=0.02 max=0.02 IQR=0.02-0.02 | native: n=10 med=15.28s min=15.18 max=15.63 IQR=15.20-15.49 img/nvm=1.44x within-ref img/native=0.00x within-ref
+w4e_find                   | img: n=10 med=0.02s min=0.02 max=0.02 IQR=0.02-0.02 | nvm: n=10 med=0.02s min=0.02 max=0.02 IQR=0.02-0.02 | native: n=10 med=4.12s min=4.03 max=4.25 IQR=4.09-4.19 img/nvm=1.05x within-ref img/native=0.01x within-ref
+w4e_statwalk               | img: n=10 med=0.06s min=0.06 max=0.06 IQR=0.06-0.06 | nvm: n=10 med=0.05s min=0.05 max=0.06 IQR=0.05-0.06 | native: n=10 med=109.12s min=108.29 max=110.72 IQR=108.67-109.51 img/nvm=1.12x within-ref img/native=0.00x within-ref
+w4f_npmls                  | img: n=10 med=0.21s min=0.20 max=0.21 IQR=0.20-0.21 | nvm: n=10 med=0.20s min=0.19 max=0.21 IQR=0.20-0.20 | native: n=10 med=1.54s min=1.33 max=1.60 IQR=1.49-1.57 img/nvm=1.02x within-ref img/native=0.13x within-ref
+
+# W6 persistence: entries + content digest (A end vs B start), and the tail marker A wrote last.
+# (The metadata digest is not compared: the tail write changes HOME's own mtime after A's manifest.)
+img r1: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+img r2: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+img r3: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+img r4: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+img r5: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+img r6: entries A=21434 B=21415 content DIFF tail=LOST => FAIL
+native r1: entries A=21434 B=21434 content MATCH tail=survived => PASS
+native r2: entries A=21434 B=21434 content MATCH tail=survived => PASS
+native r3: entries A=21434 B=21434 content MATCH tail=survived => PASS
+native r4: entries A=21434 B=21434 content MATCH tail=survived => PASS
+native r5: entries A=21434 B=21434 content MATCH tail=survived => PASS
+native r6: entries A=21434 B=21434 content MATCH tail=survived => PASS
+nvm r1: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+nvm r2: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+nvm r3: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+nvm r4: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+nvm r5: entries A=21434 B=1 content DIFF tail=LOST => FAIL
+nvm r6: entries A=21434 B=1 content DIFF tail=LOST => FAIL

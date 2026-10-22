@@ -28,7 +28,9 @@
 use crate::error::RecipeError;
 use crate::types::{BROKER_BASE_URL, HarnessRecipe, Lifetime, MountRole, endpoint_vars};
 use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
-use proxenos_sandbox::{EnvEntry, EnvValue, Mount, NetworkingMode, SandboxSpec, WasiFeatures};
+use proxenos_sandbox::{
+    EnvEntry, EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec, WasiFeatures,
+};
 use proxenos_types::TaskId;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -44,18 +46,25 @@ pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 /// (byzantion/8.3; per-launch at byzantion/9.5, per-role in the same
 /// milestone once the 9p share plane's symlink refusal was measured).
 ///
-/// Computed by the CALLER (the kernel's `launch_realization`), which knows
-/// the platform, the recipe's requested tier, and which host paths the
-/// operator supplied — this crate stays pure and platform-agnostic so
-/// every combination is unit-testable on every CI lane. As built: on Linux
-/// × `NativeVm` (the Firecracker tier) the workspace role is [`HostBind`]
-/// when a path is supplied and [`GuestTmpfs`] otherwise, while the harness
-/// role is ALWAYS [`GuestTmpfs`] — harness provisioning writes symlinks
-/// (npm and bun both link `node_modules/.bin`) and the 9p share plane
-/// refuses them. Every other platform × tier is [`HostBind`] throughout:
-/// Linux containers bind-mount, macOS AVF realizes Bind as virtio-fs, and
-/// Windows HCS refuses it typed until its Plan9 realization lands.
+/// Computed by [`launch_realization`], defined in this crate and called by
+/// both the kernel's launch and the desktop app's launch plan; the CALLER
+/// passes the platform, the recipe's requested tier, which host paths the
+/// operator supplied, and whether the launch's lifecycle admits
+/// `allow_writable_binds` — this crate stays pure and platform-agnostic so
+/// every combination is unit-testable on every CI lane. As built
+/// (release-readiness harness image): the HARNESS role is [`GuestImage`] on
+/// Linux × `NativeVm` (Firecracker) and on Windows HCS (both kinds), or
+/// [`GuestTmpfs`] there when the lifecycle lacks the axis; the WORKSPACE role
+/// on the two `NativeVm` cells is [`HostBind`] when a path is supplied and
+/// [`GuestTmpfs`] otherwise. Every other cell — the Linux container, macOS
+/// AVF, Windows `Native`'s workspace — is [`HostBind`]: Linux containers
+/// bind-mount, macOS AVF realizes Bind as virtio-fs, Windows `Native` as a
+/// vp9fs share. Where the harness role binds, the kernel supplies an omitted
+/// HARNESS path itself — the recipe's managed harness folder
+/// (release-readiness `future/0141` B-lite) — so this layer still sees one
+/// path per bound role.
 ///
+/// [`GuestImage`]: MountRealization::GuestImage
 /// [`GuestTmpfs`]: MountRealization::GuestTmpfs
 /// [`HostBind`]: MountRealization::HostBind
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +78,70 @@ pub enum MountRealization {
     /// path was supplied (byzantion/9.5), so a host path arriving here is
     /// a caller bug: refused typed, never silently dropped.
     GuestTmpfs,
+    /// The HARNESS role becomes the recipe's harness image
+    /// ([`LaunchParams::harness_image`], derived by the kernel from the
+    /// recipe id, never by the caller) attached as a writable block device
+    /// and mounted ext4 by the guest (release-readiness harness image). It
+    /// takes no host path: a supplied one is refused, never dropped.
+    GuestImage,
+}
+
+/// The per-ROLE mount realization (byzantion/9.5 — ADR 0026 decision 6 as
+/// amended; release-readiness harness image).
+///
+/// Parametrized on the platform rather than reading `cfg!`, so every arm —
+/// the Linux ones included — unit-tests on every CI lane, and this crate
+/// stays cfg-free: the caller passes its own platform. ONE definition for
+/// both callers (PR #632 F7, operator ruling 2026-10-13): the kernel's
+/// `recipe_launch` decides the launch with it, and the desktop app's launch
+/// plan decides which folders to offer and which harness home to show with
+/// the SAME function, so the two can never disagree.
+///
+/// - **Harness**, on Linux `NativeVm` (Firecracker) and Windows HCS (both
+///   kinds), is the recipe's harness image when `writable_axis` holds, and
+///   guest tmpfs scratch when it does not: the image is keyed per recipe,
+///   not per session, so a launch without the axis never mounts it (it could
+///   read a sign-in another session left there and plant what a trusted
+///   session runs next; the operator's Q6 ruling, 2026-10-19). A supplied
+///   harness path is refused on both arms. `recipe_launch` mints its own
+///   lifecycle and passes `true`; the `false` rows go live with a non-owner
+///   launcher.
+/// - **Workspace**, on the two `NativeVm` cells, binds the supplied host
+///   path — a 9p share (Firecracker, byzantion/9.3) or a vp9fs share
+///   (Windows HCS, byzantion/9.7) — and falls back to guest tmpfs scratch
+///   when none is supplied, which is the byzantion/8.3 zero-config launch
+///   preserved.
+/// - **Every other cell binds**: the Linux container, macOS AVF (until its
+///   own harness-image build), Windows `Native`'s workspace. There an
+///   omitted harness path realizes as the recipe's managed harness folder
+///   (release-readiness `future/0141` B-lite, ADR 0026 decision 6 as amended
+///   2026-10-13) — the kernel's `managed_harness`.
+pub fn launch_realization(
+    linux: bool,
+    windows: bool,
+    kind: SandboxKindRequest,
+    role: MountRole,
+    path_supplied: bool,
+    writable_axis: bool,
+) -> MountRealization {
+    let vm_kind = matches!(
+        kind,
+        SandboxKindRequest::Native | SandboxKindRequest::NativeVm
+    );
+    // The tiers that attach a harness image: Firecracker and HCS.
+    let image_tier = (linux && kind == SandboxKindRequest::NativeVm) || (windows && vm_kind);
+    // The read-only-root VM cells whose workspace may be scratch.
+    let split_tier = kind == SandboxKindRequest::NativeVm && (linux || windows);
+    match role {
+        MountRole::Harness if image_tier && writable_axis => MountRealization::GuestImage,
+        MountRole::Harness if image_tier => MountRealization::GuestTmpfs,
+        // Workspace, and any role added later: share when asked to, scratch
+        // otherwise. A future role that needs the harness's persistence
+        // joins Harness above rather than silently landing on a share.
+        _ if !split_tier => MountRealization::HostBind,
+        _ if path_supplied => MountRealization::HostBind,
+        _ => MountRealization::GuestTmpfs,
+    }
 }
 
 /// Per-role tmpfs cap under [`MountRealization::GuestTmpfs`]: 1 GiB.
@@ -91,6 +164,10 @@ pub struct LaunchParams {
     /// rejected (loud beats silent — a dropped path means the operator's
     /// directory silently fails to appear in the sandbox).
     pub host_paths: Vec<(MountRole, PathBuf)>,
+    /// The recipe's harness image, set by the kernel from the recipe id
+    /// (never by a caller) on a launch whose harness role is
+    /// [`MountRealization::GuestImage`]; required there, ignored elsewhere.
+    pub harness_image: Option<PathBuf>,
 }
 
 /// What resolution produces: the assembled spec plus the `owning_task`
@@ -224,6 +301,44 @@ pub fn resolve_launch(
                     size_bytes: VM_ROLE_TMPFS_SIZE_BYTES,
                 });
             }
+            MountRealization::GuestImage => {
+                // One form per tier (ADR 0026 decision 6 as amended for the
+                // harness image): a supplied harness path is refused, never
+                // dropped, exactly as under GuestTmpfs.
+                if supplied.is_some() {
+                    return Err(RecipeError::InvalidLaunchParams(
+                        "host path supplied for the harness role on a tier where it is \
+                         the recipe's harness image; that role takes no host path on \
+                         this tier (ADR 0026 decision 6, as amended for the harness image)",
+                    ));
+                }
+                if m.role != MountRole::Harness {
+                    return Err(RecipeError::InvalidLaunchParams(
+                        "only the harness role can be realized as the recipe's harness image",
+                    ));
+                }
+                // An image mounted read-only would still be the recipe's
+                // shared harness data; no seed declares one, so refuse
+                // rather than guess, as under GuestTmpfs.
+                if !m.read_write {
+                    return Err(RecipeError::InvalidLaunchParams(
+                        "a read-only harness role cannot be realized as the recipe's \
+                         harness image (ADR 0026 decision 6)",
+                    ));
+                }
+                let image =
+                    params
+                        .harness_image
+                        .clone()
+                        .ok_or(RecipeError::InvalidLaunchParams(
+                            "the harness role is the recipe's harness image on this tier, \
+                         but the launch has no image location",
+                        ))?;
+                mounts.push(Mount::HarnessImage {
+                    image,
+                    guest: m.guest_path.clone(),
+                });
+            }
         }
     }
     // The control channel is the platform's, not the recipe author's: a
@@ -274,6 +389,7 @@ pub fn resolve_launch(
             daemon_host_functions: false,
         },
         label: format!("recipe:{}", recipe.name),
+        recipe_id: recipe.id.0.to_string(),
         recipe_content_hash: crate::content_hash(recipe)?,
         name_hint: recipe.name.clone(),
     };
@@ -456,6 +572,7 @@ mod tests {
                 (MountRole::Workspace, abs("/home/op/proj")),
                 (MountRole::Harness, abs("/home/op/work")),
             ],
+            harness_image: None,
         }
     }
 
@@ -660,6 +777,7 @@ mod tests {
         // Missing role.
         let missing = LaunchParams {
             host_paths: vec![(MountRole::Workspace, abs("/p"))],
+            harness_image: None,
         };
         assert!(matches!(
             resolve_launch(&r, &missing, |_| MountRealization::HostBind).unwrap_err(),
@@ -673,6 +791,7 @@ mod tests {
                 (MountRole::Workspace, abs("/q")),
                 (MountRole::Harness, abs("/w")),
             ],
+            harness_image: None,
         };
         assert!(matches!(
             resolve_launch(&r, &dup, |_| MountRealization::HostBind).unwrap_err(),
@@ -685,6 +804,7 @@ mod tests {
                 (MountRole::Workspace, PathBuf::from("proj")),
                 (MountRole::Harness, abs("/w")),
             ],
+            harness_image: None,
         };
         assert!(matches!(
             resolve_launch(&r, &relative, |_| MountRealization::HostBind).unwrap_err(),
@@ -1011,6 +1131,7 @@ mod tests {
         // pins the pure layer's defense-in-depth against a caller bug.
         let one_path = LaunchParams {
             host_paths: vec![(MountRole::Workspace, abs("/home/op/proj"))],
+            harness_image: None,
         };
         let err =
             resolve_launch(&vm_recipe(), &one_path, |_| MountRealization::GuestTmpfs).unwrap_err();
@@ -1048,6 +1169,7 @@ mod tests {
     fn mixed_realization_binds_one_role_and_scratches_the_other() {
         let params = LaunchParams {
             host_paths: vec![(MountRole::Workspace, abs("/home/op/proj"))],
+            harness_image: None,
         };
         let resolved = resolve_launch(&vm_recipe(), &params, |role| match role {
             MountRole::Harness => MountRealization::GuestTmpfs,
@@ -1085,6 +1207,7 @@ mod tests {
                 (MountRole::Workspace, abs("/home/op/proj")),
                 (MountRole::Harness, abs("/home/op/harness")),
             ],
+            harness_image: None,
         };
         let err = resolve_launch(&vm_recipe(), &params, |role| match role {
             MountRole::Harness => MountRealization::GuestTmpfs,
@@ -1100,6 +1223,96 @@ mod tests {
         );
     }
 
+    // ---- GuestImage realization (release-readiness harness image) --------
+
+    fn image_realization(role: MountRole) -> MountRealization {
+        match role {
+            MountRole::Harness => MountRealization::GuestImage,
+            _ => MountRealization::GuestTmpfs,
+        }
+    }
+
+    /// The image arm produces `Mount::HarnessImage` at the role's guest path
+    /// with the kernel-derived image, beside a scratch workspace — and no
+    /// Bind, so nothing claims `allow_writable_binds` for it.
+    #[test]
+    fn guest_image_realizes_the_harness_role_as_the_recipes_image() {
+        let params = LaunchParams {
+            host_paths: vec![],
+            harness_image: Some(abs("/c/rid/harness_image")),
+        };
+        let resolved = resolve_launch(&vm_recipe(), &params, image_realization).unwrap();
+        assert!(
+            resolved.spec.mounts.contains(&Mount::HarnessImage {
+                image: abs("/c/rid/harness_image"),
+                guest: PathBuf::from("/harness"),
+            }),
+            "mounts={:?}",
+            resolved.spec.mounts
+        );
+        assert!(
+            !resolved
+                .spec
+                .mounts
+                .iter()
+                .any(|m| matches!(m, Mount::Bind { .. })),
+            "the image is no host Bind; mounts={:?}",
+            resolved.spec.mounts
+        );
+    }
+
+    /// One form per tier: a supplied harness path is refused under the image
+    /// arm, never dropped and never preferred over the image.
+    #[test]
+    fn guest_image_refuses_a_supplied_harness_path() {
+        let params = LaunchParams {
+            host_paths: vec![(MountRole::Harness, abs("/home/op/harness"))],
+            harness_image: Some(abs("/c/rid/harness_image")),
+        };
+        let err = resolve_launch(&vm_recipe(), &params, image_realization).unwrap_err();
+        assert!(
+            matches!(&err, RecipeError::InvalidLaunchParams(m) if m.contains("harness image")),
+            "got {err:?}"
+        );
+    }
+
+    /// No image location (a caller bug, or the collection unavailable) is a
+    /// refusal, never a silent fall back to scratch.
+    #[test]
+    fn guest_image_without_a_location_refuses() {
+        let err =
+            resolve_launch(&vm_recipe(), &LaunchParams::default(), image_realization).unwrap_err();
+        assert!(
+            matches!(&err, RecipeError::InvalidLaunchParams(m) if m.contains("no image location")),
+            "got {err:?}"
+        );
+    }
+
+    /// A read-only harness role and a non-harness role under the image arm
+    /// are both refused (neither is a shape any seed declares).
+    #[test]
+    fn guest_image_refuses_a_read_only_or_non_harness_role() {
+        let params = LaunchParams {
+            host_paths: vec![],
+            harness_image: Some(abs("/c/rid/harness_image")),
+        };
+        let mut ro = vm_recipe();
+        for m in &mut ro.mount_spec {
+            m.read_write = false;
+        }
+        let err = resolve_launch(&ro, &params, image_realization).unwrap_err();
+        assert!(
+            matches!(&err, RecipeError::InvalidLaunchParams(m) if m.contains("read-only")),
+            "got {err:?}"
+        );
+        let err =
+            resolve_launch(&vm_recipe(), &params, |_| MountRealization::GuestImage).unwrap_err();
+        assert!(
+            matches!(&err, RecipeError::InvalidLaunchParams(m) if m.contains("only the harness role")),
+            "got {err:?}"
+        );
+    }
+
     #[test]
     fn host_bind_still_requires_host_paths() {
         // The HostBind contract is untouched by the realization split.
@@ -1108,5 +1321,76 @@ mod tests {
         })
         .unwrap_err();
         assert!(matches!(err, RecipeError::InvalidLaunchParams(_)));
+    }
+
+    /// byzantion/9.5 (+ the Windows arm, byzantion/9.10; the harness image,
+    /// release-readiness): the per-role realization matrix, one row per tier
+    /// × kind × role × path supplied × lifecycle axis. Table-driven over the
+    /// `linux`/`windows` parameters rather than `cfg!`, so every platform's
+    /// rows are covered on every lane — the point of taking the platform as
+    /// arguments.
+    #[test]
+    fn launch_realization_is_per_role() {
+        use MountRealization::{GuestImage, GuestTmpfs, HostBind};
+        use MountRole::{Harness, Workspace};
+        use SandboxKindRequest::{Native, NativeVm, Wasm};
+
+        // (linux, windows, kind, role, path_supplied, writable_axis) → realization
+        let cases = [
+            // --- Firecracker: the harness is the recipe's image ----------
+            // With the axis the harness is the image whatever the caller
+            // passes (a supplied path is then refused by the pure layer)...
+            (true, false, NativeVm, Harness, false, true, GuestImage),
+            (true, false, NativeVm, Harness, true, true, GuestImage),
+            // ...and without it guest tmpfs: the image is per recipe, not per
+            // session, so an attenuated launch never mounts it (Q6).
+            (true, false, NativeVm, Harness, false, false, GuestTmpfs),
+            (true, false, NativeVm, Harness, true, false, GuestTmpfs),
+            // Workspace shares when asked to (a 9p share, byzantion/9.3) and
+            // is the preserved 8.3 scratch launch when not; the axis does
+            // not touch it (a writable Bind claims the axis at create).
+            (true, false, NativeVm, Workspace, true, true, HostBind),
+            (true, false, NativeVm, Workspace, false, true, GuestTmpfs),
+            (true, false, NativeVm, Workspace, false, false, GuestTmpfs),
+            // --- Windows HCS: the image on BOTH kinds ---------------------
+            (false, true, NativeVm, Harness, false, true, GuestImage),
+            (false, true, NativeVm, Harness, true, true, GuestImage),
+            (false, true, NativeVm, Harness, false, false, GuestTmpfs),
+            (false, true, Native, Harness, false, true, GuestImage),
+            (false, true, Native, Harness, true, true, GuestImage),
+            (false, true, Native, Harness, false, false, GuestTmpfs),
+            // `NativeVm`'s workspace splits as on Firecracker; `Native`'s
+            // stays a required vp9fs share (only the requested kind decides,
+            // never the backend's name — 0141 §Drift).
+            (false, true, NativeVm, Workspace, true, true, HostBind),
+            (false, true, NativeVm, Workspace, false, true, GuestTmpfs),
+            (false, true, Native, Workspace, true, true, HostBind),
+            (false, true, Native, Workspace, false, true, HostBind),
+            (false, true, Native, Workspace, false, false, HostBind),
+            // --- the Linux container keeps its folder ---------------------
+            // An omitted harness path there becomes the managed harness
+            // folder (0141 B-lite); the axis does not change the form.
+            (true, false, Native, Harness, false, true, HostBind),
+            (true, false, Native, Harness, false, false, HostBind),
+            (true, false, Native, Workspace, true, true, HostBind),
+            (true, false, Wasm, Workspace, false, true, HostBind),
+            (false, true, Wasm, Harness, false, true, HostBind),
+            // --- macOS AVF keeps its virtio-fs folder until its own build -
+            (false, false, NativeVm, Workspace, true, true, HostBind),
+            (false, false, NativeVm, Harness, true, true, HostBind),
+            (false, false, NativeVm, Harness, false, true, HostBind),
+            (false, false, NativeVm, Harness, false, false, HostBind),
+            (false, false, Native, Harness, false, true, HostBind),
+            (false, false, Native, Workspace, false, true, HostBind),
+        ];
+
+        for (linux, windows, kind, role, supplied, axis, want) in cases {
+            assert_eq!(
+                launch_realization(linux, windows, kind, role, supplied, axis),
+                want,
+                "linux={linux} windows={windows} kind={kind:?} role={role:?} \
+                 path_supplied={supplied} writable_axis={axis}"
+            );
+        }
     }
 }

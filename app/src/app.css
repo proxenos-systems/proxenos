@@ -243,6 +243,18 @@ table.data th {
   }
 }
 
+/* A text-style button (a link-looking action inside a row or a line). */
+.link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--brand-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 /* Status badges: the class name carries the append-only wire
    discriminant; unknown discriminants fall back to the neutral base
    (forward-compatible by construction). */
@@ -319,6 +331,13 @@ table.data th {
   color: var(--ok);
 }
 
+/* A human-in-the-loop record (an allowance) is a kind of record, not a
+   fault: since gortyn/phase-6 it authorizes after an ask (PRD ux.md D5). */
+.badge.hil {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+
 /* A grant record's window, and the states that make one inert. */
 .badge.in_window {
   background: var(--ok-tint);
@@ -340,8 +359,7 @@ table.data th {
    this build cannot read, one that will never be honoured, and one the
    response contradicted itself about. */
 .badge.unsupported,
-.badge.no_codec,
-.badge.hil {
+.badge.no_codec {
   background: var(--warn-tint);
   color: var(--warn);
 }

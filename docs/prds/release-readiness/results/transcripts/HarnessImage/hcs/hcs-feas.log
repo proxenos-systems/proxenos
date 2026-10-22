@@ -1,0 +1,385 @@
+FEAS start 2026-10-20T02:51:47-07:00 whoami=Dustin admin=no
+CTL d=1 mode=off
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=25376 up=yes after 0s
+CTL d=2 mode=off
+BIN d=2 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 2 pid=18620 up=yes after 1s
+F4 sysonly_user_read=denied
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\sysonly.vhdx dev=/dev/sdb create=never open=off lock=off ace=none format=new
+F4 M5 02:51:52
+LAUNCH label=F4-m5 d=1 rc=1 host_ms=174 setup_ms=na setup_rc=na vms=0 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=F4-m5  destroyed=None ok=None
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\user-noace.vhdx dev=/dev/sdb create=never lock=on lockopen=r ace=none format=new
+F4 autogrant 02:51:53
+LAUNCH label=F4-noace d=1 rc=0 host_ms=27287 setup_ms=14383 setup_rc=0 vms=0 err=
+F4-noace HH_FS arm=img rep=noace /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+F4-noace HH_BLK arm=img rep=noace write_cache=write_back discard_max=4294966784
+F4-noace HH_DISK arm=img rep=noace dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=156 fsck_rc=0 fsck_ms=6 mount_ms=82
+F4-noace HH arm=img rep=noace w=df used_kib=224184 avail_kib=7494592
+F4-noace HH arm=img rep=noace w=w5_flock result=PASS_excluded
+F4-noace HH arm=img rep=noace w=w5_fcntl_ofd result=PASS_excluded
+F4-noace HH arm=img rep=noace w=w5_mkdirlock result=PASS_excluded
+F4-noace HH arm=img rep=noace w=w5_atomic_reader result=PASS reads=1817711 bad=0
+F4-noace HH arm=img rep=noace w=w5_relsymlink result=PASS
+F4-noace HH arm=img rep=noace w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=F4-noace 0/None destroyed=True ok=True
+F4 noace_acl_after=0
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\img\m5\user-group.vhdx dev=/dev/sdb create=never lock=on lockopen=r ace=group format=new
+F4 groupace 02:52:21
+LAUNCH label=F4-group d=1 rc=0 host_ms=19708 setup_ms=6648 setup_rc=0 vms=0 err=
+F4-group HH_FS arm=img rep=group /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+F4-group HH_BLK arm=img rep=group write_cache=write_back discard_max=4294966784
+F4-group HH_DISK arm=img rep=group dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=133 fsck_rc=0 fsck_ms=7 mount_ms=67
+F4-group HH arm=img rep=group w=df used_kib=224164 avail_kib=7494612
+F4-group HH arm=img rep=group w=w5_flock result=PASS_excluded
+F4-group HH arm=img rep=group w=w5_fcntl_ofd result=PASS_excluded
+F4-group HH arm=img rep=group w=w5_mkdirlock result=PASS_excluded
+F4-group HH arm=img rep=group w=w5_atomic_reader result=PASS reads=1834629 bad=0
+F4-group HH arm=img rep=group w=w5_relsymlink result=PASS
+F4-group HH arm=img rep=group w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=F4-group 0/None destroyed=True ok=True
+IMGRETIRE label=x1-pre size=775946240
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=X1-mk d=1 rc=0 host_ms=20151 setup_ms=7044 setup_rc=0 vms=0 err=
+X1-mk HH_FS arm=img rep=x1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+X1-mk HH_BLK arm=img rep=x1 write_cache=write_back discard_max=4294966784
+X1-mk HH_DISK arm=img rep=x1 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=131 fsck_rc=0 fsck_ms=7 mount_ms=65
+X1-mk HH arm=img rep=x1 w=df used_kib=224152 avail_kib=7494624
+X1-mk HH arm=img rep=x1 w=w5_flock result=PASS_excluded
+X1-mk HH arm=img rep=x1 w=w5_fcntl_ofd result=PASS_excluded
+X1-mk HH arm=img rep=x1 w=w5_mkdirlock result=PASS_excluded
+X1-mk HH arm=img rep=x1 w=w5_atomic_reader result=PASS reads=1830648 bad=0
+X1-mk HH arm=img rep=x1 w=w5_relsymlink result=PASS
+X1-mk HH arm=img rep=x1 w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=X1-mk 0/None destroyed=True ok=True
+X1 acl_vm_aces_after_destroy=0
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+CTL d=2 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+X1.1 acl_vm_aces_while_held=1
+LAUNCH label=X1.1-second d=2 rc=1 host_ms=53 setup_ms=na setup_rc=na vms=2 err=Error: daemon error: code=unavailable message=sandbox resource unavailable: harness image C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx is in use by another sandbox or another proxd 
+STEPRC label=X1.1-second  destroyed=None ok=None
+X1.7 rename_while_held_lock_on rc=1 err=mv: cannot move 'C:/Users/Public/proxenos-hi/state/h/AppData/Local/proxenos-recipes/5049c0de-0000-4000-8000-000000000001/harness_image.vhdx' to 'C:/Users/Public/proxenos-hi/state/h/AppData/Local/proxe
+LAUNCH label=X1.1-hold d=1 rc=0 host_ms=67066 setup_ms=15296 setup_rc=0 vms=0 err=
+X1.1-hold HH_FS arm=img rep=x1.1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+X1.1-hold HH_BLK arm=img rep=x1.1 write_cache=write_back discard_max=4294966784
+X1.1-hold HH_DISK arm=img rep=x1.1 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=70 mount_ms=62
+X1.1-hold HH arm=img rep=x1.1 w=df used_kib=216028 avail_kib=7502748
+X1.1-hold HH arm=img rep=x1.1 w=held_start
+X1.1-hold HH arm=img rep=x1.1 w=held_end
+STEPRC label=X1.1-hold 0/None destroyed=True ok=True
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm lock=off
+CTL d=2 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm lock=off
+LAUNCH label=X1.2-hold d=1 rc=1 host_ms=2117 setup_ms=na setup_rc=na vms=1 err=Error: daemon error: code=internal message=setup command failed in sandbox 5a690918-fd8f-43a0-b761-0b46fc260acb (exit Some(1), termination None); the sandbox keeps running for inspection — if it uses the recipe's managed harness folder, destroy it before relaunching; stderr tail: npm error code EI
+STEPRC label=X1.2-hold  destroyed=None ok=None
+LAUNCH label=X1.2-second d=2 rc=1 host_ms=209 setup_ms=na setup_rc=na vms=1 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=X1.2-second  destroyed=None ok=None
+X1.7 rename_while_held_lock_off rc=1 err=mv: cannot move 'C:/Users/Public/proxenos-hi/state/h/AppData/Local/proxenos-recipes/5049c0de-0000-4000-8000-000000000001/harness_image.vhdx' to 'C:/Users/Public/proxenos-hi/state/h/AppData/Local/proxe
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+CTL d=2 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=X1.3-hold d=1 rc=1 host_ms=180 setup_ms=na setup_rc=na vms=1 err=Error: daemon error: code=internal message=internal error 
+STEPRC label=X1.3-hold  destroyed=None ok=None
+proxd d=1 pid=25376 killed
+X1.3 d1_killed vmwp=1
+LAUNCH label=X1.3-second d=2 rc=1 host_ms=37 setup_ms=na setup_rc=na vms=1 err=Error: daemon error: code=bad_request message=recipe_id is not a UUID 
+STEPRC label=X1.3-second  destroyed=None ok=None
+BIN d=1 src=C:\Users\Public\proxenos-hi\bin\018566fa sha=9D8BA213720DAE1A
+launcher admin=False
+daemon 1 pid=6520 up=yes after 0s
+2026-10-20T09:55:18.265557Z  INFO proxd: Windows sandbox backend reconcile complete probed=1 orphaned_terminated=1
+LAUNCH label=X1.3-after-reconcile d=2 rc=0 host_ms=18079 setup_ms=5420 setup_rc=0 vms=0 err=
+X1.3-after-reconcile HH_FS arm=img rep=x1.3c /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+X1.3-after-reconcile HH_BLK arm=img rep=x1.3c write_cache=write_back discard_max=4294966784
+X1.3-after-reconcile HH_DISK arm=img rep=x1.3c dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=24 mount_ms=70
+X1.3-after-reconcile HH arm=img rep=x1.3c w=df used_kib=217512 avail_kib=7501264
+X1.3-after-reconcile HH arm=img rep=x1.3c w=w5_flock result=PASS_excluded
+X1.3-after-reconcile HH arm=img rep=x1.3c w=w5_fcntl_ofd result=PASS_excluded
+X1.3-after-reconcile HH arm=img rep=x1.3c w=w5_mkdirlock result=PASS_excluded
+X1.3-after-reconcile HH arm=img rep=x1.3c w=w5_atomic_reader result=PASS reads=1837854 bad=0
+X1.3-after-reconcile HH arm=img rep=x1.3c w=w5_relsymlink result=PASS
+X1.3-after-reconcile HH arm=img rep=x1.3c w=w5_unixsock_in_home result=PASS roundtrip=ok type=socket
+STEPRC label=X1.3-after-reconcile 0/None destroyed=True ok=True
+X1 acl_vm_aces_end=3
+NATIVE_RECIPE id=9dcc4cf7-219c-4a4d-a988-ef82f9b06b86
+IMGRETIRE label=loss-1-pre size=809500672
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=A-loss-img-1 d=1 rc=0 host_ms=56336 setup_ms=14465 setup_rc=0 vms=0 err=
+A-loss-img-1 HH_FS arm=img rep=loss1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-loss-img-1 HH_BLK arm=img rep=loss1 write_cache=write_back discard_max=4294966784
+A-loss-img-1 HH_DISK arm=img rep=loss1 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=111 fsck_rc=0 fsck_ms=6 mount_ms=45
+A-loss-img-1 HH arm=img rep=loss1 w=df used_kib=224168 avail_kib=7494608
+A-loss-img-1 HH arm=img rep=loss1 w=loss_written
+STEPRC label=A-loss-img-1 0/None destroyed=True ok=True
+LAUNCH label=B-loss-img-1 d=1 rc=0 host_ms=7056 setup_ms=5456 setup_rc=0 vms=0 err=
+B-loss-img-1 HH_FS arm=img rep=loss1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-loss-img-1 HH_BLK arm=img rep=loss1 write_cache=write_back discard_max=4294966784
+B-loss-img-1 HH_DISK arm=img rep=loss1 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=29 mount_ms=71
+B-loss-img-1 HH arm=img rep=loss1 w=df used_kib=224216 avail_kib=7494560
+B-loss-img-1 HH arm=img rep=loss1 w=loss_survived val=m40 dir=present
+STEPRC label=B-loss-img-1 0/None destroyed=True ok=True
+IMGRETIRE label=loss-2-pre size=775946240
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=A-loss-img-2 d=1 rc=0 host_ms=56347 setup_ms=14313 setup_rc=0 vms=0 err=
+A-loss-img-2 HH_FS arm=img rep=loss2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-loss-img-2 HH_BLK arm=img rep=loss2 write_cache=write_back discard_max=4294966784
+A-loss-img-2 HH_DISK arm=img rep=loss2 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=112 fsck_rc=0 fsck_ms=6 mount_ms=44
+A-loss-img-2 HH arm=img rep=loss2 w=df used_kib=224168 avail_kib=7494608
+A-loss-img-2 HH arm=img rep=loss2 w=loss_written
+STEPRC label=A-loss-img-2 0/None destroyed=True ok=True
+LAUNCH label=B-loss-img-2 d=1 rc=0 host_ms=6993 setup_ms=5402 setup_rc=0 vms=0 err=
+B-loss-img-2 HH_FS arm=img rep=loss2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-loss-img-2 HH_BLK arm=img rep=loss2 write_cache=write_back discard_max=4294966784
+B-loss-img-2 HH_DISK arm=img rep=loss2 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=59 mount_ms=54
+B-loss-img-2 HH arm=img rep=loss2 w=df used_kib=224216 avail_kib=7494560
+B-loss-img-2 HH arm=img rep=loss2 w=loss_survived val=m40 dir=present
+STEPRC label=B-loss-img-2 0/None destroyed=True ok=True
+NATRETIRE label=loss-1-pre
+CTL d=1 mode=off
+LAUNCH label=A-loss-native-1 d=1 rc=0 host_ms=130111 setup_ms=88079 setup_rc=0 vms=0 err=
+A-loss-native-1 HH_FS arm=native rep=loss1 9p 9p rw,relatime,aname=proxenos_mount_1,cache=5,access=client,msize=262144,trans=fd,rfd=3,wfd=3
+A-loss-native-1 HH arm=native rep=loss1 w=df used_kib=795711144 avail_kib=1156537684
+A-loss-native-1 HH arm=native rep=loss1 w=loss_written
+STEPRC label=A-loss-native-1 0/None destroyed=True ok=True
+LAUNCH label=B-loss-native-1 d=1 rc=0 host_ms=105678 setup_ms=103838 setup_rc=0 vms=0 err=
+B-loss-native-1 HH_FS arm=native rep=loss1 9p 9p rw,relatime,aname=proxenos_mount_1,cache=5,access=client,msize=262144,trans=fd,rfd=3,wfd=3
+B-loss-native-1 HH arm=native rep=loss1 w=df used_kib=795886136 avail_kib=1156362692
+B-loss-native-1 HH arm=native rep=loss1 w=loss_survived val=m40,m20,m10,m5,m2,m0 dir=present
+STEPRC label=B-loss-native-1 0/None destroyed=True ok=True
+IMGRETIRE label=w6sync-1-pre size=809500672
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=A-w6sync-1 d=1 rc=0 host_ms=27467 setup_ms=6971 setup_rc=0 vms=0 err=
+A-w6sync-1 HH_FS arm=img rep=w6s1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-w6sync-1 HH_BLK arm=img rep=w6s1 write_cache=write_back discard_max=4294966784
+A-w6sync-1 HH_DISK arm=img rep=w6s1 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=130 fsck_rc=0 fsck_ms=7 mount_ms=76
+A-w6sync-1 HH arm=img rep=w6s1 w=df used_kib=224156 avail_kib=7494620
+A-w6sync-1 HH arm=img rep=w6s1 w=w1_cold_cc ms=3613 rc=0
+A-w6sync-1 HH arm=img rep=w6s1 w=w1_cold_pi ms=6960 rc=0
+A-w6sync-1 HH arm=img rep=w6s1 w=w1_size files=19360 kib=632204 cache_kib=168492
+A-w6sync-1 HH arm=img rep=w6s1 w=w2_warm_cc ms=2080 rc=0
+A-w6sync-1 HH arm=img rep=w6s1 w=w2_warm_pi ms=4741 rc=0
+A-w6sync-1 HH_FS arm=img rep=w6s1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-w6sync-1 HH_BLK arm=img rep=w6s1 write_cache=write_back discard_max=4294966784
+A-w6sync-1 HH_DISK arm=img rep=w6s1 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=130 fsck_rc=0 fsck_ms=7 mount_ms=76
+A-w6sync-1 HH arm=img rep=w6s1 w=df used_kib=856408 avail_kib=6862368
+A-w6sync-1 HH arm=img rep=w6s1 w=w6_marker marker=65b94339-6af8-40fa-ab68-7813456069a5
+A-w6sync-1 HH arm=img rep=w6s1 w=w6_manA entries=21417 meta=a518255dbe0aca04 content=335a70d6afe6ccd3
+A-w6sync-1 HH arm=img rep=w6s1 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-65b94339-6af8-40fa-ab68-7813456
+A-w6sync-1 HH arm=img rep=w6s1 w=w6_tail_written
+A-w6sync-1 HH arm=img rep=w6s1 w=w6_sync ms=117 rc=0
+STEPRC label=A-w6sync-1 0/None,0/None destroyed=True ok=True
+LAUNCH label=B-w6sync-1 d=1 rc=0 host_ms=14134 setup_ms=5548 setup_rc=0 vms=0 err=
+B-w6sync-1 HH_FS arm=img rep=w6s1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-w6sync-1 HH_BLK arm=img rep=w6s1 write_cache=write_back discard_max=4294966784
+B-w6sync-1 HH_DISK arm=img rep=w6s1 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=70 mount_ms=63
+B-w6sync-1 HH arm=img rep=w6s1 w=df used_kib=862980 avail_kib=6855796
+B-w6sync-1 HH arm=img rep=w6s1 w=w6_tail_read val=65b94339-6af8-40fa-ab68-7813456069a5 u=65b94339-6af8-40fa-ab68-7813456069a5
+B-w6sync-1 HH arm=img rep=w6s1 w=w6_cred_read val={"proxy":"NOT-A-SECRET-proxy-65b94339-6af8-40fa-ab68-7813456069a5"}
+B-w6sync-1 HH arm=img rep=w6s1 w=w6_manB entries=21417 meta=e99fcbcbdffed6c0 content=335a70d6afe6ccd3
+B-w6sync-1 HH arm=img rep=w6s1 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-65b94339-6af8-40fa-ab68-7813456
+B-w6sync-1 HH_FS arm=img rep=w6s1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-w6sync-1 HH_BLK arm=img rep=w6s1 write_cache=write_back discard_max=4294966784
+B-w6sync-1 HH_DISK arm=img rep=w6s1 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=70 mount_ms=63
+B-w6sync-1 HH arm=img rep=w6s1 w=df used_kib=869468 avail_kib=6849308
+B-w6sync-1 HH arm=img rep=w6s1 w=resolve tool=claude ok=1
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_first_claude i=1 ms=5 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_claude i=2 ms=3 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_claude i=3 ms=4 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_claude i=4 ms=3 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_claude i=5 ms=4 rc=0
+B-w6sync-1 HH_VER arm=img claude 2.1.303 (Claude Code)
+B-w6sync-1 HH arm=img rep=w6s1 w=resolve tool=pi ok=1
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_first_pi i=1 ms=397 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_pi i=2 ms=378 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_pi i=3 ms=381 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_pi i=4 ms=380 rc=0
+B-w6sync-1 HH arm=img rep=w6s1 w=w3_rep_pi i=5 ms=377 rc=0
+B-w6sync-1 HH_VER arm=img pi 0.80.2
+STEPRC label=B-w6sync-1 0/None,0/None destroyed=True ok=True
+IMGRETIRE label=w6sync-2-pre size=1413480448
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=A-w6sync-2 d=1 rc=0 host_ms=35229 setup_ms=6834 setup_rc=0 vms=0 err=
+A-w6sync-2 HH_FS arm=img rep=w6s2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-w6sync-2 HH_BLK arm=img rep=w6s2 write_cache=write_back discard_max=4294966784
+A-w6sync-2 HH_DISK arm=img rep=w6s2 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=125 fsck_rc=0 fsck_ms=7 mount_ms=81
+A-w6sync-2 HH arm=img rep=w6s2 w=df used_kib=224172 avail_kib=7494604
+A-w6sync-2 HH arm=img rep=w6s2 w=w1_cold_cc ms=3778 rc=0
+A-w6sync-2 HH arm=img rep=w6s2 w=w1_cold_pi ms=14579 rc=0
+A-w6sync-2 HH arm=img rep=w6s2 w=w1_size files=19360 kib=632224 cache_kib=168496
+A-w6sync-2 HH arm=img rep=w6s2 w=w2_warm_cc ms=2156 rc=0
+A-w6sync-2 HH arm=img rep=w6s2 w=w2_warm_pi ms=4674 rc=0
+A-w6sync-2 HH_FS arm=img rep=w6s2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-w6sync-2 HH_BLK arm=img rep=w6s2 write_cache=write_back discard_max=4294966784
+A-w6sync-2 HH_DISK arm=img rep=w6s2 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=125 fsck_rc=0 fsck_ms=7 mount_ms=81
+A-w6sync-2 HH arm=img rep=w6s2 w=df used_kib=856456 avail_kib=6862320
+A-w6sync-2 HH arm=img rep=w6s2 w=w6_marker marker=33f42bd6-d2c1-4cf9-81ba-8659a1f60e6a
+A-w6sync-2 HH arm=img rep=w6s2 w=w6_manA entries=21417 meta=25fa4fda07b5510b content=b02e1948d359f1e0
+A-w6sync-2 HH arm=img rep=w6s2 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-33f42bd6-d2c1-4cf9-81ba-8659a1f
+A-w6sync-2 HH arm=img rep=w6s2 w=w6_tail_written
+A-w6sync-2 HH arm=img rep=w6s2 w=w6_sync ms=122 rc=0
+STEPRC label=A-w6sync-2 0/None,0/None destroyed=True ok=True
+LAUNCH label=B-w6sync-2 d=1 rc=0 host_ms=13701 setup_ms=5538 setup_rc=0 vms=0 err=
+B-w6sync-2 HH_FS arm=img rep=w6s2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-w6sync-2 HH_BLK arm=img rep=w6s2 write_cache=write_back discard_max=4294966784
+B-w6sync-2 HH_DISK arm=img rep=w6s2 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=71 mount_ms=78
+B-w6sync-2 HH arm=img rep=w6s2 w=df used_kib=863024 avail_kib=6855752
+B-w6sync-2 HH arm=img rep=w6s2 w=w6_tail_read val=33f42bd6-d2c1-4cf9-81ba-8659a1f60e6a u=33f42bd6-d2c1-4cf9-81ba-8659a1f60e6a
+B-w6sync-2 HH arm=img rep=w6s2 w=w6_cred_read val={"proxy":"NOT-A-SECRET-proxy-33f42bd6-d2c1-4cf9-81ba-8659a1f60e6a"}
+B-w6sync-2 HH arm=img rep=w6s2 w=w6_manB entries=21417 meta=ba91b5c57991d571 content=b02e1948d359f1e0
+B-w6sync-2 HH arm=img rep=w6s2 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-33f42bd6-d2c1-4cf9-81ba-8659a1f
+B-w6sync-2 HH_FS arm=img rep=w6s2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-w6sync-2 HH_BLK arm=img rep=w6s2 write_cache=write_back discard_max=4294966784
+B-w6sync-2 HH_DISK arm=img rep=w6s2 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=71 mount_ms=78
+B-w6sync-2 HH arm=img rep=w6s2 w=df used_kib=869512 avail_kib=6849264
+B-w6sync-2 HH arm=img rep=w6s2 w=resolve tool=claude ok=1
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_first_claude i=1 ms=5 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_claude i=2 ms=4 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_claude i=3 ms=4 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_claude i=4 ms=3 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_claude i=5 ms=3 rc=0
+B-w6sync-2 HH_VER arm=img claude 2.1.303 (Claude Code)
+B-w6sync-2 HH arm=img rep=w6s2 w=resolve tool=pi ok=1
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_first_pi i=1 ms=387 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_pi i=2 ms=380 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_pi i=3 ms=376 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_pi i=4 ms=381 rc=0
+B-w6sync-2 HH arm=img rep=w6s2 w=w3_rep_pi i=5 ms=382 rc=0
+B-w6sync-2 HH_VER arm=img pi 0.80.2
+STEPRC label=B-w6sync-2 0/None,0/None destroyed=True ok=True
+IMGRETIRE label=w6sync-3-pre size=1547698176
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=A-w6sync-3 d=1 rc=0 host_ms=26896 setup_ms=6594 setup_rc=0 vms=0 err=
+A-w6sync-3 HH_FS arm=img rep=w6s3 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-w6sync-3 HH_BLK arm=img rep=w6s3 write_cache=write_back discard_max=4294966784
+A-w6sync-3 HH_DISK arm=img rep=w6s3 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=121 fsck_rc=0 fsck_ms=6 mount_ms=74
+A-w6sync-3 HH arm=img rep=w6s3 w=df used_kib=224164 avail_kib=7494612
+A-w6sync-3 HH arm=img rep=w6s3 w=w1_cold_cc ms=3584 rc=0
+A-w6sync-3 HH arm=img rep=w6s3 w=w1_cold_pi ms=6670 rc=0
+A-w6sync-3 HH arm=img rep=w6s3 w=w1_size files=19360 kib=632212 cache_kib=168492
+A-w6sync-3 HH arm=img rep=w6s3 w=w2_warm_cc ms=2138 rc=0
+A-w6sync-3 HH arm=img rep=w6s3 w=w2_warm_pi ms=4698 rc=0
+A-w6sync-3 HH_FS arm=img rep=w6s3 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+A-w6sync-3 HH_BLK arm=img rep=w6s3 write_cache=write_back discard_max=4294966784
+A-w6sync-3 HH_DISK arm=img rep=w6s3 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=121 fsck_rc=0 fsck_ms=6 mount_ms=74
+A-w6sync-3 HH arm=img rep=w6s3 w=df used_kib=856428 avail_kib=6862348
+A-w6sync-3 HH arm=img rep=w6s3 w=w6_marker marker=dea91d2c-a680-463d-8387-eaf9d793de81
+A-w6sync-3 HH arm=img rep=w6s3 w=w6_manA entries=21417 meta=f2ff42c0bec867e2 content=856bc247e63f215d
+A-w6sync-3 HH arm=img rep=w6s3 w=w6_manA_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-dea91d2c-a680-463d-8387-eaf9d79
+A-w6sync-3 HH arm=img rep=w6s3 w=w6_tail_written
+A-w6sync-3 HH arm=img rep=w6s3 w=w6_sync ms=154 rc=0
+STEPRC label=A-w6sync-3 0/None,0/None destroyed=True ok=True
+LAUNCH label=B-w6sync-3 d=1 rc=0 host_ms=13927 setup_ms=5440 setup_rc=0 vms=0 err=
+B-w6sync-3 HH_FS arm=img rep=w6s3 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-w6sync-3 HH_BLK arm=img rep=w6s3 write_cache=write_back discard_max=4294966784
+B-w6sync-3 HH_DISK arm=img rep=w6s3 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=83 mount_ms=76
+B-w6sync-3 HH arm=img rep=w6s3 w=df used_kib=862996 avail_kib=6855780
+B-w6sync-3 HH arm=img rep=w6s3 w=w6_tail_read val=dea91d2c-a680-463d-8387-eaf9d793de81 u=dea91d2c-a680-463d-8387-eaf9d793de81
+B-w6sync-3 HH arm=img rep=w6s3 w=w6_cred_read val={"proxy":"NOT-A-SECRET-proxy-dea91d2c-a680-463d-8387-eaf9d793de81"}
+B-w6sync-3 HH arm=img rep=w6s3 w=w6_manB entries=21417 meta=551705ac533a356d content=856bc247e63f215d
+B-w6sync-3 HH arm=img rep=w6s3 w=w6_manB_cred mode=600 link=../.claude/.credentials.json marker={"proxy":"NOT-A-SECRET-proxy-dea91d2c-a680-463d-8387-eaf9d79
+B-w6sync-3 HH_FS arm=img rep=w6s3 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+B-w6sync-3 HH_BLK arm=img rep=w6s3 write_cache=write_back discard_max=4294966784
+B-w6sync-3 HH_DISK arm=img rep=w6s3 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=83 mount_ms=76
+B-w6sync-3 HH arm=img rep=w6s3 w=df used_kib=869484 avail_kib=6849292
+B-w6sync-3 HH arm=img rep=w6s3 w=resolve tool=claude ok=1
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_first_claude i=1 ms=5 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_claude i=2 ms=4 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_claude i=3 ms=3 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_claude i=4 ms=3 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_claude i=5 ms=4 rc=0
+B-w6sync-3 HH_VER arm=img claude 2.1.303 (Claude Code)
+B-w6sync-3 HH arm=img rep=w6s3 w=resolve tool=pi ok=1
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_first_pi i=1 ms=396 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_pi i=2 ms=392 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_pi i=3 ms=390 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_pi i=4 ms=385 rc=0
+B-w6sync-3 HH arm=img rep=w6s3 w=w3_rep_pi i=5 ms=381 rc=0
+B-w6sync-3 HH_VER arm=img pi 0.80.2
+STEPRC label=B-w6sync-3 0/None,0/None destroyed=True ok=True
+IMGRETIRE label=w8a-1-pre size=1480589312
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=W8a-1 d=1 rc=0 host_ms=35920 setup_ms=14546 setup_rc=0 vms=0 err=
+W8a-1 HH_FS arm=img rep=w8a-1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+W8a-1 HH_BLK arm=img rep=w8a-1 write_cache=write_back discard_max=4294966784
+W8a-1 HH_DISK arm=img rep=w8a-1 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=125 fsck_rc=0 fsck_ms=6 mount_ms=77
+W8a-1 HH arm=img rep=w8a-1 w=df used_kib=224156 avail_kib=7494620
+W8a-1 HH arm=img rep=w8a-1 w=w1_cold_cc ms=3677 rc=0
+W8a-1 HH arm=img rep=w8a-1 w=w1_cold_pi ms=14587 rc=0
+W8a-1 HH arm=img rep=w8a-1 w=w1_size files=19360 kib=632204 cache_kib=168492
+W8a-1 HH_FS arm=img rep=w8a-1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+W8a-1 HH_BLK arm=img rep=w8a-1 write_cache=write_back discard_max=4294966784
+W8a-1 HH_DISK arm=img rep=w8a-1 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=125 fsck_rc=0 fsck_ms=6 mount_ms=77
+W8a-1 HH arm=img rep=w8a-1 w=df used_kib=856356 avail_kib=6862420
+W8a-1 HH arm=img rep=w8a-1 w=w8a_interrupt state=mid_install
+STEPRC label=W8a-1 0/None,0/None destroyed=True ok=True
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm token=off
+LAUNCH label=W8a-1-fsckn d=1 rc=0 host_ms=8747 setup_ms=6913 setup_rc=0 vms=0 err=
+W8a-1-fsckn HH_FS arm=fsckn rep=fsckn tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+W8a-1-fsckn HH_BLK arm=fsckn rep=fsckn write_cache=write_back discard_max=4294966784
+W8a-1-fsckn HH arm=fsckn rep=fsckn w=df used_kib=213724 avail_kib=834852
+W8a-1-fsckn HH arm=fsckn rep=W8a-1-fsckn w=fsckn fsck_rc=0 result=PASS
+W8a-1-fsckn HH_FSCKN Feature orphan_present is set but orphan file is clean.
+W8a-1-fsckn HH_FSCKN Clear? no
+W8a-1-fsckn HH_FSCKN 
+W8a-1-fsckn HH_FSCKN /dev/sdb: 12/524288 files (0.0% non-contiguous), 59023/2097152 blocks
+STEPRC label=W8a-1-fsckn 0/None destroyed=True ok=True
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=W8a-1-rec d=1 rc=0 host_ms=22831 setup_ms=5388 setup_rc=0 vms=0 err=
+W8a-1-rec HH_FS arm=img rep=w8a-1 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+W8a-1-rec HH_BLK arm=img rep=w8a-1 write_cache=write_back discard_max=4294966784
+W8a-1-rec HH_DISK arm=img rep=w8a-1 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=77 mount_ms=59
+W8a-1-rec HH arm=img rep=w8a-1 w=df used_kib=642632 avail_kib=7076144
+W8a-1-rec HH arm=img rep=w8a-1 w=w8r_state bin_pi=absent files=19256
+W8a-1-rec HH arm=img rep=w8a-1 w=w8r_npmls ms=252 rc=0
+W8a-1-rec HH arm=img rep=w8a-1 w=w8r_cacheverify ms=238 rc=0
+W8a-1-rec HH arm=img rep=w8a-1 w=w8r_reinstall ms=14537 rc=0
+W8a-1-rec HH_LOG 
+W8a-1-rec HH_LOG changed 140 packages in 14s
+W8a-1-rec HH arm=img rep=w8a-1 w=resolve tool=pi ok=1
+W8a-1-rec HH arm=img rep=w8a-1 w=w8r_runs rc=0
+STEPRC label=W8a-1-rec 0/None destroyed=True ok=True
+IMGRETIRE label=w8a-2-pre size=1279262720
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=W8a-2 d=1 rc=0 host_ms=27636 setup_ms=6507 setup_rc=0 vms=0 err=
+W8a-2 HH_FS arm=img rep=w8a-2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+W8a-2 HH_BLK arm=img rep=w8a-2 write_cache=write_back discard_max=4294966784
+W8a-2 HH_DISK arm=img rep=w8a-2 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=123 fsck_rc=0 fsck_ms=7 mount_ms=56
+W8a-2 HH arm=img rep=w8a-2 w=df used_kib=224168 avail_kib=7494608
+W8a-2 HH arm=img rep=w8a-2 w=w1_cold_cc ms=3577 rc=0
+W8a-2 HH arm=img rep=w8a-2 w=w1_cold_pi ms=14379 rc=0
+W8a-2 HH arm=img rep=w8a-2 w=w1_size files=19360 kib=632220 cache_kib=168492
+W8a-2 HH_FS arm=img rep=w8a-2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+W8a-2 HH_BLK arm=img rep=w8a-2 write_cache=write_back discard_max=4294966784
+W8a-2 HH_DISK arm=img rep=w8a-2 dev=/dev/sdb guest=/harness mode=new mkfs_rc=0 mkfs_ms=123 fsck_rc=0 fsck_ms=7 mount_ms=56
+W8a-2 HH arm=img rep=w8a-2 w=df used_kib=856384 avail_kib=6862392
+W8a-2 HH arm=img rep=w8a-2 w=w8a_interrupt state=mid_install
+STEPRC label=W8a-2 0/None,0/None destroyed=True ok=True
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm token=off
+LAUNCH label=W8a-2-fsckn d=1 rc=0 host_ms=8612 setup_ms=6841 setup_rc=0 vms=0 err=
+W8a-2-fsckn HH_FS arm=fsckn rep=fsckn tmpfs tmpfs rw,nosuid,nodev,relatime,size=1048576k
+W8a-2-fsckn HH_BLK arm=fsckn rep=fsckn write_cache=write_back discard_max=4294966784
+W8a-2-fsckn HH arm=fsckn rep=fsckn w=df used_kib=213724 avail_kib=834852
+W8a-2-fsckn HH arm=fsckn rep=W8a-2-fsckn w=fsckn fsck_rc=0 result=PASS
+W8a-2-fsckn HH_FSCKN Feature orphan_present is set but orphan file is clean.
+W8a-2-fsckn HH_FSCKN Clear? no
+W8a-2-fsckn HH_FSCKN 
+W8a-2-fsckn HH_FSCKN /dev/sdb: 12/524288 files (0.0% non-contiguous), 59023/2097152 blocks
+STEPRC label=W8a-2-fsckn 0/None destroyed=True ok=True
+CTL d=1 mode=on image=C:\Users\Public\proxenos-hi\state\h\AppData\Local\proxenos-recipes\5049c0de-0000-4000-8000-000000000001\harness_image.vhdx dev=/dev/sdb lazy=1 lock=on lockopen=r ace=vm
+LAUNCH label=W8a-2-rec d=1 rc=0 host_ms=23092 setup_ms=5536 setup_rc=0 vms=0 err=
+W8a-2-rec HH_FS arm=img rep=w8a-2 /dev/sdb ext4 rw,nosuid,nodev,relatime,errors=remount-ro
+W8a-2-rec HH_BLK arm=img rep=w8a-2 write_cache=write_back discard_max=4294966784
+W8a-2-rec HH_DISK arm=img rep=w8a-2 dev=/dev/sdb guest=/harness mode=old fsck_rc=0 fsck_ms=66 mount_ms=56
+W8a-2-rec HH arm=img rep=w8a-2 w=df used_kib=642660 avail_kib=7076116
+W8a-2-rec HH arm=img rep=w8a-2 w=w8r_state bin_pi=absent files=19256
+W8a-2-rec HH arm=img rep=w8a-2 w=w8r_npmls ms=235 rc=0
+W8a-2-rec HH arm=img rep=w8a-2 w=w8r_cacheverify ms=234 rc=0
+W8a-2-rec HH arm=img rep=w8a-2 w=w8r_reinstall ms=14719 rc=0
+W8a-2-rec HH_LOG 
+W8a-2-rec HH_LOG changed 140 packages in 15s
+W8a-2-rec HH arm=img rep=w8a-2 w=resolve tool=pi ok=1
+W8a-2-rec HH arm=img rep=w8a-2 w=w8r_runs rc=0
+STEPRC label=W8a-2-rec 0/None destroyed=True ok=True
+proxd d=2 pid=18620 killed
+FEAS_DONE 2026-10-20T03:06:16-07:00

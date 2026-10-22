@@ -29,10 +29,42 @@ deployment-authored snapshot file (re-read on SIGHUP; the service never
 writes it). Restart ⇒ deny-all until re-fed by the deploy channel. The
 operational event stream (JSONL) is deployment-configurable; a strict-ZDR
 deployment ships it off-box or disables it. Disabling it is only half the
-mitigation, because every event is also traced: slot-attributed events (the
-ones naming a tenant `root_pub_hash`) trace at `debug` and so stay off a
-journal under the default `info` filter, but a deployment that raises
-`RUST_LOG` to `debug` puts the paying roster on disk with the sink unset.
+mitigation, because every event is also traced. The journal subscriber
+(`src/logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move:
+below `error`, only agora's own targets reach it (an allow-list; iroh and its
+network stack write peer addresses into their own warnings); no line prints a
+span's fields (iroh's `conn` span carries the client's IP and port); and a
+line prints only the fields named in `JOURNAL_FIELDS`, an allow-list of
+identity-free names (counts, outcomes, agora's own configuration and its own
+`coordinator_id`). A device or slot id (`peer`, `endpoint_id`, `slot`, …) is
+never listed, so it is never printed, and neither is a field a future line
+adds until someone lists it. Access events also trace at `debug`. Changing
+any of this is a rebuild: there is no runtime override, by design (the
+identifying build for the operator's own relays is release-readiness T8.6's).
+
+**The box clock must be synced before agora starts.** Every install verifies
+each member cert against this box's clock. That check refuses:
+- a cert whose `not_after` has passed;
+- since release-readiness T8.3, a cert expiring beyond the 90-day
+  remaining-life ceiling (plus the one-day clock-skew allowance) past the
+  clock.
+
+A clock far behind, such as a boot that reads 1970 before time sync, or far
+ahead, therefore drops every member at the boot install. Unlike a seat, agora
+does not re-verify when its clock corrects (`owed/release-readiness/t8/03`),
+and no member can deliver a fix, because every member channel into it is
+membership-gated: the coordinator closes a non-member, and a boot-seeded slot
+never warms. Recovery is one of two things:
+- restart agora once the clock is synced;
+- deploy a boot file with a GREATER epoch, then SIGHUP.
+
+A SIGHUP of the same file does nothing: identical bytes are already current.
+The box contract that prevents this:
+- agora's system unit orders `After=` and `Wants=time-sync.target`;
+- a wait unit is enabled, so that the target means "synced":
+  `systemd-time-wait-sync.service` for systemd-timesyncd, or
+  `chrony-wait.service` for chrony. Without one, `time-sync.target` is
+  reached before the clock syncs.
 
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because

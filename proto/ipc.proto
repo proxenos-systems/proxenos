@@ -138,6 +138,12 @@ message ClientFrame {
     // SystemMetadata-gated, LOCAL (the tag-99 rule: absent from the a2a
     // vocabulary), RAM+file only, never a dial.
     SshKnownHostsRequest ssh_known_hosts = 103;
+    // ---- release-readiness T13 (0268: in-place recipe update) ----
+    // RecipeManage-gated like 80-84. Updates the recipe `recipe.id` names IN
+    // PLACE: the id is kept, the descriptor replaced, `recipe.updated`
+    // appended. Compare-and-swap on the revision the caller loaded: a
+    // mismatch refuses (bad_request) with no write.
+    UpdateRecipeRequest update_recipe = 104;
   }
 }
 
@@ -220,6 +226,8 @@ message ServerFrame {
     // wire-significant, and 100/101 stay where every client expects them.
     SshDialResponse ssh_dial = 102;
     SshKnownHostsResponse ssh_known_hosts = 103;
+    // ---- release-readiness T13 (0268: in-place recipe update) ----
+    UpdateRecipeResponse update_recipe = 104;
   }
 }
 
@@ -1218,7 +1226,32 @@ message RemoveRecipeRequest {
   string capability_id = 1;
   string recipe_id = 2;
 }
-message RemoveRecipeResponse {}
+message RemoveRecipeResponse {
+  // release-readiness T13 (0268 R-8): the removed recipe's harness folder,
+  // `<collection>/<recipe id>/harness`, when proxd's collection holds one.
+  // The daemon never deletes it, and no later recipe reaches it (except a
+  // re-seeded default, which carries the same fixed id). Empty = none.
+  string kept_harness_folder = 1;
+}
+
+// release-readiness T13 (0268): update a recipe IN PLACE. `recipe.id` names
+// the target (REQUIRED, never changed). `expected_content_hash` is the
+// `content_hash` of the descriptor the caller loaded (REQUIRED): the update
+// applies only while the stored bytes still hash to it, so a save made from a
+// stale load, or by a client whose decode dropped a field it does not know,
+// is refused instead of silently resetting what it did not see. Get/List
+// responses deliberately carry no hash: a client computes it over the
+// descriptor it decoded. The same writer-door rules as RegisterRecipe apply.
+// A descriptor byte-equal to the stored one writes nothing and appends no row.
+message UpdateRecipeRequest {
+  string capability_id = 1;
+  proxenos.recipes.v1.HarnessRecipeProto recipe = 2;
+  string expected_content_hash = 3;
+}
+message UpdateRecipeResponse {
+  // The new revision (the unchanged one for a no-op update).
+  string recipe_content_hash = 1;
+}
 
 message ListRecipesRequest {
   string capability_id = 1;

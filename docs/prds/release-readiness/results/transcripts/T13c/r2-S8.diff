@@ -1,0 +1,13 @@
+diff --git a/.claude/r2-pristine/crates/proxenos-kernel/src/dispatch/recipes.rs b/crates/proxenos-kernel/src/dispatch/recipes.rs
+index 5ff6dcf3..ca055875 100644
+--- a/.claude/r2-pristine/crates/proxenos-kernel/src/dispatch/recipes.rs
++++ b/crates/proxenos-kernel/src/dispatch/recipes.rs
+@@ -632,7 +632,7 @@ pub(crate) async fn handle_launch_recipe(
+                 })
+                 .await?;
+             }
+-            Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
++            Err(_) => {}
+         }
+         Ok(())
+     })

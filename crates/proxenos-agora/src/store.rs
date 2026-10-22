@@ -295,10 +295,11 @@ impl AgoraState {
             if empty && !candidate.contains(&peer) {
                 let reason =
                     "publisher not included in the snapshot filling an empty set".to_string();
+                // No `peer`: an endpoint id at `warn` reaches the journal under
+                // the default filter (future/0188).
                 tracing::warn!(
                     target: "agora",
                     source = %source,
-                    peer = %proxenos_types::hex(&peer),
                     epoch = candidate.epoch(),
                     "snapshot_rejected"
                 );
@@ -442,7 +443,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: u64::MAX,
+            not_after_unix: crate::boot::now_unix() + 30 * 86_400,
             format_version: 0, // stamped by mint
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint

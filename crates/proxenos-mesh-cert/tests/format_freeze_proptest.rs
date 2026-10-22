@@ -37,9 +37,10 @@ use proxenos_mesh_cert::{
     AuthorizedSet, CERT_DOMAIN_LABEL_V3, CapabilityEnvelope, CapabilityEnvelopePayload,
     CapabilityKey, CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS,
     ENVELOPE_MAX_VALIDITY_SECS, ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
-    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, RelayEntry,
-    RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
-    SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
+    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MEMBER_CERT_CLOCK_SKEW_SECS,
+    MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, RelayVoucher,
+    RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION, SignedSnapshot,
+    SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
     VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
     external_cert_signing_bytes, is_canonical_device_uuid, mint_envelope, mint_voucher,
     verify_cert, verify_envelope, verify_voucher,
@@ -743,5 +744,92 @@ proptest! {
             .expect("a well-shaped mint inside the window must verify");
         prop_assert_eq!(verified.root_pub_sec1(), root_pub_sec1.as_slice());
         prop_assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+    }
+}
+
+// =============================================================================
+// The member-cert remaining-life ceiling (release-readiness T8.3) — the
+// property twin of the freeze table's boundary rows. Over arbitrary
+// `(now, not_after)`, biased toward the boundary and the u64 edges:
+// `verify_cert` admits ⇔ `now ≤ not_after` and `not_after ≤ now + N1 + S`
+// (the sum saturating to "no bound"); a refusal for the ceiling names it and
+// carries its inputs; and a snapshot's heal predicate is true exactly when the
+// dropped cert would pass the ceiling at that clock and has not expired.
+// =============================================================================
+
+const CEILING: u64 = MEMBER_CERT_MAX_REMAINING_LIFE_SECS + MEMBER_CERT_CLOCK_SKEW_SECS;
+
+fn ceiling_clock() -> impl Strategy<Value = u64> {
+    prop_oneof![
+        Just(0u64),
+        Just(u64::MAX),
+        (u64::MAX - 2 * CEILING)..=u64::MAX,
+        (NOW - 2 * CEILING)..(NOW + 2 * CEILING),
+        any::<u64>(),
+    ]
+}
+
+/// `not_after` near `now + CEILING` (either side), near `now`, or arbitrary.
+fn ceiling_case() -> impl Strategy<Value = (u64, u64)> {
+    (ceiling_clock(), -3i64..=3i64, 0u8..3u8, any::<u64>()).prop_map(|(now, delta, shape, raw)| {
+        let not_after = match shape {
+            0 => now.saturating_add(CEILING).saturating_add_signed(delta),
+            1 => now.saturating_add_signed(delta),
+            _ => raw,
+        };
+        (now, not_after)
+    })
+}
+
+fn ceiling_root() -> &'static MeshRoot {
+    static ROOT: std::sync::OnceLock<MeshRoot> = std::sync::OnceLock::new();
+    ROOT.get_or_init(MeshRoot::generate)
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn ceiling_admits_exactly_the_ruled_range((now, not_after) in ceiling_case()) {
+        let root = ceiling_root();
+        let mut p = member_payload(MEMBER_A, "00000000-0000-4000-8000-0000000000c9");
+        p.not_after_unix = not_after;
+        let cert = root.mint(p).unwrap();
+        let got = verify_cert(&cert, &root.root_public_sec1(), now, VerifierPolicy::AllowDevSoftware)
+            .map(|_| ());
+        let within = now.checked_add(CEILING).is_none_or(|c| not_after <= c);
+        let want = if not_after < now {
+            Err(CertError::Expired)
+        } else if !within {
+            Err(CertError::RemainingLifeExceedsCeiling { not_after_unix: not_after, now_unix: now })
+        } else {
+            Ok(())
+        };
+        prop_assert_eq!(got, want);
+    }
+
+    #[test]
+    fn heal_due_is_the_ceiling_at_that_clock(
+        (now, not_after) in ceiling_case(),
+        later in ceiling_clock(),
+    ) {
+        let root = ceiling_root();
+        let mut p = member_payload(MEMBER_A, "00000000-0000-4000-8000-0000000000ca");
+        p.not_after_unix = not_after;
+        let cert = root.mint(p).unwrap();
+        let snapshot = root.sign_snapshot(1, &[cert], &[]).unwrap();
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let ceiling_dropped =
+            not_after >= now && now.checked_add(CEILING).is_some_and(|c| not_after > c);
+        let passes_later =
+            later <= not_after && later.checked_add(CEILING).is_none_or(|c| not_after <= c);
+        prop_assert_eq!(set.ceiling_heal_due(later), ceiling_dropped && passes_later);
+        prop_assert_eq!(set.contains(&MEMBER_A), not_after >= now && !ceiling_dropped);
     }
 }

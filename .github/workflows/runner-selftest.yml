@@ -57,9 +57,11 @@ jobs:
       - name: Resolve the latest CI guest image (avf)
         # The runner box has no container engine (deliberately), so the avf
         # self-test embeds the REAL image the guest-image-macos producer job
-        # built on the last main push — the same artifact class every seat's
-        # bundle embeds. The artifact has 1-day retention: dispatch this
-        # within a day of a main push, or re-run the producer first. No gh
+        # built on the last ci.yml dispatch on main — the same artifact class
+        # every seat's bundle embeds. Producers run on demand since 2026-10-14
+        # (a push builds none). The artifact has 1-day retention: dispatch
+        # this within a day of `gh workflow run ci.yml --ref main`, or re-run
+        # the producer first. No gh
         # on the box (no-PAT posture) — plain curl with the job token.
         #
         # PROVENANCE, not name (PR #277 review found the defect in both
@@ -68,9 +70,10 @@ jobs:
         # `?name=` artifact list is newest-first across ALL runs, so any
         # run uploading an artifact of this name would win it, and this
         # image then boots in a real VM the suite execs into. Resolve the
-        # RUN first — newest fully-green ci.yml run pushed to main (a fork
-        # cannot push to main; whole-run success implies the producer job
-        # succeeded) — then take that run's artifact by name, run-SCOPED.
+        # RUN first — newest fully-green ci.yml workflow_dispatch run on main
+        # (only a collaborator with write access can dispatch, and the ref is
+        # main; whole-run success implies the producer job succeeded) — then
+        # take that run's artifact by name, run-SCOPED.
         # Fail closed if either step is ambiguous.
         if: inputs.avf
         id: resolve_guest
@@ -89,13 +92,14 @@ jobs:
               repo,
               workflow_id: "ci.yml",
               branch: "main",
-              event: "push",
+              event: "workflow_dispatch",
               status: "success",
               per_page: 1,
             });
             if (!Array.isArray(runs.workflow_runs) || runs.workflow_runs.length !== 1) {
               core.setFailed(
-                "expected exactly one latest fully-green ci.yml run on main; " +
+                "expected exactly one latest fully-green ci.yml dispatch run on main " +
+                "(gh workflow run ci.yml --ref main); " +
                 `API returned ${runs.workflow_runs?.length ?? "no"}`,
               );
               return;
@@ -108,7 +112,7 @@ jobs:
             }
             const runErrors = [];
             if (run.head_branch !== "main") runErrors.push(`head_branch=${JSON.stringify(run.head_branch)}`);
-            if (run.event !== "push") runErrors.push(`event=${JSON.stringify(run.event)}`);
+            if (run.event !== "workflow_dispatch") runErrors.push(`event=${JSON.stringify(run.event)}`);
             if (run.status !== "completed") runErrors.push(`status=${JSON.stringify(run.status)}`);
             if (run.conclusion !== "success") runErrors.push(`conclusion=${JSON.stringify(run.conclusion)}`);
             if (run.path !== expectedWorkflowPath) runErrors.push(`path=${JSON.stringify(run.path)}`);

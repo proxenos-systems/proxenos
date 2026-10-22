@@ -89,9 +89,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
-  byzantion/5.4 — an inbound coord publish that installs is the seat's own
-  trust-state transition, the SAME kinds); payload growth is append-only
+  `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
+  joined at byzantion/5.4 — an inbound coord publish that installs is the
+  seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
+  release-readiness T8.3: the seat's same-epoch ceiling heal, installed rows
+  only); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -164,8 +166,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `agent.request` and `agent.connection_closed`, gortyn/3.2 — parsed request
   metadata and connection termination, never protocol bodies). gortyn/phase-6
   added NO kind (the total stays 60): it appended fields to `grant.allowed`
-  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet). New
-  kinds extend the registry; they never rename or renumber.
+  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet) → **61** (+1
+  `recipe.updated`, release-readiness T13: the diff of an in-place recipe update; no verdict
+  field). New kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
   all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
@@ -173,7 +176,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `MountRealization`) carry `repeated MountRecordProto`, the proto file's ONE
   marker-less shared sub-record — NOT a payload, so no new kind (the registered
   count stays 51). The `realization` strings (`bind` | `virtiofs` | `9p` |
-  `tmpfs`) and `role` strings (`workspace` | `harness`) are append-only
+  `tmpfs` | `image`; `image` is the harness image on both carrying payloads,
+  `host_path` the image file, `read_write` true) and `role` strings (`workspace` | `harness`) are append-only
   discriminants. `DaemonSocket`/`InferenceSocket`/`AgentSocket` (gortyn/3.2)
   are channels, not filesystem mounts — never recorded (pinned by
   `mount_records_maps_binds_and_tmpfs_and_skips_channels`). Legacy blobs decode
@@ -510,7 +514,11 @@ See also `docs/architecture/capabilities.md`,
   mode-switching RPC, the tag-91 contract verbatim: every refusal answers in
   RPC mode before any switch; `SshKnownHosts`=103 — the `KnownHostsCommand`
   read of the pin store, `SystemMetadata`-gated like the local audit read, a
-  LOCAL read absent from the a2a vocabulary; full text in the mesh section).
+  LOCAL read absent from the a2a vocabulary; full text in the mesh section);
+  **release-readiness T13's in-place recipe update occupies 104**
+  (`UpdateRecipe`=104 — `RecipeManage`-gated like 80–84, a compare-and-swap on
+  the content hash the caller loaded, appending `recipe.updated`; full text in
+  the recipe section).
   The network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
@@ -613,9 +621,18 @@ See also `docs/architecture/capabilities.md`,
   append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
-  `SandboxSpecProto.recipe_content_hash = 11`, `RecipeProto.agent_brokering = 25`
+  release-readiness harness image's `MountProto.harness_image = 6`
+  (`HarnessImageMountProto { image, guest }`: persisted spec only; the raw create
+  door refuses it, so only `recipe_launch` produces one) —
+  `SandboxSpecProto.recipe_content_hash = 11`, `SandboxSpecProto.recipe_id = 12`
+  (release-readiness T13) — launch-established provenance like field 11: only
+  `recipe_launch` sets it, and the raw create door clears both before the shared core;
+  the approval sheet looks a sandbox's recipe up by it — `RecipeProto.agent_brokering = 25`
   after `reserved 15 to 24`, `SandboxCreatedPayload.recipe_content_hash = 9`,
-  `RecipeLaunchedPayload.recipe_content_hash = 8`, and the metadata READ
+  `RecipeLaunchedPayload.recipe_content_hash = 8`, release-readiness T13's
+  `RecipeRegisteredPayload.recipe_content_hash = 4` / `kind_requested = 5`,
+  `RecipeLaunchedPayload.kind_requested = 9` and `RecipeRemovedPayload.recipe_content_hash = 3`,
+  and the metadata READ
   `SandboxSummary.recipe_content_hash = 13` — a read-time projection of the
   spec BLOB's field 11 on List and Get, never a column, empty for raw
   creates; pinned by `sandbox_summary_carries_the_recipe_hash_on_get_and_list`
@@ -995,8 +1012,14 @@ See also `docs/architecture/sandboxing.md`,
   the handshake position by `ready_frame_precedes_client_files_and_client_files_precede_exec`).
   gortyn/6.2 added `agent_refusal_notice = 18` (daemon → entrypoint; the VM
   tiers' refusal notice, the next bullet; pinned by
-  `agent_refusal_notice_frame_round_trips_and_pins_tag_18`). New variants
-  extend the oneof with new tag numbers from 19+; never renumber.
+  `agent_refusal_notice_frame_round_trips_and_pins_tag_18`). The
+  release-readiness harness image added `flush_request = 19` (daemon →
+  entrypoint: `syncfs` every harness-image mount; carries a `flush_id`) and
+  `flush_reply = 20` (entrypoint → daemon: the same `flush_id` and the outcome;
+  a reply whose id is not the pending one is ignored), sent only when the spec
+  carries a harness image, before a stop's kill. The guest's error text is
+  length-bounded and logged escaped, never parsed. New variants extend the
+  oneof with new tag numbers from 21+; never renumber.
 - **The refusal notice says why, and nothing else (gortyn/6.2).** The ssh-agent
   protocol's FAILURE carries no text, so a sandbox learns why the local agent
   door refused it from ONE file, `/run/proxenos/agent-refusal`, on every tier
@@ -1074,32 +1097,44 @@ See also `docs/architecture/sandboxing.md`,
   fixed location — `cgroup_fs_path_for_pid`, which resolves to the familiar path
   for a root daemon. `with_systemd(host_uid != 0)` is persisted into container
   state so create AND delete/kill select the same manager. **Rootless is the
-  default posture and root is the explicit, auto-detected fallback (ADR 0008).**
-  Mode selection is automatic from `host_uid`; the shipped deployment runs `proxd`
-  as a non-root user. Root stays first-class (same coverage, same invariants) as
-  the supported choice for hosts lacking `systemd --user` or the landlock-ABI
-  floor. The operator-facing mode/guarantee reporting + degraded-host
-  warn/ack/fallback behaviour is a pre-release step
-  (release-engineering-followups.md).
-- **A root daemon mounts the rootfs read-only; a rootless daemon relies on
-  landlock.** `oci_spec::build_root(rootfs, host_uid == 0)` sets OCI
-  `root.readonly` only for a root daemon. youki 0.6.0's root RO-remount drops the
-  source mount's kernel-locked `nosuid`/`nodev`/atime flags, which EPERMs in a
-  user namespace — so a rootless daemon cannot mount-RO the rootfs and instead
-  relies SOLELY on the entrypoint's landlock RO partitioning
-  (`apply_landlock_from_env`, applied unconditionally before any exec, fail-closed
-  on error AND on `NotEnforced`-with-writable-rootfs). This makes rootless
-  rootfs-RO **landlock-ABI-dependent**: full parity with mount-RO requires landlock
-  `AccessFs::Truncate` (ABI 3 / kernel ≥ 6.2); on kernels 5.19–6.1 a `truncate()`
-  on a "read-only" rootfs file is NOT denied. A root daemon keeps BOTH layers
-  (mount-RO is the kernel-VFS primitive; landlock is defence-in-depth); a rootless
-  daemon's headline rootfs-RO is the landlock primitive alone, hence
-  landlock-ABI-dependent. Per ADR 0008 (rootless-default) the **baseline rootfs-RO
-  primitive is landlock**; rootless runs below kernel 6.2 with the truncate
-  residual surfaced (not hard-refused), and a host with no landlock at all falls
-  back to root or requires an explicit acknowledgement — never a silent unconfined
-  run (the entrypoint's `NotEnforced && !rootfs_is_read_only()` check enforces the
-  latter at runtime today; the operator-facing reporting is a pre-release step).
+  shipped posture (ADR 0008); root mode is unsupported for this release**
+  (operator, 2026-10-15). Mode selection stays automatic from `host_uid`, and a
+  root daemon WARNs at every start that root is unsupported. The daemon logs the
+  active mode and guarantee once per start (`host_posture::Posture::log`), and
+  `proxenos-doctor sandbox` prints the same report from the same source. A host
+  where a probed prerequisite for its mode is missing refuses `create` with
+  `unavailable` naming the fix, before anything is allocated
+  (`host_posture::classify`); the AppArmor userns restriction is labelled after a
+  failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
+  causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
+  ADR 0038).** Without `allow_container = true` under `[sandbox]` in
+  `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
+  shared registry door, after the capability checks, naming the key, the file and
+  `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
+  container row are untouched, and the refusal is never a silent upgrade to the VM tier.
+  With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
+  the daemon runs as root, since root mode is unsupported whatever the tier), and the
+  container caveats move to `proxenos-doctor sandbox`, which prints the rule without
+  reading the file.
+- **The sandbox rootfs is a read-only mount in both modes, with Landlock
+  beneath it.** A root daemon sets OCI `root.readonly`
+  (`oci_spec::build_root`). A rootless daemon cannot: youki 0.6.0's root
+  remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) does not restate the source
+  mount's kernel-locked `nosuid`/`nodev`, so it EPERMs in a user namespace
+  wherever the base image sits on such a mount. A rootless spec therefore
+  ends with `oci_spec::rootfs_ro_mount`, a recursive bind of the rootfs onto
+  `/` with `ro`, LAST in the mount list; youki binds by `open_tree` +
+  `mount_setattr`, which only adds the read-only flag. Every container
+  sandbox shares one base-image directory, and the mount is what denies
+  metadata writes (chmod, chown, utime, xattrs, inode flags) that Landlock
+  cannot restrict at any ABI (`docs/future/0277`); data writes, creates,
+  unlinks, renames and `truncate()` fail `EROFS` before Landlock is asked.
+  The entrypoint's Landlock ruleset (`apply_landlock_from_env`, applied
+  unconditionally before any exec, fail-closed on error AND on
+  `NotEnforced`-with-writable-rootfs) still holds the writable mounts it does
+  not grant (`/dev`). A rootless host with no Landlock refuses create
+  `unavailable` (`host_posture::Refusal::NoLandlock`). A rootless sandbox
+  also exits 64 on `NotEnforced`.
   The entrypoint additionally grants landlock **file-RW (+ truncate + device-ioctl)**
   on the standard OCI default device nodes plus the devpts instance (`/dev/null`,
   `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
@@ -1151,7 +1186,7 @@ See also `docs/architecture/sandboxing.md`,
     `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
     keeps its own check for direct planning callers) and HCS `create`;
   - `guest_kernel_cmdline`, so the measured line refuses as create would.
-  The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
+  The refusal is `bad_request`, through `InvalidSpec` ("invalid sandbox spec"). It
   names the `{:?}`-escaped path and the rule, and an offending character by code
   point. A path over the byte bound is named by its first 64 characters and its
   length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
@@ -1180,7 +1215,7 @@ See also `docs/architecture/sandboxing.md`,
   so an admitted path can still reach a reserved directory through the image
   (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
   Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
-  at the writer door (`insert_recipe`) and at
+  at the writer doors (`insert_recipe` and the in-place update) and at
   `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
   `validate()` and a pre-rule row must still list (the P5-1a pattern); the
   refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
@@ -1195,6 +1230,35 @@ See also `docs/architecture/sandboxing.md`,
   `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- **A recipe launch refuses a host path inside or containing the managed harness
+  collection, except the HARNESS role's own folder.** `recipe_launch` tests every supplied
+  `(role, path)`, read-only included, before any capability is minted. A path inside
+  `<collection>/` (`~/.proxenos/recipes`; `%LOCALAPPDATA%\proxenos-recipes` on Windows) or
+  an ancestor of it (`~`, `~/.proxenos`, `/`, `/Users` (macOS), `/home` (Linux);
+  `C:\Users\<you>`, `%LOCALAPPDATA%`) is refused `bad_request`, the message naming the
+  fix ("choose a folder that does not contain <collection>"), unless it is the HARNESS
+  role's path to this recipe's own folder `<collection>/<recipe id>/harness` (mutual
+  `inside`, configured spelling only: the path the launch plans and reserves). Any other
+  role naming that folder is refused, which keeps the one-sandbox-per-folder reservation
+  whole.
+  The comparison folds as `harness_folder::inside` does and runs against the collection's
+  configured AND canonical spellings (the runtime-dir precedent), so a collection-side alias
+  is caught; a caller-side one (a symlink, a Windows short name, a `/proc/self/root` path,
+  …) is not, and an identity test is owed for when a launch-only principal is built
+  (`owed/release-readiness/t13/07`). It is deliberately stricter than N12, which only WARNS
+  on a bind containing the state directory: here the paths are the daemon's own and the
+  operator's, and a spurious refusal names its way out. The collection follows proxd's own
+  `HOME`/`LOCALAPPDATA`, so a relocated collection widens what is refused; with no location
+  the check is skipped. Raw create (`CreateSandbox`) is not checked: the lifecycle
+  capability already admits any host path and the owner session holds both, so this is a
+  safety rail against a mistaken launch path (a home-directory workspace above all) and a
+  future launch-only principal, not a boundary against the session holder. Pinned by
+  `check_supplied_paths`' unit table in `proxenos-kernel/src/harness_folder.rs`
+  (`any_role_inside_the_collection_is_refused_but_the_own_harness`,
+  `a_path_containing_the_collection_is_refused_for_every_role`,
+  `the_canonical_spelling_is_tested_and_never_exempts`, `the_refusal_is_lexical`) and at
+  the launch by `a_launch_refuses_any_role_inside_or_containing_the_collection` and
+  `the_canonical_collection_spelling_is_tested_too`.
 - **A literal env entry rides a VM guest's kernel command line only as ONE token to
   both of its readers (R24).** The Firecracker, AVF and HCS backends carry each
   `EnvValue::Literal` as a `proxenos.env.<i>=NAME=value` token on the guest kernel
@@ -1202,21 +1266,21 @@ See also `docs/architecture/sandboxing.md`,
   (Unicode) and the guest kernel's own `next_arg` (byte-wise Latin-1 `isspace` —
   0x09–0x0D, 0x20 and 0xA0 — with `"` as a quote). `validate_cmdline_env_literal`,
   run by `guest_env_literals` for every VM shape before the VM exists, refuses as
-  `bad_request` (`InvalidLimits`, naming the entry, never echoing the value): a
+  `bad_request` (`InvalidSpec`, naming the entry, never echoing the value): a
   `NAME` outside `[A-Za-z_][A-Za-z0-9_]*`; a value holding whitespace
   (`char::is_whitespace`) or a control character; a `"`, which joins every token
   after it so the VM does not boot; or a character whose UTF-8 holds a byte the
   kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
-  is user text, and other non-ASCII (`José`) reads whole to both readers. On
-  Firecracker alone, whose command-line loader (linux-loader's `Cmdline`) takes
-  only printable ASCII, `guest_env_literals` also refuses a non-ASCII literal,
-  typed, before the VMM is asked (`future/0187`). The container tier carries
+  is user text, and other non-ASCII (`José`) reads whole to both readers, on
+  every VM tier: the shipped Firecracker VMM (v1.16.2) carries it whole too
+  (measured 2026-10-15; `future/0187`). The container tier carries
   literals in the OCI env vector and is unaffected. Pinned by
   `a_value_that_could_forge_a_cmdline_token_is_refused`,
   `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
-  `firecracker_refuses_a_literal_its_loader_cannot_carry` and
-  `an_admitted_literal_is_one_token_to_both_readers`.
+  `every_vm_shape_carries_a_non_ascii_literal`,
+  `an_admitted_literal_is_one_token_to_both_readers` and the Firecracker live
+  arm `live_fc_carries_a_non_ascii_env_literal`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -1422,6 +1486,12 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
+  The daemon wipes and re-unpacks the base image only after this kill pass, so
+  every survivor the pass can identify, including one from before the read-only
+  rootfs mount (`docs/future/0277`) that can still chmod the tree, has been
+  signalled before the wipe begins
+  (`main_wipes_the_base_image_after_the_native_reconcile`;
+  `owed/release-readiness/t7/02`).
 - **`destroy()`, `reconcile_at_startup` and the native-Linux wall-clock arm
   share one kill-addressing rule (`reconcile_kill_target`).** All three reach
   the identity-checked `cgroup.kill` fallback only when `Container::load` fails,
@@ -1479,7 +1549,10 @@ See also `docs/architecture/sandboxing.md`,
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
   `libcontainer_start`, `credential_injection`, `mount_setup`, `nonce_collision`,
   `nonce_mismatch`. `sandbox.exec_failed` reasons: `wall_clock`,
-  `entrypoint_disconnected`, `child_spawn`, `internal`. `sandbox.signal_sent`
+  `entrypoint_disconnected`, `child_spawn`, `internal`, and the three causes
+  of a stopped sync exec (`ExecStopCause::reason_str`, 2026-10-20,
+  `owed/release-readiness/t13/03`): `client_disconnected`,
+  `request_during_exec`, `daemon_shutdown`. `sandbox.signal_sent`
   discriminants: `term`, `kill`, `int`, `hup`, `usr1`, `usr2`.
   `sandbox.unexpected_termination` reason strings come from
   `codec::termination_reason_str`: `graceful`, `killed:<signal>`,
@@ -1957,7 +2030,7 @@ See also `docs/architecture/sandboxing.md`,
   tier's tmpfs mounts are. AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
-  the existing `FeatureUnsupported` error. The check compares POSIX path
+  `InvalidSpec`. The check compares POSIX path
   components after folding `.`/`..` and the shipped `/var/run` → `/run` alias
   as each component is visited, so `/var/run/..` denotes `/`. `/run/proxenos-data`
   is outside this reservation. This is a declared-path policy; it does not
@@ -2305,30 +2378,33 @@ See also `docs/architecture/sandboxing.md`,
   `a_failed_create_revokes_the_launchs_pre_issues` and
   `a_failed_create_revokes_every_kind_of_pre_issue` among them, + the
   `recipes_live_e2e{,_macos}` daemon suites.)
-- **Role-mount realization is decided PER ROLE; the harness role is scratch-only on the
-  Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
-  recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
+- **Role-mount realization is decided PER ROLE; on the read-only-root VM tiers the harness role is
+  the recipe's harness image (release-readiness harness image, 2026-10-20; ADR 0026 D6 as amended;
+  recasting byzantion/9.5's scratch-only rule as-built).** `resolve_launch` takes a
   caller-supplied `impl Fn(MountRole) -> MountRealization`, consulted once per declared
-  role, and the kernel's `launch_realization(linux, kind, role, path_supplied)` is that
-  function. It takes the platform as an ARGUMENT rather than reading `cfg!` inline so the
-  Linux arms unit-test on every CI lane, and it lives in the KERNEL caller so
-  `proxenos-recipes` stays cfg-free. The matrix:
+  role, and `proxenos-recipes`' `launch_realization(linux, windows, kind, role,
+  path_supplied, writable_axis)` is that function, called by both the kernel and the app core. It takes
+  the platform as ARGUMENTS rather than reading `cfg!` inline, so every platform arm
+  unit-tests on every CI lane and `proxenos-recipes` stays cfg-free. The matrix:
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
-  - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.
-    Originally a MEASURED constraint (byzantion/9.5: the `p9` server refused `TSYMLINK`, so
-    a shared `/harness` was a `HOME` no package manager could install into); as of ADR 0027
-    that forcing constraint is GONE — the vendored server creates symlinks under a
-    containment policy and `npm` installs into a share. The rule PERSISTS as policy,
-    not necessity: VM-tier harness state is per-launch by design, `future/0015` §1 removes
-    the harness install cost entirely when it matters, and reverting the harness role to a
-    share is a separate product decision (not taken with ADR 0027, whose scope is the
-    workspace role). `live_fc_share_link_semantics_and_installers` pins the link matrix and
-    the now-succeeding shared-workspace install.
-  - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF realizes Bind as
-    virtio-fs (ledger 12's "semantic no-op" holds), youki as an OCI bind mount, both of
-    which carry symlinks. HCS refuses Bind TYPED naming `future/0037` as of byzantion/9.1 —
-    the recorded M12.3 silent drop is dead, the Plan9 realization lands at 9.7.
+  - **Linux × `NativeVm` × Harness and Windows × (`Native` | `NativeVm`) × Harness** ⇒
+    `GuestImage` when the launch's lifecycle admits `allow_writable_binds`, `GuestTmpfs` when it
+    does not; a supplied harness path is refused (`bad_request`) on both arms. The image is keyed
+    per recipe, not per session or seat, so a launch without the axis never mounts it: it could
+    read a sign-in another session left there and plant what a fully trusted session runs next.
+    `recipe_launch` mints its own lifecycle and feeds the axis `true`; the `false` rows are pinned
+    by the table and go live when a non-owner launcher arrives. The image does NOT claim
+    `allow_writable_binds` (it opens no host path the host reads), so the seeded pre-issue is
+    unchanged. Revisit this when a non-owner launcher is designed: then a launch without the axis
+    silently gets scratch instead of a refusal, and one with it gets the shared image without having
+    claimed a host-write right (the named trigger for re-opening Q6, operator 2026-10-20). The
+    byzantion/9.5 scratch-only rule and its ADR-0027 "policy, not necessity" note are
+    RETIRED (`live_fc_share_link_semantics_and_installers` still pins the link matrix and the
+    shared-workspace install).
+  - **Every other platform × tier** ⇒ `HostBind` throughout: the Linux container as an OCI bind
+    mount, macOS AVF as virtio-fs (ledger 12's "semantic no-op" holds), Windows `Native`'s
+    workspace as a vp9fs share; all of them carry symlinks.
 
   Under `GuestTmpfs` a role becomes `Mount::Tmpfs` at its declared guest path (1 GiB cap,
   riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW set), and BOTH a
@@ -2336,24 +2412,88 @@ See also `docs/architecture/sandboxing.md`,
   realizing one would silently widen it writable) are `InvalidLaunchParams` →
   `bad_request`. The first of those is how a `--harness <dir>` is turned away on the FC
   tier — refused, never silently dropped, because a dropped path means the operator's
-  directory just fails to appear. Under `HostBind` a role's path is REQUIRED (a missing one
+  directory just fails to appear. Under `GuestImage` the role becomes `Mount::HarnessImage { image,
+  guest }` at its declared guest path (the image path from the recipe id, never the caller), and a
+  read-only harness role mount is `bad_request` as under `GuestTmpfs`. Under `HostBind` a role's path is REQUIRED (a missing one
   refuses), so off-tier the supply stays all-or-nothing. The tier's own rules then apply at
   create — Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its
   `p9` server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
   layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
   present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
   RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
-- **The seeded brokered recipes request the VM floor (byzantion/8.3, ledger 12); a
-  builder change never reaches a stored row.** `claude-code`/`pi`/`opencode`
-  builders set `kind_requested: NativeVm`; the interactive-broker variant and the
-  `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
-  silently inherit the floor; `--tier virtualized` is the explicit opt-in,
-  `--interactive` included. The Bind-mount runbook was recorded container-only
-  and `--interactive --tier virtualized` refused until **2026-09-24**, when the
+- **A harness image is proxd's alone (release-readiness harness image, 2026-10-20).** On the VM
+  tiers that realize the harness role as `GuestImage`, the role is ONE file per recipe,
+  `<collection>/<recipe id>/harness_image` (Firecracker; macOS AVF with its own build) or
+  `harness_image.vhdx` (HCS: the Hyper-V worker takes the format from the extension), attached
+  as the guest's second writable block device and mounted ext4 by the guest entrypoint.
+
+  **Who touches it.**
+  - proxd creates, locks, attaches and deletes it, and nothing else does: no host component
+    mounts, parses, fscks or format-probes its FILESYSTEM (on HCS the host's VHDX driver parses
+    the container by necessity; antivirus scanners still read the bytes).
+  - The raw create door refuses `Mount::HarnessImage` (`bad_request`), so only `recipe_launch`,
+    from the recipe id, can name one.
+  - It does not claim `allow_writable_binds`.
+
+  **Open and create (every tier).** Open no-follow, create exclusive and no-follow at mode 0600;
+  the open file must be regular, owned by the user, `nlink == 1` and 0600. The attach goes
+  through the locked descriptor where the backend allows it.
+
+  **Format.** The guest formats only on the host's `new` (a file created this launch, or on
+  Firecracker/AVF one with no allocated blocks). `new` names the filesystem UUID and hash seed the
+  host chose for this image. A device that already carries an ext4 superblock with that UUID —
+  this launch's own format, met again after a guest reset rebooted the VM in place — is not
+  reformatted. The guest runs `e2fsck -p` before every mount, and never formats a device for
+  lacking an ext4 magic. A failed fsck or mount fails the launch, naming the
+  image path and "delete it to reset". The image is 8 GiB sparse, with no growth. On HCS, a
+  file this launch created whose UVM never started is deleted at release once the stop is
+  observed, best-effort (a file another handle still holds stays, with a WARN); Firecracker and
+  AVF keep such a file, and the next launch formats it as `new`, since it has no allocated blocks.
+
+  **The mount token.** `proxenos.disk.<i>=<dev>:<guest>:old` or
+  `proxenos.disk.<i>=<dev>:<guest>:new:<fs-uuid>:<hash-seed>`, with a host-written device
+  node (`/dev/vdb` Firecracker/AVF, `/dev/sdb` HCS); the entrypoint refuses a missing or
+  read-only node and mounts `nosuid,nodev,errors=remount-ro`.
+
+  **One VM writes it at a time.** The OS lock lives as long as the writer:
+  - **Firecracker:** proxd takes `flock(LOCK_EX|LOCK_NB)` and hands the descriptor to the VMM,
+    which is then the ONLY holder (release = the VMM's death, so an unconfirmed destroy keeps it
+    held).
+  - **AVF:** a `try_lock` pre-check, then the framework's own exclusive lock for the VM's life.
+  - **HCS:** proxd holds a read-access handle (sharing read and write, not delete) plus an
+    exclusive one-byte `LockFileEx` at `0x7FFFFFFF_FFFFFFFE` from before the attach until the
+    observed UVM stop. proxd itself grants the VM's write ACE (`S-1-5-83-1-<GUID>`, never the
+    helper) on a protected DACL; it revokes the ACE on every exit path, and reconcile sweeps
+    ACEs of non-running VMs.
+  - A held lock refuses the launch `unavailable`.
+
+  **Every stop flushes first.**
+  - **proxd-initiated stops:** destroy and wall-clock expiry ask the guest to `syncfs` the image
+    (control frames 19/20, correlated by `flush_id`), bounded by 2 s. The
+    bound covers the enqueue too. On timeout the backend kills anyway and WARNs.
+  - **Guest exits:** the guest entrypoint `syncfs`es every image mount on every exit of its
+    init: a termination signal, a closed control channel (a proxd crash or stop), a shutdown
+    request, a normal return.
+  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.**
+  - **The window no sync covers** — a VMM or UVM killed with no flush acknowledged, reconcile of
+    an orphan that never saw EOF, a host power loss, and a first-launch format interrupted before
+    the handshake — can lose recent writes; the next mount's `e2fsck -p` repairs, and a torn
+    first format is "delete it to reset".
+  - **The format decision:** a guest cannot widen the host's `new` on Firecracker or HCS. On AVF
+    a full-device discard can return the file to zero allocated blocks, which reformats only that
+    recipe's own image.
+- **Every builder requests the VM floor (byzantion/8.3 ledger 12; release-readiness T7f,
+  ADR 0038); a builder change never reaches a stored row.** The `claude-code`/`pi`/`opencode`
+  seeds, the interactive-broker variant and the `recipe register` shape all set
+  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
+  defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
+  which a Linux daemon refuses without `[sandbox] allow_container`. (History: the two variants
+  pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
+  container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
   operator widened the subscription runbook to the VM tier as its own decision
-  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
-  refusal had been a normative choice, not a capability limit; the widening is
-  pinned by `register_tier_lands_on_every_branch_including_interactive`). Seeding is
+  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the refusal had
+  been a normative choice, not a capability limit; the widening is pinned by
+  `register_tier_lands_on_every_branch_including_interactive`.) Seeding is
   insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
   builder reaches fresh installs and new registrations only. The three reseed generations
   that flipped stock rows to the current builder (`default-recipes-vm-floor`,
@@ -2362,7 +2502,8 @@ See also `docs/architecture/sandboxing.md`,
   widening of the default would reach upgrading installs silently. An install that
   ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
-  tier, from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  tier (on Linux such a row refuses at launch until the key is set or the row
+  re-registered, T7f), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
   any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
@@ -2410,14 +2551,22 @@ See also `docs/architecture/sandboxing.md`,
   unit-tested in `proxenos-capabilities`), and `map_recipe_error_to_wire` /
   `map_recipe_launch_error_to_wire` are explicit matches whose catch-alls warn and map to
   `internal` (the `map_pool_error_to_wire` precedent).
-- **The three `recipe.*` audit kinds and their semantics are append-only.**
-  `recipe.registered` / `recipe.removed` (operator-driven, session-attributed) and
-  `recipe.launched` (links recipe id → name → sandbox id → the three issued capability ids).
-  Parity with the `sandbox.*` / `network.*` / `backend.*` / `pool.*` kind rules; these three
-  are the recipe slice of the audit-kind total. The daemon's default-recipe seed is
-  deliberately SILENT (no audit — a startup system action, the capability-template-seed
-  precedent) and gated on the `<state_dir>/default-recipes.seeded` sentinel so an
-  operator-deleted default never returns on restart.
+- **The four `recipe.*` audit kinds and their semantics are append-only.**
+  `recipe.registered` / `recipe.updated` / `recipe.removed` (operator-driven,
+  session-attributed) and `recipe.launched` (links recipe id → name → sandbox id → the three
+  issued capability ids). `recipe.updated` is the DIFF of one in-place update (`UpdateRecipe`,
+  tag 104; the id never changes): the prior and new content hash, every changed descriptor
+  field named from an append-only vocabulary, and old → new values for the fields classified
+  value-recorded — set fields as added/removed member texts, one-to-one; `extra_env` by NAME
+  only. It carries no verdict on whether the edit widened anything; one may be added later as
+  append-only fields. Every descriptor field is classified value-recorded or changed-only,
+  and a field without a classification fails the build. Parity with the `sandbox.*` /
+  `network.*` / `backend.*` / `pool.*` kind rules; these four are the recipe slice of the
+  audit-kind total. The daemon's default-recipe seed is deliberately SILENT (no audit — a
+  startup system action, the capability-template-seed precedent) and gated per seed
+  generation on its own `<state_dir>/default-recipes*.seeded` sentinel, so an
+  operator-deleted default never returns on restart (a NEW generation in a later build seeds
+  its defaults once more).
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.
@@ -2808,11 +2957,14 @@ Capabilities above; this section covers the app + the distribution build.)
   defaults ONLY. Top level: `http_listen`, `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
-  file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
+  file ▸ env, no flag); and four file-only tables, `[mesh]` (presence IS
+  enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
-  `steal_focus`). (This list read `http_listen …
+  `steal_focus`) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
+  bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
+  off Linux; an older proxd refuses a file that contains it, so a rollback removes it
+  first). (This list read `http_listen …
   backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
   the as-built `FileConfig`.) An absent file is ordinary, a malformed /
   unknown-key file fails startup — so a top-level key written AFTER a table
@@ -3050,6 +3202,8 @@ following are normative. *Amended 2026-09-28 (gortyn/phase-5, by the operator's 
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
   composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
@@ -3172,11 +3326,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   unpack — so the tier's memory floor is **1 GiB** (the 9.9 dividend over the
   fat initramfs's 2 GiB). On the RO root the role mounts split per
   `launch_realization` (byzantion/9.10 — Windows HCS joins Firecracker's
-  per-role arm): the HARNESS role is a writable guest tmpfs ALWAYS (the
-  `npm install -g` / cache / `~/.claude` home), the WORKSPACE role a vp9fs
-  share when a path is supplied (the Plan9 bullet above) and guest tmpfs when
-  not; macOS AVF stays HostBind throughout (deliberate asymmetry — its share
-  vehicle gives the harness a writable home). The pre-9.9 fat-initramfs boot
+  per-role arm): the HARNESS role (both kinds) is the recipe's harness image,
+  `harness_image.vhdx`, attached on SCSI controller 0 LUN 1 read-write (guest
+  tmpfs when the lifecycle lacks `allow_writable_binds`), and the WORKSPACE role
+  is a vp9fs share when a path is supplied (the Plan9 bullet above) and guest
+  tmpfs when not on `NativeVm` (required on `Native`); macOS AVF stays HostBind
+  throughout until its own harness-image build. The pre-9.9 fat-initramfs boot
   arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
   a general chainable builder for the control-only M12.2 smoke test, and the
   sandbox backend never calls it). The `.vhdx` artifact is per-capture
@@ -3245,6 +3400,8 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
@@ -3421,9 +3578,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
   when a host path is supplied and guest tmpfs when not, while the harness
-  role is guest tmpfs always (originally because the 9p plane refused symlinks;
-  since ADR 0027 the plane creates them, so this is now policy — a shared
-  harness is a separate product decision, not a share-plane limit). A supplied
+  role is the recipe's harness image: a second drive `harness` (rw, never root,
+  `cache_type` `Writeback`), attached through the locked descriptor
+  (`path_on_host = /proc/self/fd/<n>`), its mountpoint in the landlock RW set;
+  guest tmpfs when the lifecycle lacks `allow_writable_binds`. A supplied
   harness path and an ro role mount are both
   `bad_request`, checked BEFORE tier availability; under the share arm an ro
   `Bind` is the backend's own typed refusal (full text in the sandboxing
@@ -3870,7 +4028,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Recorded revisit trigger: the first presentation-based verification flow (offline
   verification; `future/0038` depth-≥2 org flows) — re-openable as a snapshot
   `format_version` bump, old verifiers reject-unknown and fail CLOSED; ③
-  `not_before` (both validity bounds enforced); ④ **symmetric admission is
+  `not_before` (both validity bounds enforced). `verify_cert` refuses a member
+  cert whose `not_after` is more than 90 days plus a one-day clock-skew
+  allowance past the verifier's clock (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
+  `MEMBER_CERT_CLOCK_SKEW_SECS`; `RemainingLifeExceedsCeiling`, append-only). It
+  is a remaining-life bound, never a window (`not_before = 0` on every
+  Root-minted cert), its sum is checked (overflow passes), and it is the last
+  check; ④ **symmetric admission is
   structural** — `IrohTransport::bind`/`bind_local` REQUIRE the `AdmissionHook`
   (a hookless mesh endpoint is unrepresentable through the seam; a `compile_fail`
   doctest + the CI mesh `--doc` step keep the guard executed; an empty
@@ -3882,7 +4046,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   outer-signature / authority-mismatch / unknown-version / unverifiable-inner-
   revocation failure — the consumer keeps its installed set (installing empty on
   tamper would be a mesh-wide DoS lever) — while individually-invalid certs still
-  drop silently; rollback resistance is the CALLER's install-iff-greater check on
+  drop (WARN-logged, never a snapshot refusal); rollback resistance is the CALLER's install-iff-greater check on
   `.epoch()` (authorities publish from 1; `RevocationPayload.seq` is doc-deprecated,
   stamped = epoch); ⑥ **key provenance** is a mint-stamped u32 **closed enum**
   describing the custody class of the ISSUING key, self-attested by the signer
@@ -4192,7 +4356,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). **Mesh dispatch exists and is
+  (equal/lower refused, the set kept). Its ONE same-epoch exception is the
+  member-cert ceiling heal (release-readiness T8.3): while the installed set
+  holds a cert dropped for the remaining-life ceiling and the clock would now
+  admit it, the supervisor rebuilds the set from the SAME installed bytes. No
+  new bytes, no epoch move; audited as `snapshot_installed{source=reevaluate}`;
+  a refused rebuild keeps the set and is not retried. Every other drop is
+  sticky until a newer epoch. Relays do not heal. **Mesh dispatch exists and is
   envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
   connections carry presence, and — on `proxenos/a2a/1` only —
   envelope-gated dispatch: every a2a operation presents a signed capability
@@ -4580,12 +4750,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   emit byte-identically and the six hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
   `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
-  also traced regardless of the sink, so the emission LEVEL follows the
-  attribution: slot-attributed lines emit at `debug` (below the binary's `info`
-  default) and slot-less lines at `info`. Unsetting `events_jsonl` is therefore
-  half the ZDR mitigation and the filter is the other half — a hosted deployment
-  running at `debug` on a persistent journal retains the paying roster with the
-  sink off. `membership_is_empty`
+  also traced regardless of the sink, at `debug`. The journal subscriber
+  (`logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move: below
+  `error` it admits only agora's own targets (`agora`, `proxenos_agora*`); it
+  prints no span fields; and it prints only the fields named in its allow-list
+  of identity-free names (`JOURNAL_FIELDS`), on every line, at every level, so a
+  device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
+  unlisted name) never reaches it. So unsetting `events_jsonl` keeps the paying
+  roster off disk at any filter. An
+  identifier written into a message's text is not covered; the build-time
+  identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
   closed. Everything is RAM-only; the ZDR guard stays green (no
   `proxenos-store`/`proxenos-audit` edge). Config: `[relay.entitlement]` (an

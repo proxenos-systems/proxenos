@@ -174,7 +174,8 @@ the mechanism's terms across `crates/`, and `docs/` too where the fact is
 documented: `scripts/prose-grep.sh '<term>' crates/ docs/`, one run per term,
 using the bare words and the identifiers rather than a remembered sentence.
 Record the commands and **classify every hit**: true as written, corrected
-here, or wrong and filed as `future/NNNN`. The plan commits to that sweep. It
+here, or wrong and filed (an owed item during a phase, else `future/NNNN`;
+§Deferrals). The plan commits to that sweep. It
 does not name the comments to fix in advance: such a list is a guess about
 where the claim lives, and the sweep measures it.
 
@@ -190,7 +191,53 @@ never closes it on the strength of that claim, so every connection stayed up,
 and the leak ran for months. `grep -n idle` on that one file would have shown
 the claim, and the sweep tool had been in the tree since 2026-08-20.
 
+**A later change under a record re-verifies its pins or says why not.** CI's
+`docs-tracker` job runs `node tools/evidence/evidence.mjs touched <base>` on
+every PR and queue entry: a diff that edits or deletes a test a registered
+record's close texts cite fails until a commit in the range re-verifies each
+flagged pin: `splice <id> at <sha>` (re-proved to discriminate), `mechanical:
+<why the assertions are unchanged>`, or an operator ruling (the only form that
+may cover a whole record; a CI run is refused — CI passes a weakened pin). The PR template's "Evidence touched"
+block lists each record the tool names, with re-run green at the head,
+re-collected, or not affected and why. "Not affected" with a reason stands
+only where `touched` flags nothing for that record; a flagged pin of a
+clause-1 or clause-3 record (hardware, a live fleet, a splice, a cfg-out tier)
+needs a re-run or an operator ruling before merge. A claim made only in prose
+is the review's question (`docs/build/review-process.md`).
+
 **Evidence:** _item → clause, per record; or "none — the gate expresses every claim"_
+
+### Deferrals — where a gap found during the work goes
+
+Not a required line; the rule for every gap the work turns up but does not
+close. Pick the first bucket that fits:
+
+1. **Fix it now** when it is a one-commit fix, or a small minor at the review
+   cap: filing costs more than fixing.
+2. **A residual line** in the record or close text when it is a limit accepted
+   by design: no ticket.
+3. **The release checklist** when it gates a release: a future hoisted into
+   the release-readiness PRD's Appendix B (BETA-6, REL-9), never a plain
+   deferral.
+4. **An owed item** when the work is a phase (its reviews, builders, fix
+   rounds) and the gap is concrete, a later change must act on it, and fixing
+   it now costs too much at this stage:
+   `docs/prds/<track>/owed/<phase>/NN-<slug>.md`, grammar in
+   [`tools/tracker/README.md`](../tools/tracker/README.md). Review-fix rule A
+   (a second-opinion pass's minor after a clean review) and rule B (an
+   optimization proposed inside a fix) make this the expected path, not a
+   failure. The phase's close triage gives each one a fate before the capstone
+   collects: Fixed, Follow-up (one named PR, due before the next close),
+   Accepted, or Promoted to a future.
+5. **A future** (`docs/future/NNNN`) for a gap found outside a phase, or an
+   owed item the close triage promotes. Every future on `main` is also a
+   GitHub issue.
+
+**Why:** between 2026-10-12 and 10-16, 43 futures were filed, against 3–14 a
+week in August and September. Of the 42 the coordinator could read, about 16
+could have been fixed in their phase or one follow-up PR, 4 were release
+gates, and 3 were limits accepted by design; each was a public issue before
+anyone triaged it.
 
 ## Alternatives considered
 

@@ -1,0 +1,11 @@
+
+running 1 test
+<worktree>/target/debug/proxd: replacing existing signature
+2026-10-21T00:02:35.852106Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-21T00:02:35.852215Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-10-21T00:02:35.987099Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+AVF-E2E-DEAD-CLI: kill -> session.closed in 51.882959ms (exec: sleep 120, no wall)
+test sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 6.60s
+

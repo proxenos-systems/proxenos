@@ -20,13 +20,18 @@ import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 import type { RecipeView } from "./bindings/RecipeView";
+import type { RecipeWriteCheck } from "./bindings/RecipeWriteCheck";
 import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { EgressGroupView } from "./bindings/EgressGroupView";
 import type { EgressGroupPresenceView } from "./bindings/EgressGroupPresenceView";
 import type { EgressGroupToggleView } from "./bindings/EgressGroupToggleView";
+import type { RowMembershipView } from "./bindings/RowMembershipView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
+import type { LaunchPlanView } from "./bindings/LaunchPlanView";
+import type { LaunchRoleView } from "./bindings/LaunchRoleView";
+import type { AppPrefsView } from "./bindings/AppPrefsView";
 import type { MemoryOvercommit } from "./bindings/MemoryOvercommit";
 import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
@@ -43,6 +48,9 @@ import type { MeshRelayBootstrapView } from "./bindings/MeshRelayBootstrapView";
 import type { MeshRelayEffectiveView } from "./bindings/MeshRelayEffectiveView";
 import type { RelayGateClass } from "./bindings/RelayGateClass";
 import type { MeshPeerView } from "./bindings/MeshPeerView";
+import type { SeatWordsView } from "./bindings/SeatWordsView";
+import type { KeyBindingView } from "./bindings/KeyBindingView";
+import type { KeyBindingState } from "./bindings/KeyBindingState";
 import type { MeshCoordinatorView } from "./bindings/MeshCoordinatorView";
 import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
 import type { CeremonyRelayInput } from "./bindings/CeremonyRelayInput";
@@ -70,13 +78,18 @@ export type {
   CredentialView,
   CredentialUsageEvent,
   RecipeView,
+  RecipeWriteCheck,
   AllowedDestinationView,
   EgressGroupView,
   EgressGroupPresenceView,
   EgressGroupToggleView,
+  RowMembershipView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
+  LaunchPlanView,
+  LaunchRoleView,
+  AppPrefsView,
   MemoryOvercommit,
   LocalEngineProbe,
   LaunchAgentStatus,
@@ -93,6 +106,9 @@ export type {
   MeshRelayEffectiveView,
   RelayGateClass,
   MeshPeerView,
+  SeatWordsView,
+  KeyBindingView,
+  KeyBindingState,
   MeshCoordinatorView,
   MeshCoordinatorConnView,
   CeremonyRelayInput,
@@ -375,11 +391,18 @@ export function fleetSelectionStatus(): Promise<FleetSelectionStatus> {
 /** Write the relay selection (null = remove the key = the all-authorized
  * default; [] = the explicit opt-out). Key-scoped + format-preserving;
  * refuses a malformed file or a missing [mesh] table. Applies at the
- * daemon's next restart. */
+ * daemon's next restart. Guarded: `reviewed` is the status the change was
+ * made against; a different connected config or a file changed since is
+ * code `conflict` and writes nothing. */
 export function fleetSelectionSet(
   selection: string[] | null,
+  reviewed: Pick<FleetSelectionStatus, "config_path" | "revision">,
 ): Promise<FleetSelectionStatus> {
-  return invoke<FleetSelectionStatus>("fleet_selection_set", { selection });
+  return invoke<FleetSelectionStatus>("fleet_selection_set", {
+    selection,
+    expectedConfigPath: reviewed.config_path,
+    expectedRevision: reviewed.revision,
+  });
 }
 
 /** The ceremony-compose preview (byzantion/6.4): mint-mirror validation
@@ -457,20 +480,30 @@ export function recipesList(): Promise<RecipeView[]> {
   return invoke<RecipeView[]>("recipes_list");
 }
 
-/** Create (`recipe.id === ""`) or replace (non-empty id) a recipe;
- * resolves to the (new) recipe id. A replace is remove→register with
- * a compensating restore — the audited record of an edit. */
-export function recipeSave(recipe: RecipeView): Promise<string> {
-  return invoke<string>("recipe_save", { recipe });
+/** Create (`recipe.id === ""`) or update in place (non-empty id) a recipe;
+ * resolves to its id (an update keeps it). An update is a compare-and-swap
+ * on `recipe.content_hash`, the revision the editor loaded: a stale load is
+ * refused. The daemon records `recipe.updated`, the diff. Refused unless
+ * `sessionId` is still the connected session and the versions match. */
+export function recipeSave(recipe: RecipeView, sessionId: string): Promise<string> {
+  return invoke<string>("recipe_save", { recipe, sessionId });
 }
 
-/** Toggle the operator kill-switch; resolves to the recipe's NEW id
- * (the replace round-trip re-registers). */
+/** Toggle the operator kill-switch in place (the id is kept). Guarded
+ * like `recipeSave`. */
 export function recipeSetEnabled(
   recipeId: string,
   enabled: boolean,
-): Promise<string> {
-  return invoke<string>("recipe_set_enabled", { recipeId, enabled });
+  sessionId: string,
+): Promise<void> {
+  return invoke<void>("recipe_set_enabled", { recipeId, enabled, sessionId });
+}
+
+/** Whether a descriptor write is allowed now on `sessionId`: exact app/daemon
+ * version equality on the current session, decided in the app core (PRD
+ * ux.md 0142 option C). Both write doors re-check it themselves. */
+export function recipeWriteCheck(sessionId: string): Promise<RecipeWriteCheck> {
+  return invoke<RecipeWriteCheck>("recipe_write_check", { sessionId });
 }
 
 /** Remove a recipe permanently (a removed seed never reseeds). */
@@ -480,12 +513,53 @@ export function recipeRemove(recipeId: string): Promise<void> {
 
 /** Submit an async recipe launch; resolves to the job id. Completion
  * arrives as a `job-changed` event whose result carries the sandbox
- * id. */
+ * id. `mounts` carries the operator's picks only: proxd supplies its
+ * managed harness folder itself, and the app core refuses one sent from
+ * here. */
 export function recipeLaunchSubmit(
   recipeId: string,
   mounts: LaunchMountArg[],
 ): Promise<string> {
   return invoke<string>("recipe_launch_submit", { recipeId, mounts });
+}
+
+/** The launch dialog's plan, decided in the app core: each role's
+ * realization on this host, where proxd's managed harness folder is, and
+ * the remembered workspace. A read; nothing is created. */
+export function recipeLaunchPlan(recipeId: string): Promise<LaunchPlanView> {
+  return invoke<LaunchPlanView>("recipe_launch_plan", { recipeId });
+}
+
+/** The app-local preferences (labels, the words/UUID toggle, remembered
+ * workspaces), from one JSON file in the app-data folder. */
+export function prefsGet(): Promise<AppPrefsView> {
+  return invoke<AppPrefsView>("prefs_get");
+}
+
+/** Set (non-empty) or clear a seat's display label. */
+export function prefsSetLabel(
+  deviceUuid: string,
+  label: string | null,
+): Promise<AppPrefsView> {
+  return invoke<AppPrefsView>("prefs_set_label", { deviceUuid, label });
+}
+
+export function prefsSetShowUuids(show: boolean): Promise<AppPrefsView> {
+  return invoke<AppPrefsView>("prefs_set_show_uuids", { show });
+}
+
+/** Remember (or forget, with `null`) a recipe's workspace folder, by the
+ * recipe's stable id. */
+export function prefsSetWorkspace(
+  recipeId: string,
+  path: string | null,
+): Promise<AppPrefsView> {
+  return invoke<AppPrefsView>("prefs_set_workspace", { recipeId, path });
+}
+
+/** Move an unreadable preferences file aside and start a new one. */
+export function prefsStartFresh(): Promise<AppPrefsView> {
+  return invoke<AppPrefsView>("prefs_start_fresh");
 }
 
 /** The app host's OS (`"linux"` / `"macos"` / `"windows"`) — the
@@ -656,4 +730,19 @@ export function describeError(e: unknown): string {
     return `${e.message} (${e.code})`;
   }
   return String(e);
+}
+
+// --- the relay draft's close guard (release-readiness T4 E) ---------------
+
+/** Arm (`true`) or disarm the window-close hold: while armed, closing the
+ * main window is held and the frontend asked (event
+ * `relay-close-requested`) whether to save the relay draft. */
+export function closeGuardSet(armed: boolean): Promise<void> {
+  return invoke<void>("close_guard_set", { armed });
+}
+
+/** Disarm the hold and close the main window (the prompt's Save or
+ * Discard finished). */
+export function closeGuardRelease(): Promise<void> {
+  return invoke<void>("close_guard_release");
 }

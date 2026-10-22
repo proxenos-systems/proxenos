@@ -75,6 +75,13 @@ pub mod fc_supervisor_task;
 #[cfg(target_os = "linux")]
 pub mod firecracker;
 pub mod gate;
+// The recipe's harness image, host side (release-readiness harness image):
+// the shared format/token half and the Unix open/check/lock.
+pub(crate) mod harness_image;
+// T7d (ADR 0008 decision 3): the container tier's mode/guarantee classifier.
+// Platform-neutral so every lane pins its table; `proxenos-doctor` compiles
+// the same file via `#[path]`.
+pub mod host_posture;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
 #[cfg(target_os = "linux")]
@@ -509,7 +516,7 @@ pub(crate) fn validate_guest_run_dir_mounts(mounts: &[crate::Mount]) -> Result<(
         };
         let components = fold_guest_components(guest.as_os_str().as_bytes(), true);
         if components.starts_with(&reserved) || reserved.starts_with(&components) {
-            return Err(SandboxError::FeatureUnsupported(format!(
+            return Err(SandboxError::InvalidSpec(format!(
                 "VM mount destination {} overlaps the reserved guest run directory \
                  {GUEST_RUN_DIR}; choose a non-overlapping destination",
                 guest.display()
@@ -607,9 +614,8 @@ pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
 ///   ctype table counts 0xA0 (Latin-1's no-break space) as a space — a byte
 ///   inside many characters' UTF-8 (`à` is `C3 A0`), so a path the entrypoint
 ///   reads as one token is two to the kernel, the second a kernel parameter
-///   of the author's choosing (`lsm=…`). Firecracker refuses a non-ASCII
-///   command line outright, so on that tier this only moves a late VMM
-///   failure to the door; one rule keeps a recipe portable across tiers;
+///   of the author's choosing (`lsm=…`). One rule keeps a recipe portable
+///   across tiers;
 /// - not the guest root: a mount at `/` would hide the image the sandbox
 ///   boots from, and `/` is exactly the RW entry the `:` forgery minted;
 /// - already in normal form ([`normalize_guest_path`]): no empty, `.` or `..`
@@ -705,16 +711,19 @@ pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
 }
 
 /// [`check_guest_mount_path`] over every `Bind` and `Tmpfs` destination of a
-/// spec, as `bad_request` through the existing `FeatureUnsupported` (the 8
-/// IPC codes are append-only). The registry's create door runs it before
+/// spec, as `bad_request` through `InvalidSpec` (the 8 IPC codes are
+/// append-only). The registry's create door runs it before
 /// dispatch, and each backend's `create` runs it again before its sandbox id
 /// exists, so a backend driven directly is covered too. A refusal writes no
 /// audit row: like the run-dir guard and R24, it answers a malformed spec
 /// before any sandbox exists, so there is no `sandbox.create_failed` to file.
 pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), SandboxError> {
     for mount in mounts {
-        if let crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } = mount {
-            check_guest_mount_path(guest).map_err(SandboxError::FeatureUnsupported)?;
+        if let crate::Mount::Bind { guest, .. }
+        | crate::Mount::Tmpfs { guest, .. }
+        | crate::Mount::HarnessImage { guest, .. } = mount
+        {
+            check_guest_mount_path(guest).map_err(SandboxError::InvalidSpec)?;
         }
     }
     Ok(())
@@ -769,7 +778,7 @@ pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<()
     fn refuse(what: &str, name: &str) -> SandboxError {
         // Typed refusal -> `bad_request` on the wire. The value is never
         // echoed: it is caller-controlled and may carry a secret.
-        SandboxError::InvalidLimits(format!(
+        SandboxError::InvalidSpec(format!(
             "env entry {name:?} cannot ride a kernel command line: {what}"
         ))
     }
@@ -823,13 +832,13 @@ fn holds_a_kernel_space_byte(c: char) -> bool {
 /// guest kernel keeps ([`KERNEL_COMMAND_LINE_BYTES`]) less whatever the
 /// backend's VMM appends (`future/0144`; the R24 growth budget is the looser
 /// bound). Called once per backend, on the assembled string, before the VM
-/// is created. Typed `InvalidLimits` → `bad_request`.
+/// is created. Typed `InvalidSpec` → `bad_request`.
 pub(crate) fn check_kernel_cmdline_budget(
     cmdline: &str,
     ceiling: usize,
 ) -> Result<(), SandboxError> {
     if cmdline.len() > ceiling {
-        return Err(SandboxError::InvalidLimits(format!(
+        return Err(SandboxError::InvalidSpec(format!(
             "guest kernel command line is {} bytes, over this backend's {ceiling}-byte \
              ceiling; the kernel would drop its trailing mount tokens, so the sandbox would \
              boot without its mounts. Every recipe `extra_env` entry rides this line: shorten \
@@ -981,7 +990,7 @@ mod tests {
             for mount in mounts_at(guest) {
                 let error = validate_guest_run_dir_mounts(&[mount]).unwrap_err();
                 assert!(
-                    matches!(&error, SandboxError::FeatureUnsupported(message)
+                    matches!(&error, SandboxError::InvalidSpec(message)
                         if message.contains(guest) && message.contains("reserved guest run directory /run/proxenos")),
                     "{guest}: expected the typed mount refusal, got {error:?}"
                 );
@@ -1071,7 +1080,7 @@ mod tests {
         // And the shapes real recipes use must still pass.
         for (name, value) in [
             ("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            ("HTTPS_PROXY", "http://10.0.2.100:3128"),
+            ("HTTPS_PROXY", "http://10.0.2.100:3128"), // private-address: fixture
             ("NO_PROXY", "localhost,127.0.0.1,::1"),
             ("PROXENOS_LANDLOCK_RW_PATHS", "/tmp:/workspace:/home/agent"),
             ("_LEADING_UNDERSCORE", ""),
@@ -1089,13 +1098,13 @@ mod tests {
         }
     }
 
-    /// The refusal is typed (`InvalidLimits` -> `bad_request` on the wire) and
+    /// The refusal is typed (`InvalidSpec` -> `bad_request` on the wire) and
     /// never echoes the value, which is caller-controlled and may hold a secret.
     #[test]
     fn the_refusal_is_typed_and_does_not_echo_the_value() {
         let err = validate_cmdline_env_literal("TOKEN", "secret-bytes init=/bin/sh")
             .expect_err("must refuse");
-        assert!(matches!(err, SandboxError::InvalidLimits(_)));
+        assert!(matches!(err, SandboxError::InvalidSpec(_)));
         let rendered = err.to_string();
         assert!(rendered.contains("TOKEN"), "the NAME identifies the entry");
         assert!(
@@ -1124,7 +1133,7 @@ mod tests {
         assert!(check_kernel_cmdline_budget(&"a".repeat(2047), KERNEL_COMMAND_LINE_BYTES).is_ok());
         let err = check_kernel_cmdline_budget(&"a".repeat(2048), KERNEL_COMMAND_LINE_BYTES)
             .expect_err("2048 is truncated");
-        assert!(matches!(err, SandboxError::InvalidLimits(_)));
+        assert!(matches!(err, SandboxError::InvalidSpec(_)));
         let rendered = err.to_string();
         assert!(rendered.contains("2048 bytes"), "{rendered}");
         assert!(rendered.contains("extra_env"), "{rendered}");

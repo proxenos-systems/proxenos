@@ -53,8 +53,9 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 // =============================================================================
-// Gating (Linux-only): `common::kernel_skip_reason` (cgroup v2 + userns); the
-// base-image / cgroups / systemd availability is probed by the first live
+// Gating (Linux-only): `common::kernel_skip_reason` (the host_posture::classify
+// refusals the backend's create would return); the base-image availability is
+// probed by the first live
 // `SandboxCreate` instead (see `common::create_live`).
 // =============================================================================
 
@@ -81,7 +82,7 @@ async fn live_happy_path_create_exec_destroy() -> Result<()> {
     let secret = b"s3cr3t-live-e2e-value";
     let secret_hash = sha256_hex(secret);
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
 
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
@@ -386,7 +387,7 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
         eprintln!("skipping live_glibc_fork_pipeline_clone3: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -438,8 +439,8 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
 
 /// landlock-escape + seccomp-deny, exact-errno via the probe, driven through
 /// `SandboxExec`. The probe exits 0 only when it observed the EXPECTED denial
-/// (`EACCES` for landlock — rootless, so landlock is the sole rootfs-RO
-/// enforcer; `EPERM` for seccomp). A clean audit trail (exec_completed, no
+/// (`EROFS` or `EACCES` for a rootfs write — the read-only rootfs mount,
+/// then landlock beneath it; `EPERM` for seccomp). A clean audit trail (exec_completed, no
 /// internal failure) satisfies the PRD's "fails gracefully" requirement.
 ///
 /// Also asserts the PERMITTED side of the landlock partition: writing
@@ -457,7 +458,7 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         return Ok(());
     };
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -476,25 +477,54 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         return Ok(());
     };
 
-    // landlock-escape: write /etc/passwd -> EACCES (probe exits 0).
+    // rootfs-escape: write /etc/passwd -> EROFS/EACCES (probe exits 0).
     let report =
         sandbox_exec_when_ready(&mut d, &sandbox_id, &probe_cmd("etc-write"), &exec_cap).await?;
     let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
     assert_eq!(
         report.exit_code, 0,
-        "landlock should deny the /etc/passwd write with EACCES; probe stderr: {stderr}"
+        "the /etc/passwd write must be denied (EROFS or EACCES); probe stderr: {stderr}"
     );
-    // On kernel >= 6.2, the stricter TRUNCATE proof (EACCES, not a RO mount).
+    // On kernel >= 6.2, truncate too (EROFS from the mount, else landlock's EACCES).
     if kernel_at_least(6, 2) {
         let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("etc-truncate"), &exec_cap).await?;
         assert_eq!(
             r.exit_code,
             0,
-            "landlock should deny truncate with EACCES on kernel >= 6.2; stderr: {}",
+            "truncate must be denied (EROFS or EACCES) on kernel >= 6.2; stderr: {}",
             String::from_utf8_lossy(&r.stderr)
         );
     } else {
         defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, etc-truncate not checked");
+    }
+    // landlock-escape beneath the read-only mount: a create on the writable
+    // /dev tmpfs -> EACCES, which only landlock gives (probe exits 0).
+    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("dev-create"), &exec_cap).await?;
+    assert_eq!(
+        r.exit_code,
+        0,
+        "landlock should deny a create under /dev with EACCES; stderr: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    // landlock beneath the read-only mount, on a file the sandbox owns on the
+    // writable /proc: a write-open, and on kernel >= 6.2 a truncate -> EACCES.
+    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-write"), &exec_cap).await?;
+    assert_eq!(
+        r.exit_code,
+        0,
+        "landlock should deny a /proc write-open with EACCES; stderr: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    if kernel_at_least(6, 2) {
+        let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-truncate"), &exec_cap).await?;
+        assert_eq!(
+            r.exit_code,
+            0,
+            "landlock should deny a /proc truncate with EACCES on kernel >= 6.2; stderr: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    } else {
+        defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, proc-truncate not checked");
     }
     // seccomp-deny: keyctl -> EPERM (probe exits 0).
     let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;
@@ -554,7 +584,7 @@ async fn live_cgroup_oom() -> Result<()> {
     let Some(probe) = build_probe() else {
         return Ok(());
     };
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.memory_bytes = 64 * 1024 * 1024;
@@ -594,7 +624,7 @@ async fn live_wall_clock_terminates() -> Result<()> {
         eprintln!("skipping live_wall_clock_terminates: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 3_000;
@@ -652,7 +682,7 @@ async fn live_multi_user_isolation() -> Result<()> {
         eprintln!("skipping live_multi_user_isolation: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, _exec_cap)) = create_live(
         &mut d,
@@ -750,7 +780,7 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
         eprintln!("skipping live_daemon_restart_reconciles_orphan: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -930,7 +960,7 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
         return Ok(());
     }
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -959,6 +989,7 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
             wasi_features: None,
             label: "live-e2e egress deny".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-egress".into(),
             policy: Some(policy_proto),
         }
@@ -1070,7 +1101,7 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
     // Host-side echo server: the in-policy destination the proxy connects to.
     let echo_port = spawn_echo_server().await;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1095,6 +1126,7 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
             wasi_features: None,
             label: "live-e2e egress allow".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-egress-allow".into(),
             policy: Some(policy_proto),
         }
@@ -1234,7 +1266,7 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
         return Ok(());
     }
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1263,6 +1295,7 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
             wasi_features: None,
             label: "live-e2e real-internet git clone allow".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-git-clone".into(),
             policy: Some(policy_proto),
         }
@@ -1402,7 +1435,7 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
         return Ok(());
     }
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
 
@@ -1425,6 +1458,7 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
             wasi_features: None,
             label: "live-e2e real-internet git clone deny".into(),
             recipe_content_hash: String::new(),
+            recipe_id: String::new(),
             name_hint: "live-git-deny".into(),
             policy: Some(policy_proto),
         }
@@ -1534,7 +1568,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
     let seed_bytes = b"proxenos-9-2-host-seed\n";
     std::fs::write(workspace.path().join("host-seed.txt"), seed_bytes)?;
 
-    let mut d = LiveDaemon::spawn().await?;
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
     let sandbox_id;
     {
@@ -1630,4 +1664,34 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
     assert!(m.role.is_empty(), "backend records carry no role");
     store.close().await;
     Ok(())
+}
+
+/// owed/release-readiness/t13/03 end to end on a real daemon: the shipped
+/// CLI's sync exec (`sleep 120`, no wall time) is killed mid-run, and its
+/// session closes within seconds (`common::assert_killed_cli_closes_its_session`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_killed_cli_closes_its_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_killed_cli_closes_its_session: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount()],
+        vec![],
+        minimal_limits(),
+        "live-dead-cli",
+        "live_killed_cli_closes_its_session",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    // The control channel is up before the CLI's exec (a VM boots first).
+    sandbox_exec_when_ready(&mut d, &sandbox_id, &sh_check("true"), &exec_cap).await?;
+    assert_killed_cli_closes_its_session(&mut d, &sandbox_id, "CONTAINER").await
 }

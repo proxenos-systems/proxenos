@@ -21,7 +21,10 @@
 > identity-≠-keys to the issuer; it consumes 0011's reserved chain-depth ≥ 2),
 > [ADR 0012](../decisions/0012-zero-knowledge-boundary.md) (preserves the boundary;
 > uses the reserved cache counter/epoch field; coordinator-as-recovery-factor is
-> rejected to keep the boundary).
+> rejected to keep the boundary), the release-readiness T8 PRD
+> ([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md)
+> §D3, the purchase binding): the BASIC/paid entitlement binding keys on the
+> stable root identity (RR), so OC rotation needs no rebind.
 
 > **Renumbered to 0035** at the v1.0/phase-11 merge (one past the then-highest, 0034);
 > originally drafted as 0032, which main's Windows-native deferrals took first.

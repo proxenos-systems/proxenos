@@ -448,6 +448,28 @@ pub struct EgressGroupToggleView {
     /// draft's real `allow_http` (the text proxd's startup WARN logs for the
     /// stored row), else `null` (an exact row, or one that does not parse).
     pub wildcard_notes: Vec<Option<String>>,
+    /// One entry per row of `destinations`, in order: which catalog groups
+    /// list this row's EXACT host (PRD ux.md D6, 0236), read from the same
+    /// rows as `wildcard_notes` so the tags, the summary and the notes are
+    /// always one draft.
+    pub row_membership: Vec<RowMembershipView>,
+}
+
+/// One row's catalog membership (D6): exact host-name membership in the
+/// app's egress-group catalog (`EgressGroupView.hosts`), not reachability
+/// (that is `EgressGroupPresenceView`) and not approval of the row's ports
+/// or protocols. A `*.` row is never a member, even when it fills a bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RowMembershipView {
+    /// The exact host is in these groups' host lists (group ids).
+    Member { groups: Vec<String> },
+    /// A valid row whose host no group lists (every wildcard row).
+    Outside,
+    /// The row does not parse (empty, half-typed, a bad port): "check host",
+    /// counted apart from the outside rows.
+    Invalid,
 }
 
 /// How much of one egress group an allow-list reaches, under the picker's ONE
@@ -551,8 +573,15 @@ fn default_agent_approval() -> String {
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct RecipeView {
     /// Recipe id (UUID). Empty for a not-yet-registered recipe; the
-    /// daemon assigns ids server-side (a save returns the new id).
+    /// daemon assigns ids server-side at register, and an edit keeps it
+    /// (release-readiness T13).
     pub id: String,
+    /// The content hash of the descriptor this view was projected from
+    /// (release-readiness T13): the compare-and-swap token a save sends with
+    /// the in-place update, so a save from a stale load is refused. Empty
+    /// for a not-yet-registered recipe.
+    #[serde(default)]
+    pub content_hash: String,
     /// Operator-facing name; unique among enabled recipes.
     pub name: String,
     /// The recipe's own version string.
@@ -562,8 +591,10 @@ pub struct RecipeView {
     /// The harness invocation argv (e.g. `["claude"]`).
     pub entrypoint: Vec<String>,
     /// `"native"` | `"native_vm"` | `"wasm"` (pane-local projection of
-    /// the request enum). `"native_vm"` is the separate-kernel floor
-    /// (byzantion/8.3) — the seeded defaults' posture.
+    /// the request enum). `"native_vm"` is the virtualized floor
+    /// (byzantion/8.3) — the seeded defaults' posture; the editor's Require
+    /// virtualized switch writes `native_vm`/`native` and never rewrites a
+    /// stored `wasm`.
     pub kind_requested: String,
     pub limits: RecipeLimitsView,
     pub mount_spec: Vec<RecipeMountView>,
@@ -580,16 +611,15 @@ pub struct RecipeView {
     #[serde(default)]
     pub agent_brokering: bool,
     /// gortyn/4.3: the key-holding seat the recipe's agent door forwards to.
-    /// Carried for ROUND-TRIP FIDELITY here so an app-side save cannot clear a
-    /// target set elsewhere; the editor surface for it is P4-47.
+    /// Edited in the pane (P4-47); `None` = this seat's own agent.
     #[serde(default)]
     #[ts(type = "string | null")]
     pub agent_forward_target: Option<String>,
     /// gortyn/phase-6: the approval rung the recipe's agent capability is
     /// issued with — `"deny"` (the default) | `"prompt"` (the canonical
-    /// `AgentApproval::as_str` set). Carried for ROUND-TRIP FIDELITY, like
-    /// `agent_forward_target`: an app-side save must never silently narrow a
-    /// `prompt` recipe registered elsewhere. The pane has no editor for it.
+    /// `AgentApproval::as_str` set). The editor's Signing approval control
+    /// (Refuse / Ask at this seat, PRD ux.md W-A); a value it does not know
+    /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
     pub credential_handles: Vec<CredentialHandleRefView>,
@@ -605,6 +635,90 @@ pub struct RecipeView {
     /// only: a save ignores it.
     #[serde(default)]
     pub egress_presence: Vec<EgressGroupPresenceView>,
+}
+
+/// Whether the app may write a recipe descriptor now (PRD ux.md 0142
+/// option C): exact app/daemon version equality on the CURRENT session. Both
+/// write doors re-check it under the session lock; this read only lets the
+/// editor say so before the operator presses Save.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeWriteCheck {
+    /// This app bundle's version.
+    pub app_version: String,
+    /// The connected daemon's reported version; `None` when it reported an
+    /// empty one.
+    pub daemon_version: Option<String>,
+    /// `true` only for an equal, non-empty pair on the session asked about.
+    pub allowed: bool,
+    /// The plain line naming what to do; `None` when allowed.
+    pub line: Option<String>,
+}
+
+/// The launch dialog's plan for one recipe (PRD ux.md D6, 0141 A+), decided
+/// in the app core: how each declared role is realized on this host, where
+/// proxd's managed harness folder is, and the remembered workspace. A read:
+/// nothing is created until the launch itself.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchPlanView {
+    /// One entry per declared role, in declaration order, first mount wins.
+    pub roles: Vec<LaunchRoleView>,
+    /// proxd's managed harness folder for this recipe,
+    /// `<collection>/<recipe id>/harness`, as a display path; `None` when the
+    /// recipe has no binding harness role or this account has no home.
+    /// proxd creates and checks it at launch (release-readiness T13).
+    pub harness_home: Option<String>,
+    /// That folder when it already exists on disk (the remove sheet's "kept"
+    /// path); `None` when there is none.
+    pub kept_home: Option<String>,
+    /// The workspace folder remembered for this recipe (by its id), only
+    /// while it is still a folder on this seat.
+    pub remembered_workspace: Option<String>,
+    /// A workspace was remembered but is no longer a folder: re-select.
+    pub remembered_missing: bool,
+}
+
+/// One declared role in a [`LaunchPlanView`].
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchRoleView {
+    /// `"workspace"` | `"harness"` (canonical `mount_role_str`).
+    pub role: String,
+    pub guest_path: String,
+    pub read_write: bool,
+    /// This build can name the role. An unknown one (a newer descriptor)
+    /// is still planned, realized like a workspace, but never picked or
+    /// supplied: the dialog refuses it where it binds and names it where it
+    /// is scratch.
+    pub known: bool,
+    /// The operator picks this role's folder (the workspace).
+    pub pickable: bool,
+    /// A launch without a folder for this role is refused (binding paths).
+    pub required: bool,
+    /// proxd supplies its managed folder (a binding harness role).
+    pub managed: bool,
+    /// Guest scratch: the workspace on the virtualized Linux/Windows floor
+    /// when none is chosen (the harness there only for a launch without
+    /// the writable-binds permission, which the app never makes).
+    pub temporary: bool,
+    /// The recipe's harness image (release-readiness harness image): the
+    /// harness home on the virtualized Linux and Windows tiers, kept between
+    /// launches in one file proxd manages; no host folder is taken.
+    pub image: bool,
+}
+
+/// The app-local preferences (PRD ux.md §Data inventory): labels, the
+/// words/UUID toggle, remembered workspaces. `unreadable` names a file the
+/// app could not read; the maps are then empty and writes are refused until
+/// the operator chooses Start fresh.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AppPrefsView {
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub show_uuids: bool,
+    pub workspaces: std::collections::BTreeMap<String, String>,
+    pub unreadable: Option<String>,
 }
 
 /// One sandbox, projected for the recipes pane's status section.
@@ -828,6 +942,11 @@ pub struct FleetSelectionStatus {
     /// `relay_selection` isn't an array of strings): the editor
     /// disables and writes refuse — never clobber. `None` = healthy.
     pub parse_error: Option<String>,
+    /// The revision of the bytes this status was read from (a hash, or
+    /// `"absent"` for no file). A save carries it back; the app core
+    /// refuses with code `conflict` when the file changed since
+    /// (release-readiness T4 E, config_write.rs).
+    pub revision: String,
 }
 
 /// A command failure crossing the webview boundary. `code` carries the
@@ -900,6 +1019,17 @@ pub struct MeshStatusView {
     /// This seat's transport identity, lowercase hex; empty while
     /// `enabled` is false.
     pub endpoint_id: String,
+    /// The capability key proxd actually loaded (tag-98 field 9), lowercase
+    /// hex: half of the live key pair the rotation check compares.
+    pub local_capability_pubkey: String,
+    /// This seat's four confirmation words (`proxenos_mesh_cert::
+    /// confirmation_words`, ADR 0030 d4), with a UUID prefix when another
+    /// loaded seat shares them; `None` without a canonical UUID.
+    pub seat_words: Option<SeatWordsView>,
+    /// The live key binding and how it compares with this seat's installed
+    /// member row (PRD ux.md Q7, D7); `None` while the mesh is off, when
+    /// there is nothing to compare.
+    pub key_binding: Option<KeyBindingView>,
     /// The installed membership epoch; 0 = nothing installed (the
     /// bootstrap window). Epochs are small integers, far under 2^53.
     #[ts(type = "number")]
@@ -939,12 +1069,57 @@ pub struct MeshMemberView {
     pub device_uuid: String,
     /// The transport key, lowercase hex.
     pub endpoint_id: String,
-    /// The cert's capability pubkey (SEC1), lowercase hex.
+    /// The cert's capability pubkey (a 32-byte Ed25519 point), lowercase hex.
     pub capability_pubkey: String,
     /// The seat's user id, as minted.
     pub user_id: String,
     /// Cert expiry, RFC 3339.
     pub not_after: String,
+    /// The seat's four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
+}
+
+/// A seat's display identity (PRD ux.md D7): the four confirmation words the
+/// phone shows for the same UUID, derived in the app core. Words are a
+/// display aid, not guaranteed unique: within the loaded seats, a group that
+/// shares words gets a UUID prefix long enough to tell them apart (CX-Q07,
+/// at least eight hex digits). Every action stays keyed by the full UUID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SeatWordsView {
+    pub words: String,
+    /// The distinguishing UUID prefix (hex digits), only for a shared group.
+    pub suffix: Option<String>,
+}
+
+/// The live key binding of this seat (Q7): the eight key-binding words over
+/// the LIVE pair `(endpoint_id, local_capability_pubkey)`, and how that raw
+/// pair compares with this seat's own installed member row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct KeyBindingView {
+    /// `None` when a live key is missing or invalid, and always under
+    /// `Unavailable`: never half an identity.
+    pub live_words: Option<String>,
+    pub state: KeyBindingState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum KeyBindingState {
+    /// Both raw keys equal the installed pair.
+    Matches,
+    /// One or both live keys differ from the installed pair.
+    RotationPending,
+    /// The live pair is valid but no installed member carries either live
+    /// key: a seat not added yet, or one whose both keys changed (tag 98
+    /// cannot tell them apart). Its words are what the phone compares before
+    /// approving the ceremony.
+    NotInInstalledSet,
+    /// A live key, or this seat's installed keys, are missing or invalid:
+    /// no match is claimed and no words are shown.
+    Unavailable,
 }
 
 /// The seat's relay posture: the authorized ceiling, the operator's
@@ -1101,6 +1276,8 @@ pub struct MeshPeerView {
     /// The advisory directory flag: the peer advertises the fleet
     /// inference service.
     pub advertises_inference: bool,
+    /// The peer's four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
 }
 
 /// The coordinator surface: whether THIS seat serves
@@ -1563,10 +1740,15 @@ pub struct InstalledGrantRecordView {
     /// with a method whose "verify must never call this" guarantee is
     /// load-bearing.
     pub use_limit: Option<u32>,
-    /// The grant requires a live human factor. There is no factor channel in
-    /// this tree, so `verify()` skips such records (`PromptUnavailable`) and
-    /// `covered()` excludes them: THIS record authorizes nothing today. A
-    /// sibling record may still authorize.
+    /// The grant is an ALLOWANCE: it authorizes only through a live human
+    /// approval at the seat (ADR 0034, ratified at gortyn/phase-6). At posture
+    /// `on`, a sign that only an allowance covers asks the person at this seat
+    /// when the sandbox's approval axis is `prompt`, a factor is enrolled and
+    /// the helper is available (`verify.rs` `NeedsApproval`); at `audit` an
+    /// eligible would-be ask is logged and spends a use without asking; at
+    /// `off` signing is not evaluated. A covering standing record needs no
+    /// ask. This read does NOT report factor readiness, so nothing here says
+    /// whether this seat can ask.
     pub human_in_loop: bool,
     /// The signed window is longer than this class will ever honour.
     ///

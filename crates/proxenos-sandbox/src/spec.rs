@@ -145,7 +145,26 @@ pub enum Mount {
         /// rechecked on each forwarded request, exactly as the presence one.
         forward_capability_id: Option<proxenos_types::CapabilityId>,
     },
+    /// The recipe's harness image (release-readiness harness image): one
+    /// file per recipe, attached as the guest's second writable block device
+    /// and mounted ext4 by the guest entrypoint at `guest`. The backend
+    /// creates or adopts, checks, locks and attaches the file; nothing on the
+    /// host mounts or interprets its filesystem. Launch-established: only
+    /// `resolve_launch` produces it and the spec decoder refuses it, so the
+    /// raw create door cannot name one. It opens no host path the host reads,
+    /// so it does not claim `allow_writable_binds`.
+    HarnessImage {
+        /// The image file: `<collection>/<recipe id>/harness_image`
+        /// (`.vhdx` on HCS).
+        image: PathBuf,
+        /// Mount point inside the guest.
+        guest: PathBuf,
+    },
 }
+
+/// The logical size of a harness image: 8 GiB, sparse (allocated on write),
+/// with no growth in the first build (`owed/release-readiness/t4/06`).
+pub const HARNESS_IMAGE_BYTES: u64 = 8 << 30;
 
 /// One environment variable injected into a native sandbox or a
 /// WASI module's environment.
@@ -248,8 +267,8 @@ pub struct SandboxSpec {
     pub kind_requested: SandboxKindRequest,
     /// Hard caps to enforce over the sandbox's lifetime.
     pub limits: ResourceLimits,
-    /// Native-only. Empty for WASM requests; supplying mounts on a
-    /// WASM request returns `SandboxError::InvalidLimits`.
+    /// Native-only. Empty for WASM requests (the registry refuses every
+    /// WASM create `FeatureUnsupported` today, mounts or not).
     pub mounts: Vec<Mount>,
     /// Native-only. Empty for WASM requests; WASI env goes through
     /// `wasi_features.env_vars` instead.
@@ -270,4 +289,9 @@ pub struct SandboxSpec {
     /// SHA-256 of the canonical recipe descriptor at launch. Empty for legacy
     /// or direct creates. Only recipe_launch establishes this provenance.
     pub recipe_content_hash: String,
+    /// The launching recipe's stable id (release-readiness T13, `future/0268`
+    /// R-5): what the approval sheet looks the recipe up by. Empty for legacy
+    /// or direct creates; only recipe_launch sets it, and the raw create door
+    /// clears it with the hash.
+    pub recipe_id: String,
 }

@@ -1,6 +1,12 @@
 # PRD: release-readiness UX — the desktop app (T4) and Proxenos Root pass 2 (T3)
 
-> **Status:** PLANNED (written 2026-10-12/13 by the release-readiness T4
+> **Status:** T4's builders merged (2026-10-14): this PRD #617, then the
+> system builder #626, the panes builder #632, the relay workflow E #635, the
+> 0141 harness folder #629 and the follow-up #642, all on `main`; 0141, 0142
+> and 0213 keep their ruled-open halves (§Deferred). T3 pass 2
+> (§T3 pass 2) is still planned. The rest of this block is the design-time
+> status, kept as written.
+> **Design status:** PLANNED (written 2026-10-12/13 by the release-readiness T4
 > session 1, Fable 5.1, in `release-readiness/t4-ux-desktop`; the operator
 > ruled every item in the design window of 2026-10-12 19:30 – 2026-10-13
 > 04:25 PDT, recorded verbatim in the session's board and summarized in
@@ -77,6 +83,12 @@ the operator beside its cheapest alternative and the cheapest won
    `recipe_set_enabled`, which also removes and re-registers the entire
    descriptor (`app/src-tauri/src/recipes.rs:493-508`). Disabling the
    frontend Save button alone leaves that destructive toggle unguarded.
+   (As built since release-readiness T13 (0268), 2026-10-19: the toggle
+   and Save are ONE in-place `UpdateRecipe`, a compare-and-swap on the
+   loaded revision; nothing is removed or re-registered, so the toggle is
+   no longer destructive and the remove-and-re-register code the cited
+   lines held is gone. The session and version check on both writes
+   stands.)
    Keep the check and writes on the same locked session. A reconnect or
    daemon switch invalidates an open editor snapshot: keep the draft
    visible, disable Save and offer Reload; do not bless it merely because
@@ -149,13 +161,23 @@ the operator beside its cheapest alternative and the cheapest won
   app projection. Comparing only capability keys misses an endpoint-only
   rotation while incorrectly showing a matching binding. Decode to raw
   bytes and compare BOTH components; never compare the presentation words.
-  Missing own member, missing key, or invalid key material yields unknown
-  (`Key binding unavailable`), not false/matched; mesh disabled has no
-  comparison. Capability keys are 32-byte Ed25519 points validated by
+  The daemon reports this seat's `device_uuid` only by the LIVE endpoint,
+  so after an endpoint-only rotation it is empty: the own row is then the
+  one carrying the live capability key (unique in a snapshot), and the
+  state is `rotation pending`. A valid live pair that no installed member
+  carries is `not in the installed set`, shown with its live words: tag 98
+  cannot tell a seat not added yet from one whose both keys changed, and
+  the words are what the phone compares before approving the ceremony
+  (operator rulings 2026-10-14, "Yes, do that." and "That's a good catch.
+  Do the proposed fix."). A missing key or invalid key material on either
+  side yields unknown (`Key binding unavailable`), not false/matched, with
+  no words; mesh disabled has no comparison. Capability keys are 32-byte Ed25519 points validated by
   `proxenos_mesh_cert::is_valid_capability_pubkey`; the SEC1 comments at
   `proto/ipc.proto:343` and `types.rs:942` are stale facts, not a new wire
   format. Pin equal pairs, endpoint-only change, capability-only change,
-  absent member/key, malformed key and mesh-off cases.
+  endpoint-only rotation with no reported uuid (rotation pending), absent
+  member and both-keys-changed (not in the installed set), absent key,
+  malformed key and mesh-off cases.
 - Q8 the wildcard warning ships in #596 from the app core's
   `wildcard_note`; T4 restyles the badge only (same slot, text, popover).
 - Q9 the dark scheme follows the OS (`prefers-color-scheme`); no Settings
@@ -409,8 +431,9 @@ app behavior checks; 0045's live reload remains deferred.
   an operator's custom directories can still overlap and trigger N12.
   The CLI's explicit mount path remains the override.
 
-  The app core's temporary mirror must match `launch_realization`
-  (`crates/proxenos-kernel/src/recipe_launch.rs:127-149`), using the
+  The app core's launch plan reads the ONE `launch_realization`
+  (`crates/proxenos-recipes/src/launch.rs`, which the kernel's launch also
+  calls; #642), using the
   **requested kind and host platform**, not the displayed backend name:
   only `native_vm` on Linux/Windows makes the harness guest tmpfs and the
   workspace optional. Every other combination takes the HostBind branch
@@ -576,7 +599,9 @@ app behavior checks; 0045's live reload remains deferred.
 ## Warrant
 
 T4 adds one retained operator-data promise: the harness payload at
-`<homes_dir>/<recipe name>/harness` using D6's platform roots. Installed
+`<homes_dir>/<recipe name>/harness` using D6's platform roots (as built since
+release-readiness T13 (0268), 2026-10-19: `<collection>/<recipe id>/harness`,
+owned by proxd). Installed
 tools, caches and login state must survive the transition to B; the accepted
 default is adoption in place (CX-Q01/05). App preferences are disposable
 convenience state, not a second migration contract. Losing or clearing them
@@ -614,6 +639,17 @@ key. Keep the lock object stable while any writer may have it open.
 | guest-tmpfs workspace/home | sandbox memory/filesystem | guest data | lost when the sandbox ends; no retained host home created for those roles |
 | the mockups | this repo, `ux/` | HTML | with this PRD |
 
+As built (2026-10-13, operator ruling on #635 "Agreed on your
+recommendation", relayed by the coordinator): the E lock object is
+`<state_dir>/config.toml.lock`, an empty file the app's config writer
+creates beside `config.toml` and never removes; it holds no data. When
+`config.toml` is a link, the lock sits beside the file the link resolves
+to, so writers through two links share one lock. It exists
+because the write replaces `config.toml` by an atomic rename, which gives the
+file a new inode, so a lock on `config.toml` itself would not hold across
+writers. Nothing in the daemon, the selfhost tools or a doctor enumerates the
+state dir's top level.
+
 Preference parse/write failure is recoverable: surface the failure and keep
 the current view usable; never reinterpret it as permission to delete homes
 or save a daemon config. Labels and paths are local convenience data and may
@@ -637,7 +673,8 @@ from UUIDs and public keys already read. One credential the change relocates: a
 harness's own login state (the subscription mount pattern,
 `harness-recipes.md` §`claude-code-subscription`) lives in its `HOME`,
 which D6 places at its platform's `<homes_dir>/<recipe name>/harness`
-instead of a folder the operator picks. Treat everything in that payload as
+instead of a folder the operator picks (as built since release-readiness T13
+(0268), 2026-10-19: `<collection>/<recipe id>/harness`, owned by proxd). Treat everything in that payload as
 untrusted, including symlinks; the app never parses its login/config files.
 
 | Step | Where it lives | Form | Who can reach it |

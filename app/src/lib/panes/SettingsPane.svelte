@@ -546,17 +546,6 @@
     margin-top: 0;
   }
 
-  .link {
-    border: none;
-    background: none;
-    padding: 0;
-    font: inherit;
-    font-size: 12px;
-    color: var(--brand-text);
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
   .callout {
     max-width: 600px;
     margin: 0 0 14px;

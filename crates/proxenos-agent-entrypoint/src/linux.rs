@@ -276,11 +276,18 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // and silently dropped (not an error) on older kernels. The one that
     // matters for rootfs-RO is `AccessFs::Truncate` (landlock ABI 3 /
     // kernel 6.2): without it, `truncate(path, 0)` can modify a file that
-    // is otherwise "read-only" by ruleset. A root daemon also mounts the
-    // rootfs read-only, so this gap is moot there; a ROOTLESS daemon
-    // relies on landlock alone, so honouring Truncate where available is
-    // what brings rootless rootfs-RO up to mount-RO parity (ABI >= 3).
-    // See docs/architecture/invariants.md (rootless RO).
+    // is otherwise "read-only" by ruleset. The container rootfs is a
+    // read-only mount in both modes (docs/future/0277), which denies that
+    // truncate and the metadata writes landlock cannot restrict (chmod,
+    // chown, utime, xattrs) before landlock is asked. Truncate (like
+    // WriteFile) still applies on the writable mounts beneath `/` that the
+    // ruleset holds read-only, `/proc` and `/dev`; `landlock_blocks_proc_truncate`
+    // pins it on `/proc`. Below ABI 3 a truncate there is not denied; the
+    // posture names no caveat for it on the ASSUMPTION (not measured per
+    // file) that those mounts hold only procfs and device files, whose
+    // truncate changes no stored data (the spec mounts no `/dev/shm`).
+    // See docs/architecture/invariants.md ("The sandbox rootfs is a read-only
+    // mount in both modes").
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
     let rw_access = rw_path_access(abi);
@@ -354,19 +361,37 @@ fn apply_landlock_from_env() -> Result<(), String> {
 
     // Fail closed. A ruleset error already returned above; this catches
     // the remaining hole: best-effort mode yields `NotEnforced` when the
-    // kernel lacks landlock entirely. A root daemon's read-only rootfs
-    // mount still confines the filesystem, so that is acceptable there —
-    // but a rootless daemon has no such mount and would run with a fully
-    // writable rootfs and no FS confinement. Refuse to proceed in that
-    // case rather than silently serve execs unconfined.
-    if status.ruleset == RulesetStatus::NotEnforced && !rootfs_is_read_only() {
-        return Err(
-            "landlock not enforced (kernel lacks it) and rootfs is writable; \
-             refusing to serve execs without filesystem confinement"
-                .to_string(),
-        );
+    // kernel lacks landlock entirely. A read-only rootfs mount still
+    // confines the rootfs, so that is acceptable for root and the VM
+    // tiers. A rootless container's rootfs is read-only too
+    // (docs/future/0277), but its daemon sets PROXENOS_LANDLOCK_REQUIRED:
+    // its writable mounts (`/dev`) rest on landlock, so it keeps refusing
+    // (operator, 2026-10-18).
+    let required = std::env::var("PROXENOS_LANDLOCK_REQUIRED").is_ok_and(|v| v == "1");
+    let rootfs_ro = rootfs_is_read_only();
+    if refuses_unenforced_landlock(
+        status.ruleset == RulesetStatus::NotEnforced,
+        required,
+        rootfs_ro,
+    ) {
+        return Err(format!(
+            "landlock not enforced (kernel lacks it), {}; refusing to serve execs \
+             without filesystem confinement",
+            if rootfs_ro {
+                "and this rootless sandbox requires it"
+            } else {
+                "and rootfs is writable"
+            }
+        ));
     }
     Ok(())
+}
+
+/// The backstop's decision, apart from the syscalls that feed it: a
+/// non-enforcing ruleset is refused where the daemon requires landlock
+/// (rootless) or the rootfs is writable.
+fn refuses_unenforced_landlock(not_enforced: bool, required: bool, rootfs_ro: bool) -> bool {
+    not_enforced && (required || !rootfs_ro)
 }
 
 /// The rights a `PROXENOS_LANDLOCK_RW_PATHS` entry gets: every right `abi`
@@ -403,9 +428,10 @@ fn landlock_path_fd(path: &str) -> io::Result<std::os::fd::OwnedFd> {
     Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
 }
 
-/// True if `/` is mounted read-only — the root daemon's rootfs-RO
-/// backstop. Used by [`apply_landlock_from_env`] to decide whether a
-/// non-enforced landlock ruleset is acceptable.
+/// True if `/` is mounted read-only — the rootfs-RO backstop (every
+/// container rootfs since docs/future/0277). Used by
+/// [`apply_landlock_from_env`] to decide whether a non-enforced landlock
+/// ruleset is acceptable where the daemon does not require landlock.
 fn rootfs_is_read_only() -> bool {
     // SAFETY: `statvfs` fills a zeroed struct from a valid C path; we only
     // read the resulting `f_flag` bitfield on success.
@@ -443,12 +469,125 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
         return Ok(());
     }
 
-    // virtio-fs binds: `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`.
-    // `rsplit_once` peels `:<mode>` off the right so a guest path may
-    // itself contain ':' (the tag is a generated `proxenos_mount_<i>`
-    // with neither ':' nor whitespace). Sorted by index for a
-    // deterministic mount order.
-    let mut binds = prefixed_tokens(&toks, "proxenos.mount.");
+    // Every mount, ordered so a parent guest path mounts before any path
+    // under it: a later mount hides whatever an earlier one left beneath its
+    // point (a workspace share at `/root` mounted after a harness image at
+    // `/root/.claude` would hide the image). The sort is stable, so equal
+    // depths keep the kind order (image, virtio-fs, 9p, tmpfs) and each kind
+    // its index order.
+    for planned in plan_mounts(&toks)? {
+        match planned {
+            PlannedMount::Disk(disk) => mount_harness_image(&disk)?,
+            PlannedMount::VirtioFs { tag, guest, flags } => {
+                mount_one(tag, guest, "virtiofs", flags, None)?;
+            }
+            PlannedMount::NineP {
+                port,
+                aname,
+                guest,
+                ro,
+            } => {
+                // The host binds the listener before `InstanceStart`, so the dial
+                // normally connects on the first try; a bounded retry absorbs a slow
+                // host-side accept-loop spawn. Exhausting it falls into the same
+                // fatal-mount posture as any other share (`run()` exits 64 — serving a
+                // workload without its workspace is worse than refusing to boot).
+                let sock = 'dial: {
+                    for attempt in 0..5u32 {
+                        match connect_vsock(DAEMON_VSOCK_CID, port) {
+                            Ok(f) => break 'dial f,
+                            Err(e) if attempt == 4 => {
+                                return Err(format!(
+                                    "9p share vsock connect (port {port}) failed after 5 attempts: {e}"
+                                ));
+                            }
+                            Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+                        }
+                    }
+                    unreachable!("the dial loop breaks on success or returns on the final failure")
+                };
+                let fd = sock.as_raw_fd();
+                let flags = if ro { libc::MS_RDONLY } else { 0 };
+                // `cache=mmap` is load-bearing, not tuning: `cache=none` refuses mmap,
+                // and harness workloads execve/dlopen binaries out of the workspace
+                // (esbuild, `.node` addons). `msize` is negotiated down by the server;
+                // the 1 MiB hint is a ceiling.
+                let data = format!(
+                    "trans=fd,rfdno={fd},wfdno={fd},version=9p2000.L,msize=1048576,aname={aname},cache=mmap"
+                );
+                mount_one("9p", guest, "9p", flags, Some(&data))?;
+                // The kernel `fget`s rfdno/wfdno during `mount(2)` and holds its own
+                // references for the transport's lifetime, so closing our copy now does
+                // not tear the connection down (the standard v9fs `trans=fd` contract).
+                drop(sock);
+            }
+            PlannedMount::Tmpfs { guest, size } => {
+                let data = format!("size={size}");
+                // nosuid,nodev as on the container tier's tmpfs mounts
+                // (`oci_spec.rs`): no setuid binary and no device node on a
+                // writable scratch path. That covers the run dir, the
+                // Firecracker `/tmp` and every spec tmpfs, on each VM tier
+                // this prelude serves.
+                mount_one(
+                    "tmpfs",
+                    guest,
+                    "tmpfs",
+                    libc::MS_NOSUID | libc::MS_NODEV,
+                    Some(&data),
+                )?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// One mount token, parsed: what [`mount_shares_from_cmdline`] mounts.
+#[derive(Debug, PartialEq, Eq)]
+enum PlannedMount<'a> {
+    /// `proxenos.disk.<i>`: the recipe's harness image.
+    Disk(DiskToken<'a>),
+    /// `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`.
+    VirtioFs {
+        tag: &'a str,
+        guest: &'a str,
+        flags: libc::c_ulong,
+    },
+    /// `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>`.
+    NineP {
+        port: u32,
+        aname: &'a str,
+        guest: &'a str,
+        ro: bool,
+    },
+    /// `proxenos.tmpfs.<i>=<guest>:<size_bytes>`.
+    Tmpfs { guest: &'a str, size: &'a str },
+}
+
+impl PlannedMount<'_> {
+    fn guest(&self) -> &str {
+        match self {
+            Self::Disk(d) => d.guest,
+            Self::VirtioFs { guest, .. }
+            | Self::NineP { guest, .. }
+            | Self::Tmpfs { guest, .. } => guest,
+        }
+    }
+}
+
+/// Parse every mount token and order them parent-first: by the guest path's
+/// component count, stable over the kind order and each kind's index order.
+fn plan_mounts<'a>(toks: &HashMap<&'a str, &'a str>) -> Result<Vec<PlannedMount<'a>>, String> {
+    let mut planned = Vec::new();
+    let mut disks = prefixed_tokens(toks, "proxenos.disk.");
+    disks.sort_by_key(|(i, _)| *i);
+    for (_, spec) in disks {
+        planned.push(PlannedMount::Disk(parse_disk_token(spec)?));
+    }
+    // `rsplit_once` peels `:<mode>` off the right so a guest path may itself
+    // contain ':' (the tag is a generated `proxenos_mount_<i>` with neither
+    // ':' nor whitespace).
+    let mut binds = prefixed_tokens(toks, "proxenos.mount.");
     binds.sort_by_key(|(i, _)| *i);
     for (_, spec) in binds {
         let (tag, rest) = spec
@@ -462,79 +601,259 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
             "rw" => 0,
             other => return Err(format!("bad mount mode {other:?} in token {spec:?}")),
         };
-        mount_one(tag, guest, "virtiofs", flags, None)?;
+        planned.push(PlannedMount::VirtioFs { tag, guest, flags });
     }
-
-    // 9p shares (byzantion/9.4): `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>`.
-    //
-    // Backend contract: serve 9P2000.L on the token's port, reachable at
-    // `AF_VSOCK` CID 2 (the host). On Firecracker the daemon serves each rw
-    // `Bind` over the hybrid-vsock mux (`backend/fc_shares.rs`); on Windows the
-    // platform's vp9fs serves (byzantion/9.7) — the guest branch is identical
-    // because the Linux guest sees HvSocket as `AF_VSOCK`. We dial the port,
-    // then `mount -t 9p` with `trans=fd`, handing the connected socket to the
-    // kernel 9p transport as both the read and write descriptor. Sorted by
-    // index for a deterministic mount order.
-    let mut shares9p = prefixed_tokens(&toks, "proxenos.mount9p.");
+    let mut shares9p = prefixed_tokens(toks, "proxenos.mount9p.");
     shares9p.sort_by_key(|(i, _)| *i);
     for (_, spec) in shares9p {
         let (port, aname, guest, ro) = parse_mount9p_token(spec)?;
-        // The host binds the listener before `InstanceStart`, so the dial
-        // normally connects on the first try; a bounded retry absorbs a slow
-        // host-side accept-loop spawn. Exhausting it falls into the same
-        // fatal-mount posture as any other share (`run()` exits 64 — serving a
-        // workload without its workspace is worse than refusing to boot).
-        let sock = 'dial: {
-            for attempt in 0..5u32 {
-                match connect_vsock(DAEMON_VSOCK_CID, port) {
-                    Ok(f) => break 'dial f,
-                    Err(e) if attempt == 4 => {
-                        return Err(format!(
-                            "9p share vsock connect (port {port}) failed after 5 attempts: {e}"
-                        ));
-                    }
-                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
-                }
-            }
-            unreachable!("the dial loop breaks on success or returns on the final failure")
-        };
-        let fd = sock.as_raw_fd();
-        let flags = if ro { libc::MS_RDONLY } else { 0 };
-        // `cache=mmap` is load-bearing, not tuning: `cache=none` refuses mmap,
-        // and harness workloads execve/dlopen binaries out of the workspace
-        // (esbuild, `.node` addons). `msize` is negotiated down by the server;
-        // the 1 MiB hint is a ceiling.
-        let data = format!(
-            "trans=fd,rfdno={fd},wfdno={fd},version=9p2000.L,msize=1048576,aname={aname},cache=mmap"
-        );
-        mount_one("9p", guest, "9p", flags, Some(&data))?;
-        // The kernel `fget`s rfdno/wfdno during `mount(2)` and holds its own
-        // references for the transport's lifetime, so closing our copy now does
-        // not tear the connection down (the standard v9fs `trans=fd` contract).
-        drop(sock);
+        planned.push(PlannedMount::NineP {
+            port,
+            aname,
+            guest,
+            ro,
+        });
     }
-
-    // tmpfs scratch: `proxenos.tmpfs.<i>=<guest>:<size_bytes>`.
-    let mut tmpfs = prefixed_tokens(&toks, "proxenos.tmpfs.");
+    let mut tmpfs = prefixed_tokens(toks, "proxenos.tmpfs.");
     tmpfs.sort_by_key(|(i, _)| *i);
     for (_, spec) in tmpfs {
         let (guest, size) = spec
             .rsplit_once(':')
             .ok_or_else(|| format!("malformed proxenos.tmpfs token: {spec:?}"))?;
-        let data = format!("size={size}");
-        // nosuid,nodev as on the container tier's tmpfs mounts
-        // (`oci_spec.rs`): no setuid binary and no device node on a
-        // writable scratch path. That covers the run dir, the Firecracker
-        // `/tmp` and every spec tmpfs, on each VM tier this prelude serves.
-        mount_one(
-            "tmpfs",
-            guest,
-            "tmpfs",
-            libc::MS_NOSUID | libc::MS_NODEV,
-            Some(&data),
-        )?;
+        planned.push(PlannedMount::Tmpfs { guest, size });
     }
+    planned.sort_by_key(|m| std::path::Path::new(m.guest()).components().count());
+    Ok(planned)
+}
+
+/// One `proxenos.disk.<i>` token: a block device the HOST attached and named
+/// (never probed for), the guest mount point, and — on `new` only — the
+/// filesystem UUID and hash seed the host chose for this image.
+#[derive(Debug, PartialEq, Eq)]
+struct DiskToken<'a> {
+    dev: &'a str,
+    guest: &'a str,
+    format: Option<DiskFormat>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DiskFormat {
+    fs_uuid: [u8; 16],
+    hash_seed: String,
+    fs_uuid_text: String,
+}
+
+/// Parse a disk token. The guest path carries no `:` (the create doors'
+/// guest-path validation), and a device node is `/dev/<lowercase alnum>`.
+fn parse_disk_token(spec: &str) -> Result<DiskToken<'_>, String> {
+    let bad = || format!("malformed proxenos.disk token: {spec:?}");
+    let mut parts = spec.split(':');
+    let dev = parts.next().ok_or_else(bad)?;
+    let guest = parts.next().ok_or_else(bad)?;
+    let mode = parts.next().ok_or_else(bad)?;
+    let name = dev.strip_prefix("/dev/").ok_or_else(bad)?;
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || !guest.starts_with('/')
+    {
+        return Err(bad());
+    }
+    let format = match (mode, parts.next(), parts.next()) {
+        ("old", None, None) => None,
+        ("new", Some(uuid), Some(seed)) => Some(DiskFormat {
+            fs_uuid: parse_uuid_bytes(uuid).ok_or_else(bad)?,
+            hash_seed: parse_uuid_bytes(seed)
+                .map(|_| seed.to_owned())
+                .ok_or_else(bad)?,
+            fs_uuid_text: uuid.to_owned(),
+        }),
+        _ => return Err(bad()),
+    };
+    if parts.next().is_some() {
+        return Err(bad());
+    }
+    Ok(DiskToken { dev, guest, format })
+}
+
+/// A canonical lowercase hyphenated UUID's 16 bytes.
+fn parse_uuid_bytes(text: &str) -> Option<[u8; 16]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    let mut n = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return None;
+            }
+            continue;
+        }
+        let v = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            _ => return None,
+        };
+        out[n / 2] |= if n % 2 == 0 { v << 4 } else { v };
+        n += 1;
+    }
+    Some(out)
+}
+
+/// The ext4 superblock starts 1024 bytes in; its magic is a little-endian
+/// `0xEF53` at +0x38 and its UUID 16 bytes at +0x68.
+const EXT4_SUPERBLOCK: usize = 1024;
+const EXT4_MAGIC_AT: usize = EXT4_SUPERBLOCK + 0x38;
+const EXT4_UUID_AT: usize = EXT4_SUPERBLOCK + 0x68;
+
+/// Whether `head` (the device's first 2 KiB) holds an ext4 superblock with
+/// exactly `uuid` — this launch's own format, met again when a guest reset
+/// rebooted the VM in place with the same cmdline (D18). This can only SKIP
+/// a format the host asked for; content never starts one.
+fn already_formatted_by_this_launch(head: &[u8], uuid: &[u8; 16]) -> bool {
+    head.len() >= EXT4_UUID_AT + 16
+        && head[EXT4_MAGIC_AT..EXT4_MAGIC_AT + 2] == [0x53, 0xEF]
+        && head[EXT4_UUID_AT..EXT4_UUID_AT + 16] == uuid[..]
+}
+
+/// The ext4 mount options of a harness image: remount read-only on an error
+/// rather than keep writing a damaged filesystem, and a 1 s journal commit
+/// (the operator's window-shrink ruling, 2026-10-20) so an unflushed death
+/// loses at most about a second of metadata. A virtio-pmem device (the
+/// Firecracker pmem arm) mounts DAX, so data skips the guest page cache.
+fn harness_image_mount_data(dev: &str) -> &'static str {
+    if is_pmem(dev) {
+        "errors=remount-ro,commit=1,dax=always"
+    } else {
+        "errors=remount-ro,commit=1"
+    }
+}
+
+fn is_pmem(dev: &str) -> bool {
+    dev.starts_with("/dev/pmem")
+}
+
+/// The guest-wide dirty-page writeback a block-device harness image runs
+/// under (the window-shrink ruling's B1b, 2026-10-20): dirty data older
+/// than 1 s is written back, checked every 0.5 s, so an unflushed death
+/// loses about a second instead of the default ~30 s. A pmem image (DAX)
+/// keeps no dirty page cache and leaves the defaults.
+const IMAGE_WRITEBACK_SYSCTLS: [(&str, &str); 2] = [
+    ("/proc/sys/vm/dirty_expire_centisecs", "100"),
+    ("/proc/sys/vm/dirty_writeback_centisecs", "50"),
+];
+
+/// The harness image mounts' descriptors, kept open for `syncfs(2)` on every
+/// exit of this init and on each flush request. A fixed array of atomics so
+/// the termination signal handler can read it async-signal-safely.
+static HARNESS_IMAGE_FDS: [std::sync::atomic::AtomicI32; 4] = [
+    std::sync::atomic::AtomicI32::new(-1),
+    std::sync::atomic::AtomicI32::new(-1),
+    std::sync::atomic::AtomicI32::new(-1),
+    std::sync::atomic::AtomicI32::new(-1),
+];
+
+/// `syncfs(2)` every harness image mount; the first error, if any.
+/// Async-signal-safe: atomics and one raw syscall per mount.
+fn sync_harness_images() -> Result<(), i32> {
+    let mut first = Ok(());
+    for slot in &HARNESS_IMAGE_FDS {
+        let fd = slot.load(std::sync::atomic::Ordering::Acquire);
+        if fd < 0 {
+            continue;
+        }
+        // SAFETY: `syncfs` takes a descriptor this process opened and never
+        // closes (it lives for the init's life); it only flushes that
+        // filesystem and returns -1 + errno on failure.
+        if unsafe { libc::syncfs(fd) } != 0 && first.is_ok() {
+            first = Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0));
+        }
+    }
+    first
+}
+
+/// Format (on the host's `new` only), check and mount one harness image,
+/// then keep a descriptor on it for the syncs. Every failure fails the boot
+/// (exit 64 in `run()`), naming "delete it to reset": the host never sees
+/// this text, so its own refusal names the image path.
+fn mount_harness_image(disk: &DiskToken<'_>) -> Result<(), String> {
+    let name = &disk.dev["/dev/".len()..];
+    let ro = std::fs::read_to_string(format!("/sys/block/{name}/ro"))
+        .map_err(|e| format!("harness image device {}: {e}", disk.dev))?;
+    if ro.trim() != "0" {
+        return Err(format!(
+            "harness image device {} is read-only; refusing to mount it",
+            disk.dev
+        ));
+    }
+    if let Some(format) = &disk.format {
+        let mut head = [0u8; 2048];
+        let read = {
+            use std::io::Read;
+            std::fs::File::open(disk.dev).and_then(|mut f| f.read_exact(&mut head))
+        };
+        let replayed = read.is_ok() && already_formatted_by_this_launch(&head, &format.fs_uuid);
+        if !replayed {
+            run_tool(
+                "/usr/sbin/mke2fs",
+                &[
+                    "-q",
+                    "-F",
+                    "-t",
+                    "ext4",
+                    "-U",
+                    &format.fs_uuid_text,
+                    "-E",
+                    &format!("hash_seed={}", format.hash_seed),
+                    disk.dev,
+                ],
+                &[0],
+            )?;
+        }
+    }
+    // Preen before every mount: 0 = clean, 1 = repaired, 2 = repaired and a
+    // reboot advised (nothing is mounted yet, so nothing to reboot).
+    run_tool("/usr/sbin/e2fsck", &["-p", disk.dev], &[0, 1, 2])?;
+    mount_one(
+        disk.dev,
+        disk.guest,
+        "ext4",
+        libc::MS_NOSUID | libc::MS_NODEV,
+        Some(harness_image_mount_data(disk.dev)),
+    )?;
+    if !is_pmem(disk.dev) {
+        for (path, value) in IMAGE_WRITEBACK_SYSCTLS {
+            std::fs::write(path, value).map_err(|e| format!("{path}: {e}"))?;
+        }
+    }
+    let dir = std::fs::File::open(disk.guest)
+        .map_err(|e| format!("harness image mount {}: {e}", disk.guest))?;
+    let slot = HARNESS_IMAGE_FDS
+        .iter()
+        .find(|s| s.load(std::sync::atomic::Ordering::Acquire) < 0)
+        .ok_or_else(|| "more harness images than this guest serves".to_string())?;
+    // Kept open for the init's life: the syncs need a descriptor on the
+    // filesystem, and the signal handler cannot open one.
+    use std::os::fd::IntoRawFd;
+    slot.store(dir.into_raw_fd(), std::sync::atomic::Ordering::Release);
     Ok(())
+}
+
+fn run_tool(program: &str, args: &[&str], ok: &[i32]) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|e| format!("{program}: {e}"))?;
+    match status.code() {
+        Some(code) if ok.contains(&code) => Ok(()),
+        _ => Err(format!(
+            "{program} {} failed ({status}): the harness image may be damaged; delete it to reset",
+            args.join(" ")
+        )),
+    }
 }
 
 /// Apply the literal spec env the AVF backend declared as
@@ -881,7 +1200,12 @@ fn parse_mount9p_token(spec: &str) -> Result<(u32, &str, &str, bool), String> {
 }
 
 fn run_daemon() -> ! {
-    match daemon_main() {
+    let result = daemon_main();
+    // Every return of the init — a closed control channel (a proxd crash or
+    // stop), a shutdown request, an error — ends the VM, and with it the
+    // guest page cache: sync any harness image first (finding F1).
+    let _ = sync_harness_images();
+    match result {
         Ok(()) => std::process::exit(0),
         Err(e) => {
             eprintln!("proxenos-agent-entrypoint: --daemon: {e}");
@@ -1115,14 +1439,17 @@ fn pump_bytes<R: Read + ?Sized, W: Write + ?Sized>(src: &mut R, dst: &mut W) -> 
     }
 }
 
-/// SIGTERM/SIGINT handler for the PID-1 init: exit immediately. Only
-/// `_exit` is async-signal-safe, which is all we need — when init exits,
+/// SIGTERM/SIGINT handler for the PID-1 init: sync any harness image, then
+/// exit. Only async-signal-safe calls are made — when init exits,
 /// the kernel SIGKILLs every other process in the PID namespace, so no
 /// explicit child reaping is required at shutdown. Orphans adopted while
 /// serving are `crate::reaper`'s.
 extern "C" fn on_termination_signal(_sig: libc::c_int) {
-    // SAFETY: `_exit` is async-signal-safe and the only call made from
-    // this handler.
+    // A harness image's guest page cache dies with this init (finding F1),
+    // so sync it first. `sync_harness_images` reads atomics and calls
+    // `syncfs(2)`, both async-signal-safe.
+    let _ = sync_harness_images();
+    // SAFETY: `_exit` is async-signal-safe.
     unsafe { libc::_exit(0) };
 }
 
@@ -1253,6 +1580,7 @@ fn control_loop(
     client_files_dir: &std::path::Path,
 ) -> Result<(), String> {
     let pty_registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let exec_groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
     loop {
         let frame: proxenos_proto::sandbox_control::SandboxControlFrame = match recv_framed(stream)
         {
@@ -1273,8 +1601,9 @@ fn control_loop(
                     // blocking half spawns its own worker.
                     handle_tty_exec_request(req, writer, pty_registry.clone());
                 } else {
+                    let exec_groups = exec_groups.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = handle_exec_request(req, writer) {
+                        if let Err(e) = handle_exec_request(req, writer, exec_groups) {
                             eprintln!("proxenos-agent-entrypoint: exec_request error: {e}");
                         }
                     });
@@ -1290,21 +1619,50 @@ fn control_loop(
                 pty_close(&pty_registry, pc.exec_id);
             }
             Some(ScfBody::SignalRequest(req)) => {
-                // exec_id == 0 means "signal the entrypoint
-                // (and propagate to children)". For 4.4c-1 we
-                // forward to all known children by signaling
-                // process group. Per-exec_id signaling lives in
-                // a future milestone if we add a child registry.
+                // exec_id == 0 means "signal the entrypoint (and
+                // propagate to children)": every other process in the
+                // sandbox first — `kill(-1, ..)` skips PID 1 (this
+                // process, on every tier) and reaches each exec's own
+                // group, a finished exec's leftovers, PTY sessions and
+                // anything that left its group — then this process, last,
+                // because its SIGTERM/SIGINT handler exits at once. Any
+                // other exec_id signals that exec's group only (the
+                // daemon's per-exec wall clock,
+                // owed/release-readiness/t7/05); an id with no live group
+                // is ignored.
                 if req.exec_id == 0 {
-                    // SAFETY: kill(0, signal) signals the calling
-                    // process group; safe FFI.
+                    // SAFETY: kill(2) with scalar arguments only; -1 is
+                    // every process this one may signal, which in the
+                    // sandbox's PID namespace (or VM) is the sandbox.
                     unsafe {
-                        libc::kill(0, req.signal);
+                        libc::kill(-1, req.signal);
+                        libc::kill(libc::getpid(), req.signal);
                     }
+                } else {
+                    signal_exec_group(&exec_groups, req.exec_id, req.signal);
                 }
             }
             Some(ScfBody::ShutdownRequest(_)) => {
                 return Ok(());
+            }
+            Some(ScfBody::FlushRequest(req)) => {
+                // Inline, like every frame: the reply follows the sync.
+                let (ok, error) = match sync_harness_images() {
+                    Ok(()) => (true, String::new()),
+                    Err(errno) => (false, format!("syncfs: errno {errno}")),
+                };
+                let reply = proxenos_proto::sandbox_control::SandboxControlFrame {
+                    body: Some(ScfBody::FlushReply(
+                        proxenos_proto::sandbox_control::FlushReply {
+                            flush_id: req.flush_id,
+                            ok,
+                            error,
+                        },
+                    )),
+                };
+                if let Err(e) = send_control_frame(writer, reply) {
+                    eprintln!("proxenos-agent-entrypoint: flush reply: {e}");
+                }
             }
             Some(ScfBody::CredentialEnv(ce)) => {
                 // H.3 of v1-prelim-housekeeping: the daemon ships
@@ -1899,10 +2257,65 @@ fn send_control_frame(
     send_framed(&mut *guard, &frame)
 }
 
+/// Live pipe-mode execs, keyed by exec_id, to their process group: each
+/// exec child leads its own group (its pid), so a per-exec signal reaches
+/// the child's whole tree (an `npm install`'s scripts, a shell's
+/// backgrounded job) and nothing else. An entry lives from the spawn
+/// until the exec's output pipes close — the condition its exit frame
+/// waits on — so a group member still holding them after the leader
+/// exits is reachable too. The leader is reaped at its exit as before;
+/// the kernel keeps the group's number allocated while any member lives,
+/// so the entry can name another group only if every member is gone
+/// while a process outside the group still holds the pipes AND the pid
+/// space wraps in that window — a misdirected signal inside the same
+/// sandbox. A process that left the group (`setsid`) is out of the
+/// per-exec signal's reach; the sandbox-wide one reaches it.
+type ExecGroups = std::sync::Arc<std::sync::Mutex<HashMap<i64, libc::pid_t>>>;
+
+fn lock_exec_groups(groups: &ExecGroups) -> std::sync::MutexGuard<'_, HashMap<i64, libc::pid_t>> {
+    // Every critical section is one map step, so poison is ignored.
+    groups.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// An exec's `ExecGroups` entry, removed when this drops — on every exit
+/// path of `handle_exec_request`, a panic's unwind included (a reader
+/// thread that cannot be created), so no entry outlives its exec.
+struct ExecGroupEntry<'a> {
+    groups: &'a ExecGroups,
+    exec_id: i64,
+}
+
+impl<'a> ExecGroupEntry<'a> {
+    fn insert(groups: &'a ExecGroups, exec_id: i64, pgid: libc::pid_t) -> Self {
+        lock_exec_groups(groups).insert(exec_id, pgid);
+        Self { groups, exec_id }
+    }
+}
+
+impl Drop for ExecGroupEntry<'_> {
+    fn drop(&mut self) {
+        lock_exec_groups(self.groups).remove(&self.exec_id);
+    }
+}
+
+fn signal_exec_group(groups: &ExecGroups, exec_id: i64, signal: i32) {
+    let groups = lock_exec_groups(groups);
+    if let Some(&pgid) = groups.get(&exec_id) {
+        // SAFETY: kill(2) with a negative pid signals that process group;
+        // scalar arguments only. See `ExecGroups` for why the group is
+        // this exec's.
+        unsafe {
+            libc::kill(-pgid, signal);
+        }
+    }
+}
+
 fn handle_exec_request(
     req: proxenos_proto::sandbox_control::ExecRequest,
     writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    exec_groups: ExecGroups,
 ) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
     if req.argv.is_empty() {
@@ -1918,6 +2331,8 @@ fn handle_exec_request(
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    // Its own process group, so a per-exec signal reaches its tree only.
+    cmd.process_group(0);
     join_exec_cgroup(&mut cmd);
 
     // The claim keeps the reaper off this child's status until `wait`.
@@ -1949,6 +2364,8 @@ fn handle_exec_request(
             return send_exit(&writer, req.exec_id, -1, 0);
         }
     };
+    // Declared after `claim`, so an unwind drops the entry first.
+    let group_entry = ExecGroupEntry::insert(&exec_groups, req.exec_id, child.id() as libc::pid_t);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -1978,10 +2395,14 @@ fn handle_exec_request(
         }
     });
 
-    let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    let waited = child.wait();
     drop(claim);
     let _ = stdout_handle.join();
     let _ = stderr_handle.join();
+    // Only now, with the pipes closed (see `ExecGroups`); the wait's error
+    // path included.
+    drop(group_entry);
+    let status = waited.map_err(|e| format!("wait: {e}"))?;
 
     let (exit_code, signal) = match status.code() {
         Some(c) => (c, 0),
@@ -2039,6 +2460,15 @@ fn send_exit(
     exit_code: i32,
     signal: i32,
 ) -> Result<(), String> {
+    // Every exec end passes here: sync any harness image BEFORE the daemon
+    // learns the exec ended, so what it wrote survives a stop that follows
+    // (the operator's window-shrink ruling, B3, 2026-10-20). A no-op without
+    // an image.
+    if let Err(errno) = sync_harness_images() {
+        eprintln!(
+            "proxenos-agent-entrypoint: harness image sync after exec {exec_id}: errno {errno}"
+        );
+    }
     let frame = proxenos_proto::sandbox_control::SandboxControlFrame {
         body: Some(
             proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExitFrame(
@@ -3057,6 +3487,164 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- the harness image disk token (release-readiness harness image) ----
+
+    const U1: &str = "0f2e4c6a-8b1d-4e3f-9a5b-7c9d1e2f3a4b";
+    const U2: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn a_disk_token_parses_old_and_new() {
+        let old = parse_disk_token("/dev/vdb:/harness:old").unwrap();
+        assert_eq!(
+            old,
+            DiskToken {
+                dev: "/dev/vdb",
+                guest: "/harness",
+                format: None
+            }
+        );
+        let token = format!("/dev/sdb:/harness:new:{U1}:{U2}");
+        let new = parse_disk_token(&token).unwrap();
+        let format = new.format.expect("a new image carries its format");
+        assert_eq!(format.fs_uuid_text, U1);
+        assert_eq!(format.hash_seed, U2);
+        assert_eq!(format.fs_uuid[0], 0x0f);
+        assert_eq!(format.fs_uuid[15], 0x4b);
+    }
+
+    /// A parent guest path mounts before any path under it, whatever its
+    /// kind: a workspace share at `/root` before the harness image at
+    /// `/root/.claude` (else it would hide the image), the image before a
+    /// tmpfs under it; equal depths keep the kind order, then the index.
+    #[test]
+    fn mounts_are_planned_parent_first() {
+        let toks = parse_cmdline(
+            "proxenos.transport=vsock \
+             proxenos.disk.0=/dev/vdb:/root/.claude:old \
+             proxenos.tmpfs.0=/root/.claude/cache:1024 \
+             proxenos.mount9p.1=564:proxenos_share_1:/data:rw \
+             proxenos.mount9p.0=564:proxenos_share_0:/root:rw \
+             proxenos.tmpfs.1=/tmp:2048",
+        );
+        let guests: Vec<_> = plan_mounts(&toks)
+            .unwrap()
+            .iter()
+            .map(|m| m.guest().to_owned())
+            .collect();
+        assert_eq!(
+            guests,
+            [
+                "/root",
+                "/data",
+                "/tmp",
+                "/root/.claude",
+                "/root/.claude/cache"
+            ]
+        );
+    }
+
+    /// A token the host never writes is refused, never half-applied: no
+    /// device outside `/dev/<lowercase alnum>`, `new` only with both UUIDs,
+    /// `old` with none, no extra field, canonical UUIDs only.
+    #[test]
+    fn a_malformed_disk_token_is_refused() {
+        for bad in [
+            "/dev/vdb:/harness".to_string(),
+            "/dev/vdb:/harness:new".to_string(),
+            format!("/dev/vdb:/harness:new:{U1}"),
+            format!("/dev/vdb:/harness:old:{U1}:{U2}"),
+            format!("/dev/vdb:/harness:new:{U1}:{U2}:x"),
+            format!("/dev/vdb:/harness:new:{}:{U2}", U1.to_uppercase()),
+            format!("/dev/vdb:/harness:new:{{{U1}}}:{U2}"),
+            "/dev/../vda:/harness:old".to_string(),
+            "/dev/VDB:/harness:old".to_string(),
+            "/dev/:/harness:old".to_string(),
+            "vdb:/harness:old".to_string(),
+            "/dev/vdb:harness:old".to_string(),
+            "/dev/vdb:/harness:fresh".to_string(),
+        ] {
+            assert!(parse_disk_token(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// D18: a format is skipped only when the device already carries an ext4
+    /// superblock with THIS launch's host-chosen UUID; anything else (no
+    /// magic, another UUID, a short read) leaves the host's `new` in force.
+    #[test]
+    fn only_this_launchs_own_superblock_skips_the_format() {
+        let uuid = parse_uuid_bytes(U1).unwrap();
+        let mut head = [0u8; 2048];
+        assert!(!already_formatted_by_this_launch(&head, &uuid), "zeroes");
+        head[EXT4_MAGIC_AT..EXT4_MAGIC_AT + 2].copy_from_slice(&[0x53, 0xEF]);
+        assert!(
+            !already_formatted_by_this_launch(&head, &uuid),
+            "magic, wrong uuid"
+        );
+        head[EXT4_UUID_AT..EXT4_UUID_AT + 16].copy_from_slice(&uuid);
+        assert!(
+            already_formatted_by_this_launch(&head, &uuid),
+            "this launch's format"
+        );
+        let other = parse_uuid_bytes(U2).unwrap();
+        assert!(
+            !already_formatted_by_this_launch(&head, &other),
+            "another launch"
+        );
+        head[EXT4_MAGIC_AT] = 0;
+        assert!(
+            !already_formatted_by_this_launch(&head, &uuid),
+            "uuid without magic"
+        );
+        assert!(
+            !already_formatted_by_this_launch(&head[..1100], &uuid),
+            "short read"
+        );
+    }
+
+    #[test]
+    fn a_pmem_image_mounts_dax_and_a_block_image_does_not() {
+        assert_eq!(
+            harness_image_mount_data("/dev/vdb"),
+            "errors=remount-ro,commit=1"
+        );
+        assert_eq!(
+            harness_image_mount_data("/dev/pmem0"),
+            "errors=remount-ro,commit=1,dax=always"
+        );
+    }
+
+    /// With no harness image mounted, the syncs are no-ops that succeed.
+    #[test]
+    fn syncing_without_an_image_is_a_no_op() {
+        assert_eq!(sync_harness_images(), Ok(()));
+    }
+
+    /// The landlock backstop's table (operator, 2026-10-18): a non-enforcing
+    /// ruleset is refused on a writable rootfs, and on a read-only one where
+    /// the daemon requires landlock (rootless); only root and the VM tiers'
+    /// read-only rootfs without the requirement run on.
+    #[test]
+    fn a_non_enforcing_landlock_is_refused_where_required_or_writable() {
+        // (not_enforced, required, rootfs_ro) -> refused
+        let rows = [
+            ((true, true, true), true),   // rootless container
+            ((true, true, false), true),  // rootless, rootfs mount lost
+            ((true, false, true), false), // root container, FC guest
+            ((true, false, false), true), // writable rootfs, no landlock
+            ((false, true, true), false), // enforcing: always runs
+            ((false, true, false), false),
+            ((false, false, true), false),
+            ((false, false, false), false),
+        ];
+        for ((not_enforced, required, rootfs_ro), refused) in rows {
+            assert_eq!(
+                refuses_unenforced_landlock(not_enforced, required, rootfs_ro),
+                refused,
+                "not_enforced={not_enforced} required={required} rootfs_ro={rootfs_ro}"
+            );
+        }
+    }
 
     /// The controller enables: pids first (a failure fails the setup), memory
     /// best-effort, so a refused memory controller leaves the pids limit on.
@@ -4637,5 +5225,265 @@ mod tests {
         assert!(text.contains("spawn"), "missing spawn error text: {text:?}");
         assert_eq!((exit.exit_code, exit.signal), (-1, 0));
         assert!(registry.lock().unwrap().is_empty());
+    }
+
+    // ============================================================
+    // owed/release-readiness/t7/05: the per-exec signal. Each pipe-mode
+    // exec leads its own process group; `SignalRequest{exec_id}` signals
+    // that group and nothing else. Never `exec_id = 0` here: that arm's
+    // `kill(-1, ..)` would signal every process the test user owns (it is
+    // pinned live, where the entrypoint is the sandbox's PID 1).
+    // ============================================================
+
+    fn exec_frame(
+        exec_id: i64,
+        argv: &[&str],
+    ) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::ExecRequest(
+                proxenos_proto::sandbox_control::ExecRequest {
+                    exec_id,
+                    argv: argv.iter().map(|a| a.to_string()).collect(),
+                    env: vec![],
+                    working_dir: String::new(),
+                    wall_time_ms: 0,
+                    tty: false,
+                    init_rows: 0,
+                    init_cols: 0,
+                },
+            )),
+        }
+    }
+
+    fn signal_frame(
+        exec_id: i64,
+        signal: i32,
+    ) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::SignalRequest(
+                proxenos_proto::sandbox_control::SignalRequest { exec_id, signal },
+            )),
+        }
+    }
+
+    /// A shell that announces itself on stdout, then waits on a forked
+    /// `sleep` (the trailing `true` stops the shell exec-ing it): the
+    /// `up` chunk proves the exec's group is registered (the entry goes in
+    /// before the reader threads start), and the forked `sleep` holds the
+    /// stdout pipe, so the exit frame comes only once the whole group is
+    /// gone.
+    const ANNOUNCED_TREE: [&str; 3] = ["sh", "-c", "echo up; sleep 30; true"];
+
+    /// Read frames until `exec_id`'s `up` chunk; an exit frame first fails.
+    fn await_up(daemon: &mut std::os::unix::net::UnixStream, exec_id: i64) {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        loop {
+            let frame: SandboxControlFrame = recv_framed(daemon).unwrap();
+            match frame.body {
+                Some(Body::ExecOutput(out)) if out.exec_id == exec_id => {
+                    assert_eq!(out.chunk, b"up\n");
+                    return;
+                }
+                Some(Body::ExitFrame(exit)) => panic!("exit before up: {exit:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_per_exec_signal_ends_that_execs_tree_and_spares_its_sibling() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        let dir = scratch_dir("exec-signal");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &exec_frame(1, &ANNOUNCED_TREE)).unwrap();
+        await_up(&mut daemon, 1);
+        send_framed(&mut daemon, &exec_frame(2, &ANNOUNCED_TREE)).unwrap();
+        await_up(&mut daemon, 2);
+
+        // SIGTERM to exec 1: the shell AND its forked sleep must go (the
+        // sleep holds the pipe, so a shell-only kill sends no exit frame
+        // for 30 s, past the rig's 20 s read timeout).
+        let sent = std::time::Instant::now();
+        send_framed(&mut daemon, &signal_frame(1, libc::SIGTERM)).unwrap();
+        let exit = loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                break exit;
+            }
+        };
+        assert_eq!(
+            (exit.exec_id, exit.exit_code, exit.signal),
+            (1, -1, libc::SIGTERM),
+            "the signalled exec ends, by that signal"
+        );
+        assert!(sent.elapsed() < std::time::Duration::from_secs(10));
+
+        // Exec 2 is still running: its exit frame comes only from its own
+        // signal, and by that signal.
+        send_framed(&mut daemon, &signal_frame(2, libc::SIGKILL)).unwrap();
+        let exit = loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                break exit;
+            }
+        };
+        assert_eq!((exit.exec_id, exit.signal), (2, libc::SIGKILL));
+        assert_loop_still_serves(&mut daemon, loop_thread);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An id with no live exec (never started, or already exited) is a
+    /// no-op: no group is signalled and the loop goes on serving.
+    #[test]
+    fn a_signal_for_an_unknown_exec_is_ignored() {
+        let dir = scratch_dir("exec-signal-unknown");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &signal_frame(77, libc::SIGKILL)).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn proc_pgrp(pid: libc::pid_t) -> Option<libc::pid_t> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // `pid (comm) state ppid pgrp ...`: fields after the last ')'.
+        stat.rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(2)?
+            .parse()
+            .ok()
+    }
+
+    /// The group entry's lifetime: present while the exec runs, naming a
+    /// group the child leads; gone by the time its exit frame is sent.
+    #[test]
+    fn an_execs_group_is_registered_while_it_runs_and_gone_at_its_exit() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        let (a, mut daemon) = std::os::unix::net::UnixStream::pair().unwrap();
+        daemon
+            .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let writer = std::sync::Arc::new(std::sync::Mutex::new(DaemonStream::Unix(a)));
+        let groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let req = match exec_frame(5, &["sh", "-c", "echo up; sleep 0.5; true"]).body {
+            Some(Body::ExecRequest(req)) => req,
+            _ => unreachable!(),
+        };
+        let worker = {
+            let groups = groups.clone();
+            std::thread::spawn(move || handle_exec_request(req, writer, groups))
+        };
+        await_up(&mut daemon, 5);
+        let pgid = *lock_exec_groups(&groups)
+            .get(&5)
+            .expect("registered while running");
+        assert_eq!(
+            proc_pgrp(pgid),
+            Some(pgid),
+            "the exec child leads its own group"
+        );
+        loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                assert_eq!((exit.exec_id, exit.exit_code), (5, 0));
+                break;
+            }
+        }
+        assert!(
+            lock_exec_groups(&groups).is_empty(),
+            "removed before the exit frame"
+        );
+        assert_eq!(worker.join().unwrap(), Ok(()));
+    }
+
+    /// The entry goes on an unwind too (a reader thread that cannot be
+    /// created panics inside `handle_exec_request`).
+    #[test]
+    fn an_exec_group_entry_is_removed_when_its_holder_unwinds() {
+        let groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _entry = ExecGroupEntry::insert(&groups, 4, 12345);
+            assert_eq!(lock_exec_groups(&groups).get(&4), Some(&12345));
+            panic!("test: a reader thread that cannot be created");
+        }));
+        assert!(unwound.is_err());
+        assert!(lock_exec_groups(&groups).is_empty());
+    }
+
+    /// After the leader exits, a backgrounded member still holding the
+    /// pipes is reachable by the per-exec signal: the shell exits 0 at
+    /// once, its `sleep 30` keeps stdout open (so no exit frame yet), and
+    /// a SIGTERM to the exec ends the sleep, closing the pipes — the exit
+    /// frame then reports the SHELL's own clean exit.
+    #[test]
+    fn a_per_exec_signal_reaches_a_member_that_outlives_its_leader() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        let dir = scratch_dir("exec-signal-leaderless");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        // The shell prints its own pid, forks the sleep and exits.
+        send_framed(
+            &mut daemon,
+            &exec_frame(3, &["sh", "-c", "echo $$; sleep 30 &"]),
+        )
+        .unwrap();
+        // Stdout only, buffered to the newline: a stderr chunk or a split
+        // write must not be parsed as the pid.
+        let stdout_disc = proxenos_proto::sandbox_control::exec_output::Stream::Stdout as i32;
+        let mut line = Vec::new();
+        while !line.contains(&b'\n') {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            match frame.body {
+                Some(Body::ExecOutput(out)) if out.exec_id == 3 && out.stream == stdout_disc => {
+                    line.extend_from_slice(&out.chunk);
+                }
+                Some(Body::ExitFrame(exit)) => panic!("exit before the pid: {exit:?}"),
+                _ => {}
+            }
+        }
+        let leader: libc::pid_t = String::from_utf8(line).unwrap().trim().parse().unwrap();
+        // Synchronise on the leader being gone (exited and reaped by the
+        // worker's wait), not on a sleep: only then is the sleep a member
+        // that outlives its leader. Keyed on the leader's start time, so a
+        // recycled pid reads as gone rather than as the shell still running.
+        let start_time = |pid: libc::pid_t| -> Option<String> {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // Field 22 (starttime) is the 20th after the `)` that ends comm.
+            stat.rsplit_once(')')?
+                .1
+                .split_whitespace()
+                .nth(19)
+                .map(str::to_owned)
+        };
+        let leader_start = start_time(leader);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while leader_start.is_some() && start_time(leader) == leader_start {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the shell never exited"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let sent = std::time::Instant::now();
+        send_framed(&mut daemon, &signal_frame(3, libc::SIGTERM)).unwrap();
+        let exit = loop {
+            let frame: SandboxControlFrame = recv_framed(&mut daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                break exit;
+            }
+        };
+        assert_eq!(
+            (exit.exec_id, exit.exit_code, exit.signal),
+            (3, 0, 0),
+            "the leader had exited cleanly before the signal"
+        );
+        assert!(sent.elapsed() < std::time::Duration::from_secs(10));
+        assert_loop_still_serves(&mut daemon, loop_thread);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -27,6 +27,22 @@
 #   9. a new build, cargo cannot build (101)    → passes (SKIP), the stamp kept
 #  10. the stamped build, the push touches selfhost → runs
 #  11. a Linux host with no stamp               → no run
+#
+# And the addresses lane (release-readiness T9), with the real
+# scripts/check-private-addresses.py copied in and a denylist in $root:
+#  12. a push adding a private literal                 → blocked
+#      (and again with the user's diff.noprefix set: the lane pins its prefixes)
+#  13. the same line carrying the fixture marker       → passes
+#  14. a push adding a denylisted public address       → blocked
+#  15. a private literal added to an allow-listed file → passes (CI pins it)
+#  16. a clean file, the commit MESSAGE carries a literal → blocked
+#  17. that commit already on origin/main, a new clean one on top → passes
+#
+# And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
+# (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
+#  18. gate.sh avf exits 75 (the lock refused)    → blocked, said as a lock refusal
+#  19. gate.sh avf passes                        → passes
+#  20. gate.sh avf exits 2 (could not start)     → blocked, said as not started
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -54,7 +70,11 @@ chmod +x "$shims"/*
 export PATH="$shims:$PATH"
 echo Linux >"$root/os"; echo 0 >"$root/cargo_rc"; : >"$root/cargo.log"
 
-mkdir -p "$repo/tools/evidence" "$repo/docs/prds/t/results"
+mkdir -p "$repo/tools/evidence" "$repo/docs/prds/t/results" "$repo/scripts"
+cp "$here/../scripts/check-private-addresses.py" "$repo/scripts/"
+# The pre-push lane reads only the path from this entry; CI checks the digest.
+printf 'grand.txt\t1\t0000000000000000\tfixture\n' >"$repo/scripts/private-address-allowlist.tsv"
+export PROXENOS_ADDRESS_DENYLIST="$root/denylist"
 git init -q -b main "$repo"
 cat >"$repo/tools/evidence/evidence.mjs" <<'EOF'
 import { readFileSync } from "node:fs";
@@ -147,10 +167,57 @@ row "10 the stamped build, the push touches selfhost → runs" 1 "$(run_hook "$g
 echo Linux >"$root/os"; rm -f "$stampf"; : >"$root/cargo.log"
 row "11 a Linux host with no stamp → passes" 0 "$(run_hook "$plain")"
 row "11 … with no run" 0 "$(calls)"
+
+# --- the addresses lane: assembled, so this file carries no literal.
+priv="192.168"; priv="$priv.1.2"; pub="203.0.113"; pub="$pub.50"
+echo "$pub" >"$root/denylist"
+# One branch off base per row: an earlier row's commit never rides along.
+# `put` commits text under a fixed message; `say` commits clean text under
+# the message given.
+put() { echo "$1" >>"$repo/$2"; g add -A && g commit -qm "add $2" && g rev-parse HEAD; }
+say() { echo clean >>"$repo/$2"; g add -A && g commit -qm "$1" && g rev-parse HEAD; }
+g checkout -q -b a12 "$base"
+row "12 a push adding a private literal → blocked" 1 "$(run_hook "$(put "host $priv" a.txt)")"
+g checkout -q -b a12n "$base"
+row "12n … with diff.noprefix set → still blocked" 1 \
+  "$(c="$(put "host $priv" a.txt)"; GIT_CONFIG_PARAMETERS="'diff.noprefix=true'" run_hook "$c")"
+g checkout -q -b a13 "$base"
+row "13 the literal with the fixture marker → passes" 0 \
+  "$(run_hook "$(put "host $priv private-address: fixture" a.txt)")"
+g checkout -q -b a14 "$base"
+row "14 a push adding a denylisted address → blocked" 1 "$(run_hook "$(put "relay $pub" a.txt)")"
+g checkout -q -b a15 "$base"
+row "15 a literal added to an allow-listed file → passes" 0 "$(run_hook "$(put "host $priv" grand.txt)")"
+g checkout -q -b a16 "$base"
+row "16 a commit message carrying a literal → blocked" 1 "$(run_hook "$(say "moved to $priv" a.txt)")"
+old="$(g rev-parse HEAD)"
+g update-ref refs/remotes/origin/main "$old"   # as if that commit had landed
+row "17 the same message, already on origin/main → passes" 0 "$(run_hook "$(put "ok" b.txt)")"
+g update-ref -d refs/remotes/origin/main
+
+# --- the avf lane: the launchd stamp current, so only win and avf run.
+g checkout -q -b avf "$base"
+# shellcheck disable=SC2016  # the fake's body expands when it runs
+printf '#!/bin/sh\ncase "$1" in avf) exit "$(cat "%s/avf_rc")" ;; esac\nexit 0\n' "$root" >"$repo/scripts/gate.sh"
+chmod +x "$repo/scripts/gate.sh"
+mkdir -p "$repo/crates/proxenos-sandbox"
+sandbox="$(note avf crates/proxenos-sandbox/x.rs)"
+echo Darwin >"$root/os"; echo 25A100 >"$root/build"; echo 25A100 >"$stampf"
+echo 75 >"$root/avf_rc"
+row "18 the mac-dev lock refused (75) → blocked" 1 "$(run_hook "$sandbox")"
+row "18 … said as a lock refusal, not a red suite" yes \
+  "$(grep -q 'fleet-lock refused the mac-dev lock' "$root/out" && ! grep -q 'AVF suite FAILED' "$root/out" && echo yes || echo no)"
+echo 0 >"$root/avf_rc"
+row "19 the AVF suite passes → passes" 0 "$(run_hook "$sandbox")"
+echo 2 >"$root/avf_rc"
+row "20 gate.sh avf could not start (2) → blocked" 1 "$(run_hook "$sandbox")"
+row "20 … said as not started, not a red suite" yes \
+  "$(grep -q 'could not start' "$root/out" && ! grep -q 'AVF suite FAILED' "$root/out" && echo yes || echo no)"
+echo Linux >"$root/os"; rm -f "$stampf"
 g checkout -q main
 
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (11 rows)"
+((fail == 0)) && echo "pre-push-table: OK (21 rows)"
 exit "$fail"

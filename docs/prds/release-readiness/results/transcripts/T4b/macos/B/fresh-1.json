@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "c353bfaa-5521-4e00-b7bc-e86c20a253e3",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "9874fa66-1c4d-488d-a19a-61d2ee3e16cc",
+    "network_policy_capability_id": "b51d2904-ce94-4ee0-97c0-30cf930a8b46",
+    "sandbox_id": "39d56356-088d-40ac-9755-143fa638b00b",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQKbnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMi4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjIuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4yLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDE0MCBwYWNrYWdlcyBpbiA3cwoKMTggcGFja2FnZXMgYXJlIGxvb2tpbmcgZm9yIGZ1bmRpbmcKICBydW4gYG5wbSBmdW5kYCBmb3IgZGV0YWlscwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 12226
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "id; date -u +persist-%FT%TZ > /harness/persist.txt; ls -la /harness"
+      ],
+      "ended_ns": 1791957865094670000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1791957865079829000,
+      "stderr_base64": "",
+      "stdout_base64": "dWlkPTAocm9vdCkgZ2lkPTAocm9vdCkgZ3JvdXBzPTAocm9vdCkKdG90YWwgNApkcnd4LS0tLS0tIDcgcm9vdCByb290IDIyNCBPY3QgMTQgIDIwMjYgLgpkcnd4ci14ci14IDUgcm9vdCByb290IDE2MCBPY3QgMTQgMDY6MDQgLm5wbQpkcnd4ci14ci14IDQgcm9vdCByb290IDEyOCBPY3QgMTQgIDIwMjYgLm5wbS1nbG9iYWwKZHJ3eHIteHIteCAzIHJvb3Qgcm9vdCAgOTYgT2N0IDE0IDA2OjA0IC5waQpkcnd4ci14ci14IDMgcm9vdCByb290ICA5NiBPY3QgMTQgMDY6MDQgbm9kZS1jb21waWxlLWNhY2hlCi1ydy1yLS1yLS0gMSByb290IHJvb3QgIDI5IE9jdCAxNCAgMjAyNiBwZXJzaXN0LnR4dAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 2
+    }
+  ]
+}

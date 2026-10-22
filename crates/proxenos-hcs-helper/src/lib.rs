@@ -29,8 +29,11 @@
 //! ## Cross-platform shape
 //!
 //! The real surface (HCS + the named pipe) is `cfg(windows)`. Off Windows this
-//! crate is empty so the macOS/Linux workspace gate still builds it.
+//! crate holds only the pure `attachment_policy` decision (tested on every
+//! lane) so the macOS/Linux workspace gate still builds it.
 
+// Pure (every platform): the M5 disk-owner decision the server applies.
+pub mod attachment_policy;
 #[cfg(windows)]
 pub mod client;
 #[cfg(windows)]

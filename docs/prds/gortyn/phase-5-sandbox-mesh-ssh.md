@@ -981,6 +981,12 @@ restored from memory afterwards; every one is `kind: met` — under `expect =
     enabled-name rule, because the real registry's audit log cannot be an app
     dev-dependency (the ts-rs lane builds tests without protoc); both refusals
     are pinned against the real store in `proxenos-recipes`.
+    Superseded by release-readiness T13 (0268), 2026-10-19: an app save or
+    toggle is now ONE in-place `UpdateRecipe`, so nothing is removed and there
+    is no deletion to guard; the update is a writer door running the same
+    named check (`RecipeStore::update_recipe`), pinned by
+    `an_update_runs_the_writer_door_rules_and_the_name_index` and, app-side,
+    `an_edit_to_a_malformed_seat_changes_nothing`.
 - **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
   Shipped (`f0f0fdda`): a recipe with ≥ 1 seat gets ONE session-bound
   `SshDial` over `ResolvedLaunch::fleet_seats` (the shape rule's canonical,

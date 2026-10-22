@@ -1,0 +1,886 @@
+# HEAD 2aaa2535249da4dbef562a9f90651170c521972c, no tracked change; collected 2026-10-20T03:34:22Z, after CI run 39362787427 accepted 2aaa2535
+$ cargo nextest run -p proxenos-test-client --success-output immediate --no-fail-fast
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+────────────
+ Nextest run ID 7b96c314-8f1b-4cf3-b8be-b1b8b5c2383d with nextest profile: default
+    Starting 96 tests across 4 binaries
+        PASS [   0.009s] ( 1/96) proxenos-test-client::attach_filter_proptest the_reference_recognizers_see_the_known_bypasses
+  stdout ───
+
+    running 1 test
+    test the_reference_recognizers_see_the_known_bypasses ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] ( 2/96) proxenos-test-client::attach_filter_table a_utf8_c1_split_across_chunks_is_still_dropped
+  stdout ───
+
+    running 1 test
+    test a_utf8_c1_split_across_chunks_is_still_dropped ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] ( 3/96) proxenos-test-client::attach_filter_table table
+  stdout ───
+
+    running 1 test
+    test table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] ( 4/96) proxenos-test-client::bin/proxenos-test-client attach_tests::attach_argv_defaults_tmux_and_explicit
+  stdout ───
+
+    running 1 test
+    test attach_tests::attach_argv_defaults_tmux_and_explicit ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] ( 5/96) proxenos-test-client::bin/proxenos-test-client arm_agent_forward_tests::halves_are_selected_by_content_not_label
+  stdout ───
+
+    running 1 test
+    test arm_agent_forward_tests::halves_are_selected_by_content_not_label ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] ( 6/96) proxenos-test-client::bin/proxenos-test-client arm_agent_forward_tests::the_forward_half_is_the_tag_29_singleton
+  stdout ───
+
+    running 1 test
+    test arm_agent_forward_tests::the_forward_half_is_the_tag_29_singleton ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] ( 7/96) proxenos-test-client::bin/proxenos-test-client attach_tests::attach_target_a_direct_match_shadows_launch_names_and_ties_list
+  stdout ───
+
+    running 1 test
+    test attach_tests::attach_target_a_direct_match_shadows_launch_names_and_ties_list ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] ( 8/96) proxenos-test-client::bin/proxenos-test-client arm_agent_forward_tests::a_qualifying_half_carrying_an_expiry_is_refused_not_reused
+  stdout ───
+
+    running 1 test
+    test arm_agent_forward_tests::a_qualifying_half_carrying_an_expiry_is_refused_not_reused ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] ( 9/96) proxenos-test-client::bin/proxenos-test-client attach_tests::attach_target_launch_name_needs_the_sandboxs_own_id
+  stdout ───
+
+    running 1 test
+    test attach_tests::attach_target_launch_name_needs_the_sandboxs_own_id ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (10/96) proxenos-test-client::bin/proxenos-test-client attach_tests::guest_term_maps_only_the_names_debian_lacks
+  stdout ───
+
+    running 1 test
+    test attach_tests::guest_term_maps_only_the_names_debian_lacks ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (11/96) proxenos-test-client::bin/proxenos-test-client attach_tests::tmux_socket_args_follow_the_tier_and_refuse_one_without_tmux
+  stdout ───
+
+    running 1 test
+    test attach_tests::tmux_socket_args_follow_the_tier_and_refuse_one_without_tmux ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (12/96) proxenos-test-client::bin/proxenos-test-client attach_tests::self_minted_grant_is_sandbox_exec_over_exactly_the_name
+  stdout ───
+
+    running 1 test
+    test attach_tests::self_minted_grant_is_sandbox_exec_over_exactly_the_name ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (13/96) proxenos-test-client::bin/proxenos-test-client attach_tests::attach_target_matches_name_prefix_then_launch_name
+  stdout ───
+
+    running 1 test
+    test attach_tests::attach_target_matches_name_prefix_then_launch_name ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (14/96) proxenos-test-client::bin/proxenos-test-client attach_tty::tests::the_epilogue_leaves_the_alternate_screen_only_when_it_is_on
+  stdout ───
+
+    running 1 test
+    test attach_tty::tests::the_epilogue_leaves_the_alternate_screen_only_when_it_is_on ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (15/96) proxenos-test-client::bin/proxenos-test-client attach_tests::wildcard_names_are_refused_for_self_mint
+  stdout ───
+
+    running 1 test
+    test attach_tests::wildcard_names_are_refused_for_self_mint ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (16/96) proxenos-test-client::bin/proxenos-test-client attach_tty::tests::exit_status_follows_the_shell_convention
+  stdout ───
+
+    running 1 test
+    test attach_tty::tests::exit_status_follows_the_shell_convention ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (17/96) proxenos-test-client::bin/proxenos-test-client attach_tty::tests::the_escape_survives_a_chunk_boundary
+  stdout ───
+
+    running 1 test
+    test attach_tty::tests::the_escape_survives_a_chunk_boundary ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (18/96) proxenos-test-client::bin/proxenos-test-client attach_tty::tests::the_observer_tracks_the_alternate_screen_across_chunks
+  stdout ───
+
+    running 1 test
+    test attach_tty::tests::the_observer_tracks_the_alternate_screen_across_chunks ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.023s] (19/96) proxenos-test-client::attach_filter_table a_dropped_payload_is_not_buffered
+  stdout ───
+
+    running 1 test
+    test a_dropped_payload_is_not_buffered ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
+
+
+        PASS [   0.007s] (20/96) proxenos-test-client::bin/proxenos-test-client attach_tty::tests::tilde_dot_detaches_at_the_start_and_after_a_newline_only
+  stdout ───
+
+    running 1 test
+    test attach_tty::tests::tilde_dot_detaches_at_the_start_and_after_a_newline_only ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (21/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_keeps_the_length_only_stub_for_unknown_kinds_and_bad_bytes
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_keeps_the_length_only_stub_for_unknown_kinds_and_bad_bytes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (22/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_renders_agent_kinds_and_keeps_optional_presence
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_renders_agent_kinds_and_keeps_optional_presence ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (23/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_renders_network_connection_kinds
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_renders_network_connection_kinds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (24/96) proxenos-test-client::bin/proxenos-test-client attach_tty::tests::tilde_tilde_sends_one_and_ends_the_escape
+  stdout ───
+
+    running 1 test
+    test attach_tty::tests::tilde_tilde_sends_one_and_ends_the_escape ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (25/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_renders_recipe_launched_with_mounts
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_renders_recipe_launched_with_mounts ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (26/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_renders_sandbox_lifecycle_kinds
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_renders_sandbox_lifecycle_kinds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (27/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_renders_the_fleet_evidence_kinds_field_by_field
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_renders_the_fleet_evidence_kinds_field_by_field ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (28/96) proxenos-test-client::bin/proxenos-test-client audit_payload_tests::decode_payload_renders_grant_verdict_kinds
+  stdout ───
+
+    running 1 test
+    test audit_payload_tests::decode_payload_renders_grant_verdict_kinds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (29/96) proxenos-test-client::bin/proxenos-test-client bind_flag_tests::malformed_binds_are_refused
+  stdout ───
+
+    running 1 test
+    test bind_flag_tests::malformed_binds_are_refused ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (30/96) proxenos-test-client::bin/proxenos-test-client bind_flag_tests::parses_rw_and_ro_binds
+  stdout ───
+
+    running 1 test
+    test bind_flag_tests::parses_rw_and_ro_binds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (31/96) proxenos-test-client::bin/proxenos-test-client bind_flag_tests::windows_drive_colon_survives
+  stdout ───
+
+    running 1 test
+    test bind_flag_tests::windows_drive_colon_survives ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (32/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_keeps_explicit_exec_cap_and_raw_output
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_keeps_explicit_exec_cap_and_raw_output ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (33/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_term_overrides_the_request
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_term_overrides_the_request ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (34/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_needs_no_exec_cap_or_argv
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_needs_no_exec_cap_or_argv ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (35/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_tmux_session_defaults_to_main
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_tmux_session_defaults_to_main ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (36/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_tmux_conflicts_with_argv
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_tmux_conflicts_with_argv ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (37/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_tmux_does_not_swallow_the_sandbox
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_tmux_does_not_swallow_the_sandbox ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.010s] (38/96) proxenos-test-client::bin/proxenos-test-client cli::tests::attach_tmux_refuses_a_session_name_that_could_leave_run
+  stdout ───
+
+    running 1 test
+    test cli::tests::attach_tmux_refuses_a_session_name_that_could_leave_run ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (39/96) proxenos-test-client::bin/proxenos-test-client cli::tests::backend_register_rejects_unknown_kind
+  stdout ───
+
+    running 1 test
+    test cli::tests::backend_register_rejects_unknown_kind ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (40/96) proxenos-test-client::bin/proxenos-test-client cli::tests::backend_register_credential_defaults_to_none
+  stdout ───
+
+    running 1 test
+    test cli::tests::backend_register_credential_defaults_to_none ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (41/96) proxenos-test-client::bin/proxenos-test-client cli::tests::harness_values_are_the_documented_names
+  stdout ───
+
+    running 1 test
+    test cli::tests::harness_values_are_the_documented_names ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (42/96) proxenos-test-client::bin/proxenos-test-client cli::tests::network_events_defaults
+  stdout ───
+
+    running 1 test
+    test cli::tests::network_events_defaults ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (43/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_cap_list_default_scope
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_cap_list_default_scope ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (44/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_cap_revoke_with_reason
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_cap_revoke_with_reason ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (45/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_backend_register_repeatable_model_filter
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_backend_register_repeatable_model_filter ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (46/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_backend_register_defaults
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_backend_register_defaults ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (47/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_cap_arm_agent_forward
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_cap_arm_agent_forward ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (48/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_cred_enroll
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_cred_enroll ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (49/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_fleet_status
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_fleet_status ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (50/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_fleet_view
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_fleet_view ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (51/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_handle_issue
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_handle_issue ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (52/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_network_events_with_filters
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_network_events_with_filters ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (53/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_open_session
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_open_session ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (54/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_recipe_launch_with_repeatable_exec_keep_and_wall_ms
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_recipe_launch_with_repeatable_exec_keep_and_wall_ms ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (55/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_peer_audit_with_filters_and_defaults
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_peer_audit_with_filters_and_defaults ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (56/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_pool_routable_filters
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_pool_routable_filters ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (57/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_query_audit_with_filters
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_query_audit_with_filters ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (58/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_pool_class_set
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_pool_class_set ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (59/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_recipe_register_with_harness_hermes
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_recipe_register_with_harness_hermes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (60/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_recipe_register_with_an_agent_forward_target
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_recipe_register_with_an_agent_forward_target ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.011s] (61/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_recipe_register_with_an_agent_approval_rung
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_recipe_register_with_an_agent_approval_rung ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (62/96) proxenos-test-client::bin/proxenos-test-client cli::tests::rejects_unknown_subcommand
+  stdout ───
+
+    running 1 test
+    test cli::tests::rejects_unknown_subcommand ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (63/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_recipe_register_with_repeatable_ssh
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_recipe_register_with_repeatable_ssh ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (64/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_sandbox_create_defaults
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_sandbox_create_defaults ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (65/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_sandbox_create_with_binds
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_sandbox_create_with_binds ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (66/96) proxenos-test-client::bin/proxenos-test-client cli::tests::parses_sandbox_exec_with_args
+  stdout ───
+
+    running 1 test
+    test cli::tests::parses_sandbox_exec_with_args ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (67/96) proxenos-test-client::bin/proxenos-test-client cli::tests::query_audit_defaults
+  stdout ───
+
+    running 1 test
+    test cli::tests::query_audit_defaults ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (68/96) proxenos-test-client::bin/proxenos-test-client cli::tests::recipe_launch_refuses_exec_with_async_and_keep_without_exec
+  stdout ───
+
+    running 1 test
+    test cli::tests::recipe_launch_refuses_exec_with_async_and_keep_without_exec ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (69/96) proxenos-test-client::bin/proxenos-test-client cli::tests::sandbox_destroy_and_signal_take_an_optional_lifecycle_cap
+  stdout ───
+
+    running 1 test
+    test cli::tests::sandbox_destroy_and_signal_take_an_optional_lifecycle_cap ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (70/96) proxenos-test-client::bin/proxenos-test-client cli::tests::state_dir_and_socket_conflict
+  stdout ───
+
+    running 1 test
+    test cli::tests::state_dir_and_socket_conflict ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (71/96) proxenos-test-client::bin/proxenos-test-client cli::tests::the_arm_command_the_daemon_prints_is_this_subcommand
+  stdout ───
+
+    running 1 test
+    test cli::tests::the_arm_command_the_daemon_prints_is_this_subcommand ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (72/96) proxenos-test-client::bin/proxenos-test-client pool_discriminant_tests::mesh_status_json_renders_key_binding_words_and_divergence
+  stdout ───
+
+    running 1 test
+    test pool_discriminant_tests::mesh_status_json_renders_key_binding_words_and_divergence ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (73/96) proxenos-test-client::bin/proxenos-test-client exec_driver_tests::exec_step_record_carries_argv_report_and_timestamps
+  stdout ───
+
+    running 1 test
+    test exec_driver_tests::exec_step_record_carries_argv_report_and_timestamps ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (74/96) proxenos-test-client::bin/proxenos-test-client pool_discriminant_tests::cli_value_enums_round_trip_to_discriminants
+  stdout ───
+
+    running 1 test
+    test pool_discriminant_tests::cli_value_enums_round_trip_to_discriminants ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (75/96) proxenos-test-client::bin/proxenos-test-client pool_discriminant_tests::mesh_status_json_renders_disabled_hex_and_nulls
+  stdout ───
+
+    running 1 test
+    test pool_discriminant_tests::mesh_status_json_renders_disabled_hex_and_nulls ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (76/96) proxenos-test-client::bin/proxenos-test-client cli::tests::tier_values_are_container_and_virtualized
+  stdout ───
+
+    running 1 test
+    test cli::tests::tier_values_are_container_and_virtualized ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (77/96) proxenos-test-client::bin/proxenos-test-client cli::tests::tier_virtualized_parses_and_separate_kernel_is_refused
+  stdout ───
+
+    running 1 test
+    test cli::tests::tier_virtualized_parses_and_separate_kernel_is_refused ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (78/96) proxenos-test-client::bin/proxenos-test-client exec_driver_tests::exec_driver_keeps_completed_steps_when_destroy_fails
+  stdout ───
+
+    running 1 test
+    test exec_driver_tests::exec_driver_keeps_completed_steps_when_destroy_fails ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (79/96) proxenos-test-client::bin/proxenos-test-client pool_discriminant_tests::output_only_enums_render_to_discriminants
+  stdout ───
+
+    running 1 test
+    test pool_discriminant_tests::output_only_enums_render_to_discriminants ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (80/96) proxenos-test-client::bin/proxenos-test-client register_approval_tests::recipe_json_prints_limits_and_extra_env
+  stdout ───
+
+    running 1 test
+    test register_approval_tests::recipe_json_prints_limits_and_extra_env ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (81/96) proxenos-test-client::bin/proxenos-test-client register_approval_tests::recipe_json_renders_the_rung_and_never_a_wrong_one
+  stdout ───
+
+    running 1 test
+    test register_approval_tests::recipe_json_renders_the_rung_and_never_a_wrong_one ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (82/96) proxenos-test-client::bin/proxenos-test-client ssh_destination_tests::ssh_destinations_change_the_recipe_content_hash
+  stdout ───
+
+    running 1 test
+    test ssh_destination_tests::ssh_destinations_change_the_recipe_content_hash ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (83/96) proxenos-test-client::bin/proxenos-test-client register_approval_tests::register_approval_lands_as_declared_and_refuses_where_nothing_can_ask
+  stdout ───
+
+    running 1 test
+    test register_approval_tests::register_approval_lands_as_declared_and_refuses_where_nothing_can_ask ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (84/96) proxenos-test-client::bin/proxenos-test-client ssh_destination_tests::ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs
+  stdout ───
+
+    running 1 test
+    test ssh_destination_tests::ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (85/96) proxenos-test-client::bin/proxenos-test-client sandbox_lifecycle_cap_tests::without_the_flag_both_doors_use_the_sessions_live_lifecycle_capability
+  stdout ───
+
+    running 1 test
+    test sandbox_lifecycle_cap_tests::without_the_flag_both_doors_use_the_sessions_live_lifecycle_capability ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (86/96) proxenos-test-client::bin/proxenos-test-client register_tier_tests::register_tier_lands_on_every_branch_including_interactive
+  stdout ───
+
+    running 1 test
+    test register_tier_tests::register_tier_lands_on_every_branch_including_interactive ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+  stderr ───
+    warning: the interactive-broker recipe is NOT air-gapped — it opens egress to api.anthropic.com + platform.claude.com and uses a real ANTHROPIC_API_KEY for interactive claude's startup preflight/auth. Only the main inference brokers to a local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for a fully-sealed flagship.
+    warning: the interactive-broker recipe is NOT air-gapped — it opens egress to api.anthropic.com + platform.claude.com and uses a real ANTHROPIC_API_KEY for interactive claude's startup preflight/auth. Only the main inference brokers to a local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for a fully-sealed flagship.
+
+        PASS [   0.009s] (87/96) proxenos-test-client::bin/proxenos-test-client sandbox_lifecycle_cap_tests::without_a_held_lifecycle_capability_nothing_is_sent
+  stdout ───
+
+    running 1 test
+    test sandbox_lifecycle_cap_tests::without_a_held_lifecycle_capability_nothing_is_sent ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        PASS [   0.009s] (88/96) proxenos-test-client::bin/proxenos-test-client sandbox_lifecycle_cap_tests::an_explicit_flag_is_sent_as_given_without_discovery
+  stdout ───
+
+    running 1 test
+    test sandbox_lifecycle_cap_tests::an_explicit_flag_is_sent_as_given_without_discovery ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+        LEAK [   0.212s] (89/96) proxenos-test-client::bin/proxenos-test-client attach_tests::attach_env_adds_a_utf8_locale_for_tmux_only
+  stdout ───
+
+    running 1 test
+    test attach_tests::attach_env_adds_a_utf8_locale_for_tmux_only ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+    (test passed with leaked handles)
+
+        LEAK [   0.212s] (90/96) proxenos-test-client::bin/proxenos-test-client arm_agent_forward_tests::the_presence_half_is_the_tag_28_unit
+  stdout ───
+
+    running 1 test
+    test arm_agent_forward_tests::the_presence_half_is_the_tag_28_unit ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.00s
+
+
+    (test passed with leaked handles)
+
+        PASS [   0.259s] (91/96) proxenos-test-client::cli_help pool_help_lists_subcommands
+  stdout ───
+
+    running 1 test
+    test pool_help_lists_subcommands ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.25s
+
+
+        PASS [   0.259s] (92/96) proxenos-test-client::cli_help backend_register_help_lists_enum_values
+  stdout ───
+
+    running 1 test
+    test backend_register_help_lists_enum_values ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.25s
+
+
+        PASS [   0.259s] (93/96) proxenos-test-client::cli_help binary_runs_help
+  stdout ───
+
+    running 1 test
+    test binary_runs_help ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.25s
+
+
+        PASS [   0.379s] (94/96) proxenos-test-client::attach_filter_proptest text_without_esc_passes_untouched
+  stdout ───
+
+    running 1 test
+    test text_without_esc_passes_untouched ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.37s
+
+  stderr ───
+    proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+
+        PASS [  15.271s] (95/96) proxenos-test-client::attach_filter_proptest nothing_blocked_survives
+  stdout ───
+
+    running 1 test
+    test nothing_blocked_survives ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 15.26s
+
+  stderr ───
+    proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+
+        PASS [  15.545s] (96/96) proxenos-test-client::attach_filter_proptest chunking_never_changes_the_output
+  stdout ───
+
+    running 1 test
+    test chunking_never_changes_the_output ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 15.54s
+
+  stderr ───
+    proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+
+────────────
+     Summary [  15.545s] 96 tests run: 96 passed (2 leaky), 0 skipped
+exit=0

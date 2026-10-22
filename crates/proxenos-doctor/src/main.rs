@@ -26,6 +26,8 @@ use proxenos_credentials::backend::{
 use proxenos_credentials::{BackendError, Secret};
 use uuid::Uuid;
 
+mod sandbox;
+
 /// Account-name suffixes the `keyring_smoke` `#[ignore]`-gated tests
 /// touch. Kept in lockstep with `proxenos-credentials/tests/
 /// keyring_smoke.rs::SMOKE_ACCOUNTS`. The cleanup sweep uses this
@@ -86,6 +88,17 @@ enum Command {
         #[arg(long)]
         state_dir: Option<std::path::PathBuf>,
     },
+    /// Report the Linux container sandbox tier's mode (root or rootless)
+    /// and what it guarantees on this host, the same report proxd logs at
+    /// startup (ADR 0008). Exits 1 when proxd in that mode would refuse
+    /// container sandbox creates here. Not applicable off Linux.
+    Sandbox {
+        /// Classify for this mode instead of the one the current user's real
+        /// uid selects. `--mode root` is for diagnosis only: root mode is
+        /// unsupported in this release and no root unit ships.
+        #[arg(long, value_enum)]
+        mode: Option<sandbox::ModeArg>,
+    },
 }
 
 #[tokio::main]
@@ -103,6 +116,7 @@ async fn main() -> Result<()> {
         Command::CleanTest => clean_test().await,
         // Synchronous, read-only shell-outs — no need for the async runtime.
         Command::Virtualization { state_dir } => virtualization(state_dir),
+        Command::Sandbox { mode } => sandbox::sandbox(mode),
     }
 }
 
@@ -322,6 +336,24 @@ fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 #[cfg(target_os = "linux")]
 const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
 
+/// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY of
+/// `proxenos_sandbox::backend::firecracker::FIRECRACKER_BINARY_REMEDY`, the
+/// text the daemon logs and refuses with (`future/0185`); the test
+/// `tier_texts_are_the_daemons` fails if the two drift.
+#[cfg(target_os = "linux")]
+const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinned VMM beside \
+     proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` \
+     override that points elsewhere; a source checkout fetches the pinned VMM with \
+     assets/firecracker-vmm/fetch.sh and points that override at it";
+
+/// Why the tier is absent on a host without `/dev/kvm`: a LOCKSTEP COPY of
+/// `proxenos_sandbox::backend::firecracker::KVM_MISSING_REASON`.
+#[cfg(target_os = "linux")]
+const KVM_MISSING_REASON: &str = "/dev/kvm does not exist on this host (the kernel \
+     exposes no hardware virtualization: the kvm module is not loaded, virtualization is \
+     off in firmware, or this is a VM without nested virtualization); the container tier \
+     is unaffected";
+
 /// The VMM the daemon would spawn, in the daemon's precedence order: env
 /// `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary` ▸ a
 /// `firecracker` beside the running executable ▸ the bare `PATH` name.
@@ -401,6 +433,10 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
         .open("/dev/kvm")
     {
         Ok(_) => println!("  /dev/kvm: opens read-write (OK)"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("  /dev/kvm: does not exist");
+            failures.push(KVM_MISSING_REASON.to_string());
+        }
         Err(e) => {
             println!("  /dev/kvm: NOT usable ({e})");
             failures.push(format!(
@@ -459,8 +495,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
                 );
                 failures.push(format!(
                     "firecracker at `{}` reports {first:?}, but the pinned line is \
-                     {FIRECRACKER_PINNED_VERSION_LINE}x — a Linux proxd bundle ships the \
-                     pinned VMM beside proxd (assets/firecracker-vmm/fetch.sh fetches it)",
+                     {FIRECRACKER_PINNED_VERSION_LINE}x — {FIRECRACKER_BINARY_REMEDY}",
                     binary.display()
                 ));
             }
@@ -468,10 +503,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
         Err(e) => {
             println!("  firecracker `{}`: NOT runnable ({e})", binary.display());
             failures.push(format!(
-                "firecracker binary `{}` is not runnable ({e}) — a Linux proxd bundle \
-                 ships it beside proxd; otherwise fetch the pinned release \
-                 (assets/firecracker-vmm/fetch.sh) and point \
-                 PROXENOS_FIRECRACKER_BINARY / config.toml `firecracker_binary` at it",
+                "firecracker binary `{}` is not runnable ({e}) — {FIRECRACKER_BINARY_REMEDY}",
                 binary.display()
             ));
         }
@@ -495,6 +527,12 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 
     if failures.is_empty() {
         println!("OK: the Linux micro-VM (Firecracker) sandbox tier is available on this host.");
+        // The third prerequisite, the guest image, is embedded in proxd and
+        // this binary cannot see it (`future/0185`); say so rather than imply it.
+        println!(
+            "  (the guest image is embedded in proxd, which this probe cannot read; proxd's \
+             startup log names it if it is missing)"
+        );
         if let Some(advisory) = landlock_share_advisory(armed) {
             println!("{advisory}");
         }
@@ -516,10 +554,11 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 
 /// Can this host arm a Landlock ruleset?
 ///
-/// A DUPLICATE of `proxenos_sandbox::backend::kernel_features::
-/// probe_landlock_support` — keep the two in lockstep. This binary is
-/// deliberately backend-crate-free (the Windows-arm precedent), the same
-/// reason `FIRECRACKER_PINNED_VERSION_LINE` is duplicated above.
+/// The SAME build `proxenos_sandbox::backend::kernel_features::
+/// probe_landlock_support` runs: `host_posture::probe::landlock_v1_armed`,
+/// compiled into this binary via `sandbox.rs`'s `#[path]` include (this binary
+/// stays backend-crate-free, the Windows-arm precedent), so the two answers
+/// cannot drift.
 ///
 /// ABI **v1** (kernel 5.13) is the floor, not v2: the 9p share server's
 /// confinement rests entirely on the v1 access bits. `HardRequirement` is
@@ -535,13 +574,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 /// exists to surface (repo-correctness M1/R1).
 #[cfg(target_os = "linux")]
 fn landlock_can_be_armed() -> bool {
-    use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
-
-    Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_all(ABI::V1))
-        .and_then(|r| r.create())
-        .is_ok()
+    sandbox::host_posture::probe::landlock_v1_armed()
 }
 
 /// The operator-facing advisory for a host that cannot arm Landlock.
@@ -850,6 +883,34 @@ mod tests {
         );
         assert!(firecracker_binary_from_config("firecracker_binary = 7\n").is_err());
         assert!(firecracker_binary_from_config("not = [toml").is_err());
+    }
+
+    /// `future/0185`: the doctor and the daemon give one remedy per failure.
+    /// This binary cannot import the sandbox crate, so the test reads its
+    /// source and finds each copy.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tier_texts_are_the_daemons() {
+        let source = include_str!("../../proxenos-sandbox/src/backend/firecracker.rs");
+        // A `\` line end drops the newline and the next line's leading
+        // whitespace, as the compiler does.
+        let mut joined = String::new();
+        let mut rest = source;
+        while let Some(i) = rest.find("\\\n") {
+            joined.push_str(&rest[..i]);
+            rest = rest[i + 2..].trim_start();
+        }
+        joined.push_str(rest);
+        for (name, text) in [
+            ("FIRECRACKER_BINARY_REMEDY", FIRECRACKER_BINARY_REMEDY),
+            ("KVM_MISSING_REASON", KVM_MISSING_REASON),
+        ] {
+            let decl = format!("pub const {name}: &str = \"{text}\";");
+            assert!(
+                joined.contains(&decl),
+                "{name} drifted from the daemon's copy"
+            );
+        }
     }
 
     /// Lockstep with the daemon's test of the same name: the bundled VMM's

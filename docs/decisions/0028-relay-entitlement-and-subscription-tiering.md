@@ -5,6 +5,11 @@
 > **Ratified:** 2026-07-22 — Ratified-by: Dustin Douglas (the ADR-0023/0026
 > pattern: operator sign-off on the phase-10 PRD's resolved-decisions ledger
 > WAS the ratification act, recorded at byzantion/10.0).
+> **Amended:** 2026-10-21 — decision 20 names its clock-skew allowance (one
+> day; N23) and that the hosted relay enforces the ceiling too; 2026-10-15 —
+> a free relay tier, and the price (§Amendment). Decision 1 is reversed;
+> decisions 2, 3, 4, 5 and 7 change as that section states. Ratified-by:
+> Dustin Douglas.
 > **Promotes:** [`future/0046`](../future/0046-hosted-relay-tiering-and-free-tier-gate.md)
 > (its §11 named the billing kickoff as the promotion trigger — this is it;
 > the §2–§4 free-tier gate machinery is DESCOPED by decision 1 and preserved
@@ -62,6 +67,9 @@ phase-10 builds it.
 
 ### 1. Subscription-or-nothing — no free Proxenos-relay tier
 
+*Reversed 2026-10-15 by the Amendment below: managed relays now serve a free
+tier and a paid tier.*
+
 Proxenos-managed relays serve **paying meshes only**. A mesh either
 subscribes (decision 2), brings its own relay (any provider, authorized by
 phone ceremony — unaffected, ungated), or runs LAN-only. There is no
@@ -88,6 +96,9 @@ taking-away. Revisit trigger: a deliberate product decision to add a funnel
 tier.
 
 ### 2. The SKU: $2.99/mo · $29.99/yr, per-mesh, 14-day trial
+
+*Amended 2026-10-15 by the Amendment below: $9.99 a year, yearly only at
+launch. The unit stays the mesh, and the 14-day trial stays.*
 
 The subscription unit is the **mesh** — keyed by `root_pub_hash` (SHA-256
 of the 65-byte uncompressed SEC1 root public key, the fingerprint recipe the
@@ -317,18 +328,27 @@ falsifiable arms (`results/M10.6.jsonl`), test matrices — is the
 byzantion/phase-10 PRD
 ([`docs/prds/byzantion/phase-10-billing-and-subscription.md`](../prds/byzantion/phase-10-billing-and-subscription.md)).
 
-## Amendment (proposed 2026-10-01, ratification pending): a free relay tier, and the price
+## Amendment (2026-10-15): a free relay tier, and the price
 
-**This section is PROPOSED, not ratified.** Until the header carries an
-`Amended:` line with a `Ratified-by` line, all seven decisions above stand as
-written, and nothing here is built. On ratification the header gains those
-lines (the decision 1 pattern), and this title drops "proposed".
+**Ratified 2026-10-15** (proposed 2026-10-01, PR #485). Where this section and
+decisions 1–7 disagree, this section governs. The free tier is built in its
+own PRD phase (release-readiness T8).
 
 It is a dated amendment rather than a new ADR, so the relay-entitlement story
-stays in one place (the ADR 0037 precedent). Decision 1 named its own revisit
-trigger: "a deliberate product decision to add a funnel tier". The operator
-made that decision on 2026-10-01. The free-tier machinery decision 1 descoped
-is preserved in [`future/0046`](../future/0046-hosted-relay-tiering-and-free-tier-gate.md)
+stays in one place (the ADR 0037 precedent).
+
+**Decision 1's revisit trigger is met, under the PBC charter.** Decision 1
+named its trigger: "a deliberate product decision to add a funnel tier". The
+operator made that decision on 2026-10-01, but not as a funnel:
+- Proxenos Systems is a public benefit corporation. Free surfacing and free,
+  testing-grade relays serve its public-benefit purpose and grow the network.
+- Paid relays exist because people want better relays.
+- Relay revenue is bootstrap funding, chiefly for third-party security audits
+  (an estimated $50k–$100k), alongside donations. It is not a moat (operator,
+  2026-10-13).
+
+The free-tier machinery decision 1 descoped is preserved in
+[`future/0046`](../future/0046-hosted-relay-tiering-and-free-tier-gate.md)
 §2–§4, with §5's `tier=free` voucher.
 
 This section holds the decisions and the rules that bind the build. Everything
@@ -347,7 +367,9 @@ else is design input in
 ### The operator's decisions
 
 Recorded as the operator stated them. Decisions 1–11 were made on 2026-10-01,
-and 12–14 on 2026-10-02.
+12–14 on 2026-10-02, and 15–20 between 2026-10-12 and the ratification
+(2026-10-15). Where a later decision settles an earlier one, the earlier one
+carries a note.
 
 1. **Surfacing the endpoint is free:** the phone app and the local endpoint.
    The reasons are the PBC charter and driving the network. There is no
@@ -359,7 +381,7 @@ and 12–14 on 2026-10-02.
 3. **Free relays exist.** They are testing-grade, with a hard bandwidth budget
    and a lower SLA.
 4. **Price lean: $9.99/yr per mesh** as the main monetization option. This is
-   a lean, not a final price.
+   a lean, not a final price. *Settled by decision 15.*
 5. **The free budget is a per-relay-box limit.** Throttling each box is the
    knob that controls spend.
 6. **The operator may block-list free meshes suspected of abuse**, for example
@@ -385,11 +407,15 @@ and 12–14 on 2026-10-02.
       device.
     - An Android Root app does not exist yet, so the Android path is design
       input.
+
+    *Not built for the test period. Decision 17 rules on it before the
+    public release.*
 11. **Avoid a $0.99 purchase unless it is strictly necessary.** If it ever
     becomes necessary, it applies to both iOS and Android, as a one-time
     purchase that permanently unlocks free-relay access for that device. It
     is not an Android-only fallback. The default free registration on both
-    platforms is per-device keying, with no purchase.
+    platforms is per-device keying, with no purchase. *Not built for the test
+    period. Decision 17 rules on it before the public release.*
 12. **Free admission is stateless, and free boxes are relay-only.**
     - At connect, a seat presents its FREE voucher plus its DeviceCert.
     - The relay checks four things:
@@ -400,10 +426,24 @@ and 12–14 on 2026-10-02.
     - Free boxes hold no snapshot, no slot membership and no warming. They
       never act as coordinator for free meshes, which coordinate through their
       own embedded coordinator (ADR 0020) or by members re-feeding each other.
-    - Accepted residual: a revoked device keeps free-relay access until its
-      cert's `not_after`.
+    - Accepted residual: a removed device loses mesh access as soon as the
+      seats install the epoch that removes it: they refuse its new
+      connections and tear down its live ones, SSH sessions included, because
+      the seat's admission is the security boundary. The free relay keeps no
+      membership and checks admission only at connect, so until its cert's
+      `not_after` (at most 90 days under decision 20, less if the phone chose
+      a shorter lifetime) the device can still hold a relay connection. Over
+      it, the device can push datagrams that its former seats drop, and it
+      can exchange traffic with a willing endpoint on the same relay. That
+      traffic counts against the mesh's free allowance and could get the mesh
+      blocked. The sweep ends the connection at expiry. Same-root
+      forwarding, an open design item (`future/0190` §12 a), would stop the
+      device relaying to anyone outside the mesh, but not to endpoints that
+      still hold the mesh's root. A root-signed revocation note that the
+      mesh's seats deliver to the relay, also an open design item, would
+      close the rest without the relay keeping membership.
 
-    *Annotation (proposed, S2 round 2):* "until its cert's `not_after`" holds
+    *Annotation (S2 round 2):* "until its cert's `not_after`" holds
     only because binding rule 2a's sweep enforces it. A live iroh connection
     never re-presents its token. Without the sweep, a removed device would
     stay connected past `not_after`, for as long as its home-relay connection
@@ -424,8 +464,54 @@ and 12–14 on 2026-10-02.
       be enough to … rebind a paying mesh's transaction away from it".
     - The label's exact bytes are a build detail; the operator ruled the
       approach.
+15. **The price (2026-10-12; trial and promotions 2026-10-15).**
+    - $9.99 a year per mesh, yearly only at launch. That's the target; the
+      testing period may move it.
+    - A monthly plan only if demand shows. No monthly product id is
+      registered.
+    - The 14-day free trial stays. Early promotional pricing uses offer
+      codes.
+    - Beta testers are never charged: the beta app runs on Apple's sandbox
+      only.
+    - A released app with in-app purchase launches only once the managed
+      relays are ready.
+16. **Free relays carry traffic, not just connection setup (2026-10-15).**
+    Free relays relay sustained traffic at a capped per-connection rate. They
+    are not limited to the connection-establishment window.
+17. **No device or purchase gate during the test period (2026-10-15).**
+    - The test period runs from the first free relay to the public release.
+    - During it, free registration needs the root's proof-of-possession
+      only, plus the structural limits and the deny-list (binding rules 4
+      and 7).
+    - Bad-faith mesh usage during the test period is the trigger to add a
+      gate earlier.
+    - **The public release's gate is undecided.** The operator rules on it
+      before the free tier ships publicly (release-readiness REL-6). The
+      options are:
+      - no gate;
+      - decision 10's device registration (design: `future/0190` §4);
+      - decision 11's one-time purchase.
+18. **Both proof-of-possession proposals are ratified (2026-10-15).**
+    Registration and renewal each carry a root proof-of-possession. Renewal
+    carries no platform proof (binding rule 6).
+19. **No logging widening on free relays (2026-10-15).** The bounded
+    exception proposed in binding rule 9 is dropped.
+20. **A ceiling on member-cert validity (2026-10-14, `future/0130`).**
+    - Seats enforce a ceiling of 90 days on a member cert's remaining
+      life, at `verify_cert`: they refuse a cert whose `not_after` is more
+      than 90 days, plus a one-day clock-skew allowance, past their own
+      clock. Root mints certs with `not_before = 0`, so the validity window
+      itself can't be checked.
+    - 90 days is also the default lifetime. The phone may choose a shorter
+      one, but never a longer one.
+    - Free relays enforce the same ceiling, through binding rule 2's
+      `verify_cert` call.
+    - The hosted relay enforces the same ceiling, through the same
+      `verify_cert` (2026-10-21). It does not yet re-verify when its clock
+      corrects (`owed/release-readiness/t8/03`).
+    - The ceiling lands before free admission.
 
-### What changes in decisions 1–5 and 7 (on ratification)
+### What changes in decisions 1–5 and 7
 
 - **Decision 1 is reversed.**
   - Proxenos-managed relays serve two tiers, free and paid. An unpaid mesh
@@ -434,35 +520,42 @@ and 12–14 on 2026-10-02.
   - The copy rule "relay-assisted connectivity is the paid feature, full stop"
     no longer holds. Paid relays are sold as the better relays. Free relays
     are described as testing-grade, with a hard budget and a lower SLA.
+  - Free relays carry sustained traffic at a capped rate (decision 16).
 - **Decision 2 changes its price, not its unit.**
-  - The unit stays the mesh, keyed by `root_pub_hash`. The lean is $9.99/yr,
-    replacing $2.99/mo · $29.99/yr. The monthly SKU and the 14-day trial stay
-    open. The price may move ahead of the free tier (decision 13).
+  - The unit stays the mesh, keyed by `root_pub_hash`.
+  - The price is $9.99/yr, yearly only at launch, replacing $2.99/mo ·
+    $29.99/yr. The 14-day trial stays. Decision 15 has the rest.
   - Re-checked on decision 2's own cost basis, the heavy mesh no longer pays
     its own way at $9.99/yr. The paid per-box budget (operator decision 7) is
     what bounds that worst case now. The figures are in `future/0190`.
-- **Decision 3 gains a FREE tier value (proposed; stop and ask).** It is
-  drafted, not decided. No vector or code is edited. The tier gate stays in
-  the library (binding rule 13). `future/0190` §5 has the impact.
+- **Decision 3 gains a FREE tier value (stop and ask; binding rule 14).**
+  - The operator's lean is a v1 value (FREE = 2 under the existing label).
+    It is tentative. The build makes it robust with fuzzing and cross-tier
+    tests.
+  - No vector or code is edited until the ruling is final.
+  - The tier gate stays in the library (binding rule 13). `future/0190` §5
+    has the impact.
 - **Decision 4's comp paragraph** said the anonymous self-serve machinery
   "stays dead". On free boxes it returns, bounded by the rules below.
   entitlementd gains free registration, renewal and delete routes.
 - **Decision 5's bounds.**
-  - "No root-derived value is sent to Apple" is restated in rule 5's terms
-    and covers Google too: nothing Apple or Google could link to the root
-    without entitlementd's discarded nonce.
-  - Root's egress bound gains DeviceCheck and App Attest, both OS-mediated
-    calls to Apple. How the bound is restated is an open question.
+  - "No root-derived value is sent to Apple" stands. Free registration in
+    the test period calls neither Apple nor Google (decision 17).
+  - Root's egress bound stands: exactly two origins, the entitlement service
+    and StoreKit.
   - Root's rule "nothing root-signed leaves except the subscribe-bind proof"
-    gains decision 14's proof.
+    gains the free tier's root proofs: registration, renewal and delete
+    (decisions 14 and 18). Each is scoped to one single-use server nonce.
   - The trial is no longer "the only free relay path".
+  - If decision 17's ruling adds a device gate, the gate restates these
+    bounds first. Binding rule 5 is that restatement's floor.
 - **Decision 7 applies to paid boxes only.**
   - Free boxes have no slot registry, no warming, no slot creation and no
     coordinator role. Admission there is decision 12's stateless check.
   - Decision 7's other half, re-checking live connections, carries over as
     binding rule 2a.
 
-### The binding rules (proposed)
+### The binding rules
 
 These bind the build of free relays. Each one carries forward into the
 invariants at the build.
@@ -502,8 +595,26 @@ invariants at the build.
      warming window, and never coordinates for a free mesh.
    - **Framing is closed against strangers.** A stranger can't hold a
      DeviceCert under the victim's root that binds its own endpoint. Three
-     parties can, until that cert's `not_after` (`future/0130`):
-     - a removed device;
+     parties can, until that cert's `not_after`, which decision 20's
+     ceiling keeps within 90 days (plus a clock-skew allowance) of any
+     check:
+     - a removed device. It loses mesh access as soon as the seats install
+       the epoch that removes it: they refuse its new connections and tear
+       down its live ones, SSH sessions included, because the seat's
+       admission is the security boundary. The free relay keeps no
+       membership and checks admission only at connect, so until its cert's
+       `not_after` (at most 90 days under decision 20, less if the phone
+       chose a shorter lifetime) the device can still hold a relay
+       connection. Over it, the device can push datagrams that its former
+       seats drop, and it can exchange traffic with a willing endpoint on the
+       same relay. That traffic counts against the mesh's free allowance and
+       could get the mesh blocked. The sweep (rule 2a) ends the connection at
+       expiry. Same-root forwarding, an open design item (`future/0190`
+       §12 a), would stop the device relaying to anyone outside the mesh,
+       but not to endpoints that still hold the mesh's root. A root-signed
+       revocation note that the mesh's seats deliver to the relay, also an
+       open design item, would close the rest without the relay keeping
+       membership;
      - an older cert of a current device;
      - a thief of a seat's transport key.
 
@@ -534,17 +645,21 @@ invariants at the build.
      it.
    - **Local diagnosis.** The seat diagnoses its own cert and voucher expiry
      locally.
-4. **Per-device registration, with a cooldown.**
-   - **The bit gates new registrations only.** One is allowed if the bit is
-     unset, or if its last write is older than a cooldown (the operator's
-     number).
-   - **Order.** The nonce, the attestation or integrity check, and a
-     per-source RAM rate limit all come BEFORE a global single-flight lock.
-     After each successful write, a hold of at least the platform's
-     propagation delay applies.
-   - **What it bounds.** The per-device bound limits the RATE of new meshes,
-     not how many free meshes a device holds.
-5. **The registration binding.**
+4. **Registration in the test period: the root's proof only (decision 17).**
+   - **What it takes.** A single-use server nonce, and the root's
+     proof-of-possession over it. There is no device or platform proof, and
+     no purchase.
+   - **Order.** The nonce and a per-source RAM rate limit come before the
+     proof's signature verification. The free routes are rate-limited apart
+     from paid voucher refresh.
+   - **What it bounds.** Nothing per device. Any root holder can register,
+     and a blocked mesh can re-root. The structural limits (rule 7) and the
+     deny-list (rule 11) are the abuse bound.
+   - **After the test period.** Whether this rule holds past the public
+     release is decision 17's open ruling.
+5. **The registration binding — for a device gate only.** Nothing in this
+   rule is built for the test period. It binds a device gate if decision
+   17's ruling adds one.
    - **No linkable value.** No value reaches Apple or Google that they could
      link to the root without entitlementd's discarded nonce.
    - **What each proof carries.** The App Attest attestation challenge is the
@@ -562,23 +677,17 @@ invariants at the build.
      month.
    - **Its class.** It is the same class of record as "root X is paid", held
      only at `ee/`.
-   - **Delete and renew need root proof-of-possession** (decision 14).
+   - **Registration, renewal and delete each need root proof-of-possession**
+     (decisions 14 and 18). So only the root's holder can create, extend or
+     remove its row (S2 round 2, L9).
    - **Renewal only extends.** It extends an existing, unexpired row, and
      never creates one. For an absent or expired root, it answers exactly as
-     for an unregistered root. It never touches the device bit, and a seat's
-     voucher refresh never extends the expiry.
-   - **Proposed: renewal needs root PoP only, with no platform proof.** It
-     spends no device bit. Dropping the platform proof also avoids a fresh
-     App Attest key per renewal (Apple counts attested keys per device).
-   - **Proposed: registration also carries root PoP.** Root holds the key, so
-     this costs nothing, and it closes the non-consensual row (S2 round 2,
-     L9). Without it, anyone holding a root public key can create a row for
-     that root.
-   - **Paid activation.** A free row SURVIVES paid activation and lapses at its
-     own expiry, so a lapsed trial doesn't hit the cooldown. A free
-     registration for a root with an active paid row is a no-op.
-   - **Delete warning.** Root's copy warns that after a delete, this phone
-     can't register again until the cooldown passes.
+     for an unregistered root. A seat's voucher refresh never extends the
+     expiry.
+   - **Renewal needs no platform proof** (decision 18).
+   - **Paid activation.** A free row SURVIVES paid activation and lapses at
+     its own expiry. A free registration for a root with an active paid row
+     is a no-op.
 7. **Structural limits are the main control.** Free boxes bound each mesh
    with:
    - **A per-connection rate.**
@@ -592,6 +701,10 @@ invariants at the build.
    In v1 the per-connection rate, not a block, is the control for bulk
    transfer. A block is for blatant cases, and rests only on cert-proven
    connections.
+
+   In the test period, these limits and the deny-list are the only abuse
+   bound (decision 17). The evidence plan shows they hold before free relays
+   ship.
 8. **No durable per-mesh usage record.**
    - **Counters deferred.** Per-mesh traffic counters wait until an upstream
      iroh-relay feature request lands.
@@ -614,10 +727,18 @@ invariants at the build.
      counters (`ss -ti`), conntrack accounting, flow export and nftables `log`
      statements. The one exception is an nftables rate meter with a timeout
      and no `log`.
-   - **Widening the logging.** The proposed form is bounded: at most N hours;
-     volatile storage deleted at the end; announced publicly beforehand, with
-     start and end times; and never feeding a deny-list entry. Whether to keep
-     this exception or drop it is the operator's call.
+   - **No widening on a serving free box** (decision 19). The INFO ceiling
+     has no runtime, config or environment bypass.
+   - **Rig-only diagnosis.** Identifying lines above `debug` may appear only
+     in a process that has no production FREE issuer key pinned. Such a
+     process admits no real free mesh, so it is a test rig run against the
+     operator's own seats, not a free relay. The lift is tied to the key,
+     never to an environment variable.
+   - **Diagnosing a serving free box is counts-only.** The tools are:
+     - the info summary lines;
+     - the relay-wide byte totals;
+     - the on-box read surface;
+     - the seats' own journals.
 
    The same exposure is live on fsn1 today (`future/0188`).
 10. **Logging at entitlementd.**
@@ -634,8 +755,10 @@ invariants at the build.
     - **What an entry holds.** A root fingerprint and an expiry. Nothing else.
     - **No other evidence.** A block records nothing outside its entry.
     - **Its source of truth** is not version-controlled.
-    - **Expiry.** Entries expire (the number is the operator's), and are
-      pruned on each reload and each tick.
+    - **Expiry.** Entries expire (the number is the operator's).
+    - **Who prunes.** The relay only reads the file, and ignores expired
+      entries in RAM on each reload and each tick. Only the on-box authoring
+      CLI rewrites the file and prunes it.
     - **No snapshots.** Free boxes are kept out of provider snapshots.
     - **No automatic blocks.** Any automatic, threshold-triggered block is a
       durable usage-derived record, and so an ADR 0020 reopening event.
@@ -644,10 +767,6 @@ invariants at the build.
     release note:
     - **What Proxenos stores:** the root fingerprint and when the registration
       ends. No device ID.
-    - **What Apple or Google keep, and for how long,** including that the mark
-      may outlive an erase or a resale.
-    - **What Apple sees:** each check, and an App Attest attestation per
-      registration.
     - **The voucher-fetch timing.**
     - **What a free relay sees:**
       - the mesh's public key and its custody class;
@@ -660,11 +779,25 @@ invariants at the build.
     - **The per-connection and per-mesh limits.**
     - **Cross-mesh liveness,** including to former members.
     - **The tier oracle,** on the FREE route.
-    - **A removed device** keeps free-relay access until its cert expires. It
-      can use the mesh's free allowance meanwhile, and could get the mesh
-      blocked.
-    - **The cooldown** that follows a delete.
+    - **A removed device** loses mesh access as soon as the seats install
+      the epoch that removes it: they refuse its new connections and tear
+      down its live ones, SSH sessions included, because the seat's admission
+      is the security boundary. The free relay keeps no membership and checks
+      admission only at connect, so until its cert's `not_after` (at most 90
+      days under decision 20, less if the phone chose a shorter lifetime) the
+      device can still hold a relay connection. Over it, the device can push
+      datagrams that its former seats drop, and it can exchange traffic with
+      a willing endpoint on the same relay. That traffic counts against the
+      mesh's free allowance and could get the mesh blocked. The sweep (rule
+      2a) ends the connection at expiry. Same-root forwarding, an open design
+      item (`future/0190` §12 a), would stop the device relaying to anyone
+      outside the mesh, but not to endpoints that still hold the mesh's
+      root. A root-signed revocation note that the mesh's seats deliver to
+      the relay, also an open design item, would close the rest without the
+      relay keeping membership.
     - **Blocks and their expiry.**
+    - If decision 17's ruling adds a device or purchase gate, what Apple or
+      Google keep and see is disclosed before the gate ships.
 
     The copy is drafted in `future/0190` §10.
 13. **The tier gate stays in the library.**
@@ -678,14 +811,20 @@ invariants at the build.
       is not a wire-format change.
 14. **The wire formats.**
     - **The FREE tier value (stop and ask).** It changes a golden-vectored
-      signed format, and waits on the operator's ruling: a v1 value or a v2
-      label.
+      signed format.
+      - The operator's tentative lean is a v1 value (FREE = 2 under the
+        existing label). No vector or code is edited until the ruling is
+        final.
+      - Whichever form is ruled ships with a fuzz target on decode and on
+        both verify functions, plus cross-tier property tests: a FREE voucher
+        never passes `verify_voucher`, and a PAID one never passes
+        `verify_free_voucher`, under any key pairing.
     - **The connect token** (voucher plus DeviceCert) is a new UNSIGNED wire
       shape, built from two already-signed artifacts.
-    - **Decision 14's root proof-of-possession** is a new signed artifact,
-      under its own domain label. The approach is ruled. The label bytes, the
-      golden vectors and the approval-surface answers (`future/0190` §8) are
-      build detail.
+    - **The root proofs-of-possession** (decisions 14 and 18: registration,
+      renewal and delete) are new signed artifacts, under their own domain
+      label. The approach is ruled. The label bytes, the golden vectors and
+      the approval-surface answers (`future/0190` §8) are build detail.
 
 ### Alternative considered
 

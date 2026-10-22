@@ -1,0 +1,17 @@
+[
+  {
+    "authorizing_capability": "17fcbca7-11e4-484a-b4f8-10c6a9cc5df5",
+    "cpu_millicores": 2000,
+    "created_at": "2026-10-14T06:04:43.878851Z",
+    "created_by_session": "c8e5b5d3-d0bd-435c-81b8-ec8b691e9e63",
+    "id": "9ae665d1-73a4-499e-b0dc-b3bb1fb714e6",
+    "kind": "native_macos_vm",
+    "memory_bytes": 4294967296,
+    "name": "lp-pi-9ae665d1",
+    "owner_user": "94dec349-bb74-4a92-a57c-823033cbff8b",
+    "owning_task": null,
+    "recipe_content_hash": "83a3a5d971dbe42717e54a8a83b792e9c07ac66dd794a45ddf1b63aba0d9e041",
+    "terminated_at": null,
+    "termination_reason": null
+  }
+]

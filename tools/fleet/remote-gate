@@ -108,9 +108,30 @@ if [[ -n "$FLEET_BASE_IMAGE" ]]; then
   fi
 fi
 
+# Forward every PROXENOS_REQUIRE_* switch set here (REQUIRE_LANDLOCK,
+# REQUIRE_SECCOMP_PROBE, ...). Each turns a self-skipping privileged test into a
+# hard failure; dropped on the way to the box, the gate passes with the tests it
+# was told to require deferred, a fail-open instrument (T7d, 2026-10-15).
+require_env=""
+# `compgen -v` lists every shell variable's NAME, exported or not, so a switch
+# set in the sourced fleet.env (or as a plain assignment) is forwarded too. A
+# names-only list also means a value holding a newline cannot forge a name, as
+# a line-parse of `env` could.
+while read -r name; do
+  [[ "$name" =~ ^PROXENOS_REQUIRE_[A-Z0-9_]+$ ]] || continue
+  # Declared but never assigned: nothing to forward (and `${!name}` would trip
+  # `set -u`). `${!name+x}` is the bash-3.2-safe form of `[[ -v ]]`.
+  [[ -n "${!name+x}" ]] || continue
+  require_env+="export ${name}=$(printf '%q' "${!name}");"
+done < <(compgen -v)
+
 # Promotion and the gate are one locked child. Excluding target from the
 # stage->stable rsync both preserves the stable incremental cache and protects
 # it from --delete. The staging tree is removed on every child exit.
+# The mtime bump skips EVERY `target` dir, not just the workspace's: a nested
+# one (the seccomp-probe fixture's) bumped with its sources looks fresh to
+# cargo, and the gate ran a probe binary without the arm a test called
+# (T7e, 2026-10-18). The rsync excludes every `target/`, so none is source.
 promote="stage=\"\$PWD\"; stable=\"\${stage%.upload.*}\";
 cleanup_stage() { rm -rf \"\$stage\"; }
 trap cleanup_stage EXIT
@@ -120,8 +141,8 @@ rsync -a --delete --checksum \
   --exclude .git --exclude target/ --exclude 'third_party/*/target/' \
   --exclude app/src-tauri/gen/ \"\$stage/\" \"\$stable/\"
 cd \"\$stable\"
-find . -path ./target -prune -o -type f -print0 | xargs -0 touch
-${base_img} scripts/gate.sh${remote_args}"
+find . -name target -type d -prune -o -type f -print0 | xargs -0 touch
+${base_img}${require_env} scripts/gate.sh${remote_args}"
 promote_q="$(printf '%q' "$promote")"
 
 # Serialize against other heavy work on the box. A full gate saturates it by
@@ -139,13 +160,49 @@ if [[ "$FLEET_LOCK" != 0 ]]; then
 fi
 
 echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}$([[ "$FLEET_LOCK" != 0 ]] && printf '  (serialized promotion)')"
-# -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
+# -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote
+# (ssh puts a local terminal in raw mode and sends ^C over; the box's fleet-lock
+# forwards it to the gate's process group).
 # No CARGO_TARGET_DIR override: the synced FLEET_LINUX_DIR already isolates this build
 # from any native checkout, and overriding it makes tests that look for fixture
 # build-artifacts at their in-tree target/ (the musl seccomp-probe) silently skip.
+# Backgrounded and waited on so a signal to THIS process (a harness stopping
+# its task, `kill <pid>`) reaches ssh: run in the foreground, bash defers the
+# trap until ssh exits, i.e. until the remote gate finishes on its own. ssh
+# exiting on TERM closes the session, and the box's fleet-lock gets SIGHUP and
+# stops the gate's process group before releasing (owed t9/07, traced on odin
+# 2026-10-21: a TERM'd ssh delivered that HUP at once). `0<&0` keeps the
+# terminal on ssh's stdin: a background command otherwise gets /dev/null.
+# Not covered: a client that dies without exiting cleanly (this process
+# SIGKILLed, the laptop asleep, the VPN gone) — the box may see no hangup, and
+# its gate holds the lock until it ends (fleet-lock's busy message says so).
 set +e
-ssh -tt "$FLEET_LINUX_HOST" "cd ${stage_q}; ${toolchain} exec ${runner}"
+# The forwarding trap goes in BEFORE the fork: a signal that lands between the
+# `&` and `ssh_pid=$!` is held and sent once the pid is known, rather than
+# hitting the earlier `exit 130` and orphaning a running ssh.
+ssh_pid=''
+cancel=''
+# Signalled only while ssh is still in the job table, i.e. until `wait`
+# collects it: after that its pid can be reused. (Between ssh's exit and that
+# collection a narrow window remains.)
+trap 'cancel=1; [ -n "$ssh_pid" ] && jobs -p | grep -qx "$ssh_pid" && kill -TERM "$ssh_pid" 2>/dev/null' INT TERM HUP
+ssh -tt "$FLEET_LINUX_HOST" "cd ${stage_q}; ${toolchain} exec ${runner}" 0<&0 &
+ssh_pid=$!
+[ -z "$cancel" ] || kill -TERM "$ssh_pid" 2>/dev/null
+wait "$ssh_pid"
 gate_status=$?
+# A trapped signal returns `wait` early; keep waiting for ssh's own status. The
+# job table, not `kill -0`: once `wait` has collected ssh, its pid can be reused.
+while jobs -p | grep -qx "$ssh_pid"; do
+  wait "$ssh_pid"
+  gate_status=$?
+done
+trap 'exit 130' INT TERM HUP
+# A cancel exits 130, as it always has, not with the TERM'd ssh's 255 or 143,
+# which read as a connection failure. Only when ssh ended on a signal or a
+# connection error (over 128): a gate that had already finished keeps its own
+# status (0, 1, 75) even if a signal arrived before ssh was collected.
+if [ -n "$cancel" ] && [ "$gate_status" -gt 128 ]; then gate_status=130; fi
 set -e
 cleanup_staged_upload
 trap - EXIT INT TERM HUP

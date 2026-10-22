@@ -112,21 +112,6 @@ pub(crate) fn guest_env_literals(
             EnvValue::Literal(v) => {
                 // R24: refuse before it can reach a kernel command line.
                 super::validate_cmdline_env_literal(&entry.name, v)?;
-                // Firecracker's loader (linux-loader's `Cmdline`) takes only
-                // printable ASCII, so a literal R24 admits (`José`) would fail
-                // later, at the VMM's boot-source call. Refuse it here, typed;
-                // the other VM tiers carry it whole (`future/0187`).
-                if shape == GuestCmdlineShape::Firecracker
-                    && let Some(c) = v.chars().find(|c| !c.is_ascii())
-                {
-                    return Err(SandboxError::InvalidLimits(format!(
-                        "env entry {:?} cannot ride the Firecracker kernel command line: \
-                         value contains U+{:04X}, and Firecracker's command-line loader \
-                         accepts only printable ASCII",
-                        entry.name,
-                        u32::from(c)
-                    )));
-                }
                 literal_env.push(format!("{}={v}", entry.name));
             }
             EnvValue::Credential {
@@ -259,6 +244,9 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
                 readonly: false,
                 ..
             } => Some(guest.clone()),
+            // release-readiness harness image: the image's ext4 mountpoint
+            // joins the RW set like the tmpfs mounts.
+            Mount::HarnessImage { guest, .. } => Some(guest.clone()),
             _ => None,
         })
         .collect();
@@ -311,7 +299,9 @@ pub(crate) fn guest_tmp_tmpfs_bytes(memory_bytes: u64) -> u64 {
 /// refusing a path not in normal form, so `/etc/../tmp` never gets here.
 pub(crate) fn mounts_at_or_under_guest_tmp(mounts: &[Mount]) -> bool {
     mounts.iter().any(|m| match m {
-        Mount::Tmpfs { guest, .. } | Mount::Bind { guest, .. } => guest.starts_with(GUEST_TMP_DIR),
+        Mount::Tmpfs { guest, .. }
+        | Mount::Bind { guest, .. }
+        | Mount::HarnessImage { guest, .. } => guest.starts_with(GUEST_TMP_DIR),
         _ => false,
     })
 }
@@ -333,13 +323,21 @@ pub(crate) type P9Share = (usize, PathBuf);
 /// `landlock_for_shares` is false — the per-thread landlock restriction is
 /// the share server's SOLE filesystem-confinement boundary, so a host that
 /// cannot arm it is refused rather than served unconfined.
+///
+/// A `HarnessImage` becomes `proxenos.disk.0=<dev>:<guest>:<old|new:…>`
+/// (release-readiness harness image) from `image`, the format decision the
+/// backend made while it opened and locked the file: `Some(None)` = adopt,
+/// `Some(Some(f))` = format with `f`. A spec image with no `image` is a
+/// caller bug, refused typed.
 pub(crate) fn firecracker_mount_tokens(
     mounts: &[Mount],
     memory_bytes: u64,
     landlock_for_shares: bool,
+    image: Option<Option<&super::harness_image::ImageFormat>>,
 ) -> Result<(Vec<String>, Vec<P9Share>), SandboxError> {
     let mut mount_tokens: Vec<String> = Vec::new();
     let mut tmpfs_n = 0usize;
+    let mut images = 0usize;
     let mut p9_shares: Vec<P9Share> = Vec::new();
     for m in mounts {
         match m {
@@ -352,8 +350,10 @@ pub(crate) fn firecracker_mount_tokens(
                     return Err(SandboxError::FeatureUnsupported(format!(
                         "read-only host Bind mounts are not supported under the Linux \
                          micro-VM 9p tier (byzantion/phase-9 PRD): the request binds {} \
-                         read-only. Writable Binds are served as 9p shares; keep read-only \
-                         Bind recipes on the container tier.",
+                         read-only. Writable Binds are served as 9p shares: make the Bind \
+                         read-write, or run it on the container tier, which is opt-in \
+                         (`allow_container = true` under `[sandbox]` in the daemon's \
+                         config.toml, then `--tier container`).",
                         host.display()
                     )));
                 }
@@ -373,8 +373,9 @@ pub(crate) fn firecracker_mount_tokens(
                          landlock_create_ruleset(2) failed on this host — the LSM is \
                          compiled out, absent from the boot `lsm=` list, or blocked by an \
                          outer sandbox's seccomp filter. Run `proxenos-doctor` for the \
-                         specific cause; keep writable-Bind recipes on the container tier \
-                         until it is resolved"
+                         specific cause; until it is resolved, writable-Bind recipes need the \
+                         container tier, which is opt-in (`allow_container = true` under \
+                         `[sandbox]` in the daemon's config.toml)"
                             .to_string(),
                     ));
                 }
@@ -391,6 +392,24 @@ pub(crate) fn firecracker_mount_tokens(
                     guest.display(),
                 ));
                 tmpfs_n += 1;
+            }
+            Mount::HarnessImage { guest, .. } => {
+                // ONE image per sandbox: the backend opens, locks and attaches
+                // exactly one second drive.
+                let (Some(format), 0) = (image, images) else {
+                    return Err(SandboxError::InvalidSpec(
+                        "a Firecracker sandbox attaches exactly one harness image, opened \
+                         and locked before its token"
+                            .into(),
+                    ));
+                };
+                mount_tokens.push(super::harness_image::disk_token(
+                    0,
+                    super::harness_image::FIRECRACKER_ATTACH.guest_device(),
+                    guest,
+                    format,
+                ));
+                images += 1;
             }
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
@@ -465,6 +484,10 @@ pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<Virti
                 ));
                 tmpfs_n += 1;
             }
+            // Refused before this point by the registry's platform door
+            // (`harness_image_refused_by_platform`): AVF attaches no image
+            // until its own build.
+            Mount::HarnessImage { .. } => {}
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
     }
@@ -550,9 +573,9 @@ pub(crate) fn assemble_guest_cmdline(
 /// `channels` wired — the same three calls, with a fixed-width placeholder
 /// sandbox id and nonce (the real ones are a UUID and 32 random bytes in
 /// hex, so the length is exact). Applies the shared path, env-literal, mount
-/// serialization and line-budget checks, including Firecracker's ASCII-only
-/// literal transport. The run-dir guard, channel availability and live VMM
-/// validation remain outside this measurement helper.
+/// serialization and line-budget checks. The run-dir guard, channel
+/// availability and live VMM validation remain outside this measurement
+/// helper.
 ///
 /// For measurement: the seeded-recipe fit test builds each recipe's line
 /// with this, so a recipe that crosses the kernel's ceiling fails CI rather
@@ -565,13 +588,30 @@ pub fn guest_kernel_cmdline(
 ) -> Result<String, SandboxError> {
     super::validate_guest_mount_paths(&spec.mounts)?;
     let (literal_env, _) = guest_env_literals(shape, spec, channels)?;
+    // A harness image measured in its longest form, `new` (the two UUIDs'
+    // length does not depend on their value).
+    let longest = super::harness_image::ImageFormat {
+        fs_uuid: uuid::Uuid::nil(),
+        hash_seed: uuid::Uuid::nil(),
+    };
     let mount_tokens = match shape {
         GuestCmdlineShape::Firecracker => {
-            firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)?.0
+            firecracker_mount_tokens(
+                &spec.mounts,
+                spec.limits.memory_bytes,
+                true,
+                Some(Some(&longest)),
+            )?
+            .0
         }
         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
         GuestCmdlineShape::WindowsVm => {
-            crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)?.0
+            crate::codec::translate_windows_mounts(
+                &spec.mounts,
+                HCS_PLAN9_PORT,
+                Some(Some(&longest)),
+            )?
+            .0
         }
     };
     assemble_guest_cmdline(
@@ -663,6 +703,7 @@ mod tests {
             },
             label: String::new(),
             name_hint: String::new(),
+            recipe_id: String::new(),
             recipe_content_hash: String::new(),
         }
     }
@@ -868,7 +909,7 @@ mod tests {
                 &spec,
                 GuestChannels::default(),
             ) {
-                Err(SandboxError::FeatureUnsupported(message))
+                Err(SandboxError::InvalidSpec(message))
                     if message.contains(&format!("{guest:?}")) && message.contains("':'") => {}
                 other => panic!(
                     "a {guest:?} tmpfs must be refused typed, naming the path and the rule; got \
@@ -911,15 +952,24 @@ mod tests {
                 ] {
                     let tokens = match shape {
                         GuestCmdlineShape::Firecracker => {
-                            firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)
-                                .unwrap()
-                                .0
+                            firecracker_mount_tokens(
+                                &spec.mounts,
+                                spec.limits.memory_bytes,
+                                true,
+                                None,
+                            )
+                            .unwrap()
+                            .0
                         }
                         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
                         GuestCmdlineShape::WindowsVm => {
-                            crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)
-                                .unwrap()
-                                .0
+                            crate::codec::translate_windows_mounts(
+                                &spec.mounts,
+                                HCS_PLAN9_PORT,
+                                None,
+                            )
+                            .unwrap()
+                            .0
                         }
                     };
                     let line = assemble_guest_cmdline(
@@ -937,7 +987,7 @@ mod tests {
                     );
 
                     match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                        Err(SandboxError::FeatureUnsupported(message))
+                        Err(SandboxError::InvalidSpec(message))
                             if message.contains("whitespace") => {}
                         other => panic!(
                             "{shape:?}: a guest path holding {separator:?} must be refused typed; \
@@ -981,13 +1031,13 @@ mod tests {
         ] {
             let tokens = match shape {
                 GuestCmdlineShape::Firecracker => {
-                    firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)
+                    firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true, None)
                         .unwrap()
                         .0
                 }
                 GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
                 GuestCmdlineShape::WindowsVm => {
-                    crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)
+                    crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT, None)
                         .unwrap()
                         .0
                 }
@@ -1015,8 +1065,7 @@ mod tests {
             );
 
             match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                Err(SandboxError::FeatureUnsupported(message)) if message.contains("not ASCII") => {
-                }
+                Err(SandboxError::InvalidSpec(message)) if message.contains("not ASCII") => {}
                 other => panic!(
                     "{shape:?}: a guest path the kernel splits must be refused typed; got {other:?}"
                 ),
@@ -1123,7 +1172,7 @@ mod tests {
                     ..spec_with_mounts(Vec::new())
                 };
                 match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
-                    Err(SandboxError::InvalidLimits(message)) if message.contains(rule) => {
+                    Err(SandboxError::InvalidSpec(message)) if message.contains(rule) => {
                         assert!(!message.contains("lsm=capability"), "never echo the value");
                     }
                     other => {
@@ -1139,12 +1188,13 @@ mod tests {
         );
     }
 
-    /// R24 admits non-ASCII text a kernel reads whole (`José`), but
-    /// Firecracker's command-line loader takes only printable ASCII, so such a
-    /// literal used to fail late, at the VMM. Firecracker's door refuses it
-    /// typed, naming the code point and never the value; AVF and HCS carry it.
+    /// R24 admits non-ASCII text a kernel reads whole (`José`), and every VM
+    /// shape carries it. Firecracker used to refuse it, citing an ASCII-only
+    /// loader; release-readiness T7c measured the shipped v1.16.2 carrying
+    /// `José` and `日本` whole to the guest kernel (`future/0187`), and the
+    /// live arm `live_fc_carries_a_non_ascii_env_literal` reads it back in an exec.
     #[test]
-    fn firecracker_refuses_a_literal_its_loader_cannot_carry() {
+    fn every_vm_shape_carries_a_non_ascii_literal() {
         for value in ["Jos\u{e9}", "\u{65e5}\u{672c}"] {
             let spec = SandboxSpec {
                 env: vec![EnvEntry {
@@ -1153,19 +1203,11 @@ mod tests {
                 }],
                 ..spec_with_mounts(Vec::new())
             };
-            match guest_kernel_cmdline(
+            for shape in [
                 GuestCmdlineShape::Firecracker,
-                &spec,
-                GuestChannels::default(),
-            ) {
-                Err(SandboxError::InvalidLimits(message)) => {
-                    assert!(message.contains("printable ASCII"), "{message}");
-                    assert!(message.contains("U+"), "names the code point: {message}");
-                    assert!(!message.contains(value), "never echo the value: {message}");
-                }
-                other => panic!("Firecracker must refuse {value:?} typed, got {other:?}"),
-            }
-            for shape in [GuestCmdlineShape::MacOsVm, GuestCmdlineShape::WindowsVm] {
+                GuestCmdlineShape::MacOsVm,
+                GuestCmdlineShape::WindowsVm,
+            ] {
                 let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default())
                     .unwrap_or_else(|e| panic!("{shape:?} carries {value:?}: {e:?}"));
                 assert!(line.contains(&format!("GIT_AUTHOR_NAME={value}")), "{line}");
@@ -1201,6 +1243,40 @@ mod tests {
                 "SSH_AUTH_SOCK={}",
                 crate::agent::AGENT_GUEST_SOCKET
             )]
+        );
+    }
+
+    /// The bundled Firecracker release on which non-ASCII literals were
+    /// measured to ride whole (release-readiness T7c, 2026-10-15,
+    /// `future/0187`; v1.16.1 was measured too).
+    const NON_ASCII_MEASURED_VMM: &str = "v1.16.2";
+
+    /// `future/0187`: Firecracker carries non-ASCII literals because the
+    /// bundled VMM was measured to. A re-pin of the bundled VMM fails here
+    /// until someone re-runs the live arm against it and bumps the const.
+    ///
+    /// This pins the BUNDLE, not every VMM the daemon accepts: an operator
+    /// override anywhere in the `v1.16.` line is presumed to carry it on the
+    /// same basis as every other feature of that line, and only v1.16.1 and
+    /// v1.16.2 were measured. If a VMM ever rejected the token, a configure
+    /// call (boot-source or InstanceStart) would return non-2xx and create
+    /// would fail loudly
+    /// (the VMM killed, `sandbox.create_failed` audited, `internal` on the
+    /// wire; `FirecrackerBackend`'s configure step), never pass silently.
+    #[test]
+    fn non_ascii_carry_is_measured_on_the_pinned_vmm() {
+        let script = include_str!("../../../../assets/firecracker-vmm/fetch.sh");
+        let pinned = script
+            .lines()
+            .find_map(|l| l.strip_prefix("FC_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
+        assert_eq!(
+            pinned, NON_ASCII_MEASURED_VMM,
+            "the bundled Firecracker moved off the release that was measured carrying \
+             non-ASCII env literals: run live_fc_carries_a_non_ascii_env_literal \
+             (PROXENOS_LIVE_FIRECRACKER_TESTS=1) against {pinned}, then set \
+             NON_ASCII_MEASURED_VMM to it (or restore a Firecracker refusal if it fails)"
         );
     }
 
@@ -1284,7 +1360,7 @@ mod tests {
             ),
         ];
         for (label, mounts, memory, want) in rows {
-            let (tokens, _) = firecracker_mount_tokens(&mounts, memory, true).unwrap();
+            let (tokens, _) = firecracker_mount_tokens(&mounts, memory, true, None).unwrap();
             assert_eq!(tokens, want, "{label}");
         }
     }

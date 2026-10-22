@@ -227,6 +227,7 @@ fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
         wasi_features: Some(features_to_proto(&spec.wasi_features)),
         label: spec.label.clone(),
         recipe_content_hash: spec.recipe_content_hash.clone(),
+        recipe_id: spec.recipe_id.clone(),
         name_hint: spec.name_hint.clone(),
         policy,
     }
@@ -277,6 +278,7 @@ fn proto_to_spec(p: proto::SandboxSpecProto) -> Result<SandboxSpec, SandboxError
         wasi_features,
         label: p.label,
         recipe_content_hash: p.recipe_content_hash,
+        recipe_id: p.recipe_id,
         name_hint: p.name_hint,
     })
 }
@@ -435,6 +437,10 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
                 .map(|id| id.0.to_string())
                 .unwrap_or_default(),
         }),
+        Mount::HarnessImage { image, guest } => M::HarnessImage(proto::HarnessImageMountProto {
+            image: image.to_string_lossy().into_owned(),
+            guest: guest.to_string_lossy().into_owned(),
+        }),
     };
     proto::MountProto { mount: Some(inner) }
 }
@@ -444,7 +450,8 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
 ///
 /// `bind_realization` names the calling backend's `Bind` vehicle
 /// (`"bind"` | `"virtiofs"` | `"9p"` — the realization strings are
-/// append-only); `Tmpfs` always records `"tmpfs"`.
+/// append-only); `Tmpfs` always records `"tmpfs"`, `HarnessImage` always
+/// `"image"` (release-readiness harness image; `host_path` the image file).
 /// `DaemonSocket`/`InferenceSocket`/`AgentSocket` are channels, not
 /// filesystem mounts — skipped (so are the gortyn/3.2 ssh_config and
 /// known_hosts files, which are config riding the control-directory
@@ -473,6 +480,13 @@ pub fn mount_records(
                 host_path: String::new(),
                 read_write: true,
                 realization: "tmpfs".to_string(),
+                role: String::new(),
+            }),
+            Mount::HarnessImage { image, guest } => Some(proxenos_proto::audit::MountRecordProto {
+                guest_path: guest.to_string_lossy().into_owned(),
+                host_path: image.to_string_lossy().into_owned(),
+                read_write: true,
+                realization: "image".to_string(),
                 role: String::new(),
             }),
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => None,
@@ -520,14 +534,27 @@ pub(crate) struct Plan9SharePlan {
 pub(crate) const WINDOWS_AGENT_SOCKET_REFUSAL: &str =
     "SSH-agent brokering is not available on the Windows backend";
 
+/// The guest node of the HCS harness image: the backend attaches it at SCSI
+/// controller 0 LUN 1, behind the LUN-0 rootdisk (`/dev/sda`), so the guest
+/// enumerates it second (release-readiness harness image, measured on
+/// mjolnir 2026-10-20).
+pub(crate) const HCS_HARNESS_IMAGE_DEVICE: &str = "/dev/sdb";
+
+/// A `HarnessImage` becomes `proxenos.disk.0=/dev/sdb:<guest>:<old|new:…>`
+/// from `image`, the format decision the backend made while it created or
+/// adopted and locked the file: `Some(None)` = adopt, `Some(Some(f))` =
+/// format with `f`. A spec image with no `image` (nothing opened), or a
+/// second image, is refused typed.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn translate_windows_mounts(
     mounts: &[Mount],
     plan9_port: u32,
+    image: Option<Option<&crate::backend::harness_image::ImageFormat>>,
 ) -> Result<(Vec<String>, Vec<Plan9SharePlan>), SandboxError> {
     let mut tokens = Vec::new();
     let mut shares = Vec::new();
     let mut tmpfs_n = 0usize;
+    let mut images = 0usize;
     for m in mounts {
         match m {
             Mount::Bind {
@@ -572,6 +599,24 @@ pub(crate) fn translate_windows_mounts(
                 return Err(SandboxError::FeatureUnsupported(
                     WINDOWS_AGENT_SOCKET_REFUSAL.into(),
                 ));
+            }
+            Mount::HarnessImage { guest, .. } => {
+                // ONE image per sandbox: the backend opens, locks and attaches
+                // exactly one LUN-1 disk.
+                let (Some(format), 0) = (image, images) else {
+                    return Err(SandboxError::InvalidSpec(
+                        "an HCS sandbox attaches exactly one harness image, opened and \
+                         locked before its token"
+                            .into(),
+                    ));
+                };
+                tokens.push(crate::backend::harness_image::disk_token(
+                    0,
+                    HCS_HARNESS_IMAGE_DEVICE,
+                    guest,
+                    format,
+                ));
+                images += 1;
             }
             Mount::DaemonSocket | Mount::InferenceSocket => {}
         }
@@ -640,6 +685,13 @@ fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
                 ))
             },
         }),
+        // Launch-established (the proto's tag-6 comment): a decoded spec is
+        // a raw caller's, and a raw caller cannot attach a host FILE as a
+        // writable block device. Refusing here, not at one door, means no
+        // future decode path can admit one.
+        Some(M::HarnessImage(_)) => Err(SandboxError::Backend(
+            "a harness image is launch-established: only a recipe launch attaches one".into(),
+        )),
         None => Err(SandboxError::Backend("MountProto.mount missing".into())),
     }
 }
@@ -877,6 +929,46 @@ mod tests {
         assert_eq!(records[2].realization, "tmpfs");
     }
 
+    /// release-readiness harness image: the image records realization
+    /// `image`, its host path the image file, read-write.
+    #[test]
+    fn mount_records_maps_the_harness_image() {
+        let records = mount_records(
+            &[Mount::HarnessImage {
+                image: PathBuf::from("/c/rid/harness_image"),
+                guest: PathBuf::from("/harness"),
+            }],
+            "9p",
+        );
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].guest_path, "/harness");
+        assert_eq!(records[0].host_path, "/c/rid/harness_image");
+        assert!(records[0].read_write);
+        assert_eq!(records[0].realization, "image");
+    }
+
+    /// The persisted spec carries the image (tag 6), and the decoder — the
+    /// raw create door's only way in — refuses it: a raw caller can never
+    /// attach a host file as a writable block device.
+    #[test]
+    fn a_harness_image_encodes_for_persistence_but_never_decodes() {
+        let mount = Mount::HarnessImage {
+            image: PathBuf::from("/c/rid/harness_image"),
+            guest: PathBuf::from("/harness"),
+        };
+        let wire = mount_to_proto(&mount);
+        assert!(matches!(
+            &wire.mount,
+            Some(proto::mount_proto::Mount::HarnessImage(p))
+                if p.image == "/c/rid/harness_image" && p.guest == "/harness"
+        ));
+        let err = proto_to_mount(wire).unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::Backend(m) if m.contains("launch-established")),
+            "got {err:?}"
+        );
+    }
+
     #[test]
     fn translate_windows_mounts_emits_tokens_and_share_plans() {
         let mounts = vec![
@@ -897,7 +989,7 @@ mod tests {
             Mount::DaemonSocket,
             Mount::InferenceSocket,
         ];
-        let (tokens, shares) = translate_windows_mounts(&mounts, 564).unwrap();
+        let (tokens, shares) = translate_windows_mounts(&mounts, 564, None).unwrap();
 
         // The 9p shares self-index; tmpfs has its own counter; channels emit nothing.
         assert_eq!(
@@ -935,7 +1027,7 @@ mod tests {
                 readonly: false,
             },
         ];
-        let (tokens, shares) = translate_windows_mounts(&mounts, 564).unwrap();
+        let (tokens, shares) = translate_windows_mounts(&mounts, 564, None).unwrap();
         assert_eq!(
             tokens,
             vec![
@@ -961,7 +1053,7 @@ mod tests {
             guest: PathBuf::from("/mnt/c:data"),
             readonly: false,
         }];
-        let (tokens, _shares) = translate_windows_mounts(&mounts, 564).unwrap();
+        let (tokens, _shares) = translate_windows_mounts(&mounts, 564, None).unwrap();
         assert_eq!(
             tokens,
             vec!["proxenos.mount9p.0=564:proxenos_mount_0:/mnt/c:data:rw".to_string()]
@@ -986,7 +1078,7 @@ mod tests {
                 forward_capability_id: None,
             },
         ];
-        match translate_windows_mounts(&mounts, 564) {
+        match translate_windows_mounts(&mounts, 564, None) {
             Err(SandboxError::FeatureUnsupported(text)) => {
                 assert_eq!(text, WINDOWS_AGENT_SOCKET_REFUSAL);
             }
@@ -1001,7 +1093,7 @@ mod tests {
             forward_capability_id: None,
         }];
         assert!(matches!(
-            translate_windows_mounts(&unresolved, 564),
+            translate_windows_mounts(&unresolved, 564, None),
             Err(SandboxError::FeatureUnsupported(text)) if text == WINDOWS_AGENT_SOCKET_REFUSAL
         ));
         // gortyn/4.3 (decision 13): a FORWARDING directive is refused the same
@@ -1013,9 +1105,67 @@ mod tests {
             forward_capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
         }];
         assert!(matches!(
-            translate_windows_mounts(&forwarding, 564),
+            translate_windows_mounts(&forwarding, 564, None),
             Err(SandboxError::FeatureUnsupported(text)) if text == WINDOWS_AGENT_SOCKET_REFUSAL
         ));
+    }
+
+    /// Release-readiness harness image: the image's token names `/dev/sdb`
+    /// (LUN 1) with the backend's format decision, beside the workspace
+    /// share; a second image, or an image the backend did not open, is
+    /// refused typed. Every lane — the translator is platform-neutral.
+    #[test]
+    fn translate_windows_mounts_emits_the_harness_image_token() {
+        let image = Mount::HarnessImage {
+            image: PathBuf::from(r"C:\c\id\harness_image.vhdx"),
+            guest: PathBuf::from("/harness"),
+        };
+        let mounts = vec![
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ws"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            },
+            image.clone(),
+        ];
+        let (tokens, shares) = translate_windows_mounts(&mounts, 564, Some(None)).unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
+                "proxenos.disk.0=/dev/sdb:/harness:old".to_string(),
+            ]
+        );
+        assert_eq!(shares.len(), 1, "the image is a disk, never a Plan9 share");
+
+        let format = crate::backend::harness_image::ImageFormat {
+            fs_uuid: uuid::Uuid::from_u128(1),
+            hash_seed: uuid::Uuid::from_u128(2),
+        };
+        let (tokens, _) =
+            translate_windows_mounts(std::slice::from_ref(&image), 564, Some(Some(&format)))
+                .unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                "proxenos.disk.0=/dev/sdb:/harness:new:00000000-0000-0000-0000-000000000001:\
+                 00000000-0000-0000-0000-000000000002"
+                    .to_string()
+            ]
+        );
+
+        for (mounts, opened) in [
+            (vec![image.clone()], None),
+            (vec![image.clone(), image.clone()], Some(None)),
+        ] {
+            assert!(
+                matches!(
+                    translate_windows_mounts(&mounts, 564, opened),
+                    Err(SandboxError::InvalidSpec(m)) if m.contains("exactly one harness image")
+                ),
+                "{mounts:?}"
+            );
+        }
     }
 
     #[test]
@@ -1029,7 +1179,7 @@ mod tests {
             })
             .collect();
         assert!(matches!(
-            translate_windows_mounts(&mounts, 564),
+            translate_windows_mounts(&mounts, 564, None),
             Err(SandboxError::FeatureUnsupported(_))
         ));
     }

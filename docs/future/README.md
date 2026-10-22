@@ -18,7 +18,10 @@ verbatim into the index below), and `> **Resolved:** <milestone> (<date>) —
 the exact grammar lives in
 [`tools/tracker/README.md`](../../tools/tracker/README.md). Things that would
 be blocking for a planned release belong in active PRDs (`docs/prds/`), not
-here.
+here. A gap found during a phase is filed first as an owed item under that
+phase (`docs/prds/<track>/owed/<phase>/`) and lands here only if the phase's
+close triage promotes it, carrying `> **Origin:**` back to its owed path
+(`docs/plan-template.md` §Deferrals).
 
 ## Index
 
@@ -158,7 +161,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0064](./0064-compose-request-membership-sugar.md)** compose-request membership sugar: `--existing all`, `--drop` — Open · deferred-refinement. Not blocking. Post-transition, the common ceremony is "same members, new ceiling/validity" — today that means one `--existing <uuid>` per member, eight times, pasted from the alias file. Two flags close the gap: `--existing all` (every member of `--installed`, keys verbatim — the validity-refresh idiom) and `--drop <uuid>` (all-except — the retirement idiom, which also composes the tombstone-correct shape by OMISSION rather than asking the operator to enumerate survivors). Both are pure composer convenience over the frozen v4 schema; the phone's diff + tombstones remain the gate. Recorded at the epoch-18 close (gortyn/1.1 B4) where the eight-flag verbosity first bit.
 
-**[0065](./0065-fleet-pane-display-names.md)** app-local Fleet-pane display names — Open · deferred-feature. **Track ux-desktop (T4)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Post-transition (epoch 18, ADR 0030) the Fleet pane renders members as UUID fragments — correct, self-healing, and unfriendly. Petnames deliberately live ONLY on the signing device (d6: no wire label, no display-trust obligation), so the app's ergonomic fix is an APP-LOCAL display-name map: operator-editable, stored beside the app's own config (never distributed, never signed, never leaving the box), rendered beside the UUID fragment exactly the way the phone renders its petnames. The confirmation words (d4) are the cross-surface check that a local label is pointing at the member the operator thinks it is. Same doctrine as the phone: naming is an approver/operator-side affordance, never wire truth.
+**[0065](./0065-fleet-pane-display-names.md)** app-local Fleet-pane display names — Resolved · deferred-feature. **Track ux-desktop (T4)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Post-transition (epoch 18, ADR 0030) the Fleet pane renders members as UUID fragments — correct, self-healing, and unfriendly. Petnames deliberately live ONLY on the signing device (d6: no wire label, no display-trust obligation), so the app's ergonomic fix is an APP-LOCAL display-name map: operator-editable, stored beside the app's own config (never distributed, never signed, never leaving the box), rendered beside the UUID fragment exactly the way the phone renders its petnames. The confirmation words (d4) are the cross-surface check that a local label is pointing at the member the operator thinks it is. Same doctrine as the phone: naming is an approver/operator-side affordance, never wire truth.
 
 **[0066](./0066-ceremony-view-persists-after-sign.md)** Proxenos Root: the ceremony diff view persists after signing — Resolved · defect · low. Not blocking — cosmetic-with-a-safe-floor. Observed live at the epoch-18 transition (2026-08-10, gortyn/1.1 B4): after Face-ID signing, the imported request's diff rows and sign affordance remained on screen instead of clearing to a signed-state summary. The floor is safe: the replay ledger refuses a second sign of the same request ("already signed"), and the signed artifact's export lives in the import-independent Signed-artifacts history (the future/0044 fix), so nothing can be lost or double-signed. But a stale approval surface after the act is operator-confusing in the flow where confusion costs most. A request-clear path exists (`ContentView.swift:609`) but does not fire on the sign path. Fix shape: on successful sign, clear the imported-request state (or recompute the view against the advanced baseline) and render a "signed epoch N — exported below" banner in its place.
 
@@ -174,7 +177,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0072](./0072-mutation-testing-for-discriminate-proof.md)** adopt `cargo-mutants` for the discriminate-proof, scoped per milestone — Resolved · hardening. Not blocking anything shipped. It hardens the evidence the repo's own close-text rule rests on: CLAUDE.md requires a numbered normative item to close only with a test *proved to discriminate* — spliced onto the pre-fix code and observed failing. That splice is an instrument, it is hand-rolled per effort, and it has now failed silently twice, once in each of its two halves.
 
-**[0073](./0073-session-bound-network-policy-outlives-nothing.md)** a CLI-launched sandbox loses egress when the launching process exits — Open · defect · moderate. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking a release, but it blocks the plain `recipe launch` → `sandbox exec` workflow from being usable for any harness that needs the network, which is every seeded one. The sandbox survives the launching process; its `NetworkPolicy` capability does not, so the VM keeps running and keeps computing while every egress attempt is refused `capability_revoked`. Nothing warns at launch, nothing warns at exec, and the harness sees only a generic connection failure.
+**[0073](./0073-session-bound-network-policy-outlives-nothing.md)** a CLI-launched sandbox loses egress when the launching process exits — Open · defect · moderate. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking a release, but it blocks the plain `recipe launch` → `sandbox exec` workflow from being usable for any harness that needs the network, which is every seeded one. The sandbox survives the launching process; its `NetworkPolicy` capability does not, so the VM keeps running and keeps computing while every egress attempt is refused `capability_revoked`. Nothing warns at launch, nothing warns at exec, and the harness sees only a generic connection failure. Discharged under REL-9 by the accepted-risk line (operator, 2026-10-18; wording corrected 2026-10-19; §Accepted risk); the owed items t13/03 and t13/04 carry what it does not cover.
 
 **[0074](./0074-grant-verifier-mutation-survivors.md)** mutation-survivor ledger: grants, capabilities, credentials, kernel, mesh-cert — Open · hardening. Nothing shipped. These are **test gaps, not defects** — the code is correct as written; what is missing is a test that would notice if it stopped being. Every line below is a mutation that survived the crate's own suite, i.e. a change to shipped behaviour that turns nothing red.
 
@@ -286,7 +289,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0128](./0128-an-idle-pre-handshake-connection-holds-graceful-shutdown-for-the-full-drain.md)** an idle pre-handshake connection holds graceful shutdown for the full drain — Open · defect · minor. Not blocking. The drain timeout is the backstop, so shutdown always completes and no state is lost; the cost is that a single connection which never sends its first frame delays every `proxd` stop by the full drain window (30 s measured), which an operator feels most on a restart.
 
-**[0129](./0129-a-moved-door-leaves-the-frozen-identityagent-line-pointing-at-nothing.md)** a moved door leaves the frozen `IdentityAgent` line pointing at nothing, silently — Open · defect · moderate. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking, and not reachable while a seat's runtime directory is stable. When it does happen the operator loses every key for `*.mesh` hosts with no message naming the cause, and the remedy (`proxenos-ssh enable --force --identity-agent`) is one they have to already know — which is why this is filed rather than left to the guide alone.
+**[0129](./0129-a-moved-door-leaves-the-frozen-identityagent-line-pointing-at-nothing.md)** a moved door leaves the frozen `IdentityAgent` line pointing at nothing, silently — Resolved · defect · moderate. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking, and not reachable while a seat's runtime directory is stable. When it does happen the operator loses every key for `*.mesh` hosts with no message naming the cause, and the remedy (`proxenos-ssh enable --force --identity-agent`) is one they have to already know — which is why this is filed rather than left to the guide alone.
 
 **[0130](./0130-member-cert-validity-is-an-unexamined-constant-in-the-signer.md)** member-cert validity is an unexamined constant in the signer — Open · design-input. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Every ceremony re-mints every member cert with `not_after` = signing time + `CeremonyEngine.defaultValiditySeconds` (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which is 30 days. The value has two references in the app, no UI, no composer flag and no recorded rationale, and no verifier enforces a ceiling on it — envelopes cap at 7 days and grants at their class ceiling, a member cert at nothing. With renewal a manual, attended, AirDrop-proximity ceremony, 30 days makes the cert the fleet's binding cadence and its lapse a synchronized cliff: all nine certs are minted in one Face-ID window, so a missed ceremony plus any daemon restart partitions the whole fleet — including the mesh path to the loopback-only seats — and at `on` it is a silent git outage in sandboxes. Surfaced at the gortyn/4 fleet-ops window (2026-09-21, `docs/prds/gortyn/results/M4-fleet-ops.md` finding 1), whose early run moved the cert deadline by seven days while every grant it minted runs ninety.
 
@@ -394,19 +397,19 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0182](./0182-firecracker-exec-children-keep-full-capabilities.md)** Firecracker exec children keep every capability — Resolved · hardening. Nothing: resolved in release-readiness T7b (track linux-parity, T7). The Firecracker guest's PID 1 now drops every capability, the bounding and ambient sets included, before it serves, so an exec holds none, as on the container tier, and ADR 0023 §5's claim holds for capabilities. As filed, the drop was `Transport::Uds`-gated and every FC exec inherited guest root's full set; #459's `DENIED_TTY_IOCTLS` rule stays as defense in depth.
 
-**[0183](./0183-the-firecracker-rootdisk-differs-on-every-build.md)** The Firecracker guest rootdisk differs on every build — Open · defect · low. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Two builds of one commit on one machine give the same `vmlinux` but different `rootdisk.ext4` bytes, so the guest archive's sha changes on every build. Since 2026-10-01 every Linux proxd bundle embeds the guest CI builds for that commit. So every bundle carries a new archive sha, and a seat re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` on every update, even when nothing in the guest changed. It also means no CI-built rootdisk can be compared with a doc baseline. Measured on Odin: the ONE file that differs is the `proxenos-agent-entrypoint` binary itself. File timestamps are already normalized, so they are not the cause. Why the entrypoint compile varies has not been found.
+**[0183](./0183-the-firecracker-rootdisk-differs-on-every-build.md)** The Firecracker guest rootdisk differs on every build — Resolved · defect · low. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). [As filed; superseded by the Resolved line: CI-built bundles never carried the SELinux variance, and the entrypoint cause did not reproduce.] Two builds of one commit on one machine give the same `vmlinux` but different `rootdisk.ext4` bytes, so the guest archive's sha changes on every build. Since 2026-10-01 every Linux proxd bundle embeds the guest CI builds for that commit. So every bundle carries a new archive sha, and a seat re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` on every update, even when nothing in the guest changed. It also means no CI-built rootdisk can be compared with a doc baseline. Measured on Odin: the ONE file that differs is the `proxenos-agent-entrypoint` binary itself. File timestamps are already normalized, so they are not the cause. (Resolved: the entrypoint did not vary when re-measured; the variance was the SELinux label, see below. CI-built bundles never varied this way: the per-update re-unpack held only for an Odin-built guest.)
 
 **[0184](./0184-the-windows-guest-kernel-build-trusts-unpinned-downloads.md)** The Windows guest kernel build trusts unpinned downloads — Open · hardening. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). `assets/windows-guest/build-kernel.sh` runs its kernel build in `debian:trixie-slim` by TAG and extracts the `linux-6.6.87.tar.xz` it downloads from cdn.kernel.org with no checksum. CI's `guest-image-windows` checks only the OUTPUT: a bzImage that misses `WINGUEST_BZIMAGE_SHA256` is not cached, but it still ships in the Windows proxd bundle, with a warning. The Firecracker kernel build had the same two gaps and pinned both on 2026-10-01; this is its twin. Read from the code.
 
-**[0185](./0185-the-micro-vm-tier-names-only-its-first-missing-prerequisite.md)** The micro-VM tier names only its first missing prerequisite — Open · deferred-refinement. **Track linux-parity (T7)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). When the Firecracker tier is absent, proxd's startup log and the `unavailable` refusal name ONE reason: the first check that failed. The checks run in order: `/dev/kvm`, then the `firecracker` binary and its version, then the embedded guest image. So a seat missing both the VMM and the guest reports only the VMM. Fixing that one problem then reveals the next on the following restart. Seen on odin's dogfood seat on 2026-10-01.
+**[0185](./0185-the-micro-vm-tier-names-only-its-first-missing-prerequisite.md)** The micro-VM tier names only its first missing prerequisite — Resolved · deferred-refinement. **Track linux-parity (T7)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). When the Firecracker tier was absent, proxd's startup log and the `unavailable` refusal named ONE reason: the first check that failed (`/dev/kvm`, then the `firecracker` binary and its version, then the embedded guest image). So a seat missing both the VMM and the guest reported only the VMM, and fixing it revealed the next on the following restart. Seen on odin's dogfood seat on 2026-10-01. Since T7c every check runs and the reason names each one.
 
 **[0186](./0186-a-guest-mount-path-can-reach-a-reserved-directory-through-an-image-symlink.md)** A guest mount path can reach a reserved directory through an image symlink — Open · hardening. Not blocking. `check_guest_mount_path` reserves `/dev`, `/proc` and `/sys` at and under, compared lexically by component. It does not resolve symlinks in the guest image, so a path the rule admits can still name a reserved directory through the image. In the installed AVF rootdisk, `/etc/mtab` → `/proc/mounts`, `/var/run` → `/run` and `/var/lock` → `/run/lock`. This is one declared destination resolving elsewhere, not a separator split: no token or Landlock entry is forged.
 
-**[0187](./0187-firecracker-cannot-carry-a-non-ascii-env-literal.md)** Firecracker cannot carry a non-ASCII env literal — Open · limitation. **Track linux-parity (T7)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). R24 admits a literal env value that both command-line readers take whole, including non-ASCII text (`José`, `日本語`), and AVF and HCS carry it. Firecracker's command-line loader (linux-loader's `Cmdline`, v0.13.2 in Firecracker v1.16.x) accepts only printable ASCII. So `guest_env_literals` refuses a non-ASCII literal on Firecracker, typed, at create, rather than letting the VMM fail later. Such a value can ride a credential or a file instead.
+**[0187](./0187-firecracker-cannot-carry-a-non-ascii-env-literal.md)** Firecracker cannot carry a non-ASCII env literal — Resolved · limitation. **Track linux-parity (T7)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). R24 admits a literal env value that both command-line readers take whole, including non-ASCII text (`José`, `日本語`), and AVF and HCS carry it. This item held that Firecracker's command-line loader (linux-loader's `Cmdline`, v0.13.2 in Firecracker v1.16.x) accepts only printable ASCII, so `guest_env_literals` refused a non-ASCII literal on Firecracker, typed, at create. That was cited, never measured; measured on 2026-10-15 it is false for the shipped VMM, and the refusal is gone (see the close).
 
-**[0188](./0188-the-relays-default-journal-records-client-addresses.md)** The relay's default journal records client addresses with endpoint ids — Open · hardening. **Gate RELEASE** via the free-tier track (T8) of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06; the operator ruled the free tier a public-release gate 2026-10-05). Not blocking the shipped relay. The byzantion/phase-2 data inventory concedes that the relay sees source addresses, but it names the access-event log as their channel, not the journal. It blocks the proposed free relay tier, whose "RAM-only" claim fails while the journal keeps these lines (`future/0190`).
+**[0188](./0188-the-relays-default-journal-records-client-addresses.md)** The relay's default journal records client addresses with endpoint ids — Resolved · hardening. **Gate RELEASE** via the free-tier track (T8) of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06; the operator ruled the free tier a public-release gate 2026-10-05). Not blocking the shipped relay. The byzantion/phase-2 data inventory concedes that the relay sees source addresses, but it names the access-event log as their channel, not the journal. It blocks the proposed free relay tier, whose "RAM-only" claim fails while the journal keeps these lines (`future/0190`).
 
-**[0189](./0189-the-entitlement-service-logs-each-roots-voucher-fetches.md)** The entitlement service logs each root's voucher fetches, with no retention bound — Open · hardening. **Gate RELEASE** via the free-tier track (T8) of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06; the operator ruled the free tier a public-release gate 2026-10-05). Per-root fetch timing is a conceded datum (the byzantion/phase-10 data inventory, "the recorded liveness concession"), but its retention is unbounded. It blocks the proposed free relay tier, which would multiply the roots recorded (`future/0190`).
+**[0189](./0189-the-entitlement-service-logs-each-roots-voucher-fetches.md)** The entitlement service logs each root's voucher fetches, with no retention bound — Resolved · hardening. **Gate RELEASE** via the free-tier track (T8) of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06; the operator ruled the free tier a public-release gate 2026-10-05). Per-root fetch timing is a conceded datum (the byzantion/phase-10 data inventory, "the recorded liveness concession"), but its retention is unbounded. It blocks the proposed free relay tier, which would multiply the roots recorded (`future/0190`).
 
 **[0190](./0190-a-free-relay-tier-design-input.md)** A free relay tier: design input — Open · design-input. **Gate RELEASE** via the free-tier track (T8) of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06; the operator ruled the free tier a public-release gate 2026-10-05). The input to the free-relay-tier phase's PRD, which will be generated in its own session (phase TBD), alongside or just before the phone app (`future/0041` Track B), which the free tier mainly serves. Triggered by ratification of the ADR 0028 amendment (proposed 2026-10-01). Nothing here is built, and nothing here is normative: the decisions and the binding rules live in the amendment.
 
@@ -500,9 +503,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0235: unfiled -->
 
-**[0236](./0236-hosts-outside-every-provided-group-read-as-covered.md)** Hosts outside every provided group read as covered — Open · deferred-refinement. **Track ux-desktop (T4)** of the release-readiness PRD — the UX PRD (docs/prds/release-readiness/ux.md, D6). The recipe editor's host groups (F3, #596) render full bars for the curated, semi-safe groups whose hosts are all allowed, so an operator reads the egress list as "covered"; a row outside every provided group is unvetted and nothing says so. The operator asked (2026-10-12, the #596 visual check) that this be called out very clearly.
+**[0236](./0236-hosts-outside-every-provided-group-read-as-covered.md)** Hosts outside every provided group read as covered — Resolved · deferred-refinement. **Track ux-desktop (T4)** of the release-readiness PRD — the UX PRD (docs/prds/release-readiness/ux.md, D6). The recipe editor's host groups (F3, #596) render full bars for the curated, semi-safe groups whose hosts are all allowed, so an operator reads the egress list as "covered"; a row outside every provided group is unvetted and nothing says so. The operator asked (2026-10-12, the #596 visual check) that this be called out very clearly.
 
-**[0237](./0237-should-the-container-tier-be-opt-in-on-linux.md)** Should the container tier be opt-in on Linux? — Open · design-input. Nothing yet — the operator's question from the UX PRD's design window (docs/prds/release-readiness/ux.md, D4, 2026-10-13): "Should container be restricted to CI or an opt in and remove the kind completely? Bigger decision but 'can't run a small VM' is a small user base." The UX half is settled there (the Kind column is removed everywhere; a Linux container sandbox carries a warn glyph). The daemon half — the Linux default tier, what a KVM-less host does, the seeded variants' pins — is T7 linux-parity's or an ADR session's, and changes a CLAUDE.md checklist line (operator's words).
+**[0237](./0237-should-the-container-tier-be-opt-in-on-linux.md)** Should the container tier be opt-in on Linux? — Resolved · design-input. Nothing yet — the operator's question from the UX PRD's design window (docs/prds/release-readiness/ux.md, D4, 2026-10-13): "Should container be restricted to CI or an opt in and remove the kind completely? Bigger decision but 'can't run a small VM' is a small user base." The UX half is settled there (the Kind column is removed everywhere; a Linux container sandbox carries a warn glyph). The daemon half — the Linux default tier, what a KVM-less host does, the seeded variants' pins — is T7 linux-parity's or an ADR session's, and changes a CLAUDE.md checklist line (operator's words).
 
 **[0238](./0238-a-destroy-whose-row-write-fails-leaves-an-active-row-no-retry-can-close.md)** A destroy whose row write fails leaves an ACTIVE row no retry can close — Open · defect · low. Nothing — a pre-existing shape (main `70f60f97`), filed from PR #607's review (R1, release-readiness T7a, 2026-10-12). The sandbox is stopped and every host-side resource released; only the row stays ACTIVE, and the next daemon start's reconcile orphans it. The coordinator schedules it.
 
@@ -526,11 +529,11 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0248](./0248-root-mode-container-create-fails-on-odin.md)** Root-mode container create fails on odin at youki's exec stage (unverified beyond a sudo-run test) — Open · defect · low. Nothing today: no known seat runs proxd as root (odin's dogfood proxd and CI's self-hosted lane are rootless). It matters for ADR 0008's root fallback and its pre-release degraded-host warn/ack step. Filed from release-readiness T7b on the operator's ruling of 2026-10-13 ("let's do the future"); whether a real root-run proxd hits it, and whether `main` does, is not known.
 
-<!-- future/0249: unfiled -->
+**[0249](./0249-hcs-handleless-degraded-destroy-records-killed.md)** An HCS degraded row with no VM handle is destroyed as `Killed` without a stop — Open · defect · medium. the phase-8 Windows-parity / HCS successor (the release-readiness coordinator's ledger, 2026-10-13).
 
-<!-- future/0250: unfiled -->
+**[0250](./0250-one-live-sandbox-per-harness-folder-across-daemons.md)** One live sandbox per harness folder across daemons and restarts — Open · deferred-refinement. not blocking.
 
-<!-- future/0251: unfiled -->
+**[0251](./0251-the-app-cannot-check-a-windows-harness-folders-owner.md)** The app cannot check a Windows harness folder's owner — Open · limitation. Not blocking.
 
 <!-- future/0252: unfiled -->
 
@@ -538,7 +541,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0254: unfiled -->
 
-<!-- future/0255: unfiled -->
+**[0255](./0255-stopping-the-windows-seat-task-leaves-its-proxd-running.md)** Stopping the Windows seat task leaves its proxd running — Open · defect · low. not blocking; the gortyn/phase-8 Windows-parity successor is its natural home.
 
 **[0256](./0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)** An unmodified CLI in a sandbox cannot use a brokered credential — Open · design-input. Not blocking. A tool credential (a `gh` token, a cloud CLI key, a package-registry token) reaches a sandbox today only by an operator typing it into the guest (future/0145), where it sits in plaintext in the harness folder. The operator's direction of 2026-10-13: a tool credential never reaches the guest; the daemon attaches it on the way out. The design's residual risk: a binding that allowed a credential-issuing endpoint would return a real credential to the guest, and the proposed default refuses such rules. Both doors are normative changes: door 1 (a credentialed reverse proxy) adds a per-sandbox listener and an off-box path that need their own recorded invariant, and door 2 (selective TLS termination on egress) reverses the egress invariant's "MITM refused" rule. Neither starts without a plan and a ruling.
 
@@ -556,7 +559,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0263: unfiled -->
 
-<!-- future/0264: unfiled -->
+**[0264](./0264-apple-billing-grace-is-not-modelled.md)** Apple's billing grace and billing retry are not modelled — Open · deferred-feature. not blocking. Billing Grace Period stays OFF in App Store Connect (operator ruling 2026-10-15, on PR #666's review); this item is what turning it on would need first.
 
 <!-- future/0265: unfiled -->
 
@@ -564,7 +567,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0267: unfiled -->
 
-<!-- future/0268: unfiled -->
+**[0268](./0268-key-per-sandbox-names-by-a-stable-recipe-id.md)** Key per-sandbox names by a stable recipe id, not the recipe name — Open · deferred-refinement. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-18 by the operator; track T13, the recipe identity batch). The build also carries two additions ruled the same day: an audit row that says what a recipe change changed, and a virtualized-only mark (§Scope added 2026-10-18).
 
 <!-- future/0269: unfiled -->
 
@@ -580,13 +583,13 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0275: unfiled -->
 
-<!-- future/0276: unfiled -->
+**[0276](./0276-root-mode-has-no-privileged-ci-lane.md)** Root mode has no privileged CI lane — Open · limitation. Root is descoped for this release (operator ruling, 2026-10-15, paraphrased); this lane is part of the way back. ADR 0008 decision 2 keeps root "first-class (same test coverage, same invariants)" as the trustworthy fallback, and no CI lane runs the `native_linux` suite as root. Every root path (the absolute cgroupfs placement, the read-only rootfs mount, the root cgroup's `subtree_control` write) runs only when someone runs it by hand. Filed from release-readiness T7d on the operator's Q6 ruling of 2026-10-15 (paraphrased: an accepted-risk line plus a future for the lane, naming the self-hosted pool as the preferred fix).
 
-<!-- future/0277: unfiled -->
+**[0277](./0277-rootless-sandboxes-share-a-metadata-writable-rootfs.md)** Rootless sandboxes share one rootfs whose metadata any of them can change — Resolved · defect · medium. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). On the default rootless container tier, a sandbox can change the mode, owner, times or xattrs of any file on the shared base image, for every later sandbox, until the image is re-unpacked. Filed from release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased: file it as release-blocking).
 
-<!-- future/0278: unfiled -->
+**[0278](./0278-ship-an-apparmor-profile-granting-userns.md)** Ship an AppArmor profile for proxd that grants `userns` — Open · deferred-feature. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). On Ubuntu 24.04+ (`kernel.apparmor_restrict_unprivileged_userns=1` by default) an unprofiled proxd cannot create the user namespace every rootless container sandbox needs, so the Linux package does not run its own default posture there. Filed from release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased: file the AppArmor profile as a release item).
 
-<!-- future/0279: unfiled -->
+**[0279](./0279-a-decisive-probe-for-the-apparmor-userns-restriction.md)** A decisive probe for the AppArmor userns restriction — Open · deferred-refinement. Nothing. On a host with `kernel.apparmor_restrict_unprivileged_userns=1`, T7d labels a failed container create with a hedged "likely cause", because the sysctl cannot show whether an AppArmor profile for proxd lifts it. Filed from release-readiness T7d on the operator's ruling of 2026-10-15 (paraphrased: option B now, plus a future for the decisive probe).
 
 <!-- future/0280: unfiled -->
 
@@ -594,7 +597,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0282: unfiled -->
 
-<!-- future/0283: unfiled -->
+**[0283](./0283-restrict-private-infra-repo-references-after-the-iac-move.md)** Restrict private-infra repo references, and move the denylist populator, when the infra repo moves — Open · deferred-feature. not blocking; triggered by the move of the operator's infrastructure code into its own `proxenos-iac` repository.
 
 <!-- future/0284: unfiled -->
 
@@ -626,9 +629,109 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0298: unfiled -->
 
-<!-- future/0299: unfiled -->
+**[0299](./0299-sandbox-suite-self-skips-ignore-require-live-sandbox.md)** The sandbox crate's live-suite self-skips ignore PROXENOS_REQUIRE_LIVE_SANDBOX — Open · limitation. Nothing; not release-gating. It is a fail-open instrument on a misprovisioned lane: `crates/proxenos-sandbox/tests/integration/native_linux.rs` gives up on several live tests with a plain `eprintln!("skipping …")` and a return, and none of those paths consults `PROXENOS_REQUIRE_LIVE_SANDBOX`, so a CI host that cannot build or start a container passes those tests by skipping. Filed from release-readiness T7d (number assigned by the coordinator, 2026-10-15).
 
 <!-- future/0300: unfiled -->
+
+<!-- future/0301: unfiled -->
+
+<!-- future/0302: unfiled -->
+
+<!-- future/0303: unfiled -->
+
+<!-- future/0304: unfiled -->
+
+<!-- future/0305: unfiled -->
+
+<!-- future/0306: unfiled -->
+
+<!-- future/0307: unfiled -->
+
+<!-- future/0308: unfiled -->
+
+<!-- future/0309: unfiled -->
+
+<!-- future/0310: unfiled -->
+
+<!-- future/0311: unfiled -->
+
+<!-- future/0312: unfiled -->
+
+<!-- future/0313: unfiled -->
+
+**[0314](./0314-touched-follows-renamed-pins.md)** `evidence.mjs touched` stops guarding a pin after its rename — Open · hardening. Not blocking. Revisit when a cited test is first renamed under a closed record, or before the `1.0.0` cut, whichever comes first.
+
+<!-- future/0315: unfiled -->
+
+<!-- future/0316: unfiled -->
+
+<!-- future/0317: unfiled -->
+
+<!-- future/0318: unfiled -->
+
+<!-- future/0319: unfiled -->
+
+<!-- future/0320: unfiled -->
+
+<!-- future/0321: unfiled -->
+
+<!-- future/0322: unfiled -->
+
+<!-- future/0323: unfiled -->
+
+<!-- future/0324: unfiled -->
+
+<!-- future/0325: unfiled -->
+
+<!-- future/0326: unfiled -->
+
+<!-- future/0327: unfiled -->
+
+<!-- future/0328: unfiled -->
+
+<!-- future/0329: unfiled -->
+
+<!-- future/0330: unfiled -->
+
+<!-- future/0331: unfiled -->
+
+<!-- future/0332: unfiled -->
+
+<!-- future/0333: unfiled -->
+
+<!-- future/0334: unfiled -->
+
+<!-- future/0335: unfiled -->
+
+<!-- future/0336: unfiled -->
+
+<!-- future/0337: unfiled -->
+
+<!-- future/0338: unfiled -->
+
+<!-- future/0339: unfiled -->
+
+<!-- future/0340: unfiled -->
+
+<!-- future/0341: unfiled -->
+
+<!-- future/0342: unfiled -->
+
+<!-- future/0343: unfiled -->
+
+<!-- future/0344: unfiled -->
+
+<!-- future/0345: unfiled -->
+
+<!-- future/0346: unfiled -->
+
+<!-- future/0347: unfiled -->
+
+<!-- future/0348: unfiled -->
+
+<!-- future/0349: unfiled -->
+
+<!-- future/0350: unfiled -->
 
 <!-- tracker:index:end -->
 
