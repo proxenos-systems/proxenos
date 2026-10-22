@@ -328,6 +328,18 @@ impl CoordServerState {
     /// successful install (never on refusal): prune the advisory directory
     /// to current members, then push the epoch to live connections.
     pub fn on_installed(&self, epoch: u64) {
+        self.prune_directory(epoch);
+        // Push signal — receivers (live coord connections) fetch on the
+        // SAME path they poll on; push is a latency optimization, never the
+        // only path.
+        let _ = self.epoch_tx.send(epoch);
+    }
+
+    /// Prune the advisory directory to current members. Split from
+    /// [`Self::on_installed`] for the seat's same-epoch ceiling heal, which
+    /// can remove members (a cert that expired since the install) but has no
+    /// new epoch to push.
+    pub fn prune_directory(&self, epoch: u64) {
         let pruned: usize = {
             let mut dir = self
                 .directory
@@ -344,10 +356,6 @@ impl CoordServerState {
         if pruned > 0 {
             tracing::info!(target: "agora", pruned, epoch, "directory_pruned");
         }
-        // Push signal — receivers (live coord connections) fetch on the
-        // SAME path they poll on; push is a latency optimization, never the
-        // only path.
-        let _ = self.epoch_tx.send(epoch);
     }
 }
 

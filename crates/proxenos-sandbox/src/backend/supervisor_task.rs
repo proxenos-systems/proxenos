@@ -53,7 +53,7 @@
 //! via the entrypoint's control channel.
 
 use crate::attribution::Attribution;
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::backend::native_linux::StopEvidence;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
@@ -336,25 +336,10 @@ impl WallClockAttempt {
     }
 }
 
-/// The first retry after an unconfirmed wall-clock stop, and the cap the
-/// doubling stops at. Chosen, not measured: what bounds the cost is each
-/// attempt's gate hold (`WALL_CLOCK_GRACE` + `DESTROY_KILL_BOUND`), and at the
-/// cap an attempt holds the gate for at most 10 s in every 300 s.
-const WALL_CLOCK_RETRY_FIRST: Duration = Duration::from_secs(10);
-const WALL_CLOCK_RETRY_CAP: Duration = Duration::from_secs(300);
-
-/// How long the SIGTERM may take before the stop escalates to SIGKILL.
+/// How long the SIGTERM may take before the stop escalates to SIGKILL. With
+/// `DESTROY_KILL_BOUND`, this is an attempt's gate hold: at the retry cap
+/// ([`wall_clock_retry_backoff`]) at most 10 s in every 300 s.
 const WALL_CLOCK_GRACE: Duration = Duration::from_secs(5);
-
-/// The wait before retry number `failed_attempts + 1`: 10 s, doubling, capped
-/// at 300 s; unlimited attempts — the sandbox stays enforced until a stop is
-/// observed or `destroy()` claims it.
-pub(super) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {
-    let doublings = failed_attempts.saturating_sub(1).min(31);
-    WALL_CLOCK_RETRY_FIRST
-        .saturating_mul(1u32 << doublings)
-        .min(WALL_CLOCK_RETRY_CAP)
-}
 
 /// Subset of [`SupervisorContext`] used by the cleanup handlers
 /// after the pidfd has been moved into [`AsyncFd`]. Carrying it

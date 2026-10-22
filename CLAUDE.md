@@ -250,9 +250,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   probed prerequisite refuses create typed (`unavailable` + the fix), named in
   the startup posture line (WARN if degraded) — never a silent unconfined run.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
-  `destroy()` and the native-Linux (container) wall-clock arm close a row only
+  `destroy()` and the native-Linux, AVF and HCS wall-clock arms close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
-  destroy Errs, the arm retries); unaddressable destroy is `Orphaned`, never `Killed`.
+  destroy Errs, the arms retry); unaddressable destroy is `Orphaned`, never `Killed`.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.

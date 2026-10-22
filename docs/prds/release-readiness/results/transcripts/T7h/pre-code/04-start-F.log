@@ -1,0 +1,13 @@
+(no config.toml)
+Running as unit: proxd-rr0278.service; invocation ID: 44135c4d891b46ca9d23a9951e82210d
+active
+MainPID=27908 exe=/home/proxenos/.local/share/proxenos/bin/proxd
+label(apparmor/current)=unconfined label(current)=unconfined
+2026-10-21T21:21:13.787801Z  INFO approval: runtime approval: no factor on this platform posture="off" timeout_secs=30
+2026-10-21T21:21:13.846049Z  INFO proxd: Firecracker guest image up-to-date
+2026-10-21T21:21:13.852388Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-10-21T21:21:13.855491Z  INFO grants: grant plane resolved posture="off" seat="" subject="" staleness_ceiling_secs=7776000 set_path=/home/proxenos/.local/share/proxenos/mesh/grant-set.bin
+2026-10-21T21:21:13.856476Z  INFO agent: upstream agent socket source="from SSH_AUTH_SOCK" path=/run/user/1000/openssh_agent probe="ok"
+2026-10-21T21:21:15.957138Z  INFO proxenos_sandbox::backend::host_posture: native-Linux container tier: off unless enabled — the container tier is opt-in: set `allow_container = true` under `[sandbox]` in the daemon's `<state_dir>/config.toml` and restart proxd; `proxenos-doctor sandbox` reports this host's container prerequisites container_tier="off (opt-in)"
+2026-10-21T21:21:15.959390Z  INFO proxd: firecracker (micro-VM) tier OFFERED; reconcile complete probed=0 orphaned_terminated=0
+2026-10-21T21:21:15.972919Z  INFO proxd: ready state_dir=/home/proxenos/.local/share/proxenos socket=/run/user/1000/proxenos-1000.sock version="0.29.0"
