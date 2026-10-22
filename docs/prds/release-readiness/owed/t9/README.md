@@ -22,15 +22,15 @@
 
 **[09](./09-a-prompt-in-a-wrapped-command-stops-it.md)** a terminal prompt inside a fleet-locked command stops it until a signal — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t9/10: unfiled -->
+**[10](./10-cargo-lock-alignment-is-refused-not-automated.md)** a url/IDNA bump in one Cargo.lock is refused, not carried to the other locks — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t9/11: unfiled -->
+**[11](./11-cargo-min-publish-age-at-the-1-100-toolchain-bump.md)** set Cargo's `global-min-publish-age` at the 1.100 toolchain bump — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/12: unfiled -->
+**[12](./12-no-age-check-on-new-action-shas-or-image-digests.md)** no age check on a newly pinned action SHA or image digest — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/13: unfiled -->
+**[13](./13-dependabot-cooldown-with-version-updates.md)** add Dependabot `cooldown` if version updates are ever turned on — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t9/14: unfiled -->
+**[14](./14-no-age-gate-on-in-sandbox-harness-installs.md)** no minimum package age on installs a harness makes inside its sandbox — Owed · design-input · later-phase.
 
 <!-- owed/release-readiness/t9/15: unfiled -->
 
@@ -43,5 +43,25 @@
 <!-- owed/release-readiness/t9/19: unfiled -->
 
 <!-- owed/release-readiness/t9/20: unfiled -->
+
+<!-- owed/release-readiness/t9/21: unfiled -->
+
+<!-- owed/release-readiness/t9/22: unfiled -->
+
+<!-- owed/release-readiness/t9/23: unfiled -->
+
+<!-- owed/release-readiness/t9/24: unfiled -->
+
+<!-- owed/release-readiness/t9/25: unfiled -->
+
+<!-- owed/release-readiness/t9/26: unfiled -->
+
+<!-- owed/release-readiness/t9/27: unfiled -->
+
+<!-- owed/release-readiness/t9/28: unfiled -->
+
+<!-- owed/release-readiness/t9/29: unfiled -->
+
+<!-- owed/release-readiness/t9/30: unfiled -->
 
 <!-- tracker:index:end -->
