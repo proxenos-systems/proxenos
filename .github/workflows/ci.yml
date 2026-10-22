@@ -2467,8 +2467,11 @@ jobs:
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must
         # resolve from crates.io ([sources] in deny.toml — no git deps).
+        # The version is pinned: an unpinned install builds and runs the
+        # newest cargo-deny release on every PR, however young (the package-
+        # age rule; advisories.yml's install-action pin resolves the same).
         run: |
-          cargo install cargo-deny --locked
+          cargo install cargo-deny --locked --version 0.20.2
           cargo deny check licenses sources
       - name: third-party vendored-tree drift check
         # Each third_party/<crate> must equal (crates.io tarball at the pinned
@@ -2512,7 +2515,7 @@ jobs:
         run: cargo test --manifest-path ee/Cargo.toml
       - name: cargo-deny license + sources gate (ee/)
         run: |
-          cargo install cargo-deny --locked
+          cargo install cargo-deny --locked --version 0.20.2
           cargo deny --manifest-path ee/Cargo.toml check licenses sources
 
   msrv:
