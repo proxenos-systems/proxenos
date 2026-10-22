@@ -28,7 +28,8 @@ finds the key ready, you see:
    "Proxenos" and shows Script Editor's icon (macOS posts it through
    `osascript`).
 2. **A PIN prompt.** On Linux it is the desktop's askpass or pinentry window,
-   and it shows proxd's whole approval line, ending `— YubiKey PIN:`. On a Mac
+   and it shows proxd's whole approval line (in an askpass, ending
+   `— YubiKey PIN:`). On a Mac
    it is Apple's own smart-card PIN dialog.
 3. **The key blinks: touch it.** One touch signs once.
 
@@ -137,9 +138,11 @@ challenge to prove the slot's key, and only then writes
 `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`. proxd reads the
 factors directory on every ask, so no restart is needed.
 
-**Linux.** The helper reads the attestation from the YubiKey itself:
+**Linux.** The helper reads the attestation from the YubiKey itself. It
+does not create the factors directory, so make it first (owner-only):
 
 ```sh
+mkdir -p -m 700 ~/.proxenos/selfhost/state/approval/factors
 ~/.proxenos/selfhost/bin/builds/<sha>/proxenos-factor enroll \
   ~/.proxenos/selfhost/state/approval/factors --serial <serial>
 # enrolled …/approval/factors/yubikey_piv-<serial>-9c.json
@@ -170,10 +173,15 @@ ykman --device <serial> piv certificates export -F DER f9 f9.der
 - the firmware is older than 5.3;
 - the YubiKey and its attestation disagree, or the serial is not `--serial`;
 - an enrollment for that key already exists (pass `--replace` to replace it);
+- Linux: the factors directory is missing, is not owned by this user, or
+  others can write to it;
 - no PIN prompt is in reach (Linux: run it at the seat's unlocked desktop);
-- the PIN is wrong (one retry spent), blocked, or not 6 to 8 characters;
-- nobody touches the key within 30 seconds (the PIN was accepted, so no retry
-  is spent).
+- the PIN is blocked, or not 6 to 8 characters;
+- Linux: the PIN is wrong (one retry spent; macOS's dialog asks again in
+  place instead);
+- Linux: nobody touches the key within 30 seconds (the PIN was accepted, so
+  no retry is spent); macOS: `touch_timeout`, after the key's own touch
+  window of about 14.5 seconds.
 
 Every refusal names its reason on the terminal.
 
@@ -255,8 +263,9 @@ info` shows how many are left.
   ```
 
   The key and every seat's enrollment stay valid. If the PUK is blocked too,
-  the only way back is `ykman piv reset`, which erases the slot: generate a
-  new key and enroll it again at every seat.
+  the only way back is `ykman piv reset`, which erases every PIV slot and
+  restores the factory PIN and PUK: change them, generate a new key and
+  enroll it again at every seat.
 - **A lost YubiKey:** remove its `yubikey_piv-<serial>-9c.json` from each
   seat's `<state_dir>/approval/factors/`. A second enrolled factor (Touch ID,
   or a second YubiKey) keeps approving; otherwise enroll a new key.
@@ -317,15 +326,17 @@ user's other programs; only the helper's own 1-byte limit does that.
    service, and every user service takes its limits from the user manager,
    which reads them only when it starts. Restarting proxd alone keeps the old
    limit (measured). Either:
-   - log out completely, leaving no session at all (SSH sessions included),
-     then log in again (measured); or
+   - without lingering: log out completely, leaving no session at all (SSH
+     sessions included), then log in again (measured, with lingering
+     switched back on standing in for the login); or
    - if the user has lingering on (`loginctl show-user <user> -p Linger`),
      run `sudo systemctl restart user@$(id -u <user>).service` (measured), or
      reboot. Restarting the user manager stops every service that user runs.
 3. Check that proxd has it:
 
    ```sh
-   grep 'Max core file size' /proc/$(pgrep -u <user> -x proxd)/limits
+   # proxd.service for the app, proxenos-dogfood.service for selfhost
+   grep 'Max core file size' /proc/$(systemctl --user show -p MainPID --value proxd.service)/limits
    # Max core file size        1024                 1024                 bytes
    ```
 
@@ -353,11 +364,13 @@ Check these in order.
 
    ```sh
    loginctl list-sessions
-   loginctl show-session <id> -p Type -p State -p LockedHint -p Remote
+   loginctl show-session <id> -p Type -p State -p LockedHint -p Remote -p Seat
    ```
 
-   It needs one local graphical session (`Type=wayland` or `x11`,
-   `Remote=no`) that is `State=active` and `LockedHint=no`. A locked screen
+   It needs exactly one local graphical session of yours at a seat
+   (`Type=wayland` or `x11`, `Remote=no`, a `Seat`, not closing), and that
+   one must be `State=active` with `LockedHint=no`; two such sessions also
+   fail `pin_required`. A locked screen
    fails the ask `session_locked`; no desktop session (logged out, or only
    SSH) fails it `pin_required`; both before anything is spent.
    On a Mac, a locked screen, or a session switched away from with fast user
@@ -372,10 +385,12 @@ Check these in order.
    ```
 
    proxd names a factor file it cannot use and why (`an approval enrollment
-   entry is not usable; asks skip it until it is fixed`), and a factor that
-   failed before its prompt with its failure value (`an approval factor
-   failed before ready; …`, with `factor_failure=token_absent`,
-   `token_busy`, `smartcard_unavailable`, `session_locked`, `pin_required`,
-   `pin_blocked` or `key_invalidated`).
+   entry is not usable; asks skip it until it is fixed`). When a factor fails
+   before its prompt and another enrolled factor is tried next, proxd logs
+   the failure (`an approval factor failed before ready; …`, with
+   `factor_failure=…`). The last factor's failure, or the only one's, is not
+   logged: it is in that ask's audit row, as `factor_failure` beside
+   `approval_failed` (`token_absent`, `token_busy`, `smartcard_unavailable`,
+   `session_locked`, `pin_required`, `pin_blocked` or `key_invalidated`).
 4. **Is enforcement `on`, and may the sandbox ask?** See the Touch ID
    runbook's [Postures](touch-id-approval.md#postures).
