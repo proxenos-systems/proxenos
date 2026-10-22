@@ -364,7 +364,8 @@ pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> Str
         ),
         None => "an AppArmor profile for proxd allowing `userns` (Proxenos ships one: \
                  `usr/share/proxenos/apparmor/proxd` inside the AppImage, or \
-                 `assets/apparmor/proxd` in its source), then restart proxd"
+                 `assets/apparmor/proxd` in its source; add your proxd's path to its \
+                 `@{proxd_paths}` first), then restart proxd"
             .to_string(),
     };
     format!(

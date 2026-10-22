@@ -1633,7 +1633,8 @@ registered in `results/evidence-registry.json`.)*
     key set, the reporting above holds unchanged.
     Superseded in part by release-readiness T7h, 2026-10-21: the relabel holds
     unless proxd's label is exactly `proxd (unconfined)`, and the hint names
-    the shipped profile, a user's own `proxd` profile and the sysctl.
+    the shipped profile, a user's own `proxd` profile and the sysctl (three
+    fixes, not both).
   - **Root mode** is unsupported for this release and WARNs so at every
     start (`future/0248`, `future/0276`).
   - **The privilege audit and root-mode docs** are

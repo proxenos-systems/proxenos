@@ -17,5 +17,6 @@ hint already checks for the file (`apparmor_likely_cause(…, profile)`) and nam
 ## Candidate fix
 
 Give the startup line the same file check the create hint has (the doctor cannot see proxd's state
-dir and keeps the generic text). The caveat's text is operator-approved wording, so the fix is a
+dir and keeps the generic text), and print the real path, quoted, as the create hint does: today
+the caveat prints an unquoted `<state_dir>` placeholder. The caveat's text is operator-approved wording, so the fix is a
 wording change for the operator.
