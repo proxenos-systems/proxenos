@@ -250,8 +250,9 @@ jobs:
             ${{ runner.temp }}/autofix/bun.lock
             ${{ runner.temp }}/autofix/base-blob.txt
           if-no-files-found: error
-          # A handoff to the verify job only; never offered to a person.
-          retention-days: 1
+          # A handoff to the verify job only; fetch-verified-lock.sh never
+          # reads it. 7 days so a failed verify job can be re-run later.
+          retention-days: 7
 
   frontend-autofix-verify:
     # Runs no dependency code: no bun install, no build — bun here only runs

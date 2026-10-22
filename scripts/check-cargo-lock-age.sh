@@ -17,10 +17,12 @@
 #
 # Rules:
 #   - Locks are every tracked Cargo.lock (`git ls-files`). An entry is ADDED
-#     when its name@version AND source are in some lock now and in NO lock at
-#     <base-rev>: a release any lock already held was vetted then, and a
-#     same-version change of source is added (so it reaches the source
-#     check).
+#     when its name@version AND source are in the lock now and not in the
+#     same lock at <base-rev> (a lock absent at the base adds all its
+#     entries). Per lock, not across locks: a release another lock held is
+#     not thereby vetted (locks committed before this check never were), and
+#     a same-version change of source is added, so it reaches the source
+#     check.
 #   - Only crates.io entries are checked (both the git and the sparse index
 #     spellings). An added entry from any other source fails: deny.toml's
 #     [sources] gate admits crates.io only, so this never fires on a tree
@@ -86,17 +88,14 @@ if [ -f "$exceptions" ]; then
   done <"$exceptions"
 fi
 
-# The base: every lock's entries at <base-rev>, keyed name@version + source.
-# Read in BEGIN below, not by the NR == FNR idiom: with no lock at the base
-# the file is empty, and the idiom would then file the new entries as "had".
-: >"$work/before.tsv"
-while IFS= read -r -d '' lock; do
-  [ "${lock##*/}" = Cargo.lock ] || continue
-  git show "$base:$lock" | entries >>"$work/before.tsv"
-done < <(git ls-tree -r -z --name-only "$base")
+# Each lock against the same lock at <base-rev>, keyed name@version + source.
+# The base is read in BEGIN, not by the NR == FNR idiom: a lock new since the
+# base has an empty before.tsv, and the idiom would then file the lock's own
+# entries as "had".
 : >"$work/added.tsv"
 while IFS= read -r -d '' lock; do
   [ "${lock##*/}" = Cargo.lock ] && [ -f "$lock" ] || continue
+  { git show "$base:$lock" 2>/dev/null || true; } | entries >"$work/before.tsv"
   entries <"$lock" | awk -F'\t' -v lock="$lock" -v before="$work/before.tsv" '
     BEGIN { while ((getline line < before) > 0) had[line] = 1 }
     $2 != "" && !(($1 "\t" $2) in had) { print $1 "\t" $2 "\t" lock }' >>"$work/added.tsv"

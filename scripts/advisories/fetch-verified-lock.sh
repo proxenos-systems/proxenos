@@ -44,7 +44,8 @@ shas="$(gh run view "$run" --repo "$repo" --job "$job" --log \
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-gh run download "$run" --repo "$repo" --name bun-autofix-verified --dir "$work"
+gh run download "$run" --repo "$repo" --name bun-autofix-verified --dir "$work" \
+  || fail "could not download the bun-autofix-verified artifact (expired after 14 days, or no network)"
 [ -f "$work/bun.lock" ] || fail "the bun-autofix-verified artifact holds no bun.lock"
 got="$(openssl dgst -sha256 -r "$work/bun.lock" | cut -d' ' -f1)"
 [ "$got" = "$shas" ] || fail "the artifact hashes to $got, the verify job logged $shas"

@@ -108,8 +108,10 @@ r_same_spec_two_sources() { repo && mkdir -p sub && { pkg serde 1.0.0; pkg evil 
   refuses "FAIL  evil@0.1.0 (sub2/Cargo.lock): source git+https://example.com/evil#abc is not crates.io"; }
 r_source_swap_in_place() { repo && { pkg app 0.1.0 -; pkg serde 1.0.0 "git+https://example.com/evil#abc"; } | lockfile >Cargo.lock &&
   refuses "FAIL  serde@1.0.0 (Cargo.lock): source git+https://example.com/evil#abc is not crates.io"; }
-r_known_in_another_lock() { repo && mkdir -p sub && { pkg serde 1.0.0; } | lockfile >sub/Cargo.lock && git add sub &&
-  passes && grep -q "no crates.io package added" "$T/g.out"; }
+r_held_by_another_lock() { repo && mkdir -p sub && { pkg serde 1.0.2; } | lockfile >sub/Cargo.lock && git add sub && git commit -qm sub &&
+  { pkg app 0.1.0 -; pkg serde 1.0.2; } | lockfile >Cargo.lock &&
+  (cd "$R" && env CRATES_API="file://$T/api" NOW_EPOCH="$NOW" REQUEST_GAP=0 bash "$GATE" HEAD) >"$T/g.out" 2>&1;
+  [ $? = 1 ] && grep -q "FAIL  serde@1.0.2 — published 24 h ago" "$T/g.out"; }
 r_bad_base() { repo && (cd "$R" && CRATES_API="file://$T/api" bash "$GATE" deadbeef) >"$T/g.out" 2>&1;
   [ $? = 1 ] && grep -q "base deadbeef is not a commit" "$T/g.out"; }
 
@@ -132,7 +134,7 @@ row "a lock absent at the base, in a subdirectory -> every entry checked" r_new_
 row "a file merely ending in Cargo.lock -> not read" r_not_a_lock
 row "one name@version added from crates.io in one lock and git in another -> the git one refused" r_same_spec_two_sources
 row "the same version switched to a git source in place -> refused" r_source_swap_in_place
-row "a new lock holding a release another lock already had -> not looked up" r_known_in_another_lock
+row "a release another lock already held, added to the root lock -> still checked (refused when young)" r_held_by_another_lock
 row "a base that is not a commit -> exit 1" r_bad_base
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi

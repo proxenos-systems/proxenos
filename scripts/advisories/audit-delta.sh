@@ -25,10 +25,12 @@ rows() { # one "<pkg>\t<url>\t<title>" row per advisory, sorted
   jq -er 'if type == "object" then . else error("not an object") end
     | to_entries[] | .key as $p | .value[] | [$p, (.url // ("id:" + (.id | tostring))), .title] | @tsv' "$1" | LC_ALL=C sort -u
 }
-# rows() yields nothing for `{}` (jq -e then fails), so only the exact empty
-# object is let through that way; any other shape is not an audit.
-before="$(rows "$1" 2>/dev/null)" || [ "$(jq -c . "$1" 2>/dev/null)" = "{}" ] || { echo "audit-delta: $1 is not a bun audit --json object" >&2; exit 2; }
-after="$(rows "$2" 2>/dev/null)" || [ "$(jq -c . "$2" 2>/dev/null)" = "{}" ] || { echo "audit-delta: $2 is not a bun audit --json object" >&2; exit 2; }
+# rows() yields nothing for `{}` (jq -e then fails), so only a file that is
+# exactly one empty object is let through that way — checked by jq's exit
+# status, not its output: `{}` followed by garbage prints `{}` and then fails.
+empty() { jq -e 'type == "object" and length == 0' "$1" >/dev/null 2>&1; }
+before="$(rows "$1" 2>/dev/null)" || empty "$1" || { echo "audit-delta: $1 is not a bun audit --json object" >&2; exit 2; }
+after="$(rows "$2" 2>/dev/null)" || empty "$2" || { echo "audit-delta: $2 is not a bun audit --json object" >&2; exit 2; }
 
 key() { cut -f1,2; }
 new="$(LC_ALL=C comm -13 <(printf '%s\n' "$before" | key | sed '/^$/d') <(printf '%s\n' "$after" | key | sed '/^$/d'))"

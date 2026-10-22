@@ -99,6 +99,7 @@ d_new() { merge "$T/mocker.json" "$T/svelte.json" >"$T/new.json" && delta "$T/ne
 d_moved() { adv vite GHSA-cccc-cccc-cccc >"$T/moved.json" && delta "$T/moved.json" && d_rc 4; }
 d_empty() { : >"$T/empty.json" && delta "$T/empty.json" && d_rc 2; }
 d_garbled() { echo '[1]' >"$T/arr.json" && delta "$T/arr.json" && d_rc 2; }
+d_brace_garbage() { printf '{}\ngarbage\n' >"$T/bg.json" && delta "$T/bg.json" && d_rc 2; }
 d_error_object() { echo '{"error":"registry unreachable"}' >"$T/err.json" && delta "$T/err.json" && d_rc 2; }
 row "delta: one advisory fixed, a human-required one left -> offered, the rest listed as remaining" d_partial
 row "delta: everything fixed -> offered, nothing remaining" d_full
@@ -108,6 +109,7 @@ row "delta: an advisory on a different package counts as new -> exit 4" d_moved
 row "delta: an empty audit file is never read as clean -> exit 2" d_empty
 row "delta: a non-object audit output -> exit 2" d_garbled
 row "delta: an error-shaped object is never read as clean -> exit 2" d_error_object
+row "delta: an empty object followed by garbage is never read as clean -> exit 2" d_brace_garbage
 
 # ---- bun-lock-age.ts against a file:// fake registry --------------------
 AGE="$PWD/scripts/advisories/bun-lock-age.ts"
@@ -206,7 +208,8 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]} ${args[1]}" in
   "run view") if [ "$log" = 1 ]; then [ "$job" = 77 ] || exit 98; cat "$FAKE_LOG"; else jq -r "$jqf" "$FAKE_JOBS"; fi ;;
-  "run download") cp "$FAKE_LOCK" "$dir/bun.lock" ;;
+  "run download") case " ${args[*]} " in *" --name bun-autofix-verified "*) ;; *) exit 97 ;; esac
+    [ -f "$FAKE_LOCK" ] || exit 0; cp "$FAKE_LOCK" "$dir/bun.lock" ;;
   *) echo "fake gh: unexpected: ${args[*]}" >&2; exit 99 ;;
 esac
 EOF
@@ -230,12 +233,19 @@ f_two_lines() { jobs_json success && ! fetch "$(printf 'a VERIFIED-SHA256 %s\nb 
   grep -q "exactly one VERIFIED-SHA256 line" "$T/g.out"; }
 f_mismatch() { jobs_json success && ! fetch "a VERIFIED-SHA256 $(printf '%064d' 0)" >"$T/g.out" 2>&1 && untouched &&
   grep -q "the artifact hashes to $FSHA" "$T/g.out"; }
+f_two_verify_jobs() { jq -n '{jobs: [{name: "frontend-autofix-verify", conclusion: "success", databaseId: 77}, {name: "frontend-autofix-verify", conclusion: "success", databaseId: 78}]}' >"$T/jobs.json" &&
+  ! fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1 && untouched && grep -q "no successful frontend-autofix-verify job" "$T/g.out"; }
+f_no_lock_in_artifact() { jobs_json success && mv "$T/fetched.lock" "$T/fetched.lock.away" &&
+  ! fetch "x VERIFIED-SHA256 $FSHA" >"$T/g.out" 2>&1; rc=$?; mv "$T/fetched.lock.away" "$T/fetched.lock"; [ "$rc" = 0 ] && untouched &&
+  grep -q "the bun-autofix-verified artifact holds no bun.lock" "$T/g.out"; }
 f_bad_run() { echo '{"base":1}' >"$T/repo/app/bun.lock" && ! (cd "$T/repo" && PATH="$T/fbin:$PATH" bash "$FETCH" '1;rm' o/r) >"$T/g.out" 2>&1 && untouched; }
 row "fetch: verify succeeded, its log's sha matches the artifact -> copied" f_ok
 row "fetch: the verify job did not succeed -> nothing copied" f_verify_failed
 row "fetch: no VERIFIED-SHA256 line in the verify job's log -> nothing copied" f_no_line
 row "fetch: two different VERIFIED-SHA256 lines -> nothing copied" f_two_lines
 row "fetch: the artifact does not hash to the logged sha -> nothing copied" f_mismatch
+row "fetch: two jobs named frontend-autofix-verify -> nothing copied" f_two_verify_jobs
+row "fetch: the artifact holds no bun.lock -> nothing copied" f_no_lock_in_artifact
 row "fetch: a run id that is not a number -> nothing copied" f_bad_run
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
