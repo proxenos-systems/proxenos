@@ -9,8 +9,8 @@
 # image build.
 #
 # Why: eight eMudhra intermediates had their private keys recovered in October
-# 2026 (CVE-2026-111943). Each chains to an emSign G3 root that no Debian store
-# carries, and each is cross-signed by Sectigo's AAA Certificate Services, so
+# 2026 (CVE-2026-111943). Each chains to emSign Root TLS CA - G3 or emSign Root
+# CS CA - G3, which no Debian store carries, and each is cross-signed by Sectigo's AAA Certificate Services, so
 # in the system store the live path is AAA. Debian's ca-certificates
 # 20250419+deb13u1 distrusts AAA and emSign ECC Root CA - G3; Node 24.22.1
 # drops G3 from its bundled roots and refuses the eight intermediates by key.
@@ -76,7 +76,8 @@ if (systemCerts === 0) {
 
 const nodeVersion = process.versions.node.split(".").map(Number);
 const belowFloor = nodeVersion.findIndex((n, i) => n !== NODE_FLOOR[i]);
-if (belowFloor !== -1 && nodeVersion[belowFloor] < NODE_FLOOR[belowFloor]) {
+// `!(>=)` rather than `<`, so a part that is not a number fails closed.
+if (belowFloor !== -1 && !(nodeVersion[belowFloor] >= NODE_FLOOR[belowFloor])) {
   failures.push(`node ${process.versions.node} is below ${NODE_FLOOR.join(".")}`);
 }
 const nodeRoots = require("tls").rootCertificates;

@@ -12,9 +12,10 @@ Every guest image copies `/usr/local/bin/bun` from the
 `.bun-version`). Bun 1.4.2's bundled roots still include
 `emSign ECC Root CA - G3`, which Debian's `ca-certificates`
 20250419+deb13u1, Node 24.22.1 and `webpki-roots` 1.0.10 all distrust after
-the October 2026 eMudhra key compromise (CVE-2026-111943). Bun also has no
-public-key blocklist for the eight compromised intermediates, which Node
-24.22.1 added (nodejs/node#66871). The upstream fix, oven-sh/bun#46159 (it
+the October 2026 eMudhra key compromise (CVE-2026-111943). Neither Bun 1.4.2
+nor oven-sh/bun#46159 was found to carry a public-key blocklist for the
+eight compromised intermediates like the one Node 24.22.1 added
+(nodejs/node#66871); not verified in the binary. The upstream fix, oven-sh/bun#46159 (it
 removes emSign Root CA - G1, emSign ECC Root CA - G3, emSign Root CA - C1 and
 emSign ECC Root CA - C3), merged to Bun's main on 2026-10-20. No Bun release
 carries it: the latest release, 1.4.3 (2026-10-10), predates the merge.
@@ -39,8 +40,8 @@ ECC Root CA - C3. `AAA Certificate Services` is not among them.
   Mozilla or Bun store carries, and each is cross-signed by
   `AAA Certificate Services`. Bun does not bundle AAA. The data lists no
   intermediate under `emSign ECC Root CA - G3`.
-- The gap is the missing distrust and the missing key blocklist: a
-  certificate that newly chains to G3 is still trusted by Bun.
+- The gap is the missing distrust (a certificate that newly chains to G3
+  is still trusted by Bun) and, unverified, a missing key blocklist.
 - Whether Bun also reads `/etc/ssl/certs` by default on Linux is unverified.
   After deb13u1 that store has neither AAA nor G3, so either answer leaves the
   bounds above unchanged.
