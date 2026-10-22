@@ -896,6 +896,45 @@ mod tests {
             "a refused path must not keep a stale profile"
         );
 
+        // Both spellings of the path must be plain: the hint quotes it as
+        // given, AppArmor attaches it resolved. Odd as given, plain resolved:
+        let real_plain = dir.path().join("real-plain");
+        std::fs::create_dir_all(&real_plain).unwrap();
+        std::os::unix::fs::symlink(&real_plain, dir.path().join("o'neil")).unwrap();
+        let odd_given = dir.path().join("o'neil/bin/proxd");
+        deploy_bundled_copies(&proxd, &odd_given).unwrap();
+        assert!(
+            !real_plain.join("apparmor/proxd").exists(),
+            "an odd as-given path gets no profile"
+        );
+        let why = deploy_apparmor_profile(&proxd, &odd_given)
+            .unwrap_err()
+            .message;
+        assert!(
+            why.contains(&format!(
+                "{} holds a character outside",
+                odd_given.display()
+            )),
+            "{why}"
+        );
+        // Plain as given, odd resolved: the refusal names both spellings.
+        let real_odd = dir.path().join("re,al");
+        std::fs::create_dir_all(&real_odd).unwrap();
+        std::os::unix::fs::symlink(&real_odd, dir.path().join("plain-link")).unwrap();
+        let odd_resolved = dir.path().join("plain-link/bin/proxd");
+        deploy_bundled_copies(&proxd, &odd_resolved).unwrap();
+        let why = deploy_apparmor_profile(&proxd, &odd_resolved)
+            .unwrap_err()
+            .message;
+        assert!(
+            why.contains(&format!(
+                "{} resolves to {}",
+                odd_resolved.display(),
+                std::fs::canonicalize(&odd_resolved).unwrap().display()
+            )),
+            "{why}"
+        );
+
         // A template that is there but unreadable fails the profile step only:
         // the deploy goes on and the profile already written stays (skipped as
         // root, which reads mode 000).
