@@ -1627,9 +1627,11 @@ See also `docs/architecture/sandboxing.md`,
   nonce binds that claim against impersonation. The egress guest never names itself: it
   opens the per-VM listener and sends a raw `CONNECT host:port`, and the daemon
   attributes it from the listener's own captured `sandbox_id`. There is **no claim to
-  forge, so no nonce to verify.** Both backends' egress is **per-sandbox by
-  construction** (Linux: a per-sandbox bind-mounted socket + `SO_PEERCRED`; macOS: a
-  per-VM vsock listener), and egress carries no secrets (CONNECT-passthrough) and no
+  forge, so no nonce to verify.** Every backend's egress is **per-sandbox by
+  construction** (Linux container tier: the daemon's one shared `egress.sock`,
+  hard-linked into each sandbox's control directory and attributed per connection by a
+  `SO_PEERCRED` peer lookup; Firecracker, AVF and HCS: a per-VM listener), and egress
+  carries no secrets (CONNECT-passthrough) and no
   authority (it cannot issue control ops) — its security is the per-connection policy +
   capability re-check at the proxy, not channel authentication. **Add a handshake only
   if** egress lets the guest assert an identity/selector, OR egress becomes
@@ -1857,7 +1859,8 @@ See also `docs/architecture/sandboxing.md`,
   because the proxy cannot read the encrypted stream. `NetworkPolicy.mitm_enabled` (the
   reserved TLS-terminating mode, `NetworkPolicyProto.mitm_enabled = 3`) is **not
   implemented in v1.0** — leaving the flag unhandled would silently downgrade a deep-audit
-  request to plaintext passthrough, so `handle_sandbox_create` **refuses** any
+  request to plaintext passthrough, so `create_sandbox_in_process` (reached from the wire
+  create and from `recipe_launch`) **refuses** any
   `DnsAllowList` create whose policy sets `mitm_enabled = true` with `bad_request`
   ("mitm_enabled is reserved for a future release …"), *before* the backend-availability
   guard (host-independent; hermetically tested by `sandbox_e2e.rs::sandbox_management_through_ipc`
