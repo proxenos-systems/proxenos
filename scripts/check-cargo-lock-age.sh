@@ -84,7 +84,7 @@ if [ -f "$exceptions" ]; then
   done <"$exceptions"
 fi
 
-# Added entries across every lock, first lock wins on a repeat.
+# Added entries across every lock.
 : >"$work/added.tsv"
 while IFS= read -r -d '' lock; do
   [ "${lock##*/}" = Cargo.lock ] && [ -f "$lock" ] || continue
@@ -96,7 +96,9 @@ while IFS= read -r -d '' lock; do
     BEGIN { while ((getline line < before) > 0) { split(line, f, "\t"); had[f[1]] = 1 } }
     $2 != "" && !($1 in had) { print $1 "\t" $2 "\t" lock }' >>"$work/added.tsv"
 done < <(git ls-files -z -- '*Cargo.lock')
-awk -F'\t' '!seen[$1]++' "$work/added.tsv" >"$work/unique.tsv"
+# One line per name@version AND source: a crate added from crates.io in one
+# lock and from a git source in another must reach the source check.
+awk -F'\t' '!seen[$1 FS $2]++' "$work/added.tsv" >"$work/unique.tsv"
 
 first=1
 count=0

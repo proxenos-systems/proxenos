@@ -276,7 +276,9 @@ jobs:
     # Explicit status, not the implicit success(): this job's ancestry
     # always holds a FAILED job (`frontend` — the reason the fix job ran),
     # and the implicit check must not be left to judge that chain.
-    if: ${{ !cancelled() && needs.frontend-autofix.result == 'success' && needs.frontend-autofix.outputs.state == 'fixed' }}
+    # A branch ref only: a dispatch on a tag (even one named `main`) has no
+    # branch to base the commit on.
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.frontend-autofix.result == 'success' && needs.frontend-autofix.outputs.state == 'fixed' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -355,7 +357,7 @@ jobs:
           # autofix PR; ci.yml's pull_request has no branch filter, so a PR
           # into the drill branch still runs the full CI.
           BASE_BRANCH: ${{ github.ref_name }}
-          HEAD_BRANCH: ${{ github.ref_name == 'main' && 'advisories/bun-autofix' || 'advisories/bun-autofix-drill' }}
+          HEAD_BRANCH: ${{ github.ref == 'refs/heads/main' && 'advisories/bun-autofix' || 'advisories/bun-autofix-drill' }}
           STAGING_BRANCH: advisories/bun-autofix-staging-${{ github.run_id }}-${{ github.run_attempt }}
           FILE_PATH: app/bun.lock
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
