@@ -604,7 +604,10 @@ message MeshSnapshotInstalledPayload {
 // failure (fail closed, installed set kept) or the install-iff-greater
 // rollback door. `reason` is operational text ("decode: …", "verify: …",
 // "rollback_refused: …"); `source` is the append-only discriminant above.
-// Kernel-initiated, like mesh.snapshot_installed.
+// Kernel-initiated, like mesh.snapshot_installed. Release-readiness
+// T8 D2(b): a refused same-bytes ceiling re-evaluate writes one row with
+// `source = reevaluate` and the offer's "decode: …" / "verify: …" reason, at
+// most one per installed epoch (the gate's latch), outside the R27 budget.
 //
 // Field 3 (`suppressed`) is the M8/R27 emission bound's honesty clause: two
 // of the gate's sources are remote-driven and unbounded, so rows are rate-
@@ -614,7 +617,7 @@ message MeshSnapshotInstalledPayload {
 // byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator | publish (append-only)
+  string source = 2;             // file | coordinator | publish | reevaluate (append-only)
   uint32 suppressed = 3;
 }
 

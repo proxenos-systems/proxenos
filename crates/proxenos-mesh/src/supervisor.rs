@@ -26,6 +26,7 @@
 //! — live-path attribution off `MeshConn::path()`, the relay analog of the
 //! revocation sweep.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -126,8 +127,8 @@ pub struct CoordinatorPeer {
 /// attribution; discriminants append-only — `Publish` joined at
 /// byzantion/5.4: an inbound coord publish that installs is the seat's OWN
 /// trust-state transition, attributed like the other two sources). The
-/// ceiling heal's `"reevaluate"` is NOT one: no channel hands it bytes and it
-/// never reaches the gate (see [`REEVALUATE_SOURCE`]).
+/// ceiling heal's `"reevaluate"` is NOT one: no channel hands it bytes; it
+/// reaches the gate as [`Intake::Reevaluate`] (see [`REEVALUATE_SOURCE`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SnapshotSource {
     File,
@@ -136,11 +137,28 @@ pub(crate) enum SnapshotSource {
 }
 
 /// The `snapshot_installed` source string of the ceiling heal
-/// ([`SupervisorCore::heal_ceiling_drops`], release-readiness T8.3): the
-/// seat's OWN installed bytes, re-verified at the same epoch once its clock
-/// admits a cert it dropped for the member-cert ceiling. Appended to the
-/// `source` set (append-only), on installed rows only.
+/// ([`Intake::Reevaluate`], release-readiness T8.3): the seat's OWN installed
+/// bytes, re-verified at the same epoch once its clock admits a cert it
+/// dropped for the member-cert ceiling. Appended to the `source` set
+/// (append-only): on installed rows since T8.3, and on a refused
+/// re-evaluate's rejected row since T8 D2(b).
 const REEVALUATE_SOURCE: &str = "reevaluate";
+
+/// What the ONE install gate ([`install_snapshot`]) is handed.
+#[derive(Debug, Clone, Copy)]
+enum Intake<'a> {
+    /// Bytes a channel offers: decode, verify, install-iff-greater.
+    Offer {
+        bytes: &'a [u8],
+        source: SnapshotSource,
+    },
+    /// The same-bytes re-evaluate (release-readiness T8 D2(b)): re-verify the
+    /// gate's OWN installed bytes at the gate's clock, so a cert dropped for
+    /// the member-cert ceiling is admitted once the clock admits it. It
+    /// carries no bytes on purpose: nothing can hand this arm a candidate, so
+    /// it can never install anything but what is already installed.
+    Reevaluate,
+}
 
 impl std::fmt::Display for SnapshotSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -183,7 +201,9 @@ pub enum MeshEvent {
     SnapshotRejected {
         /// Operational text ("decode: …", "verify: …", "rollback_refused: …").
         reason: String,
-        /// `"file"` | `"coordinator"` | `"publish"` (append-only).
+        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"`
+        /// (append-only; `"reevaluate"` = a refused same-epoch ceiling heal,
+        /// at most one per epoch, with a `decode: …` / `verify: …` reason).
         source: &'static str,
         /// Rejections on this source that were logged but NOT put on the
         /// chain since the previous row (M8/R27 — the emission bound). `0`
@@ -1282,9 +1302,9 @@ pub(crate) struct SupervisorCore {
     coordinator_sessions: HashSet<MeshId>,
     redial: HashMap<MeshId, RedialState>,
     last_snapshot_bytes: Option<Vec<u8>>,
-    /// The installed epoch whose ceiling heal refused (see
-    /// [`Self::heal_ceiling_drops`]): never retried until a newer install.
-    heal_refused_epoch: Option<u64>,
+    /// [`InstallGate::reevaluate_refused`]. Shared with the boot install,
+    /// like the throttle.
+    reevaluate_refused: Mutex<Option<u64>>,
     /// The R27 emission bound on `snapshot_rejected` audit rows. Loop-owned;
     /// the `Mutex` is the shape [`InstallGate`] wants (uncontended in
     /// practice — every install runs on the supervisor task).
@@ -1455,6 +1475,9 @@ struct InstallGate<'a> {
     /// The R27 emission bound. Shared with the boot install so a corrupt
     /// snapshot file cannot double-report across the boot/tick seam.
     throttle: &'a Mutex<RejectionThrottle>,
+    /// The installed epoch whose re-evaluate refused: never retried until a
+    /// newer install, so a refusal costs one WARN, not one per tick.
+    reevaluate_refused: &'a Mutex<Option<u64>>,
 }
 
 /// Route one refusal through the R27 throttle and onto the event feed.
@@ -1480,46 +1503,157 @@ fn emit_rejection(gate: &InstallGate<'_>, bytes: &[u8], source: SnapshotSource, 
 
 /// Decode + verify + install-iff-greater — the ONE install gate; the file
 /// source, the coordinator source, the byzantion/5.4 inbound-publish
-/// source, and the byzantion/5.3 boot install all land here (highest valid
-/// epoch wins by construction; no precedence machinery). A hard
-/// verification `Err` keeps the installed set (fail closed); a
-/// byte-identical re-submission is the idempotent [`AlreadyCurrent`] arm
-/// (byzantion/5.4 — emits NOTHING: no event, no log; a re-publish of
-/// current state is not an error and not a rollback); an equal-or-lower
-/// epoch is refused — the untrusted snapshot channel cannot replay stale
-/// state to un-revoke (the caller-owned byzantion/1.2 contract). On success
-/// the relay ceiling (authorized ∩ selected) is recomputed in the same pass
-/// — membership and the ceiling can never skew (the snapshot's
-/// one-signature atomicity, carried through). Returns the disposition (the
-/// shared vocabulary the install-gate parity suite pins).
+/// source, and the byzantion/5.3 boot install all land here as an
+/// [`Intake::Offer`] (highest valid epoch wins by construction; no
+/// precedence machinery). A hard verification `Err` keeps the installed set
+/// (fail closed); a byte-identical re-submission is the idempotent
+/// [`AlreadyCurrent`] arm (byzantion/5.4 — emits NOTHING: no event, no log;
+/// a re-publish of current state is not an error and not a rollback); an
+/// equal-or-lower epoch is refused — the untrusted snapshot channel cannot
+/// replay stale state to un-revoke (the caller-owned byzantion/1.2
+/// contract). On success the relay ceiling (authorized ∩ selected) is
+/// recomputed in the same pass — membership and the ceiling can never skew
+/// (the snapshot's one-signature atomicity, carried through). Returns the
+/// disposition (the shared vocabulary the install-gate parity suite pins).
+///
+/// [`Intake::Reevaluate`] is the gate's same-bytes mode (release-readiness
+/// T8 D2(b), the ceiling heal): while the installed set holds a cert dropped
+/// for the member-cert ceiling that `now` would admit
+/// ([`AuthorizedSet::ceiling_heal_due`]), it re-verifies the INSTALLED bytes
+/// at `now` and commits the result at the unchanged epoch, audited
+/// `snapshot_installed{source=reevaluate}`. The result is the set a fresh
+/// boot at `now` builds from those bytes — including the drop of a cert that
+/// EXPIRED since the install. Not an install-iff-greater exception for new
+/// bytes: the arm takes none, and it commits only while the installed bytes
+/// are byte-identical to the ones it verified. Not due, or latched, is the
+/// silent [`AlreadyCurrent`] a re-offer of those bytes would get; a refused
+/// rebuild keeps the set, WARNs, and latches its epoch until a newer
+/// install. A healed cert colliding on a binding (or bytes that no longer
+/// decode) also emits ONE `snapshot_rejected{source=reevaluate}` row per
+/// epoch, outside the R27 budget, with the offer's `decode: …` / `verify: …`
+/// reason; skewed slots (an internal defect) write no row.
+///
+/// `now` is the gate's clock for every cert-validity check (the caller's
+/// `now_unix()` in production; injected in the tests).
 ///
 /// [`AlreadyCurrent`]: InstallDisposition::AlreadyCurrent
-fn install_snapshot(
-    gate: InstallGate<'_>,
-    bytes: &[u8],
-    source: SnapshotSource,
-) -> InstallDisposition {
-    let snapshot = match SignedSnapshot::decode(bytes) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
-            emit_rejection(&gate, bytes, source, format!("decode: {e}"));
-            return InstallDisposition::Invalid {
-                reason: format!("decode: {e}"),
+fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> InstallDisposition {
+    let (bytes, source): (Cow<'_, [u8]>, Option<SnapshotSource>) = match intake {
+        Intake::Offer { bytes, source } => (Cow::Borrowed(bytes), Some(source)),
+        Intake::Reevaluate => {
+            let epoch = {
+                let set = gate
+                    .authorized
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if !set.ceiling_heal_due(now) {
+                    return InstallDisposition::AlreadyCurrent { epoch: set.epoch() };
+                }
+                set.epoch()
             };
+            let latched = *gate
+                .reevaluate_refused
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let installed = gate
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .bytes
+                .clone();
+            match installed {
+                Some(bytes) if latched != Some(epoch) => (Cow::Owned(bytes), None),
+                _ => return InstallDisposition::AlreadyCurrent { epoch },
+            }
         }
     };
-    let candidate =
-        match AuthorizedSet::from_snapshot(&snapshot, gate.root_pub, now_unix(), gate.policy) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
-                emit_rejection(&gate, bytes, source, format!("verify: {e}"));
-                return InstallDisposition::Invalid {
-                    reason: format!("verify: {e}"),
-                };
+    // An offer's refusal goes through the R27 throttle onto the event feed. A
+    // re-evaluate's goes straight onto it (operator ruling, 2026-10-21):
+    // nothing remote drives it, and its latch bounds it to one row per epoch.
+    let refuse = |reason: String| {
+        match source {
+            Some(source) => emit_rejection(&gate, &bytes, source, reason.clone()),
+            None => {
+                let epoch = gate
+                    .authorized
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .epoch();
+                tracing::warn!(target: "mesh", epoch, %reason, "snapshot_reevaluate_refused");
+                *gate
+                    .reevaluate_refused
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(epoch);
+                if let Some(tx) = gate.events {
+                    // An unbounded send fails only when the daemon-side
+                    // receiver is gone (shutdown).
+                    let _ = tx.send(MeshEvent::SnapshotRejected {
+                        reason: reason.clone(),
+                        source: REEVALUATE_SOURCE,
+                        suppressed: 0,
+                    });
+                }
             }
-        };
+        }
+        InstallDisposition::Invalid { reason }
+    };
+    let snapshot = match SignedSnapshot::decode(&*bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            if let Some(source) = source {
+                tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
+            }
+            return refuse(format!("decode: {e}"));
+        }
+    };
+    let candidate = match AuthorizedSet::from_snapshot(&snapshot, gate.root_pub, now, gate.policy) {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(source) = source {
+                tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
+            }
+            return refuse(format!("verify: {e}"));
+        }
+    };
+    let Some(source) = source else {
+        // The re-evaluate's decision, under the same guard as an offer's
+        // epoch compare: the bytes it verified must still be the installed
+        // bytes (a byte compare, never an epoch compare), at the same epoch.
+        let cur = gate
+            .authorized
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let still_installed = gate
+            .installed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .bytes
+            .as_deref()
+            == Some(&*bytes);
+        if !still_installed {
+            // A newer install landed since the read; it verified at its own
+            // clock, so there is nothing left to heal.
+            return InstallDisposition::AlreadyCurrent { epoch: cur.epoch() };
+        }
+        // The installed bytes ARE the installed epoch's; anything else means
+        // the two slots skewed, and the heal must not paper over it. An
+        // internal-defect state, so it WARNs and latches WITHOUT a row: the
+        // rejected rows keep to the offer's reasons (operator ruling,
+        // 2026-10-21).
+        if candidate.epoch() != cur.epoch() {
+            let (current, cand) = (cur.epoch(), candidate.epoch());
+            drop(cur);
+            let reason = format!("epoch skew: installed={current} candidate={cand}");
+            tracing::warn!(target: "mesh", epoch = current, %reason, "snapshot_reevaluate_refused");
+            *gate
+                .reevaluate_refused
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(current);
+            return InstallDisposition::Invalid { reason };
+        }
+        let epoch = commit_candidate(&gate, cur, candidate, &bytes, REEVALUATE_SOURCE);
+        return InstallDisposition::Installed { epoch };
+    };
     // Byte-identical to the installed snapshot: idempotent, silent (the
     // verify-first order mirrors `AgoraState::install` — parity).
     {
@@ -1527,7 +1661,7 @@ fn install_snapshot(
             .installed
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        if installed.bytes.as_deref() == Some(bytes) {
+        if installed.bytes.as_deref() == Some(&*bytes) {
             return InstallDisposition::AlreadyCurrent {
                 epoch: installed.epoch,
             };
@@ -1548,7 +1682,7 @@ fn install_snapshot(
             tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
             emit_rejection(
                 &gate,
-                bytes,
+                &bytes,
                 source,
                 format!("rollback_refused: current={current} candidate={cand}"),
             );
@@ -1557,7 +1691,7 @@ fn install_snapshot(
                 candidate: cand,
             };
         }
-        commit_candidate(&gate, cur, candidate, bytes, source.as_str())
+        commit_candidate(&gate, cur, candidate, &bytes, source.as_str())
     };
     InstallDisposition::Installed { epoch }
 }
@@ -1565,14 +1699,10 @@ fn install_snapshot(
 /// Commit a verified candidate as the installed state: swap it in, recompute
 /// the relay ceiling (authorized ∩ selected) in the same pass, record the
 /// installed bytes, then log and emit `snapshot_installed` plus one
-/// `peer_removed` per departure (the old ∖ new diff). The ONE tail behind the
-/// install gate AND the same-epoch ceiling heal
-/// ([`SupervisorCore::heal_ceiling_drops`]), so a step added here reaches
-/// both. Takes the authorized write guard: the gate decides its epoch
-/// compare under that same guard; the heal decides earlier, under a read
-/// lock, which is sound only because it runs on the supervisor loop, the one
-/// task that installs (moving the heal into the gate is the next step).
-/// Returns the epoch.
+/// `peer_removed` per departure (the old ∖ new diff). The ONE tail behind both
+/// of the gate's intakes (an offer and the same-epoch re-evaluate), so a step
+/// added here reaches both. Takes the authorized write guard: each intake
+/// decides under that same guard. Returns the epoch.
 fn commit_candidate(
     gate: &InstallGate<'_>,
     mut cur: RwLockWriteGuard<'_, AuthorizedSet>,
@@ -1672,17 +1802,18 @@ impl SupervisorCore {
     /// then reconcile the static-peer dials and the derived coordinator
     /// clients (byzantion/5.4). `bytes` is the snapshot file's current
     /// content (`None` = absent/unreadable — keep the installed set and
-    /// keep polling).
-    pub(crate) fn on_tick(&mut self, bytes: Option<Vec<u8>>) {
+    /// keep polling). `now` is the tick's one clock: the install, the
+    /// re-evaluate and the relay-health sample all read it.
+    pub(crate) fn on_tick(&mut self, bytes: Option<Vec<u8>>, now: u64) {
         if let Some(bytes) = bytes
             && self.last_snapshot_bytes.as_deref() != Some(bytes.as_slice())
         {
-            self.try_install(&bytes, SnapshotSource::File);
+            self.try_install(&bytes, SnapshotSource::File, now);
             // Remember the bytes regardless of verdict: an unchanged
             // (still-bad) file must not re-log every tick.
             self.last_snapshot_bytes = Some(bytes);
         }
-        self.heal_ceiling_drops(now_unix());
+        self.reevaluate(now);
         // R27: the rejection budget refills exactly once per tick, so a
         // wire-rate flood on either remote source is bounded by the poll
         // interval rather than by the attacker's send rate.
@@ -1697,7 +1828,7 @@ impl SupervisorCore {
         // second timer. Split from the fold so the deterministic tests can
         // inject relay states without an endpoint.
         let samples = self.transport.home_relay_status();
-        self.sample_relay_health(samples, now_unix());
+        self.sample_relay_health(samples, now);
     }
 
     /// Fold a `home_relay_status` sample into the RAM-only per-relay display
@@ -1962,20 +2093,40 @@ impl SupervisorCore {
             policy: self.policy,
             events: self.events.as_ref(),
             throttle: &self.rejection_throttle,
+            reevaluate_refused: &self.reevaluate_refused,
         }
     }
 
-    fn try_install(&mut self, bytes: &[u8], source: SnapshotSource) -> InstallDisposition {
-        let disposition = install_snapshot(self.install_gate(), bytes, source);
+    fn try_install(
+        &mut self,
+        bytes: &[u8],
+        source: SnapshotSource,
+        now: u64,
+    ) -> InstallDisposition {
+        let disposition =
+            install_snapshot(self.install_gate(), Intake::Offer { bytes, source }, now);
         if let InstallDisposition::Installed { epoch } = disposition {
             self.after_install(epoch, source.as_str(), true);
         }
         disposition
     }
 
+    /// The ceiling heal (release-readiness T8.3, operator ruling D-c; inside
+    /// the gate since T8 D2(b)): the gate's same-bytes [`Intake::Reevaluate`]
+    /// at `now`, then the shared follow-through at the unchanged epoch. A seat
+    /// whose clock ran behind the signer's heals when it corrects instead of
+    /// waiting for a newer epoch or a restart.
+    fn reevaluate(&mut self, now: u64) -> InstallDisposition {
+        let disposition = install_snapshot(self.install_gate(), Intake::Reevaluate, now);
+        if let InstallDisposition::Installed { epoch } = disposition {
+            self.after_install(epoch, REEVALUATE_SOURCE, false);
+        }
+        disposition
+    }
+
     /// The loop-owned follow-through of a committed install, shared by the
-    /// gate ([`Self::try_install`]) and the same-epoch ceiling heal. Only a
-    /// moved epoch is pushed to coord connections; a heal prunes the
+    /// gate's two intakes ([`Self::try_install`], [`Self::reevaluate`]). Only
+    /// a moved epoch is pushed to coord connections; a re-evaluate prunes the
     /// directory (its rebuild can remove members) but has no new epoch.
     fn after_install(
         &mut self,
@@ -2004,76 +2155,6 @@ impl SupervisorCore {
         // (and the relay_url tracks the reconciled ceiling); after a heal,
         // this seat's own cert may be the one healed.
         self.seed_own_directory_entry();
-    }
-
-    /// The ceiling heal (release-readiness T8.3, operator ruling D-c): once
-    /// the clock would admit a cert the installed set dropped for the
-    /// member-cert ceiling, rebuild the set from the SAME installed bytes, so
-    /// a seat whose clock ran behind the signer's heals when it corrects
-    /// instead of waiting for a newer epoch or a restart.
-    ///
-    /// Not a rollback and not an install-iff-greater exception in kind: no
-    /// channel offers bytes, the epoch does not move, and the result is the
-    /// set a fresh boot at `now` builds from those bytes — including the
-    /// drop of any cert that EXPIRED since the install (`PeerRemoved`, swept
-    /// by the caller's tick). Scoped to ceiling drops only:
-    /// [`AuthorizedSet::ceiling_heal_due`] is arithmetic over the dropped
-    /// certs' expiries, so a seat with none never re-verifies, and every
-    /// other drop stays sticky. A rebuild that refuses (a healed cert
-    /// colliding on a binding) keeps the installed set and is not retried
-    /// until a newer install. The admission is audited as
-    /// `snapshot_installed{source=reevaluate}` at the unchanged epoch.
-    fn heal_ceiling_drops(&mut self, now: u64) {
-        let epoch = {
-            let set = self
-                .authorized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !set.ceiling_heal_due(now) {
-                return;
-            }
-            set.epoch()
-        };
-        if self.heal_refused_epoch == Some(epoch) {
-            return;
-        }
-        let Some(bytes) = self
-            .installed
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .bytes
-            .clone()
-        else {
-            return;
-        };
-        let rebuilt = SignedSnapshot::decode(bytes.as_slice())
-            .map_err(|e| format!("decode: {e}"))
-            .and_then(|snapshot| {
-                AuthorizedSet::from_snapshot(&snapshot, &self.root_pub, now, self.policy)
-                    .map_err(|e| format!("verify: {e}"))
-            });
-        let candidate = match rebuilt {
-            // The installed bytes ARE the installed epoch's; anything else
-            // means the two slots skewed, and the heal must not paper over it.
-            Ok(c) if c.epoch() == epoch => c,
-            Ok(c) => {
-                tracing::warn!(target: "mesh", epoch, candidate = c.epoch(), "snapshot_reevaluate_refused: epoch skew");
-                self.heal_refused_epoch = Some(epoch);
-                return;
-            }
-            Err(reason) => {
-                tracing::warn!(target: "mesh", epoch, %reason, "snapshot_reevaluate_refused");
-                self.heal_refused_epoch = Some(epoch);
-                return;
-            }
-        };
-        let gate = self.install_gate();
-        let cur = self
-            .authorized
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let epoch = commit_candidate(&gate, cur, candidate, &bytes, REEVALUATE_SOURCE);
-        self.after_install(epoch, REEVALUATE_SOURCE, false);
     }
 
     /// Seed/refresh this seat's own entry in the SERVING directory
@@ -3124,7 +3205,7 @@ impl SupervisorCore {
                 // must not wait out a poll tick (the every-tick sweep
                 // remains the load-bearing backstop).
                 if self
-                    .try_install(&bytes, SnapshotSource::Coordinator)
+                    .try_install(&bytes, SnapshotSource::Coordinator, now_unix())
                     .installed()
                 {
                     self.sweep();
@@ -3136,7 +3217,7 @@ impl SupervisorCore {
                 // publish sweeps immediately (a published revocation must
                 // not wait out a poll tick). The disposition rides back to
                 // the serving task's response frame.
-                let disposition = self.try_install(&bytes, SnapshotSource::Publish);
+                let disposition = self.try_install(&bytes, SnapshotSource::Publish, now_unix());
                 if disposition.installed() {
                     self.sweep();
                 }
@@ -4646,6 +4727,7 @@ impl MeshSupervisor {
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
+        let reevaluate_refused = Mutex::new(None);
         if let Some(bytes) = &boot_bytes {
             install_snapshot(
                 InstallGate {
@@ -4657,9 +4739,13 @@ impl MeshSupervisor {
                     policy: cfg.policy,
                     events: cfg.events.as_ref(),
                     throttle: &rejection_throttle,
+                    reevaluate_refused: &reevaluate_refused,
                 },
-                bytes,
-                SnapshotSource::File,
+                Intake::Offer {
+                    bytes,
+                    source: SnapshotSource::File,
+                },
+                now_unix(),
             );
         }
 
@@ -4808,7 +4894,7 @@ impl MeshSupervisor {
             // verdict-independently, exactly as on_tick records them) — the
             // first tick dedups instead of re-installing.
             last_snapshot_bytes: boot_bytes.clone(),
-            heal_refused_epoch: None,
+            reevaluate_refused,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -4824,7 +4910,7 @@ impl MeshSupervisor {
         // The immediate-first-tick idiom, run synchronously so the initial
         // static-peer dials are already scheduled when the loop starts (the
         // install itself happened pre-bind; this tick dedups it).
-        core.on_tick(boot_bytes);
+        core.on_tick(boot_bytes, now_unix());
         let (epoch, members) = {
             let set = core
                 .authorized
@@ -5116,7 +5202,7 @@ impl MeshSupervisor {
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {
                     let bytes = tokio::fs::read(&snapshot_path).await.ok();
-                    core.on_tick(bytes);
+                    core.on_tick(bytes, now_unix());
                 }
                 ev = rx.recv() => match ev {
                     Some(ev) => core.on_event(ev),
@@ -6679,7 +6765,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1.clone()),
-            heal_refused_epoch: None,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -6692,7 +6778,7 @@ mod tests {
         assert!(before.closes().is_empty());
 
         // The revoking install: the SAME tick's sweep closes it (2, revoked).
-        core.on_tick(Some(snap2.clone()));
+        core.on_tick(Some(snap2.clone()), now_unix());
         assert_eq!(before.closes(), vec![(2, b"revoked".to_vec())]);
         assert!(!core.registry.contains_key(&id_d));
 
@@ -6714,7 +6800,7 @@ mod tests {
             seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
-        core.on_tick(Some(snap2.clone())); // unchanged bytes: NO install path
+        core.on_tick(Some(snap2.clone()), now_unix()); // unchanged bytes: NO install path
         assert_eq!(raced.closes(), vec![(2, b"revoked".to_vec())]);
         assert!(!core.registry.contains_key(&id_d));
 
@@ -6726,7 +6812,7 @@ mod tests {
 
         // Rollback refusal: replaying the stale epoch-1 snapshot neither
         // installs nor un-revokes.
-        core.on_tick(Some(snap1));
+        core.on_tick(Some(snap1), now_unix());
         let epoch = authorized
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -6813,14 +6899,14 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
-            heal_refused_epoch: None,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
             tap: None,
         };
         // The install activates the ceiling (epoch 1, effective = fsn1).
-        core.on_tick(Some(snap.clone()));
+        core.on_tick(Some(snap.clone()), now_unix());
         assert!(
             core.ceiling
                 .read()
@@ -6874,7 +6960,7 @@ mod tests {
 
         // The unchanged file dedups the install; the EVERY-TICK sweep runs
         // the clause.
-        core.on_tick(Some(snap));
+        core.on_tick(Some(snap), now_unix());
         assert_eq!(
             selected_bad.closes(),
             vec![(5, b"relay-deauthorized".to_vec())],
@@ -7047,7 +7133,7 @@ mod tests {
             &[(id, "00000000-0000-4000-8000-0000000000da")],
             &[("fsn1", "https://127.0.0.1:9092")],
         );
-        sup.core.on_tick(Some(snap1));
+        sup.core.on_tick(Some(snap1), now_unix());
         await_tap(&mut tap, "epoch-1 install", |e| {
             matches!(e, TapEvent::SnapshotInstalled { epoch: 1, .. })
         })
@@ -7086,7 +7172,7 @@ mod tests {
             &[(id, "00000000-0000-4000-8000-0000000000da")],
             &[],
         );
-        sup.core.on_tick(Some(snap2));
+        sup.core.on_tick(Some(snap2), now_unix());
         let reconciled = await_tap(&mut tap, "n->0 reconcile", |e| {
             matches!(e, TapEvent::RelayReconciled { .. })
         })
@@ -7126,7 +7212,7 @@ mod tests {
             &[(id, "00000000-0000-4000-8000-0000000000da")],
             &[("fsn1", "https://127.0.0.1:9092")],
         );
-        sup.core.on_tick(Some(snap1));
+        sup.core.on_tick(Some(snap1), now_unix());
         await_tap(&mut tap, "epoch-1 install (staged arm)", |e| {
             matches!(e, TapEvent::SnapshotInstalled { epoch: 1, .. })
         })
@@ -7436,7 +7522,8 @@ mod tests {
             &[("fsn1", a.as_str()), ("hel1", b.as_str())],
         );
         assert!(matches!(
-            sup.core.try_install(&snap1, SnapshotSource::File),
+            sup.core
+                .try_install(&snap1, SnapshotSource::File, now_unix()),
             InstallDisposition::Installed { epoch: 1 }
         ));
         assert!(sup.relay_ops_rx.try_recv().is_err());
@@ -7465,7 +7552,8 @@ mod tests {
             &[("fsn1", a.as_str())],
         );
         assert!(matches!(
-            sup.core.try_install(&snap2, SnapshotSource::File),
+            sup.core
+                .try_install(&snap2, SnapshotSource::File, now_unix()),
             InstallDisposition::Installed { epoch: 2 }
         ));
         assert!(matches!(
@@ -8089,13 +8177,13 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
-            heal_refused_epoch: None,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
             tap: Some(tap_tx),
         };
-        core.on_tick(Some(snap));
+        core.on_tick(Some(snap), now_unix());
         let dir_entry = |relay: &str| Event::DirectoryListing {
             source: TEST_COORD,
             entries: vec![crate::coord::NodeAddr {
@@ -8231,7 +8319,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap),
-            heal_refused_epoch: None,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -8481,7 +8569,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1),
-            heal_refused_epoch: None,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -9247,28 +9335,30 @@ mod tests {
         // Coordinator delivers 3: installs. File rewrites to 2: refused
         // (rollback), set kept. Coordinator replays 3 BYTE-IDENTICAL: the
         // silent AlreadyCurrent arm (byzantion/5.4 — no event, not a
-        // rollback; deterministic RFC 6979 minting makes the re-mint
-        // byte-exact). Equal epoch with DIFFERENT bytes: still refused
+        // rollback). The SAME bytes are replayed, never a re-mint: a mint
+        // stamps `now_unix()` into `not_after`, so a re-mint across a second
+        // boundary is different bytes. Equal epoch with DIFFERENT bytes: still refused
         // (publishing a change requires a new epoch). File jumps to 5:
         // installs — the gate is source-blind, the epoch decides.
         // Then the coordinator delivers 6 REVOKING dev-a (peer_removed,
         // once) and 7 with dev-a still revoked (NO second peer_removed —
         // once per peer per epoch means once per DEPARTURE, not per epoch
         // it stays gone).
+        let snap3 = snap(3, false);
         sup.core.on_event(Event::CoordinatorSnapshot {
-            bytes: snap(3, false),
+            bytes: snap3.clone(),
         });
-        sup.core.on_tick(Some(snap(2, false)));
+        sup.core.on_tick(Some(snap(2, false)), now_unix());
         assert_eq!(
             sup.core
-                .try_install(&snap(3, false), SnapshotSource::Coordinator),
+                .try_install(&snap3, SnapshotSource::Coordinator, now_unix()),
             InstallDisposition::AlreadyCurrent { epoch: 3 },
             "byte-identical re-delivery is the silent idempotent arm"
         );
         sup.core.on_event(Event::CoordinatorSnapshot {
             bytes: snap(3, true),
         });
-        sup.core.on_tick(Some(snap(5, false)));
+        sup.core.on_tick(Some(snap(5, false)), now_unix());
         sup.core.on_event(Event::CoordinatorSnapshot {
             bytes: snap(6, true),
         });
@@ -9414,7 +9504,7 @@ mod tests {
         // (1) The SAME garbage, 50 times, all on the coordinator source.
         for _ in 0..50 {
             sup.core
-                .try_install(b"garbage-alpha", SnapshotSource::Coordinator);
+                .try_install(b"garbage-alpha", SnapshotSource::Coordinator, now_unix());
         }
         assert_eq!(
             drain(&mut ev_rx),
@@ -9427,11 +9517,12 @@ mod tests {
         //     suppressed count so the chain never under-reports silently.
         //     Tick first so the whole budget is available and the cap is the
         //     asserted number rather than a leftover.
-        sup.core.on_tick(None);
+        sup.core.on_tick(None, now_unix());
         for i in 0..50u32 {
             sup.core.try_install(
                 format!("garbage-{i}").as_bytes(),
                 SnapshotSource::Coordinator,
+                now_unix(),
             );
         }
         let rows = drain(&mut ev_rx);
@@ -9449,20 +9540,26 @@ mod tests {
         // (3) The budget is PER SOURCE: the coordinator flood above left the
         //     publish source untouched.
         sup.core
-            .try_install(b"garbage-publish", SnapshotSource::Publish);
+            .try_install(b"garbage-publish", SnapshotSource::Publish, now_unix());
         assert_eq!(drain(&mut ev_rx), vec![("publish", 0)]);
 
         // (4) The refill is the supervisor tick, so the bound is the poll
         //     interval rather than the attacker's send rate.
-        sup.core
-            .try_install(b"garbage-post-flood", SnapshotSource::Coordinator);
+        sup.core.try_install(
+            b"garbage-post-flood",
+            SnapshotSource::Coordinator,
+            now_unix(),
+        );
         assert!(
             drain(&mut ev_rx).is_empty(),
             "the coordinator budget is still spent before the tick"
         );
-        sup.core.on_tick(None);
-        sup.core
-            .try_install(b"garbage-after-tick", SnapshotSource::Coordinator);
+        sup.core.on_tick(None, now_unix());
+        sup.core.try_install(
+            b"garbage-after-tick",
+            SnapshotSource::Coordinator,
+            now_unix(),
+        );
         assert_eq!(
             drain(&mut ev_rx),
             vec![("coordinator", 47)], // 46 from the flood + garbage-post-flood
@@ -9568,7 +9665,7 @@ mod tests {
             coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
-            heal_refused_epoch: None,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -9652,7 +9749,10 @@ mod tests {
             ),
         ];
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
         assert!(
             !authorized.read().unwrap().contains(&id_b),
             "refused at install"
@@ -9660,12 +9760,12 @@ mod tests {
         drain_events(&mut ev);
 
         // Not yet due: nothing re-verifies, nothing is emitted.
-        core.heal_ceiling_drops(now + 3599);
+        core.reevaluate(now + 3599);
         assert!(!authorized.read().unwrap().contains(&id_b));
         assert!(drain_events(&mut ev).is_empty());
 
         // The clock reaches the cert's final N1 + S: admitted.
-        core.heal_ceiling_drops(now + 3600);
+        core.reevaluate(now + 3600);
         assert!(authorized.read().unwrap().contains(&id_b), "healed");
         assert_eq!(authorized.read().unwrap().epoch(), 1, "no new epoch");
         assert_eq!(
@@ -9685,7 +9785,7 @@ mod tests {
         );
 
         // Healed: no drop left, so later ticks never re-verify.
-        core.heal_ceiling_drops(now + 7200);
+        core.reevaluate(now + 7200);
         assert!(drain_events(&mut ev).is_empty());
     }
 
@@ -9721,11 +9821,14 @@ mod tests {
             ),
         ];
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
         assert!(authorized.read().unwrap().contains(&id_a));
         drain_events(&mut ev);
 
-        core.heal_ceiling_drops(now + 3600);
+        core.reevaluate(now + 3600);
         let set = authorized.read().unwrap().clone();
         assert!(set.contains(&id_b) && !set.contains(&id_a));
         assert_eq!(
@@ -9762,10 +9865,13 @@ mod tests {
             cert_expiring(&root, id_b, "00000000-0000-4000-8000-0000000000e2", now - 1),
         ];
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
         drain_events(&mut ev);
         for t in [now, now + 3600, now + CEILING_SECS, now + 10 * CEILING_SECS] {
-            core.heal_ceiling_drops(t);
+            core.reevaluate(t);
         }
         assert!(!authorized.read().unwrap().contains(&id_b));
         assert!(drain_events(&mut ev).is_empty());
@@ -9773,7 +9879,8 @@ mod tests {
 
     /// Consequence (d): a healed cert that collides on a binding refuses the
     /// whole rebuild; the seat keeps its installed set and never retries
-    /// those bytes, so a refusal costs one WARN, not one per tick.
+    /// those bytes, so a refusal costs one WARN and one rejected row, not one
+    /// per tick.
     #[tokio::test]
     async fn a_refused_heal_keeps_the_set_and_is_not_retried() {
         let (mut core, authorized, root, id_self, mut ev) = heal_rig().await;
@@ -9802,15 +9909,29 @@ mod tests {
             ),
         ];
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
         let before = authorized.read().unwrap().len();
         drain_events(&mut ev);
 
-        core.heal_ceiling_drops(now + 3600);
-        assert_eq!(core.heal_refused_epoch, Some(1));
+        core.reevaluate(now + 3600);
+        assert_eq!(*core.reevaluate_refused.lock().unwrap(), Some(1));
         assert_eq!(authorized.read().unwrap().len(), before, "set kept");
         assert!(authorized.read().unwrap().ceiling_heal_due(now + 3600));
-        assert!(drain_events(&mut ev).is_empty());
+        // ONE rejected row (operator ruling, 2026-10-21), outside the R27
+        // budget; the latch keeps it to one per epoch (below).
+        match drain_events(&mut ev).as_slice() {
+            [
+                MeshEvent::SnapshotRejected {
+                    reason,
+                    source: "reevaluate",
+                    suppressed: 0,
+                },
+            ] => assert!(reason.starts_with("verify: "), "{reason}"),
+            other => panic!("expected one reevaluate rejection row, got {other:?}"),
+        }
 
         // The latch, not the bytes, stops the retry: even installed bytes
         // that WOULD rebuild cleanly at this epoch are never re-verified
@@ -9831,7 +9952,7 @@ mod tests {
         ];
         core.installed.write().unwrap().bytes =
             Some(root.sign_snapshot(1, &clean, &[]).unwrap().encode_to_vec());
-        core.heal_ceiling_drops(now + 3600);
+        core.reevaluate(now + 3600);
         // `len` alone cannot tell: the clean rebuild also has `before`
         // members. A run heal would leave nothing ceiling-dropped.
         assert_eq!(authorized.read().unwrap().len(), before, "never retried");
@@ -9854,7 +9975,10 @@ mod tests {
             ),
         ];
         let snap2 = root.sign_snapshot(2, &certs2, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap2, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap2, SnapshotSource::File, now)
+                .installed()
+        );
         assert!(!authorized.read().unwrap().ceiling_heal_due(u64::MAX));
     }
 
@@ -9895,7 +10019,10 @@ mod tests {
             core.installed.clone(),
         )));
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
         drain_events(&mut ev);
         let coord = core.coord.clone().unwrap();
         coord
@@ -9917,7 +10044,7 @@ mod tests {
         };
         assert!(listed(id_b));
 
-        core.heal_ceiling_drops(now + 3600);
+        core.reevaluate(now + 3600);
         assert!(authorized.read().unwrap().contains(&id_c), "healed");
         assert!(!authorized.read().unwrap().contains(&id_b), "expired");
         assert!(!listed(id_b), "pruned with the heal, not at the next epoch");
@@ -9925,7 +10052,7 @@ mod tests {
     }
 
     /// The skew guard: installed bytes whose epoch is not the installed set's
-    /// refuse the heal (latched, set kept, nothing emitted) rather than
+    /// refuse the heal (latched, set kept, no row: an internal defect) rather than
     /// installing a different epoch outside the gate.
     #[tokio::test]
     async fn a_heal_refuses_installed_bytes_of_another_epoch() {
@@ -9947,58 +10074,198 @@ mod tests {
             ),
         ];
         let snap1 = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now)
+                .installed()
+        );
         drain_events(&mut ev);
         core.installed.write().unwrap().bytes =
             Some(root.sign_snapshot(2, &certs, &[]).unwrap().encode_to_vec());
 
-        core.heal_ceiling_drops(now + 3600);
-        assert_eq!(core.heal_refused_epoch, Some(1));
+        core.reevaluate(now + 3600);
+        assert_eq!(*core.reevaluate_refused.lock().unwrap(), Some(1));
         assert_eq!(authorized.read().unwrap().epoch(), 1);
         assert!(!authorized.read().unwrap().contains(&id_b));
-        assert!(drain_events(&mut ev).is_empty());
+        assert!(
+            drain_events(&mut ev).is_empty(),
+            "an internal skew writes no row"
+        );
     }
 
-    /// The tick wiring, at the REAL clock: a cert five seconds past the
-    /// ceiling at install is admitted by `on_tick` once the clock moves —
-    /// no new bytes, no new epoch.
+    /// The tick wiring, on the tick's own clock: a cert an hour past the
+    /// ceiling at install is admitted by `on_tick` once that clock reaches
+    /// it — no new bytes, no new epoch, no wall-clock window.
     #[tokio::test]
-    async fn the_tick_heals_once_the_real_clock_admits() {
+    async fn the_tick_heals_once_its_clock_admits() {
         let (mut core, authorized, root, id_self, _ev) = heal_rig().await;
         let id_b = *random_secret().public().as_bytes();
-        let t0 = now_unix();
+        let now = now_unix();
         let certs = [
             cert_expiring(
                 &root,
                 id_self,
                 "00000000-0000-4000-8000-0000000000e1",
-                t0 + 30 * 86_400,
+                now + 30 * 86_400,
             ),
             cert_expiring(
                 &root,
                 id_b,
                 "00000000-0000-4000-8000-0000000000e2",
-                t0 + CEILING_SECS + 5,
+                now + CEILING_SECS + 3600,
             ),
         ];
         let snap = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        core.on_tick(Some(snap.clone()), now);
+        assert_eq!(authorized.read().unwrap().epoch(), 1, "the tick installed");
         assert!(
             !authorized.read().unwrap().contains(&id_b),
-            "five seconds past the ceiling at install"
+            "over the ceiling"
         );
-        core.last_snapshot_bytes = Some(snap.clone());
-        let deadline = tokio::time::Instant::now() + PATIENCE;
-        while !authorized.read().unwrap().contains(&id_b) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the tick never healed"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            core.on_tick(Some(snap.clone()));
-        }
-        assert!(now_unix() >= t0 + 5, "admitted only once the clock moved");
+        core.on_tick(Some(snap.clone()), now + 3599);
+        assert!(!authorized.read().unwrap().contains(&id_b), "not yet due");
+        core.on_tick(Some(snap), now + 3600);
+        assert!(
+            authorized.read().unwrap().contains(&id_b),
+            "healed by the tick"
+        );
         assert_eq!(authorized.read().unwrap().epoch(), 1);
+    }
+
+    /// The re-evaluate builds exactly the set a fresh install of the same
+    /// bytes builds at the same clock: the heal, an expiry since the install,
+    /// and a revocation all agree with `from_snapshot` at that clock.
+    #[tokio::test]
+    async fn a_reevaluate_equals_a_fresh_install_of_the_same_bytes() {
+        let (mut core, authorized, root, id_self, _ev) = heal_rig().await;
+        let ids: Vec<MeshId> = (0..3)
+            .map(|_| *random_secret().public().as_bytes())
+            .collect();
+        let now = now_unix();
+        let certs = [
+            cert_expiring(
+                &root,
+                id_self,
+                "00000000-0000-4000-8000-0000000000e1",
+                now + 30 * 86_400,
+            ),
+            // Healed.
+            cert_expiring(
+                &root,
+                ids[0],
+                "00000000-0000-4000-8000-0000000000e2",
+                now + CEILING_SECS + 3600,
+            ),
+            // Expires before the re-evaluate.
+            cert_expiring(
+                &root,
+                ids[1],
+                "00000000-0000-4000-8000-0000000000e3",
+                now + 60,
+            ),
+            // Revoked: dropped by both.
+            cert_expiring(
+                &root,
+                ids[2],
+                "00000000-0000-4000-8000-0000000000e4",
+                now + 30 * 86_400,
+            ),
+        ];
+        let snap = root
+            .sign_snapshot(1, &certs, &["00000000-0000-4000-8000-0000000000e4"])
+            .unwrap()
+            .encode_to_vec();
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
+        assert!(core.reevaluate(now + 3600).installed());
+
+        let fresh = AuthorizedSet::from_snapshot(
+            &SignedSnapshot::decode(snap.as_slice()).unwrap(),
+            &root.root_public_sec1(),
+            now + 3600,
+            core.policy,
+        )
+        .unwrap();
+        let healed = authorized.read().unwrap().clone();
+        let members = |set: &AuthorizedSet| {
+            let mut v: Vec<MeshId> = set.member_ids().copied().collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(members(&healed), members(&fresh));
+        assert_eq!(members(&healed).len(), 2, "self + the healed cert");
+        assert_eq!(healed.epoch(), fresh.epoch());
+        assert_eq!(
+            healed.ceiling_heal_due(u64::MAX),
+            fresh.ceiling_heal_due(u64::MAX)
+        );
+    }
+
+    /// The re-evaluate is reachable only with the INSTALLED bytes: equal-epoch
+    /// NEW bytes stay refused by install-iff-greater while a heal is due, and
+    /// the heal that follows is the installed bytes', not the offer's.
+    #[tokio::test]
+    async fn equal_epoch_new_bytes_stay_refused_while_a_heal_is_due() {
+        let (mut core, authorized, root, id_self, _ev) = heal_rig().await;
+        let (id_b, id_c) = (
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let now = now_unix();
+        let own = cert_expiring(
+            &root,
+            id_self,
+            "00000000-0000-4000-8000-0000000000e1",
+            now + 30 * 86_400,
+        );
+        let over = cert_expiring(
+            &root,
+            id_b,
+            "00000000-0000-4000-8000-0000000000e2",
+            now + CEILING_SECS + 3600,
+        );
+        let snap = root
+            .sign_snapshot(1, &[own.clone(), over.clone()], &[])
+            .unwrap()
+            .encode_to_vec();
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now)
+                .installed()
+        );
+        let other = root
+            .sign_snapshot(
+                1,
+                &[
+                    own,
+                    over,
+                    cert_expiring(
+                        &root,
+                        id_c,
+                        "00000000-0000-4000-8000-0000000000e3",
+                        now + 30 * 86_400,
+                    ),
+                ],
+                &[],
+            )
+            .unwrap()
+            .encode_to_vec();
+        assert!(authorized.read().unwrap().ceiling_heal_due(now + 3600));
+        assert_eq!(
+            core.try_install(&other, SnapshotSource::Coordinator, now + 3600),
+            InstallDisposition::RollbackRefused {
+                current: 1,
+                candidate: 1
+            }
+        );
+        assert!(!authorized.read().unwrap().contains(&id_b));
+        assert!(core.reevaluate(now + 3600).installed());
+        let set = authorized.read().unwrap().clone();
+        assert!(set.contains(&id_b) && !set.contains(&id_c));
+        assert_eq!(
+            core.installed.read().unwrap().bytes.as_deref(),
+            Some(snap.as_slice())
+        );
     }
 
     /// register()'s coord routing (byzantion/5.4): serving-off closes
@@ -10042,7 +10309,8 @@ mod tests {
             None,
         );
         assert!(
-            core.try_install(&snap1, SnapshotSource::File).installed(),
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed(),
             "the epoch-1 base install"
         );
 
@@ -10081,7 +10349,7 @@ mod tests {
                 .is_some_and(|v| v.iter().any(|c| c.kind == ConnKind::Coord)),
             "routed to ConnKind::Coord"
         );
-        core.on_tick(Some(snap2));
+        core.on_tick(Some(snap2), now_unix());
         assert_eq!(on.closes(), vec![(CLOSE_REVOKED, b"revoked".to_vec())]);
         assert!(!core.registry.contains_key(&id_d));
     }
@@ -10273,7 +10541,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         // Every OTHER conditional service ON (P4-1's handler-off condition,
         // future/0140): the agent arm's refusal cannot then be "this core
@@ -10437,7 +10708,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.agent_handler = Some(StubAgent::retaining(&[]));
         core.a2a_handler = Some(StubHandler::new());
         core.inference_handler = Some(Arc::new(StubInference));
@@ -10547,7 +10821,10 @@ mod tests {
                 id_self,
                 None,
             );
-            assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+            assert!(
+                core.try_install(&snap1, SnapshotSource::File, now_unix())
+                    .installed()
+            );
             (core, id_d)
         };
         let dial = |core: &mut SupervisorCore| {
@@ -10647,7 +10924,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.agent_handler = Some(StubAgent::retaining(&[]));
 
         let old = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
@@ -10714,7 +10994,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.agent_handler = Some(StubAgent::retaining(&[]));
         let mut seen = Vec::new();
         for _ in 0..crate::agent::AGENT_PEER_CONNECTION_LIMIT {
@@ -10980,7 +11263,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let ended = Arc::new(std::sync::Mutex::new(Vec::new()));
         let agent = Arc::new(HeldAgent {
@@ -11220,7 +11506,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let agent = StubAgent::retaining(&[KEY]);
         core.agent_handler = Some(agent.clone());
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -11384,7 +11673,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
         core.agent_handler = Some(agent.clone());
 
@@ -11515,7 +11807,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.agent_handler = Some(StubAgent::retaining(&[KEY]));
         core.register(
             Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
@@ -11630,7 +11925,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.agent_handler = Some(StubAgent::retaining(&[KEY]));
 
         // Aim a key record at a PRESENCE entry, and at the seat's own
@@ -11714,7 +12012,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         // Retains NOTHING: if the clause judged peer-wide rather than
         // per-record, this connection would die.
         core.agent_handler = Some(StubAgent::retaining(&[]));
@@ -11766,7 +12067,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.agent_handler = Some(StubAgent::retaining(&[]));
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
@@ -11842,7 +12146,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let agent = StubAgent::retaining(&[KEY]);
         core.agent_handler = Some(agent.clone());
         let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
@@ -11916,7 +12223,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
         core.agent_handler = Some(agent.clone());
         let mut keys = Vec::new();
@@ -11989,7 +12299,10 @@ mod tests {
                 id_self,
                 None,
             );
-            assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+            assert!(
+                core.try_install(&snap1, SnapshotSource::File, now_unix())
+                    .installed()
+            );
             core.agent_handler = Some(StubAgent::retaining(&[KEY]));
             // The ceiling row's connection rides a relay; the membership
             // row's does not, so the ceiling clause cannot be what closes it
@@ -12078,7 +12391,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let agent = StubAgent::retaining(&[KEY]);
         core.agent_handler = Some(agent.clone());
         let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
@@ -12135,7 +12451,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         let agent = StubAgent::retaining(&[KEEP, LOSE]);
         core.agent_handler = Some(agent.clone());
 
@@ -12238,7 +12557,8 @@ mod tests {
             None,
         );
         assert!(
-            core.try_install(&snap1, SnapshotSource::File).installed(),
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed(),
             "the epoch-1 base install"
         );
 
@@ -12386,7 +12706,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         // Coverage is present while the admission events are recorded. The
         // test then revokes it before the explicit tick under test.
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -12462,7 +12785,7 @@ mod tests {
         }));
         // No membership change and no epoch advance: the ONLY thing that can
         // close anything on this tick is the grant clause.
-        core.on_tick(None);
+        core.on_tick(None, now_unix());
 
         assert_eq!(
             ssh_conn.closes(),
@@ -12541,7 +12864,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         // A handler that retains NOTHING: every recorded admission the grant
         // clause judges is coverage-lost.
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -12618,7 +12944,7 @@ mod tests {
         core.with_entry(dialed_key, |e| {
             e.admitted_services.push("ssh".to_string());
         });
-        core.on_tick(None);
+        core.on_tick(None, now_unix());
         assert!(
             dialed.closes().is_empty(),
             "the grant clause is target-side by direction: the dialer's own \
@@ -12633,7 +12959,7 @@ mod tests {
 
         // Act 3 — the kind-agnostic membership clause still covers it: the
         // dialer is exempt from grant JUDGMENT, not from teardown.
-        core.on_tick(Some(snap2));
+        core.on_tick(Some(snap2), now_unix());
         assert_eq!(
             dialed.closes(),
             vec![(CLOSE_REVOKED, b"revoked".to_vec())],
@@ -12733,7 +13059,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         let conn = StubConn::with_alpn(id_d, SSH_ALPN);
         let (registered, registration) = oneshot::channel();
@@ -12795,7 +13124,7 @@ mod tests {
             None,
         );
         assert!(
-            core.try_install(&snapshot, SnapshotSource::File)
+            core.try_install(&snapshot, SnapshotSource::File, now_unix())
                 .installed()
         );
 
@@ -12912,7 +13241,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
         let (registered, registration) = oneshot::channel();
@@ -12976,7 +13308,7 @@ mod tests {
             None,
         );
         assert!(
-            core.try_install(&snapshot, SnapshotSource::File)
+            core.try_install(&snapshot, SnapshotSource::File, now_unix())
                 .installed()
         );
 
@@ -13098,7 +13430,7 @@ mod tests {
             None,
         );
         assert!(
-            core.try_install(&snapshot, SnapshotSource::File)
+            core.try_install(&snapshot, SnapshotSource::File, now_unix())
                 .installed()
         );
 
@@ -13265,7 +13597,7 @@ mod tests {
             None,
         );
         assert!(
-            core.try_install(&snapshot, SnapshotSource::File)
+            core.try_install(&snapshot, SnapshotSource::File, now_unix())
                 .installed()
         );
 
@@ -13429,7 +13761,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         // The live cached conn: injected directly (the raced-insert idiom),
         // seeded with one duplex stream whose far end serves the handshake.
@@ -13538,7 +13873,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         let (reply, rx) = tokio::sync::oneshot::channel();
         core.on_event(Event::SshDial {
@@ -13593,7 +13931,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         let (reply, rx) = tokio::sync::oneshot::channel();
         core.on_event(Event::SshDial {
@@ -13661,7 +14002,10 @@ mod tests {
         // Install WITHOUT a tick: a tick composes derived dial targets,
         // which would spend this (peer, epoch)'s once-per-epoch strip tap
         // before the arm under test runs.
-        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap, SnapshotSource::File, now_unix())
+                .installed()
+        );
         while tap.try_recv().is_ok() {}
 
         // The leg is spawned against an unreachable peer and never resolves
@@ -13716,7 +14060,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: true,
             retain: false,
@@ -13724,7 +14071,7 @@ mod tests {
 
         let conn = StubConn::with_alpn(id_d, SSH_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
-        core.on_tick(None);
+        core.on_tick(None, now_unix());
         assert!(
             conn.closes().is_empty(),
             "a connection that has admitted nothing has consumed nothing"
@@ -13768,7 +14115,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         // Coverage is present when the stream is admitted. It flips to gone
         // immediately before the install wake under test.
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -13860,7 +14210,10 @@ mod tests {
             id_self,
             None,
         );
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: true,
             retain: false,
@@ -13955,7 +14308,10 @@ mod tests {
             authorized.clone(),
             core.installed.clone(),
         )));
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
         while ev_rx.try_recv().is_ok() {} // drain the base install's events
 
         // A registered presence conn for the peer the publish revokes.
@@ -14064,7 +14420,7 @@ mod tests {
             None,
         );
         let install = |core: &mut SupervisorCore, bytes: &[u8]| {
-            core.try_install(bytes, SnapshotSource::Publish)
+            core.try_install(bytes, SnapshotSource::Publish, now_unix())
         };
 
         // Garbage → decode failure.
@@ -14175,7 +14531,10 @@ mod tests {
         )));
         core.static_coordinator_ids = [id_static].into_iter().collect();
         core.coord_shutdown = Some(CancellationToken::new());
-        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File, now_unix())
+                .installed()
+        );
 
         let entry = |id: [u8; 32]| crate::coord::NodeAddr {
             endpoint_id: id.to_vec(),
@@ -14369,7 +14728,7 @@ mod tests {
         assert_eq!(empty.endpoint_id, id_self.to_vec());
 
         // Install through the ONE gate.
-        core.on_tick(Some(snap.clone()));
+        core.on_tick(Some(snap.clone()), now_unix());
         let s = core.mesh_status();
 
         assert!(s.enabled);
@@ -14510,7 +14869,7 @@ mod tests {
             &[("fsn1", "https://fsn1.relay.proxenos.test")],
         );
         assert!(matches!(
-            core.try_install(&snap, SnapshotSource::File),
+            core.try_install(&snap, SnapshotSource::File, now_unix()),
             InstallDisposition::Installed { epoch: 1 }
         ));
 
@@ -14719,7 +15078,7 @@ mod tests {
         );
         // The report keys members off the INSTALLED artifact; peers come
         // from the set — install through the gate so both agree.
-        core.on_tick(Some(snap.clone()));
+        core.on_tick(Some(snap.clone()), now_unix());
 
         let parse = |s: &str| {
             time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
@@ -15062,7 +15421,7 @@ mod tests {
                 capability_key: None,
                 capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,
-                heal_refused_epoch: None,
+                reevaluate_refused: Mutex::new(None),
                 next_conn_id: 1,
                 tx,
                 tasks: JoinSet::new(),
@@ -15101,7 +15460,7 @@ mod tests {
                         // skipped (the unchanged-file dedup), otherwise the
                         // gate sees them.
                         let seen = last_file.as_deref() == Some(bytes.as_slice());
-                        core.on_tick(Some(bytes.clone()));
+                        core.on_tick(Some(bytes.clone()), now_unix());
                         last_file = Some(bytes);
                         if !seen && !garbage && epoch > model_epoch {
                             model_epoch = epoch;
@@ -15138,7 +15497,7 @@ mod tests {
                 let mut max_epoch = 0u64;
                 for (epoch, revoke) in seq {
                     let bytes = c.snaps[&(epoch, revoke)].clone();
-                    match core.try_install(&bytes, SnapshotSource::Publish) {
+                    match core.try_install(&bytes, SnapshotSource::Publish, now_unix()) {
                         InstallDisposition::Installed { epoch: e } => {
                             prop_assert!(epoch > max_epoch, "installed a non-greater epoch");
                             prop_assert_eq!(e, epoch);
