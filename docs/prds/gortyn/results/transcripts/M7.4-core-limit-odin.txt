@@ -1,8 +1,9 @@
 gortyn/7.4 — the user manager's hard core limit (docs/user/yubikey-approval.md §"The hard
 core-file limit is 0"; the kickoff's action card, arms (a)-(d)).
 odin-dev (Linux 7.2.11-200.fc44, Aurora 44 latest-44.20261019.1, systemd 259.9-1.fc44), run by
-the operator as root from two staged scripts, each with a throwaway user `m74probe` (uid 1001,
-lingering) and one drop-in, /etc/security/limits.d/90-m74probe.conf, both removed by the script
+the operator as root from three staged scripts, each with a throwaway user `m74probe` (uid 1001,
+lingering) and one drop-in, /etc/security/limits.d/90-m74probe.conf (run 3 adds 91-m74probe.conf),
+all removed by the script
 on exit (its last lines). pam_limits reaches the user manager through the systemd-user PAM
 stack's `session include system-auth` (printed below).
 
@@ -19,8 +20,11 @@ Reading notes:
 
 Results:
 - (a) `* hard core 0` alone: the manager and a user unit read hard 0.
-- (d) a user line `m74probe hard core 1` placed BEFORE `* hard core 0` wins: 1024 bytes, so
-  pam_limits ranks the user line above `*` whatever the file order.
+- (d) a user line `m74probe hard core 1` wins over `* hard core 0` in EVERY order: placed
+  before it (run 1), after it in the same file, and in a later limits.d file (run 3, d1/d2:
+  1024 bytes each; d3, the user line's file first, the control: 1024). Run 1's order alone
+  could not tell priority from first-match; run 3's `*`-first orders can (first-match would
+  read 0), so pam_limits ranks the user line above `*` whatever the file order.
 - (b) adding the user line changes nothing until the user manager restarts (still 0); after
   `systemctl restart user@1001.service` (lingering): 1024. Run 2, the logout route: lingering
   off with no session left, the manager went inactive; started fresh (lingering on, as the next
@@ -168,6 +172,39 @@ Max core file size        1024                 1024                 bytes
 
 == done 2026-10-22T05:07:03Z — removing the drop-in and the user now
 cleanup: removed /etc/security/limits.d/90-m74probe.conf
+user@1001.service: inactive after 0 s
+cleanup: removed user m74probe
+
+======== run 3 (2026-10-22T05:59:47Z): m74-order.sh (arm (d) in the discriminating orders)
+
+== host
+2026-10-22T05:59:47Z
+7.2.11-200.fc44.x86_64
+Aurora (Version: latest-44.20261019.1)
+
+== (d1) ONE file: '* hard core 0' FIRST, then the user line; manager restarted
+*	hard	core	0
+m74probe	hard	core	1
+user@1001.service: active MainPID=482597
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== (d2) TWO files: '* hard core 0' in 90-, the user line in 91- (read after); manager restarted
+*	hard	core	0
+m74probe	hard	core	1
+user@1001.service: active MainPID=482681
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== (d3) control, TWO files reversed: the user line in 90-, '* hard core 0' in 91-; manager restarted
+m74probe	hard	core	1
+*	hard	core	0
+user@1001.service: active MainPID=483310
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== done 2026-10-22T05:59:51Z — removing the drop-ins and the user now
+cleanup: removed /etc/security/limits.d/90-m74probe.conf /etc/security/limits.d/91-m74probe.conf
 user@1001.service: inactive after 0 s
 cleanup: removed user m74probe
 
@@ -355,3 +392,70 @@ say "lingering on again: the manager starts fresh (as the next login would start
 loginctl enable-linger "$U"; up; manager; unit
 
 say "done $(date -u +%Y-%m-%dT%H:%M:%SZ) — removing the drop-in and the user now"
+
+======== the run-3 script
+#!/bin/sh
+# gortyn/7.4 — run 3, arm (d) in the order that DISCRIMINATES: `*` FIRST, the
+# user line after it (run 1 put the user line first, which first-match-wins
+# would also explain). Same file, then two files (limits.d is read in name
+# order). Run as root:
+#   sudo sh m74-order.sh 2>&1 | tee m74-out-3.txt
+# Same throwaway user and drop-in as before, both removed on any exit.
+set -u
+U=m74probe
+F=/etc/security/limits.d/90-m74probe.conf
+G=/etc/security/limits.d/91-m74probe.conf
+say() { printf '\n== %s\n' "$*"; }
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+if id "$U" >/dev/null 2>&1; then echo "user $U exists: run m74-core-limit-cleanup.sh first"; exit 1; fi
+for f in "$F" "$G"; do if [ -e "$f" ]; then echo "$f exists: remove it first"; exit 1; fi; done
+
+undo() {
+  trap - EXIT INT TERM HUP
+  rm -f "$F" "$G" && echo "cleanup: removed $F $G"
+  loginctl disable-linger "$U" 2>/dev/null
+  gone
+  userdel -r "$U" 2>/dev/null && echo "cleanup: removed user $U"
+  systemctl reset-failed "user@${UID_:-0}.service" 2>/dev/null
+}
+trap undo EXIT
+trap 'exit 130' INT TERM HUP
+
+state() { systemctl show -p ActiveState --value "user@${UID_:-0}.service"; }
+# Gone means ActiveState inactive (or failed), never "deactivating"; 60 s at most.
+gone() {
+  i=0; while :; do s=$(state); case "$s" in inactive|failed) break ;; esac
+    [ $i -ge 300 ] && break; sleep 0.2; i=$((i+1)); done
+  echo "user@${UID_:-0}.service: $(state) after $(( i / 5 )) s"
+}
+up() { i=0; while [ ! -S "$RT/bus" ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done; }
+manager() {
+  pid=$(systemctl show -p MainPID --value "user@$UID_.service")
+  echo "user@$UID_.service: $(state) MainPID=$pid"
+  [ "$pid" != 0 ] && grep 'Max core file size' "/proc/$pid/limits"
+}
+unit() {
+  runuser -u "$U" -- env XDG_RUNTIME_DIR="$RT" DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" \
+    systemd-run --user --wait --pipe --quiet sh -c 'grep "Max core file size" /proc/self/limits'
+}
+
+say "host"; date -u +%Y-%m-%dT%H:%M:%SZ; uname -r; . /etc/os-release && echo "$PRETTY_NAME"
+useradd -m "$U"; UID_=$(id -u "$U"); RT=/run/user/$UID_
+systemctl reset-failed "user@$UID_.service" 2>/dev/null
+loginctl enable-linger "$U"; up
+
+restart() { systemctl reset-failed "user@$UID_.service" 2>/dev/null; systemctl restart "user@$UID_.service"; up; sleep 1; }
+
+say "(d1) ONE file: '* hard core 0' FIRST, then the user line; manager restarted"
+printf '*\thard\tcore\t0\n%s\thard\tcore\t1\n' "$U" > "$F"; cat "$F"
+restart; manager; unit
+
+say "(d2) TWO files: '* hard core 0' in 90-, the user line in 91- (read after); manager restarted"
+printf '*\thard\tcore\t0\n' > "$F"; printf '%s\thard\tcore\t1\n' "$U" > "$G"; cat "$F" "$G"
+restart; manager; unit
+
+say "(d3) control, TWO files reversed: the user line in 90-, '* hard core 0' in 91-; manager restarted"
+printf '%s\thard\tcore\t1\n' "$U" > "$F"; printf '*\thard\tcore\t0\n' > "$G"; cat "$F" "$G"
+restart; manager; unit
+
+say "done $(date -u +%Y-%m-%dT%H:%M:%SZ) — removing the drop-ins and the user now"

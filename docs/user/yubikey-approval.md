@@ -323,8 +323,8 @@ user's other programs; only the helper's own 1-byte limit does that.
    <user>  hard  core  1
    ```
 
-   A line naming the user wins over `*`, whichever comes first (measured
-   with the user's line first).
+   A line naming the user wins over `*`, whichever comes first, in the same
+   file or in different files (measured both ways).
 2. **Restart that user's systemd user manager.** proxd is a systemd user
    service, and every user service takes its limits from the user manager,
    which reads them only when it starts. So restarting proxd alone keeps the
