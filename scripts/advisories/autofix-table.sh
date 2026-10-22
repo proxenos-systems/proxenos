@@ -2,151 +2,31 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The table over the advisories lane's frontend-autofix scripts: the signed
-# commit path (signed-commit.sh) against a fake `gh`, bun-lock-guard.ts
-# against synthetic lockfiles, audit-delta.sh against synthetic audits, and
-# bun-lock-age.ts against a file:// fake registry.
-# Each row discriminates a failure the lane must not have: an unsigned or
-# mis-parented commit reaching the standing branch, a reset that touches the
-# branch before the commit is Verified, a stale base committed over, a wide
-# lockfile change (the #339/#706 shape: a peer bump dragging @tauri-apps/*)
-# passing the guard, a fix that adds an advisory or fixes none opening a PR,
-# an empty audit read as clean.
+# The table over the advisories lane's frontend-autofix scripts:
+# bun-lock-guard.ts against synthetic lockfiles, audit-delta.sh against
+# synthetic audits, and bun-lock-age.ts against a file:// fake registry.
+# Each row discriminates a failure the lane must not have: a wide lockfile
+# change (the #339/#706 shape: a peer bump dragging @tauri-apps/*) or a key
+# swap passing the guard, a fix that adds an advisory or fixes none being
+# offered, an empty audit read as clean, a young, forged or off-registry
+# entry passing the registry + age check.
 #
-# No GitHub and no npm: the fake `gh` answers from canned JSON through the
-# script's REAL --jq filters and logs every call. Needs bash, jq, base64 and
-# bun (BUN=... overrides; the lane runs it under the .bun-version pin before
-# minting the App token). One line per row, PASS/FAIL; exit 1 if any row
+# No network: synthetic locks and audits, and a file:// fake registry. Needs
+# bash, jq and bun (BUN=... overrides; the lane runs it under the .bun-version
+# pin in the verify job). One line per row, PASS/FAIL; exit 1 if any row
 # failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 BUN="${BUN:-bun}"
 GUARD="$PWD/scripts/advisories/bun-lock-guard.ts"
-COMMIT="$PWD/scripts/advisories/signed-commit.sh"
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin"
 fails=0
 row() { # row <name> <command...>: PASS iff the command succeeds
   local name="$1"; shift
   if "$@" >"$T/row.out" 2>&1; then echo "PASS  $name"; else echo "FAIL  $name"; sed 's/^/      /' "$T/row.out"; fails=$((fails + 1)); fi
 }
-
-# ---- signed-commit.sh against a fake gh ------------------------------------
-cat >"$T/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-# Logs "METHOD path" per call; answers from FAKE_* canned JSON through the
-# caller's own --jq filter (gh prints --jq results raw, as jq -r does).
-jqf=""; method=""; input=""; params=0; args=()
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --jq) jqf="$2"; shift 2 ;;
-    -X) method="$2"; shift 2 ;;
-    --input) input="$2"; params=1; shift 2 ;;
-    -f|-F) echo "  $2" >>"$FAKE_LOG.fields"; params=1; shift 2 ;;
-    *) args+=("$1"); shift ;;
-  esac
-done
-[ "${args[0]:-}" = api ] || exit 99
-path="${args[1]}"
-[ -n "$method" ] || { [ "$params" = 1 ] && method=POST || method=GET; }
-echo "$method $path" >>"$FAKE_LOG"
-case "$method $path" in
-  "GET repos/o/r/git/ref/heads/main") body="{\"ref\":\"refs/heads/main\",\"object\":{\"sha\":\"$FAKE_BASE\",\"type\":\"commit\"}}" ;;
-  "GET repos/o/r/contents/app/bun.lock?ref=$FAKE_BASE") body="{\"path\":\"app/bun.lock\",\"sha\":\"$FAKE_BASE_BLOB\"}" ;;
-  "POST graphql") cp "$input" "$FAKE_PAYLOAD"; body="$FAKE_GRAPHQL" ;;
-  "GET repos/o/r/commits/$FAKE_OID") body="$FAKE_COMMIT" ;;
-  "GET repos/o/r/git/matching-refs/heads/advisories/bun-autofix") body="$FAKE_REFS" ;;
-  "POST repos/o/r/git/refs" | "PATCH repos/o/r/git/refs/heads/advisories/bun-autofix" | \
-    "DELETE repos/o/r/git/refs/heads/advisories/bun-autofix-staging-7") body='{}' ;;
-  *) echo "fake gh: unexpected call: $method $path" >&2; exit 99 ;;
-esac
-[ -z "$jqf" ] || printf '%s' "$body" | jq -r "$jqf"
-EOF
-chmod +x "$T/bin/gh"
-
-BASE=1111111111111111111111111111111111111111
-OID=2222222222222222222222222222222222222222
-printf '{\n  "lockfileVersion": 1,\n}\n' >"$T/new.lock"
-printf 'From the advisories lane.\n\ndevalue 5.9.0 -> 5.9.3\n' >"$T/body.txt"
-commit_json() { # verified parent files...
-  local v="$1" p="$2"; shift 2
-  jq -nc --argjson v "$v" --arg p "$p" --args '{sha: env.FAKE_OID, commit: {verification: {verified: $v, reason: (if $v then "valid" else "unsigned" end)}}, parents: [{sha: $p}], files: [$ARGS.positional[] | {filename: .}]}' "$@"
-}
-run_commit() { # [FAKE_* overrides...] -> exit status in $T/rc, oid in $T/stdout
-  rm -f "$T/log" "$T/log.fields" "$T/payload.json"
-  env PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_PAYLOAD="$T/payload.json" \
-    FAKE_BASE="$BASE" FAKE_BASE_BLOB=abc123 FAKE_OID="$OID" \
-    FAKE_GRAPHQL="{\"data\":{\"createCommitOnBranch\":{\"commit\":{\"oid\":\"$OID\"}}}}" \
-    FAKE_COMMIT="$(FAKE_OID=$OID commit_json true "$BASE" app/bun.lock)" \
-    FAKE_REFS='[{"ref":"refs/heads/advisories/bun-autofix"},{"ref":"refs/heads/advisories/bun-autofix-staging-7"}]' \
-    GH_TOKEN=fake REPO=o/r BASE_BRANCH=main HEAD_BRANCH=advisories/bun-autofix \
-    STAGING_BRANCH=advisories/bun-autofix-staging-7 FILE_PATH=app/bun.lock FILE_SRC="$T/new.lock" \
-    EXPECTED_BASE_BLOB=abc123 MSG_HEADLINE="deps(app): bun advisory fixes" MSG_BODY_FILE="$T/body.txt" \
-    "$@" bash "$COMMIT" >"$T/stdout" 2>"$T/stderr"
-  echo $? >"$T/rc"
-}
-rc_is() { [ "$(cat "$T/rc")" = "$1" ] || { echo "exit $(cat "$T/rc"), want $1"; cat "$T/stderr"; return 1; }; }
-calls_are() { diff <(printf '%s\n' "$@") "$T/log" || { echo "call sequence differs (want < got >)"; return 1; }; }
-payload_ok() {
-  jq -e --arg b "$BASE" '
-    (.query | test("createCommitOnBranch\\(input: \\$input\\)")) and
-    .variables.input.branch == {repositoryNameWithOwner: "o/r", branchName: "advisories/bun-autofix-staging-7"} and
-    .variables.input.expectedHeadOid == $b and
-    .variables.input.message.headline == "deps(app): bun advisory fixes" and
-    (.variables.input.message.body | startswith("From the advisories lane.")) and
-    (.variables.input.fileChanges.additions | length == 1 and .[0].path == "app/bun.lock") and
-    (.variables.input.fileChanges | has("deletions") | not)' "$T/payload.json" >/dev/null \
-    || { echo "payload shape wrong:"; cat "$T/payload.json"; return 1; }
-  jq -r '.variables.input.fileChanges.additions[0].contents' "$T/payload.json" >"$T/b64"
-  grep -Eq '^[A-Za-z0-9+/]+={0,2}$' "$T/b64" || { echo "contents is not single-line RFC 4648 base64"; return 1; }
-  base64 -d <"$T/b64" 2>/dev/null | cmp -s - "$T/new.lock" || base64 -D <"$T/b64" | cmp -s - "$T/new.lock" \
-    || { echo "contents do not decode to the file"; return 1; }
-}
-OK_SEQ=("GET repos/o/r/git/ref/heads/main" "GET repos/o/r/contents/app/bun.lock?ref=$BASE"
-  "POST repos/o/r/git/refs" "POST graphql" "GET repos/o/r/commits/$OID"
-  "GET repos/o/r/git/matching-refs/heads/advisories/bun-autofix")
-STAGING_DELETE="DELETE repos/o/r/git/refs/heads/advisories/bun-autofix-staging-7"
-
-c_existing() {
-  run_commit && rc_is 0 && [ "$(cat "$T/stdout")" = "$OID" ] && payload_ok &&
-    calls_are "${OK_SEQ[@]}" "PATCH repos/o/r/git/refs/heads/advisories/bun-autofix" "$STAGING_DELETE" &&
-    grep -qx "  sha=$OID" "$T/log.fields" && grep -qx "  force=true" "$T/log.fields" &&
-    grep -qx "  ref=refs/heads/advisories/bun-autofix-staging-7" "$T/log.fields" && grep -qx "  sha=$BASE" "$T/log.fields"
-}
-c_missing() {
-  run_commit FAKE_REFS='[{"ref":"refs/heads/advisories/bun-autofix-staging-7"}]' && rc_is 0 &&
-    calls_are "${OK_SEQ[@]}" "POST repos/o/r/git/refs" "$STAGING_DELETE" &&
-    grep -qx "  ref=refs/heads/advisories/bun-autofix" "$T/log.fields" && ! grep -q force "$T/log.fields"
-}
-c_stale() {
-  run_commit FAKE_BASE_BLOB=def456 && rc_is 3 &&
-    calls_are "GET repos/o/r/git/ref/heads/main" "GET repos/o/r/contents/app/bun.lock?ref=$BASE"
-}
-c_unsigned() {
-  run_commit FAKE_COMMIT="$(FAKE_OID=$OID commit_json false "$BASE" app/bun.lock)" && rc_is 1 &&
-    calls_are "${OK_SEQ[@]:0:5}" "$STAGING_DELETE"
-}
-c_misparented() {
-  run_commit FAKE_COMMIT="$(FAKE_OID=$OID commit_json true 3333333333333333333333333333333333333333 app/bun.lock)" &&
-    rc_is 1 && calls_are "${OK_SEQ[@]:0:5}" "$STAGING_DELETE"
-}
-c_extra_file() {
-  run_commit FAKE_COMMIT="$(FAKE_OID=$OID commit_json true "$BASE" app/bun.lock app/package.json)" &&
-    rc_is 1 && calls_are "${OK_SEQ[@]:0:5}" "$STAGING_DELETE"
-}
-c_graphql_error() {
-  run_commit FAKE_GRAPHQL='{"data":{"createCommitOnBranch":null},"errors":[{"message":"Expected branch to point to x"}]}' &&
-    rc_is 1 && calls_are "${OK_SEQ[@]:0:4}" "$STAGING_DELETE"
-}
-row "commit: standing branch exists -> signed commit on staging, verified, ONE force-move, staging deleted" c_existing
-row "commit: standing branch absent (merged + auto-deleted) -> created at the signed commit, no force" c_missing
-row "commit: base lockfile moved during the run -> exit 3, no ref touched" c_stale
-row "commit: GitHub reports the commit unverified -> standing branch untouched" c_unsigned
-row "commit: commit not parented on the base -> standing branch untouched" c_misparented
-row "commit: commit touches a second file -> standing branch untouched" c_extra_file
-row "commit: createCommitOnBranch errors -> standing branch untouched, staging deleted" c_graphql_error
 
 # ---- bun-lock-guard.ts --------------------------------------------------------
 # A bun.lock-shaped fixture: lock <out> <devalue-ver> <dompurify-ver> [extra entry lines...]
@@ -218,10 +98,10 @@ d_new() { merge "$T/mocker.json" "$T/svelte.json" >"$T/new.json" && delta "$T/ne
 d_moved() { adv vite GHSA-cccc-cccc-cccc >"$T/moved.json" && delta "$T/moved.json" && d_rc 4; }
 d_empty() { : >"$T/empty.json" && delta "$T/empty.json" && d_rc 2; }
 d_garbled() { echo '[1]' >"$T/arr.json" && delta "$T/arr.json" && d_rc 2; }
-row "delta: one advisory fixed, a human-required one left -> PR, the rest listed as remaining" d_partial
-row "delta: everything fixed -> PR, nothing remaining" d_full
-row "delta: nothing fixed -> exit 3, no PR" d_none
-row "delta: the fix adds an advisory (while fixing others) -> exit 4, no PR" d_new
+row "delta: one advisory fixed, a human-required one left -> offered, the rest listed as remaining" d_partial
+row "delta: everything fixed -> offered, nothing remaining" d_full
+row "delta: nothing fixed -> exit 3, nothing offered" d_none
+row "delta: the fix adds an advisory (while fixing others) -> exit 4, nothing offered" d_new
 row "delta: an advisory on a different package counts as new -> exit 4" d_moved
 row "delta: an empty audit file is never read as clean -> exit 2" d_empty
 row "delta: a non-object audit output -> exit 2" d_garbled
@@ -294,7 +174,7 @@ m_text() { lock "$T/m.lock" 5.9.3 3.4.16 '"evil```\n# Fixes #1": ["devalue@5.9.3
   refuses "a key or id that is not a plain npm name@version" guard "$T/m.lock"; }
 row "guard: a key swapped to another package (the adversarial read's MAJOR) -> refused" m_swap
 row "guard: a nested key naming its own package -> allowed" m_nested_ok
-row "guard: a key that would break out of the PR body's code fence -> refused" m_text
+row "guard: a key that would break out of the summary's code fence -> refused" m_text
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
 echo "all rows passed"

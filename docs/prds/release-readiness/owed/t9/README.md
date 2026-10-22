@@ -34,11 +34,11 @@
 
 **[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Owed · hardening · later-phase.
 
-**[16](./16-the-autofix-app-key-is-a-repo-wide-secret.md)** the autofix App's private key is a repo-wide Actions secret — Owed · hardening · later-phase.
+**[16](./16-cargo-age-exceptions-are-self-service.md)** a Cargo age exception is not checked against advisory-db — Owed · hardening · later-phase.
 
-**[17](./17-a-bot-prs-fresh-fixed-release-reaches-self-hosted-ci.md)** a bot PR's fresh fixed release reaches the self-hosted PR CI with no human step — Owed · hardening · later-phase.
+**[17](./17-bun-lock-ranges-and-platform-fields-are-not-verified.md)** the bun fix's in-range choice, placement and platform fields are not verified — Owed · hardening · second-opinion.
 
-**[18](./18-cargo-age-exceptions-are-self-service.md)** a Cargo age exception is not checked against advisory-db — Owed · hardening · later-phase.
+<!-- owed/release-readiness/t9/18: unfiled -->
 
 <!-- owed/release-readiness/t9/19: unfiled -->
 

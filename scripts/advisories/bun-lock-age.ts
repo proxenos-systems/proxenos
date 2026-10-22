@@ -2,8 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 //
 // The advisories lane's package-age and registry check over a bun.lock
-// re-resolve (.github/workflows/advisories.yml, the frontend-autofix-commit
-// job, before the App token is minted). Run by the repo-pinned bun
+// re-resolve (.github/workflows/advisories.yml, the frontend-autofix-verify
+// job, which runs no dependency code). Run by the repo-pinned bun
 // (.bun-version); no dependencies; network only for the npm registry's
 // packuments.
 //
@@ -20,9 +20,9 @@
 //   - if its name@version is new to base.lock, it was published at least
 //     MIN_AGE_SECONDS ago (default 3 days, operator ruling 2026-10-21) by the
 //     registry's `time[<version>]`. The exact name@version ids on the command
-//     line are exempt from the AGE rule only: the targets of the commit job's
+//     line are exempt from the AGE rule only: the targets of the verify job's
 //     own `bun audit fix --dry-run` over the base lock, whose fresh fixed
-//     release is the point of the PR. Exact, never by name: a fix job that
+//     release is the point of the fix. Exact, never by name: a fix job that
 //     picked a fresher release of a fixed package is refused.
 //
 // Why: app/bunfig.toml's minimumReleaseAge steers a resolve and never

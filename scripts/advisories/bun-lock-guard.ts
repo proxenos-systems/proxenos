@@ -15,7 +15,7 @@
 // than the default registry, any changed entry whose key names a different
 // package than its id (an alias or a swap: `"picomatch": ["attacker@1.0.0",
 // ...]`), any changed key or id that is not a plain npm name and semver
-// version (the change list goes into the PR body), and any change to an
+// version (the change list goes into the run summary), and any change to an
 // @tauri-apps/* entry at all:
 // the npm side moves in lockstep with the Rust tauri crates, so that is a
 // human's two-sided bump, never a lockfile-only fix.
@@ -26,7 +26,7 @@
 // re-resolve does. The closure grows from the new lock's dependency lists
 // too (a fixed release may add a dependency), which is sound only because
 // bun-lock-age.ts holds every changed entry's lists and integrity to the
-// registry's; the commit job runs both before it mints the token.
+// registry's; the verify job runs both before it vouches for the lockfile.
 
 type Meta = Record<string, Record<string, string> | unknown>;
 type Entry = [string, string, Meta, string] | unknown[];

@@ -5,11 +5,11 @@
 # audit-delta.sh <before.json> <after.json> — compare two `bun audit --json`
 # outputs for the advisories lane's frontend-autofix jobs.
 #
-# An autofix PR opens whenever the fix strictly REDUCES the advisory set:
+# A fix is offered whenever it strictly REDUCES the advisory set:
 # every advisory left after the fix was there before it, and at least one is
 # gone (operator ruling, 2026-10-21). One advisory a person must fix, such as
 # one behind an exact pin in package.json, then never holds back the fixes
-# the lane can make; the PR lists it as remaining instead.
+# the lane can make; the summary lists it as remaining instead.
 #
 # An advisory is identified by its package and its advisory URL. Prints
 # `fixed: <pkg> <url> <title>` and `remaining: <pkg> <url> <title>` lines.

@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/18 — a Cargo age exception is not checked against advisory-db
+# owed/release-readiness/t9/16 — a Cargo age exception is not checked against advisory-db
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase

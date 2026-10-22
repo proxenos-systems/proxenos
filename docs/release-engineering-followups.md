@@ -803,39 +803,39 @@ links here rather than carrying the detail inline.
   and on failure a zero-authority **remediation probe** runs a conservative
   `cargo update` in the runner's throwaway checkout and answers "is the fix a
   plain lockfile update?" in the run summary — the Rust side gets no auto-PR
-  and no write token. The bun side DOES self-remediate (2026-08-09, after
-  verifying upstream can't): the lane's `frontend-autofix` job — mechanical
-  by design, fixed templates, no LLM — runs `bun audit fix` (bun ≥ 1.4: each
-  vulnerable package moves to the lowest release that clears its advisories
-  inside every dependent's range), refuses a lockfile change outside those
-  packages' own dependency closure or touching any `@tauri-apps/*` entry
-  (the npm side moves in lockstep with the Rust `tauri` crates), aborts on
-  any package.json diff, re-audits (it opens a PR on any strict reduction:
+  and no write token. The bun side goes one step further but stays
+  REPORT-ONLY, with no write token anywhere in the lane (operator ruling
+  2026-10-21, reversing the 2026-08-09 self-remediation: bun ≥ 1.4's `bun
+  audit fix` makes the fix one narrow command, so a write credential in CI
+  no longer bought enough). Its `frontend-autofix` job — mechanical by
+  design, fixed templates, no LLM — runs `bun audit fix`, aborts on any
+  package.json diff, re-audits (it offers a fix on any strict reduction:
   every advisory left was there before and at least one is gone, operator
   ruling 2026-10-21, so one advisory that needs a person never holds back
-  the others; the PR lists the remaining ones as human-required),
-  validates in-run (svelte-check + build), and moves ONE standing
-  branch/PR (`advisories/bun-autofix`) to a
-  single commit made through the GitHub API, which GitHub signs, for human
-  merge. `app/bunfig.toml`'s `minimumReleaseAge` (3 days, operator
-  2026-10-02) holds the rest of the re-resolve to releases at least that
-  old; `bun audit fix` lets the advisory's fixed release itself through
-  (measured on bun 1.4.2, 2026-10-21). The earlier design failed twice:
-  its local `git commit` was unsigned, so under `main`'s required
-  signatures its PRs could not merge (#339; #705, merged only as a hand-cut
-  signed copy, #706), and its drop-the-entries re-resolve was never narrow
-  — bun discards a lockfile with a dangling reference and re-resolves the
-  whole tree (#339: ~50 packages under 1.3.14; #706: 53 of 109 under 1.4.2,
-  `@tauri-apps/api` 2.11 → 2.12 against the 2.11 crate, `lockfileVersion`
-  1 → 2). `scripts/advisories/` carries the guard, the audit delta, the
-  signed-commit path and their fake-backed table. The write token lives only in a separate
-  commit job that runs no dependency code and re-derives the advisory list,
-  the closure guard and the strict-reduction re-audit from its own checkout — via a
-  short-lived installation token from the org's `proxenos-autofix` GitHub
-  App (contents + pull-requests, this repo only; key custody = the Actions
-  secret alone, rotatable from the App page), which never enters
-  `.git/config` and which also means the autofix PR triggers full PR CI
-  (the Actions anti-recursion rule is GITHUB_TOKEN-specific). Dependabot
+  the others; the remaining ones are listed as human-required), and
+  validates in-run (svelte-check + build). That job runs freshly resolved
+  npm code, so a second job, `frontend-autofix-verify`, which runs none,
+  re-checks its lockfile from its own checkout: the advisory delta; the
+  closure guard (every change inside the advisory packages' own dependency
+  closure, no `@tauri-apps/*` entry — the npm side moves in lockstep with
+  the Rust `tauri` crates — and no key naming a different package than its
+  id); and the registry and package-age check below. It then publishes the
+  lockfile as the `bun-autofix-verified` artifact, with a run summary
+  giving its sha256 and the commands for a person to commit it, signed, as
+  a normal PR. The checks verify scope, registry provenance and age, not
+  which in-range version or placement `bun audit fix` chose (bun's frozen
+  install enforces no ranges; `owed/release-readiness/t9/17`), so the
+  person reads the listed changes. The earlier designs failed twice: a
+  local `git commit` by the `proxenos-autofix` App was unsigned, so under
+  `main`'s required signatures its PRs could not merge (#339; #705, merged
+  only as a hand-cut signed copy, #706), and its drop-the-entries
+  re-resolve was never narrow — bun discards a lockfile with a dangling
+  reference and re-resolves the whole tree (#339: ~50 packages under
+  1.3.14; #706: 53 of 109 under 1.4.2, `@tauri-apps/api` 2.11 → 2.12
+  against the 2.11 crate, `lockfileVersion` 1 → 2). The lane no longer
+  uses the App; keeping or retiring it, and its secret, is the operator's.
+  `scripts/advisories/` carries the guard, the audit delta, the registry
+  and age check and their offline table. Dependabot
   (2026-08-08): alerts + security updates are toggled ON repo-wide and work
   END-TO-END for Cargo (full transitive graph; the five 2026-08-08 alerts
   fired and auto-resolved on the fix merge), but the bun entry in
@@ -887,10 +887,10 @@ links here rather than carrying the detail inline.
   A resolve picks the newest release a range admits, so a hijacked release
   can land in a lock within minutes of its publication; a minimum age gives
   a hijack that long to be noticed first. bun: `app/bunfig.toml`
-  `minimumReleaseAge = 259200` gates every resolve, including the autofix's
+  `minimumReleaseAge = 259200` gates every resolve, including the lane's
   `bun audit fix`, which still applies the advisory's own fixed release.
-  The setting never rejects a lockfile, so the autofix's commit job also
-  runs `scripts/advisories/bun-lock-age.ts` before minting the token: every
+  The setting never rejects a lockfile, so the lane's verify job also
+  runs `scripts/advisories/bun-lock-age.ts` before offering it: every
   entry the fix adds must be at least 3 days old by the registry's publish
   time, except each fixed package's lowest safe release exactly, as the
   job's own `bun audit fix --dry-run` plans it over the base lock (a run
@@ -949,7 +949,7 @@ links here rather than carrying the detail inline.
   (operator ruling 2026-10-12).
   The operator disabled it again on 2026-10-21: its autofix job still held
   the App write token, persisted by checkout, while it ran freshly resolved
-  npm code. Re-enabling it is the operator's, after the token-isolated
+  npm code. Re-enabling it is the operator's, after the report-only
   design above merges and its drill passes.
 
   | ID | Crate | How it enters (`cargo tree -i <crate> --all-features --target all -e normal,build`) | Lands in | Exposure, and the check behind it | Fix path | Revisit | Ruling |
