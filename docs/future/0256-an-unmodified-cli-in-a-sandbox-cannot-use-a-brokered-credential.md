@@ -110,14 +110,21 @@ Properties a plan carries over:
   risk applies as on one machine: a binding that allowed a credential-issuing
   endpoint would return a real credential, here across the wire, and the
   proposed default refuses such rules. Two properties above do not carry over
-  as they stand. "Ask": a `human_in_loop` record is spendable only at the
-  local agent door of the seat holding the factor, the `proxenos/agent/1`
-  tenant never prompts (invariants.md §Factor-signed grant plane), and a touch
-  at one seat approving another seat's act is fleet scope, which ADR 0034
-  decision 6 puts at PIN + touch (gortyn/phase-6 decision 2 rejected it on
-  that ground). Attribution: the attaching seat sees the dialing seat, not
-  the sandbox, as on the ssh path today (future/0166). Both are open rulings
-  below.
+  as they stand. Attribution: the attaching seat sees the dialing seat, not
+  the sandbox, as on the ssh path today (future/0166), an open ruling below.
+  "Ask" (the operator's ruling of 2026-10-21): a binding attached at another
+  seat carries no "ask" until its attribution carries the sandbox's identity
+  to the holding seat, because until then the holder's human could not tell
+  what they approve. Until then such a binding is standing (allow or deny) or
+  nothing, per ADR 0034 decision 6, which puts one seat approving another
+  seat's act at fleet scope, PIN + touch (gortyn/phase-6 decision 2 rejected
+  cross-seat Touch ID on that ground). Today a `human_in_loop` record is
+  spendable only at the local agent door of the seat holding the factor, and
+  the `proxenos/agent/1` tenant never prompts (invariants.md §Factor-signed
+  grant plane). Routing an approval to another seat's human stays an
+  EE-track question (the operator's direction of 2026-10-15). Whether the
+  credential's owner may approve at their own seat stays an open-product
+  question, settled with the attribution ruling.
 
 ### Door 1 — a credentialed reverse proxy
 
@@ -245,12 +252,9 @@ These are the design's hypotheses, not facts:
   per binding.
 - "Ask" at the attach point: a fourth grant-plane enforcement point and an
   askable class beyond `ssh-signing` (the bindings bullet above).
-- Whether a binding attached at another seat (the mesh bullet above) may
-  carry "ask", given that approvals happen today only at the local agent
-  door of the factor's seat and fleet scope needs PIN + touch (ADR 0034
-  decision 6; gortyn/phase-6 decision 2).
 - A mesh binding's attribution and scope at the attaching seat, which sees
-  the dialing seat only (future/0166).
+  the dialing seat only (future/0166), and with it whether the credential's
+  owner may approve an "ask" at their own seat (the mesh bullet above).
 - Whether a credential binding on a brokered recipe is an exception to "a
   brokered recipe takes no credential" (future/0030 is the one today).
 - Which track this lands in.
