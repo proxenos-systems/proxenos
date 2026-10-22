@@ -10,3 +10,4 @@ section: Added
   Apple's dialog asks again after a wrong PIN, so one ask can use every
   remaining try; three wrong entries block the PIN until it is reset with the
   PUK, outside Proxenos.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))

@@ -6,3 +6,4 @@ section: Added
   `proxenos-factor enroll` enrolls a YubiKey after one PIN entry and one touch prove
   the slot's key. Each ask also posts a desktop notification naming the request, and
   Linux bundles now carry the helper beside `proxd`.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))

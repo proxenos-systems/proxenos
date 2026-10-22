@@ -5,3 +5,4 @@ section: Added
   and on a Mac `proxenos-approval` does; Windows reads none this phase. An older
   proxd refuses such a file as malformed; on a Mac it keeps using Touch ID. The
   startup line names each helper by factor kind.
+  ([#627](https://github.com/proxenos-systems/proxenos/pull/627))
