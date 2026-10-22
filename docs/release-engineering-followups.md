@@ -883,6 +883,27 @@ links here rather than carrying the detail inline.
   silent carry** (the cut-gated twin of this item is
   `docs/prds/v1.0/pre-1.0-release-readiness.md` §2 item 7).
 
+  **Package age (operator ruling 2026-10-21): 3 days in every ecosystem.**
+  A resolve picks the newest release a range admits, so a hijacked release
+  can land in a lock within minutes of its publication; a minimum age gives
+  a hijack that long to be noticed first. bun: `app/bunfig.toml`
+  `minimumReleaseAge = 259200` gates every resolve, including the autofix's
+  `bun audit fix`, which still applies the advisory's own fixed release.
+  Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every
+  PR. Any crates.io package the PR adds to a checked-in `Cargo.lock` must be
+  at least 3 days old by crates.io's `created_at`, or be listed as an
+  advisory's fixed release in `.github/cargo-lock-age-exceptions.txt`
+  (`name@version RUSTSEC-…|GHSA-…`). So a Dependabot or hand-made security
+  update younger than that needs one human-added line per new release.
+  Replayed on #712, the 10-21 eMudhra fix: three releases 43–56 h old were
+  refused until listed. The check fails closed on a missing crates.io
+  answer. Cargo's own `global-min-publish-age` waits for the 1.100
+  toolchain (`owed/release-readiness/t9/11`), and even then gates only a
+  local resolve. CI's cargo-deny installs are version-pinned.
+  GitHub Actions and the guest images are pinned by hash, with no age check
+  on a new pin (`owed/release-readiness/t9/12`). Dependabot's `cooldown` is
+  version-updates only, and those are off (`owed/release-readiness/t9/13`).
+
   **Re-disposition, 2026-10-12 (release-readiness T9), as built.** Measured
   with cargo-deny 0.19.8 against advisory-db `57dcc0f2`; root and `ee/`.
   `ee/` has no ignore list and no finding. Of the root's 21 masks, ten
