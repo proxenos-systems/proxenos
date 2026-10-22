@@ -54,7 +54,8 @@ finds the key ready, you see:
    key. Proxenos itself never runs it.
 3. **A Proxenos build that ships the helper beside proxd:** `proxenos-factor`
    on Linux, `proxenos-approval` on a Mac. With selfhost, `selfhost status`
-   prints `approval : helper present (builds/<sha>/<helper>)`. The Linux app
+   prints a line `approval      : helper present (builds/<sha>/<helper>)`.
+   The Linux app
    installs it as `<state_dir>/bin/proxenos-factor`.
 4. **On Linux, the seat must provide** `pcscd` (the smart-card service) and
    the PC/SC client library (`libpcsclite1` on Debian and Ubuntu,
@@ -139,10 +140,12 @@ challenge to prove the slot's key, and only then writes
 factors directory on every ask, so no restart is needed.
 
 **Linux.** The helper reads the attestation from the YubiKey itself. It
-does not create the factors directory, so make it first (owner-only):
+does not create the factors directory, so make it first, owner-only (the
+`chmod` also fixes a directory that already exists with a wider mode):
 
 ```sh
-mkdir -p -m 700 ~/.proxenos/selfhost/state/approval/factors
+mkdir -p ~/.proxenos/selfhost/state/approval/factors
+chmod 700 ~/.proxenos/selfhost/state/approval/factors
 ~/.proxenos/selfhost/bin/builds/<sha>/proxenos-factor enroll \
   ~/.proxenos/selfhost/state/approval/factors --serial <serial>
 # enrolled …/approval/factors/yubikey_piv-<serial>-9c.json
@@ -174,7 +177,7 @@ ykman --device <serial> piv certificates export -F DER f9 f9.der
 - the YubiKey and its attestation disagree, or the serial is not `--serial`;
 - an enrollment for that key already exists (pass `--replace` to replace it);
 - Linux: the factors directory is missing, is not owned by this user, or
-  others can write to it;
+  its group or others can write to it;
 - no PIN prompt is in reach (Linux: run it at the seat's unlocked desktop);
 - the PIN is blocked, or not 6 to 8 characters;
 - Linux: the PIN is wrong (one retry spent; macOS's dialog asks again in
@@ -324,8 +327,9 @@ user's other programs; only the helper's own 1-byte limit does that.
    with the user's line first).
 2. **Restart that user's systemd user manager.** proxd is a systemd user
    service, and every user service takes its limits from the user manager,
-   which reads them only when it starts. Restarting proxd alone keeps the old
-   limit (measured). Either:
+   which reads them only when it starts. So restarting proxd alone keeps the
+   old limit: a user service started before the manager restarts still gets
+   it (measured with a new user service, not proxd itself). Either:
    - without lingering: log out completely, leaving no session at all (SSH
      sessions included), then log in again (measured, with lingering
      switched back on standing in for the login); or
@@ -392,5 +396,10 @@ Check these in order.
    logged: it is in that ask's audit row, as `factor_failure` beside
    `approval_failed` (`token_absent`, `token_busy`, `smartcard_unavailable`,
    `session_locked`, `pin_required`, `pin_blocked` or `key_invalidated`).
+   `helper_unavailable` before the prompt means the helper could not read
+   the factor file, could not lower its own core limit, or got an answer from
+   the YubiKey it does not expect:
+   check the file (proxd's startup log names an unusable one), unplug and
+   replug the key, and if it persists, enroll again with `--replace`.
 4. **Is enforcement `on`, and may the sandbox ask?** See the Touch ID
    runbook's [Postures](touch-id-approval.md#postures).

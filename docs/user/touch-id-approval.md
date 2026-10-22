@@ -62,7 +62,7 @@ pushes, ask.
 
 1. **A Mac with Touch ID and at least one enrolled fingerprint.** proxd needs a
    build that ships `proxenos-approval` beside it. With selfhost,
-   `selfhost status` prints `approval : helper present
+   `selfhost status` prints a line `approval      : helper present
    (builds/<sha>/proxenos-approval)` and whether a factor is enrolled.
 2. **Enroll this Mac once, with the lid open:**
 
