@@ -38,7 +38,7 @@
 
 **[17](./17-bun-lock-ranges-and-platform-fields-are-not-verified.md)** the bun fix's in-range choice, placement and platform fields are not verified — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t9/18: unfiled -->
+**[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/19: unfiled -->
 
