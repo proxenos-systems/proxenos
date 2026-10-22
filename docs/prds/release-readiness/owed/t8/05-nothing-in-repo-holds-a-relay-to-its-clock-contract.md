@@ -14,10 +14,13 @@ The repo carries no agora unit and no check that a deployed relay meets the
 contract. `tools/m105a/stand-up.sh` launches agora directly, but it is a
 disposable loopback rig, not a deployment.
 
-Bounds: the coordinator tracks an order constraint until this or t8/03 lands.
-No relay takes a build with the ceiling until the relay heal lands, or until
-that relay's unit has been verified against the contract. The proxd sibling,
-the Linux user unit ordering, is `owed/release-readiness/t8/02`.
+Bounds: since t8/03 landed (T8 D2(b)), a relay heals a clock that was
+behind on its own, for certs minted with `not_before = 0` as Root mints them. A relay whose clock runs far ahead still drops every member
+as expired, with no in-band recovery: the contract is its only defence against
+that half. The coordinator's order constraint covered the ceiling's
+behind-clock lockout; whether it lifts is the coordinator's and the
+operator's call. The proxd sibling, the Linux user unit ordering, is
+`owed/release-readiness/t8/02`.
 
 Candidate fixes, all in-repo:
 - an agora startup assertion: refuse to start, or WARN loudly, while the

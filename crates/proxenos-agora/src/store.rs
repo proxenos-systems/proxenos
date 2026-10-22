@@ -536,7 +536,9 @@ impl AgoraState {
             installed.epoch = epoch;
         }
 
-        tracing::info!(target: "agora", source, epoch, members, "snapshot_installed");
+        // Display, not the bare `&str`: the journal prints a str field through
+        // Debug (quoted), and these lines are parsing-stable (`source=publish`).
+        tracing::info!(target: "agora", source = %source, epoch, members, "snapshot_installed");
         // The shared post-install hook: prune the advisory directory to
         // current members, then push — receivers (live coord connections)
         // fetch on the SAME path they poll on; push is a latency

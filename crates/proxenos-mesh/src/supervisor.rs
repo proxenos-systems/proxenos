@@ -1302,8 +1302,8 @@ pub(crate) struct SupervisorCore {
     coordinator_sessions: HashSet<MeshId>,
     redial: HashMap<MeshId, RedialState>,
     last_snapshot_bytes: Option<Vec<u8>>,
-    /// [`InstallGate::reevaluate_refused`]. Shared with the boot install,
-    /// like the throttle.
+    /// [`InstallGate::reevaluate_refused`]. The core's own: only a
+    /// re-evaluate reads or writes it, and the boot install only offers.
     reevaluate_refused: Mutex<Option<u64>>,
     /// The R27 emission bound on `snapshot_rejected` audit rows. Loop-owned;
     /// the `Mutex` is the shape [`InstallGate`] wants (uncontended in
@@ -1538,8 +1538,12 @@ fn emit_rejection(gate: &InstallGate<'_>, bytes: &[u8], source: SnapshotSource, 
 ///
 /// [`AlreadyCurrent`]: InstallDisposition::AlreadyCurrent
 fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> InstallDisposition {
-    let (bytes, source): (Cow<'_, [u8]>, Option<SnapshotSource>) = match intake {
-        Intake::Offer { bytes, source } => (Cow::Borrowed(bytes), Some(source)),
+    // `heal_epoch` is the epoch a re-evaluate found heal-due; its bytes are
+    // read as one pair with that epoch, and it commits and latches only at
+    // that epoch — the relay's shape (`AgoraState::gate`), where installs
+    // race; here every install runs on the supervisor task.
+    let (bytes, source, heal_epoch): (Cow<'_, [u8]>, Option<SnapshotSource>, u64) = match intake {
+        Intake::Offer { bytes, source } => (Cow::Borrowed(bytes), Some(source), 0),
         Intake::Reevaluate => {
             let epoch = {
                 let set = gate
@@ -1551,19 +1555,25 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
                 }
                 set.epoch()
             };
-            let latched = *gate
+            if *gate
                 .reevaluate_refused
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+                .unwrap_or_else(PoisonError::into_inner)
+                == Some(epoch)
+            {
+                return InstallDisposition::AlreadyCurrent { epoch };
+            }
             let installed = gate
                 .installed
                 .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .bytes
-                .clone();
-            match installed {
-                Some(bytes) if latched != Some(epoch) => (Cow::Owned(bytes), None),
-                _ => return InstallDisposition::AlreadyCurrent { epoch },
+                .unwrap_or_else(PoisonError::into_inner);
+            match &installed.bytes {
+                Some(bytes) if installed.epoch == epoch => (Cow::Owned(bytes.clone()), None, epoch),
+                _ => {
+                    return InstallDisposition::AlreadyCurrent {
+                        epoch: installed.epoch,
+                    };
+                }
             }
         }
     };
@@ -1574,16 +1584,11 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
         match source {
             Some(source) => emit_rejection(&gate, &bytes, source, reason.clone()),
             None => {
-                let epoch = gate
-                    .authorized
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .epoch();
-                tracing::warn!(target: "mesh", epoch, %reason, "snapshot_reevaluate_refused");
+                tracing::warn!(target: "mesh", epoch = heal_epoch, %reason, "snapshot_reevaluate_refused");
                 *gate
                     .reevaluate_refused
                     .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(epoch);
+                    .unwrap_or_else(PoisonError::into_inner) = Some(heal_epoch);
                 if let Some(tx) = gate.events {
                     // An unbounded send fails only when the daemon-side
                     // receiver is gone (shutdown).
@@ -1630,25 +1635,27 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
             .bytes
             .as_deref()
             == Some(&*bytes);
-        if !still_installed {
-            // A newer install landed since the read; it verified at its own
+        if !still_installed || cur.epoch() != heal_epoch {
+            // A newer install landed since the reads; it verified at its own
             // clock, so there is nothing left to heal.
             return InstallDisposition::AlreadyCurrent { epoch: cur.epoch() };
         }
-        // The installed bytes ARE the installed epoch's; anything else means
-        // the two slots skewed, and the heal must not paper over it. An
-        // internal-defect state, so it WARNs and latches WITHOUT a row: the
+        // The installed bytes ARE the installed epoch's: bytes that verify to
+        // another epoch mean the bytes slot skewed from its own epoch (a set
+        // whose epoch differs from `installed.epoch` already returned
+        // `AlreadyCurrent` at the pair read), and the heal must not paper over
+        // it. An internal-defect state, so it WARNs and latches WITHOUT a row: the
         // rejected rows keep to the offer's reasons (operator ruling,
         // 2026-10-21).
         if candidate.epoch() != cur.epoch() {
             let (current, cand) = (cur.epoch(), candidate.epoch());
             drop(cur);
             let reason = format!("epoch skew: installed={current} candidate={cand}");
-            tracing::warn!(target: "mesh", epoch = current, %reason, "snapshot_reevaluate_refused");
+            tracing::warn!(target: "mesh", epoch = heal_epoch, %reason, "snapshot_reevaluate_refused");
             *gate
                 .reevaluate_refused
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(current);
+                .unwrap_or_else(PoisonError::into_inner) = Some(heal_epoch);
             return InstallDisposition::Invalid { reason };
         }
         let epoch = commit_candidate(&gate, cur, candidate, &bytes, REEVALUATE_SOURCE);
@@ -4727,7 +4734,6 @@ impl MeshSupervisor {
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
-        let reevaluate_refused = Mutex::new(None);
         if let Some(bytes) = &boot_bytes {
             install_snapshot(
                 InstallGate {
@@ -4739,7 +4745,9 @@ impl MeshSupervisor {
                     policy: cfg.policy,
                     events: cfg.events.as_ref(),
                     throttle: &rejection_throttle,
-                    reevaluate_refused: &reevaluate_refused,
+                    // An offer never touches the latch; the core owns the
+                    // real one.
+                    reevaluate_refused: &Mutex::new(None),
                 },
                 Intake::Offer {
                     bytes,
@@ -4894,7 +4902,7 @@ impl MeshSupervisor {
             // verdict-independently, exactly as on_tick records them) — the
             // first tick dedups instead of re-installing.
             last_snapshot_bytes: boot_bytes.clone(),
-            reevaluate_refused,
+            reevaluate_refused: Mutex::new(None),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -10092,6 +10100,30 @@ mod tests {
         );
     }
 
+    /// The production tick passes the REAL clock (release-readiness T8
+    /// D2(b)): the tick test above injects `now`, so this scrape pins the one
+    /// call site that supplies it. Comment lines are dropped first.
+    #[test]
+    fn the_run_loop_ticks_at_the_real_clock() {
+        let code: String = include_str!("supervisor.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let arms: Vec<&str> = code
+            .split(concat!("_ = ticker", ".tick() => {"))
+            .skip(1)
+            .map(|arm| &arm[..arm.find('}').expect("the arm closes")])
+            .collect();
+        let [arm] = arms.as_slice() else {
+            panic!("one run-loop tick arm, got {}", arms.len());
+        };
+        assert!(
+            arm.contains(concat!("core.on_tick(bytes, ", "now_unix());")),
+            "the run loop ticks without the real clock:{arm}"
+        );
+    }
+
     /// The tick wiring, on the tick's own clock: a cert an hour past the
     /// ceiling at install is admitted by `on_tick` once that clock reaches
     /// it — no new bytes, no new epoch, no wall-clock window.
@@ -14452,9 +14484,12 @@ mod tests {
             install(&mut core, &foreign),
             InstallDisposition::Invalid { reason } if reason.starts_with("verify:")
         ));
-        // Strictly greater → installs.
+        // Strictly greater → installs. Minted once: the byte-identical
+        // replay below must be these bytes, and a mint stamps `now_unix()`
+        // into `not_after`, so a re-mint across a second boundary differs.
+        let snap2 = snap(2, false);
         assert_eq!(
-            install(&mut core, &snap(2, false)),
+            install(&mut core, &snap2),
             InstallDisposition::Installed { epoch: 2 }
         );
         // Lower epoch → rollback refused.
@@ -14475,7 +14510,7 @@ mod tests {
         );
         // Byte-identical → the silent idempotent arm.
         assert_eq!(
-            install(&mut core, &snap(2, false)),
+            install(&mut core, &snap2),
             InstallDisposition::AlreadyCurrent { epoch: 2 }
         );
         // Strictly greater again → installs.

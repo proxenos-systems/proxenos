@@ -542,24 +542,38 @@ mod run_loop {
         use std::path::PathBuf;
 
         /// The ceiling heal's tick wiring (release-readiness T8 D2(b)): both
-        /// run loops — `run` and `run_hosted` — re-evaluate on every tick,
-        /// BEFORE that tick's sweep. Scraped, because no test rig runs the
-        /// loops; the heal itself is pinned in `store` and `slots`.
+        /// run loops — `run` and `run_hosted` — re-evaluate on every tick at
+        /// the REAL clock, BEFORE that tick's sweep. Scraped, because no test
+        /// rig runs the loops; the heal itself is pinned in `store` and
+        /// `slots`. Comment lines are dropped first, and the calls are matched
+        /// exactly, clock argument included.
         #[test]
         fn both_tick_arms_reevaluate_before_they_sweep() {
-            let src = include_str!("lib.rs");
-            let arms: Vec<&str> = src
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arms: Vec<&str> = code
                 .split(concat!("_ = tick", ".tick() => {"))
                 .skip(1)
                 .map(|arm| &arm[..arm.find("sweep(").expect("each tick arm sweeps")])
                 .collect();
-            assert_eq!(arms.len(), 2, "the single-mesh and the hosted tick arm");
-            for arm in arms {
-                assert!(
-                    arm.contains(".reevaluate("),
-                    "a tick arm sweeps without re-evaluating first:{arm}"
+            let [single, hosted] = arms.as_slice() else {
+                panic!(
+                    "the single-mesh and the hosted tick arm, got {}",
+                    arms.len()
                 );
-            }
+            };
+            assert!(
+                single.contains(concat!("state.reevaluate(crate::boot::", "now_unix());")),
+                "the single-mesh tick sweeps without re-evaluating at the real clock:{single}"
+            );
+            assert!(
+                hosted.contains(concat!("let now = crate::boot::", "now_unix();"))
+                    && hosted.contains(concat!("registry.reevaluate(", "now);")),
+                "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
+            );
         }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};
