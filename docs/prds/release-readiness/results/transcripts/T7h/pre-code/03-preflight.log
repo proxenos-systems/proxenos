@@ -1,0 +1,29 @@
+## preflight 2026-10-21T21:20:48Z
+7.0.0-38-generic
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+kernel.apparmor_restrict_unprivileged_userns = 1
+kernel.apparmor_restrict_unprivileged_unconfined = 1
+kernel.unprivileged_userns_clone = 1
+user.max_user_namespaces = 104666
+crw-rw---- 1 root kvm 10, 232 Oct 21 21:15 /dev/kvm
+uid=1000(proxenos) gid=1000(proxenos) groups=1000(proxenos),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),100(users),101(lxd),107(docker),992(kvm)
+running
+DBUS=unix:path=/run/user/1000/bus XDG_RUNTIME_DIR=/run/user/1000
+8606efd0e53367d12181c3d530040e6137666352f02a8ab34ded59bb1409dcda  /home/proxenos/.local/share/proxenos/bin/proxd
+8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377  /home/proxenos/.local/share/proxenos/bin/firecracker
+Linux container sandbox tier (ADR 0008):
+  enabled: off unless enabled — the container tier is opt-in: set `allow_container = true` under `[sandbox]` in the daemon's `<state_dir>/config.toml` and restart proxd. This report does not read config.toml; proxd's startup line says whether the tier is on. The default state dir is $XDG_DATA_HOME/proxenos, else ~/.local/share/proxenos.
+  mode: rootless (this shell's real uid)
+  guarantee: sandbox rootfs read-only by mount, with Landlock as defence in depth
+  WARN: kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user namespaces unless an AppArmor profile for proxd grants `userns`; if none does, sandbox creates fail. Fix: an AppArmor profile for proxd allowing `userns`, or sysctl kernel.apparmor_restrict_unprivileged_userns=0.
+OK (with warnings): this host meets the container tier's prerequisites in this mode, with the caveats above (a check of host facts, not a sandbox run).
+  note: the session bus and `busctl` are probed from THIS shell's environment; a systemd unit's environment can differ (proxd logs its own view at startup).
+doctor-exit=0
+Commands:
+  probe           Run a synthetic put/get/delete against the configured backend and report success or failure. Intended as a pre-flight check before starting the daemon (the daemon's `Broker::doctor()` runs the same logic in 3.8+)
+  clean-test      Wipe entries left by the `#[ignore]`-gated smoke tests. Operates only on the `"proxenos-test"` service name; the production `"proxenos"` namespace is never touched here. Always succeeds (idempotent: missing entries are silently skipped)
+  virtualization  Report whether this host can run the native-Windows HCS sandbox tier (v1.0/phase-12). Checks the `vmcompute` (Hyper-V Host Compute Service) state + the HCS components in System32, and reports the elevation / Hyper-V-Administrators posture. Gates on **capability, not Windows edition** (HCS runs on Windows Home). Windows-only: on other hosts it reports "not applicable" and succeeds. On Linux it probes the Firecracker micro-VM tier instead (`/dev/kvm` + the pinned `firecracker`, resolved the way the daemon resolves it, including `<state_dir>/config.toml`)
+  sandbox         Report the Linux container sandbox tier's mode (root or rootless) and what it guarantees on this host, the same report proxd logs at startup (ADR 0008). Exits 1 when proxd in that mode would refuse container sandbox creates here. Not applicable off Linux
+  help            Print this message or the help of the given subcommand(s)
+
+Options:
