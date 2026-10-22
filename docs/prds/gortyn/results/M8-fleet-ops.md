@@ -107,8 +107,10 @@ back on 10-22 (`e31/post-checks-e31.txt`):
   records, 20:13:08Z; no `grant.set_rejected`.
 - mjolnir: both files hash to the verified artifacts; `icacls` lists only `NT AUTHORITY\SYSTEM`
   and `MJOLNIR\Dustin`, inherited, on both files and on `mesh\`. Up and direct from mac-dev and
-  odin-dev. Its proxd (`a290d7e6`) has no test-client wired, so its install rows are read at L3,
-  after it moves to the head build.
+  odin-dev. Its own rows (read 20:23Z through the seat's test-client, `readback-e31-mjolnir.txt`):
+  epoch 31 from the coordinator at 20:13:10Z; seq 13, 11 records verified, revoked
+  `[touch-mac-dev-github-finite-1]`, by file at 20:13:20Z; `cert_not_after_unix 1795291929`; no
+  `grant.set_rejected`.
 - fsn1 (agora on main `d8bdf09d`): `snapshot_installed source=publish epoch=31 members=5` at
   20:13:03Z, the boot file reloaded "already current epoch=31".
 
@@ -136,4 +138,4 @@ the runbook §6.5.
 - mac-dev's `serve_agent` is turned on for L3 and off after it, by the operator's ruling; (c)
   answers nothing while it is off.
 - mjolnir moves to the head build at L3's start (the branch bundle of `8d58fade`, run
-  `39847547447`), and its install rows are read back then.
+  `39847547447`).

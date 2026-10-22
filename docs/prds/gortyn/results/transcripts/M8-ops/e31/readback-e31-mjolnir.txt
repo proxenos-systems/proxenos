@@ -1,0 +1,12 @@
+== mesh.snapshot_installed (newest 2)
+{"sequence":1400,"timestamp":"2026-10-21T20:02:47.9279637Z","payload":{"epoch":30,"members":5,"source":"file"}}
+{"sequence":1405,"timestamp":"2026-10-22T20:13:10.0015305Z","payload":{"epoch":31,"members":5,"source":"coordinator"}}
+== grant.set_installed (newest 2)
+{"sequence":1401,"timestamp":"2026-10-21T20:02:48.0146486Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792100581,"records_verified":8,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","seq":12,"source":"file"}}
+{"sequence":1406,"timestamp":"2026-10-22T20:13:20.7990574Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792699929,"records_verified":11,"refresh_interval_secs":0,"revoked_grant_ids":["touch-mac-dev-github-finite-1"],"scope_device_uuid":"","seat_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","seq":13,"source":"file"}}
+== grant.set_rejected (newest 2)
+== grant.set_aging (newest 2)
+{"sequence":1402,"timestamp":"2026-10-21T20:02:48.0688844Z","payload":{"age_secs":512387,"ceiling_source":"local","cert_not_after_unix":1794692581,"effective_ceiling_secs":7776000,"issued_at_unix":1792100581,"seq":12}}
+{"sequence":1407,"timestamp":"2026-10-22T20:13:20.800053Z","payload":{"age_secs":71,"ceiling_source":"local","cert_not_after_unix":1795291929,"effective_ceiling_secs":7776000,"issued_at_unix":1792699929,"seq":13}}
+== fleet status
+{"device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","installed_epoch":31}
