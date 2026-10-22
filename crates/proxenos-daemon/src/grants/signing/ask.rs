@@ -265,8 +265,10 @@ const NEVER_CLOSED: &str = "the approval semaphores are never closed";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Selection {
     /// One try, the first enrolled factor by file name; `prefer_factor` read
-    /// and logged, not routed. Kept as the review's rollback: flipping
-    /// [`SELECTION`] back restores phase-6's choice in one line.
+    /// and logged, not routed. Kept as the review's rollback, whose whole
+    /// lifecycle the two-factor build still pins: flipping back is S22's
+    /// three edits in reverse — [`SELECTION`], this `expect(dead_code)` back
+    /// onto `Live`, and the pin `the_production_selection_is_live_after_the_review`.
     #[cfg_attr(
         not(test),
         expect(
@@ -1281,8 +1283,9 @@ where
 
 // The ask's tables against the rig's fake helpers. Compiled three times: here
 // with ONE enrolled factor (Touch ID's); in `two_factor` with a YubiKey factor
-// enrolled beside it under the production selection (`Live`, native first),
-// Touch ID answering; in `token_first` with the same two, `Live` and
+// enrolled beside it under the rollback `Dark` selection (production is
+// `Live` since gortyn/7.5), Touch ID answering; in `token_first` with the same
+// two, `Live` and
 // `prefer_factor = "yubikey_piv"`, the YubiKey answering (gortyn/7.3, P7-19).
 // Tables that fix their own enrolled set sit under `one_factor_only!` and run
 // once.
