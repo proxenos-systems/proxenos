@@ -269,6 +269,81 @@ info` shows how many are left.
   the next toggle install the app's own build again (`proxd`,
   `proxenos-factor` and the rest of the set).
 
+## Linux: "the hard core-file limit is 0"
+
+proxd on Linux may log this warning, once, at startup or at the first ask
+that finds a YubiKey enrolled:
+
+```
+WARN approval: the hard core-file limit is 0, so a crash in the PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for the user proxd runs as (still no core files); the YubiKey approval runbook says how to apply it.
+```
+
+It appears only where a PIN prompt can actually run: enforcement `on`, a
+YubiKey enrolled, and proxd's own hard core-file limit at 0. `enroll` prints
+its own line when ITS limit is 0, since a terminal's limit can differ from
+proxd's:
+
+```
+approval: the hard core-file limit is 0 for this enroll, so a crash in its PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for this user (still no core files); proxd warns separately if its own limit is 0.
+```
+
+**Why 1 is safer than 0 here.** The helper lowers its core limit to 1 byte
+before anything else, and the PIN prompt it starts inherits that. At 1 byte the kernel abandons a crash dump before
+any crash handler sees it (measured). But no program may raise a hard limit,
+so where the hard limit is 0 the helper has to stay at 0. It still tells the
+kernel to dump none of its memory, so no core holds the prompt's heap or
+stack. A crash handler that ignores the limit, such as Apport (per its
+source), still receives the crashed program's registers, which may hold PIN
+digits. systemd-coredump honours the limit and keeps nothing.
+
+**Units.** `limits.conf` counts the core limit in KiB: `hard core 1` is 1,024
+bytes. That is still below the 4,096-byte minimum for a core file, so the
+user still gets no core files. It does not stop crash handlers for that
+user's other programs; only the helper's own 1-byte limit does that.
+
+**How to set it, for proxd's user only.** Leave a `* hard core 0` line alone
+(security baselines such as the CIS benchmarks check for exactly that line):
+
+1. As root, add a line for the user proxd runs as, either in
+   `/etc/security/limits.conf` or in a file under `/etc/security/limits.d/`:
+
+   ```
+   <user>  hard  core  1
+   ```
+
+   A line naming the user wins over `*`, whichever comes first (measured
+   with the user's line first).
+2. **Restart that user's systemd user manager.** proxd is a systemd user
+   service, and every user service takes its limits from the user manager,
+   which reads them only when it starts. Restarting proxd alone keeps the old
+   limit (measured). Either:
+   - log out completely, leaving no session at all (SSH sessions included),
+     then log in again (measured); or
+   - if the user has lingering on (`loginctl show-user <user> -p Linger`),
+     run `sudo systemctl restart user@$(id -u <user>).service` (measured), or
+     reboot. Restarting the user manager stops every service that user runs.
+3. Check that proxd has it:
+
+   ```sh
+   grep 'Max core file size' /proc/$(pgrep -u <user> -x proxd)/limits
+   # Max core file size        1024                 1024                 bytes
+   ```
+
+   proxd no longer warns from its next start.
+
+**Not `LimitCORE=1`.** Under `* hard core 0`, `LimitCORE=1` on proxd's user
+service has no effect: the service still starts, still runs at 0, and nothing
+says so (measured).
+
+The other way out is to turn Apport off on that machine.
+
+**A GNOME desktop with Apport (for example Ubuntu): install an askpass.**
+Install `ssh-askpass-gnome` (Debian and Ubuntu), which provides
+`/usr/bin/ssh-askpass` (checked on Debian 13 and Ubuntu 24.04), so the
+helper finds that prompt before `pinentry-gnome3`. `pinentry-gnome3` hands
+the PIN to a separate GNOME prompter process that the helper does not start,
+so the helper's core-limit protection does not cover it.
+
 ## Why does the YubiKey never ask?
 
 Check these in order.

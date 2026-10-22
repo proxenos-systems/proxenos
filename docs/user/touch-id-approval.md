@@ -7,7 +7,8 @@ allows this (an **allowance**), what the agent inside the sandbox sees, and how
 to back out.
 
 The words on the phone, on the Touch ID sheet and in the notices are quoted
-from the code.
+from the code. To approve with a YubiKey instead, on Linux or a Mac, see the
+[YubiKey approval runbook](yubikey-approval.md).
 
 ## What it does
 
