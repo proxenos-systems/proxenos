@@ -12,14 +12,21 @@
 // dependency closure (dependencies + optionalDependencies; NOT peers — a peer
 // bump is exactly how #339 and #706 dragged @tauri-apps/* to 2.12), any change
 // outside `packages`, any changed entry that resolves from somewhere other
-// than the default registry, and any change to an @tauri-apps/* entry at all:
+// than the default registry, any changed entry whose key names a different
+// package than its id (an alias or a swap: `"picomatch": ["attacker@1.0.0",
+// ...]`), any changed key or id that is not a plain npm name and semver
+// version (the change list goes into the PR body), and any change to an
+// @tauri-apps/* entry at all:
 // the npm side moves in lockstep with the Rust tauri crates, so that is a
 // human's two-sided bump, never a lockfile-only fix.
 //
 // The fix itself is `bun audit fix` (bun >= 1.4: the lowest safe release
 // inside every dependent's range). This guard exists because that command
 // makes no narrowness promise of its own; #706 shows what an unguarded
-// re-resolve does.
+// re-resolve does. The closure grows from the new lock's dependency lists
+// too (a fixed release may add a dependency), which is sound only because
+// bun-lock-age.ts holds every changed entry's lists and integrity to the
+// registry's; the commit job runs both before it mints the token.
 
 type Meta = Record<string, Record<string, string> | unknown>;
 type Entry = [string, string, Meta, string] | unknown[];
@@ -30,6 +37,15 @@ const OWN_DEP_FIELDS = ["dependencies", "optionalDependencies"];
 const readLock = async (path: string): Promise<Lock> => Bun.JSONC.parse(await Bun.file(path).text()) as Lock;
 const idName = (id: string) => id.slice(0, id.lastIndexOf("@"));
 const entryName = (e: Entry) => (typeof e[0] === "string" ? idName(e[0]) : "");
+// A bun.lock key is a path of package names ("vitest/picomatch",
+// "@vitest/mocker/magic-string"); the entry is the last one.
+const keyName = (key: string) => {
+  const parts = key.split("/");
+  return parts.length >= 2 && parts[parts.length - 2].startsWith("@") ? parts.slice(-2).join("/") : parts[parts.length - 1];
+};
+const NAME = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
+const KEY = /^((@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*\/)*(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
+const SEMVER = /^\d+\.\d+\.\d+(-[0-9a-z.-]+)?(\+[0-9a-z.-]+)?$/i;
 const isRegistryEntry = (e: Entry) =>
   e.length === 4 && typeof e[0] === "string" && e[1] === "" && typeof e[2] === "object" && typeof e[3] === "string";
 const depMap = (meta: unknown, field: string) =>
@@ -79,7 +95,11 @@ for (const key of new Set([...Object.keys(base.packages), ...Object.keys(next.pa
   if (was && now && canon(was) === canon(now)) continue;
   const label = `${key}: ${was?.[0] ?? "(absent)"} -> ${now?.[0] ?? "(absent)"}`;
   const name = entryName(now ?? was);
-  if (!closure.has(name)) violations.push(`${label}  [outside the advisory closure]`);
+  const ids = [was?.[0], now?.[0]].filter((id): id is string => typeof id === "string");
+  if (!KEY.test(key) || ids.some((id) => !NAME.test(idName(id)) || !SEMVER.test(id.slice(id.lastIndexOf("@") + 1))))
+    violations.push(`${JSON.stringify(key)}: a key or id that is not a plain npm name@version`);
+  else if (ids.some((id) => idName(id) !== keyName(key))) violations.push(`${label}  [the key names a different package than the id]`);
+  else if (!closure.has(name)) violations.push(`${label}  [outside the advisory closure]`);
   else if (name.startsWith("@tauri-apps/")) violations.push(`${label}  [@tauri-apps moves with the Rust tauri crates]`);
   else if (now && !isRegistryEntry(now)) violations.push(`${label}  [not a default-registry entry]`);
   else changes.push(label);

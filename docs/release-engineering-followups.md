@@ -894,7 +894,12 @@ links here rather than carrying the detail inline.
   entry the fix adds must be at least 3 days old by the registry's publish
   time, except each fixed package's lowest safe release exactly, as the
   job's own `bun audit fix --dry-run` plans it over the base lock (a run
-  asserts the dry-run wrote and installed nothing). A
+  asserts the dry-run wrote and installed nothing). It also holds every
+  changed entry's dependency lists and integrity to the registry's, and the
+  closure guard refuses an entry whose key names a different package than
+  its id: the guard grows the closure from the new lock's own lists, so a
+  forged list or a swapped key would otherwise pass (found by the PR's
+  adversarial read, operator ruling 2026-10-21). A
   person's `bun.lock` change gets the setting only
   (`owed/release-readiness/t9/15`).
   Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every

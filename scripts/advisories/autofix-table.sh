@@ -229,33 +229,47 @@ row "delta: a non-object audit output -> exit 2" d_garbled
 # ---- bun-lock-age.ts against a file:// fake registry --------------------
 AGE="$PWD/scripts/advisories/bun-lock-age.ts"
 NOW=1792929600 # 2026-10-26T12:00:00Z
+DP_OPT='{"@types/trusted-types":"^2.0.7"}'
 mkdir -p "$T/npm"
-packument() { # packument <name> <version>=<seconds before NOW>...
-  local name="$1"; shift
-  local f="$T/npm/${name//\//%2f}"
-  jq -n --argjson now "$NOW" '{time: ($ARGS.positional | map(split("=") | {key: .[0], value: (($now - (.[1] | tonumber)) | todateiso8601)}) | from_entries)}' --args "$@" >"$f"
+# release <name> <version> <seconds before NOW> <integrity> [optionalDependencies json]:
+# add one version to the fake packument, matching what lock() writes for it.
+release() {
+  local f="$T/npm/${1//\//%2f}"
+  [ -s "$f" ] || echo '{"time":{},"versions":{}}' >"$f"
+  jq --arg v "$2" --arg t "$(jq -nr --argjson s "$((NOW - $3))" '$s | todateiso8601')" --arg i "$4" --argjson o "${5:-null}" \
+    '.time[$v] = $t | .versions[$v] = ({dist: {integrity: $i}} + (if $o then {optionalDependencies: $o} else {} end))' "$f" >"$f.new" && mv "$f.new" "$f"
 }
-packument devalue 5.9.0=$((400 * 86400)) 5.9.3=$((10 * 86400)) 5.9.4=$((1 * 86400))
-packument dompurify 3.4.13=$((400 * 86400)) 3.4.16=$((3600))
-packument trusted-helper 1.0.0=$((3 * 86400)) 1.0.1=$((3 * 86400 - 1))
+release devalue 5.9.0 $((400 * 86400)) sha512-D5.9.0==
+release devalue 5.9.3 $((10 * 86400)) sha512-D5.9.3==
+release devalue 5.9.4 $((1 * 86400)) sha512-D5.9.4==
+release dompurify 3.4.13 $((400 * 86400)) sha512-E3.4.13== "$DP_OPT"
+release dompurify 3.4.16 3600 sha512-E3.4.16== "$DP_OPT"
+release trusted-helper 1.0.0 $((3 * 86400)) sha512-G==
+release trusted-helper 1.0.1 $((3 * 86400 - 1)) sha512-G==
 age() { NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" "$BUN" "$AGE" "$T/base.lock" "$@"; }
-a_old() { lock "$T/a.lock" 5.9.3 3.4.13 && age "$T/a.lock" >"$T/g.out" && grep -qx "OK    devalue@5.9.3 — published 10 d ago" "$T/g.out"; }
-a_young() { lock "$T/a.lock" 5.9.4 3.4.13 && refuses "FAIL  devalue@5.9.4 — published 24 h ago, under the 72 h minimum" age "$T/a.lock"; }
+TH='"trusted-helper": ["trusted-helper@VER", "", {}, "sha512-G=="],'
+a_old() { lock "$T/a.lock" 5.9.3 3.4.13 && age "$T/a.lock" >"$T/g.out" &&
+  grep -qx "OK    devalue: devalue@5.9.3 — matches the registry; published 10 d ago" "$T/g.out"; }
+a_young() { lock "$T/a.lock" 5.9.4 3.4.13 && refuses "FAIL  devalue: devalue@5.9.4 — published 24 h ago, under the 72 h minimum" age "$T/a.lock"; }
 a_exempt() { lock "$T/a.lock" 5.9.3 3.4.16 && age "$T/a.lock" dompurify@3.4.16 >"$T/g.out" &&
-  grep -qx "OK    dompurify@3.4.16 — the lowest safe release of a package this fix clears, exempt" "$T/g.out"; }
-a_other_version() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" dompurify@3.4.14; }
-a_name_only() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" dompurify; }
-a_boundary() { DP_EXTRA_DEP=', "trusted-helper": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
-  '"trusted-helper": ["trusted-helper@1.0.0", "", {}, "sha512-G=="],' && age "$T/a.lock" >"$T/g.out" &&
-  grep -qx "OK    trusted-helper@1.0.0 — published 3 d ago" "$T/g.out"; }
-a_boundary_minus() { DP_EXTRA_DEP=', "trusted-helper": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
-  '"trusted-helper": ["trusted-helper@1.0.1", "", {}, "sha512-G=="],' && refuses "FAIL  trusted-helper@1.0.1 — published 71 h ago" age "$T/a.lock"; }
-a_no_answer() { DP_EXTRA_DEP=', "ghost": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
-  '"ghost": ["ghost@1.0.0", "", {}, "sha512-H=="],' && refuses "FAIL  ghost@1.0.0 — no publish time" age "$T/a.lock"; }
-a_no_version() { lock "$T/a.lock" 5.9.2 3.4.13 && refuses "FAIL  devalue@5.9.2 — the registry lists no publish time for 5.9.2" age "$T/a.lock"; }
+  grep -q "OK    dompurify: dompurify@3.4.16 — matches the registry; the lowest safe release of a package this fix clears, age-exempt" "$T/g.out"; }
+a_other_version() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify: dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" dompurify@3.4.14; }
+a_name_only() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify: dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" dompurify; }
+a_boundary() { lock "$T/a.lock" 5.9.0 3.4.13 "${TH/VER/1.0.0}" && age "$T/a.lock" >"$T/g.out" &&
+  grep -qx "OK    trusted-helper: trusted-helper@1.0.0 — matches the registry; published 3 d ago" "$T/g.out"; }
+a_boundary_minus() { lock "$T/a.lock" 5.9.0 3.4.13 "${TH/VER/1.0.1}" && refuses "FAIL  trusted-helper: trusted-helper@1.0.1 — published 71 h ago" age "$T/a.lock"; }
+a_no_answer() { lock "$T/a.lock" 5.9.0 3.4.13 '"ghost": ["ghost@1.0.0", "", {}, "sha512-H=="],' &&
+  refuses "FAIL  ghost: ghost@1.0.0 — no packument" age "$T/a.lock"; }
+a_no_version() { lock "$T/a.lock" 5.9.2 3.4.13 && refuses "FAIL  devalue: devalue@5.9.2 — the registry has no 5.9.2" age "$T/a.lock"; }
 a_off_registry() { DP_REG="https://evil.example/dompurify.tgz" lock "$T/a.lock" 5.9.0 3.4.16 &&
-  refuses "FAIL  dompurify@3.4.16 — not a default-registry entry" age "$T/a.lock"; }
-a_unchanged() { age "$T/base.lock" >"$T/g.out" && grep -qx "OK    no package entry added" "$T/g.out"; }
+  refuses "FAIL  dompurify: dompurify@3.4.16 — not a default-registry entry" age "$T/a.lock" dompurify@3.4.16; }
+a_forged_deps() { DP_EXTRA_DEP=', "attacker-pkg": "*"' lock "$T/a.lock" 5.9.0 3.4.16 &&
+  refuses "FAIL  dompurify: dompurify@3.4.16 — optionalDependencies differ from the registry's" age "$T/a.lock" dompurify@3.4.16; }
+a_forged_same_version() { DP_EXTRA_DEP=', "attacker-pkg": "*"' lock "$T/a.lock" 5.9.0 3.4.13 &&
+  refuses "FAIL  dompurify: dompurify@3.4.13 — optionalDependencies differ from the registry's" age "$T/a.lock"; }
+a_forged_integrity() { lock "$T/a.lock" 5.9.3 3.4.13 && sed -i.bak 's/sha512-D5.9.3==/sha512-EVIL==/' "$T/a.lock" &&
+  refuses "FAIL  devalue: devalue@5.9.3 — integrity differs from the registry's" age "$T/a.lock"; }
+a_unchanged() { age "$T/base.lock" >"$T/g.out" && grep -qx "OK    no package entry changed" "$T/g.out"; }
 row "age: a 10-day-old release added -> pass" a_old
 row "age: a 1-day-old release added -> refused" a_young
 row "age: a 1-hour-old release that is exactly the dry-run's target -> exempt" a_exempt
@@ -264,9 +278,23 @@ row "age: a bare package name exempts nothing -> refused" a_name_only
 row "age: exactly the minimum -> pass" a_boundary
 row "age: one second under the minimum -> refused" a_boundary_minus
 row "age: no registry answer -> refused (never passes on a missing answer)" a_no_answer
-row "age: the registry has no time for that version -> refused" a_no_version
-row "age: an added entry off the default registry -> refused" a_off_registry
-row "age: nothing added -> pass, says so" a_unchanged
+row "age: the registry has no such version -> refused" a_no_version
+row "age: an added entry off the default registry -> refused, even when exempt" a_off_registry
+row "registry: a forged dependency list on the fixed release -> refused, even when exempt" a_forged_deps
+row "registry: a forged dependency list on an unchanged version -> refused" a_forged_same_version
+row "registry: a forged integrity -> refused" a_forged_integrity
+row "age: nothing changed -> pass, says so" a_unchanged
+
+# ---- the MAJOR's shape end to end: a swap + a forged list ------------------
+m_swap() { lock "$T/m.lock" 5.9.0 3.4.13 && sed -i.bak 's/"devalue": \["devalue@5.9.0"/"devalue": ["attacker-pkg@1.0.0"/' "$T/m.lock" &&
+  refuses "devalue: devalue@5.9.0 -> attacker-pkg@1.0.0  \[the key names a different package than the id\]" guard "$T/m.lock"; }
+m_nested_ok() { lock "$T/m.lock" 5.9.3 3.4.16 '"svelte/devalue": ["devalue@5.9.0", "", {}, "sha512-D5.9.0=="],' &&
+  guard "$T/m.lock" >"$T/g.out" && grep -qx "svelte/devalue: (absent) -> devalue@5.9.0" "$T/g.out"; }
+m_text() { lock "$T/m.lock" 5.9.3 3.4.16 '"evil```\n# Fixes #1": ["devalue@5.9.3", "", {}, "sha512-D5.9.3=="],' &&
+  refuses "a key or id that is not a plain npm name@version" guard "$T/m.lock"; }
+row "guard: a key swapped to another package (the adversarial read's MAJOR) -> refused" m_swap
+row "guard: a nested key naming its own package -> allowed" m_nested_ok
+row "guard: a key that would break out of the PR body's code fence -> refused" m_text
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
 echo "all rows passed"
