@@ -195,6 +195,14 @@ fi
 echo "==> adding proxenos-factor beside proxd"
 install -m 0755 "${TARGET_DIR}/release/proxenos-factor" "${APPDIR}/usr/bin/proxenos-factor"
 
+# The AppArmor profile template for proxd (docs/future/0278). The app fills in
+# the stable proxd's path and writes it to <state_dir>/apparmor/proxd for the
+# user to load as root (systemd.rs `deploy_bundled_copies`); like the VMM, it
+# is added here so the `deb` target installs nothing under /etc.
+echo "==> adding the AppArmor profile template for proxd"
+install -d "${APPDIR}/usr/share/proxenos/apparmor"
+install -m 0644 "${REPO_ROOT}/assets/apparmor/proxd" "${APPDIR}/usr/share/proxenos/apparmor/proxd"
+
 # appimagetool: reuse the one tauri already downloaded (the same type-2 runtime
 # it built the original with). It ships inside linuxdeploy-plugin-appimage.AppImage;
 # extract it (--appimage-extract needs no FUSE, unlike a normal run).

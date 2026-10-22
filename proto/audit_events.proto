@@ -587,13 +587,16 @@ message RouteDecidedPayload {
 // M1.3 deferral's named trigger). KERNEL-INITIATED (all-None actors) until
 // Requestor::FleetPeer threads attribution (byzantion/phase-3); payload
 // growth is append-only so requestor enrichment is additive. The `source`
-// discriminant set is append-only: "file" | "coordinator" | "publish"
-// ("publish" = byzantion/5.4's inbound coord publish).
+// discriminant set is append-only: "file" | "coordinator" | "publish" |
+// "reevaluate" ("publish" = byzantion/5.4's inbound coord publish;
+// "reevaluate" = release-readiness T8.3's ceiling heal, installed rows only:
+// the seat re-verified its OWN installed bytes at the same epoch once its
+// clock admitted a cert it had dropped for the member-cert ceiling).
 message MeshSnapshotInstalledPayload {
   uint64 epoch = 1;              // the installed snapshot epoch
   uint32 members = 2;            // authorized endpoints in the new set
   string authority_key_hex = 3;  // the pinned SEC1 anchor it verified against (hex)
-  string source = 4;             // file | coordinator | publish (append-only)
+  string source = 4;             // file | coordinator | publish | reevaluate (append-only)
 }
 
 // AUDITED: kind = "mesh.snapshot_rejected"
@@ -601,7 +604,10 @@ message MeshSnapshotInstalledPayload {
 // failure (fail closed, installed set kept) or the install-iff-greater
 // rollback door. `reason` is operational text ("decode: …", "verify: …",
 // "rollback_refused: …"); `source` is the append-only discriminant above.
-// Kernel-initiated, like mesh.snapshot_installed.
+// Kernel-initiated, like mesh.snapshot_installed. Release-readiness
+// T8 D2(b): a refused same-bytes ceiling re-evaluate writes one row with
+// `source = reevaluate` and the offer's "decode: …" / "verify: …" reason, at
+// most one per installed epoch (the gate's latch), outside the R27 budget.
 //
 // Field 3 (`suppressed`) is the M8/R27 emission bound's honesty clause: two
 // of the gate's sources are remote-driven and unbounded, so rows are rate-
@@ -611,15 +617,17 @@ message MeshSnapshotInstalledPayload {
 // byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator | publish (append-only)
+  string source = 2;             // file | coordinator | publish | reevaluate (append-only)
   uint32 suppressed = 3;
 }
 
 // AUDITED: kind = "mesh.peer_removed"
-// byzantion/2.1: a peer left the authorized set at an epoch advance
-// (revocation or omission — the frozen retirement mechanism). Emitted ONCE
-// per peer per epoch from the install-time set diff (old ∖ new), never per
-// torn-down connection (a peer may hold several). Kernel-initiated.
+// byzantion/2.1: a peer left the authorized set at an epoch advance, or
+// (release-readiness T8.3) at a same-epoch ceiling heal (revocation,
+// omission or expiry — the frozen retirement mechanism). Emitted ONCE
+// per departure: from the install-time set diff (old ∖ new), or from a
+// same-epoch ceiling heal's diff (a cert that expired since the install);
+// never per connection. Kernel-initiated.
 message MeshPeerRemovedPayload {
   string peer_endpoint_id = 1;   // the departed EndpointId (hex)
   uint64 epoch = 2;              // the epoch at which it departed

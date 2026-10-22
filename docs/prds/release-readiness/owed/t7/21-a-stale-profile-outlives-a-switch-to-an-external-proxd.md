@@ -1,0 +1,21 @@
+# owed/release-readiness/t7/21 — a stale AppArmor profile outlives a switch to an external proxd
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** low
+> **Owed-because:** second-opinion
+> **Filed:** 2026-10-21 — release-readiness 0278, review round 2 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: file it as owed)
+
+## The gap
+
+`deploy_unit` writes or removes `<state_dir>/apparmor/proxd` only for a bundled proxd
+(`deploy_bundled_copies`). A user who ran the AppImage and then switches to an external proxd
+outside `/usr{,/local}/bin` (e.g. `~/.cargo/bin/proxd`) keeps the old file, which attaches only to
+the stable copy's path and the `/usr` paths. A failed container create then names that file
+(`apparmor_likely_cause`, which checks only that it exists), the user loads it, restarts, and the
+create still fails.
+
+## Candidate fixes
+
+Remove the file when the unit is deployed for an external proxd outside the `/usr` paths, or have
+the hint name the file only when its attachment covers proxd's own `/proc/self/exe`. Each changes
+what the hint offers an external `/usr/bin/proxd`, which the file does cover: a behaviour choice.

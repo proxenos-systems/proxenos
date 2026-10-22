@@ -271,6 +271,9 @@ mod run_loop {
                     }
                 }
                 _ = tick.tick() => {
+                    // The ceiling heal first, so a member it removes is swept
+                    // by this tick (release-readiness T8 D2(b)).
+                    state.reevaluate(crate::boot::now_unix());
                     // Periodic re-sweep against the installed set — every
                     // tick, never only on change (the admit-vs-register race).
                     if let Some(service) = &relay_service {
@@ -513,6 +516,9 @@ mod run_loop {
                 }
                 _ = tick.tick() => {
                     let now = crate::boot::now_unix();
+                    // The ceiling heal first, per slot, so a member it removes
+                    // is swept by this tick (release-readiness T8 D2(b)).
+                    registry.reevaluate(now);
                     let swept = registry.sweep(relay_service.clients(), now);
                     if swept.iter().any(|s| s.found) {
                         tracing::info!(count = swept.len(), "periodic re-sweep disconnected connection(s)");
@@ -534,6 +540,41 @@ mod run_loop {
     #[cfg(test)]
     mod tests {
         use std::path::PathBuf;
+
+        /// The ceiling heal's tick wiring (release-readiness T8 D2(b)): both
+        /// run loops — `run` and `run_hosted` — re-evaluate on every tick at
+        /// the REAL clock, BEFORE that tick's sweep. Scraped, because no test
+        /// rig runs the loops; the heal itself is pinned in `store` and
+        /// `slots`. Comment lines are dropped first, and the calls are matched
+        /// exactly, clock argument included.
+        #[test]
+        fn both_tick_arms_reevaluate_before_they_sweep() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arms: Vec<&str> = code
+                .split(concat!("_ = tick", ".tick() => {"))
+                .skip(1)
+                .map(|arm| &arm[..arm.find("sweep(").expect("each tick arm sweeps")])
+                .collect();
+            let [single, hosted] = arms.as_slice() else {
+                panic!(
+                    "the single-mesh and the hosted tick arm, got {}",
+                    arms.len()
+                );
+            };
+            assert!(
+                single.contains(concat!("state.reevaluate(crate::boot::", "now_unix());")),
+                "the single-mesh tick sweeps without re-evaluating at the real clock:{single}"
+            );
+            assert!(
+                hosted.contains(concat!("let now = crate::boot::", "now_unix();"))
+                    && hosted.contains(concat!("registry.reevaluate(", "now);")),
+                "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
+            );
+        }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};
 
