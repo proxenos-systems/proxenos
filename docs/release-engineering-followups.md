@@ -812,10 +812,18 @@ links here rather than carrying the detail inline.
   package.json diff, re-audits (it offers a fix on any strict reduction:
   every advisory left was there before and at least one is gone, operator
   ruling 2026-10-21, so one advisory that needs a person never holds back
-  the others; the remaining ones are listed as human-required), and
-  validates in-run (svelte-check + build). That job runs freshly resolved
-  npm code, so a second job, `frontend-autofix-verify`, which runs none,
-  re-checks its lockfile from its own checkout: the advisory delta; the
+  the others; the remaining ones are listed as human-required). It runs
+  NO package code (operator ruling 2026-10-21, from #717's delta review):
+  every install passes `--ignore-scripts`, which on bun 1.4.2 runs no
+  dependency lifecycle script, trusted ones included (measured and pinned
+  in `scripts/advisories/autofix-table.sh`); `bun audit fix` runs none; and
+  svelte-check and the build run only in the PR that commits the lock.
+  Code running in a main-ref job could take the Actions runtime token and
+  save main-scope cache entries that other jobs, self-hosted ones
+  included, restore (`owed/release-readiness/t9/18` for jobs outside this
+  lane), so setup-bun's cache is off here too. A second job,
+  `frontend-autofix-verify`, re-checks the fix job's lockfile from its own
+  checkout: the advisory delta; the
   closure guard (every change inside the advisory packages' own dependency
   closure, no `@tauri-apps/*` entry — the npm side moves in lockstep with
   the Rust `tauri` crates — and no key naming a different package than its

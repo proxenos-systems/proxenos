@@ -5,15 +5,16 @@
 # The table over the advisories lane's frontend-autofix scripts:
 # bun-lock-guard.ts against synthetic lockfiles, audit-delta.sh against
 # synthetic audits, bun-lock-age.ts against a file:// fake registry, and
-# fetch-verified-lock.sh against a fake gh.
+# fetch-verified-lock.sh against a fake gh, plus bun's own lifecycle-script
+# behaviour against a loopback fake registry.
 # Each row discriminates a failure the lane must not have: a wide lockfile
 # change (the #339/#706 shape: a peer bump dragging @tauri-apps/*) or a key
 # swap passing the guard, a fix that adds an advisory or fixes none being
 # offered, an empty audit read as clean, a young, forged or off-registry
 # entry passing the registry + age check.
 #
-# No network: synthetic locks and audits, and a file:// fake registry. Needs
-# bash, jq and bun (BUN=... overrides; the lane runs it under the .bun-version
+# No network beyond loopback: synthetic locks and audits, a file:// and a
+# 127.0.0.1 fake registry. Needs bash, jq, openssl, tar and bun (BUN=... overrides; the lane runs it under the .bun-version
 # pin in the verify job). One line per row, PASS/FAIL; exit 1 if any row
 # failed.
 set -uo pipefail
@@ -22,7 +23,8 @@ BUN="${BUN:-bun}"
 GUARD="$PWD/scripts/advisories/bun-lock-guard.ts"
 
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+LC_SRV=""
+trap '[ -z "$LC_SRV" ] || kill "$LC_SRV" 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 row() { # row <name> <command...>: PASS iff the command succeeds
   local name="$1"; shift
@@ -247,6 +249,47 @@ row "fetch: the artifact does not hash to the logged sha -> nothing copied" f_mi
 row "fetch: two jobs named frontend-autofix-verify -> nothing copied" f_two_verify_jobs
 row "fetch: the artifact holds no bun.lock -> nothing copied" f_no_lock_in_artifact
 row "fetch: a run id that is not a number -> nothing copied" f_bad_run
+
+# ---- bun's lifecycle-script behaviour, which the lane relies on -----------
+# The fix job runs no package code because every install passes
+# --ignore-scripts. Pinned against the bun in use (a .bun-version bump re-runs
+# it): a loopback fake registry serves a package named esbuild (on bun's
+# default trusted list; trustedDependencies makes it trusted here too) whose
+# postinstall writes a marker. The control row proves the instrument fires.
+mkdir -p "$T/lc/pkg/package"
+cat >"$T/lc/pkg/package/package.json" <<'EOF'
+{"name":"esbuild","version":"0.0.1","scripts":{"postinstall":"node -e \"require('fs').writeFileSync(process.env.MARK,'ran')\""}}
+EOF
+(cd "$T/lc/pkg" && tar czf ../esbuild-0.0.1.tgz package)
+LC_INTEG="sha512-$(openssl dgst -sha512 -binary "$T/lc/esbuild-0.0.1.tgz" | base64 | tr -d '\n')"
+"$BUN" -e "
+const [integ, dir] = process.argv.slice(1);
+const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(r) {
+  const p = new URL(r.url).pathname;
+  if (p === '/esbuild') return Response.json({ name: 'esbuild', 'dist-tags': { latest: '0.0.1' },
+    versions: { '0.0.1': { name: 'esbuild', version: '0.0.1', scripts: { postinstall: 'x' },
+      dist: { tarball: 'http://127.0.0.1:' + s.port + '/esbuild-0.0.1.tgz', integrity: integ } } } });
+  if (p === '/esbuild-0.0.1.tgz') return new Response(Bun.file(dir + '/esbuild-0.0.1.tgz'));
+  return new Response('not found', { status: 404 }); } });
+await Bun.write(dir + '/port', String(s.port));
+await Bun.sleep(600000);" "$LC_INTEG" "$T/lc" &
+LC_SRV=$!
+for _ in $(seq 100); do [ -s "$T/lc/port" ] && break; sleep 0.1; done
+lc_install() { # lc_install <name> <bun install flags...>: 0 iff the postinstall marker appeared
+  local d="$T/lc/$1"; shift
+  mkdir -p "$d" && printf '{"name":"p","dependencies":{"esbuild":"0.0.1"},"trustedDependencies":["esbuild"]}' >"$d/package.json"
+  printf '[install]\nregistry = "http://127.0.0.1:%s/"\n' "$(cat "$T/lc/port")" >"$d/bunfig.toml"
+  (cd "$d" && MARK="$d/marker" "$BUN" install "$@" >"$d/out.txt" 2>&1) || { cat "$d/out.txt"; return 2; }
+  [ -e "$d/marker" ]
+}
+lc_control() { lc_install control; }
+lc_ignored() { lc_install ignored --ignore-scripts; [ $? = 1 ]; }
+lc_frozen_ignored() { lc_install frozen --ignore-scripts && return 1; rm -rf "$T/lc/frozen/node_modules" "$T/lc/frozen/marker" &&
+  lc_install frozen --frozen-lockfile --ignore-scripts; [ $? = 1 ]; }
+row "lifecycle: a trusted dependency's postinstall runs without --ignore-scripts (the instrument fires)" lc_control
+row "lifecycle: --ignore-scripts runs no dependency script, trusted ones included" lc_ignored
+row "lifecycle: --frozen-lockfile --ignore-scripts runs none either (the fix job's re-install)" lc_frozen_ignored
+kill "$LC_SRV" 2>/dev/null; wait "$LC_SRV" 2>/dev/null || true
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
 echo "all rows passed"

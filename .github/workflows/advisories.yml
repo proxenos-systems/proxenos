@@ -105,8 +105,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          # No cache restore, and no package code below: see frontend-autofix.
+          no-cache: true
       - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: bun audit
         # No probe step needed here: bun audit's own output names the fixed
         # versions (as it did for DOMPurify 3.4.13). On failure the report is
@@ -147,14 +149,20 @@ jobs:
     # package.json diff aborts); narrow (the closure guard); a strict
     # reduction (every advisory left was there before and at least one is
     # gone, operator ruling 2026-10-21; the rest are listed as
-    # human-required); validated in-run (svelte-check + production build).
+    # human-required).
     #
     # REPORT-ONLY (operator ruling 2026-10-21, reversing the 2026-08-09
-    # self-remediation): nothing in this workflow can write to the repo. This
-    # job executes dependency code (bun install, svelte-check, vite build —
-    # including the freshly bumped releases), so its lockfile is re-checked by
-    # frontend-autofix-verify below, which runs none, and only that job's
-    # artifact is offered to a person to commit.
+    # self-remediation): nothing in this workflow can write to the repo.
+    # This job also runs NO package code (operator ruling 2026-10-21): every
+    # install passes --ignore-scripts (bun then runs no dependency lifecycle
+    # script, trusted ones included — measured, pinned in
+    # scripts/advisories/autofix-table.sh), `bun audit fix` runs none, and
+    # there is no svelte-check or build here (the PR that commits the lock
+    # runs both). Code running in a main-ref job could take the Actions
+    # runtime token and save main-scope cache entries other jobs restore, so
+    # none runs. setup-bun's cache is off in both jobs for the same reason.
+    # Its lockfile is still re-checked by frontend-autofix-verify below, and
+    # only that job's artifact is offered to a person to commit.
     needs: frontend
     if: ${{ failure() }}
     runs-on: ubuntu-latest
@@ -172,6 +180,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          no-cache: true
       - name: Attempt the mechanical fix (narrow, lockfile-only)
         id: fix
         env:
@@ -183,7 +192,7 @@ jobs:
           out="$RUNNER_TEMP/autofix"
           mkdir -p "$out"
           summary() { echo "$1" >>"$GITHUB_STEP_SUMMARY"; }
-          bun install --frozen-lockfile
+          bun install --frozen-lockfile --ignore-scripts
           if bun audit 2>&1 | tee "$out/audit-before.txt"; then
             echo "audit clean on re-check — nothing to fix (already fixed or a flake)"
             echo "state=clean" >>"$GITHUB_OUTPUT"
@@ -201,7 +210,7 @@ jobs:
           # `bun audit fix` exits 1 whenever ANY advisory remains (a partial
           # fix included), so its status decides nothing: the manifest check,
           # the re-audit's strict-reduction check and the closure guard below do.
-          bun audit fix || true
+          bun audit fix --ignore-scripts || true
           if ! git diff --quiet package.json; then
             echo "::warning::the re-resolve modified package.json — refusing to offer a manifest change; human required"
             echo "state=manifest" >>"$GITHUB_OUTPUT"
@@ -209,7 +218,7 @@ jobs:
           fi
           # Validate the lockfile exactly as every lane will install it.
           rm -rf node_modules
-          bun install --frozen-lockfile
+          bun install --frozen-lockfile --ignore-scripts
           # A fix is offered on any strict reduction (operator ruling, 2026-10-21):
           # every advisory left was there before, and at least one is gone.
           # The rest are listed in the summary as human-required.
@@ -237,8 +246,6 @@ jobs:
             exit 0
           fi
           cat "$out/guard.txt"
-          bun run check
-          bun run build
           cp bun.lock "$out/bun.lock"
           echo "state=fixed" >>"$GITHUB_OUTPUT"
       - name: Hand the fixed lockfile to the verify job
@@ -282,6 +289,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          # A cached bun could have been saved by code in another job.
+          no-cache: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: bun-autofix
@@ -348,7 +357,7 @@ jobs:
           {
             echo "### bun advisory fix ready to commit (checked, not committed) — frontend-autofix-verify"
             echo
-            echo "\`bun audit fix\` cleared $(wc -l <"$HANDOFF/fixed.txt" | tr -d ' ') advisories; $(wc -l <"$HANDOFF/remaining.txt" | tr -d ' ') remain (human required). This job re-checked the lockfile without running any dependency code: no package.json change, every change inside the advisory packages' dependency closure and off @tauri-apps/*, every changed entry's dependency lists and integrity equal to the npm registry's, every new release at least 3 days old except each fix's lowest safe release. svelte-check and the production build passed in the fix job."
+            echo "\`bun audit fix\` cleared $(wc -l <"$HANDOFF/fixed.txt" | tr -d ' ') advisories; $(wc -l <"$HANDOFF/remaining.txt" | tr -d ' ') remain (human required). This job re-checked the lockfile without running any dependency code: no package.json change, every change inside the advisory packages' dependency closure and off @tauri-apps/*, every changed entry's dependency lists and integrity equal to the npm registry's, every new release at least 3 days old except each fix's lowest safe release. No package code ran in this lane; svelte-check and the build run in the PR that commits it."
             echo
             echo "To take it, from the repo root (then commit it signed, as a normal PR):"
             echo '```sh'
