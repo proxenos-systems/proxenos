@@ -5575,7 +5575,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   moving one kind to the front, and fallback happens ONLY before readiness,
   under ONE deadline and ONE sheet permit, the row naming the factor that
   answered `ready`. A factor's PIN never reaches proxd and never touches disk
-  (ADR 0034's custody consequence names the two crash-report exceptions).
+  (ADR 0034's custody consequence names the two crash-report exceptions and
+  the APDU-tracing one).
   Helpers are resolved by kind beside proxd, never from `PATH`, the
   environment or a flag; every factor is user-verified at ENDPOINT scope (a
   YubiKey PIN + touch at the seat, Touch ID at the seat). Format 1 is
