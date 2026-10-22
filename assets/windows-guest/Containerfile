@@ -76,6 +76,8 @@ RUN apt-get update \
         curl \
         git \
         e2fsprogs \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
+      ge 20250419+deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 
 # Node.js 24 LTS runtime from the donor stage: the `node` binary plus the
@@ -92,6 +94,15 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Bun runtime from the donor stage — a single binary at /usr/local/bin/bun,
 # mirroring the macOS/Linux guests.
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+
+# eMudhra distrust (CVE-2026-111943): fail the build if the system store,
+# Node's bundled roots or Bun's still trust a distrusted root, or if Node is
+# below 24.22.1. The script is shared by all four guest images; build.sh
+# stages it into the build context. The apt step above refuses a
+# ca-certificates older than 20250419+deb13u1 (DSA-6572-1), which also keeps
+# a host from replaying an apt layer cached before the fix.
+COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
 
 # The static-pie x86_64-musl entrypoint, staged into the build context by
 # build.sh from target/x86_64-unknown-linux-musl/release/.

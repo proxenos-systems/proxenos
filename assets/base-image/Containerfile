@@ -91,6 +91,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git wget bash openssh-client \
       tmux ncurses-term \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
+      ge 20250419+deb13u1 \
  && apt-get clean
 
 # Aggressive cleanup. The savings: ~10-15 MB compressed depending on
@@ -130,6 +132,15 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Bun runtime from the donor stage — a single binary at
 # /usr/local/bin/bun (no module tree to recreate, unlike Node).
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+
+# eMudhra distrust (CVE-2026-111943): fail the build if the system store,
+# Node's bundled roots or Bun's still trust a distrusted root, or if Node is
+# below 24.22.1. The script is shared by all four guest images; build.sh
+# stages it into the build context. The apt step above refuses a
+# ca-certificates older than 20250419+deb13u1 (DSA-6572-1), which also keeps
+# a host from replaying an apt layer cached before the fix.
+COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
 
 # Git's SSH transport must be runnable in the cleaned runtime image.
 RUN ssh -V

@@ -96,6 +96,13 @@ fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str)
         "cargo:rerun-if-changed={}",
         asset_dir.join("build.sh").display()
     );
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_dir
+            .join("assets")
+            .join("guest-trust-check.sh")
+            .display()
+    );
 
     let artifact = "proxenos-base-image.tar.zst";
 
@@ -156,6 +163,13 @@ fn build_macos_guest_image(workspace_dir: &Path, out_dir: &Path, target_os: &str
     println!(
         "cargo:rerun-if-changed={}",
         asset_dir.join("build.sh").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_dir
+            .join("assets")
+            .join("guest-trust-check.sh")
+            .display()
     );
 
     let artifact = "proxenos-macos-guest.tar.zst";
@@ -218,6 +232,13 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
         "cargo:rerun-if-changed={}",
         asset_dir.join("build.sh").display()
     );
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_dir
+            .join("assets")
+            .join("guest-trust-check.sh")
+            .display()
+    );
 
     let artifact = "proxenos-windows-guest.tar.zst";
 
@@ -267,6 +288,13 @@ fn build_firecracker_guest_image(workspace_dir: &Path, out_dir: &Path, _target_o
     for f in ["Containerfile", "build.sh", "build-kernel.sh"] {
         println!("cargo:rerun-if-changed={}", asset_dir.join(f).display());
     }
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_dir
+            .join("assets")
+            .join("guest-trust-check.sh")
+            .display()
+    );
 
     let artifact = "proxenos-firecracker-guest.tar.zst";
 
