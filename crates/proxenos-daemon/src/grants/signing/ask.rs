@@ -26,8 +26,8 @@
 //! the sheet's names from the daemon's records (P6-24) — reads only;
 //!    withdrawal, then the deadline, above them — nothing spent
 //! readiness (`ready`) — a fault spends nothing (review F1); the candidates
-//!    in order, the next only after a fault (gortyn/7.3, P7-17; DARK until
-//!    the security review: one candidate, `SELECTION`)
+//!    in order, the next only after a fault (gortyn/7.3, P7-17; `SELECTION`,
+//!    Live since gortyn/7.5)
 //! withdrawal / deadline again — nothing spent
 //! the fresh spend-last call (Q04) — NEVER cancelled: withdrawal and deadline
 //!    are retained and read after it; its own result first (R2-Q03)
@@ -95,8 +95,8 @@ pub(crate) struct Approvals {
     factors_dir: PathBuf,
     /// `[approval] prefer_factor`: the kind tried first (decision 16).
     prefer_factor: Option<FactorKind>,
-    /// Whether the ask routes the ordered selection (gortyn/7.3) or keeps
-    /// the first enrolled factor ([`SELECTION`]).
+    /// Whether the ask routes the ordered selection (gortyn/7.3; production
+    /// since gortyn/7.5) or keeps the first enrolled factor ([`SELECTION`]).
     selection: Selection,
     /// The daemon's own uid: the only owner an enrollment is trusted from.
     uid: u32,
@@ -185,7 +185,8 @@ impl Approvals {
 
     /// The factors one ask tries, in order, from the ONE enrollment read the
     /// ask made (never re-read between tries: a file written mid-ask is no
-    /// candidate). Dark: today's — the first by file name, alone.
+    /// candidate). Live: [`ordered`]. Dark (the rollback): the first by file
+    /// name, alone.
     fn candidates<'a>(
         &self,
         enrolled: &'a [(Enrollment, &'a Path)],
@@ -264,25 +265,26 @@ const NEVER_CLOSED: &str = "the approval semaphores are never closed";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Selection {
     /// One try, the first enrolled factor by file name; `prefer_factor` read
-    /// and logged, not routed.
-    Dark,
-    /// The ordered candidates, the next tried only after a failure before
-    /// `ready`, inside the one deadline and the one sheet permit.
+    /// and logged, not routed. Kept as the review's rollback: flipping
+    /// [`SELECTION`] back restores phase-6's choice in one line.
     #[cfg_attr(
         not(test),
         expect(
             dead_code,
-            reason = "DARK: only the rigs route it until gortyn/7.5 flips `SELECTION`"
+            reason = "the rollback value: only the rigs route it since gortyn/7.5 flipped `SELECTION`"
         )
     )]
+    Dark,
+    /// The ordered candidates, the next tried only after a failure before
+    /// `ready`, inside the one deadline and the one sheet permit.
     Live,
 }
 
 /// THE switch the gortyn/phase-7 security review clears (decision 10): the
-/// selection lands DARK — routed only by the rigs (`Approvals::scaled`) — and
-/// gortyn/7.5 flips this line to `Live` once the review's dispositions land.
-/// Pinned by `the_production_selection_is_dark_until_the_review`.
-pub(crate) const SELECTION: Selection = Selection::Dark;
+/// selection landed DARK — routed only by the rigs (`Approvals::scaled`) — and
+/// gortyn/7.5 flipped this line to `Live` once the review's dispositions
+/// landed. Pinned by `the_production_selection_is_live_after_the_review`.
+pub(crate) const SELECTION: Selection = Selection::Live;
 
 /// A factor kind's place in the default order: native first (decision 5,
 /// Q13) — a native factor cannot be present by accident; a plugged-in token
@@ -1279,8 +1281,8 @@ where
 
 // The ask's tables against the rig's fake helpers. Compiled three times: here
 // with ONE enrolled factor (Touch ID's); in `two_factor` with a YubiKey factor
-// enrolled beside it under the production `Dark` selection, Touch ID
-// answering; in `token_first` with the same two, `Live` and
+// enrolled beside it under the production selection (`Live`, native first),
+// Touch ID answering; in `token_first` with the same two, `Live` and
 // `prefer_factor = "yubikey_piv"`, the YubiKey answering (gortyn/7.3, P7-19).
 // Tables that fix their own enrolled set sit under `one_factor_only!` and run
 // once.

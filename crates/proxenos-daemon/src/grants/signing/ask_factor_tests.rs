@@ -855,12 +855,12 @@ async fn two_failures_before_ready_hand_the_ask_to_the_third_factor() {
     );
 }
 
-/// Decision 10: the production path is DARK until the security review clears
-/// — `Approvals::new` takes [`SELECTION`], and it is `Dark`. gortyn/7.5 flips
-/// the constant, and this pin with it.
+/// Decision 10: the production path was DARK until the security review
+/// cleared; gortyn/7.5 flipped it — `Approvals::new` takes [`SELECTION`], and
+/// it is `Live`.
 #[test]
-fn the_production_selection_is_dark_until_the_review() {
-    assert_eq!(SELECTION, Selection::Dark);
+fn the_production_selection_is_live_after_the_review() {
+    assert_eq!(SELECTION, Selection::Live);
     let approvals = Approvals::new(
         &crate::approval::Settings {
             timeout_secs: 30,
@@ -870,7 +870,7 @@ fn the_production_selection_is_dark_until_the_review() {
         Path::new("/state"),
         501,
     );
-    assert_eq!(approvals.selection, Selection::Dark);
+    assert_eq!(approvals.selection, Selection::Live);
     assert_eq!(approvals.prefer_factor, Some(FactorKind::YubikeyPiv));
 }
 
