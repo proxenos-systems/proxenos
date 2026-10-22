@@ -22,9 +22,12 @@ Results:
 - (a) `* hard core 0` alone: the manager and a user unit read hard 0.
 - (d) a user line `m74probe hard core 1` wins over `* hard core 0` in EVERY order: placed
   before it (run 1), after it in the same file, and in a later limits.d file (run 3, d1/d2:
-  1024 bytes each; d3, the user line's file first, the control: 1024). Run 1's order alone
-  could not tell priority from first-match; run 3's `*`-first orders can (first-match would
-  read 0), so pam_limits ranks the user line above `*` whatever the file order.
+  1024 bytes each; d3, the user line's file first: 1024). Each order rules out one
+  alternative: the `*`-first orders (d1, d2) rule out first-match-wins (it would read 0), and
+  the user-line-first orders (run 1, d3) rule out last-match-wins (it would read 0). Only
+  priority explains all four, so pam_limits ranks the user line above `*` whatever the file
+  order. (Run 3's script header calls `*`-first the order that discriminates; d3 discriminates
+  too, against last-match.)
 - (b) adding the user line changes nothing until the user manager restarts (still 0); after
   `systemctl restart user@1001.service` (lingering): 1024. Run 2, the logout route: lingering
   off with no session left, the manager went inactive; started fresh (lingering on, as the next

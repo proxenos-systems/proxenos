@@ -396,10 +396,11 @@ Check these in order.
    logged: it is in that ask's audit row, as `factor_failure` beside
    `approval_failed` (`token_absent`, `token_busy`, `smartcard_unavailable`,
    `session_locked`, `pin_required`, `pin_blocked` or `key_invalidated`).
-   `helper_unavailable` before the prompt means the helper could not read
-   the factor file, could not lower its own core limit, or got an answer from
-   the YubiKey it does not expect:
-   check the file (proxd's startup log names an unusable one), unplug and
-   replug the key, and if it persists, enroll again with `--replace`.
+   `helper_unavailable` before the prompt means proxd could not run the
+   helper or got no proper answer from it (the helper is missing beside
+   proxd, crashed, or could not lower its own core limit), or the YubiKey
+   answered something the helper does not expect. Check that the helper is
+   there (`selfhost status`, or `<state_dir>/bin/proxenos-factor` for the
+   Linux app), then unplug and replug the key.
 4. **Is enforcement `on`, and may the sandbox ask?** See the Touch ID
    runbook's [Postures](touch-id-approval.md#postures).
