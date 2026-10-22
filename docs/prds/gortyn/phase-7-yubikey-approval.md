@@ -819,8 +819,10 @@ LEAF decoded through the linked `proxenos-factor-ffi` staticlib, the
 issuer stored as given, decision 18; the keychain-read public key must
 equal the decoded one; the FFI is the only attestation parser — no X.509
 in Swift; raw APDUs only on a G4 pass, for the GET METADATA /
-GET SERIAL cross-check and nothing else — decision 3): `SecItemCopyMatching` with
-`kSecAttrTokenID` for the slot's key,
+GET SERIAL cross-check and nothing else — decision 3): `SecItemCopyMatching` over
+every token's keys, matched by the enrolled public key (CryptoTokenKit names a
+PIV token by its CHUID GUID, not the serial; the code security review's S19),
+for the slot's key,
 `SecKeyCreateSignature` (the system PIN dialog); the Swift enrollment
 reader gains format 2 (today's `readEnrollment`, `main.swift:198-202`,
 requires `blob_hex` and `domain_state_hash_hex` and finishes
@@ -908,8 +910,11 @@ file-only like `timeout_secs` (no flag, no env), default absent.
 
 **Operator surface:** `docs/user/yubikey-approval.md` (the runbook: ykman
 generation ONCE per key, pcscd + the polkit rule, `enroll` at each seat,
-`prefer_factor`, two keys at a seat, one key at many seats, recovery),
-beside `docs/user/touch-id-approval.md`.
+`prefer_factor`, two keys at a seat, one key at many seats, recovery, and
+the hard-core-limit-0 warning's remedy: a `<user> hard core 1` line for
+proxd's user and the user manager's restart, measured at 7.4,
+`results/transcripts/M7.4-core-limit-odin.txt`), beside
+`docs/user/touch-id-approval.md`.
 
 ## Additivity: the paper walk (re-walked from phase-6's table)
 
