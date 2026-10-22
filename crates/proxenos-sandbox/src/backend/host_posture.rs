@@ -1115,6 +1115,10 @@ mod tests {
         assert!(m.contains("allowing `userns`"), "{m}");
         assert!(m.contains("assets/apparmor/proxd"), "{m}");
         assert!(
+            m.contains("`usr/share/proxenos/apparmor/proxd` inside the AppImage"),
+            "{m}"
+        );
+        assert!(
             m.contains("userns=0, which lifts it for every user's processes"),
             "{m}"
         );

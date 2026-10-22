@@ -245,12 +245,40 @@ fn deploy_apparmor_profile(proxd_source: &Path, stable: &Path) -> Result<(), App
         },
         None => None,
     };
-    // A bundle with a template whose fill this path cannot take still
-    // removes the stale copy, then says why no profile was written.
-    let refused = template.is_some();
-    let filled = template
-        .zip(resolved)
-        .and_then(|(t, stable)| apparmor_profile_for(&t, &stable));
+    // Fill only when the path as given (what proxd's hint quotes) AND its
+    // resolved form (what AppArmor attaches to) are both plain. A refusal
+    // still removes the stale copy, then says which path was refused.
+    let plain_set = "[A-Za-z0-9/._+- ]";
+    let (filled, refusal) = match (template, resolved) {
+        (None, _) => (None, None),
+        (Some(_), None) => (
+            None,
+            Some(format!("{} cannot be resolved", stable.display())),
+        ),
+        (Some(t), Some(real)) => {
+            match (
+                apparmor_profile_for(&t, stable),
+                apparmor_profile_for(&t, &real),
+            ) {
+                (Some(_), Some(text)) => (Some(text), None),
+                (None, _) => (
+                    None,
+                    Some(format!(
+                        "{} holds a character outside {plain_set}",
+                        stable.display()
+                    )),
+                ),
+                (Some(_), None) => (
+                    None,
+                    Some(format!(
+                        "{} resolves to {}, which holds a character outside {plain_set}",
+                        stable.display(),
+                        real.display()
+                    )),
+                ),
+            }
+        }
+    };
     match filled {
         Some(text) => {
             let dir = profile
@@ -298,15 +326,8 @@ fn deploy_apparmor_profile(proxd_source: &Path, stable: &Path) -> Result<(), App
                     ));
                 }
             }
-            if refused {
-                return Err(AppError::local(
-                    "io",
-                    format!(
-                        "{} cannot be resolved or holds a character outside \
-                         [A-Za-z0-9/._+- ]; no profile written",
-                        stable.display()
-                    ),
-                ));
+            if let Some(why) = refusal {
+                return Err(AppError::local("io", format!("{why}; no profile written")));
             }
         }
     }
@@ -862,9 +883,13 @@ mod tests {
         std::fs::write(&odd_profile, b"stale").unwrap();
         deploy_bundled_copies(&proxd, &odd).unwrap();
         assert!(odd.exists());
+        let refused = deploy_apparmor_profile(&proxd, &odd)
+            .expect_err("a refused path is reported, not silent")
+            .message;
         assert!(
-            deploy_apparmor_profile(&proxd, &odd).is_err(),
-            "a refused path is reported, not silent"
+            refused.contains(&odd.display().to_string())
+                && refused.contains("holds a character outside [A-Za-z0-9/._+- ]"),
+            "{refused}"
         );
         assert!(
             !odd_profile.exists(),

@@ -92,19 +92,22 @@ pub(crate) fn sandbox(mode: Option<ModeArg>) -> Result<()> {
                 None => anyhow::bail!("cannot read the real uid from /proc/self/status"),
             },
         };
-        let (report, refused) = render(
-            &host_posture::classify(&host_posture::probe::host_facts(root)),
-            source,
-        );
+        let posture = host_posture::classify(&host_posture::probe::host_facts(root));
+        let (report, refused) = render(&posture, source);
         print!("{report}");
         println!(
             "  note: the session bus and `busctl` are probed from THIS shell's environment; \
              a systemd unit's environment can differ (proxd logs its own view at startup)."
         );
-        println!(
-            "  note: proxd judges its own AppArmor label at startup and at each create; this \
-             report cannot read it, so its AppArmor WARN stays after you load the profile."
-        );
+        if posture
+            .residuals
+            .contains(&host_posture::Residual::UsernsPresumedRestricted)
+        {
+            println!(
+                "  note: proxd judges its own AppArmor label at startup and at each create; this \
+                 report cannot read it, so its AppArmor WARN stays after you load the profile."
+            );
+        }
         if refused {
             anyhow::bail!("container sandbox tier unavailable in this mode");
         }

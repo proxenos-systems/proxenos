@@ -727,7 +727,7 @@ impl NativeLinuxBackend {
                             // the AppArmor userns restriction a libcontainer failure
                             // is most likely that restriction, and `internal` would
                             // reach the client as a bare "internal error". Refuse
-                            // `unavailable` with the hedged cause and both fixes,
+                            // `unavailable` with the hedged cause and its fixes,
                             // logging the full libcontainer error. Where the swap
                             // presumption ALSO fired, both likely causes are named:
                             // neither is proof, so neither may hide the other.
@@ -2113,6 +2113,11 @@ mod tests {
                     assert_eq!(m.contains(&install), profile_present, "{name}: {m}");
                     assert_eq!(
                         m.contains("assets/apparmor/proxd"),
+                        !profile_present,
+                        "{name}: {m}"
+                    );
+                    assert_eq!(
+                        m.contains("usr/share/proxenos/apparmor/proxd"),
                         !profile_present,
                         "{name}: {m}"
                     );
