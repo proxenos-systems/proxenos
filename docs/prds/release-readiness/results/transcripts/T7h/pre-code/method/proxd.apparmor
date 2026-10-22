@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+abi <abi/5.0>,
+include <tunables/global>
+
+@{proxd_paths}=/{usr/,usr/local/}bin/proxd @{HOME}/.local/share/proxenos/bin/proxd
+
+profile proxd @{proxd_paths} flags=(unconfined) {
+  userns,
+
+  include if exists <local/proxd>
+}

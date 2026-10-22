@@ -1,0 +1,11 @@
+## control 2026-10-21T21:24:20Z
+profile-removed
+Running as unit: proxd-rr0278.service; invocation ID: 7587e7a85ada42e2a46754b2825aafbc
+proxd pid=28959 label=unconfined
+-- C1 again, sysctl=1, unprofiled
+code=unavailable
+kernel.apparmor_restrict_unprivileged_userns = 0
+-- sysctl=0, unprofiled
+all_steps_ok": true
+kernel.apparmor_restrict_unprivileged_userns = 1
+-- sysctl back to 1

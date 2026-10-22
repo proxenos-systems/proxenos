@@ -1,0 +1,22 @@
+# owed/release-readiness/t7/20 — the startup caveat names a profile file that may not exist
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** low
+> **Owed-because:** second-opinion
+> **Filed:** 2026-10-21 — release-readiness 0278, review round 1 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: file it as owed)
+
+## The gap
+
+The startup and doctor caveat (`Residual::UsernsPresumedRestricted::describe`, host_posture.rs)
+tells the user to `sudo install -m 0644 <state_dir>/apparmor/proxd …` whether or not that file
+exists. It does not exist for an external proxd (deb, `/usr/bin`), a custom `--state-dir`, or a
+stable path the app's fill refuses, so the printed `install` line fails there. The create-failure
+hint already checks for the file (`apparmor_likely_cause(…, profile)`) and names
+`assets/apparmor/proxd` instead.
+
+## Candidate fix
+
+Give the startup line the same file check the create hint has (the doctor cannot see proxd's state
+dir and keeps the generic text), and print the real path, quoted, as the create hint does: today
+the caveat prints an unquoted `<state_dir>` placeholder. The caveat's text is operator-approved wording, so the fix is a
+wording change for the operator.

@@ -381,6 +381,7 @@ impl NativeLinuxBackend {
             HostFacts {
                 userns_clone_disabled,
                 apparmor_restricts_userns,
+                apparmor_label: host_posture::probe::own_apparmor_label(),
                 session_bus: host_posture::probe::session_bus(),
                 busctl: host_posture::probe::busctl(),
                 max_user_namespaces_zero: host_posture::probe::max_user_namespaces_zero(),
@@ -726,7 +727,7 @@ impl NativeLinuxBackend {
                             // the AppArmor userns restriction a libcontainer failure
                             // is most likely that restriction, and `internal` would
                             // reach the client as a bare "internal error". Refuse
-                            // `unavailable` with the hedged cause and both fixes,
+                            // `unavailable` with the hedged cause and its fixes,
                             // logging the full libcontainer error. Where the swap
                             // presumption ALSO fired, both likely causes are named:
                             // neither is proof, so neither may hide the other.
@@ -738,7 +739,12 @@ impl NativeLinuxBackend {
                                 );
                                 SandboxError::TierUnavailable(format!(
                                     "{}{note}",
-                                    host_posture::apparmor_likely_cause(true)
+                                    host_posture::apparmor_likely_cause(
+                                        true,
+                                        Some(self.state_dir.join("apparmor/proxd"))
+                                            .filter(|p| p.is_file())
+                                            .as_deref(),
+                                    )
                                 ))
                             } else {
                                 SandboxError::Backend(format!("{detail}{note}"))
@@ -1885,6 +1891,7 @@ mod tests {
             cgroup_v2: true,
             userns_clone_disabled: false,
             apparmor_restricts_userns: false,
+            apparmor_label: host_posture::AppArmorLabel::Unconfined,
             session_bus: true,
             busctl: true,
             max_user_namespaces_zero: false,
@@ -2052,13 +2059,35 @@ mod tests {
     /// fails inside libcontainer (here: the fixture has no base image), the
     /// client gets `unavailable` with the hedged AppArmor cause, not
     /// `internal`, and the half-built sandbox is unwound as before. Without
-    /// the restriction the same failure stays `Backend` (`internal`).
+    /// the restriction, or under the shipped AppArmor profile (future/0278),
+    /// the same failure stays `Backend` (`internal`).
     #[tokio::test]
     async fn a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause() {
-        for (restricted, name) in [(true, "R6a"), (false, "R2")] {
+        use host_posture::AppArmorLabel::{Other, Shipped, Unconfined};
+        // (sysctl set, proxd's label, the app's profile file present, relabelled)
+        let rows = [
+            (true, Unconfined, false, true, "R6a"),
+            (
+                true,
+                Unconfined,
+                true,
+                true,
+                "R6a, the app wrote the profile",
+            ),
+            (false, Unconfined, false, false, "R2"),
+            (true, Shipped, true, false, "R6a under the shipped profile"),
+            (true, Other, false, true, "R6a under another profile"),
+        ];
+        for (restricted, apparmor_label, profile_present, relabelled, name) in rows {
             let (mut backend, tmp, _store, pass, user, session, _cap) = teardown_fixture().await;
+            let profile = tmp.path().join("apparmor/proxd");
+            if profile_present {
+                std::fs::create_dir_all(profile.parent().unwrap()).unwrap();
+                std::fs::write(&profile, b"profile proxd {}").unwrap();
+            }
             Arc::get_mut(&mut backend).expect("sole owner").pinned_facts = Some(HostFacts {
                 apparmor_restricts_userns: restricted,
+                apparmor_label,
                 ..capable_host()
             });
             let err = backend
@@ -2072,12 +2101,25 @@ mod tests {
                 )
                 .await
                 .expect_err("no base image: libcontainer must fail");
-            match (&err, restricted) {
+            match (&err, relabelled) {
                 (SandboxError::TierUnavailable(m), true) => {
                     assert!(m.contains("likely cause"), "{name}: {m}");
                     assert!(
                         m.contains("kernel.apparmor_restrict_unprivileged_userns=1"),
                         "{m}"
+                    );
+                    // The hint names the app's profile file only when it exists.
+                    let install = format!("sudo install -m 0644 '{}'", profile.display());
+                    assert_eq!(m.contains(&install), profile_present, "{name}: {m}");
+                    assert_eq!(
+                        m.contains("assets/apparmor/proxd"),
+                        !profile_present,
+                        "{name}: {m}"
+                    );
+                    assert_eq!(
+                        m.contains("usr/share/proxenos/apparmor/proxd"),
+                        !profile_present,
+                        "{name}: {m}"
                     );
                 }
                 (SandboxError::Backend(_), false) => {}

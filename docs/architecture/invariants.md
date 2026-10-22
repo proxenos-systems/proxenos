@@ -1105,8 +1105,9 @@ See also `docs/architecture/sandboxing.md`,
   where a probed prerequisite for its mode is missing refuses `create` with
   `unavailable` naming the fix, before anything is allocated
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
-  failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
-  causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
+  failed create instead (`host_posture::apparmor_likely_cause`) unless proxd runs
+  under the profile Proxenos ships (its label exactly `proxd (unconfined)`,
+  future/0278), and unprobed causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
   ADR 0038).** Without `allow_container = true` under `[sandbox]` in
   `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
   shared registry door, after the capability checks, naming the key, the file and
@@ -3151,7 +3152,12 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   directories (a flat older install keeps `bin/firecracker-<sha>` behind an
   alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
-  daemon and the doctor). `/dev/kvm` stays the seat's.
+  daemon and the doctor). `/dev/kvm` stays the seat's. The AppImage also carries
+  the AppArmor profile template for proxd (`usr/share/proxenos/apparmor/proxd`,
+  future/0278); `deploy_unit` writes it, filled in with the stable proxd's own
+  resolved path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
+  outside [A-Za-z0-9/._+- ] gets none; a stale copy is removed). Nothing installs
+  it under /etc.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
