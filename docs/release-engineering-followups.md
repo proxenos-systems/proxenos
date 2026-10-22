@@ -889,6 +889,12 @@ links here rather than carrying the detail inline.
   a hijack that long to be noticed first. bun: `app/bunfig.toml`
   `minimumReleaseAge = 259200` gates every resolve, including the autofix's
   `bun audit fix`, which still applies the advisory's own fixed release.
+  The setting never rejects a lockfile, so the autofix's commit job also
+  runs `scripts/advisories/bun-lock-age.ts` before minting the token: every
+  entry the fix adds must be at least 3 days old by the registry's publish
+  time, except the packages its own recomputed delta lists as fixed. A
+  person's `bun.lock` change gets the setting only
+  (`owed/release-readiness/t9/15`).
   Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every
   PR. Any crates.io package the PR adds to a checked-in `Cargo.lock` must be
   at least 3 days old by crates.io's `created_at`, or be listed as an

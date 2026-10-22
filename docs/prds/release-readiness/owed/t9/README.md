@@ -32,7 +32,7 @@
 
 **[14](./14-no-age-gate-on-in-sandbox-harness-installs.md)** no minimum package age on installs a harness makes inside its sandbox — Owed · design-input · later-phase.
 
-<!-- owed/release-readiness/t9/15: unfiled -->
+**[15](./15-no-ci-age-check-on-human-bun-lock-edits.md)** no CI age check on a bun.lock change a person makes — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/16: unfiled -->
 

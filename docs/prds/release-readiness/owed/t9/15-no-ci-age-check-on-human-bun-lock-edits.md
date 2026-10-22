@@ -1,0 +1,21 @@
+# owed/release-readiness/t9/15 — no CI age check on a bun.lock change a person makes
+> **Status:** Owed
+> **Kind:** hardening
+> **Owed-because:** later-phase
+> **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
+
+## The gap
+
+The package-age rule (3 days in every ecosystem, operator ruling 2026-10-21) is enforced for bun in
+two places: `app/bunfig.toml`'s `minimumReleaseAge` steers every resolve, and the advisories lane's
+commit job runs `scripts/advisories/bun-lock-age.ts` over the bot's own lockfile before it mints the
+App token. A `bun.lock` change in a person's PR gets only the first: a resolve that skips the setting
+(another bun version, `--minimum-release-age=0`) or a hand edit can add a fresh release, and only
+review would catch it. Cargo's twin of this check runs on every PR
+(`scripts/check-cargo-lock-age.sh`).
+
+## Candidate fix
+
+A CI step on PRs that touch `app/bun.lock`: `bun-lock-age.ts` against the merge commit's first
+parent, with an exceptions file in the Cargo check's shape (`name@version GHSA-…`) for an advisory's
+fixed release, since a person's PR has no recomputed audit delta to exempt it.

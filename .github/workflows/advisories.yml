@@ -256,7 +256,8 @@ jobs:
     # no bun install, no build — bun here only executes this repo's own
     # scripts and `bun audit`, which reads bun.lock without installing. It
     # trusts nothing from the fix job but the lockfile bytes: the advisory
-    # list, the narrow-closure guard and the strict-reduction re-audit are recomputed
+    # list, the narrow-closure guard, the strict-reduction re-audit and the
+    # package-age check (scripts/advisories/bun-lock-age.ts) are recomputed
     # from its own checkout before the token is minted.
     #
     # The commit goes through the GitHub API (scripts/advisories/
@@ -319,6 +320,12 @@ jobs:
           scripts/advisories/audit-delta.sh "$HANDOFF/audit-before.json" "$HANDOFF/audit-after.json" | tee "$HANDOFF/delta.txt"
           grep '^fixed: ' "$HANDOFF/delta.txt" | sed 's/^fixed: //' >"$HANDOFF/fixed.txt"
           { grep '^remaining: ' "$HANDOFF/delta.txt" || true; } | sed 's/^remaining: //' >"$HANDOFF/remaining.txt"
+          # Every package entry the fix adds is at least 3 days old (operator
+          # ruling 2026-10-21), except the packages this delta lists as
+          # fixed. bunfig's minimumReleaseAge only steers a resolve; this
+          # rejects a lock from a fix job that skipped or subverted it.
+          # shellcheck disable=SC2046 # package names hold no spaces
+          bun scripts/advisories/bun-lock-age.ts app/bun.lock "$HANDOFF/bun.lock" $(cut -d' ' -f1 "$HANDOFF/fixed.txt" | sort -u)
       - name: Mint the app installation token
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2

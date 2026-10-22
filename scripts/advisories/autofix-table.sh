@@ -4,7 +4,8 @@
 #
 # The table over the advisories lane's frontend-autofix scripts: the signed
 # commit path (signed-commit.sh) against a fake `gh`, bun-lock-guard.ts
-# against synthetic lockfiles, and audit-delta.sh against synthetic audits.
+# against synthetic lockfiles, audit-delta.sh against synthetic audits, and
+# bun-lock-age.ts against a file:// fake registry.
 # Each row discriminates a failure the lane must not have: an unsigned or
 # mis-parented commit reaching the standing branch, a reset that touches the
 # branch before the commit is Verified, a stale base committed over, a wide
@@ -224,6 +225,46 @@ row "delta: the fix adds an advisory (while fixing others) -> exit 4, no PR" d_n
 row "delta: an advisory on a different package counts as new -> exit 4" d_moved
 row "delta: an empty audit file is never read as clean -> exit 2" d_empty
 row "delta: a non-object audit output -> exit 2" d_garbled
+
+# ---- bun-lock-age.ts against a file:// fake registry --------------------
+AGE="$PWD/scripts/advisories/bun-lock-age.ts"
+NOW=1792929600 # 2026-10-26T12:00:00Z
+mkdir -p "$T/npm"
+packument() { # packument <name> <version>=<seconds before NOW>...
+  local name="$1"; shift
+  local f="$T/npm/${name//\//%2f}"
+  jq -n --argjson now "$NOW" '{time: ($ARGS.positional | map(split("=") | {key: .[0], value: (($now - (.[1] | tonumber)) | todateiso8601)}) | from_entries)}' --args "$@" >"$f"
+}
+packument devalue 5.9.0=$((400 * 86400)) 5.9.3=$((10 * 86400)) 5.9.4=$((1 * 86400))
+packument dompurify 3.4.13=$((400 * 86400)) 3.4.16=$((3600))
+packument trusted-helper 1.0.0=$((3 * 86400)) 1.0.1=$((3 * 86400 - 1))
+age() { NOW_EPOCH="$NOW" NPM_REGISTRY="file://$T/npm" "$BUN" "$AGE" "$T/base.lock" "$@"; }
+a_old() { lock "$T/a.lock" 5.9.3 3.4.13 && age "$T/a.lock" >"$T/g.out" && grep -qx "OK    devalue@5.9.3 — published 10 d ago" "$T/g.out"; }
+a_young() { lock "$T/a.lock" 5.9.4 3.4.13 && refuses "FAIL  devalue@5.9.4 — published 24 h ago, under the 72 h minimum" age "$T/a.lock"; }
+a_exempt() { lock "$T/a.lock" 5.9.3 3.4.16 && age "$T/a.lock" dompurify >"$T/g.out" &&
+  grep -qx "OK    dompurify@3.4.16 — an advisory package this fix clears, exempt" "$T/g.out"; }
+a_not_exempt() { lock "$T/a.lock" 5.9.3 3.4.16 && refuses "FAIL  dompurify@3.4.16 — published 1 h ago" age "$T/a.lock" devalue; }
+a_boundary() { DP_EXTRA_DEP=', "trusted-helper": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
+  '"trusted-helper": ["trusted-helper@1.0.0", "", {}, "sha512-G=="],' && age "$T/a.lock" >"$T/g.out" &&
+  grep -qx "OK    trusted-helper@1.0.0 — published 3 d ago" "$T/g.out"; }
+a_boundary_minus() { DP_EXTRA_DEP=', "trusted-helper": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
+  '"trusted-helper": ["trusted-helper@1.0.1", "", {}, "sha512-G=="],' && refuses "FAIL  trusted-helper@1.0.1 — published 71 h ago" age "$T/a.lock"; }
+a_no_answer() { DP_EXTRA_DEP=', "ghost": "^1.0.0"' lock "$T/a.lock" 5.9.0 3.4.13 \
+  '"ghost": ["ghost@1.0.0", "", {}, "sha512-H=="],' && refuses "FAIL  ghost@1.0.0 — no publish time" age "$T/a.lock"; }
+a_no_version() { lock "$T/a.lock" 5.9.2 3.4.13 && refuses "FAIL  devalue@5.9.2 — the registry lists no publish time for 5.9.2" age "$T/a.lock"; }
+a_off_registry() { DP_REG="https://evil.example/dompurify.tgz" lock "$T/a.lock" 5.9.0 3.4.16 &&
+  refuses "FAIL  dompurify@3.4.16 — not a default-registry entry" age "$T/a.lock"; }
+a_unchanged() { age "$T/base.lock" >"$T/g.out" && grep -qx "OK    no package entry added" "$T/g.out"; }
+row "age: a 10-day-old release added -> pass" a_old
+row "age: a 1-day-old release added -> refused" a_young
+row "age: a 1-hour-old release of a package the delta lists as fixed -> exempt" a_exempt
+row "age: the exemption is per package (another fixed package exempts nothing here) -> refused" a_not_exempt
+row "age: exactly the minimum -> pass" a_boundary
+row "age: one second under the minimum -> refused" a_boundary_minus
+row "age: no registry answer -> refused (never passes on a missing answer)" a_no_answer
+row "age: the registry has no time for that version -> refused" a_no_version
+row "age: an added entry off the default registry -> refused" a_off_registry
+row "age: nothing added -> pass, says so" a_unchanged
 
 if [ "$fails" != 0 ]; then echo "$fails row(s) FAILED"; exit 1; fi
 echo "all rows passed"
