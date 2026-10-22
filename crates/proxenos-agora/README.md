@@ -51,13 +51,16 @@ each member cert against this box's clock. That check refuses:
 
 A clock far behind, such as a boot that reads 1970 before time sync, drops
 every member at the boot install for the ceiling. Like a seat, agora heals
-that on its own: each sweep tick re-verifies the installed bytes once the
-clock would admit a dropped cert, so the members return within one
-`sweep_secs` (agora's top-level config key, default 2 s, clamped ≥ 1) of the
-clock syncing.
+that on its own for certs minted with `not_before = 0`, as Root mints them:
+each sweep tick re-verifies the installed bytes once the clock would admit a
+dropped cert, so the members return within one `sweep_secs` (agora's
+top-level config key, default 2 s, clamped ≥ 1) of the clock syncing. A cert
+with a later `not_before` is dropped as not yet valid at such a clock, and
+that does not heal.
 
 A clock far ahead drops every member as expired instead, and that does not
-heal. No member can deliver a fix, because every member channel into it is
+heal. The same holds for a forward step while a ceiling heal is pending: the
+heal rebuilds at the stepped clock, as a restart at that clock would. No member can deliver a fix, because every member channel into it is
 membership-gated: the coordinator closes a non-member, and a boot-seeded slot
 never warms. Recovery from a clock that was ahead is one of two things:
 - restart agora once the clock is synced;

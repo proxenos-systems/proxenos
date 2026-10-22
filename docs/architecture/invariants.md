@@ -4521,7 +4521,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   per source — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
-  the chain never under-reports silently. Two of the three sources are
+  the chain never under-reports silently. The one exception is a refused
+  same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
+  T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
+  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
   `Publish` per stream) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a

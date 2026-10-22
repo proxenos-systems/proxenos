@@ -75,7 +75,8 @@ only cross-cutting rules.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
+  a refused re-evaluate's row is bounded by its per-epoch latch instead).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
