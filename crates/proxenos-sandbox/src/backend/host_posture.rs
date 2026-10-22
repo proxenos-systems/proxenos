@@ -356,7 +356,7 @@ pub enum StartupLine {
 pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> String {
     let load = match profile {
         Some(p) => format!(
-            "load the profile written for this proxd (`sudo install -m 0644 {} \
+            "load the profile written for this proxd (`sudo install -m 0644 '{}' \
              /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`), then \
              restart proxd; it lifts the restriction for proxd and the programs it starts \
              (and for anything running as you that replaces that binary)",
@@ -389,7 +389,15 @@ pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> Str
 /// hint). The caller appends the swap-accounting note when that presumption
 /// fired too, so the client sees every likely cause.
 pub fn relabel_as_apparmor(f: &HostFacts) -> bool {
-    !f.root && f.apparmor_restricts_userns && f.apparmor_label != AppArmorLabel::Shipped
+    !f.root && userns_presumed_restricted(f)
+}
+
+/// The AppArmor sysctl is set and proxd's label is not exactly the shipped
+/// profile's, the one label known to grant `userns`: the ONE rule both the
+/// rootless caveat ([`classify`]) and the create relabel
+/// ([`relabel_as_apparmor`]) read, so the two cannot drift apart.
+fn userns_presumed_restricted(f: &HostFacts) -> bool {
+    f.apparmor_restricts_userns && f.apparmor_label != AppArmorLabel::Shipped
 }
 
 /// The scenario table (ADR 0008 decision 3), as a pure function.
@@ -422,7 +430,7 @@ pub fn classify(f: &HostFacts) -> Posture {
             }
             if f.userns_clone_disabled {
                 refusals.push(Refusal::UsernsDisabled);
-            } else if f.apparmor_restricts_userns && f.apparmor_label != AppArmorLabel::Shipped {
+            } else if userns_presumed_restricted(f) {
                 // Only the exact shipped label is known to grant `userns`
                 // (operator ruling, 2026-10-21): any other profile keeps
                 // the caveat.
@@ -1119,7 +1127,7 @@ mod tests {
         let m = apparmor_likely_cause(true, Some(Path::new("/s/apparmor/proxd")));
         assert!(
             m.contains(
-                "`sudo install -m 0644 /s/apparmor/proxd /etc/apparmor.d/proxd && sudo \
+                "`sudo install -m 0644 '/s/apparmor/proxd' /etc/apparmor.d/proxd && sudo \
                  apparmor_parser -r /etc/apparmor.d/proxd`"
             ),
             "{m}"

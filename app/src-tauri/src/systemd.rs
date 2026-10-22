@@ -245,6 +245,9 @@ fn deploy_apparmor_profile(proxd_source: &Path, stable: &Path) -> Result<(), App
         },
         None => None,
     };
+    // A bundle with a template whose fill this path cannot take still
+    // removes the stale copy, then says why no profile was written.
+    let refused = template.is_some();
     let filled = template
         .zip(resolved)
         .and_then(|(t, stable)| apparmor_profile_for(&t, &stable));
@@ -284,16 +287,28 @@ fn deploy_apparmor_profile(proxd_source: &Path, stable: &Path) -> Result<(), App
                 AppError::local("io", format!("install {}: {e}", profile.display()))
             })?;
         }
-        None => match std::fs::remove_file(&profile) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
+        None => {
+            match std::fs::remove_file(&profile) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(AppError::local(
+                        "io",
+                        format!("remove stale {}: {e}", profile.display()),
+                    ));
+                }
+            }
+            if refused {
                 return Err(AppError::local(
                     "io",
-                    format!("remove stale {}: {e}", profile.display()),
+                    format!(
+                        "{} cannot be resolved or holds a character outside \
+                         [A-Za-z0-9/._+- ]; no profile written",
+                        stable.display()
+                    ),
                 ));
             }
-        },
+        }
     }
     Ok(())
 }
@@ -815,6 +830,17 @@ mod tests {
         .unwrap();
         let stable = dir.path().join("state/bin/proxd");
         let profile = dir.path().join("state/apparmor/proxd");
+        assert!(
+            apparmor_profile_for(
+                include_str!("../../../assets/apparmor/proxd"),
+                &std::fs::canonicalize(dir.path())
+                    .unwrap()
+                    .join("state/bin/proxd"),
+            )
+            .is_some(),
+            "instrument: the tempdir's resolved path must be plain ([A-Za-z0-9/._+- ]) for the \
+             written-profile cases; set TMPDIR to a plain directory"
+        );
 
         deploy_bundled_copies(&proxd, &stable).unwrap();
         let text = std::fs::read_to_string(&profile).unwrap();
@@ -836,6 +862,10 @@ mod tests {
         std::fs::write(&odd_profile, b"stale").unwrap();
         deploy_bundled_copies(&proxd, &odd).unwrap();
         assert!(odd.exists());
+        assert!(
+            deploy_apparmor_profile(&proxd, &odd).is_err(),
+            "a refused path is reported, not silent"
+        );
         assert!(
             !odd_profile.exists(),
             "a refused path must not keep a stale profile"

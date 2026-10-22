@@ -2109,7 +2109,7 @@ mod tests {
                         "{m}"
                     );
                     // The hint names the app's profile file only when it exists.
-                    let install = format!("sudo install -m 0644 {}", profile.display());
+                    let install = format!("sudo install -m 0644 '{}'", profile.display());
                     assert_eq!(m.contains(&install), profile_present, "{name}: {m}");
                     assert_eq!(
                         m.contains("assets/apparmor/proxd"),
