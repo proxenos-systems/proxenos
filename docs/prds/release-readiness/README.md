@@ -946,7 +946,9 @@ carries:
   re-ruled, operator paraphrase: separate ceremonies are fine when W3's
   signing can't be shared because the PBC team isn't in place yet, so
   phase-8's records take a dedicated small signing. Records (a) and (b) rode
-  the 2026-10-15 signing at epoch 30 / grant seq 12.)*
+  the 2026-10-15 signing at epoch 30 / grant seq 12; record (c), with the
+  admission its L3 leg needs, rode the 2026-10-22 signing at epoch 31 / grant
+  seq 13, shared with gortyn/7.5's allowances (`docs/prds/gortyn/results/M8-fleet-ops.md`).)*
 - **The successor phase, after the first release** (the original design's
   "8.5–8.7", now the unnumbered successor phase): the HCS agent door (HvSocket on the guest's port
   52007; fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey

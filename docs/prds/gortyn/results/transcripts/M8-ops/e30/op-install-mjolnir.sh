@@ -1,0 +1,3 @@
+#!/bin/bash
+set -euo pipefail
+scp -q /Users/dustin/grant-evidence/8-ops/ceremony/snapshot-30.bin mjolnir:C:/Users/dustin/proxenos-seat/state/mesh/snapshot.bin.new && scp -q /Users/dustin/grant-evidence/8-ops/ceremony/grant-set-12.bin mjolnir:C:/Users/dustin/proxenos-seat/state/mesh/grant-set.bin.new && ssh mjolnir 'powershell -NoProfile -Command "cd C:/Users/dustin/proxenos-seat/state/mesh; Move-Item -Force snapshot.bin.new snapshot.bin; Move-Item -Force grant-set.bin.new grant-set.bin; (Get-FileHash snapshot.bin).Hash.ToLower(); (Get-FileHash grant-set.bin).Hash.ToLower()"' | tee -a /Users/dustin/grant-evidence/8-ops/ceremony/install-30-mjolnir.txt

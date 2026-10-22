@@ -1,0 +1,3 @@
+2026-10-22T20:12:58Z
+899498bbe24452d22cf48f2f37743ef44b7e1b636ab50fa75f82e41059b60573  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+6744ce69c879e4161f3a631ddf1f09646f54bb33735348edd799df3ae0ce2e4a  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin

@@ -1,0 +1,19 @@
+# offline verify e31 / seq 13 — BEFORE any install — 2026-10-22T20:12:28Z
+899498bbe24452d22cf48f2f37743ef44b7e1b636ab50fa75f82e41059b60573  /Users/dustin/grant-evidence/seq13-ops/ceremony/artifacts/snapshot-31.bin
+6744ce69c879e4161f3a631ddf1f09646f54bb33735348edd799df3ae0ce2e4a  /Users/dustin/grant-evidence/seq13-ops/ceremony/artifacts/grant-set-13.bin
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  /Users/dustin/.proxenos/selfhost/state/mesh/root-pub.sec1
+9083d4afd6b6587a20accbc2eadeb67bcc2c2a75c62326f8254ea31c568338c3  /Users/dustin/workspace/proxenos/spikes/iroh-mesh/target/debug/examples/verify_snapshot
+b5f2142eed79fb947272b17865b2dd887fb5792625651a305a62485e7246dd91  /Users/dustin/workspace/proxenos/spikes/iroh-mesh/target/debug/examples/verify_grant_set
+## verify_snapshot (production, installed trust anchor)
+{"epoch":31,"member_count":5,"policy":"production","verified":true}
+  23ce9d5d-e370-4b66-94c0-76ee83475710  bulldog-oranges-vermont-oregon
+  47a22b92-ecae-4dfc-8e0b-028ea98c47c9  jersey-stairway-georgia-oregon
+  605462cd-ae0f-474f-8e31-a2f4e9b9c8c2  sweet-delaware-hot-earth
+  c41d6486-5f89-4b3e-9e51-357baef8e1da  georgia-high-cola-sweet
+  e1f22cd0-d1a9-400d-96c3-15a3c756f2bf  cola-twenty-tango-bulldog
+snapshot: verified, epoch 31, 5 members
+members: the same 5 uuids
+## verify_grant_set (as mac-dev)
+{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792699929,"record_count":11,"refresh_interval_secs":null,"scope_device_uuid":null,"seq":13,"verified":true}
+set: verified, seq 13, 11 records, 0 unverifiable, fleet-wide
+records: every verified record == the composed manifest (11)
