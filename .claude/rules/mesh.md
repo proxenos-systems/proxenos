@@ -51,6 +51,10 @@ only cross-cutting rules.
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
   admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
   file-only, `verifier_policy` absent = Production.
+- The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
+  the last check) and DROPS a cert, never refuses a snapshot; a seat heals
+  a ceiling drop on the SAME installed bytes at the same epoch
+  (`source=reevaluate`), never re-verifying otherwise; relays don't heal.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.

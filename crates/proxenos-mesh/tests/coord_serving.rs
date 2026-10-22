@@ -33,7 +33,6 @@ use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
 /// A poll far past PATIENCE: whatever lands within the test window can only
@@ -49,7 +48,7 @@ fn payload(id: [u8; 32], device: &str) -> CertPayload {
         role: "member".to_string(),
         chain_depth: 1,
         allowed_routes: vec![],
-        not_after_unix: NEVER_EXPIRES,
+        not_after_unix: now_unix() + 30 * 86_400,
         format_version: 0, // stamped by mint
         capability_pubkey: vec![],
         transport_key_kind: 0, // stamped by mint
@@ -74,11 +73,18 @@ fn snapshot_bytes(
         .encode_to_vec()
 }
 
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
 fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
     AuthorizedSet::from_snapshot(
         &SignedSnapshot::decode(bytes).unwrap(),
         root_pub,
-        1_800_000_000,
+        now_unix(),
         VerifierPolicy::AllowDevSoftware,
     )
     .unwrap()

@@ -5,9 +5,11 @@
 > **Ratified:** 2026-07-22 — Ratified-by: Dustin Douglas (the ADR-0023/0026
 > pattern: operator sign-off on the phase-10 PRD's resolved-decisions ledger
 > WAS the ratification act, recorded at byzantion/10.0).
-> **Amended:** 2026-10-15 — a free relay tier, and the price (§Amendment).
-> Decision 1 is reversed; decisions 2, 3, 4, 5 and 7 change as that section
-> states. Ratified-by: Dustin Douglas.
+> **Amended:** 2026-10-21 — decision 20 names its clock-skew allowance (one
+> day; N23) and that the hosted relay enforces the ceiling too; 2026-10-15 —
+> a free relay tier, and the price (§Amendment). Decision 1 is reversed;
+> decisions 2, 3, 4, 5 and 7 change as that section states. Ratified-by:
+> Dustin Douglas.
 > **Promotes:** [`future/0046`](../future/0046-hosted-relay-tiering-and-free-tier-gate.md)
 > (its §11 named the billing kickoff as the promotion trigger — this is it;
 > the §2–§4 free-tier gate machinery is DESCOPED by decision 1 and preserved
@@ -497,13 +499,16 @@ carries a note.
 20. **A ceiling on member-cert validity (2026-10-14, `future/0130`).**
     - Seats enforce a ceiling of 90 days on a member cert's remaining
       life, at `verify_cert`: they refuse a cert whose `not_after` is more
-      than 90 days, plus a small clock-skew allowance, past their own
+      than 90 days, plus a one-day clock-skew allowance, past their own
       clock. Root mints certs with `not_before = 0`, so the validity window
       itself can't be checked.
     - 90 days is also the default lifetime. The phone may choose a shorter
       one, but never a longer one.
     - Free relays enforce the same ceiling, through binding rule 2's
       `verify_cert` call.
+    - The hosted relay enforces the same ceiling, through the same
+      `verify_cert` (2026-10-21). It does not yet re-verify when its clock
+      corrects (`owed/release-readiness/t8/03`).
     - The ceiling lands before free admission.
 
 ### What changes in decisions 1–5 and 7

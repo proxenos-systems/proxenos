@@ -1074,7 +1074,9 @@ S2's proposed fix.
   - Who keeps access: a removed device, an older cert of a current device, or
     a thief of a seat's transport key.
   - For how long: until that cert's `not_after`. Today's ceremony mints certs
-    for 30 days, and no verifier caps it (`future/0130`; open finding #19).
+    for 30 days. Since release-readiness T8.3 (2026-10-21), every verifier
+    refuses a cert with more than 90 days plus one day of remaining life
+    (`future/0130`; open finding #19).
   - What they can do meanwhile: use the mesh's free allowance, and possibly
     get the mesh blocked.
   - Confidentiality stays at the seats.
