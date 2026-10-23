@@ -661,7 +661,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0314](./0314-touched-follows-renamed-pins.md)** `evidence.mjs touched` stops guarding a pin after its rename — Open · hardening. Not blocking. Revisit when a cited test is first renamed under a closed record, or before the `1.0.0` cut, whichever comes first.
 
-<!-- future/0315: unfiled -->
+**[0315](./0315-an-orphaned-cryptotokenkit-dialog-stalls-a-token-first-mac-seat.md)** an orphaned CryptoTokenKit dialog stalls a token-first Mac seat's next ask — Open · defect · low. Not blocking. A Mac seat reaches it only with `[approval].prefer_factor = "yubikey_piv"`; revisit before a release documents token-first Macs.
 
 <!-- future/0316: unfiled -->
 

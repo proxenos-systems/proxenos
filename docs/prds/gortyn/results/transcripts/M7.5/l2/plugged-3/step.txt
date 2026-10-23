@@ -1,0 +1,8 @@
+sandbox 4176b793-5194-4966-9d7a-ac5fc5c62a5c kind native_macos_vm destroyed True
+exit 0 wall_ms 14354
+stdout: 2026-10-22T21:30:09.187169336Z
+rc=1
+2026-10-22T21:30:23.518755217Z
+
+stderr: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+

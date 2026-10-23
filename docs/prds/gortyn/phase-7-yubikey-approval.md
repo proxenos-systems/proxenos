@@ -527,6 +527,13 @@ brackets; the new questions this session raised are in §Rulings.
     the spend count against the chain in all four. Enforcement `on` at
     odin-dev is an operator step (today `on` at mac-dev only).
 
+    *Amended 2026-10-22 (gortyn/7.5, operator ruling):* on macOS a wrong PIN at the
+    CryptoTokenKit dialog re-asks in place (7.0 G9), so one wrong entry never ends the call as
+    `pin_wrong`. The call fails only at the third, which blocks the PIN (`pin_blocked`). L2's
+    wrong-PIN arm ran as one wrong entry and then Cancel → `approval_declined`, spent, with the
+    retry counter down by one. The "`pin_wrong` (G9's measured mapping)" above holds for Linux
+    only.
+
 13. **G11 (Windows KSP) [Q4, ruled 2026-10-12]:** listed in 7.0's table,
     measured in the successor phase after gortyn/phase-8 on mjolnir unless
     the hardware day has mjolnir time. (Measured 2026-10-13, 7.0 G11, as far
@@ -1965,6 +1972,190 @@ red, `20261015-092433Z-63898-000000`):*
 **7.5 — legs + close**
 - **P7-23 L1** (decision 12). **P7-24 L2.** **P7-25 The close** (`0.30.0`,
   `verify-close.sh`, the phase-7 entry CLOSED, `docs/versioning.md`).
+
+*Close texts (2026-10-22, gortyn/7.5 — the SELECTION flip, the legs and the close; L1 on
+odin-dev at its desktop and L2 on mac-dev, the operator at both seats for every touch and
+PIN, on `d519ce7b` from branch-bundles run 39846164156; the flip's sub-PR #722 (its `/review`
+rounds closed at the cap, the rule-F simplest version by the operator's ruling of
+2026-10-22); the close's own review on #722's close head; the record `results/M7.5.jsonl`;
+P7-20…P7-22 shipped at 7.4 and are closed here):*
+
+- **P7-20 — The ADR 0034 amendment** Shipped at 7.4 (#719, merged `91502ccb`): ADR 0034's
+  "Amendment 2026-10-21 — gortyn/phase-7" (`0f0e0726`)
+  (its PRD's decisions 1, 5, 6, 7, 8, as the ADR states). The custody consequence names
+  APDU tracing (`e417c2b5`, S14). There is ONE custody list with three exceptions, worded the same everywhere it appears
+  (`369ddf80`, the operator's ruling of 2026-10-21). Deviation: it is dated 2026-10-21, at
+  7.4, not "at the close" as §The ADR 0034 amendment drafted; the operator ruled the
+  wording at 7.4. Discriminates: docs, no test. Every name it cites resolves
+  (`tracker.mjs cite`, CI `docs-tracker`).
+- **P7-21 — The invariants delta** Shipped at 7.4 (`9577627c`):
+  - §Factor-signed grant plane: the enrolled set, native-first selection,
+    `[approval].prefer_factor`, and fallback only before readiness under one deadline and
+    one sheet permit;
+  - the factor value sets grown by one each;
+  - N12's prose names both host helpers (S15);
+  - the normative surface's key match states the public-key equality the Mac helper uses
+    (S19);
+  - the `unsafe` allow-list gains the two C-interface shims (`a9bec0cc`, S16; its README
+    section corrected in `c1ae1ef5`).
+
+  It describes the LIVE selection, which is why phase-7 merges to `main` only after 7.5's
+  flip (the coordinator's ruling of 2026-10-21). Deviation: none from the drafted delta.
+  Discriminates: docs; `tracker.mjs cite` resolves every cited name, and the docs-cited
+  kind count stays 61 (`docs_cite_current_*`).
+- **P7-22 — The runbook + fragments** Shipped at 7.4: `docs/user/yubikey-approval.md`
+  (`9d37a58e`). Its sections: generate-once in the first paragraph; the PIN/PUK change;
+  Linux pcscd and polkit; enroll at each seat; `prefer_factor` and the rollback block;
+  two keys at a seat; another program holding the key; never enable APDU tracing; a
+  mistyped PIN; recovery; the hard-core-limit-0 section (`a6a80ab5`, `a298d192`, measured
+  on odin: `M7.4-core-limit-odin.txt`); "why does the YubiKey never ask". The three
+  changelog lines the fragments missed are `896bf131`. Deviation: the core-limit section
+  corrects the kickoff's premise (a user unit with `LimitCORE=1` under `* hard core 0`
+  starts silently at 0, measured). Discriminates: docs; `M7.4-askpass-containers.txt` and
+  `M7.4-core-limit-odin.txt` hold the runbook's two measured claims.
+- **P7-23 — L1** Shipped 2026-10-22 21:02–21:12Z on odin-dev at its desktop session (KVM).
+  - **The build:** `d519ce7b` from branch-bundles run 39846164156, with the security
+    review's dispositions and 7.5's flip (`SELECTION = Live`, S22). Enforcement `on`.
+  - **The allowance:** grant set seq 13, `touch-odin-dev-github-finite-1` (6 uses).
+  - **The factor:** YubiKey 39070350 (fw 5.8.0), enrolled at 7.2a; the file stayed, and
+    no re-enroll was needed.
+  - **How each arm ran:** ONE sandbox from the test recipe `touch-l1-odin` made one
+    userauth sign to github.com with the scratch key, after an action card and the
+    operator's "ready".
+
+  The seven arms, each a row in odin's chain (`M7.5.jsonl`; `transcripts/M7.5-l1-odin.txt`):
+  - pass: `grant.allowed`, `yubikey_piv` / `pin_touch`, `counted true`, wait 12 535 ms;
+  - wrong PIN: `approval_failed` / `pin_wrong`, spent; the prompt was not shown again (the
+    operator); the retry counter went 3/3 → 2/3 (`ykman piv info` over ssh before and
+    after);
+  - no touch, after the correct PIN: `approval_timeout` at 30 000 ms, spent; the counter
+    went back to 3/3 (Q1: the next correct VERIFY resets it, read after);
+  - cancel: `approval_declined`, spent;
+  - screen locked: `session_locked`, not spent;
+  - unplugged: `token_absent`, not spent;
+  - desktop logged out (the greeter alone on seat0, proxd reached over ssh):
+    `pin_required`, not spent.
+
+  The chain counts exactly 4 `counted true` rows for the grant (2 of 6 left).
+
+  Departures:
+  1. The three pre-readiness refusals name no grant or factor on the row: the allowance is
+     chosen only at the spend (`ask.rs`'s `Ending::Unspent { grant_id: None }`).
+  2. In arm 6 another YubiKey (the keyring key) was briefly attached to odin through the
+     KVM; the serial-pinned helper still read 39070350 as absent.
+  3. The rig printed `rc=0` on the first two arms (a remote `$?` expansion); its stderr
+     line is the ssh outcome.
+  4. odin's first update ran its pre-P7-15 `selfhost`, which installed no
+     `proxenos-factor` (the startup line said `(absent)`). `selfhost rollback` plus the
+     same bundle again put it beside proxd (`transcripts/M7.5-seats.txt`). The operator
+     ruled on 2026-10-22 not to file it: no seat runs 0.29.x after its update.
+
+  Posture after L1, the operator's call (2026-10-22): odin stays at `on`, to approve
+  there. The operator unplugs 39070350 when away, so an unattended ask refuses
+  `token_absent` before readiness. The operator's stated intent (2026-10-22): a later
+  ceremony grants odin the allowances to self-host there with YubiKey approval; at seq 13
+  odin's own seat has only L1's test allowance. 39070350 stays at its factory PIN and PUK
+  (operator ruling, 2026-10-22: a test-only key reset regularly for ceremonies and
+  scenarios). That lifts the 2026-10-14 condition to change them before odin's enrollment gated more than
+  test arms. A Linux seat with an enrolled YubiKey asks from 0.30.0 on, which supersedes
+  phase-6's "Linux refuses" close texts going forward; those stay as pinned (the
+  operator's ruling of 2026-10-21).
+- **P7-24 — L2** Shipped 2026-10-22 21:29–21:47Z on mac-dev (AVF, `d519ce7b`, enforcement
+  `on`).
+  - **The factors:** Touch ID, and the keyring YubiKey 31781758, enrolled ~21:23Z through
+    `proxenos-approval enroll --kind yubikey_piv` (fingerprint `ecd59c14…8d42`, 7.2b's E1
+    key).
+  - **The allowance:** `touch-mac-dev-github-finite-2` (6 uses, a new key, ruled
+    2026-10-22). It replaces the spent `touch-mac-dev-github-finite-1`, revoked by
+    omission at seq 13.
+  - **`prefer_factor`:** `[approval].prefer_factor = "yubikey_piv"` was set for the
+    token-first arms.
+
+  The four arms (`transcripts/M7.5-l2-mac.txt`):
+  - plugged in: `grant.allowed`, `yubikey_piv` / `pin_touch`, counted (the CryptoTokenKit
+    dialog, then the touch);
+  - unplugged: `grant.allowed`, `macos_secure_enclave`, counted, no factor failure on the
+    row; the log's WARN "an approval factor failed before ready; asking with the next
+    enrolled factor … `token_absent`";
+  - `prefer_factor` removed (restart), token plugged in: `grant.allowed`,
+    `macos_secure_enclave`, counted; no dialog, no token WARN, and the retry counter
+    unchanged at 2/3;
+  - wrong PIN: per the operator's ruling of 2026-10-22, ONE wrong PIN. The dialog shook
+    and re-asked in place (the operator), then Cancel: `approval_declined`, spent; the
+    counter went 3/3 → 2/3.
+
+  The chain counts 4 `counted true` rows for the grant across the four arms, and 5 with
+  S7-1 below (1 of 6 left).
+
+  Departures:
+  1. The wrong-PIN arm's `pin_wrong` is unreachable on macOS from one entry. The platform's
+     dialog re-asks in place (7.0 G9). A single wrong entry ends only in Cancel or a
+     correct PIN; the call fails only at the third, which blocks the PIN (`pin_blocked`,
+     `ClassifyToken.swift`'s `pinFailure`). Decision 12's L2 row is amended below.
+  2. Two rig launches raised no ask before the runner was fixed: AVF needs a workspace;
+     the guest's `/tmp` is read-only.
+  3. Bitwarden, the upstream agent for the new key, raised its own key-use confirmation
+     after proxd's approval. The operator approved it; it is not proxd's factor.
+
+  **G-item S7, disposed here** (the security review's S7, measured by the operator's
+  choice, 2026-10-22), with `prefer_factor` still set:
+  - S7-1: the dialog was left alone. `approval_timeout` at 30 001 ms, spent; the dialog
+    stayed on screen after the helper's group was killed (the 2026-10-16 finding,
+    reproduced).
+  - S7-2, the next ask with the orphan up: its readiness blocked for the whole deadline.
+    `approval_timeout`, `counted false`, no factor or grant on the row. No new dialog;
+    the Touch ID fallback never got a turn. The rig's own `ykman` reads blocked too while
+    the orphan held the token.
+  - The correct PIN typed into the orphaned dialog reset the counter (2/3 → 3/3) and
+    approved nothing: no grant row followed. The touch fell through to the key's OTP
+    slot.
+
+  The disposition: a token-first Mac seat stalls, unspent, until the orphaned dialog is
+  answered or cancelled. Native-first, the default, never asks the token first. Filed
+  as owed/gortyn/phase-7/02, promoted to future/0315 (operator ruling, 2026-10-22).
+
+  Posture after L2 (operator ruling, 2026-10-22): mac-dev ends WITHOUT the
+  `prefer_factor` line, Touch ID first (removed at 21:48Z), so the rollback block on that
+  line no longer applies there. 31781758 ends at 3/3.
+- **P7-25 — The close** Shipped:
+  - `0.30.0`, the phase's one minor bump (`cargo clean` at the bump);
+    `tools/release/verify-close.sh 0.30.0` is run once the bump reaches `main` (it reads
+    the post-merge CI dispatch's three bundles);
+  - the phase-7 entry CLOSED in `docs/prds/gortyn/README.md`; `docs/versioning.md` gains
+    its row;
+  - CLAUDE.md's Status names the close and enforcement `on` at mac-dev AND odin-dev; the
+    kind count stays 61;
+  - `.claude/rules/mesh.md`'s runtime-approval headline names the YubiKey and "fallback
+    only before readiness" (landed at 7.4);
+  - `measure.py --claude-md` run;
+  - the flip's `/review xhigh fable` round, a delta at the cap, and the rule-F simplest
+    version (the operator's ruling of 2026-10-22) on #722;
+  - the 20 phase-touched record pins each carry a `Re-verified:` line in the close commit:
+    13 `mechanical`, 3 edited before their own record (two splices from P7-1's close
+    text), and 4 M6.1 pins superseded by gortyn/7.1 and 7.2a (operator ruling,
+    2026-10-22).
+
+  The close triage (operator rulings, 2026-10-22): `owed/gortyn/phase-7/01` (the Linux
+  enroll does not create the factors directory) is a Follow-up, fixed by the next gortyn
+  phase close; `owed/gortyn/phase-7/02` (S7's stall) is promoted to future/0315. Rollback note: a seat that sets `[approval].prefer_factor` must
+  remove it before rolling back below 0.30.0, which refuses the key at startup (the
+  runbook's section).
+
+*Amended 2026-10-22 (gortyn/7.5):*
+- **P7-16:** the production pin is now `the_production_selection_is_live_after_the_review`
+  (`SELECTION = Live`, `64bf554d`). The M7.3 pin it replaces is superseded by gortyn/7.5
+  (operator ruling, 2026-10-22). `Dark` stays as the rollback, which is three edits.
+- **P7-18:** the dark clause reads "prefer_factor is read but not routed (the selection is
+  dark)", reachable only after a rollback. Both live clauses are pinned: `ORDERED`
+  (`cae3374b`) and `NATIVE` (`d519ce7b`). Each was proved red by a splice of its arm. The
+  close's review round added two rows with no preference set (the `Settings` default),
+  proved red by routing an unset preference to `ORDERED`'s arm. "Every platform names
+  `prefer_factor`" holds when one is set: an unset preference leaves the field out, as it
+  did at 7.3, and the rows now assert both.
+- **P7-19:** the two-factor build follows `SELECTION`, Live since 7.5. It pins whichever
+  selection production runs, and a rollback re-points it (operator ruling, 2026-10-22,
+  `d519ce7b`). Residual: under Live, a pre-`ready` fault row spawns two fake helpers inside
+  the 12 s deadline, as the token-first build already did.
 
 ## Evidence plan
 
