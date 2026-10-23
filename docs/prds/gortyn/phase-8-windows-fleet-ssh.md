@@ -1519,8 +1519,10 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
   changes are not live-proven on macOS or Linux by L3; on those roles they
   rest on the every-lane tests (5).
 
-- **P8-30 — the close: PARTLY MET; the `0.31.0` bump and its
-  `verify-close.sh` pin follow.** Shipped in the close sub-PR (#733):
+- **P8-30 — the close: MET; `verify-close.sh 0.31.0` runs once the bump
+  reaches `main`.** *(2026-10-23, the `0.31.0` bump: PARTLY MET until this
+  commit, which ships the bump half below; operator ruling, 2026-10-22.)*
+  Shipped in the close sub-PR (#733):
   - the phase-8 entry CLOSING (`0.31.0` at the bump) in
     `docs/prds/gortyn/README.md`, with two as-built corrections to its
     planning text (the Windows FFI `unsafe` in `proxenos-ipc`; mjolnir keeps
@@ -1543,12 +1545,12 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
     (`48329515`, `d76d8a22`, and the close commit's two for the comment
     edit in `codec.rs`, M4.3 and M4.5).
 
-  Not yet shipped (none of it is in this tree): the `0.31.0` bump commit,
-  after the main refresh, carries `0.31.0`, the phase's one minor bump after
-  phase-7's `0.30.0`, with `cargo clean`; the README entry flipped to CLOSED
-  (`0.31.0`); `docs/versioning.md`'s row; CLAUDE.md's Status naming the
-  close; the owed README's Closed line; the changelog. P8-30's pin,
-  `tools/release/verify-close.sh 0.31.0` exiting 0, runs only once that bump
+  Shipped in the `0.31.0` bump commit, after the main refresh (#736):
+  `0.31.0`, the phase's one minor bump after phase-7's `0.30.0`, with
+  `cargo clean`; the README entry flipped to CLOSED (`0.31.0`) in all four
+  places; `docs/versioning.md`'s row; CLAUDE.md's Status naming the close;
+  the owed README's Closed line; the changelog. P8-30's pin,
+  `tools/release/verify-close.sh 0.31.0` exiting 0, runs once the bump
   reaches `main` (it reads the post-merge CI dispatch's three bundles).
 
   The close triage (operator rulings, 2026-10-22): `owed/phase-8/04` (the
