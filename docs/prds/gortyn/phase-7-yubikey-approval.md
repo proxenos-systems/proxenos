@@ -2148,8 +2148,10 @@ P7-20…P7-22 shipped at 7.4 and are closed here):*
 - **P7-18:** the dark clause reads "prefer_factor is read but not routed (the selection is
   dark)", reachable only after a rollback. Both live clauses are pinned: `ORDERED`
   (`cae3374b`) and `NATIVE` (`d519ce7b`). Each was proved red by a splice of its arm. The
-  close's review round added two rows with no preference set (the default on mac-dev since
-  7.5), proved red by routing an unset preference to `ORDERED`'s arm.
+  close's review round added two rows with no preference set (the `Settings` default),
+  proved red by routing an unset preference to `ORDERED`'s arm. "Every platform names
+  `prefer_factor`" holds when one is set: an unset preference leaves the field out, as it
+  did at 7.3, and the rows now assert both.
 - **P7-19:** the two-factor build follows `SELECTION`, Live since 7.5. It pins whichever
   selection production runs, and a rollback re-points it (operator ruling, 2026-10-22,
   `d519ce7b`). Residual: under Live, a pre-`ready` fault row spawns two fake helpers inside

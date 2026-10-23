@@ -382,7 +382,8 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// On every `unix` seat the line reads the factors directory (gortyn/7.3,
 /// P7-18: Linux maps its YubiKey helper since gortyn/7.2a); Windows has no
 /// agent door, reads nothing and says "no factor on this platform". Every
-/// platform names `prefer_factor` (decision 16). Where the line describes
+/// platform names `prefer_factor` when one is set (decision 16); an unset
+/// preference leaves the field out. Where the line describes
 /// asks — posture `on`, at least one helper — it adds the selection
 /// (`ask::SELECTION`, decision 10): when dark, that the key is read but not
 /// routed and an ask uses the first served file by name; when live, the
@@ -677,7 +678,7 @@ mod tests {
     /// it describes asks (posture `on`, a helper) it states the selection —
     /// when dark, that the key is read but not routed; when live, the order
     /// with or without the preference leading (no preference set is native
-    /// first, the default since mac-dev removed the key); at `audit` and
+    /// first, the `Settings` default); at `audit` and
     /// `on` a preferred kind with no helper in the map is said never to lead
     /// here (review F12), and then that is the one clause about the
     /// preference; at `off` neither. Each row gets its own state directory;
@@ -747,7 +748,11 @@ mod tests {
                 .find(|l| l.contains("runtime approval: posture"))
                 .unwrap_or_else(|| panic!("no startup line in {text:?}"));
             let label = format!("{posture:?}, {} helper(s): {line}", helpers.iter().count());
-            assert_eq!(line.contains("prefer_factor="), preferred, "{label}");
+            assert_eq!(
+                line.contains("prefer_factor=\"macos_secure_enclave\""),
+                preferred,
+                "{label}"
+            );
             assert!(line.contains("timeout_secs=30"), "{label}");
             assert_eq!(line.contains(NO_HELPER), never_leads, "{label}");
             let asks = posture == On && !helpers.is_empty();
