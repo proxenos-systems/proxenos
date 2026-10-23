@@ -1506,7 +1506,7 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
     and run 2 odin's, once each, both read right in runs 3–5 and untraced
     (`owed/phase-8/06`).
   - (5) Clause 2: every lane green on the accepted head, CI run
-    `39902256398` on `91868a45` (#733, 16 lanes); kinds 61 (the "60" above
+    `39909915002` on `ce3f96cb` (#733, 16 lanes); kinds 61 (the "60" above
     is stale), no new tag (the phase's proto change is two appended reason
     strings).
 
