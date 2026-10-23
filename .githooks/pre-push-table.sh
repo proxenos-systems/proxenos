@@ -5,7 +5,9 @@
 # The pre-push hook's evidence lane, as a hermetic table: a throwaway repo,
 # a FAKE `tools/evidence/evidence.mjs` whose verdict is a file in the tree it
 # runs in, and the hook fed the stdin git would feed it. No network, no real
-# records, no gate.
+# records, no gate. Every commit is signed with a throwaway SSH key the table
+# generates, since the signatures lane refuses an unsigned one; no
+# gpg.ssh.allowedSignersFile is configured anywhere.
 #
 #   bash .githooks/pre-push-table.sh
 #
@@ -43,11 +45,24 @@
 #  18. gate.sh avf exits 75 (the lock refused)    → blocked, said as a lock refusal
 #  19. gate.sh avf passes                        → passes
 #  20. gate.sh avf exits 2 (could not start)     → blocked, said as not started
+#
+# And the signatures lane (release-readiness t9/21), on a Linux host:
+#  21. a `git commit-tree` commit, made under commit.gpgsign=true (plumbing
+#      ignores it), whose body opens a line with "gpgsig" → blocked, named
+#      with its subject, the porcelain fix given
+#  22. its signed twin, the same tree                   → passes (`%G?` reads N
+#      for it here, with no allowedSignersFile)
+#  23. a PGP signature this clone cannot verify, the
+#      shape of GitHub's web-flow merges                → passes (the server verifies)
+#  24. the unsigned commit behind a signed tip          → blocked
+#  25. … with that commit already on origin/main        → passes
+#  26. two refs pushed, the unsigned commit the SECOND  → blocked
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 hook="$here/pre-push"
 command -v node >/dev/null || { echo "pre-push-table: needs node" >&2; exit 2; }
+command -v ssh-keygen >/dev/null || { echo "pre-push-table: needs ssh-keygen" >&2; exit 2; }
 
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
@@ -55,7 +70,9 @@ repo="$root/repo"
 # Nothing from the invoking repository or the user's config may leak in.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+ssh-keygen -q -t ed25519 -N '' -C pre-push-table -f "$root/key"
+g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=true \
+        -c gpg.format=ssh -c user.signingkey="$root/key" "$@"; }
 
 # The launchd lane's host: files in $root decide what the shims answer.
 shims="$root/bin"
@@ -216,8 +233,34 @@ row "20 … said as not started, not a red suite" yes \
 echo Linux >"$root/os"; rm -f "$stampf"
 g checkout -q main
 
+# --- the signatures lane: the 2026-10-14 rewrite's shape, a branch off base.
+g checkout -q -b sig "$base"
+signed="$(note "signed by porcelain" sig.txt)"
+unsigned="$(g commit-tree "$(g rev-parse "$signed^{tree}")" -p "$base" \
+  -m "recommitted by plumbing" -m "gpgsig opens this body line; it is no signature")"
+row "21 a commit-tree commit (no signature) → blocked" 1 "$(run_hook "$unsigned")"
+row "21 … named with its subject, the porcelain fix given" yes \
+  "$(grep -q "${unsigned:0:12} recommitted by plumbing" "$root/out" \
+     && grep -qF "git rebase --exec 'git commit --amend --no-edit -S'" "$root/out" && echo yes || echo no)"
+row "22 its signed twin, no allowedSignersFile → passes" 0 "$(run_hook "$signed")"
+# A signature nobody here can check, as GitHub's web-flow merges read `E`.
+forged="$(printf '%s\n' "tree $(g rev-parse "$signed^{tree}")" "parent $base" \
+  "author t <t@t> 1700000000 +0000" "committer t <t@t> 1700000000 +0000" \
+  "gpgsig -----BEGIN PGP SIGNATURE-----" " " " bm90IGEgcmVhbCBzaWduYXR1cmU=" \
+  " -----END PGP SIGNATURE-----" "" "signed by a key this clone cannot check" \
+  | g hash-object -t commit -w --stdin)"
+row "23 a PGP signature this clone cannot verify → passes" 0 "$(run_hook "$forged")"
+g checkout -q -b sig-over "$unsigned"
+over="$(note "signed, over the unsigned one" sig.txt)"
+row "24 an unsigned commit behind a signed tip → blocked" 1 "$(run_hook "$over")"
+g update-ref refs/remotes/origin/main "$unsigned"   # as main's two are, by decision
+row "25 that commit already on origin/main → passes" 0 "$(run_hook "$over")"
+g update-ref -d refs/remotes/origin/main
+row "26 two refs pushed, the unsigned commit the SECOND → blocked" 1 "$(run_hook "$signed" "$unsigned")"
+g checkout -q main
+
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (21 rows)"
+((fail == 0)) && echo "pre-push-table: OK (27 rows)"
 exit "$fail"

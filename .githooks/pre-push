@@ -37,6 +37,20 @@
 #          tree's, not the pushed tip's (the same older gap as win and avf).
 #          No python3 or no script: skipped; an unscoped push: a loud SKIP.
 #
+#   signatures — on every push, each commit the push ADDS (the address lane's
+#          ranges, less what is already on origin/main) must carry a signature:
+#          a `gpgsig` header in the commit object, of any format, verified or
+#          not; a commit without one is what `%G?` reports as N. The server's
+#          signed-commits ruleset verifies every signature; this is the early
+#          local refusal. Not `%G?` itself: it also prints N for a SIGNED
+#          commit on a host whose config cannot run the verifier (SSH signing
+#          with gpg.ssh.allowedSignersFile unset, OpenPGP with no gpg; measured
+#          2026-10-23), so it would refuse good pushes there. Plumbing (`git
+#          commit-tree` + `update-ref`) ignores commit.gpgsign and skips the
+#          commit-msg hook: that is how two unsigned commits reached main
+#          (owed/release-readiness/t9/21). Milliseconds. An unscoped push: a
+#          loud SKIP.
+#
 #   launchd — on macOS, the live launchd bootout tripwire, at the first push
 #          after the OS build changes (and when a push touches the code it
 #          guards). The app's `enable()` and selfhost's `svc_up` bootstrap
@@ -133,6 +147,40 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
       fi
     done
   done
+fi
+
+# --- signatures: no commit without a signature ------------------------------
+not_main=()
+git rev-parse -q --verify origin/main >/dev/null && not_main=(--not origin/main)
+unsigned=0
+for pair in ${ranges[@]+"${ranges[@]}"}; do
+  base="${pair%%..*}" tip="${pair##*..}"
+  if [ -z "$base" ]; then
+    echo "pre-push: SKIPPED the signature check at ${tip:0:12} — no base to scope against."
+    continue
+  fi
+  for c in $(git rev-list "$base..$tip" ${not_main[@]+"${not_main[@]}"}); do
+    # The header block ends at the first blank line; a signature of any format
+    # is a `gpgsig` header there (gitformat-signature(5)). A message line that
+    # opens with "gpgsig" is not one.
+    obj="$(git cat-file commit "$c")"
+    case $'\n'"${obj%%$'\n\n'*}" in
+      *$'\ngpgsig'*) continue ;;
+    esac
+    if [ "$unsigned" -eq 0 ]; then
+      echo "pre-push: commit(s) carrying NO signature (no gpgsig header: what %G? reports as N) — push blocked."
+      echo "          The server's signed-commits ruleset verifies every signature, and refuses these too:"
+    fi
+    echo "            ${c:0:12} $(git log -1 --no-show-signature --format=%s "$c")"
+    unsigned=1
+  done
+done
+if [ "$unsigned" -ne 0 ]; then
+  echo "          Re-sign them with porcelain, which honours commit.gpgsign, e.g. from the oldest one's parent:"
+  echo "            git rebase --exec 'git commit --amend --no-edit -S' <oldest>^   (add --rebase-merges if a merge follows it)"
+  echo "          Never 'git commit-tree' + 'update-ref': plumbing skips signing and the commit-msg hook."
+  echo "          One already on main upstream reads as new against a stale origin/main: 'git fetch' first."
+  exit 1
 fi
 
 # --- win: the Windows lane's clippy + rustdoc, locally ----------------------
