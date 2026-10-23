@@ -405,18 +405,19 @@ id and oid it was sent and fails loudly on any other call, and a `sleep` /
 gortyn/2.3 P2-14. For every seat: is its sshd reachable from OFF the box, and
 what is it bound to ON the box? 2.3 records the BEFORE picture; 2.4 flips the
 Linux/macOS seats to loopback-only (P2-16) and re-runs this with
-`--expect-loopback`, which turns the same scan into the gate.
+`--expect-loopback`, which turns the same scan into the gate; gortyn/8.4
+(P8-26) adds the Windows on-node leg, so Windows seats are gated too.
 
 ```sh
 tools/fleet/scan-ssh-exposure.sh                    # the table, from FLEET_SEATS
 tools/fleet/scan-ssh-exposure.sh --json             # the same, machine-readable
 tools/fleet/scan-ssh-exposure.sh --port 2222        # a non-default sshd port
-tools/fleet/scan-ssh-exposure.sh --expect-loopback  # 2.4 gate mode (exit 1 on any non-Windows exposure)
+tools/fleet/scan-ssh-exposure.sh --expect-loopback  # gate mode (exit 1 on any exposure not marked expect=open)
 tools/fleet/scan-ssh-exposure.sh --self-test        # hermetic; touches no fleet box
 ```
 
 Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
-`name os ssh-target [local] [via=<ssh-target>]` line per seat; see
+`name os ssh-target [local] [via=<ssh-target>] [expect=open]` line per seat; see
 `fleet.env.example`) or from repeated `--seat '…'` flags.
 
 - **Two legs.** *External:* the seat's ssh target is resolved through
@@ -432,7 +433,8 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   `nmap -Pn` enriches into the staging dir
   when installed, and is never required (odin has no nmap). *On-node:*
   over `ssh`, Linux `ss -ltnH 'sport = :<port>'` / macOS `netstat -an -p tcp`
-  filtered to the port's `LISTEN` rows, classified **by address only** —
+  filtered to the port's `LISTEN` rows / Windows `Get-NetTCPConnection
+  -State Listen` filtered to the port (below), classified **by address only** —
   `127.0.0.0/8` + `::1` → `loopback`, `0.0.0.0` / `*` / `[::]` → `wildcard`,
   anything else → `lan`. Mixed bindings: **the worst wins**. Not `lsof` on
   macOS: unprivileged `lsof -iTCP:22 -sTCP:LISTEN` cannot see the listener
@@ -453,15 +455,42 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   both legs after a flip: a `<uuid>.mesh` target has no DNS and reads
   `unresolved` (the gate fails closed), a LAN target reads `error`. The
   via target never reaches the report; `local` and `via=` are exclusive.
+- **A seat marked `expect=open`** (gortyn/8.4, kickoff Q1) is a seat whose
+  sshd is meant to stay on the LAN — saga, whose sshd is the CI runner's
+  access path, and mjolnir: no Windows seat is flipped (operator ruling
+  2026-10-15), because mjolnir never refused on its LAN address (measured
+  2026-10-15, one box, the Private profile), so the external leg cannot read
+  `closed` there, and a seat whose proxd is down would be
+  reachable only at its console. Strictly mesh-only Windows, and what it
+  costs: the phase-2 runbook's §4b. Gate mode does not fail on its exposure, but an inconclusive
+  leg (`error`, `unresolved`, no family) still fails it, and so do legs that
+  contradict each other — external `open` while the on-node table lists
+  `none` or `loopback`, which means the table cannot explain what answered
+  off the box. Its row keeps the real class and adds `"expect":"open"`; every
+  marked seat also prints an `EXEMPT: seat <name> (expect=open) …` line on
+  stderr, and the JSON header lists them all in `"exempted":[…]`. The marker
+  is refused on a Linux or macOS seat (decision 9: those keep the loopback
+  posture). The reason belongs in the run's transcript beside the row.
+  `expect=open` is the only expectation defined.
 - **Names and classes only leave the tool.** The raw `ss`/`netstat`/`nmap` lines
   carry addresses, so they stay in a `mktemp` staging dir that the exit trap
   deletes; the table and `--json` carry the seat NAME, its os, the per-family
   external state, and the on-node class. That is what gets committed (the M2.2
   seat-name precedent).
-- **Windows seats get the external leg only** — the carve-out is explicit in
-  the output (`n/a-windows`). `Get-NetTCPConnection -LocalPort 22 -State
-  Listen` over [`win-pwsh`](#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir)
-  is the on-node equivalent when someone wants it; 2.3 does not drive it.
+- **Windows seats** (gortyn/8.4 P8-26; 2.3's `n/a-windows` carve-out is
+  retired) run the on-node leg over
+  [`win-pwsh --batch`](#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir):
+  `hostname`, then EVERY `Get-NetTCPConnection -State Listen` row filtered to
+  the port in PowerShell and printed `[addr]:port`, then an in-band
+  `END listeners=<n>` line counting every listener. Not `-LocalPort <port>`
+  on the cmdlet: it throws when nothing listens, so a free port would look
+  like a failure; the unfiltered list is never empty on a running box, so any
+  throw is a real one (exit 1 → `error`). A failed listing and a free port
+  print the same rows (none), so the exit code is not the only witness: the
+  sentinel must come once, last, with `n > 0`, or the leg is `error`, never
+  `none`. The CRLF output is stripped before the hostname comparison, and a
+  line in any other shape makes the leg `error` rather than a guess. A
+  Windows seat cannot be `local`.
 - **An empty result from a successful, hostname-bound on-node session is
   `none`.** An SSH or in-place command failure is `error`, never `none`; it
   therefore fails `--expect-loopback`. The canned command seam is private to
@@ -488,14 +517,34 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   (a fake `ssh` on `PATH` records that the on-node leg dialed the via target
   while the external leg probed the LAN target and the gate passed; the via
   target absent from the report; an unreachable via target failing the
-  gate), the `--fleet-env` seam (a comment-only seat file refused, a
+  gate), the Windows leg through the real `win-pwsh` (a fake `ssh` decodes
+  the `-EncodedCommand` and records the target, `BatchMode` and that the
+  cmdlet, the port, `Stop`, the catch's `exit 1` and the END sentinel were
+  carried; CRLF rows classifying wildcard,
+  loopback, a mixed table's worst and an empty table's `none`; a failing
+  remote, a wrong hostname, a stray line, a missing, zero or non-final
+  END sentinel each `error`; a positive and a
+  negative `--expect-loopback` control; `win-pwsh` reading only
+  `FLEET_WIN_HOST` from a hostile scratch `--fleet-env` file, and nothing
+  under `--host`; with no fleet.env an exported `FLEET_WIN_HOST` names the
+  box, and a file's value overrides the export), the `expect=open` marker (a
+  wildcard seat passes, its row keeps the class and names the
+  expectation, an inconclusive on-node or external leg still fails, a
+  missing sentinel fails, an open external leg beside an on-node
+  `loopback` or `none` fails while beside a wildcard it passes, each
+  marked seat prints one `EXEMPT:` line and is listed in the header, and
+  the exemption does not reach an unmarked seat in the same run), the
+  `--fleet-env` seam (a comment-only seat file refused, a
   one-seat file read), the canned seam refused outside its parent self-test,
   and input validation (`--port` outside 1..65535 or
   non-numeric refused; a seat name outside `[A-Za-z0-9._-]` refused — the
   port reaches a remote shell and the name reaches the report; `local` with
-  `via=`, an empty or shell-active via value, and an unknown marker
-  refused). It prints its own check count and how many checks it skipped on
-  this box.
+  `via=`, an empty or shell-active via value, an unknown marker, a `local`
+  Windows seat, an `expect=` other than `open`, `expect=open` on a Linux or
+  macOS seat and a repeated marker refused). It prints its own check count
+  and how many checks it skipped on this box. It runs in panoptest's
+  `m24-selftests` suite (`panoptest run m24-selftests`), the recorded "did it
+  run"; no CI lane runs it.
 
 The iPad-rooted test mesh (frigg, fulla and saga, one seat per platform): its
 setup, maintenance and re-pair are in [`test-mesh.md`](test-mesh.md).
@@ -515,12 +564,17 @@ tools/fleet/win-pwsh -c 'hostname; whoami'      # inline command
 tools/fleet/win-pwsh -f setup.ps1               # run a local .ps1
 tools/fleet/win-pwsh < setup.ps1                # script on stdin
 tools/fleet/win-pwsh --host other-win -c '...'  # override the default host
+tools/fleet/win-pwsh --batch -c '...'           # never prompt: ssh/scp with BatchMode=yes
 ```
 
 It base64(UTF-16LE)-encodes the script into `powershell -EncodedCommand` (no stdin, no
 PSReadLine), **auto-falls-back to `scp` + `-File`** when the script is too long for the
 command line, silences the CLIXML stream, and passes the **remote exit code** straight
-through. Host = `$FLEET_WIN_HOST` (fleet.env), else the `mjolnir` ssh alias. For files,
+through. Host = `--host`, else `FLEET_WIN_HOST` as fleet.env (or `--fleet-env FILE`) sets
+it, else an exported `FLEET_WIN_HOST`, else the `mjolnir` ssh alias (the order it had
+before the file moved into a child shell); the file is read in a child shell for that
+one variable, and not at all under `--host`, so nothing else in it (a function, a `PATH`
+edit) reaches the session. For files,
 plain `scp` is already reliable: `scp x 'mjolnir:C:/Users/dustin/...'`. Background on the
 gotchas (the gh-token DPAPI trap, the memory directory-junction) is in the
 `project_mjolnir_setup` fleet-memory fact.

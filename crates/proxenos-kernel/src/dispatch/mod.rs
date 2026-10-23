@@ -255,9 +255,11 @@ pub async fn handle_connection(
         // The peer passed the transport's admission (the peer-uid check on
         // Unix, the pipe DACL on Windows) but is not the store's owner: a
         // store whose owner was created under another uid (a restored state
-        // dir, `sudo proxd`), LocalSystem on the Windows pipe, or a pre-R39
-        // Windows store keyed by the placeholder "0" (future/0132). The
-        // identity store logs both identities; the answer names neither.
+        // dir, `sudo proxd`), LocalSystem on the Windows pipe (on a fresh
+        // store too: SYSTEM never becomes the owner, gortyn/phase-8 review
+        // W4), or a pre-R39 Windows store keyed by the placeholder "0"
+        // (future/0132). The identity store logs both identities; the answer
+        // names neither.
         Err(IdentityError::AutoCreateRefused) => {
             send_error(
                 &mut conn,

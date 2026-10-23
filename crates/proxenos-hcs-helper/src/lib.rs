@@ -21,10 +21,12 @@
 //! The helper <-> daemon pipe is the project's first named-pipe trust boundary.
 //! The helper serves `proxenos_ipc::default_helper_pipe_name` with a SCOPED
 //! security descriptor (CONNECT restricted to the per-user daemon's SID + the
-//! helper / `LocalSystem` via `sddl::helper_pipe_sddl`), so only the
-//! authenticated broker can reach it; it acts solely on the three VM-lifecycle
-//! requests of `proxenos.hcs_helper.v1`. The control-channel nonce + the per-VM
-//! `Guid` attribution in the backend remain the inner authenticators.
+//! helper / `LocalSystem` via `sddl::helper_pipe_sddl`, and OWNED by the
+//! helper's own token user so the daemon's owner check admits it — review W1),
+//! so only the authenticated broker can reach it; it acts solely on the three
+//! VM-lifecycle requests of `proxenos.hcs_helper.v1`. The control-channel
+//! nonce + the per-VM `Guid` attribution in the backend remain the inner
+//! authenticators.
 //!
 //! ## Cross-platform shape
 //!
@@ -36,7 +38,9 @@
 pub mod attachment_policy;
 #[cfg(windows)]
 pub mod client;
-#[cfg(windows)]
+// Platform-neutral string building, so its pins run on every lane; only the
+// Windows surface consumes it.
+#[cfg(any(windows, test))]
 pub mod sddl;
 #[cfg(windows)]
 pub mod server;

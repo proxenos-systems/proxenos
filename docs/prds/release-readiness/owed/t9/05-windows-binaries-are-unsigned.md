@@ -22,12 +22,28 @@ Developers building from source hit it today.
 RELEASE (the public release) only. Beta and earlier testing ship unsigned Windows builds
 (operator, 2026-10-20).
 
+*(2026-10-22, gortyn/8.5 L3 on mjolnir: a second detection, the same threat and ThreatID
+2147731849, signatures 1.461.145.0. While a read-only check hashed the staged CI bundle of
+`8d58fade` (Branch-bundles run 39847547447), Defender removed `proxenos-hcs-helper.exe` AND
+`proxenos-ssh.exe` from it. These are CI-built exes, and `proxenos-ssh.exe` is not a service. The
+seat now runs with file-path exclusions for those two exes in its bin folder, kept while it runs
+unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.md` §Step 0.)*
+
 ## Bounds
 
 - This was one detection, on one locally built exe (an ML false positive). proxd itself was not
-  flagged in this run.
+  flagged in this run. *(2026-10-22: a second, on two CI-built exes, above; proxd was again not
+  flagged.)*
 - Signing improves the reputation SmartScreen and Defender give a file. It does not guarantee
   that no detection fires.
+- *(2026-10-22, the #733 review:)* the seat-bin exclusions sit in a folder the seat user can
+  write, so any process running as that user can replace `proxenos-ssh.exe` with a binary
+  Defender never scans, and it runs as that user at the next ProxyCommand dial. The exclusions end
+  when signed builds replace the unsigned ones (this item's fix); the scope is the operator's
+  ruling. The LocalSystem helper service does not run from the seat bin: its binary is under
+  `C:\Users\Public\proxenos-rr-hcs\svc\`, whose ACL is SYSTEM and Administrators full control
+  and the seat user read-and-execute only (measured on mjolnir, 2026-10-22). Its parent folder is
+  a separate residual, `owed/release-readiness/t9/19`.
 
 ## Candidate fixes (unverified)
 

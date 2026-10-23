@@ -166,7 +166,8 @@ mod tests {
     /// pinned on the source instead.
     #[test]
     fn the_adapters_reset_delegates_to_the_client_stream() {
-        let source = include_str!("mesh_forward.rs");
+        // A Windows checkout is CRLF (gortyn/8.3 runs this module there).
+        let source = include_str!("mesh_forward.rs").replace("\r\n", "\n");
         let adapter = source
             .split("impl ForwardStream for MeshForwardStream {")
             .nth(1)

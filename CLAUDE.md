@@ -28,9 +28,9 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: none** — gortyn phases 1–7 CLOSED (`0.24.0`–`0.30.0`;
-`docs/prds/gortyn/`); phase-7 = YubiKey PIV as a screenless factor on Linux and macOS
-(ADR 0034's 2026-10-21 amendment, ratified 2026-10-22; verdict PASS, `M7.5.jsonl`).
+**Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
+`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity, the key-holding Windows
+seat (verdict MET with stated deviations, `M8.5.jsonl`; mjolnir keeps LAN `:22`).
 Release readiness (PR #519) is next.
 Fleet at epoch 31 / grant seq 13 / 5 members (the 2026-09-30 trim moved frigg
 and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
@@ -40,8 +40,8 @@ elsewhere, so the certs-only re-mint before the certs lapse 2026-11-21 (owed by
 ~2026-11-14; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **61**; workspace version **0.30.0** (the
-gortyn/phase-7 close). Closed phases:
+Registered audit kinds total **61**; workspace version **0.31.0** (the
+gortyn/phase-8 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
@@ -154,6 +154,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
   config write surface is KEY-SCOPED and enumerated: `http_listen` +
   `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
+- Windows state-dir custody: the state dir and store files (by name), and
+  `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
+  handle) are judged (owner + DACL) before use; only NotFound is absent.
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every

@@ -6,9 +6,9 @@
 //! Kept out of `host_door.rs` so that file stays scrapeable by
 //! `door_sources()` — a test asserting on a reason string would otherwise red
 //! the door's single-producer pin for the wrong reason. Kept out of
-//! `forward_tests.rs`, whose socket rig the pure selector does not need. Like
-//! everything under `mod agent` (which is `cfg(unix)` in main.rs), it runs on
-//! the macOS and Linux lanes only; the Windows lane never compiles it.
+//! `forward_tests.rs`, whose socket rig the pure selector does not need. Since
+//! gortyn/8.1 (`mod agent` compiles everywhere) it runs on the Windows lane
+//! too; the tests of the door's Unix bind are gated beside the bind.
 
 use proxenos_capabilities::{Capability, CapabilityGrant};
 use proxenos_types::{CapabilityId, SessionId, UserId};
@@ -216,7 +216,7 @@ fn an_unrelated_grant_is_never_either_half() {
 /// isolate IPC in the state directory leave the door unset. That placement
 /// refusal is lexical, so aliases remain outside its claim, just as for N12.
 ///
-/// Lives here beside its proptest twin; this module runs on Unix lanes.
+/// Lives here beside its proptest twin; this module runs on every lane.
 #[test]
 fn the_door_path_is_the_ipc_sockets_sibling_table() {
     use std::path::Path;
@@ -517,14 +517,413 @@ mod proptests {
     }
 }
 
+/// gortyn/8.3 (P8-18; operator ruling 2026-10-14 on review Q-B): the Windows
+/// door's SID gate, as a pure table on every lane. STRICT equality, so
+/// `LocalSystem` — which the R39 DACL admits — is refused like anyone else. A
+/// client with no SID never reaches it (review N7): the order table's
+/// unattributed rows refuse it first.
+#[test]
+fn the_pipe_peer_verdict_table() {
+    use super::host_door::pipe_peer_verdict;
+    const OWNER: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
+    // (peer sid, daemon sid, admitted)
+    for (peer, daemon, want) in [
+        (OWNER, OWNER, true),
+        (
+            "S-1-5-21-720390108-2935705586-3133287330-1005",
+            OWNER,
+            false,
+        ),
+        ("S-1-5-18", OWNER, false),
+        ("S-1-5-20", OWNER, false),
+        ("", OWNER, false),
+        ("S-1-5-18", "S-1-5-18", true),
+    ] {
+        assert_eq!(
+            pipe_peer_verdict(peer, daemon),
+            want,
+            "{peer:?} vs {daemon}"
+        );
+    }
+}
+
+/// gortyn/phase-8 review W20: the door's own pid converts by `try_from`, as
+/// `proxenos_ipc` converts a pipe client's. A pid that fits is itself; one
+/// that does not is `-1`, which no client pid can be (such a client is dropped
+/// as pid-unreadable) — never a saturated `i32::MAX`. Every lane.
+#[test]
+fn the_door_pid_conversion_table() {
+    use super::host_door::pid_to_compare;
+    assert_eq!(pid_to_compare(4), 4);
+    assert_eq!(pid_to_compare(i32::MAX as u32), i32::MAX);
+    for wide in [1u32 << 31, u32::MAX] {
+        assert_eq!(pid_to_compare(wide), -1, "{wide}");
+    }
+}
+
+/// W20's call site, which the table above cannot see (every real pid fits):
+/// the door's own pid goes through `pid_to_compare` — the ONE read of
+/// `std::process::id()` in `host_door.rs` is `own_pid`'s, through the helper,
+/// which is `proxenos_ipc::client_pid_i32` with `Err` read as `-1` — and no
+/// `as i32` cast (a wrap) comes back anywhere in the file's code.
+/// Every lane: a scrape of `host_door.rs` with comment lines dropped, CRLF
+/// normalized (a Windows checkout).
+#[test]
+fn the_door_own_pid_goes_through_pid_to_compare() {
+    let code: String = include_str!("host_door.rs")
+        .replace("\r\n", "\n")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let own_pid = code
+        .split_once("fn own_pid() -> i32 {\n")
+        .expect("host_door.rs has no `own_pid`")
+        .1
+        .split_once("\n}\n")
+        .expect("`own_pid` is unclosed")
+        .0;
+    assert_eq!(
+        own_pid.trim(),
+        "pid_to_compare(std::process::id())",
+        "own_pid converts through the helper"
+    );
+    // #667 round: the helper CALLS `proxenos_ipc`'s conversion, so the door's
+    // and the pipe reader's cannot drift apart again.
+    let helper = code
+        .split_once("fn pid_to_compare(pid: u32) -> i32 {\n")
+        .expect("host_door.rs has no `pid_to_compare`")
+        .1
+        .split_once("\n}\n")
+        .expect("`pid_to_compare` is unclosed")
+        .0;
+    assert_eq!(
+        helper.trim(),
+        "proxenos_ipc::client_pid_i32(pid).unwrap_or(-1)",
+        "pid_to_compare converts through proxenos_ipc::client_pid_i32"
+    );
+    assert_eq!(
+        code.matches("process::id()").count(),
+        1,
+        "the door reads its own pid in `own_pid` only"
+    );
+    assert!(
+        !code.contains(" as i32"),
+        "a raw `as i32` cast is back in host_door.rs"
+    );
+}
+
+/// Every captured event, as `(level, message)`.
+type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
+
+/// Every event emitted on THIS thread while the guard it returns lives,
+/// as `(level, message)`. A thread-local default (`set_default`), never
+/// the global subscriber: nextest isolates processes, but nothing here may
+/// leak into another test's logging.
+fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    struct Capture(Events);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Message(String);
+            impl tracing::field::Visit for Message {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+            }
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0
+                .lock()
+                .unwrap()
+                .push((*event.metadata().level(), message.0));
+        }
+    }
+    let events = std::sync::Arc::default();
+    let subscriber = tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
+    (events, tracing::subscriber::set_default(subscriber))
+}
+
+/// gortyn/phase-8 review W14: the door's fail-stop guard. A task that ends
+/// holding it while shutdown is live — a panic unwinding it, an abort, or a
+/// plain return — cancels the daemon's shutdown token and logs an ERROR; one
+/// dropped after shutdown began does neither. Every lane: the guard is pure
+/// over the token and the thread's log.
+#[tokio::test]
+async fn the_door_fail_stop_table() {
+    use super::host_door::DoorFailStop;
+    use tokio_util::sync::CancellationToken;
+
+    let shutdown = CancellationToken::new();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    let joined = tokio::spawn(async move {
+        let _guard = guard;
+        panic!("a door loop panics (expected by this test)");
+    })
+    .await;
+    assert!(joined.expect_err("the task panicked").is_panic());
+    assert!(shutdown.is_cancelled(), "a panic fail-stops the daemon");
+
+    let shutdown = CancellationToken::new();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    let parked = tokio::spawn(async move {
+        let _guard = guard;
+        std::future::pending::<()>().await;
+    });
+    parked.abort();
+    assert!(parked.await.expect_err("aborted").is_cancelled());
+    assert!(
+        shutdown.is_cancelled(),
+        "an aborted loop fail-stops the daemon"
+    );
+
+    // A plain return: observed through its ERROR too, so the last row's
+    // silence is a measurement (this thread's events; the drop is synchronous).
+    let shutdown = CancellationToken::new();
+    let (events, log) = capture_events();
+    drop(DoorFailStop::arm(shutdown.clone()));
+    drop(log);
+    assert!(
+        shutdown.is_cancelled(),
+        "a return without stop fail-stops too"
+    );
+    let errors = |events: &Events| {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(level, _)| *level == tracing::Level::ERROR)
+            .count()
+    };
+    assert_eq!(errors(&events), 1, "the fail-stop names itself at ERROR");
+
+    // After shutdown began: nothing to do — no ERROR on an ordinary shutdown
+    // (the early return; a second cancel would be a no-op, so the token alone
+    // cannot show it), and the child a door serves under is cancelled by its
+    // parent, not by the guard.
+    let shutdown = CancellationToken::new();
+    let child = shutdown.child_token();
+    let guard = DoorFailStop::arm(shutdown.clone());
+    shutdown.cancel();
+    let (events, log) = capture_events();
+    drop(guard);
+    drop(log);
+    assert!(shutdown.is_cancelled() && child.is_cancelled());
+    assert_eq!(
+        errors(&events),
+        0,
+        "a guard dropped after shutdown began logs nothing"
+    );
+}
+
+/// W14's wiring in `main.rs`, which nothing in the types forces: the Windows
+/// door's accept loop runs holding a [`DoorFailStop`] armed over `shutdown`;
+/// the main loop takes a cancelled `shutdown` as a shutdown and records it;
+/// and proxd then exits with an error after the ordinary drain. Every lane:
+/// a scrape of `main.rs`'s code.
+#[test]
+fn the_windows_door_loop_runs_under_the_fail_stop_in_main() {
+    let main = crate::main_rs_code();
+    let at = |needle: &str| {
+        main.find(needle)
+            .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
+    };
+    let bind = at("host_door::bind_door_pipe(");
+    let arm = at("host_door::DoorFailStop::arm(shutdown.clone())");
+    let held = at("let _fail_stop = fail_stop;");
+    let serve = at("host_door::run_door_pipe_accept_loop(");
+    assert!(
+        bind < arm && arm < held && held < serve,
+        "the guard is held by the loop's task"
+    );
+    let spawn = main[..held].rfind("spawn(").expect("the loop's spawn");
+    assert!(
+        arm < spawn && spawn < held,
+        "the guard moves into the spawned task"
+    );
+
+    let ready = at("        \"ready\"\n    );");
+    let cancelled = at("() = shutdown.cancelled() => {");
+    let recorded = at("fail_stopped = true;");
+    let complete = at("tracing::info!(\"shutdown complete\");");
+    let errs = at("if fail_stopped {");
+    assert!(
+        ready < cancelled && cancelled < recorded && recorded < complete && complete < errs,
+        "the main loop takes the fail-stop as a shutdown, drains, then exits non-zero"
+    );
+}
+
+/// The Windows door's admission (gortyn/8.3 review F6 and D7, and the
+/// operator's ruling of 2026-10-14). proxd's own process is refused whatever
+/// its identity, as on Unix: without a SID as the anonymous upstream dial
+/// (the configuration advice), with one as `OwnProcess` (no advice, rows 2
+/// and 3). Then no SID is unattributed and a SID meets strict equality.
+#[test]
+fn the_pipe_client_refusal_order_table() {
+    use super::host_door::{PipeRefusal, pipe_client_refusal};
+    const OWNER: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
+    const DAEMON_PID: i32 = 4242;
+    // (peer pid, peer sid, refusal)
+    for (pid, sid, want) in [
+        (Some(DAEMON_PID), None, Some(PipeRefusal::SelfDial)),
+        (Some(DAEMON_PID), Some(OWNER), Some(PipeRefusal::OwnProcess)),
+        (
+            Some(DAEMON_PID),
+            Some("S-1-5-18"),
+            Some(PipeRefusal::OwnProcess),
+        ),
+        (Some(7), Some(OWNER), None),
+        (None, Some(OWNER), None),
+        (Some(7), None, Some(PipeRefusal::Unattributed)),
+        (None, None, Some(PipeRefusal::Unattributed)),
+        (Some(7), Some("S-1-5-18"), Some(PipeRefusal::OtherAccount)),
+        (
+            Some(7),
+            Some("S-1-5-21-720390108-2935705586-3133287330-1005"),
+            Some(PipeRefusal::OtherAccount),
+        ),
+    ] {
+        assert_eq!(
+            pipe_client_refusal(pid, sid, DAEMON_PID, OWNER),
+            want,
+            "pid {pid:?} sid {sid:?}"
+        );
+    }
+}
+
+/// gortyn/8.3 review, D2, N1 and N2: which door refusals WARN. Each refused
+/// principal once: another account by SID, an anonymous client by pid, so a
+/// NEW one is never hidden behind an earlier one. Those share the cap, and the
+/// first of proxd's own refusals and the first anonymous client are reserved.
+#[test]
+fn the_door_refusal_warnings_table() {
+    use super::host_door::{PipeRefusal, REFUSAL_WARN_CAP, RefusalWarnings};
+    let mut warned = RefusalWarnings::default();
+    let system = Some("S-1-5-18");
+    let other = Some("S-1-5-21-720390108-2935705586-3133287330-1005");
+    assert!(warned.first(PipeRefusal::OtherAccount, system, Some(10)));
+    assert!(
+        !warned.first(PipeRefusal::OtherAccount, system, Some(11)),
+        "a repeat of the account, whatever its pid"
+    );
+    assert!(
+        warned.first(PipeRefusal::OtherAccount, other, Some(10)),
+        "a NEW foreign principal WARNs after another one did"
+    );
+    assert!(warned.first(PipeRefusal::Unattributed, None, Some(20)));
+    assert!(
+        !warned.first(PipeRefusal::Unattributed, None, Some(20)),
+        "a repeat of the anonymous process"
+    );
+    assert!(
+        warned.first(PipeRefusal::Unattributed, None, Some(21)),
+        "a NEW anonymous process WARNs (review N2)"
+    );
+    assert!(warned.first(PipeRefusal::SelfDial, None, Some(1)));
+    assert!(
+        !warned.first(PipeRefusal::SelfDial, None, Some(1)),
+        "a repeat"
+    );
+
+    // Foreign SIDs and anonymous pids share the cap; neither crowds out
+    // proxd's own first refusal or the first anonymous client (review N1).
+    let mut full = RefusalWarnings::default();
+    for n in 0..REFUSAL_WARN_CAP {
+        let sid = format!("S-1-5-21-{n}");
+        assert!(full.first(PipeRefusal::OtherAccount, Some(&sid), Some(7)));
+    }
+    assert!(
+        !full.first(PipeRefusal::OtherAccount, Some("S-1-5-21-cap"), Some(7)),
+        "past the cap a new principal logs at debug"
+    );
+    assert!(
+        full.first(PipeRefusal::SelfDial, None, Some(1)),
+        "the self-dial's first WARN is reserved"
+    );
+    assert!(
+        full.first(PipeRefusal::OwnProcess, other, Some(1)),
+        "the own-process first WARN is reserved"
+    );
+    assert!(
+        full.first(PipeRefusal::Unattributed, None, Some(30)),
+        "the first anonymous client's WARN is reserved"
+    );
+    assert!(
+        !full.first(PipeRefusal::Unattributed, None, Some(31)),
+        "past the cap a second anonymous process logs at debug"
+    );
+}
+
+/// gortyn/8.3 (P8-18): the Windows door's EARLY look at its pipe's name, as a
+/// pure table over the listing's answer. A listed name refuses (a pipe lives
+/// only while a server holds it, so listed = a live holder); an absent one
+/// passes; a listing that failed passes, because the bind's first-instance
+/// claim is the authority and refuses a held name itself.
+#[test]
+fn the_early_door_pipe_check_table() {
+    use super::host_door::classify_door_pipe;
+    let door = std::path::Path::new(r"\\.\pipe\proxenos-agent");
+    classify_door_pipe(door, Ok(false)).expect("an absent name binds");
+    let held = classify_door_pipe(door, Ok(true))
+        .expect_err("a name another process holds refuses startup")
+        .to_string();
+    assert!(held.contains(r"\\.\pipe\proxenos-agent"), "{held}");
+    assert!(held.contains("already held"), "{held}");
+    // A restart can meet this proxd's own predecessor still exiting: the text
+    // names that case first and never asserts a squatter (review F4).
+    assert!(held.contains("has not finished exiting"), "{held}");
+    assert!(!held.contains("held by another process"), "{held}");
+    classify_door_pipe(door, Err(std::io::Error::other("listing failed")))
+        .expect("a failed listing defers to the bind");
+}
+
+/// gortyn/phase-8 code security review, W37: with `ssh_agent_forward_seat`
+/// UNSET, a LISTED twin is someone else's, and a leftover `IdentityAgent`
+/// line would hand it the owner's agent requests — so it WARNs, naming the
+/// pipe and both remedies, and never asserts a squatter. An absent name is
+/// silent; a failed listing WARNs like the Unix inspect failure. Nothing here
+/// refuses (no door is configured). Every lane: pure over the listing.
+#[test]
+fn the_unset_door_pipe_warning_table() {
+    use super::host_door::unset_door_pipe_warning;
+    let door = std::path::Path::new(r"\\.\pipe\proxenos-agent");
+    assert_eq!(unset_door_pipe_warning(door, Ok(false)), None);
+    let held = unset_door_pipe_warning(door, Ok(true)).expect("a listed twin WARNs");
+    assert!(held.contains(r"\\.\pipe\proxenos-agent"), "{held}");
+    assert!(held.contains("held by another process"), "{held}");
+    assert!(held.contains("ssh_agent_forward_seat is unset"), "{held}");
+    assert!(held.contains("a proxd still exiting"), "{held}");
+    assert!(held.contains("agent requests"), "{held}");
+    assert!(held.contains("proxenos-ssh enable --force"), "{held}");
+    assert!(held.contains("remove the `IdentityAgent` line"), "{held}");
+    let failed = unset_door_pipe_warning(door, Err(std::io::Error::other("listing failed")))
+        .expect("a failed listing WARNs");
+    assert!(failed.contains("listing failed"), "{failed}");
+    assert!(failed.contains(r"\\.\pipe\proxenos-agent"), "{failed}");
+}
+
 /// The SOCKET (P4-51): the bind's hygiene, the uid gate, and the
-/// identity-checked unlink. Unix-only because the door is.
+/// identity-checked unlink. Unix-only because the socket door is (the Windows
+/// pipe door's rigs are `mod pipe`, below; the `main.rs` scrapes here cover
+/// both platforms' blocks).
 #[cfg(unix)]
 mod socket {
     use super::super::host_door::{
         DoorPeer, DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
         run_door_accept_loop,
     };
+    use super::capture_events;
     use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1139,73 +1538,89 @@ mod socket {
             main.find(needle)
                 .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
         };
-        let check = at("config::refuse_forward_seat_if_local(");
-        let bind = at("host_door::bind_door_socket(");
+        // gortyn/8.3: one block per platform — the Unix socket door, then the
+        // Windows pipe twin — each its own local-seat check, bind and loop.
+        let checks: Vec<usize> = main
+            .match_indices("config::refuse_forward_seat_if_local(")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(
+            checks.len(),
+            2,
+            "main.rs must run the local-seat check once per platform's door block"
+        );
         let ready = at("        \"ready\"\n    );");
+        for (check, bind, serve, platform) in [
+            (
+                checks[0],
+                at("host_door::bind_door_socket("),
+                at("host_door::run_door_accept_loop("),
+                "Unix",
+            ),
+            (
+                checks[1],
+                at("host_door::bind_door_pipe("),
+                at("host_door::run_door_pipe_accept_loop("),
+                "Windows",
+            ),
+        ] {
+            assert!(
+                check < bind,
+                "{platform}: main.rs binds the host door BEFORE checking that its seat \
+                 is not this one; a seat that names itself would then own a live door"
+            );
+            assert!(
+                bind < ready,
+                "{platform}: the host door binds AFTER the ready line; a line saying \
+                 the daemon is up must not precede a door that can still refuse startup"
+            );
+            // The accept loop lives in `tasks`: the shutdown drain then covers
+            // it, so the door closes before `store.close()` rather than racing
+            // a successor, and a panic in the loop is WARNed. A bare
+            // `tokio::spawn` compiles, serves, and loses all three.
+            let spawn = main[..serve]
+                .rfind("spawn(")
+                .unwrap_or_else(|| panic!("{platform}: the door's accept loop is not spawned"));
+            assert!(
+                main[..spawn].ends_with("tasks."),
+                "{platform}: the host door's accept loop is spawned outside `tasks`: `{}`",
+                &main[spawn.saturating_sub(12)..serve]
+            );
+            // And the door is wired after the mesh block, because the seat's
+            // own uuid does not exist until the boot snapshot installs inside it.
+            assert!(
+                at("MeshSupervisor::start(") < check,
+                "{platform}: the local-seat check runs before the supervisor starts, \
+                 where `seat_device_uuid()` is still None and the check cannot mean \
+                 anything"
+            );
+        }
+        // The Unix block's check binds the Unix door, the Windows block's the
+        // pipe: the second check comes after the first block's loop.
         assert!(
-            check < bind,
-            "main.rs binds the host door's socket BEFORE checking that its seat is \
-             not this one; a seat that names itself would then own a live socket"
-        );
-        assert!(
-            bind < ready,
-            "the host door binds AFTER the ready line; a line saying the daemon is up \
-             must not precede a door that can still refuse startup"
-        );
-        // The accept loop lives in `tasks`: the shutdown drain then covers it,
-        // so `DoorSocket`'s identity-checked unlink runs before `store.close()`
-        // rather than racing a successor, and a panic in the loop is WARNed. A
-        // bare `tokio::spawn` compiles, serves, and loses all three.
-        let serve = at("host_door::run_door_accept_loop(");
-        let spawn = main[..serve]
-            .rfind("spawn(")
-            .expect("the door's accept loop is no longer spawned");
-        assert!(
-            main[..spawn].ends_with("tasks."),
-            "the host door's accept loop is spawned outside `tasks`: `{}`",
-            &main[spawn.saturating_sub(12)..serve]
-        );
-        // And the door is wired after the mesh block, because the seat's own
-        // uuid does not exist until the boot snapshot installs inside it.
-        assert!(
-            at("MeshSupervisor::start(") < check,
-            "the local-seat check runs before the supervisor starts, where \
-             `seat_device_uuid()` is still None and the check cannot mean anything"
+            at("host_door::run_door_accept_loop(") < checks[1],
+            "the Windows block's local-seat check must belong to the Windows block"
         );
     }
 
-    /// P4-48's Windows refusal is only as good as the platform `main` tells it.
-    /// `forward_seat_refuses_startup_when_unsatisfiable` drives both arms on
-    /// every lane, but it takes `on_windows` as a parameter; hand the call a
-    /// constant `false` and every Unix test stays green, while on Windows —
-    /// where the door block is compiled out — the key would be accepted and
-    /// silently do nothing. Nothing on the Windows lane starts proxd with the
-    /// key set, so this scrape is the pin.
+    /// The Windows door binds through the host pipe's OWN call, so the twin's
+    /// DACL is the host pipe's by construction (what `windows_seam` reads back
+    /// off a live twin): never `bind_pipe_scoped` with an SDDL of this module's.
     #[test]
-    fn main_tells_the_forward_seat_refusal_the_real_platform() {
-        let main = crate::main_rs_code();
-        let call = main
-            .split_once("config::refuse_forward_seat_if_unsatisfiable(")
-            .expect("main.rs no longer calls the forward-seat startup refusal")
-            .1
-            .split_once(")?;")
-            .expect("the call is unterminated")
-            .0;
-        // Pin the argument itself, including its polarity. Merely finding
-        // the macro also accepts a negation or an always-false conjunction.
-        let platform: String = call
-            .trim()
-            .trim_end_matches(',')
-            .rsplit_once(',')
-            .expect("the refusal needs its platform argument")
-            .1
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
+    fn the_pipe_door_binds_through_the_host_pipes_own_call() {
+        let door = include_str!("host_door.rs");
+        let bind = door
+            .split_once("pub(crate) fn bind_door_pipe(")
+            .expect("host_door.rs binds the pipe door")
+            .1;
+        let body = &bind[..bind.find("\n}\n").expect("the fn ends")];
         assert!(
-            platform == "cfg!(target_os=\"windows\")" || platform == "cfg!(windows)",
-            "main.rs no longer hands the forward-seat refusal the compile-time platform: \
-             `{call}`"
+            body.contains("proxenos_ipc::Listener::bind_pipe("),
+            "the pipe door must bind through `Listener::bind_pipe`: {body}"
+        );
+        assert!(
+            !door.contains("bind_pipe_scoped("),
+            "host_door.rs names `bind_pipe_scoped`: the door's DACL must be the host pipe's"
         );
     }
 
@@ -1317,49 +1732,6 @@ mod socket {
             };
             assert_eq!(stale_probe(probe, *xnu), *expected, "{case}");
         }
-    }
-
-    /// Every captured event, as `(level, message)`.
-    type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
-
-    /// Every event emitted on THIS thread while the guard it returns lives,
-    /// as `(level, message)`. A thread-local default (`set_default`), never
-    /// the global subscriber: nextest isolates processes, but nothing here may
-    /// leak into another test's logging.
-    fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
-        use tracing_subscriber::layer::SubscriberExt as _;
-
-        struct Capture(Events);
-        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
-            fn on_event(
-                &self,
-                event: &tracing::Event<'_>,
-                _: tracing_subscriber::layer::Context<'_, S>,
-            ) {
-                struct Message(String);
-                impl tracing::field::Visit for Message {
-                    fn record_debug(
-                        &mut self,
-                        field: &tracing::field::Field,
-                        value: &dyn std::fmt::Debug,
-                    ) {
-                        if field.name() == "message" {
-                            self.0 = format!("{value:?}");
-                        }
-                    }
-                }
-                let mut message = Message(String::new());
-                event.record(&mut message);
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((*event.metadata().level(), message.0));
-            }
-        }
-        let events = std::sync::Arc::default();
-        let subscriber =
-            tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
-        (events, tracing::subscriber::set_default(subscriber))
     }
 
     /// The pre-bind clear's DISPATCH, observed through a real bind (round-2
@@ -1776,6 +2148,273 @@ fn every_declared_close_reason_is_reachable_and_the_writers_are_counted() {
             AGENT_CLOSED_REASONS.contains(&ask.closed()),
             "an asker's close reason `{}` is not in the declared vocabulary",
             ask.closed()
+        );
+    }
+}
+
+/// gortyn/8.3 (P8-18): the Windows door against REAL pipes — the squat
+/// refusal at both the early listing and the bind, and the accept loop's
+/// gates with the client attributed by `proxenos_ipc` exactly as a stock
+/// `ssh` would be. The daemon's identity is INJECTED (`DoorPipeIdentity`), so
+/// one test process can be the owner, a foreign account, and proxd itself.
+#[cfg(windows)]
+mod pipe {
+    use super::super::host_door::{
+        DoorPipeIdentity, PipeRefusals, bind_door_pipe, classify_door_pipe,
+        run_door_pipe_accept_loop,
+    };
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt as _;
+    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+    use tokio_util::sync::CancellationToken;
+
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+
+    /// A door twin no other test or seat holds.
+    fn unique_door() -> PathBuf {
+        let daemon = PathBuf::from(format!(
+            r"\\.\pipe\proxenos-doortest-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        proxenos_ipc::agent_door_pipe_name(&daemon).expect("a pipe has a twin")
+    }
+
+    fn own_sid() -> String {
+        proxenos_ipc::current_process_user_sid().expect("this process's SID")
+    }
+
+    /// A name another process holds refuses at the EARLY listing and at the
+    /// bind: the first-instance claim fails, and startup refuses rather than
+    /// serving without the door.
+    #[tokio::test]
+    async fn a_door_pipe_another_process_holds_refuses_early_and_at_the_bind() {
+        let door = unique_door();
+        let _squatter = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&door)
+            .expect("the squatter's pipe");
+        let early = classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door))
+            .expect_err("the early check refuses a held name")
+            .to_string();
+        assert!(early.contains("already held"), "{early}");
+        let bind = bind_door_pipe(&door)
+            .err()
+            .expect("the bind refuses a held name")
+            .to_string();
+        assert!(bind.contains(door.to_str().unwrap()), "{bind}");
+        assert!(bind.contains("Refusing to start"), "{bind}");
+    }
+
+    /// The control: a free name binds, and while the door holds it the early
+    /// check would refuse a SECOND daemon.
+    #[tokio::test]
+    async fn a_free_door_pipe_binds_and_then_reads_as_held() {
+        let door = unique_door();
+        classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door)).expect("free");
+        let _listener = bind_door_pipe(&door).expect("a free name binds");
+        assert!(
+            classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door)).is_err(),
+            "a second daemon would refuse the name this one holds"
+        );
+    }
+
+    fn watched_handle() -> (
+        proxenos_sandbox::agent::AgentChannelHandle,
+        tokio::sync::mpsc::Receiver<proxenos_sandbox::agent::BoxedAgentStream>,
+    ) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        (
+            proxenos_sandbox::agent::AgentChannelHandle::new(sender, CancellationToken::new()),
+            receiver,
+        )
+    }
+
+    /// One door, one client, under the given daemon identity: whether the
+    /// client reached the driver queue, whether it was disconnected, and what
+    /// the loop counted as refused, by kind (review N5).
+    async fn one_client_under(daemon: DoorPipeIdentity) -> (bool, bool, PipeRefusals) {
+        one_client_with_qos(daemon, None).await
+    }
+
+    /// [`one_client_under`], the client opening at the given security QoS
+    /// (`None`: tokio's default, identification).
+    async fn one_client_with_qos(
+        daemon: DoorPipeIdentity,
+        qos: Option<u32>,
+    ) -> (bool, bool, PipeRefusals) {
+        let door = unique_door();
+        let listener = bind_door_pipe(&door).expect("bind");
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(run_door_pipe_accept_loop(
+            listener,
+            handle,
+            daemon,
+            stop.clone(),
+        ));
+        let mut options = ClientOptions::new();
+        if let Some(qos) = qos {
+            options.security_qos_flags(qos);
+        }
+        let mut client = options.open(&door).expect("open the door");
+        let admitted = tokio::time::timeout(Duration::from_secs(2), queue.recv())
+            .await
+            .is_ok_and(|stream| stream.is_some());
+        let mut byte = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_millis(500), client.read(&mut byte)).await;
+        // A refused client is disconnected: EOF, the broken pipe Windows
+        // reports for a server end that went away, or ERROR_PIPE_NOT_CONNECTED
+        // (233), which std maps to no kind (review F8; std maps 109 and 232,
+        // library/std/src/sys/io/error/windows.rs).
+        let disconnected = matches!(read, Ok(Ok(0)))
+            || matches!(&read, Ok(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe
+                || e.raw_os_error() == Some(233));
+        stop.cancel();
+        let refused = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the loop ends on stop")
+            .expect("the loop task");
+        // gortyn/phase-8 review W23, the Unix rig's `!path.exists()` twin:
+        // once the loop has ended on stop and this rig's handles are closed,
+        // the door's name is unlisted — no instance outlives the listener the
+        // loop owned.
+        drop(client);
+        drop(queue);
+        assert_door_name_released(&door).await;
+        (admitted, disconnected, refused)
+    }
+
+    /// Poll the pipe namespace until `door` is unlisted: a closed instance
+    /// leaves the namespace when its last handle closes, which the OS may
+    /// finish a moment after the close returns.
+    async fn assert_door_name_released(door: &std::path::Path) {
+        for _ in 0..100 {
+            if !proxenos_ipc::pipe_exists(door).expect("the pipe namespace lists") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{} is still listed after the door stopped", door.display());
+    }
+
+    /// The owner's own process reaches the queue — the control that makes the
+    /// refusals below mean something. The daemon is named as another pid so
+    /// the self gate is not what this exercises.
+    #[tokio::test]
+    async fn the_owners_process_reaches_the_queue() {
+        let (admitted, _, refused) = one_client_under(DoorPipeIdentity {
+            sid: own_sid(),
+            pid: 1,
+        })
+        .await;
+        assert!(
+            admitted,
+            "a client at the daemon's own SID must be admitted"
+        );
+        assert_eq!(refused, PipeRefusals::default());
+    }
+
+    /// A client of ANOTHER account — here, the daemon is named as
+    /// `LocalSystem`, so this process is the foreign one — never reaches the
+    /// queue, is disconnected, and is counted. Asserted on the QUEUE, never on
+    /// the WARN: the smallest splice that breaks the gate keeps the WARN.
+    #[tokio::test]
+    async fn a_client_of_another_account_never_reaches_the_queue() {
+        let (admitted, disconnected, refused) = one_client_under(DoorPipeIdentity {
+            sid: "S-1-5-18".into(),
+            pid: 1,
+        })
+        .await;
+        assert!(!admitted, "a foreign account reached the driver queue");
+        assert!(disconnected, "the refused client is disconnected");
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                other_account: 1,
+                ..PipeRefusals::default()
+            },
+            "the refusal is counted, as another account's"
+        );
+    }
+
+    /// proxd's OWN process never reaches its door's queue, even carrying the
+    /// owner's SID (the operator's ruling of 2026-10-14, the Unix door's rule):
+    /// an identification-level open from the daemon's pid is refused as
+    /// `OwnProcess`, without the upstream advice.
+    #[tokio::test]
+    async fn the_daemons_own_process_never_reaches_its_doors_queue() {
+        let (admitted, disconnected, refused) = one_client_under(DoorPipeIdentity {
+            sid: own_sid(),
+            pid: i32::try_from(std::process::id()).unwrap(),
+        })
+        .await;
+        assert!(
+            !admitted,
+            "the daemon's own process reached the driver queue"
+        );
+        assert!(disconnected, "the daemon's own connection is disconnected");
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                own_process: 1,
+                ..PipeRefusals::default()
+            },
+            "refused as proxd's own process, not as a self-dial or another account"
+        );
+    }
+
+    /// Review F6: proxd's OWN upstream dial — anonymous, as
+    /// `proxenos_ipc::UPSTREAM_PIPE_QOS` opens it — now REACHES the door's
+    /// gates and is refused and counted there, instead of vanishing inside
+    /// `proxenos_ipc` as an unreadable credential. It is refused as the
+    /// self-dial on the live pipe, as in the order table
+    /// (`the_pipe_client_refusal_order_table`; review N5).
+    #[tokio::test]
+    async fn the_daemons_own_anonymous_dial_is_refused_at_the_door() {
+        let (admitted, disconnected, refused) = one_client_with_qos(
+            DoorPipeIdentity {
+                sid: own_sid(),
+                pid: i32::try_from(std::process::id()).unwrap(),
+            },
+            Some(proxenos_ipc::UPSTREAM_PIPE_QOS),
+        )
+        .await;
+        assert!(!admitted, "an anonymous self-dial reached the driver queue");
+        assert!(disconnected, "the self-dial is disconnected");
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                self_dial: 1,
+                ..PipeRefusals::default()
+            },
+            "the door counts it as the self-dial: it reached the gates"
+        );
+    }
+
+    /// An anonymous client that is not proxd is refused as unattributed:
+    /// `sid: None` matches no account, the owner's included.
+    #[tokio::test]
+    async fn an_anonymous_client_never_reaches_the_queue() {
+        let (admitted, disconnected, refused) = one_client_with_qos(
+            DoorPipeIdentity {
+                sid: own_sid(),
+                pid: 1,
+            },
+            Some(proxenos_ipc::UPSTREAM_PIPE_QOS),
+        )
+        .await;
+        assert!(!admitted, "an anonymous client reached the driver queue");
+        assert!(disconnected, "the anonymous client is disconnected");
+        assert_eq!(
+            refused,
+            PipeRefusals {
+                unattributed: 1,
+                ..PipeRefusals::default()
+            },
+            "refused as unattributed"
         );
     }
 }

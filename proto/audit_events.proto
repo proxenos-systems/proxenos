@@ -809,13 +809,24 @@ message GrantSetInstalledPayload {
 // signing_bytes_label_mismatch, seq_exceeds_max, zero_refresh_interval,
 // non_canonical_wire) plus "decode" (bytes that never reached a GrantError at
 // all) and "rollback_refused" (the decision-4 gate). Kernel-initiated.
+// gortyn/phase-8 Astra round (operator ruling 2026-10-16) appends two, for a
+// polled grant-set file that is there but was never read: "custody_refused"
+// (the Windows custody check refused it, or the directory holding it) and
+// "read_failed" (any other failed read; a Windows sharing or lock violation
+// only when the file is still held at the next poll, since one held poll is a
+// copy still writing). Both keep the installed set; the boot read refuses
+// startup on either instead, and writes no row.
 //
 // A PARKED delivery emits NOTHING and is not a rejection: a seat whose
 // membership snapshot has not installed cannot scope-verify any set, so it has
 // judged nothing — auditing it would put a row on every unenrolled seat's every
 // poll tick. One row per DISTINCT delivered artifact rather than per tick; the
 // poller's unchanged-bytes memo is what bounds it, so a steady bad file is
-// recorded once.
+// recorded once. The two unread-file reasons have no bytes to remember: they
+// are bounded per refused file instead, again only when the refusal or
+// failure, or the file's modification time and length, changes from the last
+// reported; re-armed by a read that lands or finds no file, so a file that
+// keeps failing and recovering rows once per recurrence (future/0313).
 message GrantSetRejectedPayload {
   string reason = 1;                    // the append-only refusal vocabulary above
   string source = 2;                    // file | coordinator | publish (append-only)

@@ -40,9 +40,9 @@
 
 **[18](./18-a-main-ref-job-running-package-code-can-poison-main-scope-caches.md)** a main-ref job that runs package code can poison main-scope Actions caches — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/19: unfiled -->
+**[19](./19-the-hcs-helper-service-folder-sits-under-a-user-modifiable-parent.md)** the HCS helper service's folder sits under a user-modifiable parent — Owed · hardening · low · later-phase.
 
-<!-- owed/release-readiness/t9/20: unfiled -->
+**[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Owed · hardening · medium · later-phase.
 
 <!-- owed/release-readiness/t9/21: unfiled -->
 
@@ -63,5 +63,25 @@
 <!-- owed/release-readiness/t9/29: unfiled -->
 
 <!-- owed/release-readiness/t9/30: unfiled -->
+
+<!-- owed/release-readiness/t9/31: unfiled -->
+
+<!-- owed/release-readiness/t9/32: unfiled -->
+
+<!-- owed/release-readiness/t9/33: unfiled -->
+
+<!-- owed/release-readiness/t9/34: unfiled -->
+
+<!-- owed/release-readiness/t9/35: unfiled -->
+
+<!-- owed/release-readiness/t9/36: unfiled -->
+
+<!-- owed/release-readiness/t9/37: unfiled -->
+
+<!-- owed/release-readiness/t9/38: unfiled -->
+
+<!-- owed/release-readiness/t9/39: unfiled -->
+
+<!-- owed/release-readiness/t9/40: unfiled -->
 
 <!-- tracker:index:end -->

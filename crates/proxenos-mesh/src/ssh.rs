@@ -211,8 +211,16 @@ pub struct SshStreamClosed {
     /// [`combine_path`].
     pub path_kind: proxenos_ipc::PathKind,
     /// Both directions reached EOF and every write landed. `false` covers
-    /// I/O errors, a failed destination connect, and teardown mid-splice
-    /// (the sweep's kill is deliberately not a clean close).
+    /// I/O errors, a failed destination connect, and teardown mid-splice.
+    ///
+    /// Under OpenSSH `false` is STRUCTURAL, on this served row and on the
+    /// dialed row alike: ssh ends a session by signal-killing its
+    /// ProxyCommand, and the relay then drops its halves, so neither side
+    /// sees EOF both ways on a session that worked (gortyn/phase-8 review
+    /// W33; the ssh e2e baselines record it and never require it). So `clean`
+    /// cannot tell a grant sweep's kill from a normal end. A sweep kill is
+    /// distinguishable only in the daemon log (the mesh supervisor's
+    /// `grant_revoked` reason), not in this row.
     pub clean: bool,
 }
 

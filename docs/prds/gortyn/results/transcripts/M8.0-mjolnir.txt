@@ -1,0 +1,553 @@
+# gortyn/8.0 -- mjolnir bring-up (G1-G5, P8-1..P8-5). Transcript of the recorded run.
+#
+# Seat: mjolnir (Windows 11 Pro build 26300.9550 -- the registry ProductName reads "Windows 10 Pro", the known quirk; x86_64-pc-windows-msvc), operator Dustin at the console
+#   (session 1) for every console step; driven from mac-dev over SSH (tools/fleet/win-pwsh). Remote WRITES
+#   were the operator's (`!` lines in the driving session, or console PowerShell); the driver ran reads only,
+#   except one `secedit /export` temp file (noted at G3).
+# Tree for G1: e0aaeea667f802a5b0e2e7b38c65c54aca93154e (origin/main after #607; gortyn/phase-8 not yet
+#   created), a detached worktree C:\Users\Dustin\workspace\proxenos-g80 on the box.
+# Live seat: proxd 0.29.0 under task proxenos-seat (Dustin / Interactive / Limited), PID 16028 until the
+#   operator's restart at 07:18Z, then PID 17328.
+# Times are UTC. Sitting 1: 2026-10-13 02:12-03:08Z (steps 0-4). Sitting 2: 07:15-07:36Z (G1, G4).
+# Probe/instrument scripts (staged by the driver, ASCII-only): m80-facts-g5.ps1, g2-keygen.ps1,
+#   m80-g2-seat-task.ps1, m80-g2b-sign.ps1, win-pipe-open-probe.ps1, g3-account-and-probe.ps1,
+#   g1-prep.ps1, g1-run.ps1, g4-clocks.ps1. Their outputs are quoted verbatim below; on-box copies left
+#   under %LOCALAPPDATA%\proxenos-8.0\ and C:\Users\Public\proxenos-8.0\.
+
+## STEP 0 -- the agent service (operator `!` line, FIRST)
+
+pre-read 2026-10-13T02:12:07Z: ssh-agent Status Stopped, StartType Disabled
+> Set-Service ssh-agent -StartupType Automatic; Start-Service ssh-agent; Get-Service ssh-agent
+2026-10-13T02:13:08.3844694Z
+Name      : ssh-agent
+Status    : Running
+StartType : Automatic
+
+## STEP 1 -- the handoff facts re-read (driver, read-only, m80-facts-g5.ps1)
+
+
+=== clock ===
+2026-10-13T02:13:28.0038082Z
+
+=== os build ===
+Windows 10 Pro | EditionID Professional | DisplayVersion 26H2 | build 26300.9550
+
+=== ssh-agent service ===
+
+Name      : ssh-agent
+Status    : Running
+StartType : Automatic
+
+Name      : ssh-agent
+StartName : LocalSystem
+PathName  : C:\WINDOWS\System32\OpenSSH\ssh-agent.exe
+
+=== ssh -V ===
+OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2
+C:\WINDOWS\System32\OpenSSH\ssh.exe
+
+=== rustc / cargo / nextest ===
+rustc 1.96.0 (ac68faa20 2026-05-25)
+cargo 1.96.0 (30a34c682 2026-05-25)
+error: no such command: `nextest`
+
+help: a command with a similar name exists: `test`
+
+help: view all installed commands with `cargo --list`
+help: find a package to install `nextest` with `cargo search cargo-nextest`
+
+=== proxd process + seat task ===
+
+Id        : 16028
+SessionId : 1
+Path      : C:\Users\dustin\proxenos-seat\bin\proxd.exe
+StartTime : 10/8/2026 3:32:54 PM
+
+TaskName : proxenos-seat
+TaskPath : \
+State    : Running
+
+UserId    : Dustin
+LogonType : Interactive
+RunLevel  : Limited
+GroupId   : 
+
+Execute          : conhost.exe
+Arguments        : --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+WorkingDirectory : 
+
+proxd file version: 
+proxd 0.29.0
+
+=== host pipe present ===
+proxenos
+openssh-ssh-agent
+
+=== virtualization ===
+VirtualMachinePlatform: Enabled
+Microsoft-Hyper-V-All: Disabled
+
+Name       Status StartType
+----       ------ ---------
+vmcompute Running Automatic
+
+vmms: not present
+
+=== local users ===
+
+Name               Enabled SID                                          
+----               ------- ---                                          
+Administrator        False S-1-5-21-720390108-2935705586-3133287330-500 
+DefaultAccount       False S-1-5-21-720390108-2935705586-3133287330-503 
+Dustin                True S-1-5-21-720390108-2935705586-3133287330-1000
+Guest                False S-1-5-21-720390108-2935705586-3133287330-501 
+WDAGUtilityAccount   False S-1-5-21-720390108-2935705586-3133287330-504 
+
+=== defender ===
+ExclusionPath: 
+ExclusionProcess: 
+ExclusionExtension: 
+
+AMRunningMode             : Normal
+RealTimeProtectionEnabled : True
+IsTamperProtected         : True
+AMProductVersion          : 4.18.26080.4
+
+=== smart app control ===
+VerifiedAndReputablePolicyState = 0  (0 off, 1 on, 2 evaluation)
+
+=== power: sleep states ===
+The following sleep states are available on this system:
+    Standby (S0 Low Power Idle) Network Connected
+    Hibernate
+    Fast Startup
+
+The following sleep states are not available on this system:
+    Standby (S1)
+	The system firmware does not support this standby state.
+	This standby state is disabled when S0 low power idle is supported.
+
+    Standby (S2)
+	The system firmware does not support this standby state.
+	This standby state is disabled when S0 low power idle is supported.
+
+    Standby (S3)
+	The system firmware does not support this standby state.
+	This standby state is disabled when S0 low power idle is supported.
+	The current Device Guard configuration has disabled this standby state.
+
+    Hybrid Sleep
+	Standby (S3) is not available.
+	The hypervisor does not support this standby state.
+
+## G5 -- the before-state (8.4's rollback reference; same run, read-only)
+
+=== G5: sshd_config listen lines ===
+file: C:\ProgramData\ssh\sshd_config
+L9: #Port 22
+L10: #AddressFamily any
+L11: #ListenAddress 0.0.0.0
+L12: #ListenAddress ::
+active (uncommented) ListenAddress lines:
+(none)
+F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF
+
+=== G5: sshd service ===
+
+Name      : sshd
+Status    : Running
+StartType : Automatic
+
+=== G5: firewall rule ===
+
+Name                  : OpenSSH-Server-In-TCP
+DisplayName           : OpenSSH SSH Server (sshd)
+Enabled               : True
+Direction             : Inbound
+Action                : Allow
+Profile               : Private
+EdgeTraversalPolicy   : Block
+PolicyStoreSourceType : Local
+
+Protocol   : TCP
+LocalPort  : 22
+RemotePort : Any
+
+LocalAddress  : Any
+RemoteAddress : Any
+
+Program : %SystemRoot%\system32\OpenSSH\sshd.exe
+
+other inbound rules on TCP 22:
+
+Name                  DisplayName               Enabled Profile Action
+----                  -----------               ------- ------- ------
+OpenSSH-Server-In-TCP OpenSSH SSH Server (sshd)    True Private  Allow
+
+=== G5: listeners on 22 ===
+
+LocalAddress LocalPort  State OwningProcess
+------------ ---------  ----- -------------
+::                  22 Listen          5876
+0.0.0.0             22 Listen          5876
+
+InterfaceAlias NetworkCategory
+-------------- ---------------
+Ethernet               Private
+
+# Delta after G5: 2026-10-13 ~07:20Z the operator added the ruled Defender exclusion (console, elevated):
+#   ExclusionPath = C:\Users\Dustin\workspace\proxenos-g80\target   (G5 above = none)
+
+## G2 -- the phase-8 key (operator, console, non-elevated PowerShell, g2-keygen.ps1)
+
+ssh-keygen -t ed25519 -C "proxenos-phase-8 mjolnir" -f %USERPROFILE%\.ssh\proxenos-phase-8-mjolnir-2026-10   (no passphrase)
+ssh-add <that file>; ssh-add -l; Remove-Item <that file>       (ruling Q1: the private file deleted)
+
+driver read 2026-10-13T02:25:24Z:
+.ssh: proxenos-phase-8-mjolnir-2026-10.pub  107 B  (the private file absent)
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINNOa7Bb7i+C5eppZy3ObqvwreW+eZI00jmBtqZwzdSj proxenos-phase-8 mjolnir
+256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs proxenos-phase-8 mjolnir (ED25519)
+ssh-add -l from the SSH session (key-auth network logon, elevated):
+256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs proxenos-phase-8 mjolnir (ED25519)
+exit=0   SSH_AUTH_SOCK=[]
+
+at rest:
+HKLM\SOFTWARE\OpenSSH\Agent\Keys: absent      (before G2 as well)
+HKCU\Software\OpenSSH\Agent\Keys: present
+subkey=SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs
+  (default): REG_BINARY 342 bytes
+  pub: REG_BINARY 51 bytes
+  type: 3
+  comment: REG_BINARY 24 bytes   -> "proxenos-phase-8 mjolnir"
+Keys ACL: owner=NT AUTHORITY\SYSTEM; NT AUTHORITY\SYSTEM FullControl Allow (not inherited);
+          BUILTIN\Administrators FullControl Allow (not inherited)
+subkey ACL: the same
+
+### G2 seat-session proof (operator `!` line, m80-g2-seat-task.ps1): a one-shot task with the seat's principal
+
+registered principal: Dustin / Interactive / Limited   (action: conhost.exe --headless powershell.exe -File <payload>)
+task last result: 0
+task unregistered: True
+utc=2026-10-13T02:26:14.5820256Z
+whoami=mjolnir\dustin
+session_id=1
+SESSIONNAME=[]
+SSH_AUTH_SOCK=[]
+elevated=False
+logon_groups:
+  "NT AUTHORITY\INTERACTIVE","Well-known group","S-1-5-4","Mandatory group, Enabled by default, Enabled group"
+  "Mandatory Label\Medium Mandatory Level","Label","S-1-16-8192",""
+ssh-add -l:
+256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs proxenos-phase-8 mjolnir (ED25519)
+ssh-add_exit=0
+
+### G2b sign control (operator `!` line, m80-g2b-sign.ps1): an agent signature, not just a listing
+
+seat-shaped task (Dustin / Interactive / Limited):
+utc=2026-10-13T02:29:39.0831631Z   whoami=mjolnir\dustin   session_id=1   SSH_AUTH_SOCK=[]   elevated=False
+  INTERACTIVE, Medium Mandatory Level
+sign:  ssh-keygen -Y sign -f <pub> -n proxenos-8.0-probe <msg>   -> sign_exit=0
+check: ssh-keygen -Y check-novalidate -n proxenos-8.0-probe -s <msg>.sig < <msg>
+Good "proxenos-8.0-probe" signature with ED25519 key SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs
+check_exit=0
+the same payload in the SSH session:
+utc=2026-10-13T02:29:42.0248692Z   whoami=mjolnir\dustin   session_id=0   SSH_AUTH_SOCK=[]   elevated=True
+  NETWORK, High Mandatory Level
+sign_exit=0
+Good "proxenos-8.0-probe" signature with ED25519 key SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs
+check_exit=0
+(The operator was logged on interactively throughout; a no-interactive-session case and an S4U logon
+ were not measured.)
+
+## G3 -- 0082's clause: another local account opens the daemon's host pipe
+
+### leg (a): the owner (driver, SSH session, win-pipe-open-probe.ps1; CreateFileW GENERIC_READ|GENERIC_WRITE, OPEN_EXISTING, closed at once)
+utc=2026-10-13T02:30:34.5201131Z
+whoami=mjolnir\dustin
+sid=S-1-5-21-720390108-2935705586-3133287330-1000
+session_id=0
+pipe=\\.\pipe\proxenos win32=0 OPENED (admitted)
+pipe=\\.\pipe\openssh-ssh-agent win32=0 OPENED (admitted)
+pipe=\\.\pipe\proxenos-8.0-no-such-pipe win32=2 ERROR_FILE_NOT_FOUND (no such pipe)
+---
+
+### the second account (operator, console, elevated, g3-account-and-probe.ps1)
+proxenos-probe: Enabled True, SID S-1-5-21-720390108-2935705586-3133287330-1005, member of Users only
+schtasks leg (Register-ScheduledTask -User proxenos-probe -Password ..., batch logon): registered, NEVER RAN
+  LastTaskResult 267011 (0x41303 SCHED_S_TASK_HAS_NOT_RUN); no process, no profile; task unregistered by the script
+cause (driver, read-only except a `secedit /export` temp file %TEMP%\m80-secpol.inf):
+  SeBatchLogonRight = *S-1-5-32-544,*S-1-5-32-551,*S-1-5-32-559        (Users absent)
+  SeInteractiveLogonRight = Guest,*S-1-5-32-544,*S-1-5-32-545,*S-1-5-32-551
+
+### legs (b) + (c): as proxenos-probe (operator, console, the plan's fallback; interactive logon)
+> runas /user:proxenos-probe "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Public\proxenos-8.0\win-pipe-open-probe.ps1 -Out C:\Users\Public\proxenos-8.0\g3-out-runas.txt"
+utc=2026-10-13T02:49:10.8945401Z
+whoami=mjolnir\proxenos-probe
+sid=S-1-5-21-720390108-2935705586-3133287330-1005
+session_id=1
+pipe=\\.\pipe\proxenos win32=5 ERROR_ACCESS_DENIED (refused by the DACL)
+pipe=\\.\pipe\openssh-ssh-agent win32=0 OPENED (admitted)
+pipe=\\.\pipe\proxenos-8.0-no-such-pipe win32=2 ERROR_FILE_NOT_FOUND (no such pipe)
+---
+proxd after the probe: PID 16028, StartTime 2026-10-08 (unaffected)
+
+## G1 -- cargo-nextest on the live seat
+
+prep (operator, console, non-elevated, g1-prep.ps1): git fetch origin main; git worktree add --detach
+  C:\Users\Dustin\workspace\proxenos-g80 e0aaeea6
+2026-10-13T03:04:56.9739010Z worktree HEAD=e0aaeea667f802a5b0e2e7b38c65c54aca93154e
+2026-10-13T03:06:42.2139583Z cargo install cargo-nextest --locked: start
+2026-10-13T03:07:59.1525422Z cargo install: exit=0 minutes=1.3
+2026-10-13T03:07:59.5832642Z nextest: cargo-nextest 0.9.148 (cd1d6d546 2026-10-07)
+  (into %USERPROFILE%\.cargo\bin, not C:\tools)
+
+run (g1-run.ps1): cargo nextest run -p proxenos-daemon -p proxenos-ssh -p proxenos-ipc -p proxenos-mesh
+  -p proxenos-sandbox --profile ci --no-fail-fast; env PROXENOS_RUN_WINDOWS_IPC_TESTS=1,
+  PROXENOS_RUN_WINDOWS_HCS_TESTS and PROXENOS_RUN_WINDOWS_DAEMON_E2E unset (the CI windows lane's env)
+
+first run, from the operator's ELEVATED window by mistake (kept as a data point, not the verdict):
+2026-10-13T07:21:27.5151105Z HEAD=e0aaeea667f802a5b0e2e7b38c65c54aca93154e elevated=True
+2026-10-13T07:21:28.6826381Z rustc: rustc 1.98.0 (88d9e12ae 2026-08-18) | cargo-nextest 0.9.148 (cd1d6d546 2026-10-07)
+2026-10-13T07:23:04.9311448Z build: exit=0 minutes=1.6
+2026-10-13T07:23:42.0428998Z run: exit=0 minutes=0.6
+2026-10-13T07:23:42.0744796Z Summary [  35.810s] 612 tests run: 612 passed, 1 skipped
+
+the verdict run (console, NON-elevated):
+2026-10-13T07:24:22.4591904Z HEAD=e0aaeea667f802a5b0e2e7b38c65c54aca93154e elevated=False
+2026-10-13T07:24:22.5860064Z rustc: rustc 1.98.0 (88d9e12ae 2026-08-18) | cargo-nextest 0.9.148 (cd1d6d546 2026-10-07)
+2026-10-13T07:24:22.9843389Z defender exclusions: N/A: Must be an administrator to view exclusions
+2026-10-13T07:24:22.9843389Z build (--no-run): start
+2026-10-13T07:24:24.2955891Z build: exit=0 minutes=0
+2026-10-13T07:24:24.2955891Z run: start
+2026-10-13T07:25:01.3824058Z run: exit=0 minutes=0.6
+2026-10-13T07:25:01.3982496Z Summary [  35.801s] 612 tests run: 612 passed, 1 skipped
+2026-10-13T07:25:01.4033370Z log: C:\Users\Dustin\AppData\Local\proxenos-8.0\g1-nextest-20261013T072422Z.log
+
+the pins, by name (from g1-nextest-20261013T072422Z.log):
+PASS [   0.151s] ( 54/612) proxenos-daemon::bin/proxd config::tests::serve_agent_refuses_startup_without_an_upstream_and_on_windows
+PASS [   0.119s] ( 21/612) proxenos-daemon::bin/proxd config::tests::forward_seat_refuses_startup_when_unsatisfiable
+PASS [   0.057s] ( 11/612) proxenos-daemon::bin/proxd config::tests::forward_seat_refusals_carry_no_indentation_runs
+PASS [   0.138s] ( 27/612) proxenos-daemon::bin/proxd config::tests::forward_seat_refuses_startup_when_it_names_the_local_seat
+PASS [   0.141s] ( 52/612) proxenos-daemon::bin/proxd config::tests::the_door_path_refusal_names_the_limit_and_the_remedy
+PASS [   0.454s] (397/612) proxenos-mesh supervisor::tests::agent_alpn_binds_fail_closed_on_a_configured_handler
+PASS [   0.018s] (468/612) proxenos-sandbox codec::tests::translate_windows_mounts_refuses_the_agent_socket_directive_verbatim
+PASS [   0.024s] (488/612) proxenos-sandbox registry_impl::tests::agent_socket_platform_door_refuses_on_windows_only
+PASS [   0.030s] (574/612) proxenos-ssh::bin/proxenos-ssh enable::tests::identity_agent_refuses_on_windows_and_without_a_door
+PASS [   0.085s] (217/612) proxenos-ipc::integration windows_seam::host_pipe_dacl_names_only_the_daemon_user_and_system
+SKIP [         ] (-------) proxenos-mesh agent::tests::regenerate_agent_wire_vectors
+Summary [  35.801s] 612 tests run: 612 passed, 1 skipped
+
+the DACL pin's assertion executed, not early-returned (operator `!` line, --success-output immediate):
+        PASS [   0.008s] (1/1) proxenos-ipc::integration windows_seam::host_pipe_dacl_names_only_the_daemon_user_and_system
+    host pipe DACL: D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-21-720390108-2935705586-3133287330-1000)
+     Summary [   0.009s] 1 test run: 1 passed, 16 skipped
+
+## The operator's restart (unplanned for 8.0; observed between G1 prep and the G1 run)
+
+2026-10-13T07:18:14.5176620Z Kernel-Power id=507 exiting Modern Standby, Reason: Input Keyboard
+2026-10-13T07:18:37.8460269Z User32 id=1074 StartMenuExperienceHost.exe initiated the restart of MJOLNIR on behalf of
+  MJOLNIR\Dustin, reason Other (Unplanned), type restart
+2026-10-13T07:19:19.5Z lastboot; proxd PID 17328 started 07:19:46.7429842Z (session 1, by the seat task)
+after it: ssh-agent Running / Automatic;
+  ssh-add -l -> 256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs proxenos-phase-8 mjolnir (ED25519)
+  -> the agent store persists across a reboot (observed)
+
+## G4 -- 0154: host_resumed across a sleep (g4-clocks.ps1, read-only, before and after)
+
+# Instrument: std's Instant on Windows = QueryPerformanceCounter = Stopwatch.GetTimestamp ("qpc");
+# QueryUnbiasedInterruptTime ("unbiased", documented to exclude sleep/hibernate); GetTickCount64.
+# Sleep: operator, Start -> Power -> Sleep (not SetSuspendState, which hibernates when hibernation is on).
+# Instrument sanity at 07:25:31Z (no sleep since boot): qpc 372.423, unbiased 372.398, tick64 372.39 s.
+
+before:
+utc=2026-10-13T07:27:42.6367501Z
+wall_unix_s=1791876462.636
+qpc_s=503.665  (freq 10000000)
+unbiased_s=503.64
+tickcount64_s=503.625
+proxd pid=17328 start=2026-10-13T07:19:46.7429842Z
+proxd logs: C:\Users\Dustin\proxenos-seat\proxd.log (7315602 B, 2026-10-13T07:25:17.6954520Z)
+host_resumed lines (all logs):
+  (none)
+System power events, last 3 h (Kernel-Power 42/107/506/507, Power-Troubleshooter 1):
+  2026-10-13T07:18:14.5176620Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Input Keyboard.
+
+after:
+utc=2026-10-13T07:35:44.8623601Z
+wall_unix_s=1791876944.862
+qpc_s=985.894  (freq 10000000)
+unbiased_s=985.866
+tickcount64_s=985.859
+proxd pid=17328 start=2026-10-13T07:19:46.7429842Z
+proxd logs: C:\Users\Dustin\proxenos-seat\proxd.log (7317538 B, 2026-10-13T07:27:17.7105804Z)
+host_resumed lines (all logs):
+  (none)
+System power events, last 3 h (Kernel-Power 42/107/506/507, Power-Troubleshooter 1):
+  2026-10-13T07:18:14.5176620Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Input Keyboard.
+  2026-10-13T07:28:51.9082387Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: Screen Off Request.
+  2026-10-13T07:30:00.0353745Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:30:00.0363178Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:34:45.0045337Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:34:45.0056107Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:35:22.4764196Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Input Keyboard.
+
+deltas (after - before):
+  wall      1791876944.862 - 1791876462.636 = 482.226 s
+  qpc        985.894 - 503.665              = 482.229 s
+  unbiased   985.866 - 503.640              = 482.226 s
+  tick64     985.859 - 503.625              = 482.234 s
+  Modern Standby (System log): 506 at 07:28:51.908Z -> 507 at 07:35:22.476Z = 390.6 s
+-> every counter, std's Instant included, counted Modern Standby; the detector's wall-minus-monotonic gap
+   stays ~0, so no host_resumed. Scope: Modern Standby (S0 Low Power Idle), the only standby this box has.
+
+proxd.log across the window (ANSI stripped; peer ids cut to 8 hex; the 30-s they_dialed churn before 07:28:47Z elided):
+2026-10-13T07:28:47.719586Z INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, ...)
+2026-10-13T07:30:00.090496Z WARN endpoint{id=dbff293cd8}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: ...
+2026-10-13T07:30:00.093862Z INFO mesh: conn_registered peer=7f48a6fe direction=they_dialed
+   (no lines 07:30:00Z -> 07:34:45Z: proxd suspended in standby)
+2026-10-13T07:34:45.066060Z INFO mesh: coordinator_disconnected coordinator=9103e061
+2026-10-13T07:34:45.070343Z INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=transport_error("timed out")
+2026-10-13T07:34:45.070396Z INFO mesh: presence_changed peer=7f48a6fe from=up to=gone reason=transport_err...
+2026-10-13T07:34:45.070464Z INFO mesh: conn_closed peer=718e2d6d direction=they_dialed reason=transport_error("timed out")
+2026-10-13T07:34:45.070470Z INFO mesh: presence_changed peer=718e2d6d from=up to=gone reason=transport_err...
+2026-10-13T07:35:22.333169Z WARN endpoint{id=dbff293cd8}:actor: iroh::socket: net_report report timed out
+2026-10-13T07:35:22.336992Z INFO mesh: conn_registered peer=718e2d6d direction=we_dialed
+2026-10-13T07:35:22.337021Z INFO mesh: presence_changed peer=718e2d6d from=gone to=up reason=connected
+2026-10-13T07:35:22.338309Z INFO mesh: conn_registered peer=7f48a6fe direction=we_dialed
+2026-10-13T07:35:22.341355Z INFO mesh: presence_changed peer=7f48a6fe from=gone to=up reason=connected
+2026-10-13T07:35:22.978492Z INFO mesh: coordinator_connected coordinator=9103e061
+host_resumed lines in proxd.log: (none)
+
+
+## G4b -- 0154: across a HIBERNATE (added by the operator after G4; coordinator ack first)
+
+# Operator: `shutdown /h` at 07:48:5xZ, powered on with the button after > 6 min, logged in.
+
+before:
+utc=2026-10-13T07:48:31.6580161Z
+wall_unix_s=1791877711.658
+qpc_s=1752.68  (freq 10000000)
+unbiased_s=1752.661
+tickcount64_s=1752.656
+proxd pid=17328 start=2026-10-13T07:19:46.7429842Z
+proxd logs: C:\Users\Dustin\proxenos-seat\proxd.log (7325038 B, 2026-10-13T07:35:47.7574280Z)
+host_resumed lines (all logs):
+  (none)
+
+after:
+utc=2026-10-13T07:56:38.4932469Z
+wall_unix_s=1791878198.497
+qpc_s=2242.752  (freq 10000000)
+unbiased_s=1844.053
+tickcount64_s=2239.484
+proxd pid=17328 start=2026-10-13T07:19:46.7429842Z
+proxd logs: C:\Users\Dustin\proxenos-seat\proxd.log (7345317 B, 2026-10-13T07:56:00.5124196Z)
+host_resumed lines (all logs):
+  (none)
+System power events, last 3 h (Kernel-Power 42/107/506/507, Power-Troubleshooter 1):
+  2026-10-13T07:18:14.5176620Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Input Keyboard.
+  2026-10-13T07:28:51.9082387Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: Screen Off Request.
+  2026-10-13T07:30:00.0353745Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:30:00.0363178Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:34:45.0045337Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:34:45.0056107Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: 16777220.
+  2026-10-13T07:35:22.4764196Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Input Keyboard.
+  2026-10-13T07:41:36.7189997Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: Idle Timeout.
+  2026-10-13T07:48:26.3138832Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Input Keyboard.
+  2026-10-13T07:48:52.9982325Z Microsoft-Windows-Kernel-Power id=42 The system is entering sleep.
+ 
+ Sleep Reason: Application API
+  2026-10-13T07:48:55.0605364Z Microsoft-Windows-Kernel-Power id=107 The system has resumed from sleep.
+  2026-10-13T07:55:31.8812183Z Microsoft-Windows-Kernel-Power id=506 The system is entering Modern Standby 
+ 
+ Reason: Sleep, Hibernate, or Shutdown.
+  2026-10-13T07:55:32.0472171Z Microsoft-Windows-Kernel-Power id=507 The system is exiting Modern Standby 
+ 
+ Reason: Resume from Hibernate.
+  2026-10-13T07:55:32.9293389Z Microsoft-Windows-Power-Troubleshooter id=1 The system has returned from a low power state.
+ 
+ Sleep Time: 2026-10-13T07:48:48.275813200Z
+
+hibernate interval and proxd.log across it (peer ids cut to 8 hex; one sqlx slow-statement WARN elided):
+The system has returned from a low power state. Sleep Time: 2026-10-13T07:48:48.275813200Z Wake Time: 2026-10-13T07:55:31.936054500Z Wake Source: Unknown
+The system is entering sleep. Sleep Reason: Application API | TargetState=5 Reason=4
+--- proxd.log 07:47-07:57:
+2026-10-13T07:48:54.205086Z  WARN swarm_discovery::socket: error sending mDNS: A socket operation was attempted to an unreachable network. (os error 10051)
+2026-10-13T07:48:54.253313Z  WARN endpoint{id=dbff293cd8}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: A socket operation was attempted to an u
+2026-10-13T07:55:30.500608Z  WARN swarm_discovery::socket: error sending mDNS: A socket operation was attempted to an unreachable network. (os error 10051)
+2026-10-13T07:55:30.500914Z  WARN endpoint{id=dbff293cd8}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: A socket operation was attempted to an u
+2026-10-13T07:55:30.500732Z  INFO mesh: conn_closed peer=7f48a6fe direction=we_dialed reason=transport_error("timed out")
+2026-10-13T07:55:30.908955Z  INFO mesh: conn_closed peer=718e2d6d direction=they_dialed reason=transport_error("timed out")
+2026-10-13T07:55:30.909172Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=transport_error("timed out")
+2026-10-13T07:55:30.909333Z  INFO mesh: presence_changed peer=7f48a6fe from=up to=gone reason=transport_error("timed out") rtt_ms="-"
+2026-10-13T07:55:30.501189Z  INFO mesh: coordinator_disconnected coordinator=9103e061
+2026-10-13T07:55:30.972381Z  WARN endpoint{id=dbff293cd8}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: Resolve failed, IPv4: Failed to resolve,
+2026-10-13T07:55:31.177455Z  WARN endpoint{id=dbff293cd8}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: Resolve failed, IPv4: Failed to resolve,
+2026-10-13T07:55:31.208492Z  WARN swarm_discovery::socket: error sending mDNS: A socket operation was attempted to an unreachable network. (os error 10051)
+2026-10-13T07:55:31.208753Z  WARN swarm_discovery::socket: error sending mDNS: A socket operation was attempted to an unreachable network. (os error 10051)
+2026-10-13T07:55:32.846433Z  WARN endpoint{id=dbff293cd8}:actor:reportgen-actor:captive-portal: iroh::net_report::reportgen: probe timed out
+2026-10-13T07:55:37.108094Z  WARN endpoint{id=dbff293cd8}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: Resolve failed, IPv4: Request timed out,
+2026-10-13T07:55:38.745443Z  WARN endpoint{id=dbff293cd8}:actor:reportgen-actor:captive-portal: iroh::net_report::reportgen: probe timed out
+2026-10-13T07:55:39.682849Z  INFO mesh: conn_registered peer=7f48a6fe direction=we_dialed
+2026-10-13T07:55:39.682909Z  INFO mesh: presence_changed peer=7f48a6fe from=gone to=up reason=connected rtt_ms="-"
+2026-10-13T07:55:40.276170Z  INFO mesh: coordinator_connected coordinator=9103e061
+2026-10-13T07:55:40.747711Z  INFO mesh: conn_registered peer=7f48a6fe direction=they_dialed
+2026-10-13T07:55:42.764691Z  INFO mesh: conn_registered peer=718e2d6d direction=they_dialed
+2026-10-13T07:55:47.580619Z  INFO mesh: conn_registered peer=7f48a6fe direction=they_dialed
+2026-10-13T07:55:47.589856Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-13T07:56:00.512835Z  WARN connect{me=dbff293cd8 alpn=proxenos/presence/1 remote=718e2d6d86}: noq_proto::connection: failed closing path err=LastOpenPath
+2026-10-13T07:56:10.533564Z  INFO mesh: conn_closed peer=718e2d6d direction=we_dialed reason=keepalive_timeout
+2026-10-13T07:56:17.579724Z  INFO mesh: conn_registered peer=7f48a6fe direction=they_dialed
+2026-10-13T07:56:17.580704Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-13T07:56:47.582191Z  INFO mesh: conn_registered peer=7f48a6fe direction=they_dialed
+2026-10-13T07:56:47.583475Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+lastboot after the resume: 2026-10-13T07:19:19.5Z (unchanged -- a resume, not a boot); proxd PID 17328 (same process)
+
+deltas (after - before):
+  wall      1791878198.497 - 1791877711.658 = 486.839 s
+  qpc        2242.752 - 1752.680            = 490.072 s   (3.23 s ahead of wall: observed, not explained)
+  unbiased   1844.053 - 1752.661            =  91.392 s   -> wall - unbiased = 395.447 s
+  tick64     2239.484 - 1752.656            = 486.828 s
+  hibernate (Power-Troubleshooter 1): Sleep 07:48:48.276Z -> Wake 07:55:31.936Z = 403.7 s; Kernel-Power 42 TargetState=5
+-> std's Instant counted hibernate (no host_resumed); QueryUnbiasedInterruptTime EXCLUDED it.
+   (Also in the window: Modern Standby 07:41:36Z -> 07:48:26Z on idle timeout, 6.8 min -- no host_resumed either.)
+
+post-resume, at the operator's login: a Windows Defender Firewall prompt for
+  C:\users\dustin\proxenos-seat\bin\proxd.exe ("Unknown publisher", private + public). Network Bifrost = Private.
+  proxd's rules before: "proxenos seat (proxd) - mesh UDP from the LAN" Private Inbound Allow UDP;
+  "proxd.exe" Public Inbound Block TCP + UDP (Query User, from an earlier dialog). Operator: Cancel.
+  re-read 08:06:10Z: the same three rules, nothing added; mesh presence up since 07:55:39Z.

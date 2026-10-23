@@ -106,34 +106,133 @@ fn classify_accept_error(e: &std::io::Error) -> AcceptFault {
     }
 }
 
-/// Create one named-pipe server instance, optionally with a scoped security
-/// descriptor. `first` claims the name (the first instance); successors pass
-/// `false`. When `security` is `Some`, the instance is created with that SDDL's
-/// `SECURITY_ATTRIBUTES` so only the granted principals may connect.
+/// Create one named-pipe server instance with a scoped security descriptor.
+/// `first` claims the name (the first instance); successors pass `false`. The
+/// instance is created with `security`'s `SECURITY_ATTRIBUTES`, so only the
+/// granted principals may connect. The descriptor is REQUIRED (gortyn/phase-8
+/// review W12): no caller can ask for the OS default named-pipe DACL, which
+/// grants `Everyone` read (R39).
+///
+/// Every instance sets `PIPE_REJECT_REMOTE_CLIENTS` EXPLICITLY (gortyn/phase-8
+/// review W15): a client on another machine is refused by the pipe itself,
+/// before any DACL or SID check sees it. tokio's `ServerOptions` default is
+/// the same today; a default is not a decision, so it is stated here and
+/// pinned by `every_pipe_instance_rejects_remote_clients_explicitly`.
 #[cfg(windows)]
-fn create_pipe_instance(
+pub(crate) fn create_pipe_instance(
     name: &std::ffi::OsStr,
     first: bool,
-    security: Option<&PipeSecurity>,
+    security: &PipeSecurity,
 ) -> std::io::Result<NamedPipeServer> {
     let mut opts = ServerOptions::new();
     opts.first_pipe_instance(first);
-    match security {
-        None => opts.create(name),
-        Some(sec) => {
-            let mut attrs = sec.attributes();
-            // SAFETY: `attrs.lpSecurityDescriptor` points into `sec`'s owned,
-            // still-alive descriptor; `create_with_security_attributes_raw` reads
-            // `attrs` during `CreateNamedPipe`, which copies the descriptor into
-            // the kernel pipe object. `attrs` outlives the call.
-            unsafe {
-                opts.create_with_security_attributes_raw(
-                    name,
-                    &mut attrs as *mut _ as *mut std::ffi::c_void,
-                )
+    opts.reject_remote_clients(true);
+    let mut attrs = security.attributes();
+    // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
+    // still-alive descriptor; `create_with_security_attributes_raw` reads
+    // `attrs` during `CreateNamedPipe`, which copies the descriptor into the
+    // kernel pipe object. `attrs` outlives the call.
+    unsafe {
+        opts.create_with_security_attributes_raw(
+            name,
+            &mut attrs as *mut _ as *mut std::ffi::c_void,
+        )
+    }
+}
+
+/// How long a named-pipe accept waits before standing up an instance again
+/// after the create failed (gortyn/phase-8 review W5): the Unix loops'
+/// exhaustion backoff and the host agent door's pause, so a create that keeps
+/// failing is a slow retry, never a spin.
+#[cfg_attr(not(windows), allow(dead_code))]
+const PIPE_CREATE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Stand a pipe instance up for an accept whose slot is EMPTY, retrying a
+/// failed create after `pause` until it succeeds (gortyn/phase-8 review W5).
+///
+/// The empty slot is the one create site that can spin: each of the other two
+/// runs only after a connect on an instance this listener stood up (the
+/// replacement for a failed connect, the refill after a good one), so a
+/// failure there returns once and leaves the slot empty — and the NEXT accept
+/// lands here. Returning
+/// that error instead made the host IPC pipe's loop (`spawn_accept`, which
+/// logs and re-polls at once) a hot loop with a WARN per turn for as long as
+/// the create kept failing (`docs/future/0262`'s aftermath: another account
+/// holding the name). Absorbing it HERE is what every caller inherits: the
+/// IPC loop and the host agent door alike.
+///
+/// The streak is the listener's (`failing`), not this call's: the daemon's IPC
+/// loop drops and re-creates its accept whenever reaping a finished
+/// connection wins its select, and a streak per call would WARN again each
+/// time. The first failure of a streak WARNs, the rest log at debug, and the
+/// first success after one logs at INFO. Cancel safe: nothing is held across
+/// the pause but the caller's accept lock. Pure over its creator, so its
+/// table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+async fn create_until_ready<T>(
+    failing: &std::sync::atomic::AtomicBool,
+    pause: std::time::Duration,
+    mut create: impl FnMut() -> std::io::Result<T>,
+) -> T {
+    loop {
+        match create() {
+            Ok(instance) => {
+                if failing.swap(false, Ordering::Relaxed) {
+                    tracing::info!("named-pipe listener is standing up pipe instances again");
+                }
+                return instance;
+            }
+            Err(error) => {
+                if failing.swap(true, Ordering::Relaxed) {
+                    tracing::debug!(%error, "named-pipe instance create failed again");
+                } else {
+                    tracing::warn!(
+                        %error,
+                        retry_ms = pause.as_millis() as u64,
+                        "named-pipe listener could not stand up its next pipe instance; \
+                         retrying (further failures at debug until it recovers)"
+                    );
+                }
+                tokio::time::sleep(pause).await;
             }
         }
     }
+}
+
+/// One named-pipe server instance OWNED by this process's own user SID
+/// (`O:<sid>`), with the host pipe's scoped DACL — exactly the host pipe's
+/// SDDL, `host_pipe_sddl`, which carries the owner itself since gortyn/phase-8
+/// review W1 (production and this rig build ONE string). Without the explicit
+/// owner an elevated process's pipe is owned by `BUILTIN\Administrators`,
+/// which the upstream agent dial's owner check (gortyn/8.1 P8-7a) does not
+/// admit as the daemon's own. For a rig standing in for the operator's agent service
+/// (gortyn/8.2: the key-holding seat's suites on the Windows lane, whose saga
+/// runner is NETWORK SERVICE, not elevated — the gortyn/phase-8 review's CI
+/// run 38851691158): the instance is NOT a [`Listener`] because the agent
+/// protocol is raw bytes, not this crate's framing. `first` claims the name;
+/// successors pass `false`.
+///
+/// Test-only surface: built for this crate's tests and behind the dev-only
+/// `test-seams` feature (the `proxenos-sandbox` precedent), never in a
+/// production build. The descriptor is built ONCE per
+/// process (the token SID cannot change under it), not per instance.
+#[cfg(all(windows, any(test, feature = "test-seams")))]
+pub fn create_owned_pipe_instance(
+    name: &std::ffi::OsStr,
+    first: bool,
+) -> std::io::Result<NamedPipeServer> {
+    static OWNED: std::sync::OnceLock<PipeSecurity> = std::sync::OnceLock::new();
+    let security = match OWNED.get() {
+        Some(security) => security,
+        None => {
+            let sid = crate::pipe_security::current_process_user_sid()?;
+            let sddl = crate::pipe_security::host_pipe_sddl(&sid);
+            // A racing first caller may have set it; either value is the same.
+            let _ = OWNED.set(PipeSecurity::from_sddl(&sddl)?);
+            OWNED.get().expect("set above")
+        }
+    };
+    create_pipe_instance(name, first, security)
 }
 
 #[cfg(unix)]
@@ -372,16 +471,102 @@ enum ListenerInner {
 
 /// Windows named-pipe listener state: the pre-created idle server instance
 /// (replaced ahead of each accept) and the pipe name used to mint successors.
-/// The mutex is held only synchronously (never across an `await`), so a plain
-/// `std::sync::Mutex` is correct.
+/// The slot's mutex is held only synchronously (never across an `await`), so a
+/// plain `std::sync::Mutex` is correct.
 #[cfg(windows)]
 struct NamedPipeState {
     server: std::sync::Mutex<Option<NamedPipeServer>>,
+    /// One accept at a time, held for the whole accept (gortyn/8.3 review,
+    /// F3). Every caller runs one accept loop per listener; this makes that
+    /// the only possible shape, since `accept` takes `&self`. While it is held
+    /// nothing else takes from or refills the slot, which is what lets
+    /// [`PendingInstance`] return a cancelled accept's instance there without
+    /// ever dropping one that is already connected.
+    accept_lock: tokio::sync::Mutex<()>,
+    /// Whether the last empty-slot create failed: the WARN-once streak of
+    /// [`create_until_ready`] (gortyn/phase-8 review W5).
+    create_failing: std::sync::atomic::AtomicBool,
+    /// The pids of anonymous clients [`Listener::accept`] already WARNed for
+    /// (gortyn/8.3 review, N4); bounded by [`UNATTRIBUTED_WARN_CAP`].
+    unattributed_warned: std::sync::Mutex<std::collections::HashSet<i32>>,
     name: std::ffi::OsString,
-    /// `Some` for a `bind_pipe_scoped` listener: the scoped security descriptor
-    /// re-applied to every successor instance minted on accept. `None` keeps the
-    /// default ACL (the existing host listener).
-    security: Option<PipeSecurity>,
+    /// The scoped security descriptor the first instance was created with,
+    /// re-applied to every successor minted on accept. Required: no listener
+    /// takes the OS default DACL (R39; gortyn/phase-8 review W12).
+    security: PipeSecurity,
+}
+
+/// A client [`Listener::accept_raw_pipe`] accepted. A [`PeerInfo`] always
+/// carries a SID (R39: an unreadable SID is an error, never a `PeerInfo`
+/// without one), so a client whose token could not be read is its own variant
+/// and can only be refused (gortyn/8.3 review, D3).
+#[cfg(windows)]
+pub enum RawPipeClient {
+    /// Attributed by PID and SID.
+    Attributed(PeerInfo, NamedPipeServer),
+    /// The PID was read and the token was not: an anonymous-level open, or a
+    /// failed impersonation. `error` is the read's cause.
+    Unattributed {
+        /// The client's process id, from `GetNamedPipeClientProcessId`.
+        pid: i32,
+        /// Why its SID could not be read.
+        error: IpcError,
+        /// The connected instance, for the caller to close.
+        server: NamedPipeServer,
+    },
+}
+
+/// How many distinct anonymous client pids [`Listener::accept`] WARNs for
+/// before the rest log at debug: the host agent door's cap for its own
+/// refused principals (proxenos-daemon's `REFUSAL_WARN_CAP`).
+#[cfg_attr(not(windows), allow(dead_code))]
+const UNATTRIBUTED_WARN_CAP: usize = 64;
+
+/// Whether this anonymous client is the first of its pid, and so WARNs
+/// (gortyn/8.3 review, N4). The pid is the only handle such a client has, so
+/// a recycled pid reads as a repeat; the set is bounded, so a process looping
+/// on fresh pids cannot grow it. Pure, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn first_unattributed(warned: &mut std::collections::HashSet<i32>, pid: i32) -> bool {
+    warned.len() < UNATTRIBUTED_WARN_CAP && warned.insert(pid)
+}
+
+/// An instance taken from the slot while its `connect` is pending. Dropped
+/// before [`PendingInstance::disarm`] (the accept future was cancelled), it
+/// goes back into the slot instead of closing.
+#[cfg(windows)]
+struct PendingInstance<'a> {
+    slot: &'a std::sync::Mutex<Option<NamedPipeServer>>,
+    server: Option<NamedPipeServer>,
+}
+
+#[cfg(windows)]
+impl PendingInstance<'_> {
+    fn server(&self) -> &NamedPipeServer {
+        self.server.as_ref().expect("held until disarmed")
+    }
+
+    fn disarm(mut self) -> NamedPipeServer {
+        self.server.take().expect("held until disarmed")
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PendingInstance<'_> {
+    fn drop(&mut self) {
+        if let Some(server) = self.server.take() {
+            // Never panic in a drop: a poisoned slot is still a slot.
+            let mut slot = self
+                .slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // The accept lock makes this accept the slot's only user, so it is
+            // empty here. Were it not, either instance would hold the name.
+            if slot.is_none() {
+                *slot = Some(server);
+            }
+        }
+    }
 }
 
 /// A stream-socket listener that yields peer-credential-verified (UDS) or
@@ -491,7 +676,9 @@ impl Listener {
     /// pipe's DACL is the access boundary (NT has no UID check). That DACL is
     /// SCOPED — `crate::pipe_security::host_pipe_sddl` over the calling process's
     /// own user SID plus `LocalSystem`, applied to the first instance and to
-    /// every successor minted on accept.
+    /// every successor minted on accept. The same string makes that SID the
+    /// pipe object's OWNER, elevated or not, which is what
+    /// [`crate::Connection::connect_pipe`]'s server check admits (review W1).
     ///
     /// R39: this used to pass `None`, taking the OS default named-pipe DACL,
     /// which grants `Everyone` read — so any local account could open the
@@ -534,23 +721,22 @@ impl Listener {
             path: PathBuf::from(&name),
             source,
         })?;
-        Self::bind_pipe_inner(name, Some(security))
+        Self::bind_pipe_inner(name, security)
     }
 
     #[cfg(windows)]
-    fn bind_pipe_inner(
-        name: std::ffi::OsString,
-        security: Option<PipeSecurity>,
-    ) -> Result<Self, IpcError> {
-        let server = create_pipe_instance(&name, true, security.as_ref()).map_err(|source| {
-            IpcError::Bind {
+    fn bind_pipe_inner(name: std::ffi::OsString, security: PipeSecurity) -> Result<Self, IpcError> {
+        let server =
+            create_pipe_instance(&name, true, &security).map_err(|source| IpcError::Bind {
                 path: PathBuf::from(&name),
                 source,
-            }
-        })?;
+            })?;
         Ok(Self {
             inner: ListenerInner::NamedPipe(NamedPipeState {
                 server: std::sync::Mutex::new(Some(server)),
+                accept_lock: tokio::sync::Mutex::new(()),
+                create_failing: std::sync::atomic::AtomicBool::new(false),
+                unattributed_warned: std::sync::Mutex::default(),
                 name,
                 security,
             }),
@@ -578,6 +764,11 @@ impl Listener {
     /// immediately stands up the next instance, and attributes the client by
     /// PID **and SID**; a client whose credentials can't be read is dropped +
     /// counted and the loop continues (never attributed to a placeholder).
+    /// An instance create that fails after a connect (the replacement for a
+    /// failed one, or the refill) returns its error once; the next accept
+    /// then finds the slot empty and retries the create after a pause until
+    /// it succeeds, rather than returning (`create_until_ready`, gortyn/phase-8
+    /// review W5), so a caller that re-polls at once never spins.
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
         match &self.inner {
             #[cfg(unix)]
@@ -645,11 +836,77 @@ impl Listener {
         }
     }
 
+    /// Accept the next named-pipe client as a RAW byte stream (gortyn/8.3,
+    /// P8-18): the host agent door's bytes are the ssh-agent protocol, not
+    /// this crate's framing, so [`Self::accept`]'s `Connection` would garble
+    /// them.
+    ///
+    /// Everything else is [`Self::accept`]'s, by construction — the same loop:
+    /// the next instance stood up before the client is returned, and the
+    /// client attributed by PID and SID with `ImpersonateNamedPipeClient`
+    /// bounded inside this crate. One difference (gortyn/8.3 review, F6 and
+    /// D3): a client whose PID was read but whose TOKEN was not (an
+    /// anonymous-level open, or a failed impersonation) is returned as
+    /// [`RawPipeClient::Unattributed`], never as a [`PeerInfo`], so the door
+    /// can refuse it with its own reason and the read's cause. proxd's own
+    /// upstream dial opens that way, and the door names that configuration
+    /// error. [`Self::accept`] drops such a client. A client whose PID cannot
+    /// be read is dropped and counted here too. The caller gets the attributed
+    /// stream and decides admission; it never gets a raw handle to attribute
+    /// itself.
+    #[cfg(windows)]
+    pub async fn accept_raw_pipe(&self) -> Result<RawPipeClient, IpcError> {
+        match &self.inner {
+            ListenerInner::NamedPipe(state) => self.accept_pipe_server(state).await,
+        }
+    }
+
     #[cfg(windows)]
     async fn accept_pipe(
         &self,
         state: &NamedPipeState,
     ) -> Result<(PeerInfo, Connection), IpcError> {
+        loop {
+            match self.accept_pipe_server(state).await? {
+                RawPipeClient::Attributed(peer, server) => {
+                    return Ok((peer.clone(), Connection::from_parts(server, peer)));
+                }
+                // R39: a client without a readable SID is never served here.
+                // Each pid WARNs once, as the door's refusals do (review N4):
+                // a process opening this pipe anonymously in a loop must not
+                // flood the log.
+                RawPipeClient::Unattributed { pid, error, server } => {
+                    let first = first_unattributed(
+                        &mut state
+                            .unattributed_warned
+                            .lock()
+                            .expect("named-pipe listener mutex poisoned"),
+                        pid,
+                    );
+                    if first {
+                        tracing::warn!(
+                            pid,
+                            %error,
+                            "named-pipe client pid {pid} read, its SID unreadable; closing \
+                             (later connections from this process log at debug)"
+                        );
+                    } else {
+                        tracing::debug!(
+                            pid,
+                            %error,
+                            "named-pipe client pid {pid} read, its SID unreadable; closing"
+                        );
+                    }
+                    self.rejected.fetch_add(1, Ordering::Relaxed);
+                    drop(server);
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    async fn accept_pipe_server(&self, state: &NamedPipeState) -> Result<RawPipeClient, IpcError> {
+        let _one_accepter = state.accept_lock.lock().await;
         loop {
             // Take the idle instance, wait for a client, then immediately stand
             // up the next instance so the following accept() has one ready.
@@ -658,42 +915,89 @@ impl Listener {
             // but *before* refilling the slot (a transient connect/create error)
             // leaves the slot empty — stand a fresh instance up rather than panic,
             // so a misbehaving local client cannot permanently wedge the listener.
-            let server = {
-                let mut guard = state
-                    .server
-                    .lock()
-                    .expect("named-pipe listener mutex poisoned");
-                match guard.take() {
-                    Some(server) => server,
-                    None => create_pipe_instance(&state.name, false, state.security.as_ref())?,
+            // A create that keeps failing retries after a pause rather than
+            // returning, so no caller's loop can spin on it (review W5). The
+            // accept lock keeps the slot ours across that pause.
+            let taken = state
+                .server
+                .lock()
+                .expect("named-pipe listener mutex poisoned")
+                .take();
+            let server = match taken {
+                Some(server) => server,
+                None => {
+                    create_until_ready(&state.create_failing, PIPE_CREATE_RETRY_PAUSE, || {
+                        create_pipe_instance(&state.name, false, &state.security)
+                    })
+                    .await
                 }
             };
 
-            // Wait for a client. A transient connect failure (e.g. a client that
-            // opens then immediately closes — ERROR_NO_DATA / ERROR_PIPE_NOT_CONNECTED)
-            // must NOT propagate and wedge the listener: drop and retry; the take
-            // above self-heals the now-empty slot on the next iteration. Mirrors the
-            // resilient PID-read path below.
-            if let Err(e) = server.connect().await {
+            // Cancel safety: the caller may drop this future while `connect` is
+            // pending (the daemon's IPC loop selects it against reaping finished
+            // connections). The guard then puts the instance back in the slot
+            // instead of closing it: tokio documents `NamedPipeServer::connect`
+            // as cancellation safe, so the next accept sees a client that landed
+            // meanwhile, and a cancelled accept never frees the name
+            // (`docs/future/0262`).
+            let pending = PendingInstance {
+                slot: &state.server,
+                server: Some(server),
+            };
+            let connected = pending.server().connect().await;
+            let server = pending.disarm();
+
+            // Wait for a client. A connect that FAILS must NOT propagate and
+            // wedge the listener: replace the instance and retry. Mirrors the
+            // resilient PID-read path below. A client that opens and closes at
+            // once is NOT this arm (gortyn/phase-8 review W13): mio 1.2.0 maps
+            // ERROR_NO_DATA (and ERROR_PIPE_CONNECTED) to a SUCCESSFUL connect,
+            // so such a client goes on to the attribution below: dropped and
+            // counted there if its pid is unreadable, else returned as
+            // `RawPipeClient::Unattributed` (its token unreadable), which every
+            // caller refuses. The replacement is stood up BEFORE the failed
+            // instance drops: while `server` is open the name is this
+            // listener's, so the replacement joins this pipe, and the name is
+            // never free here for another account to create
+            // (`docs/future/0262`; a failed create still leaves the slot empty).
+            if let Err(e) = connected {
                 tracing::warn!(error = %e, "named-pipe connect failed; retrying");
                 self.rejected.fetch_add(1, Ordering::Relaxed);
+                let next = create_pipe_instance(&state.name, false, &state.security)?;
+                *state
+                    .server
+                    .lock()
+                    .expect("named-pipe listener mutex poisoned") = Some(next);
                 drop(server);
                 continue;
             }
 
             // Connected; stand up the next instance so the following accept() has one
             // ready. On the rare create failure the slot is left empty, but the take
-            // above self-heals on the next call rather than panicking.
-            let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
+            // above self-heals on the next call rather than panicking. The client
+            // in hand drops with the error, unattributed: it is counted as
+            // rejected first, so `rejected_count` (the door's `dropped_clients`)
+            // includes it (gortyn/phase-8 review W21; `docs/future/0262` item 2
+            // is the name half).
+            let next = match create_pipe_instance(&state.name, false, &state.security) {
+                Ok(next) => next,
+                Err(error) => {
+                    self.rejected.fetch_add(1, Ordering::Relaxed);
+                    return Err(error.into());
+                }
+            };
             *state
                 .server
                 .lock()
                 .expect("named-pipe listener mutex poisoned") = Some(next);
 
             match peer::read_named_pipe_client(&server) {
-                Ok(peer) => return Ok((peer.clone(), Connection::from_parts(server, peer))),
-                Err(e) => {
-                    tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
+                Ok(peer) => return Ok(RawPipeClient::Attributed(peer, server)),
+                Err((Some(pid), error)) => {
+                    return Ok(RawPipeClient::Unattributed { pid, error, server });
+                }
+                Err((None, error)) => {
+                    tracing::warn!(%error, "named-pipe client pid unreadable; closing");
                     self.rejected.fetch_add(1, Ordering::Relaxed);
                     drop(server);
                 }
@@ -776,8 +1080,8 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
 /// `/run/user/1000-agent.sock`). A client's `--socket` is an arbitrary string,
 /// so this is refused here rather than trusted there. Each caller phrases its
 /// own refusal. Not `cfg(unix)`: it is pure path arithmetic, so every lane
-/// COMPILES it. Its twins live beside the daemon's door tests, which are
-/// Unix-only — do not read them as Windows coverage for this function.
+/// COMPILES it. Its twins live in the daemon's `host_door_tests`, which run on
+/// every lane since gortyn/8.1 (only the bind's tests there are `cfg(unix)`).
 pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
     let file_name = socket_path.file_name()?;
     if !socket_path
@@ -792,6 +1096,138 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
     Some(socket_path.with_file_name(name))
 }
 
+/// The Windows host agent door's pipe (gortyn/8.3, P8-17): the daemon pipe's
+/// `-agent` twin — `\\.\pipe\proxenos` ⇒ `\\.\pipe\proxenos-agent`.
+///
+/// [`agent_door_socket_path`]'s rule applied to a pipe name, and the ONE
+/// derivation on Windows: `proxd` binds it and `proxenos-ssh enable
+/// --identity-agent` points OpenSSH at it, each from the pipe name the daemon
+/// serves (`proxd`: its listener's; the client: `--pipe`, else the default).
+/// The suffix is the socket's `-agent.sock` minus the extension, which a pipe
+/// name does not have.
+///
+/// The twin's reach is the host pipe's by construction, as the socket's is the
+/// IPC socket's: the daemon binds it through `Listener::bind_pipe`, the
+/// host pipe's own call, so it carries the same scoped DACL. The daemon pipe's
+/// name is not SID-namespaced (`default_pipe_name`), so neither is the twin:
+/// a second user's daemon on one box refuses at the twin's bind, as it would at
+/// the host pipe's.
+///
+/// `None` unless `pipe` is a local pipe path whose twin is one too (the
+/// 256-unit name limit, [`is_local_pipe_path`]), and unless its name is one
+/// Win32's open leaves as written ([`pipe_name_opens_as_written`]). Such a
+/// name would be listed under one spelling and opened under another, so
+/// proxd's early check, its bind and `enable` could each name a different
+/// pipe. It is refused, never rewritten (gortyn/8.3 review, D4). Each caller
+/// phrases its own refusal. Pure string arithmetic, so every lane compiles and
+/// tables it.
+pub fn agent_door_pipe_name(pipe: &Path) -> Option<PathBuf> {
+    local_pipe_name_opened_as_written(pipe)?;
+    let mut twin = pipe.as_os_str().to_os_string();
+    twin.push("-agent");
+    let twin = PathBuf::from(twin);
+    is_local_pipe_path(&twin).then_some(twin)
+}
+
+/// Whether Win32's open leaves a pipe NAME as written: no `/` (turned into
+/// `\`, with `.` and `..` resolved) and no trailing dot or space (dropped),
+/// as proxenos-daemon's `the_door_pipe_refusal_agrees_with_what_the_os_opens`
+/// measures on the Windows lane. The ONE predicate, and every caller reaches
+/// it through [`local_pipe_name_opened_as_written`]: [`agent_door_pipe_name`]
+/// applies it to the daemon pipe's name, and `enable` applies it again to the
+/// door name it writes (gortyn/8.3 review, N3).
+pub fn pipe_name_opens_as_written(name: &str) -> bool {
+    !(name.contains('/') || name.ends_with(['.', ' ']))
+}
+
+/// The name of a local pipe path ([`local_pipe_name`], the prefix test) that
+/// Win32's open leaves as written ([`pipe_name_opens_as_written`]), or `None`
+/// (gortyn/phase-8 review, the #667 round): the prefix test reads the text and the open reads it
+/// normalized, so a name that passes the first alone can open elsewhere —
+/// `\\.\pipe\x/../../UNC/h/p/n` resolves to `\\.\UNC\h\p\n`, a remote pipe
+/// (`GetFullPathNameW` on mjolnir, 2026-10-16). The ONE composition of the
+/// two: every path proxd or a client dials, binds, or writes for OpenSSH to
+/// open goes through it — `Connection::connect_pipe`,
+/// [`agent_door_pipe_name`], the daemon's upstream checks, and
+/// `proxenos-ssh`'s `--pipe` reading and `IdentityAgent` line — so a further
+/// rewrite Win32 performs is refused at one place. Pure string arithmetic, so
+/// every lane compiles and tables it.
+pub fn local_pipe_name_opened_as_written(path: &Path) -> Option<&str> {
+    local_pipe_name(path).filter(|name| pipe_name_opens_as_written(name))
+}
+
+/// The two local pipe-path prefixes, matched case-insensitively.
+const LOCAL_PIPE_PREFIXES: [&[u8]; 2] = [br"\\.\pipe\", br"\\?\pipe\"];
+
+/// A local named-pipe path (gortyn/8.1, P8-11; moved here from the daemon's
+/// config at gortyn/8.3 so the door's derivation and every pipe-name check
+/// share it): the `\\.\pipe\` or `\\?\pipe\` prefix, either case, then a
+/// non-empty name with no further `\` or NUL, at most 256 UTF-16 units in all
+/// (the Win32 limit on a pipe name). Byte-level and platform-independent, so
+/// its table runs on every lane; the remote form (`\\server\pipe\…`) is not
+/// local and is not accepted.
+pub fn is_local_pipe_path(path: &Path) -> bool {
+    local_pipe_name(path).is_some()
+}
+
+/// The name a local pipe path carries after its prefix — `proxenos-agent` for
+/// `\\.\pipe\proxenos-agent` — or `None` for anything [`is_local_pipe_path`]
+/// refuses. NPFS compares names case-insensitively, so callers that compare
+/// two names do so too (`eq_ignore_ascii_case`).
+pub fn local_pipe_name(path: &Path) -> Option<&str> {
+    let text = path.to_str()?;
+    let bytes = text.as_bytes();
+    let prefix = bytes.get(..LOCAL_PIPE_PREFIXES[0].len())?;
+    if !LOCAL_PIPE_PREFIXES
+        .iter()
+        .any(|local| prefix.eq_ignore_ascii_case(local))
+    {
+        return None;
+    }
+    let name = &text[prefix.len()..];
+    (!name.is_empty()
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && text.encode_utf16().count() <= 256)
+        .then_some(name)
+}
+
+/// Whether a local named pipe of this name EXISTS, judged without opening it
+/// (gortyn/8.3, P8-20 and the daemon's early door check).
+///
+/// Opening a pipe is a connection: it takes one of the server's instances, and
+/// at the host agent door it would raise a request on the owner's behalf —
+/// the reason the Unix door's check is an `lstat` and never a connect. So this
+/// lists the pipe namespace (`\\.\pipe\*`, which `read_dir` reaches through
+/// `FindFirstFileW`, a directory query on the named-pipe file system) and
+/// compares names; it opens no instance. A pipe whose every instance is busy
+/// is still listed, so busy reads as present, never as absent.
+///
+/// What it cannot establish is WHOSE pipe it is: without a handle there is no
+/// owner to read, so "a pipe of that name exists" is the whole answer (the
+/// gortyn/phase-8 PRD's Q-2: the first-instance bind and the daemon's startup
+/// refusal are the compensators). An `Err` is a listing that failed, which a
+/// caller must not read as absent or as present.
+#[cfg(windows)]
+pub fn pipe_exists(pipe: &Path) -> std::io::Result<bool> {
+    let name = local_pipe_name(pipe).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not a local pipe path", pipe.display()),
+        )
+    })?;
+    for entry in std::fs::read_dir(r"\\.\pipe\")? {
+        if entry?
+            .file_name()
+            .to_str()
+            .is_some_and(|listed| listed.eq_ignore_ascii_case(name))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Every owner-authority listener the daemon binds in its runtime directory,
 /// named from the IPC socket's path: the socket itself and the host agent door
 /// beside it ([`agent_door_socket_path`]). This is the ONE list: the N12
@@ -800,9 +1236,20 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
 /// runtime directory and requires them to be this set, so a new listener that
 /// lands there without joining the list fails that test rather than silently
 /// escaping the hook (gortyn/4.6 review F-35).
+///
+/// On Windows (gortyn/8.3, P8-17) the daemon listens on a pipe and its
+/// "runtime directory" is the pipe namespace: the list is the pipe and its
+/// door twin ([`agent_door_pipe_name`]), chosen by the path's SHAPE so the
+/// table runs on every lane. N12's create-time hook has nothing to warn about
+/// there (no sandbox bind can name a pipe); the list serves the real-daemon
+/// enumeration of `\\.\pipe\`.
 pub fn runtime_dir_listeners(socket_path: &Path) -> Vec<PathBuf> {
     let mut listeners = vec![socket_path.to_path_buf()];
-    listeners.extend(agent_door_socket_path(socket_path));
+    if is_local_pipe_path(socket_path) {
+        listeners.extend(agent_door_pipe_name(socket_path));
+    } else {
+        listeners.extend(agent_door_socket_path(socket_path));
+    }
     listeners
 }
 
@@ -825,6 +1272,44 @@ pub fn runtime_dir_listeners(socket_path: &Path) -> Vec<PathBuf> {
 #[cfg(windows)]
 pub fn default_pipe_name() -> std::ffi::OsString {
     std::ffi::OsString::from(r"\\.\pipe\proxenos")
+}
+
+/// The environment variable a TEST build reads for the daemon's pipe name
+/// ([`host_pipe_name`]).
+#[cfg(all(windows, any(test, feature = "test-seams")))]
+pub const TEST_PIPE_NAME_ENV: &str = "PROXENOS_TEST_PIPE_NAME";
+
+/// The pipe THIS daemon serves: [`default_pipe_name`] — always, in a production
+/// build, where the name is fixed and nothing can move it.
+///
+/// Under the dev-only `test-seams` feature alone (the `proxenos-sandbox`
+/// precedent) a set `TEST_PIPE_NAME_ENV` names the pipe instead. Only
+/// `proxenos-daemon`'s `[dev-dependencies]` turns that feature on, so a build
+/// that compiles no test target links none of this — every shipped proxd is
+/// one (the bundles, the release and selfhost run `cargo build --release -p
+/// proxenos-daemon …`; `cargo tree -e features,normal` shows no `test-seams`).
+/// A proxd built in a test-enabled invocation (`cargo nextest`, `cargo build
+/// --all-targets`) does carry it, and such a binary is never a seat's. The
+/// pipe name is machine-global and one fixed name allows one daemon per box,
+/// so a hermetic real-daemon test on a box that already runs a seat (the
+/// self-hosted Windows runner is one) cannot otherwise bind at all
+/// (gortyn/8.3, operator ruling 2026-10-14: a test-only name, not a stopped
+/// seat). The value must be a local pipe path; anything else refuses rather
+/// than falling back, so a test that meant to move the pipe never silently
+/// takes the seat's.
+#[cfg(windows)]
+pub fn host_pipe_name() -> std::io::Result<std::ffi::OsString> {
+    #[cfg(any(test, feature = "test-seams"))]
+    if let Some(name) = std::env::var_os(TEST_PIPE_NAME_ENV) {
+        if !is_local_pipe_path(Path::new(&name)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{TEST_PIPE_NAME_ENV}={name:?} is not a local pipe path"),
+            ));
+        }
+        return Ok(name);
+    }
+    Ok(default_pipe_name())
 }
 
 /// Default named-pipe address for the M12.5b privileged HCS-lifecycle helper:
@@ -970,5 +1455,632 @@ mod accept_fault_tests {
             .await;
             assert_eq!(rejected.load(Ordering::Relaxed), 0);
         }
+    }
+}
+
+// gortyn/8.3 (P8-17, P8-20): the pipe-name arithmetic. Byte-level, so these
+// tables run identically on every lane — Windows is not their only reader.
+#[cfg(test)]
+mod pipe_name_tests {
+    use super::{
+        UNATTRIBUTED_WARN_CAP, agent_door_pipe_name, first_unattributed, is_local_pipe_path,
+        local_pipe_name, runtime_dir_listeners,
+    };
+    use std::path::{Path, PathBuf};
+
+    /// P8-11 / gortyn/8.1 kickoff Q1 (moved with the predicate at 8.3): what
+    /// counts as a local named-pipe path.
+    #[test]
+    fn pipe_paths_are_the_two_local_prefixes_and_a_plain_name_table() {
+        let long_name = format!(r"\\.\pipe\{}", "a".repeat(256 - 9));
+        let too_long = format!(r"\\.\pipe\{}", "a".repeat(256 - 9 + 1));
+        let cases: &[(&str, &str, bool)] = &[
+            (
+                "the agent service's pipe",
+                r"\\.\pipe\openssh-ssh-agent",
+                true,
+            ),
+            ("the \\\\?\\ form", r"\\?\pipe\openssh-ssh-agent", true),
+            (
+                "the prefix in any case",
+                r"\\.\PIPE\openssh-ssh-agent",
+                true,
+            ),
+            ("a name in any case", r"\\.\pipe\OpenSSH-SSH-Agent", true),
+            ("the 256-unit limit", &long_name, true),
+            ("one past the limit", &too_long, false),
+            ("an empty name", r"\\.\pipe\", false),
+            ("a further backslash", r"\\.\pipe\a\b", false),
+            ("a NUL in the name", "\\\\.\\pipe\\a\0b", false),
+            ("a remote pipe", r"\\server\pipe\openssh-ssh-agent", false),
+            ("a device that is not a pipe", r"\\.\COM1", false),
+            ("forward slashes", "//./pipe/openssh-ssh-agent", false),
+            ("a drive path", r"C:\Users\x\agent.sock", false),
+            ("a Unix socket", "/run/user/501/agent.sock", false),
+            (
+                "Git Bash's MSYS socket",
+                "/tmp/ssh-XXXXXXa1b2c3/agent.1234",
+                false,
+            ),
+            ("a leading space", r" \\.\pipe\openssh-ssh-agent", false),
+            ("empty", "", false),
+        ];
+        for (case, path, expected) in cases {
+            assert_eq!(
+                is_local_pipe_path(Path::new(path)),
+                *expected,
+                "{case}: {path:?}"
+            );
+        }
+        assert_eq!(
+            local_pipe_name(Path::new(r"\\?\PIPE\Proxenos-Agent")),
+            Some("Proxenos-Agent"),
+            "the name, as spelled, after either prefix"
+        );
+        assert_eq!(local_pipe_name(Path::new("/run/user/501/x.sock")), None);
+    }
+
+    /// gortyn/8.3 review, N4: the host IPC pipe WARNs once per anonymous pid —
+    /// a repeat is silent, a NEW pid still WARNs — and past the cap every new
+    /// pid logs at debug.
+    #[test]
+    fn the_unattributed_pipe_client_warnings_table() {
+        let mut warned = std::collections::HashSet::new();
+        assert!(first_unattributed(&mut warned, 20));
+        assert!(!first_unattributed(&mut warned, 20), "a repeat of the pid");
+        assert!(first_unattributed(&mut warned, 21), "a NEW anonymous pid");
+
+        let mut full = std::collections::HashSet::new();
+        for pid in 0..i32::try_from(UNATTRIBUTED_WARN_CAP).unwrap() {
+            assert!(first_unattributed(&mut full, pid));
+        }
+        assert!(
+            !first_unattributed(&mut full, -1),
+            "past the cap a new pid logs at debug"
+        );
+    }
+
+    /// P8-17: ONE derivation, the socket rule's pipe arm — the daemon pipe's
+    /// `-agent` twin, spelled exactly as the input spells its prefix and name,
+    /// and nothing for an input that is not a local pipe or a twin past the
+    /// name limit.
+    #[test]
+    fn the_door_pipe_is_the_daemon_pipes_agent_twin_table() {
+        let at_limit = format!(r"\\.\pipe\{}", "p".repeat(256 - 9 - "-agent".len()));
+        let past_limit = format!(r"\\.\pipe\{}", "p".repeat(256 - 9 - "-agent".len() + 1));
+        let cases: &[(&str, &str, Option<String>)] = &[
+            (
+                "the daemon's default pipe",
+                r"\\.\pipe\proxenos",
+                Some(r"\\.\pipe\proxenos-agent".into()),
+            ),
+            (
+                "the \\\\?\\ form keeps its prefix",
+                r"\\?\pipe\proxenos",
+                Some(r"\\?\pipe\proxenos-agent".into()),
+            ),
+            (
+                "case is kept, never folded",
+                r"\\.\PIPE\Proxenos",
+                Some(r"\\.\PIPE\Proxenos-agent".into()),
+            ),
+            (
+                "a --pipe a test or a second seat chose",
+                r"\\.\pipe\proxenos-e2e-7",
+                Some(r"\\.\pipe\proxenos-e2e-7-agent".into()),
+            ),
+            (
+                "a twin exactly at the limit",
+                &at_limit,
+                Some(format!("{at_limit}-agent")),
+            ),
+            ("a twin one past the limit", &past_limit, None),
+            ("a `/` Win32's open rewrites", r"\\.\pipe\x/proxenos", None),
+            (
+                "a `..` segment, even verbatim",
+                r"\\?\pipe\a/../proxenos",
+                None,
+            ),
+            ("a trailing dot", r"\\.\pipe\proxenos.", None),
+            ("a trailing space", r"\\.\pipe\proxenos ", None),
+            (
+                "an interior dot is no rewrite",
+                r"\\.\pipe\pro.xenos",
+                Some(r"\\.\pipe\pro.xenos-agent".into()),
+            ),
+            (
+                "a Unix socket is the socket rule's",
+                "/run/user/1000/proxenos-1000.sock",
+                None,
+            ),
+            (
+                "forward slashes are not a pipe path",
+                "//./pipe/proxenos",
+                None,
+            ),
+            ("a remote pipe", r"\\server\pipe\proxenos", None),
+            ("an empty name", r"\\.\pipe\", None),
+        ];
+        for (case, pipe, expected) in cases {
+            assert_eq!(
+                agent_door_pipe_name(Path::new(pipe)),
+                expected.as_ref().map(PathBuf::from),
+                "{case}: {pipe:?}"
+            );
+        }
+    }
+
+    /// P8-17: the owner-authority list's pipe arm — chosen by the path's
+    /// shape, so the Windows rows run on every lane — and the socket arm
+    /// unchanged.
+    #[test]
+    fn the_listener_list_names_the_pipe_and_its_twin_or_the_socket_and_its_sibling() {
+        assert_eq!(
+            runtime_dir_listeners(Path::new(r"\\.\pipe\proxenos")),
+            vec![
+                PathBuf::from(r"\\.\pipe\proxenos"),
+                PathBuf::from(r"\\.\pipe\proxenos-agent")
+            ]
+        );
+        assert_eq!(
+            runtime_dir_listeners(Path::new("/run/user/1000/proxenos-1000.sock")),
+            vec![
+                PathBuf::from("/run/user/1000/proxenos-1000.sock"),
+                PathBuf::from("/run/user/1000/proxenos-1000-agent.sock")
+            ]
+        );
+    }
+}
+
+// gortyn/8.3, `docs/future/0262`'s connect half (operator ruling 2026-10-14).
+// The arm is Windows-only code, read here as text so every lane pins it.
+#[cfg(test)]
+mod accept_pipe_order_tests {
+    /// When a client's connect fails, `accept_pipe_server` stands the
+    /// replacement instance up and refills the slot BEFORE it drops the failed
+    /// instance, so the pipe's name is never free on that path.
+    #[test]
+    fn a_failed_connect_stands_the_replacement_up_before_dropping_the_instance() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("if let Err(e) = connected {")
+            .expect("accept_pipe_server's connect-error arm");
+        let arm: Vec<&str> = source[start..]
+            .lines()
+            .map(str::trim)
+            .take_while(|line| *line != "}")
+            .filter(|line| !line.starts_with("//"))
+            .collect();
+        let at = |what: &str, found: &dyn Fn(&str) -> bool| {
+            arm.iter()
+                .position(|line| found(line))
+                .unwrap_or_else(|| panic!("the arm has no {what}: {arm:#?}"))
+        };
+        let create = at("replacement", &|line| {
+            line.contains("create_pipe_instance(")
+        });
+        let refill = at("slot refill", &|line| line.ends_with("= Some(next);"));
+        let dropped = at("drop of the failed instance", &|line| {
+            line == "drop(server);"
+        });
+        assert!(create < refill && refill < dropped, "{arm:#?}");
+    }
+}
+
+// gortyn/phase-8 review W5 and W15: the empty-slot retry's decision logic (a
+// pure helper, run here on every lane) and two Windows-only call sites read
+// as text, so every lane pins them too.
+#[cfg(test)]
+mod pipe_create_retry_tests {
+    use super::create_until_ready;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A create that fails `n` times is retried after a pause each time —
+    /// never a spin, never an error handed to the caller's loop — and the
+    /// listener's streak flag is clear once it succeeds. A short REAL clock:
+    /// this crate's dev tokio has no `test-util`. The lower bound is the pin
+    /// (a retry without the pause takes ~0); no upper bound, for a busy CI box.
+    #[tokio::test]
+    async fn an_empty_slot_create_that_fails_retries_after_a_pause_table() {
+        const PAUSE: Duration = Duration::from_millis(20);
+        // (case, failures before success, streak flag going in)
+        let cases: &[(&str, u32, bool)] = &[
+            ("succeeds at once", 0, false),
+            ("fails once", 1, false),
+            ("fails three times", 3, false),
+            ("a streak from an earlier accept ends", 0, true),
+            ("a streak from an earlier accept continues", 2, true),
+        ];
+        for (case, failures, failing_before) in cases {
+            let failing = AtomicBool::new(*failing_before);
+            let attempts = AtomicU32::new(0);
+            let started = Instant::now();
+            let got = create_until_ready(&failing, PAUSE, || {
+                let n = attempts.fetch_add(1, Ordering::Relaxed);
+                if n < *failures {
+                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(n)
+                }
+            })
+            .await;
+            assert_eq!(got, *failures, "{case}: the instance of the first success");
+            assert_eq!(attempts.load(Ordering::Relaxed), failures + 1, "{case}");
+            assert!(
+                started.elapsed() >= PAUSE * *failures,
+                "{case}: one pause per failure, got {:?}",
+                started.elapsed()
+            );
+            assert!(
+                !failing.load(Ordering::Relaxed),
+                "{case}: a success ends the streak"
+            );
+        }
+    }
+
+    /// While the create keeps failing the accept stays PENDING (no error
+    /// reaches the caller, whose loop would re-poll at once), and the streak
+    /// flag is set for the next accept to continue.
+    #[tokio::test]
+    async fn a_create_that_keeps_failing_keeps_the_accept_pending() {
+        let failing = AtomicBool::new(false);
+        let attempts = AtomicU32::new(0);
+        let pending = tokio::time::timeout(
+            Duration::from_millis(250),
+            create_until_ready(
+                &failing,
+                Duration::from_millis(100),
+                || -> std::io::Result<()> {
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                },
+            ),
+        )
+        .await;
+        assert!(
+            pending.is_err(),
+            "a failing create never resolves the accept"
+        );
+        let made = attempts.load(Ordering::Relaxed);
+        assert!(
+            (1..=4).contains(&made),
+            "~one attempt per pause, never a spin: {made}"
+        );
+        assert!(failing.load(Ordering::Relaxed), "the streak carries over");
+    }
+
+    /// The Windows-only arm that uses it: an EMPTY slot stands its instance up
+    /// through `create_until_ready`, awaited — never a bare create whose `?`
+    /// hands the failure to the caller's loop.
+    #[test]
+    fn the_empty_slot_arm_retries_through_the_helper() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("let server = match taken {")
+            .expect("accept_pipe_server's slot take");
+        let arm: String = source[start..]
+            .lines()
+            .take_while(|line| line.trim() != "};")
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(arm.contains("create_until_ready("), "{arm}");
+        assert!(arm.contains(".await"), "{arm}");
+        assert!(
+            !arm.contains(")?"),
+            "the empty slot never propagates: {arm}"
+        );
+    }
+
+    /// W15: `PIPE_REJECT_REMOTE_CLIENTS` is set explicitly on every instance —
+    /// in the ONE creator, before the create — and nothing in this file turns
+    /// it off. W12: that creator takes a REQUIRED descriptor, so its one
+    /// create is the security-attributes one; the OS-default `create(` is
+    /// never reached.
+    #[test]
+    fn every_pipe_instance_rejects_remote_clients_explicitly() {
+        // A Windows checkout is CRLF: the `\n}\n` end match below needs LF.
+        let source = include_str!("listener.rs").replace("\r\n", "\n");
+        let start = source
+            .find("fn create_pipe_instance(")
+            .expect("the one pipe-instance creator");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("its end")];
+        let set = body
+            .find("opts.reject_remote_clients(true);")
+            .unwrap_or_else(|| panic!("the creator sets it explicitly: {body}"));
+        let create = body
+            .find("create_with_security_attributes_raw(")
+            .expect("the scoped create");
+        assert!(set < create, "set before the create");
+        assert!(
+            !body.contains("opts.create("),
+            "no create without the scoped descriptor: {body}"
+        );
+        assert!(
+            body.contains("security: &PipeSecurity,"),
+            "the descriptor is required, never an Option: {body}"
+        );
+        assert!(
+            !source.contains(concat!("reject_remote_clients(", "false")),
+            "nothing turns remote rejection off"
+        );
+        // Production code ends where the first test module begins.
+        let production = &source[..source
+            .find("mod accept_fault_tests")
+            .expect("the first test module")];
+        assert_eq!(
+            production
+                .matches(concat!("ServerOptions", "::new()"))
+                .count(),
+            1,
+            "every production pipe instance comes from the one creator"
+        );
+    }
+
+    /// W21: when the refill after a SUCCESSFUL connect fails, the connected
+    /// client drops with the returned error, unattributed — and is counted as
+    /// rejected before the return, so `rejected_count` (the door's closing
+    /// `dropped_clients`) includes it. Read as text: the arm is Windows-only,
+    /// and a create failure cannot be injected into a live pipe.
+    #[test]
+    fn a_failed_refill_after_a_connect_counts_the_client_it_drops() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("// Connected; stand up the next instance")
+            .expect("accept_pipe_server's refill after a connect");
+        let end = start
+            + source[start..]
+                .find("match peer::read_named_pipe_client(")
+                .expect("the attribution after it");
+        let arm: Vec<&str> = source[start..end]
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with("//"))
+            .collect();
+        let at = |what: &str, found: &dyn Fn(&str) -> bool| {
+            arm.iter()
+                .position(|line| found(line))
+                .unwrap_or_else(|| panic!("the arm has no {what}: {arm:#?}"))
+        };
+        let create = at("refill", &|line| line.contains("create_pipe_instance("));
+        let counted = at("count", &|line| {
+            line == "self.rejected.fetch_add(1, Ordering::Relaxed);"
+        });
+        let returned = at("return", &|line| line.starts_with("return Err("));
+        assert!(create < counted && counted < returned, "{arm:#?}");
+        assert!(
+            !arm[create].ends_with(")?;"),
+            "the refill's error never leaves uncounted: {arm:#?}"
+        );
+    }
+}
+
+// gortyn/8.3's round-2 pre-check: the daemon's IPC loop drops an in-flight
+// pipe accept whenever reaping a finished connection wins its biased select.
+// Against a real pipe: the cancelled accept keeps the name, and the next accept
+// gets the client the cancelled one would have.
+#[cfg(all(test, windows))]
+mod accept_cancel_tests {
+    use super::{Listener, pipe_exists};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+
+    /// Drives `accept` exactly once, to its first await: it takes the only
+    /// instance and waits in `connect`. A biased select against a ready
+    /// branch, never a timer, so nothing races (review D8).
+    async fn poll_once<F: std::future::Future + Unpin>(accept: &mut F) {
+        let finished = tokio::select! {
+            biased;
+            _ = accept => true,
+            () = std::future::ready(()) => false,
+        };
+        assert!(!finished, "nothing has connected yet");
+    }
+
+    /// Opens the pipe, retrying ERROR_PIPE_BUSY within a bound: one listening
+    /// instance can be briefly busy on a loaded runner.
+    async fn open(name: &Path) -> NamedPipeClient {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match ClientOptions::new().open(name) {
+                Ok(client) => return client,
+                Err(error)
+                    if error.raw_os_error() == Some(crate::ERROR_PIPE_BUSY)
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("open {}: {error}", name.display()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next() {
+        let name = PathBuf::from(format!(
+            r"\\.\pipe\proxenos-canceltest-{}",
+            std::process::id()
+        ));
+        let listener = Listener::bind_pipe(name.as_os_str().to_owned()).expect("bind");
+        {
+            // No client yet: the accept is dropped the way the daemon's select
+            // drops it.
+            let mut pending = std::pin::pin!(listener.accept());
+            poll_once(&mut pending).await;
+        }
+        // A dropped instance closes once the I/O driver sees its cancelled
+        // connect; give it that turn before looking.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            pipe_exists(&name).expect("listed"),
+            "a cancelled accept freed the pipe's name"
+        );
+        let client = open(&name).await;
+        let (peer, connection) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("accepted in time")
+            .expect("accept");
+        assert_eq!(peer.pid, i32::try_from(std::process::id()).ok());
+        // The control: the same listing sees the name go once every handle
+        // is closed, so the presence above is the guard's doing.
+        drop((connection, client, listener));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while pipe_exists(&name).expect("listed") {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the name outlived every handle"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The harder ordering: the client lands on the instance WHILE the accept
+    /// that took it is pending, and that accept is dropped before it sees the
+    /// client. The guard returns the connected instance to the slot, so the
+    /// next accept hands the client over instead of the client being closed.
+    #[tokio::test]
+    async fn a_client_that_lands_before_the_cancel_reaches_the_next_accept() {
+        let name = PathBuf::from(format!(
+            r"\\.\pipe\proxenos-canceltest-landed-{}",
+            std::process::id()
+        ));
+        let listener = Listener::bind_pipe(name.as_os_str().to_owned()).expect("bind");
+        // Outlives the cancelled accept: a client that closed would be a
+        // failed connect for the next one, not a hand-over.
+        let client;
+        {
+            let mut pending = std::pin::pin!(listener.accept());
+            poll_once(&mut pending).await;
+            // The only instance is the pending accept's, so this lands on it.
+            client = open(&name).await;
+            // Dropped here, before it is polled again: the daemon's select
+            // drops a pending accept the same way.
+        }
+        let (peer, _connection) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the landed client is handed to the next accept")
+            .expect("accept");
+        assert_eq!(peer.pid, i32::try_from(std::process::id()).ok());
+        drop(client);
+    }
+}
+
+// gortyn/8.3 (P8-20): the existence check against REAL pipes. A pipe server
+// that counts connects is the instrument: the check must leave the count at
+// zero, and a real client open moves it — so the zero is the check's, not a
+// counter that never counts.
+#[cfg(all(test, windows))]
+mod pipe_exists_tests {
+    use super::pipe_exists;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+
+    fn unique(tag: &str) -> PathBuf {
+        PathBuf::from(format!(
+            r"\\.\pipe\proxenos-exists-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    /// A server that stands up instance after instance and counts every
+    /// completed connect.
+    fn counting_server(name: &Path) -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let first = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(name)
+            .expect("the rig's pipe");
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = count.clone();
+        let name = name.to_owned();
+        let task = tokio::spawn(async move {
+            let mut server = first;
+            loop {
+                if server.connect().await.is_ok() {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+                server = match ServerOptions::new().create(&name) {
+                    Ok(next) => next,
+                    Err(_) => return,
+                };
+            }
+        });
+        (count, task)
+    }
+
+    async fn settle_until(count: &AtomicUsize, at_least: usize) -> usize {
+        for _ in 0..50 {
+            let seen = count.load(Ordering::SeqCst);
+            if seen >= at_least {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        count.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn the_existence_check_opens_nothing_and_a_client_open_is_counted() {
+        let name = unique("idle");
+        let (count, task) = counting_server(&name);
+        assert!(
+            pipe_exists(&name).expect("listed"),
+            "an idle pipe is present"
+        );
+        let upper = PathBuf::from(name.to_str().unwrap().to_ascii_uppercase());
+        assert!(
+            pipe_exists(&upper).expect("listed"),
+            "NPFS names compare case-insensitively"
+        );
+        // Give a connect the check might have made every chance to land.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            0,
+            "the existence check CONNECTED to the pipe — a request on the owner's behalf"
+        );
+        // The instrument fires: one real open is one count.
+        let client = ClientOptions::new().open(&name).expect("a client open");
+        assert_eq!(
+            settle_until(&count, 1).await,
+            1,
+            "the rig counts a real open"
+        );
+        drop(client);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn the_existence_check_reads_absent_busy_and_a_non_pipe_apart() {
+        assert!(
+            !pipe_exists(&unique("never-created")).expect("listed"),
+            "a name no server holds is absent"
+        );
+        // ONE instance, held by a client: every open now fails busy, and the
+        // name is still listed — busy is present, never absent.
+        let busy = unique("busy");
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(&busy)
+            .expect("the rig's pipe");
+        let _client = ClientOptions::new()
+            .open(&busy)
+            .expect("takes the one instance");
+        server.connect().await.expect("connected");
+        assert!(
+            pipe_exists(&busy).expect("listed"),
+            "a busy pipe is present"
+        );
+        assert!(
+            pipe_exists(Path::new("/run/user/1000/proxenos-agent.sock")).is_err(),
+            "a non-pipe path is an error, never an answer"
+        );
     }
 }

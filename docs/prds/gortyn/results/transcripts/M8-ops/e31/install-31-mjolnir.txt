@@ -1,0 +1,16 @@
+2026-10-22T20:13:18.0027881Z
+899498bbe24452d22cf48f2f37743ef44b7e1b636ab50fa75f82e41059b60573
+6744ce69c879e4161f3a631ddf1f09646f54bb33735348edd799df3ae0ce2e4a
+Invalid parameter "grant-set.bin"
+snapshot.bin NT AUTHORITY\SYSTEM:(I)(F)
+             MJOLNIR\Dustin:(I)(F)
+
+Successfully processed 1 files; Failed processing 0 files
+grant-set.bin NT AUTHORITY\SYSTEM:(I)(F)
+              MJOLNIR\Dustin:(I)(F)
+
+Successfully processed 1 files; Failed processing 0 files
+. NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)
+  MJOLNIR\Dustin:(I)(OI)(CI)(F)
+
+Successfully processed 1 files; Failed processing 0 files

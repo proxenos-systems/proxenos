@@ -26,11 +26,13 @@ use crate::config::ApprovalFileConfig;
 #[cfg(unix)]
 pub(crate) mod enrollment;
 // The helper runner the ask's lifecycle drives. Unix-only like its one
-// caller, the sandbox agent door (`agent` is `cfg(unix)`; Windows has no
-// agent transport, so no ask can exist there). A helper resolves on macOS
-// and, since gortyn/7.2a, on Linux (`proxenos-factor`); the allow outside
-// tests dates from phase-6, when no helper resolved off macOS (the reason
-// corrected by the gortyn/phase-7 code security review's S23, F8-5).
+// caller, the sandbox agent door's driving half (`agent`'s `serve`/`drive`
+// are `cfg(unix)`, gortyn/8.1 P8-6; Windows's agent transport — the upstream
+// pipe, the host door, the key-holding seat — never asks, so no ask can exist
+// there). A helper resolves on macOS and, since gortyn/7.2a, on Linux
+// (`proxenos-factor`); the allow outside tests dates from phase-6, when no
+// helper resolved off macOS (the reason corrected by the gortyn/phase-7 code
+// security review's S23, F8-5).
 #[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod runner;

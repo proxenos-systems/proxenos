@@ -1,0 +1,31 @@
+# gortyn/8.5 L3 step 3b (tag l3b): arm 1 against GitHub with the deploy key; arm 2 against odin.idealsolenoid.com:22.
+# Arm 2's egress upstream got Connection refused: odin's sshd listens on 127.0.0.1/::1 only (the fleet's loopback posture):
+#   mac-dev proxd 2026-10-22T22:43:21.070640Z WARN proxenos_sandbox::egress::proxy: egress upstream connect failed error=Connection refused (os error 61) host=odin.idealsolenoid.com port=22
+#   odin: ss -tlnp -> LISTEN 127.0.0.1:22, [::1]:22; host key ssh_host_ed25519_key.pub SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
+#   GitHub: the deploy key read back read-only, id 167364506, 2026-10-22T22:41:38Z
+
+# arms 1+2 (l3b) on mac-dev -> mjolnir — 2026-10-22T22:43:07Z — proxd proxd-d519ce7 — mac-dev audit since 1959098
+recipe l3-arm12-l3b = d6648ede-abcb-4ec9-a9ab-d7807b37ac52
+launch exit=0
+## step: ssh-add -l; echo "ssh-add exit=$?"
+256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs (ED25519)
+ssh-add exit=0
+
+## step: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new git@github.com; echo "arm1 ssh -T github exit=$?"
+arm1 ssh -T github exit=1
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+
+## step: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new dustin@odin.idealsolenoid.com; echo "arm2 ssh -T odin.idealsolenoid.com exit=$?"
+arm2 ssh -T odin.idealsolenoid.com exit=255
+proxenos-agent-entrypoint: --egress-connect: CONNECT odin.idealsolenoid.com:22 refused: HTTP/1.1 502 Bad Gateway
+Connection closed by UNKNOWN port 65535
+
+## sandbox 25d13a10-0846-49fe-9493-2f78adc4b9f8 kind native_macos_vm destroyed true
+## mac-dev rows since 1959098
+{"sequence":1959169,"timestamp":"2026-10-22T22:43:19.40019Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"fd819820-1d1f-45a2-94de-a3f09b94a069","correlation_id":"3ff98b27-bdd3-403e-8725-d09871a2104e","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":16586,"forward_capability":"77fc2e5b-9d8b-4727-8744-301e237dfc34","grant_id":"","identities_answered":1,"identities_withheld":0,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"nam
+{"sequence":1959170,"timestamp":"2026-10-22T22:43:19.401032Z","event_kind":"agent.connection_closed","payload":{"connection_id":"fd819820-1d1f-45a2-94de-a3f09b94a069","correlation_id":"3ff98b27-bdd3-403e-8725-d09871a2104e","direction":"dialed","duration_us":17586,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"","reason":"eof","requests":1,"sandbox_id":"25d13a10-0846-49fe-9493-2f78adc4b9f8"}}
+{"sequence":1959179,"timestamp":"2026-10-22T22:43:19.761851Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"session_bind","client_capability":"","connection_id":"614b45a0-0c6c-4f82-b9a5-a00051f5cb52","correlation_id":"97dace3b-9b98-4d9d-aeec-6e234dc70087","derived_device_uuid":"","destination_fingerprint":"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","detail":"","direction":"dialed","duration_us":6306,"forward_capability":"77fc2e5b-9d8b-4727-8744-301e237dfc34","grant_id":"","identities_answered":null,"identities_withheld":null,"is_for
+{"sequence":1959182,"timestamp":"2026-10-22T22:43:19.774191Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"","client_capability":"","connection_id":"614b45a0-0c6c-4f82-b9a5-a00051f5cb52","correlation_id":"97dace3b-9b98-4d9d-aeec-6e234dc70087","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":11611,"forward_capability":"77fc2e5b-9d8b-4727-8744-301e237dfc34","grant_id":"","identities_answered":1,"identities_withheld":0,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type
+{"sequence":1959185,"timestamp":"2026-10-22T22:43:19.855217Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"both","client_capability":"destination_bound","connection_id":"614b45a0-0c6c-4f82-b9a5-a00051f5cb52","correlation_id":"97dace3b-9b98-4d9d-aeec-6e234dc70087","derived_device_uuid":"","destination_fingerprint":"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","detail":"","direction":"dialed","duration_us":7842,"forward_capability":"77fc2e5b-9d8b-4727-8744-301e237dfc34","grant_id":"","identities_answered":null,"identities_withheld":nul
+{"sequence":1959186,"timestamp":"2026-10-22T22:43:19.914954Z","event_kind":"agent.connection_closed","payload":{"connection_id":"614b45a0-0c6c-4f82-b9a5-a00051f5cb52","correlation_id":"97dace3b-9b98-4d9d-aeec-6e234dc70087","direction":"dialed","duration_us":159741,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"","reason":"eof","requests":3,"sandbox_id":"25d13a10-0846-49fe-9493-2f78adc4b9f8"}}
+recipe d6648ede-abcb-4ec9-a9ab-d7807b37ac52 removed

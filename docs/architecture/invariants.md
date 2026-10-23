@@ -116,7 +116,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `off`, which is what puts a disarm on the tamper-evident chain rather
   than only in a rotating log; `grant.set_rejected`'s `reason` is
   append-only from birth (the nineteen `GrantError::reason()` strings +
-  `decode` + `rollback_refused`) and its two sequence fields are populated
+  `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
+  for a polled file that is there but was never read, gortyn/phase-8's
+  Astra round) and its two sequence fields are populated
   ONLY on `rollback_refused`, the one arm where the candidate is
   authenticated; `grant.set_installed` carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
@@ -124,7 +126,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
   statement to one row; a PARKED delivery (no snapshot binds this seat yet)
   emits nothing, and the poller's unchanged-bytes memo holds the chain to
-  one row per delivered artifact rather than one per tick;
+  one row per delivered artifact rather than one per tick (an unread file,
+  which has no bytes, to one row per refused file: the failure plus the
+  file's modification time and length);
   `source ∈ {file, coordinator, publish}` append-only, the
   `mesh.snapshot_*` vocabulary) → **57** (+3
   `grant.allowed`/`grant.denied`/`grant.set_aging`, gortyn/1.1 — the grant
@@ -203,9 +207,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
   repeats the lookup and the empty-table check under it, so two first
   connections cannot both become owner, and the same identity twice gets one
-  user. A refusal logs the stored and presented identities (WARN). Pinned by
-  `proxenos-identity`'s `two_first_connections_*` tests, which hold the write
-  lock so both first connections reach the decision together.
+  user. LocalSystem (`S-1-5-18`) is never created as the owner: on an empty
+  table its first connection is refused like a second identity's
+  (`AutoCreateRefused`, WARN), though the host pipe's DACL admits it
+  (gortyn/phase-8 review W4). A refusal logs the stored and presented
+  identities (WARN). Pinned by `proxenos-identity`'s `two_first_connections_*`
+  tests, which hold the write lock so both first connections reach the
+  decision together. The LocalSystem refusal is pinned by
+  `local_system_first_on_an_empty_store_never_becomes_owner` and
+  `local_system_racing_the_operator_never_becomes_owner`.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
@@ -241,6 +251,48 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   refactor that replaces a threaded `UserId`/`actor_user` with a hardcoded
   operator identity, or introduces a global "current user", is a structural
   violation. v1 has exactly one user; the structure does not assume it.
+- **Windows state-dir custody: nothing in the state directory is trusted
+  before it is judged** (gortyn/phase-8 review W44; Astra round A8-01,
+  A8-02, A8-05).
+  - The state directory must be owned by the daemon's account. Its DACL is
+    protected and grants exactly that account and `LocalSystem`, each by an
+    entry carrying `OI` and `CI` with `NO_PROPAGATE` clear.
+  - An existing directory out of custody is refused. Only an EMPTY one the
+    account, SYSTEM or Administrators could have made is adopted.
+  - `state.db`, its `-wal`, `-shm` and `-journal`, and `config.toml` are
+    judged by the file rule before SQLite or the config layer uses them.
+    Under the file rule, the owner is the account, SYSTEM or Administrators,
+    and allow entries name only the account and SYSTEM.
+  - `config.toml`, the mesh root, the snapshot, the grant set and
+    `ssh\host-pins` are judged on the handle they are read through. The four
+    mesh and ssh files' containing directory takes the file rule too, and
+    for an absent one so does its first existing ancestor; `config.toml`'s
+    directory is the state directory, which `Store::open` then judges by the
+    directory rule.
+  - Only NotFound is absent. A refusal at startup refuses startup. At a
+    later poll it keeps the last verified set and WARNs once per refused
+    file, and a refused grant set appends `grant.set_rejected` (reason
+    `custody_refused`); if that append fails, a later poll that still
+    refuses the file WARNs and appends it.
+  - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
+    tables), `file_acl` (the Windows readers), `proxenos-store`
+    `Store::open`, and their Windows rigs.
+- **A mesh snapshot or grant set that exists but cannot be read refuses
+  startup on every OS** (the Astra round's pre-check). Only an absent file
+  means "none yet". On Windows a sharing violation at boot is retried,
+  boundedly (~1 s), first. At a later poll such a grant set is not
+  installed: it WARNs and appends `grant.set_rejected` (reason
+  `read_failed`) once per refused file, and again only when the failure or
+  the file's version (modification time and length) changes from the last
+  reported, re-armed when the file reads or is absent again, except that a
+  Windows sharing or lock violation counts only when the file is still held
+  at the next poll. A row whose append fails is not counted: a later poll
+  that still finds the file unread WARNs and appends it.
+- **proxd's wait for its blocking jobs after the drain is bounded** by
+  `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
+  a normal return and on an unwind, and stays under launchd's 5 s grace. A
+  stalled blocking job never holds the exit that W14's fail-stop restart
+  depends on (Astra A8-04).
 
 ---
 
@@ -3021,9 +3073,9 @@ Capabilities above; this section covers the app + the distribution build.)
   unknown-key file fails startup — so a top-level key written AFTER a table
   header lands inside that table and refuses.
   `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
-  forwards to and GRANTS NOTHING: unset ⇒ no door socket exists and a leftover
-  is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
-  without `[mesh]`, when it names THIS seat, and when the daemon's runtime
+  forwards to and GRANTS NOTHING: unset ⇒ no door exists (on Unix a leftover
+  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, without
+  `[mesh]`, when it names THIS seat, and, on Unix, when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
@@ -3035,7 +3087,23 @@ Capabilities above; this section covers the app + the distribution build.)
   not its ancestor chain: the contract assumes ancestors remain protected
   against replacement by other users, with sticky-bit protection where an
   ancestor permits group/other writes (`docs/future/0127`).
-  `proxenos-ssh enable --identity-agent` holds the door to the same standard
+  On Windows (gortyn/8.3) the door is the daemon pipe's `-agent` twin
+  (`proxenos_ipc::agent_door_pipe_name`, the ONE derivation), bound through
+  `Listener::bind_pipe` as the pipe's first instance, so its DACL is the host
+  pipe's (owner + `LocalSystem`). The derivation refuses a name Win32's open
+  would rewrite (a `/`, or a trailing dot or space), so startup, the bind and
+  `enable` name the same pipe. Startup refuses early, before the store opens,
+  when the twin's name is already listed, and the bind refuses a name still
+  held. Each accepted client meets `pipe_client_refusal` in order: proxd's own
+  process is refused whatever its identity (its anonymous upstream dial is the
+  configuration error the refusal names), then a client with no readable SID or
+  of another account — strict SID equality, `LocalSystem` refused, the Unix uid
+  rule. Session is not a boundary: pipe names are machine-global. An upstream
+  that names the door pipe, compared as `CreateFileW` opens it (through Win32's
+  path rewrite, ignoring case), refuses startup. A name another account takes
+  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
+  standard
   before it points ssh at it, judged from outside by `lstat` and never by a
   connect: the socket must exist and be a socket (a dangling `IdentityAgent`
   would hide the operator's own agent keys from every `.mesh` host), owned by
@@ -3049,7 +3117,13 @@ Capabilities above; this section covers the app + the distribution build.)
   (`is_private_dir_of`, `is_door_socket_of`), tabled arm by arm in
   `door_standard_predicates_table` (gortyn/4.6 review, F-73). A socket file a
   crashed daemon left behind passes,
-  since detecting it would mean connecting. The flag refuses on Windows. The
+  since detecting it would mean connecting. On Windows the flag checks the twin
+  by listing the pipe namespace, never by an open, and so establishes only that
+  a pipe of that name exists (PRD Q-2): the daemon's first-instance bind and
+  early refusal are the compensators. It takes the twin from the same
+  derivation, which refuses a name Win32's open would rewrite, and writes
+  `IdentityAgent "//./pipe/<name>"`, the one spelling OpenSSH for Windows 9.5p2
+  reads verbatim (measured, gortyn/8.3 M0). The
   config file is NOT on the app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
   construction. App UI preferences stay
@@ -3336,8 +3410,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
   `ShutdownUvm`), driven by the authenticated per-user broker over a SCOPED named
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
-  `LocalSystem`; the project's first named-pipe trust boundary). The helper protocol
-  is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
+  `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
+  for the service), so the daemon's `connect_pipe` owner check (W1) admits it; a
+  helper service under any account other than `LocalSystem` or the daemon's
+  own is refused; the project's first named-pipe trust boundary). The helper
+  protocol is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
   adds no `proxenos.ipc.v1` oneof tag.
 
 - **Every Windows host IPC pipe is scoped at construction; no production
@@ -4499,7 +4576,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `proxenos/agent/1` (**BOUND**, gortyn/4.1–4.2 — the ssh-agent-forwarding
   tenant; offered IFF a `MeshConfig` `agent_handler` is configured, the
   `ssh/1` fail-closed rule verbatim, and set only when `serve_agent` is
-  configured AND the seat is Unix with a resolvable upstream. FRAMED prost,
+  configured AND the seat has a resolvable upstream: a Unix socket, or on
+  Windows the OpenSSH agent's pipe (every platform since gortyn/8.2; the HCS
+  SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost,
   never 0-RTT; it publishes NO directory service string (unlike `presence`,
   `a2a`, `inference` and `coord`), because a seat that holds keys must not
   advertise that it does. The mesh crate carries the wire and stays
@@ -5521,7 +5600,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   including `off` — that is what puts a disarm on the tamper-evident chain
   rather than only in a rotating log. `grant.set_rejected`'s `reason` is
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
-  `rollback_refused`), and its two sequence fields are populated ONLY on
+  `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
+  and `read_failed`, for a polled file that is there but was never read, once
+  per refused file and never at boot, where the read refuses startup instead),
+  and its two sequence fields are populated ONLY on
   `rollback_refused`, the one arm where the candidate is authenticated —
   elsewhere copying a `seq` out of an unverified payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the
@@ -5693,6 +5775,18 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   this; the live-handle readers are the local door's and must not be shared
   here. No wire field influences the resolution — the TLS-verified peer is the
   only input.
+  **The Windows upstream (gortyn/8.1, P8-7a).** `ssh_agent_socket` names a
+  Unix socket or a Windows named pipe. On Windows, after the open and before
+  the first frame, the dial reads the pipe object's OWNER through the client
+  handle and admits only `LocalSystem` or the daemon's own account SID; any
+  other owner, or an unreadable one, drops the handle unread and the request
+  answers `upstream_unavailable` (both fail closed, WARNed once per process
+  per arm). The owner names the server only because the agent's DACL denies
+  other accounts `FILE_CREATE_PIPE_INSTANCE` (gortyn/phase-8 review W25); the
+  own-SID admission's residual (a process of this account that creates the
+  pipe while the agent is stopped) is stated beside the check in
+  `proxenos_ipc`'s `pipe_server` module (W24, operator ruling 2026-10-16).
+  The `unsafe` lives in `proxenos-ipc`.
   **The two coverage reads are different lists, from the same snapshot.** The
   core's per-request pre-check reads the NAMED keys (prompt-marked included,
   `advisory = false`) so a prompt-only key reaches the verdict and is refused

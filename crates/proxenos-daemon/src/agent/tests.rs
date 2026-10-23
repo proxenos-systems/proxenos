@@ -21,7 +21,8 @@ use proxenos_ssh_agent_broker::identities::{
 use proxenos_ssh_agent_broker::tbs::parse_sign_request;
 use proxenos_ssh_agent_broker::wire::{Reader, Writer};
 use std::sync::{Mutex, RwLock};
-use tokio::net::UnixListener;
+use std::time::Duration;
+use tokio::net::{UnixListener, UnixStream};
 
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
@@ -1827,48 +1828,10 @@ async fn shutdown_tracks_a_door_until_its_connections_finish() {
     assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
 }
 
-#[test]
-fn main_drains_agent_producers_and_writers_before_closing_the_store() {
-    // The asynchronous pins exercise the actual tracker, cancellation and
-    // SQLite persistence. This narrow source pin covers the one remaining
-    // wiring obligation: main must invoke that drain before Store::close.
-    // Both unique log statements bound main's production shutdown segment;
-    // there is no cfg(test) fixture or later helper inside this interval.
-    let source = include_str!("../main.rs");
-    let start = "tracing::info!(\"shutdown requested\");";
-    let end = "tracing::info!(\"shutdown complete\");";
-    assert_eq!(source.matches(start).count(), 1);
-    assert_eq!(source.matches(end).count(), 1);
-    let shutdown = source
-        .split_once(start)
-        .unwrap()
-        .1
-        .split_once(end)
-        .unwrap()
-        .0;
-    let order = [
-        "shutdown.cancel();",
-        "drop(kernel);",
-        "agent_work.close();",
-        "agent_work.wait().await;",
-        "store.close().await;",
-    ];
-    let lines = shutdown.lines().map(str::trim).collect::<Vec<_>>();
-    let mut previous = None;
-    for statement in order {
-        assert_eq!(
-            lines.iter().filter(|line| **line == statement).count(),
-            1,
-            "{statement}"
-        );
-        let position = lines.iter().position(|line| *line == statement).unwrap();
-        assert!(
-            previous.is_none_or(|earlier| earlier < position),
-            "shutdown is reordered: {statement}"
-        );
-        previous = Some(position);
-    }
-}
+// `main_drains_agent_producers_and_writers_before_closing_the_store` moved to
+// main.rs's `main_rs_code_tests` (gortyn/8.2) as
+// `…_on_every_platform`: this module is `cfg(unix)`, and since 8.2 the drain
+// it pins guards Windows writers too.
 
 // ============================================================
 // gortyn/6.2 (P6-8, P6-9): the refusal notice at the local door. The rig's

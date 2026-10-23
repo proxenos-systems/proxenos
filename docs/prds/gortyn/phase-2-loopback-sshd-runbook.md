@@ -2,7 +2,8 @@
 
 > Normative for the per-seat flip that P2-16 performs and G2 gates. Scripts:
 > [`tools/gortyn-m24/loopback-sshd-linux.sh`](../../../tools/gortyn-m24/loopback-sshd-linux.sh)
-> and [`loopback-sshd-macos.sh`](../../../tools/gortyn-m24/loopback-sshd-macos.sh).
+> and [`loopback-sshd-macos.sh`](../../../tools/gortyn-m24/loopback-sshd-macos.sh);
+> Windows (gortyn/8.4, §4b): [`loopback-sshd-windows.ps1`](../../../tools/gortyn-m24/loopback-sshd-windows.ps1).
 > Gate: [`tools/fleet/scan-ssh-exposure.sh`](../../../tools/fleet/scan-ssh-exposure.sh)
 > `--expect-loopback`. PRD: [`phase-2-ssh-stream-bridge.md`](phase-2-ssh-stream-bridge.md)
 > §Increments and gates, **G2**.
@@ -41,9 +42,11 @@ dividend holds against a compromised `proxd`, not against root on the box
 5. **Reversible at every point** (§7). Both scripts record what they changed
    and can put the box back.
 
-Windows seats (mjolnir, baldur) are the stated carve-out: the Windows TARGET
-is deferred until OV signing, so their sshd keeps its existing flow and the
-scanner reports them `n/a-windows`.
+Windows seats were the stated carve-out through gortyn/2.4 (the target
+deferred until OV signing; the scanner reported `n/a-windows`). gortyn/8.4
+lifts it for mjolnir (§4b; PRD `phase-8-windows-fleet-ssh.md` decisions 1
+and 9), and the scanner now runs an on-node leg on Windows seats too. saga
+is not flipped (§4b).
 
 ## §1 Preconditions (per seat)
 
@@ -226,8 +229,9 @@ records what launchd took. gortyn/3.4 F1 finding D2 (thor, 2026-09-15): the
 first real-box `revert` on the revised script read the loopback job as loaded
 on the very next `print` and refused with the listener already removed and
 the state + marker guards kept — recoverable for an operator (a second
-`revert` completes), but a dead-man callback runs `revert` once and never
-retries, so on a `remote_login_was=on` seat the callback would have stopped
+`revert` completes), but a dead-man callback then ran `revert` once and never
+retried (it now retries a bounded three times, §5, gortyn/phase-8 review
+W41), so on a `remote_login_was=on` seat the callback would have stopped
 BEFORE `restore_system_sshd`: no sshd at all, the stranding the dead-man
 exists to prevent. The 2.4 script never proved absence; the proof was added in
 the 2.4 close review against fixtures that answer not-found on the first
@@ -260,6 +264,356 @@ way does not inherit Remote Login's TCC grant, so `scp`/`rsync` into
 TCC-protected directories (Desktop, Documents, Downloads) may be refused
 until `/usr/sbin/sshd` is given Full Disk Access by hand. Record it as a
 finding on the seat; do not grant it as part of the flip.
+
+## §4b Windows seats (mjolnir) — gortyn/8.4
+
+**Not the house posture (operator ruling 2026-10-15).** mjolnir keeps sshd on
+LAN `:22`, key-only, beside the mesh path (PRD decision 9 as re-amended); no
+house Windows seat is flipped. This section is the procedure for an operator
+who wants a Windows seat strictly mesh-only, and what that costs: with sshd on
+loopback only, a seat whose proxd is down is reachable only at its console,
+and on mjolnir no off-box probe could show `:22` closed (below). What has run on a box
+(gortyn/8.4, `results/transcripts/M8.4-*`): the self-test, the bridge proof,
+and one throwaway generation that its T+N trigger reverted on time. The
+startup trigger has not fired on a box. Script:
+[`tools/gortyn-m24/loopback-sshd-windows.ps1`](../../../tools/gortyn-m24/loopback-sshd-windows.ps1).
+
+**House fleet only.** Like the rest of this runbook (§9), this is an operator
+action on the house fleet. Customers do not need it, and nothing in `proxd`
+performs, requires or checks it.
+
+**mjolnir never refused on its LAN address (measured 2026-10-15 from thor, one
+box, the Private profile, 3 s timeouts throughout).** A SYN to mjolnir's LAN
+address went unanswered on a port with no rule, on a port with a port-only
+allow rule and no listener, and on `:22` while a generation held sshd on
+loopback (the built-in rule `OpenSSH-Server-In-TCP` is scoped to `sshd.exe`).
+Stealth mode off — the Private profile's `DisableStealthMode = 1` in the
+policy store, then `gpupdate`, and in the firewall's local store
+(`StandardProfile`), then a profile reload — changed none of it, and both
+values were removed again. So, flipped, mjolnir's external leg would read
+`error` (a timeout; §6: a DROP reads `error`, not `closed`) and
+`--expect-loopback` would fail closed; another Windows seat is unmeasured. On
+such a seat the evidence is the on-node leg (`Get-NetTCPConnection` lists only
+`127.0.0.1:22` and `[::1]:22`); the gate as built does not accept that alone.
+
+**Which box.** No house seat today (above). A Windows seat flips alone (rule
+1: one box at a time), and its only rollback path is its own console. mjolnir
+is listed `expect=open` beside saga (2026-10-15). **saga is
+NOT flipped:** its sshd is how the CI runner is reached, and saga is a
+test-mesh seat that holds no keys. It stays in the gate's seat list, marked
+`expect=open` (the operator, 2026-10-15, kickoff Q1). The exception is
+recorded in every report rather than hidden, and the gate still catches
+saga becoming unobservable. Flipping saga later means deleting the marker.
+
+**The mechanism.** The inbox OpenSSH `sshd` service owns its own bind, so
+`ListenAddress` in `C:\ProgramData\ssh\sshd_config` decides (cited:
+`results/transcripts/M8.0-mjolnir.txt` §G5 reads that file). The
+before-state, from that same §G5 (2026-10-13):
+
+- `sshd_config` has no active `ListenAddress`: lines 9–12 are the commented
+  defaults, sha256 `F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF`.
+- The `sshd` service is Running, Automatic, and listening on `0.0.0.0:22` and
+  `[::]:22`.
+- The rule `OpenSSH-Server-In-TCP` ("OpenSSH SSH Server (sshd)") is Enabled,
+  Inbound, Allow, TCP 22, **Profile Private**: it covers the Private profile
+  only, so the Public and Domain profiles never had an allow rule for 22. The
+  `Ethernet` interface is Private.
+- The OpenSSH build is `OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2`.
+
+**Preconditions (§1's, with the Windows differences).**
+
+- `[mesh] serve_ssh = true` in the seat's `config.toml`, the seat task
+  restarted, `proxenos/ssh/1` bound in its log (P8-24; an operator line).
+- The `ssh-admission` record (PRD decision 11 (b): target mjolnir, dialer
+  mac-dev's seat, user `dustin`) is INSTALLED on mjolnir
+  (`grant.set_installed` at the seq that carries it). Without it rule 2
+  cannot pass, and the flip MUST NOT run.
+- The host keys are at `C:\ProgramData\ssh\ssh_host_*_key.pub`, which is
+  `ssh_host_keys_dir`'s Windows default since gortyn/8.4. The dialer pins
+  them from there on first connect. Measured 2026-10-15: the inbox install
+  grants read on them to SYSTEM and Administrators only, so an unelevated
+  seat reads none (`Access is denied`), every acceptance carries no host
+  keys, and the dialer refuses. Grant the seat's account read once:
+  `icacls C:\ProgramData\ssh\ssh_host_*_key.pub /grant "<COMPUTER>\<user>:(R)"`
+  (`future/0271`). This applies to any Windows seat with `serve_ssh`,
+  flipped or not.
+- The dialer's public key is where sshd will look for it. For an account in
+  `administrators`, the `Match Group administrators` block sends sshd to
+  `__PROGRAMDATA__/ssh/administrators_authorized_keys`, not
+  `~\.ssh\authorized_keys`. VERIFY which file holds mac-dev's key.
+- **No `PerSourcePenaltyExemptList` drop-in.** `PerSourcePenalties` arrived in
+  OpenSSH 9.8 (cited: the OpenSSH 9.8 release notes, 2024-07-01), and 9.5p2
+  predates it. sshd rejects an unknown keyword as a "Bad configuration
+  option", so `arm`'s `sshd -t` would refuse the config. VERIFY at the
+  attended run: `sshd -T` names no `persourcepenalties`.
+- The console is OPEN and TESTED: logged in at mjolnir's own keyboard, with an
+  elevated PowerShell. It is the only out-of-band path; "I can ssh in" is not
+  one.
+- `loopback-sshd-windows.ps1 self-test` passes ON THE SEAT. It ran
+  2026-10-15 from mac-dev over `win-pwsh` under Windows PowerShell 5.1.26100,
+  the host the SYSTEM task uses: 49 checks, OK, on the bytes after #655's
+  narrowed review (sha256 `e581011e…c702`); the read-only `status` verb ran
+  for real the same day and reported the G5 posture. Any later change to the script
+  re-runs it on the seat before the flip, and the transcript names the sha256
+  it ran. The self-test drives
+  the transaction against fakes, never the box, and a tripwire makes any real
+  effect throw.
+
+**The bridge proof and the remote path (§2; PRD decision 10), BEFORE any
+edit.**
+
+1. From mac-dev, `ssh -o BatchMode=yes <mjolnir uuid>.mesh hostname` answers
+   `Mjolnir`, and `proxenos-ssh --state-dir <state> known-hosts <uuid>.mesh`
+   shows the key pinned from `C:\ProgramData\ssh`.
+2. On thor, the operator gives `Host mjolnir` a `ProxyCommand proxenos-ssh
+   --state-dir <state> dial -- <mjolnir uuid>.mesh`. `HostName` stays the
+   LAN name, so the scanner's external leg still probes the address whose
+   `:22` must close, and the on-node leg (`win-pwsh`) rides the mesh with no
+   `via=`.
+3. `tools/fleet/win-pwsh -c hostname` answers through the mesh.
+
+**Dead-man, then arm (rule 3).** At the console, elevated, from the
+directory holding the script:
+
+```powershell
+.\loopback-sshd-windows.ps1 status
+.\loopback-sshd-windows.ps1 deadman -DeadmanMinutes 20   # FIRST
+.\loopback-sshd-windows.ps1 arm
+```
+
+- **`deadman`:**
+  - It creates `C:\ProgramData\proxenos-loopback-sshd` with a protected ACL
+    (SYSTEM and Administrators only), because ProgramData's inherited ACL
+    lets users create files and the SYSTEM task runs a script from there. An
+    existing root with any other owner or entry refuses. So does a root that
+    held an entry before its ACL landed: it stays protected, marked
+    `refused`, until it is removed by hand. `arm`, `revert` and the callback
+    re-check the root before they read anything beneath it, and a
+    generation's files are created new (a name that already exists refuses).
+  - It claims a fresh generation and records `sshd_config` byte for byte,
+    plus its sha256. It does not record the firewall rule: the flip never
+    changes it (decision 9 as amended), and the dead-man restores only what
+    the flip changes. `status` reports the rule, read-only.
+  - It copies the script durably into the generation's directory and
+    registers ONE SYSTEM task with TWO triggers, once at T+N (a UTC
+    boundary, so a time-zone or DST change cannot move it) and at startup.
+    Both run `callback -Generation <G>`.
+  - It publishes READY only after the task reads back with both triggers.
+- **`arm`:**
+  - It refuses unless that generation is READY, its T+N trigger is still in
+    the future, its startup trigger is present, and `sshd_config` still
+    hashes to the recorded value.
+  - It stages the edit and runs `sshd -t` on it, and only then claims the
+    generation's ownership against the callbacks. The edit puts
+    `ListenAddress 127.0.0.1` and `ListenAddress ::1` before the first
+    `Match` line and keeps CRLF. VERIFY at the attended run that `::1`
+    parses; this `sshd -t` is the proof.
+  - It writes the file in place, keeping its ACL, and runs `Restart-Service
+    sshd`. The rule `OpenSSH-Server-In-TCP` stays ENABLED (PRD decision 9,
+    amended 2026-10-15): the loopback bind is the exposure control.
+- **N = 20 min** (the operator, 2026-10-15); the Unix twins use 15. Time
+  the flip from `arm` through the second gate run, record it in the
+  transcript, and shorten N afterwards if the flip takes well under 10 min.
+- **Run `arm` from the console, never over ssh:** restarting the service may
+  end ssh sessions. `arm` and `revert` refuse when `SSH_CONNECTION` is set.
+  VERIFY at the attended run.
+
+**Verify through the mesh.** From mac-dev, in a NEW session that arrives on
+the loopback listener:
+
+```sh
+ssh <mjolnir uuid>.mesh   # then, in that session, elevated:
+powershell -NoProfile -ExecutionPolicy Bypass -File <dir>\loopback-sshd-windows.ps1 verify
+```
+
+`verify` requires all of the following before it races the generation's
+decision file for `verified` and cancels the task:
+
+- the port's listening set is loopback-only;
+- this session's `SSH_CONNECTION` server address is loopback.
+
+An administrator's ssh session on Windows OpenSSH is elevated. VERIFY.
+
+If a callback decided `reverting` first, `verify` refuses and says which
+holds: its rollback is running (wait), or none is (the callback failed every
+attempt): run `revert` at the console.
+
+**The dead-man's arbitration (§5's shape).**
+
+- Every outcome is ONE file per generation, written by renaming a complete
+  temp file into an absent name: `verified` or `reverting`. The loser honours
+  the winner, so a late callback after `verified` is a successful no-op, and
+  a `verify` that wakes after a rollback cannot claim it. A rename that
+  fails with no file left at the name is no outcome: it throws, and nothing
+  restores on it. The callback restores only on a recorded `reverting`;
+  `revert` also on `verified` (the planned reopen).
+- A callback whose restore fails retries it, 3 attempts 60 s apart, inside
+  the task's 45 min limit; then it fails and leaves the generation for
+  `revert`. The steps before the restore (the generation directory's
+  existence, reading the root's ACL and `current`, the two claims) share 3
+  attempts of their own, the same 60 s apart, because the task's triggers
+  are one-shot: a transient fault there would otherwise leave the flip in
+  place until the next boot. Only a file that is not there reads as absent
+  (the state root and its `refused` marker, the generation directory,
+  `current`, a decision or ownership record); any other fault reading one
+  is retried by the callback and refused by the console verbs, never read
+  as absent. Misread as absent, a faulted `current` would drop the
+  callback's own dead-man with the flip in place, a faulted root would
+  skip its ACL check, and a faulted marker would trust a refused root. A
+  root that reads and fails its check is never retried: it refuses at once
+  (below, "A refused state root"). A log write that fails never stops a
+  rollback.
+- A callback that wins the separate `arming-<G>` claim first means `arm`
+  refuses.
+- A callback that loses it waits while the recorded arm process is alive,
+  matched by pid, start time and boot time, and `armed-<G>` is absent. The
+  wait is bounded at 30 min (the bash twins wait unbounded: a stated
+  difference).
+- A callback for any generation but the current one never touches the
+  listener.
+
+**The gate (§6) from thor, twice.** As built it cannot pass a flipped mjolnir:
+`--expect-loopback` needs the external leg `closed`, and a SYN to mjolnir's
+LAN `:22` under R1 timed out, which the scanner classifies as `error` (§6).
+For such a seat the evidence is the on-node class `loopback` (only
+`127.0.0.1:22` and `[::1]:22` listening), recorded beside the gate's result.
+The house gate runs with its Windows seats unflipped and marked `expect=open`
+(gortyn/8.4: exit 0 twice). Two notes for the window:
+
+- **The seat list is the operator's `fleet.env` on thor.** For this run,
+  §6's "the whole fleet" means the seats in that list, and the gate's
+  transcript names every seat left out of it and why. Leaving a seat out
+  turns the scanner's fail-closed `error` into silence, so the omission is
+  recorded rather than implied. frigg and fulla left the production mesh on
+  2026-09-30, and thor's `fleet.env` notes them back on LAN `:22`, where they
+  would fail `--expect-loopback`. The operator removed them from the list on
+  2026-10-15, and the transcript says so.
+- **The external leg cannot read `closed` on mjolnir** (measured above;
+  another Windows seat is unmeasured). Flipped, mjolnir fails
+  `--expect-loopback` as built; that is the
+  posture's cost, recorded, and the gate is not loosened for it.
+
+**Rollback (§7's shape).** From the console:
+
+```powershell
+.\loopback-sshd-windows.ps1 revert
+```
+
+- It writes the recorded `sshd_config` back byte for byte and restarts sshd,
+  after three checks: the record (`before.txt`) is complete; the recorded
+  copy (`gen-<G>\sshd_config.before`) still hashes to the sha256 `deadman`
+  recorded (G5's, on mjolnir); and `sshd -t` accepts that copy. A failed
+  check refuses and writes nothing (restore by hand, "A refused state
+  root" below: a copy that fails its hash is not one to copy back). It restarts
+  sshd whenever `arm` got as far as its claim, even when the bytes are
+  already back. It leaves the firewall rule alone, as the flip did.
+- It cancels the task and releases the generation, keeping the decision and
+  ownership tombstones.
+- It is idempotent and safe on a generation that never armed. A generation
+  with no `before.txt` is released, unless its `arming-<G>`/`armed-<G>`
+  tombstones show `arm` ran: then it refuses (restore by hand, below).
+- **One restore at a time.** Every restore (`revert` or a callback) holds
+  the root's `restoring` file open, unshared, from its first read to its
+  last effect. While one is held, a second `revert` refuses with `could
+  not take the restore lock ... another restore may be running`: wait for
+  the running restore, then rerun. That wording means a sharing violation
+  only; any other fault opening the file (an ACL, a path, the disk)
+  refuses with its own message (below, "A refused state root", on a raw
+  .NET message). Either way, and for any later step of the restore that
+  fails, `revert` has already recorded its decision: the refusal gives
+  its cause first, then says the decision is recorded and stands, with ONE
+  directive. A held lock's own "wait for it, then rerun" is that
+  directive. A hand-restore refusal (an invalid before-record, a copy that
+  no longer hashes, no before-record although `arm` ran) gets none: no
+  rerun can clear it, so restore by hand ("A refused state root", steps
+  1–3). Any other cause (an ACL or path fault on the lock, `sshd -t`, a
+  read that faulted) adds "rerun revert once the cause is fixed". That
+  rerun finishes the job. Usually it restores the generation. If the
+  fault came after the restore had landed (the bytes back, sshd
+  restarted, `current` released; in practice the dead-man task's removal
+  failing), nothing is left to restore: the rerun prints `revert: removed
+  the dead-man task for <G> (not the current generation)` and stops. The
+  callback sorts the same three classes. A held lock it retries within
+  its rollback attempts; the running restore usually finishes first, and
+  the retry then finds nothing left to restore. A hand-restore refusal it
+  meets once, with no retry, and it logs `rollback REFUSED (...)` with
+  the refusal's own "by hand" advice and no "run revert". Any other
+  cause it retries, then ends `run revert at the console`. A retry after
+  the restore had already landed logs `RESTORE of <G> had already landed`,
+  not "installed nothing". `deadman` usually
+  refuses earlier, on the recorded generation; it meets the lock only
+  between a restore's release of `current` and that restore's end, and
+  refuses then too. A restore whose generation is no longer `current`
+  installs nothing and restarts nothing, so a delayed one cannot put an
+  older generation's `sshd_config` over a later flip. Windows closes the
+  handle when its process dies, so a crashed restore never blocks the
+  next; the file left behind is not a lock.
+- **A refused state root.** Before it reads `current` or anything else
+  beneath the root, `revert` checks it as `arm` and the callback do: owned
+  by SYSTEM or Administrators, a protected ACL granting no one else, not a
+  junction or link, no `refused` marker. A root that fails restores
+  nothing, and `revert` says so: its `before.txt` and `sshd_config.before`
+  may not be the ones `deadman` wrote, so nothing in it is copied back,
+  by `revert` or by hand. A read of the ACL that fails is not a refusal:
+  rerun `revert`. The same holds for any console verb that refuses with
+  a raw .NET message (a read of the root, its `refused` marker, `current`
+  or a record that faulted): rerun it; if the refusal persists, restore
+  by hand with steps 1–3 below. By hand, elevated at the console, using
+  nothing from the root:
+  1. If `C:\ProgramData\ssh\sshd_config` holds the flip's three lines
+     (`# proxenos-loopback-sshd <G> (gortyn/8.4): loopback only`, then
+     `ListenAddress 127.0.0.1` and `ListenAddress ::1`), delete exactly
+     those three, editing in place so the file keeps its ACL; line endings
+     aside (it writes the file's own throughout), the flip changed nothing
+     else. Run `& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -t`
+     (no output means it parses), then `Restart-Service sshd`. With no such
+     lines, the flip never landed: leave the file alone.
+  2. Remove the dead-man task: `Get-ScheduledTask -TaskPath '\Proxenos\' |
+     Where-Object TaskName -like 'proxenos-loopback-deadman-*' |
+     Unregister-ScheduledTask -Confirm:$false`.
+  3. Copy the root aside for the record every time, then remove it
+     (`Remove-Item -Recurse -Force C:\ProgramData\proxenos-loopback-sshd`);
+     the next `deadman` makes it afresh. Whether the root was refused for a
+     planted entry or a fault persisted, its log, decisions and records are
+     the evidence of what happened.
+- With the checkout unavailable, and only for a root and a record `revert`
+  would accept: copy
+  `C:\ProgramData\proxenos-loopback-sshd\gen-<G>\sshd_config.before` over
+  `C:\ProgramData\ssh\sshd_config` and run `Restart-Service sshd`. Later,
+  run `revert` from a checkout to clear the task and the generation.
+  Otherwise, the steps above. Escalation when a dead-man does not fire: the
+  console.
+
+**Session 0 (PRD §Risks).**
+
+- The flip changes sshd only; the seat task stays Interactive in session 1.
+- The seat task runs `run-seat.ps1`, whose loop restarts proxd 10 s after
+  any exit (read on mjolnir 2026-10-11 and again 2026-10-16, read-only: a
+  `while ($true)` loop runs proxd, then sleeps 10 s; saga's runner does the
+  same, `tools/fleet/test-mesh.md`). That loop is what brings proxd back
+  after it shuts down on a host agent door failure (gortyn/phase-8 review
+  W14). The task itself does not restart a runner that dies: mjolnir's
+  `\proxenos-seat`, read 2026-10-16 (read-only), has RestartCount 0, no
+  restart interval and no execution time limit, so a dead runner stays down
+  until the next sign-in (saga's task was not read). A task that starts
+  `proxd.exe` directly (`proxenos-hcs-helper install-daemon-task`:
+  `schtasks /sc onlogon`, no restart) has none: there a door failure takes
+  proxd down until the next sign-in or restart.
+- A process started from an ssh (network) logon runs in session 0, and 8.1
+  measured that such a process cannot SIGN through the agent pipe at proxd's
+  level. So `win-pwsh` over the mesh can administer mjolnir, but a proxd
+  started from such a session is not a supported seat.
+
+**A flip's last step: cleanup (one operator line on the seat, after
+the gate has passed twice).** Remove the copies made for this flip and for
+earlier live checks: the self-test's copy of the script, and any copied seat
+state, which holds the seat's mesh keys. The flip card names the exact paths
+(for mjolnir: the 8.3 live check's state copy and this flip's self-test
+folder) and the transcript records them; the flip card is committed with the
+M8.4 transcript under `results/transcripts/`. The self-test removes its own
+temp root in its `finally`, but a run killed mid-way (a dropped session, a
+reboot) skips it and leaves a `lsw-selftest-*` folder under `%TEMP%`: the
+cleanup removes those too.
 
 ## §5 The dead-man
 
@@ -324,6 +678,15 @@ matches the completed dead-man generation, and whose own SSH connection
 terminates at that loopback listener may claim `verified`; it then cancels
 that generation's two paths. A wildcard listener, a direct shell, mismatched
 state, or a `reverting` winner exits nonzero and leaves rollback in control.
+A `reverting` winner is in control only while its rollback runs: a callback
+that fails after recording `reverting` is not retried by the timer or the
+boot path. All three twins (Linux, macOS, and the Windows script, §4b) now
+retry the failed rollback in-script (three attempts, 60 s apart), and each
+`verify` says whether the rollback is still running or decided but idle
+("run revert"), gortyn/phase-8 review W41. On macOS "running" is the
+generation's timer PID still live with its recorded identity (sleeping or
+reverting) or its boot job reading `state = running`; an answer it cannot
+read says so and names both.
 Requiring cancellation through the loopback listener is not the off-box mesh
 proof (§6).
 
@@ -359,8 +722,10 @@ tools/fleet/scan-ssh-exposure.sh --expect-loopback \
   > docs/prds/gortyn/results/transcripts/M2.4-g2-scan-gate.txt
 ```
 
-Exit 0 iff every non-Windows seat classifies `loopback` AND no non-Windows seat's
-external leg is `open`. An **inconclusive** leg (`unresolved`, `error`)
+Exit 0 iff every seat classifies `loopback` AND no seat's
+external leg is `open`; a seat line marked `expect=open` (gortyn/8.4) is
+exempt from those two checks only; the gortyn/8.4 gate runs mark saga and
+mjolnir with it (§4b). An **inconclusive** leg (`unresolved`, `error`)
 FAILS: "could not tell" must never read as "not exposed".
 
 Two preconditions the scanner cannot fix for you:
@@ -368,7 +733,10 @@ Two preconditions the scanner cannot fix for you:
 - **A DROP firewall reads `error`, not `closed`** (macOS stealth mode,
   firewalld's `reject`): only a refused connection proves closed. Turn
   stealth mode off on thor and fulla for the gate run. Fix the posture,
-  never the tool.
+  never the tool. On mjolnir no posture fix was found: stealth mode off, in
+  the policy store and in the local store, changed nothing (§4b, measured
+  2026-10-15), so a flipped mjolnir would read `error` and the gate would
+  fail closed; another Windows seat is unmeasured.
 - **After a flip, one `target` cannot serve both legs.** The external leg
   must probe the seat's LAN address (that is the address whose :22 must be
   closed), while the on-node leg can no longer ssh there. Give the seat a
@@ -595,8 +963,8 @@ join samples to audit rows by order, and the extra row refuses the run
 
 ## §9 Not covered here
 
-- **The Windows seats.** mjolnir and baldur keep their existing sshd; the
-  Windows target is deferred until OV signing (PRD §Deferred).
+- **saga.** Its sshd stays on the LAN as the CI runner's access path
+  (§4b); mjolnir is covered by §4b.
 - **Arming grant enforcement.** `[grants].enforce` stays `off` fleet-wide
   through 2.4; that is
   [`phase-1-grant-arming-runbook.md`](phase-1-grant-arming-runbook.md) and a

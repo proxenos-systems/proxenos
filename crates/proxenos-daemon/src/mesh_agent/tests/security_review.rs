@@ -92,10 +92,10 @@ async fn cancelled_verdict_denial_keeps_both_audit_rows() {
 #[tokio::test]
 async fn spent_requests_keep_outcomes_when_upstream_is_unavailable() {
     within_one_window(|| async {
-        let rig = Rig::new(EnforcePosture::On).await;
+        let mut rig = Rig::new(EnforcePosture::On).await;
         let count = AGENT_REFUSAL_EVENTS_PER_WINDOW + 2;
         rig.install_marked(1, rig.binding(&[PEER]), false, Some(count));
-        std::fs::remove_file(&rig.handler.inner.upstream).unwrap();
+        rig.unserve_upstream();
         let start = window();
         for _ in 0..count {
             let mut session = rig.accept(endpoint(2)).await;
@@ -326,9 +326,9 @@ async fn a_judged_row_survives_its_requests_cancellation() {
 #[tokio::test]
 async fn uncounted_upstream_refusals_still_obey_the_budget() {
     within_one_window(|| async {
-        let rig = Rig::new(EnforcePosture::On).await;
+        let mut rig = Rig::new(EnforcePosture::On).await;
         rig.install(1, rig.binding(&[PEER]));
-        std::fs::remove_file(&rig.handler.inner.upstream).unwrap();
+        rig.unserve_upstream();
         let start = window();
         for _ in 0..AGENT_REFUSAL_EVENTS_PER_WINDOW + 2 {
             let mut session = rig.accept(endpoint(2)).await;

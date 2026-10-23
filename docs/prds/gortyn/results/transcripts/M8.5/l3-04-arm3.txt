@@ -1,0 +1,71 @@
+# gortyn/8.5 L3 step 4: arm (3), mjolnir -> odin-dev through mjolnir's host pipe door; the signature at mac-dev (record (c)),
+# odin-dev's admission by record (d). The operator's line ran arm3.ps1 on mjolnir; its log (arm3.log, UTF-16 converted):
+
+===== arm3 utc=2026-10-22T22:29:14.2539206Z whoami=mjolnir\dustin
+--- 1. arm the door for mac-dev (owner capability)
+{
+  "agent_brokering": {
+    "capability_id": "76b89dfb-a924-4ac3-9759-c1b388ed7d8a",
+    "state": "issued"
+  },
+  "agent_forward": {
+    "capability_id": "38912243-ea04-4919-a3c1-9c13346956a6",
+    "state": "issued"
+  },
+  "label": "ssh-agent-forward:47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "seat": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+}
+
+arm rc=0
+--- 2. enable --identity-agent into the scratch HOME
+wrote C:\Users\Public\proxenos-8.5-L3\home\.ssh\config.d\proxenos
+wrote C:\Users\Public\proxenos-8.5-L3\home\.ssh\config
+proxenos-ssh.exe : enable: hosts named `*.mesh` now use the Proxenos host agent door //./pipe/proxenos-agent instead 
+of your own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short alias still uses an 
+`IdentityAgent` you set earlier ΓÇö typically under `Host *` ΓÇö unless its own Host block carries this line above it. 
+Re-run `enable --force --identity-agent` if proxd's socket path or pipe name ever changes. To turn it off, regenerate 
+WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: once the door is gone this line names 
+a pipe ANOTHER local account can hold, which would then receive your `.mesh` ssh clients' agent requests (the key list 
+and each sign request), and ssh does not fall back to your own agent.
+At C:\Users\Public\proxenos-8.5-L3\arm3.ps1:16 char:6
++ Say (& "$base\bin\proxenos-ssh.exe" enable --identity-agent 2>&1 | Ou ...
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (enable: hosts n...your own agent.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+enable: `enable` cannot verify the door is ARMED ΓÇö arming is a separate capability step. Arm it with: 
+proxenos-test-client cap arm-agent-forward <SEAT_UUID>   (the seat is the daemon's `ssh_agent_forward_seat`; proxd 
+logs this exact command when an unarmed door is asked)
+enable: the door's pipe was found BY NAME only: its owner was not checked (Windows lists a pipe without opening it), 
+so a pipe another process holds under that name passes this check too.
+
+enable rc=0
+--- 3. stock ssh-add -l at the door (expect mac-dev's covered key SHA256:17bkgg...vVw)
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw (ED25519)
+
+ssh-add rc=0
+--- 4. ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (expect odin-dev's hostname)
+odin
+2026-10-22T22:29:16Z
+
+ssh rc=-1
+done utc=2026-10-22T22:32:50.9280926Z
+
+## the rows (rows-*-l3.jsonl)
+mac-dev 1955374 22:29:14.171Z grant.allowed{ssh-signing-mac-dev-odin-dev-from-mjolnir-1} peer 605462cd (mjolnir)
+mac-dev 1955375 22:29:16.591Z agent.request served type 13 key SHA256:17bkgg4G…vVw grant (c), duration 2,420,007 us (the upstream agent's sign)
+mjolnir 1710/1720 dialed type 27 / 13, destination SHA256:H1ZFye5C… (odin's host key), derived_device_uuid c41d6486 (odin-dev)
+odin-dev 80744 22:29:14.041Z grant.allowed{ssh-odin-dev-from-mjolnir-1} peer 605462cd (mjolnir)
+
+## odin's sshd for the session (journalctl, PDT)
+Oct 22 15:29:16 odin sshd-session[333596]: Accepted publickey for dustin from 127.0.0.1 port 43672 ssh2: ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw
+Oct 22 15:29:16 odin sshd-session[333596]: pam_unix(sshd:session): session opened for user dustin(uid=1000) by dustin(uid=0)
+Oct 22 15:32:50 odin sshd-session[333602]: Connection closed by 127.0.0.1 port 43672
+Oct 22 15:32:50 odin sshd-session[333596]: pam_unix(sshd:session): session closed for user dustin
+
+## the exit hang (owed/gortyn/phase-8/04)
+The command's output arrived (odin / 2026-10-22T22:29:16Z above), but ssh.exe did not exit. At 22:31:31Z (a3diag.ps1, read-only):
+  29832 ssh.exe -F ...\home\.ssh  31436 proxenos-ssh.exe dial -- "c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"   (parent 29832)
+  odin: sshd-session 333596 [priv] / 333602 dustin@notty, no child process (the command had exited).
+22:32:19Z the builder stopped ssh.exe 29832; 5 s later proxenos-ssh.exe 31436 was still running (parent 29832) and odin's session open.
+22:32:50Z the builder stopped 31436; odin logged 'Connection closed by 127.0.0.1 port 43672' at 15:32:50 PDT; arm3.ps1 then printed ssh rc=-1 (the stop's, not ssh's).

@@ -59,13 +59,33 @@ The sandbox → mesh SSH candidate shipped, and for `.mesh` hosts it does what
 - **An unpinned seat never reaches the guest.** Its CONNECT is refused
   `mesh_seat_unpinned` before any dial (P5-2c row 6d), so a harness's
   `accept-new` never meets a first contact for a seat.
-- **An impostor never reaches the splice.** The proxy verifies the admitted
-  stream's served host keys against the pins, and never writes one, before
-  it splices (step 8).
+- **A served-key impostor never reaches the splice.** The proxy verifies the
+  admitted stream's served host keys against the pins, and never writes one,
+  before it splices (step 8).
 
-A harness can still loosen ssh's own checks for a seat, but an impostor is
-dropped by the proxy before the guest sees a byte (pinned by
-`step_8_refuses_after_the_dial_and_never_writes_a_pin`). The live gortyn/5.4
-case in `results/M5.4-real-fleet.md` exercised the LOCAL unpinned refusal,
-not a served-key mismatch. Declared NON-mesh hosts are
+A harness can still loosen ssh's own checks for a seat, but a seat that
+serves the wrong host keys is dropped by the proxy before the guest sees a
+byte (pinned by `step_8_refuses_after_the_dial_and_never_writes_a_pin`). The
+live gortyn/5.4 case in `results/M5.4-real-fleet.md` exercised the LOCAL
+unpinned refusal, not a served-key mismatch. Declared NON-mesh hosts are
 unchanged, so this entry stays open for them.
+
+## A loopback impostor on the target seat (gortyn/phase-8 review W7)
+
+The resolution above holds for a served-key mismatch only. It does not hold
+for an impostor listening on the TARGET seat's loopback, where the bridge
+splices an admitted stream (`127.0.0.1:<target_port>`). The served keys are
+the real target proxd's, read from the admin-owned `.pub` files, so step 8
+and the host door's `pin_or_verify` both pass: they compare the served keys,
+and never see the listener behind the splice. On a Windows target any local
+user can bind `127.0.0.1:22` while sshd is not bound (and possibly while it
+runs: sshd sets `SO_REUSEADDR`, unmeasured).
+
+What aborts such a session is the dialer's ssh CLIENT checking the KEX host
+key against the pins (`StrictHostKeyChecking yes`): the impostor lacks the
+private host keys. Before that it has burned a counted use and seen the
+client's banner and key exchange. A harness that loosens its own host-key
+check (the `-o` overrides above) gets past step 8 to the impostor, and the
+destination-bound grant (case B) is the remaining backstop. The listener-owner
+check that would close this is
+[future/0284](0284-the-ssh-bridge-splices-to-whatever-holds-the-target-seats-loopback-port.md).
