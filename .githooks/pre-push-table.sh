@@ -50,10 +50,11 @@
 #  21. a `git commit-tree` commit, made under commit.gpgsign=true (plumbing
 #      ignores it), whose body opens a line with "gpgsig" → blocked, named
 #      with its subject, the porcelain fix given
-#  22. its signed twin, the same tree                   → passes (`%G?` reads N
-#      for it here, with no allowedSignersFile)
+#  22. its signed twin, the same tree                   → passes, while `%G?`
+#      reads N for it (no allowedSignersFile: the lane's premise, asserted)
 #  23. a PGP signature this clone cannot verify, the
-#      shape of GitHub's web-flow merges                → passes (the server verifies)
+#      shape of GitHub's web-flow merges                → passes (the server
+#      verifies), while `%G?` reads N for it with no gpg to run (asserted)
 #  24. the unsigned commit behind a signed tip          → blocked
 #  25. … with that commit already on origin/main        → passes
 #  26. two refs pushed, the unsigned commit the SECOND  → blocked
@@ -270,6 +271,8 @@ row "21 … named with its subject, the porcelain fix given" yes \
      && grep -qF -- "One already pushed reads as new until this clone fetches it: 'git fetch' first." "$root/out" \
      && ! grep -qF -- "git rebase" "$root/out" && echo yes || echo no)"
 row "22 its signed twin, no allowedSignersFile → passes" 0 "$(run_hook "$signed")"
+row "22 … while %G? reads N for it (the premise)" N \
+  "$(g log -1 --format=%G? "$signed" 2>/dev/null)"
 # A signature nobody here can check, as GitHub's web-flow merges read `E`.
 forged="$(printf '%s\n' "tree $(g rev-parse "$signed^{tree}")" "parent $base" \
   "author t <t@t> 1700000000 +0000" "committer t <t@t> 1700000000 +0000" \
@@ -277,6 +280,8 @@ forged="$(printf '%s\n' "tree $(g rev-parse "$signed^{tree}")" "parent $base" \
   " -----END PGP SIGNATURE-----" "" "signed by a key this clone cannot check" \
   | g hash-object -t commit -w --stdin)"
 row "23 a PGP signature this clone cannot verify → passes" 0 "$(run_hook "$forged")"
+row "23 … while %G? reads N for it with no gpg to run" N \
+  "$(g -c gpg.program="$root/no-gpg" log -1 --format=%G? "$forged" 2>/dev/null)"
 g checkout -q -b sig-over "$unsigned"
 over="$(note "signed, over the unsigned one" sig.txt)"
 row "24 an unsigned commit behind a signed tip → blocked" 1 "$(run_hook "$over")"

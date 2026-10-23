@@ -62,12 +62,14 @@ the unsigned pair.
 - **The pre-push hook's `signatures` lane** (the signed-commits PR, rows 21–35 of
   `.githooks/pre-push-table.sh`). Each commit a push adds that no remote-tracking ref holds
   (nor, for an updated ref, its old remote tip) must carry a `gpgsig` header. A commit without
-  one (what `%G?` reports as `N`) blocks the push; the refusal names it and gives the porcelain
-  re-sign. The lane tests presence only, and the ruleset verifies. It does not use `%G?` itself,
-  because on a host that cannot run the verifier, `%G?` reads `N` for a signed commit too. Two
-  such hosts: SSH signing with `gpg.ssh.allowedSignersFile` unset, and OpenPGP with no `gpg`
-  (both measured 2026-10-23). This is a host-config fact, not universal: mac-dev sets the file
-  and reads `G`. No CI job: the ruleset already enforces on every branch.
+  one (what `%G?` reports as `N`) blocks the push. The refusal names it and gives
+  `git commit --amend -S` for the newest commit; for an older one it warns that a rebase across
+  a merge of main can copy main's commits, and gives no one-line recipe (see Candidate fixes).
+  The lane tests presence only, and the ruleset verifies. It does not use `%G?` itself, because
+  on a host that cannot run the verifier, `%G?` reads `N` for a signed commit too. Two such
+  hosts: SSH signing with `gpg.ssh.allowedSignersFile` unset, and OpenPGP with no `gpg` (both
+  measured 2026-10-23). This is a host-config fact, not universal: mac-dev sets the file and
+  reads `G`. No CI job: the ruleset already enforces on every branch.
 
 ## The residual
 
@@ -93,7 +95,8 @@ it: the ruleset, main's classic requirement and the lane are already live.
 ## Candidate fixes
 
 - A CI check over a PR's new commits. Worth it only if the ruleset is ever disabled for long;
-  rule B keeps it out while the ruleset enforces.
+  rule B (the operator's fix-round rule of 2026-10-16: the simplest correct fix, no new
+  mechanism) keeps it out while the ruleset enforces.
 - Keep the signed twins under a ref on GitHub (a tag, say), so the audit note stays checkable
   after a gc of the operator's clone.
 - An automated re-sign recipe in the refusal, measured safe across the merge-of-main shapes. Three

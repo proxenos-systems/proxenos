@@ -380,7 +380,9 @@ links here rather than carrying the detail inline.
   strict off). Created `disabled` at 00:59Z and `active` at 01:00:39Z.
   Classic protection separately requires `windows`, `linux`, `macos` and
   `ci-gate` (app 15368, strict off; signatures on, approvals off), so `ci-gate`
-  stays required with the ruleset disabled. Rebase merging is off (merge
+  stays required with the ruleset disabled. The signatures requirement was
+  lifted for #619's merge alone, on 2026-10-23, and re-enabled right after it
+  ("Signed commits on every branch", below). Rebase merging is off (merge
   commits on, squash off, auto-merge off): a rebase or squash landing would
   make `changelog.mjs assemble` refuse its fragment.
   **How to merge**: `tools/fleet/enqueue.sh <pr> --head <approved sha>
