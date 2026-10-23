@@ -90,4 +90,7 @@ it: the ruleset, main's classic requirement and the lane are already live.
   rule B keeps it out while the ruleset enforces.
 - Keep the signed twins under a ref on GitHub (a tag, say), so the audit note stays checkable
   after a gc of the operator's clone.
+- An automated re-sign recipe in the refusal, measured safe across the merge-of-main shapes. Three
+  attempts at re-sign advice in the signed-commits PR were wrong, each in a merge-of-main edge; the
+  measurements are in its commit log.
 - Accept the residual as stated.

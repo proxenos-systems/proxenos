@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-push: three local lanes for what the default gate cannot see, scoped by the
+# Pre-push: six local lanes for what the default gate cannot see, scoped by the
 # paths a push changes. WIP bypass for any: `git push --no-verify`.
 #
 #   win  — when a push touches Rust (every workspace member — crates/ and
@@ -176,9 +176,9 @@ for pair in ${ranges[@]+"${ranges[@]}"}; do
   done
 done
 if [ "$unsigned" -ne 0 ]; then
-  echo "          Re-sign them with porcelain, which honours commit.gpgsign. From the oldest one's parent, this rewrites only the"
-  echo "          commits from there on, signs any still unsigned, and leaves a merged-in main's commits as they are:"
-  echo "            git rebase --rebase-merges --exec 'git cat-file commit HEAD | sed \"/^\$/q\" | grep -q \"^gpgsig\" || git commit --amend --no-edit -S' <the oldest one's parent>"
+  echo "          Re-create them with porcelain, which honours commit.gpgsign: 'git commit --amend -S' when it is your"
+  echo "          newest commit. An older one needs a rebase, and a rebase across a merge of main can copy main's commits;"
+  echo "          why there is no one-line recipe here: owed/release-readiness/t9/21."
   echo "          Never 'git commit-tree' + 'update-ref': plumbing skips signing and the commit-msg hook."
   echo "          One already on main upstream reads as new against a stale origin/main: 'git fetch' first."
   exit 1
