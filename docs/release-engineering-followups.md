@@ -531,8 +531,10 @@ links here rather than carrying the detail inline.
   - The branch was deleted.
 
   There is no local pre-push check and no CI job: the ruleset refuses an
-  unsigned commit on every branch at push time, and the fix is to sign it
-  and push again (a local check was built and dropped, owed t9/21).
+  unsigned commit on every branch at push time, and the fix is to re-create
+  it signed and push again: `git commit --amend -S` for the newest commit;
+  an older one needs a rebase, and a rebase across a merge of `main` can
+  copy main's commits (owed t9/21; a local check was built and dropped).
   **Rollback**: set its `enforcement` to `disabled`; never delete it, so its
   id and config survive for the re-enable. `main` then still requires
   signatures through classic protection; every other branch has no check.

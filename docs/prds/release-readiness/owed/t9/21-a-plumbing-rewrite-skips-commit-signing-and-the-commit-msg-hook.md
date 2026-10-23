@@ -58,9 +58,11 @@ the unsigned pair.
   and remade only with porcelain, never `commit-tree` + `update-ref`. Before each push,
   `git log --format='%h %G?' <base>..HEAD` must show no `N`. That is the pusher's own check, and
   it holds only on a host whose config can verify: with `gpg.ssh.allowedSignersFile` unset, a
-  signed commit reads `N` too.
+  signed commit reads `N` too. On such a host, test presence instead: a signed commit's header
+  holds a `gpgsig` line (`git cat-file commit <sha> | sed '/^$/q' | grep -q '^gpgsig'`). The
+  server's ruleset verifies either way.
 - **No local pre-push check** (operator, 2026-10-23). The signed-commits PR built one (a
-  `signatures` lane in `.githooks/pre-push`, rows 21–36 of its table), then removed it before
+  `signatures` lane in `.githooks/pre-push`, rows 21–35 of its table), then removed it before
   merge: it only made the server's refusal happen earlier, on the pusher's clone, and the fix
   either way is the same (sign the commit, push again). It was not worth its complexity (an awk
   walk with locale and partial-failure handling, and three wrong attempts at re-sign advice). The
@@ -72,7 +74,8 @@ the unsigned pair.
   commit still pushes. That is how `main` keeps the pair.
 - A ruleset set to `disabled` (its rollback) reopens every branch but `main`, which classic
   protection still guards. Nothing local stands in for it.
-- The ruleset (target: branch) never judges a tag push, so a tag can carry an unsigned commit in.
+- The ruleset (target: branch) never judges a tag push, so any tag push can carry an unsigned
+  commit in. This residual grew when the local check was removed: it judged a pushed tag's commits.
 - The signed twins are not durable (the audit note).
 
 ## Bounds
@@ -90,6 +93,9 @@ it: the ruleset and main's classic requirement are already live.
 - A local pre-push check, for an earlier failure than the server's. Built and removed in the
   signed-commits PR (above); its code and measurements, including why `%G?` can read `N` for a
   signed commit on a host that cannot verify, are in that PR's commit log.
+- Safe re-sign guidance for an older unsigned commit. The server's GH013 refusal gives no recipe,
+  and three attempts in the signed-commits PR were wrong, each in a merge-of-main edge (a rebase
+  across a merge of main can copy main's commits); the measurements are in its commit log.
 - A ruleset that requires signatures on tag pushes too (target: tag), which only the operator can
   decide.
 - Accept the residual as stated.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-push: three local lanes for what the default gate cannot see, scoped by the
+# Pre-push: five local lanes for what the default gate cannot see, scoped by the
 # paths a push changes. WIP bypass for any: `git push --no-verify`.
 #
 #   win  — when a push touches Rust (every workspace member — crates/ and
