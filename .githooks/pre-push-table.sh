@@ -57,6 +57,9 @@
 #  24. the unsigned commit behind a signed tip          → blocked
 #  25. … with that commit already on origin/main        → passes
 #  26. two refs pushed, the unsigned commit the SECOND  → blocked
+#  27. the refusal's re-sign recipe, run as printed after a merge of main
+#                                                       → every commit signed,
+#      no copy of main's commit, origin/main still in the branch
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -241,7 +244,7 @@ unsigned="$(g commit-tree "$(g rev-parse "$signed^{tree}")" -p "$base" \
 row "21 a commit-tree commit (no signature) → blocked" 1 "$(run_hook "$unsigned")"
 row "21 … named with its subject, the porcelain fix given" yes \
   "$(grep -q "${unsigned:0:12} recommitted by plumbing" "$root/out" \
-     && grep -qF "git rebase --exec 'git commit --amend --no-edit -S'" "$root/out" && echo yes || echo no)"
+     && grep -qF -- "git rebase --rebase-merges --exec 'git cat-file commit HEAD" "$root/out" && echo yes || echo no)"
 row "22 its signed twin, no allowedSignersFile → passes" 0 "$(run_hook "$signed")"
 # A signature nobody here can check, as GitHub's web-flow merges read `E`.
 forged="$(printf '%s\n' "tree $(g rev-parse "$signed^{tree}")" "parent $base" \
@@ -257,10 +260,34 @@ g update-ref refs/remotes/origin/main "$unsigned"   # as main's two are, by deci
 row "25 that commit already on origin/main → passes" 0 "$(run_hook "$over")"
 g update-ref -d refs/remotes/origin/main
 row "26 two refs pushed, the unsigned commit the SECOND → blocked" 1 "$(run_hook "$signed" "$unsigned")"
+# 27. The refusal's re-sign recipe, run as printed, on the shape that broke an
+#     earlier one: an unsigned commit, then a merge of main. Past-dated, so an
+#     amend of a signed commit makes a new object (Ed25519 signatures are
+#     deterministic) and a copy of main's commit cannot hide.
+export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+g checkout -q -b recipe-main "$base"; mtip="$(note "main moves on" m.txt)"
+g checkout -q -b recipe "$base"; before="$(note "before the unsigned one" r.txt)"
+echo u >"$repo/u.txt"; g add -A
+g reset -q --hard "$(g commit-tree "$(g write-tree)" -p "$before" -m "unsigned, by plumbing")"
+note "after it" r.txt >/dev/null; g merge -q --no-edit recipe-main >/dev/null
+tip="$(note "after the merge" r.txt)"
+unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+g update-ref refs/remotes/origin/main "$mtip"
+run_hook "$tip" >/dev/null
+cmd="$(sed -n "s/^ *\(git rebase --rebase-merges .*\) <the oldest one's parent>\$/\1/p" "$root/out")"
+eval "g ${cmd#git } $before" >/dev/null 2>&1 || g rebase --abort >/dev/null 2>&1 || true
+copies="$(g log --format=%s refs/remotes/origin/main..HEAD | grep -cx "main moves on" || true)"
+unsigned_left=0
+for c in $(g rev-list refs/remotes/origin/main..HEAD); do
+  o="$(g cat-file commit "$c")"; case $'\n'"${o%%$'\n\n'*}" in *$'\ngpgsig'*) ;; *) unsigned_left=$((unsigned_left + 1)) ;; esac
+done
+row "27 the printed recipe after a merge of main → all signed, main's commit kept" "0 0 yes" \
+  "$copies $unsigned_left $(g merge-base --is-ancestor "$mtip" HEAD && echo yes || echo no)"
+g update-ref -d refs/remotes/origin/main
 g checkout -q main
 
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (27 rows)"
+((fail == 0)) && echo "pre-push-table: OK (28 rows)"
 exit "$fail"

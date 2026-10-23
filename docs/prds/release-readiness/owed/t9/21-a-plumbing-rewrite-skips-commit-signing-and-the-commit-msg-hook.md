@@ -10,8 +10,9 @@ A commit made or remade with plumbing, `git commit-tree` + `git update-ref`, is 
 `commit-tree` is given `-S`: it never reads `commit.gpgsign` (measured 2026-10-23: a `commit-tree`
 commit made under `commit.gpgsign=true` carries no `gpgsig` header). `update-ref` runs no hook, so
 the commit-msg hook (the trailer order, the message's address check) never sees the message
-either. Porcelain (`commit`, `commit --amend`, `rebase`, `cherry-pick`) honours `commit.gpgsign`
-and runs the hook.
+either. Porcelain (`commit`, `commit --amend`, `rebase`, `cherry-pick`) honours `commit.gpgsign`;
+`commit`, `commit --amend` and a `rebase` reword also run the hook, but a plain pick (`rebase` or
+`cherry-pick`) does not (measured 2026-10-23).
 
 ## The audit note
 

@@ -176,8 +176,9 @@ for pair in ${ranges[@]+"${ranges[@]}"}; do
   done
 done
 if [ "$unsigned" -ne 0 ]; then
-  echo "          Re-sign them with porcelain, which honours commit.gpgsign, e.g. from the oldest one's parent:"
-  echo "            git rebase --exec 'git commit --amend --no-edit -S' <oldest>^   (add --rebase-merges if a merge follows it)"
+  echo "          Re-sign them with porcelain, which honours commit.gpgsign. From the oldest one's parent, this rewrites only the"
+  echo "          commits from there on, signs any still unsigned, and leaves a merged-in main's commits as they are:"
+  echo "            git rebase --rebase-merges --exec 'git cat-file commit HEAD | sed \"/^\$/q\" | grep -q \"^gpgsig\" || git commit --amend --no-edit -S' <the oldest one's parent>"
   echo "          Never 'git commit-tree' + 'update-ref': plumbing skips signing and the commit-msg hook."
   echo "          One already on main upstream reads as new against a stale origin/main: 'git fetch' first."
   exit 1
