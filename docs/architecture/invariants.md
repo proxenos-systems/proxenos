@@ -374,11 +374,12 @@ See also `docs/architecture/capabilities.md`,
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
   directory the client binary lives in — could rewrite them. That directory
-  also holds the approval helper on macOS (`proxenos-approval`,
-  gortyn/phase-6): the one host executable a sandbox can have proxd run on
-  demand, as the operator and outside every sandbox, by one signing request
-  on a human-in-loop key — so the warning names it beside the client binary
-  (the phase-6 security review's S1). The third hook
+  also holds the approval helpers (`proxenos-approval` on macOS,
+  gortyn/phase-6; `proxenos-factor` on Linux, gortyn/phase-7): the host
+  executables a sandbox can have proxd run on demand, as the operator and
+  outside every sandbox, by one signing request on a human-in-loop key — so
+  the warning names them beside the client binary (the phase-6 security
+  review's S1; the gortyn/phase-7 code security review's S15). The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,
@@ -3010,7 +3011,8 @@ Capabilities above; this section covers the app + the distribution build.)
   enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
-  `steal_focus`) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
+  `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
+  unknown refuses startup, absent = native-first) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
   bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
   off Linux; an older proxd refuses a file that contains it, so a rollback removes it
   first). (This list read `http_listen …
@@ -3742,9 +3744,16 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
   recorded at v1.0/phase-12 M0). Every `unsafe` block in these crates carries a
   `// SAFETY:` comment naming the invariant it upholds; no other crate may
-  introduce `unsafe`. The list is enumerated identically in `README.md`
-  ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
-  changing it is an invariants amendment, never a quiet edit. The
+  introduce `unsafe`. A SECOND enumerated list names the C-interface shims
+  OUTSIDE the main workspace that link into a signed app — `ios/mesh-cert-ffi`
+  (already shipping: the pre-existing, previously unlisted exception this
+  amendment regularizes) and `macos/proxenos-factor-ffi` (gortyn/phase-7) —
+  under the same per-block `// SAFETY:` rule; a further shim is an amendment,
+  never a quiet addition. `proxenos-factor` and `proxenos-piv-attestation`
+  have no `unsafe` (amended at gortyn/7.4, ahead of the gortyn/phase-7
+  close; operator ruling 2026-10-13). Both lists are enumerated identically in `README.md`
+  ("How it's built") and the `CLAUDE.md` "Code conventions" checklist —
+  changing either is an invariants amendment, never a quiet edit. The
   `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
   four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is
   encapsulated by the `windows-service` crate, and its pipe-ACL `unsafe` lives in
@@ -5602,7 +5611,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 - **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
   `human_in_loop` record is spendable at runtime only at the local agent door
   of the seat holding an enrolled, user-verified factor (Touch ID at that
-  seat), and only after every standing candidate. One sheet daemon-wide; asks
+  seat, or a YubiKey PIN + touch at that seat), and only after every
+  standing candidate. One sheet daemon-wide; asks
   FIFO within a sandbox and round-robin across sandboxes (one place per
   sandbox in the daemon-wide line, `SandboxLine`, and a per-sandbox backoff
   after asks that held the permit and ended without an approval, failures
@@ -5640,6 +5650,25 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   closes; launchd's grace for that drain is `ExitTimeOut` 50 in both plists
   (its default is 5 s, measured; `results/M6.5-real-fleet.md`). The tag-28
   revocation lag is the §Capabilities residual (S7, as corrected by SC-Q03).
+  **More than one factor (gortyn/phase-7).** The enrolled set may hold more
+  than one factor; selection is native-first by kind (`macos_secure_enclave`,
+  then `yubikey_piv`, then file-name order), `[approval].prefer_factor`
+  moving one kind to the front, and fallback happens ONLY before readiness,
+  under ONE deadline and ONE sheet permit, the row naming the factor that
+  answered `ready`. A factor's PIN never reaches proxd and never touches disk
+  (ADR 0034's custody consequence names the two crash-report exceptions and
+  the APDU-tracing one).
+  Helpers are resolved by kind beside proxd, never from `PATH`, the
+  environment or a flag; every factor is user-verified at ENDPOINT scope (a
+  YubiKey PIN + touch at the seat, Touch ID at the seat). Format 1 is
+  Mac-only and format 2 is every other kind, whose public key, slot, serial,
+  firmware and policy the daemon re-derives from its attestation on every
+  read and re-checks with the one two-arm refusal predicate and the decode's
+  policy refusal (`attestation_refused`, D1 / #7). The four factor value sets
+  gain values only: `factor_kind` `yubikey_piv`; `factor_policy`
+  `pin_touch`; `factor_failure` `token_absent`, `token_busy`,
+  `smartcard_unavailable`, `pin_required`, `pin_wrong`, `pin_blocked`; and the
+  enrollment refusals `bad_token`, `kind_data_mismatch`, `attestation_refused`.
 - **The `proxenos/agent/1` key-holding seat enforces by requester TYPE, not by
   posture, and resolves the requester per REQUEST from ONE snapshot**
   (gortyn/4.2, `proxenos-daemon/src/mesh_agent.rs`). The local agent door

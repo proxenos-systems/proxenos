@@ -119,6 +119,31 @@ and already stable, so it is `ExecStart`'d in place and **never copied or
 overwritten** (`future/0028` defer-to-external). `launch_agent_status.proxd_path`
 reports the path the unit actually runs (the stable copy for a bundled proxd).
 
+**The launch-at-login toggle copies only on a first install** (#665, operator
+ruling 2026-10-15): with a `proxd` already at the stable path, `enable()`
+enables the installed set as it is — running or stopped — so an older
+AppImage can never downgrade it; and it never rewrites the files or unit file
+of a running unit. When it keeps an installed (or running) daemon it says so,
+neutrally — the kept daemon may be newer, equal or older, and only the offer
+compares: the status it returns carries the notice "Using the installed
+daemon at `<path>`; Refresh updates it when the app offers a newer one."
+(Settings renders it in a reserved two-line slot under the toggle, no-CLS.)
+Replacing an installed
+`proxd` is the refresh's alone (below). The strictly-newer rule is enforced
+twice — by the offer (`proxd_refresh_status`) and again inside the
+`proxd_refresh` command itself — and both compare the bundled
+`proxd --version` with the CONNECTED daemon's `daemon_version`, never the
+installed binary's (the command runs no installed binary). Known limit: a
+hand-run older daemon on the socket can make an older bundle look newer, and
+a refresh then installs that bundle over a newer installed set. Known limit
+(a recorded residual, operator ruling 2026-10-15): a STOPPED installed set
+that cannot start or connect has no in-app recovery — the toggle will not
+copy over it and Refresh is offered only to a connected daemon. The manual
+recovery: remove the installed `<state_dir>/bin/proxd`; the next toggle is
+then a first install and copies the bundled set. If that first install fails
+and its files cannot all be put back, the toggle returns the error naming
+them before `enable --now`, so it starts nothing.
+
 **The Firecracker VMM rides with the bundled copy (2026-10-01).** A release
 AppImage carries the pinned `firecracker` beside its `proxd`
 (`$APPDIR/usr/bin/firecracker`, plus its upstream license texts under
@@ -130,13 +155,24 @@ built). So `deploy_unit` copies the VMM to `<state_dir>/bin/firecracker` the
 same way it copies `proxd`, and removes a stale one when the bundle carries
 none. An external `proxd` gets nothing copied beside it.
 
+**So does the YubiKey approval helper (gortyn/phase-7, P7-15).** The AppImage
+carries `proxenos-factor` beside its `proxd`
+(`$APPDIR/usr/bin/proxenos-factor`), added while repacking like the VMM and
+not linuxdeploy'd: it links the HOST's `libpcsclite.so.1`, the one that speaks
+the host's `pcscd`. proxd resolves a factor kind's helper beside its own
+executable and never from `PATH` (gortyn/phase-7's decision 3), so
+`deploy_unit` copies it to
+`<state_dir>/bin/proxenos-factor` with the VMM, by the same rule
+(`BUNDLED_SIBLINGS`), and removes a stale one when the bundle carries none.
+
 ### The AppArmor profile (Ubuntu 24.04+)
 
 Under `kernel.apparmor_restrict_unprivileged_userns=1` an unprofiled proxd
 cannot use the user namespace a rootless container sandbox needs
 (`docs/future/0278`). The AppImage carries a profile template
 (`usr/share/proxenos/apparmor/proxd`, from `assets/apparmor/proxd`), and
-`deploy_unit` writes it to `<state_dir>/apparmor/proxd` with the stable proxd's
+`deploy_unit` writes it to `<state_dir>/apparmor/proxd`, on a first install or a
+Refresh (when it installs the bundle's files), with the stable proxd's
 own resolved path filled in, but only for a path made of `[A-Za-z0-9/._+- ]`, since
 AppArmor reads `,`, `{`, `*` and others as globbing even inside quotes. Another
 path gets no file, and a stale one is removed; a failure here logs one warning
@@ -177,8 +213,32 @@ lived in the bundle and updated atomically). The honest Linux realization:
   but the *running* user-service `proxd` is a separate copy. So on connect the
   app compares the running version (the session's `daemon_version`) to the
   resolved one (`proxd --version`) and **offers** to refresh — `proxd_refresh`
+  **stops** a running unit (any `ActiveState` but `inactive`/`failed`),
   **re-copies** the bundled `proxd` to the stable path, rewrites the unit, +
-  `systemctl --user restart`. A restart drops live sessions, so it is
+  `systemctl --user restart`. Each file it replaces is first moved aside to
+  a name nothing holds — `<name>.prev`, else `<name>.prev-N` — so an earlier
+  unfinished install's `.prev` (the older build's copy) is never renamed over;
+  a failed install puts the old set back from exactly those names and, if the
+  refresh stopped a running unit, starts the unit on it again (a unit that was
+  not running stays stopped). If the old set could not be put back (a rename
+  failed mid-install AND putting a file back failed), the unit is never
+  started and the error names each file that was not restored. The unit
+  stays ENABLED, so a later login, the toggle or Restart can start that
+  possibly mixed set — the gap the operator's recorded stopped-broken-install
+  residual covers (operator ruling 2026-10-15: no marker and no disable). The
+  same state follows a SINGLE fault that kills the install between the first
+  sibling's rename and proxd's (the app killed, a power loss). And a refresh
+  stops only the UNIT: a daemon run by hand from `<state_dir>/bin/proxd`
+  outside it keeps running beside the new siblings. And the one lock that
+  serializes refresh, the toggle and Restart is in-process: the app enforces
+  no single instance, so a second app instance can run a refresh beside the
+  first's. `future/0300` (one build per directory, one atomic switch) removes
+  all four by construction. The
+  recovery is by hand: make
+  `<state_dir>/bin` hold one build's `proxd`, `firecracker` and
+  `proxenos-factor` (each `NAME.prev*` is an older copy of `NAME`), or remove
+  `<state_dir>/bin/proxd` so the next toggle is a first install. A restart
+  drops live sessions, so it is
   operator-initiated (an offer, never automatic), and it **no-ops for an
   externally-managed `proxd`** (decision 3 — the app never overrides an
   operator-provided binary, and never copies over it).
@@ -416,7 +476,8 @@ right vehicle for *this* app even on a Flatpak-first distro.
 ## Build + CI
 
 - **`scripts/build-app-appimage-linux.sh`** (the macOS-DMG-script mirror): build
-  `proxd` release, stage the triple-suffixed `externalBin` sidecar
+  `proxd` and `proxenos-factor` release (the helper links pcsc-lite, so the
+  build host needs `libpcsclite-dev`), stage the triple-suffixed `externalBin` sidecar
   (`binaries/proxd-x86_64-unknown-linux-gnu`, gitignored), `bun tauri build
   --features desktop --bundles appimage deb`. `externalBin` + the Linux
   `targets` are injected via `--config` (never the committed `tauri.conf.json`),

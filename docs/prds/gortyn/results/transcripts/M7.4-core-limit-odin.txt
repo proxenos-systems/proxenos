@@ -1,0 +1,464 @@
+gortyn/7.4 — the user manager's hard core limit (docs/user/yubikey-approval.md §"The hard
+core-file limit is 0"; the kickoff's action card, arms (a)-(d)).
+odin-dev (Linux 7.2.11-200.fc44, Aurora 44 latest-44.20261019.1, systemd 259.9-1.fc44), run by
+the operator as root from three staged scripts, each with a throwaway user `m74probe` (uid 1001,
+lingering) and one drop-in, /etc/security/limits.d/90-m74probe.conf (run 3 adds 91-m74probe.conf),
+all removed by the script
+on exit (its last lines). pam_limits reaches the user manager through the systemd-user PAM
+stack's `session include system-auth` (printed below).
+
+Reading notes:
+- "Max core file size … bytes" lines are /proc/<pid>/limits: the user manager's (MainPID of
+  user@1001.service), then a transient user unit's (systemd-run --user).
+- `ulimit -Hc` in run 1 is dash's, in 512-byte blocks: "2" = 1024 bytes.
+- Run 1's "(b) logout route" arm is INVALID: its wait took "deactivating" for stopped and
+  re-enabled lingering too early. Run 2 re-measures that arm alone, with a wait on ActiveState
+  inactive.
+- Run 1's "(c')" control is INVALID: its restart hit user@1001.service's start limit (the
+  run had restarted the manager several times in a row). It was a control only; (b) already
+  reads 1024 after a restart.
+
+Results:
+- (a) `* hard core 0` alone: the manager and a user unit read hard 0.
+- (d) a user line `m74probe hard core 1` wins over `* hard core 0` in EVERY order: placed
+  before it (run 1), after it in the same file, and in a later limits.d file (run 3, d1/d2:
+  1024 bytes each; d3, the user line's file first: 1024). Each order rules out one
+  alternative: the `*`-first orders (d1, d2) rule out first-match-wins (it would read 0), and
+  the user-line-first orders (run 1, d3) rule out last-match-wins (it would read 0). Only
+  priority explains all four, so pam_limits ranks the user line above `*` whatever the file
+  order. (Run 3's script header calls `*`-first the order that discriminates; d3 discriminates
+  too, against last-match.)
+- (b) adding the user line changes nothing until the user manager restarts (still 0); after
+  `systemctl restart user@1001.service` (lingering): 1024. Run 2, the logout route: lingering
+  off with no session left, the manager went inactive; started fresh (lingering on, as the next
+  login starts it) it read 1024.
+- (c) CORRECTS a docs-based expectation: a USER unit with `LimitCORE=1` under `* hard core 0`
+  did NOT fail to start; it started, ran with hard 0 and finished, and nothing was logged
+  about the limit. LimitCORE=1 on a user unit silently has no effect there.
+
+======== run 1 (2026-10-22T04:35:48Z): m74-core-limit-measure.sh
+
+== host
+2026-10-22T04:35:48Z
+7.2.11-200.fc44.x86_64
+Aurora (Version: latest-44.20261019.1)
+systemd 259 (259.9-1.fc44)
+
+== existing core lines in limits.conf / limits.d (before)
+(none)
+
+== pam_limits in the systemd-user PAM stack
+-- /usr/lib/pam.d/systemd-user
+# Used by systemd --user instances.
+
+-account sufficient pam_systemd_home.so
+account  sufficient pam_unix.so no_pass_expiry
+account  include    system-auth
+
+session  required   pam_selinux.so close
+session  required   pam_selinux.so nottys open
+session  required   pam_loginuid.so
+session  optional   pam_keyinit.so force revoke
+session  required   pam_namespace.so
+-session optional   pam_systemd_home.so
+session  optional   pam_umask.so silent
+session  include    system-auth
+/etc/pam.d/fingerprint-auth:16:session     required                                     pam_limits.so
+/etc/pam.d/password-auth:18:session     required                                     pam_limits.so
+/etc/pam.d/runuser:4:session		required	pam_limits.so
+/etc/pam.d/sudo:6:session    required     pam_limits.so
+/etc/pam.d/system-auth:19:session     required                                     pam_limits.so
+
+== baseline: no m74 drop-in, lingering on, manager started
+user@1001.service: active MainPID=234001
+Max core file size        unlimited            unlimited            bytes     
+transient user unit: ulimit -Hc = unlimited
+Max core file size        unlimited            unlimited            bytes     
+
+== (a) drop-in = '* hard core 0' only; manager restarted
+*	hard	core	0
+user@1001.service: active MainPID=234080
+Max core file size        0                    0                    bytes     
+transient user unit: ulimit -Hc = 0
+Max core file size        0                    0                    bytes     
+
+== (b)+(d) the user line ADDED, BEFORE the '*' line (file order would favour '*'); manager NOT restarted
+m74probe	hard	core	1
+*	hard	core	0
+user@1001.service: active MainPID=234080
+Max core file size        0                    0                    bytes     
+transient user unit: ulimit -Hc = 0
+Max core file size        0                    0                    bytes     
+
+== (b) the same, after 'systemctl restart user@1001.service' (lingering route)
+user@1001.service: active MainPID=234166
+Max core file size        1024                 1024                 bytes     
+transient user unit: ulimit -Hc = 2
+Max core file size        1024                 1024                 bytes     
+
+== (b) logout route: lingering off, no session left, manager stops; then lingering on again
+-- reset to '*' alone and restarted first:
+user@1001.service: active MainPID=234226
+Max core file size        0                    0                    bytes     
+user@1001.service: deactivating
+-- user line back, manager started fresh:
+user@1001.service: deactivating MainPID=234226
+Max core file size        0                    0                    bytes     
+Failed to connect to user scope bus via local transport: Connection refused
+
+== (c) '* hard core 0' alone (manager restarted), then a USER unit with LimitCORE=1
+user@1001.service: active MainPID=234289
+Max core file size        0                    0                    bytes     
+systemctl --user start exit: 0
+○ m74core.service
+     Loaded: loaded (/var/home/m74probe/.config/systemd/user/m74core.service; static)
+    Drop-In: /usr/lib/systemd/user/service.d
+             └─10-timeout-abort.conf
+     Active: inactive (dead)
+
+Oct 21 21:35:49 odin systemd[234289]: Starting m74core.service...
+Oct 21 21:35:49 odin sh[234501]: m74core: ulimit -Hc = 0
+Oct 21 21:35:49 odin sh[234501]: Max core file size        0                    0                    bytes
+Oct 21 21:35:49 odin systemd[234289]: Finished m74core.service.
+Starting m74core.service...
+m74core: ulimit -Hc = 0
+Max core file size        0                    0                    bytes
+Finished m74core.service.
+Stopped drkonqi-coredump-cleanup.timer - Cleaning DrKonqi data.
+Removed slice session.slice - User Core Session Slice.
+Started drkonqi-coredump-cleanup.timer - Cleaning DrKonqi data.
+Listening on drkonqi-coredump-launcher.socket - Socket to launch DrKonqi for a systemd-coredump crash.
+drkonqi-coredump-cleanup.service - Cleaning DrKonqi data skipped, no trigger condition checks were met.
+Created slice session.slice - User Core Session Slice.
+Starting m74core.service...
+m74core: ulimit -Hc = 0
+Max core file size        0                    0                    bytes
+Finished m74core.service.
+
+== (c') the same unit with the user line present and the manager restarted (control)
+Job for user@1001.service failed because start of the service was attempted too often.
+See "systemctl status user@1001.service" and "journalctl -xeu user@1001.service" for details.
+To force a start use "systemctl reset-failed user@1001.service"
+followed by "systemctl start user@1001.service" again.
+user@1001.service: failed MainPID=0
+Failed to connect to user scope bus via local transport: Connection refused
+Failed to connect to user scope bus via local transport: Connection refused
+systemctl --user start exit: 1
+Starting m74core.service...
+m74core: ulimit -Hc = 0
+Max core file size        0                    0                    bytes
+Finished m74core.service.
+
+== done 2026-10-22T04:35:49Z — removing the drop-in and the user now
+cleanup: removed /etc/security/limits.d/90-m74probe.conf
+cleanup: removed user m74probe
+
+======== run 2 (2026-10-22T05:07:02Z): m74-logout-route.sh (the logout route alone)
+
+== host
+2026-10-22T05:07:02Z
+7.2.11-200.fc44.x86_64
+Aurora (Version: latest-44.20261019.1)
+
+== '* hard core 0' alone; lingering on: the manager starts under it
+user@1001.service: active MainPID=370823
+Max core file size        0                    0                    bytes     
+Max core file size        0                    0                    bytes     
+
+== user line added (before '*'); lingering OFF, no session: wait for the manager to stop
+user@1001.service: inactive after 0 s
+
+== lingering on again: the manager starts fresh (as the next login would start it)
+user@1001.service: active MainPID=370921
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== done 2026-10-22T05:07:03Z — removing the drop-in and the user now
+cleanup: removed /etc/security/limits.d/90-m74probe.conf
+user@1001.service: inactive after 0 s
+cleanup: removed user m74probe
+
+======== run 3 (2026-10-22T05:59:47Z): m74-order.sh (arm (d) in the discriminating orders)
+
+== host
+2026-10-22T05:59:47Z
+7.2.11-200.fc44.x86_64
+Aurora (Version: latest-44.20261019.1)
+
+== (d1) ONE file: '* hard core 0' FIRST, then the user line; manager restarted
+*	hard	core	0
+m74probe	hard	core	1
+user@1001.service: active MainPID=482597
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== (d2) TWO files: '* hard core 0' in 90-, the user line in 91- (read after); manager restarted
+*	hard	core	0
+m74probe	hard	core	1
+user@1001.service: active MainPID=482681
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== (d3) control, TWO files reversed: the user line in 90-, '* hard core 0' in 91-; manager restarted
+m74probe	hard	core	1
+*	hard	core	0
+user@1001.service: active MainPID=483310
+Max core file size        1024                 1024                 bytes     
+Max core file size        1024                 1024                 bytes     
+
+== done 2026-10-22T05:59:51Z — removing the drop-ins and the user now
+cleanup: removed /etc/security/limits.d/90-m74probe.conf /etc/security/limits.d/91-m74probe.conf
+user@1001.service: inactive after 0 s
+cleanup: removed user m74probe
+
+======== the run-1 script
+#!/bin/sh
+# gortyn/7.4 — the user-manager core-limit measurement (kickoff action card).
+# Run as root on a Linux seat: sudo sh m74-core-limit-measure.sh 2>&1 | tee m74-out.txt
+# It creates the throwaway user m74probe (lingering) and ONE drop-in,
+# /etc/security/limits.d/90-m74probe.conf, and removes both when it exits for
+# any reason; m74-core-limit-cleanup.sh is the fallback after a power loss.
+# Every reading prints with its label.
+set -u
+U=m74probe
+F=/etc/security/limits.d/90-m74probe.conf
+say() { printf '\n== %s\n' "$*"; }
+
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+if id "$U" >/dev/null 2>&1; then echo "user $U exists: run the cleanup first"; exit 1; fi
+if [ -e "$F" ]; then echo "$F exists: run the cleanup first"; exit 1; fi
+
+say "host"
+date -u +%Y-%m-%dT%H:%M:%SZ
+uname -r
+. /etc/os-release && echo "$PRETTY_NAME"
+systemctl --version | head -1
+say "existing core lines in limits.conf / limits.d (before)"
+grep -Hn -E '^[^#]*[[:space:]]core[[:space:]]' /etc/security/limits.conf /etc/security/limits.d/*.conf 2>/dev/null || echo "(none)"
+say "pam_limits in the systemd-user PAM stack"
+for f in /etc/pam.d/systemd-user /usr/lib/pam.d/systemd-user; do [ -e "$f" ] && { echo "-- $f"; cat "$f"; }; done
+grep -Hn pam_limits /etc/pam.d/* /usr/lib/pam.d/* 2>/dev/null | head -20
+
+# The '* hard core 0' drop-in reaches every non-root user's NEW logins and
+# would survive a reboot, so it never outlives this run: removed on any exit,
+# Ctrl-C included, with the throwaway user. m74-core-limit-cleanup.sh stays as
+# the fallback (a power loss mid-run).
+undo() {
+  trap - EXIT INT TERM HUP
+  rm -f "$F" && echo "cleanup: removed $F"
+  loginctl disable-linger "$U" 2>/dev/null
+  i=0; while systemctl is-active -q "user@${UID_:-0}.service" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+  userdel -r "$U" 2>/dev/null && echo "cleanup: removed user $U"
+}
+trap undo EXIT
+trap 'exit 130' INT TERM HUP
+
+useradd -m "$U"
+UID_=$(id -u "$U")
+RT=/run/user/$UID_
+
+# The user manager's own hard core limit (what every user unit inherits) and a
+# transient user unit's view of it.
+manager() {
+  pid=$(systemctl show -p MainPID --value "user@$UID_.service")
+  echo "user@$UID_.service: $(systemctl is-active "user@$UID_.service") MainPID=$pid"
+  [ "$pid" != 0 ] && grep 'Max core file size' "/proc/$pid/limits"
+}
+unit() {
+  runuser -u "$U" -- env XDG_RUNTIME_DIR="$RT" DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" \
+    systemd-run --user --wait --pipe --quiet sh -c 'echo "transient user unit: ulimit -Hc = $(ulimit -Hc)"; grep "Max core file size" /proc/self/limits'
+}
+restart_manager() {
+  systemctl restart "user@$UID_.service"
+  i=0; while [ ! -S "$RT/bus" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+}
+wait_manager_gone() {
+  i=0; while systemctl is-active -q "user@$UID_.service" && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+  echo "user@$UID_.service: $(systemctl is-active "user@$UID_.service")"
+}
+
+say "baseline: no m74 drop-in, lingering on, manager started"
+loginctl enable-linger "$U"
+i=0; while [ ! -S "$RT/bus" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+manager; unit
+
+say "(a) drop-in = '* hard core 0' only; manager restarted"
+printf '*\thard\tcore\t0\n' > "$F"
+cat "$F"
+restart_manager; manager; unit
+
+say "(b)+(d) the user line ADDED, BEFORE the '*' line (file order would favour '*'); manager NOT restarted"
+printf '%s\thard\tcore\t1\n*\thard\tcore\t0\n' "$U" > "$F"
+cat "$F"
+manager; unit
+
+say "(b) the same, after 'systemctl restart user@$UID_.service' (lingering route)"
+restart_manager; manager; unit
+
+say "(b) logout route: lingering off, no session left, manager stops; then lingering on again"
+printf '*\thard\tcore\t0\n' > "$F"
+restart_manager
+echo "-- reset to '*' alone and restarted first:"; manager
+printf '%s\thard\tcore\t1\n*\thard\tcore\t0\n' "$U" > "$F"
+loginctl disable-linger "$U"
+wait_manager_gone
+loginctl enable-linger "$U"
+i=0; while [ ! -S "$RT/bus" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+echo "-- user line back, manager started fresh:"; manager; unit
+
+say "(c) '* hard core 0' alone (manager restarted), then a USER unit with LimitCORE=1"
+printf '*\thard\tcore\t0\n' > "$F"
+restart_manager; manager
+D=/home/$U/.config/systemd/user
+runuser -u "$U" -- mkdir -p "$D"
+runuser -u "$U" -- sh -c "cat > $D/m74core.service" <<'EOF'
+[Service]
+Type=oneshot
+LimitCORE=1
+ExecStart=/bin/sh -c 'echo "m74core: ulimit -Hc = $(ulimit -Hc)"; grep "Max core file size" /proc/self/limits'
+EOF
+UCTL="runuser -u $U -- env XDG_RUNTIME_DIR=$RT DBUS_SESSION_BUS_ADDRESS=unix:path=$RT/bus systemctl --user"
+$UCTL daemon-reload
+$UCTL start m74core.service; echo "systemctl --user start exit: $?"
+$UCTL status --no-pager m74core.service 2>&1 | head -15
+runuser -u "$U" -- env XDG_RUNTIME_DIR="$RT" journalctl --user -u m74core.service --no-pager -o cat 2>/dev/null | tail -10
+journalctl _UID="$UID_" --since "-2min" --no-pager -o cat 2>/dev/null | grep -i -E 'm74core|LIMITS|core' | tail -10
+
+say "(c') the same unit with the user line present and the manager restarted (control)"
+printf '%s\thard\tcore\t1\n*\thard\tcore\t0\n' "$U" > "$F"
+restart_manager; manager
+$UCTL daemon-reload
+$UCTL start m74core.service; echo "systemctl --user start exit: $?"
+runuser -u "$U" -- env XDG_RUNTIME_DIR="$RT" journalctl --user -u m74core.service --no-pager -o cat 2>/dev/null | tail -6
+
+say "done $(date -u +%Y-%m-%dT%H:%M:%SZ) — removing the drop-in and the user now"
+
+======== the run-2 script
+#!/bin/sh
+# gortyn/7.4 — re-run of ONE arm: the logout route (no session, no lingering:
+# the user manager stops; the next start reads the new limit). The first run's
+# wait treated "deactivating" as gone. Run as root:
+#   sudo sh m74-logout-route.sh 2>&1 | tee m74-out-2.txt
+# Same throwaway user and drop-in as before, both removed on any exit.
+set -u
+U=m74probe
+F=/etc/security/limits.d/90-m74probe.conf
+say() { printf '\n== %s\n' "$*"; }
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+if id "$U" >/dev/null 2>&1; then echo "user $U exists: run m74-core-limit-cleanup.sh first"; exit 1; fi
+if [ -e "$F" ]; then echo "$F exists: run m74-core-limit-cleanup.sh first"; exit 1; fi
+
+undo() {
+  trap - EXIT INT TERM HUP
+  rm -f "$F" && echo "cleanup: removed $F"
+  loginctl disable-linger "$U" 2>/dev/null
+  gone
+  userdel -r "$U" 2>/dev/null && echo "cleanup: removed user $U"
+  systemctl reset-failed "user@${UID_:-0}.service" 2>/dev/null
+}
+trap undo EXIT
+trap 'exit 130' INT TERM HUP
+
+state() { systemctl show -p ActiveState --value "user@${UID_:-0}.service"; }
+# Gone means ActiveState inactive (or failed), never "deactivating"; 60 s at most.
+gone() {
+  i=0; while :; do s=$(state); case "$s" in inactive|failed) break ;; esac
+    [ $i -ge 300 ] && break; sleep 0.2; i=$((i+1)); done
+  echo "user@${UID_:-0}.service: $(state) after $(( i / 5 )) s"
+}
+up() { i=0; while [ ! -S "$RT/bus" ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done; }
+manager() {
+  pid=$(systemctl show -p MainPID --value "user@$UID_.service")
+  echo "user@$UID_.service: $(state) MainPID=$pid"
+  [ "$pid" != 0 ] && grep 'Max core file size' "/proc/$pid/limits"
+}
+unit() {
+  runuser -u "$U" -- env XDG_RUNTIME_DIR="$RT" DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" \
+    systemd-run --user --wait --pipe --quiet sh -c 'grep "Max core file size" /proc/self/limits'
+}
+
+say "host"; date -u +%Y-%m-%dT%H:%M:%SZ; uname -r; . /etc/os-release && echo "$PRETTY_NAME"
+useradd -m "$U"; UID_=$(id -u "$U"); RT=/run/user/$UID_
+# The first run left user@<uid> in start-limit "failed"; a reused uid would not start.
+systemctl reset-failed "user@$UID_.service" 2>/dev/null
+
+say "'* hard core 0' alone; lingering on: the manager starts under it"
+printf '*\thard\tcore\t0\n' > "$F"
+loginctl enable-linger "$U"; up; manager; unit
+
+say "user line added (before '*'); lingering OFF, no session: wait for the manager to stop"
+printf '%s\thard\tcore\t1\n*\thard\tcore\t0\n' "$U" > "$F"
+loginctl disable-linger "$U"; gone
+loginctl list-sessions --no-legend | awk -v u="$U" '$3==u' | sed 's/^/session left: /'
+
+say "lingering on again: the manager starts fresh (as the next login would start it)"
+loginctl enable-linger "$U"; up; manager; unit
+
+say "done $(date -u +%Y-%m-%dT%H:%M:%SZ) — removing the drop-in and the user now"
+
+======== the run-3 script
+#!/bin/sh
+# gortyn/7.4 — run 3, arm (d) in the order that DISCRIMINATES: `*` FIRST, the
+# user line after it (run 1 put the user line first, which first-match-wins
+# would also explain). Same file, then two files (limits.d is read in name
+# order). Run as root:
+#   sudo sh m74-order.sh 2>&1 | tee m74-out-3.txt
+# Same throwaway user and drop-in as before, both removed on any exit.
+set -u
+U=m74probe
+F=/etc/security/limits.d/90-m74probe.conf
+G=/etc/security/limits.d/91-m74probe.conf
+say() { printf '\n== %s\n' "$*"; }
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+if id "$U" >/dev/null 2>&1; then echo "user $U exists: run m74-core-limit-cleanup.sh first"; exit 1; fi
+for f in "$F" "$G"; do if [ -e "$f" ]; then echo "$f exists: remove it first"; exit 1; fi; done
+
+undo() {
+  trap - EXIT INT TERM HUP
+  rm -f "$F" "$G" && echo "cleanup: removed $F $G"
+  loginctl disable-linger "$U" 2>/dev/null
+  gone
+  userdel -r "$U" 2>/dev/null && echo "cleanup: removed user $U"
+  systemctl reset-failed "user@${UID_:-0}.service" 2>/dev/null
+}
+trap undo EXIT
+trap 'exit 130' INT TERM HUP
+
+state() { systemctl show -p ActiveState --value "user@${UID_:-0}.service"; }
+# Gone means ActiveState inactive (or failed), never "deactivating"; 60 s at most.
+gone() {
+  i=0; while :; do s=$(state); case "$s" in inactive|failed) break ;; esac
+    [ $i -ge 300 ] && break; sleep 0.2; i=$((i+1)); done
+  echo "user@${UID_:-0}.service: $(state) after $(( i / 5 )) s"
+}
+up() { i=0; while [ ! -S "$RT/bus" ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done; }
+manager() {
+  pid=$(systemctl show -p MainPID --value "user@$UID_.service")
+  echo "user@$UID_.service: $(state) MainPID=$pid"
+  [ "$pid" != 0 ] && grep 'Max core file size' "/proc/$pid/limits"
+}
+unit() {
+  runuser -u "$U" -- env XDG_RUNTIME_DIR="$RT" DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" \
+    systemd-run --user --wait --pipe --quiet sh -c 'grep "Max core file size" /proc/self/limits'
+}
+
+say "host"; date -u +%Y-%m-%dT%H:%M:%SZ; uname -r; . /etc/os-release && echo "$PRETTY_NAME"
+useradd -m "$U"; UID_=$(id -u "$U"); RT=/run/user/$UID_
+systemctl reset-failed "user@$UID_.service" 2>/dev/null
+loginctl enable-linger "$U"; up
+
+restart() { systemctl reset-failed "user@$UID_.service" 2>/dev/null; systemctl restart "user@$UID_.service"; up; sleep 1; }
+
+say "(d1) ONE file: '* hard core 0' FIRST, then the user line; manager restarted"
+printf '*\thard\tcore\t0\n%s\thard\tcore\t1\n' "$U" > "$F"; cat "$F"
+restart; manager; unit
+
+say "(d2) TWO files: '* hard core 0' in 90-, the user line in 91- (read after); manager restarted"
+printf '*\thard\tcore\t0\n' > "$F"; printf '%s\thard\tcore\t1\n' "$U" > "$G"; cat "$F" "$G"
+restart; manager; unit
+
+say "(d3) control, TWO files reversed: the user line in 90-, '* hard core 0' in 91-; manager restarted"
+printf '%s\thard\tcore\t1\n' "$U" > "$F"; printf '*\thard\tcore\t0\n' > "$G"; cat "$F" "$G"
+restart; manager; unit
+
+say "done $(date -u +%Y-%m-%dT%H:%M:%SZ) — removing the drop-ins and the user now"

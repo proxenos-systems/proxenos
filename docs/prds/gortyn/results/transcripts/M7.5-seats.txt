@@ -1,0 +1,64 @@
+gortyn/7.5 — M7.5, the seat setup for legs L1 (odin-dev) and L2 (mac-dev)
+The facts below are the session's verified record of the setup. The numbered steps are in
+order; the "Standing facts" beneath each seat carry no order. Times appear only where the raw
+run files (transcripts/M7.5/l1/, transcripts/M7.5/l2/) give them; where no file gives a time, none is stated. All
+times UTC, 2026-10-22. The arms themselves: M7.5-l1-odin.txt, M7.5-l2-mac.txt.
+
+Build under test: d519ce7b (gortyn/7.5-close, PR #722), from branch-bundles run 39846164156,
+installed on each seat via `selfhost update --from run:39846164156 --accept-unattested` — an
+UNATTESTED branch bundle; version string 0.29.0.
+  odin-dev: Linux, the Firecracker tier (native_linux_vm)
+  mac-dev:  macOS, the AVF tier (native_macos_vm)
+Grant set seq 13 / epoch 31 installed on both seats (records=11).
+
+odin-dev
+
+1. First update. odin's old flat-layout selfhost installed proxd-d519ce7 with NO proxenos-factor;
+   proxd's startup line said `(absent)` for the helper.
+2. Remedy. `selfhost rollback` to the lkg 595e12f, then the same
+   `selfhost update --from run:39846164156 --accept-unattested` again → builds/d519ce7/ with
+   proxenos-factor present.
+3. Startup line after the remedy: posture `on`, the helper present, the factor read, grant set
+   seq 13 for seat c41d6486….
+4. The agent key loaded on odin: agent-door-scratch-odin-2026-09
+   (SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo). The dry run's sandbox listed it through
+   the brokered agent (l1/dry-run.txt, step started 2026-10-22T20:57:36Z):
+     256 SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal (ED25519)
+   (dry run: sandbox 795c3428-5786-4ad4-bb45-4c4e8c5ce3b2, kind native_linux_vm,
+   all_steps_ok true, destroyed true; no sign made)
+5. L1 ran 21:02:57Z–21:12:11Z (the first arm's start, the last arm's end).
+6. Posture after L1 (l1/posture-after-l1.txt): enforcement stays `on`.
+   "2026-10-22T21:15:44Z operator (in session, paraphrase): leave odin at enforcement on - may run sandboxes and approve there, a likely common customer posture; uses odin regularly; will remove (unplug) 39070350 when not in use."
+
+Standing facts (odin-dev)
+- Enforcement turned `on` at odin for L1 by the operator (config `[grants] enforce = "on"`).
+- The L1 grant: `touch-odin-dev-github-finite-1` — 6 uses, key
+  SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo (agent-door-scratch-odin-2026-09), userauth
+  as git to github.com, self-requester.
+- The L1 factor: YubiKey 39070350 (fw 5.8.0), file yubikey_piv-39070350-9c.json, fp
+  sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c (the full value from the
+  L1 chain rows), at its factory PIN by the operator's ruling of 2026-10-22 (a test-only key,
+  reset regularly).
+- The recipe `touch-l1-odin`, id 58827aec-c759-4cc7-8933-ada70b0cd377 (l1/register.txt).
+
+mac-dev
+
+1. One-step update 106b22a → d519ce7; the startup line named the helper present for both kinds.
+2. Enrollment of the keyring YubiKey 31781758, ~21:23Z, through
+   `proxenos-approval enroll --kind yubikey_piv`: fp
+   sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42 (the full value from the
+   L2 chain rows) — the same fingerprint as 7.2b's E1.
+3. `[approval] prefer_factor = "yubikey_piv"` set, in force for plugged, unplugged and wrongpin
+   (the first rig attempt, plugged-1, started 21:28:53Z; wrongpin-1 ended 21:33:59Z).
+4. prefer_factor removed for the noprefer arm (after wrongpin-1's end 21:33:59Z, before
+   noprefer-1's start 21:36:20Z).
+5. prefer_factor restored for the S7 runs (after noprefer-1's end 21:36:31Z, before
+   s7-orphan-1's start 21:40:57Z).
+6. prefer_factor removed for good at 21:48Z (Touch ID first, the operator's preference).
+
+Standing facts (mac-dev)
+- The L2 grant: `touch-mac-dev-github-finite-2` — 6 uses, key
+  SHA256:GtSwEbzzFUo2hjCvwS15dvhIR5688s2frlTSWR6BIT8 (proxenos-touch-finite-mac-dev-2026-10).
+- Touch ID enrolled: macos_secure_enclave, fp
+  sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149 (from the L2 chain rows).
+- The recipe `touch-l2-mac`, id 8126d72d-6fb5-49a6-bfd0-2018253f3c53 (l2/register.txt).

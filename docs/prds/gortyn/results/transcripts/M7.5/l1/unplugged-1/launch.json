@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "0427e379-9002-4b58-a2a3-98524ff4b4a1",
+    "kind": "native_linux_vm",
+    "lifecycle_capability_id": "83e61c71-428a-4cc0-b538-e255ff1b2b77",
+    "network_policy_capability_id": "31a2d671-d73b-442f-8c92-3e31a3dfbdf7",
+    "sandbox_id": "967d5fc7-311e-4aa9-815a-c718317f91b4",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "cHJveGVub3M6IHRoZSBoYXJuZXNzIGlzIGFscmVhZHkgaW5zdGFsbGVkOyBza2lwcGluZyB0aGUgaW5zdGFsbAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 640
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "printf '%s\\n' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFarOWx9iDrfmqE/0QvsVi5Wxaeda62ZocJ/C2vKIa0n' > /tmp/k.pub; date -u +%FT%T.%NZ; ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /tmp/k.pub -T git@github.com; echo rc=$?; date -u +%FT%T.%NZ"
+      ],
+      "ended_ns": 1792703415532310420,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792703415063837739,
+      "stderr_base64": "c2lnbl9hbmRfc2VuZF9wdWJrZXk6IHNpZ25pbmcgZmFpbGVkIGZvciBFRDI1NTE5ICIvdG1wL2sucHViIiBmcm9tIGFnZW50OiBhZ2VudCByZWZ1c2VkIG9wZXJhdGlvbg0KZ2l0QGdpdGh1Yi5jb206IFBlcm1pc3Npb24gZGVuaWVkIChwdWJsaWNrZXkpLg0K",
+      "stdout_base64": "MjAyNi0xMC0yMlQyMToxMDoxNC45MDIxNTcyOTBaCnJjPTI1NQoyMDI2LTEwLTIyVDIxOjEwOjE1LjM0ODcwOTA2OVoK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 467
+    }
+  ]
+}

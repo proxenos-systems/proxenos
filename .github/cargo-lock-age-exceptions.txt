@@ -6,3 +6,4 @@
 # or GHSA-xxxx-xxxx-xxxx. Exact versions only: a line never covers another
 # release of the crate. A trailing `# comment` is allowed. A line can go once
 # its release is older than the minimum; a stale line does no harm.
+rustls-webpki@0.103.16 RUSTSEC-2026-0382  # eMudhra distrust (#712); reaches gortyn/phase-7 through the main refresh (#723)

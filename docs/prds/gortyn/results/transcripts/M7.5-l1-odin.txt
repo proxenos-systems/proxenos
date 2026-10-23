@@ -1,0 +1,133 @@
+gortyn/7.5 — M7.5, leg L1 on odin-dev (docs/prds/gortyn/phase-7-yubikey-approval.md, decision 12, P7-23)
+Rendered from the run directory's raw files (each arm folder's bookmark, start, end, launch.json
+and its decoded step.txt, chain.txt, operator-notes.txt; the top-level PIN-tries reads, prechecks
+and chain-l1-total.txt); every value below is copied from them. Start/end times are the rig's
+`date -u` around each launch; the in-guest times are the step's own `date -u` before and after
+its one ssh. All times UTC, 2026-10-22.
+
+Host: odin-dev (Linux), the Firecracker tier (launch kind `native_linux_vm`), the operator present
+at the seat for every arm; each arm ran only on the operator's "ready" after an action
+card. Build: d519ce7b (gortyn/7.5-close, PR #722), installed from branch-bundles run 39846164156
+via `selfhost update --from run:39846164156 --accept-unattested` — an UNATTESTED branch bundle,
+version string 0.29.0 (the seat setup: M7.5-seats.txt). Grant set seq 13 / epoch 31 installed
+(records=11). Enforcement `on` at odin for L1, set by the operator (config `[grants] enforce =
+"on"`).
+
+Grant: `touch-odin-dev-github-finite-1` (6 uses), key SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo
+(agent-door-scratch-odin-2026-09), userauth as git to github.com, self-requester.
+Factor: YubiKey 39070350 (fw 5.8.0), file yubikey_piv-39070350-9c.json,
+fp sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c, at its factory PIN by
+the operator's ruling of 2026-10-22 (a test-only key, reset regularly). PIN tries read before and
+after with ykman where the arm called for it, never mid-call.
+
+Recipe (register.txt): `touch-l1-odin`, id 58827aec-c759-4cc7-8933-ada70b0cd377,
+kind_requested native_vm, agent_brokering true, agent_approval "prompt", network policy
+github.com ssh + github.com/registry.npmjs.org https 443, mounts /workspace + /harness.
+
+Rig (driven by the session over ssh to odin-dev; one sandbox per arm, ONE step, one userauth sign):
+  arm.sh   sha256 e3df6c955797daf6af594d7636be32be4474f7c8c5ce5d2c75241733567ff013 (30 lines)
+    Bookmarks odin's audit chain, launches one sandbox from touch-l1-odin through test-client
+    `recipe launch` (exec wall 120000 ms) whose one step writes the scratch public key to
+    /tmp/k.pub and runs `ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /tmp/k.pub -T
+    git@github.com` between two `date -u` lines, saves launch.json, decodes the step's base64
+    stdout/stderr into step.txt, then reads every row after the bookmark into chain.txt. Records
+    only. The hash is of the file as it stands after the rc fix below.
+  chain.py sha256 7cdb32b0630be6051c11173905bacb8bb335e16e160f812159c544a87130bf18 (26 lines)
+    Reads odin's chain read-only over ssh (test-client query-audit, paged at 10000 from a
+    bookmark); prints the last sequence and rows read, every grant.* row for the L1 grant and
+    every ssh-signing grant.denied, with the payload keys grant_id, reason, counted,
+    factor_kind, factor_policy, factor_failure, approval_wait_ms, human_in_loop, factor_key_fp,
+    and the grant's counted=true total.
+  k.pub = the scratch key's public half (ssh-keygen -lf: 256 SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo).
+
+  The `rc=` line: on pass-1 and wrongpin-1 the runner printed `rc=0` because the remote shell
+  expanded `$?` early (launch.json's recorded argv reads `echo rc=0`); fixed from arm 3 on (the
+  argv reads `echo rc=$?`). The stderr line is the authoritative ssh outcome.
+
+Dry run (dry-run.txt, sandbox 795c3428-5786-4ad4-bb45-4c4e8c5ce3b2, kind native_linux_vm, step
+started 2026-10-22T20:57:36Z; all_steps_ok true, destroyed true; setup: "added 2 packages in 4s")
+  stderr: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+  /run/proxenos/: agent.sock (srw-------), known_hosts, ssh_config
+  ssh-add -l: 256 SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal (ED25519)
+  ssh -G: identityagent /run/proxenos/agent.sock; identityfile /tmp/k.pub;
+          globalknownhostsfile /run/proxenos/known_hosts;
+          proxycommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p
+  (no sign; ssh -G only)
+
+Spend: the grant's counted=true rows after the L1 base bookmark 79803 (chain-l1-total.txt, read
+to sequence 80492, 689 rows). "spend" below is that running count.
+
+Arm 1 pass-1 — PIN + touch
+  start 21:02:57Z, end 21:03:13Z; bookmark 79824; sandbox c3b2ec55-e6d4-4b92-baf1-6ccf9d3950b5 (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:02:59.899005400Z → 2026-10-22T21:03:13.021084861Z; step exit 0, wall_ms 13141; rc=0 (the early-expansion artifact)
+  stderr: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+  79869 2026-10-22T21:03:13.014485819Z grant.allowed {"approval_wait_ms": 12535, "counted": true, "factor_key_fp": "sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-odin-dev-github-finite-1", "human_in_loop": true}
+  spend 0 → 1 (chain.txt: counted_true_for_grant= 1)
+
+Arm 2 wrongpin-1 — one wrong PIN at the PIN prompt
+  PIN tries before (wrongpin-before.txt, 2026-10-22T21:03:17Z): PIN 3/3, PUK 3/3
+  start 21:03:47Z, end 21:03:55Z; bookmark 79920; sandbox 923c85ca-65dc-4a83-8ed6-594a2ba1c9b6 (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:03:50.000862060Z → 2026-10-22T21:03:55.177327355Z; step exit 0, wall_ms 5193; rc=0 (the early-expansion artifact)
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  79965 2026-10-22T21:03:55.348720953Z grant.denied {"approval_wait_ms": 4731, "counted": true, "factor_failure": "pin_wrong", "factor_key_fp": "sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-odin-dev-github-finite-1", "human_in_loop": true, "reason": "approval_failed"}
+  spend 1 → 2
+  PIN tries after (wrongpin-after.txt, 2026-10-22T21:03:56Z): PIN 2/3, PUK 3/3 — down by exactly one
+  operator-notes.txt: "2026-10-22T21:04:25Z operator: after the wrong PIN the prompt disappeared and did not come back (operator, in session, 2026-10-22 ~21:05Z)"
+
+Arm 3 notouch-1 — right PIN, touch withheld
+  start 21:04:34Z, end 21:05:06Z; bookmark 80016; sandbox e04ca185-0c3e-45e6-98d5-18b5c342fb3d (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:04:36.092854496Z → 2026-10-22T21:05:06.557019165Z; step exit 0, wall_ms 30483; rc=255
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  80061 2026-10-22T21:05:06.720164565Z grant.denied {"approval_wait_ms": 30000, "counted": true, "factor_failure": null, "factor_key_fp": "sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-odin-dev-github-finite-1", "human_in_loop": true, "reason": "approval_timeout"}
+  spend 2 → 3
+  PIN tries after (notouch-after-tries.txt, 2026-10-22T21:05:07Z): PIN 3/3, PUK 3/3
+
+Arm 4 cancel-1 — Cancel at the prompt
+  start 21:06:40Z, end 21:06:45Z; bookmark 80112; sandbox 9639e746-2af7-46e9-a875-321fca42ad08 (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:06:42.376631723Z → 2026-10-22T21:06:45.675648298Z; step exit 0, wall_ms 3311; rc=255
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  80157 2026-10-22T21:06:45.830721932Z grant.denied {"approval_wait_ms": 2614, "counted": true, "factor_failure": null, "factor_key_fp": "sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-odin-dev-github-finite-1", "human_in_loop": true, "reason": "approval_declined"}
+  spend 3 → 4
+
+Arm 5 locked-1 — the desktop session's screen locked
+  start 21:07:48Z, end 21:07:53Z; bookmark 80206; sandbox 7c1664a7-d7d0-43d7-83ec-5da8c81bf3f0 (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:07:51.317177570Z → 2026-10-22T21:07:51.788811653Z; step exit 0, wall_ms 494; rc=255
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  80251 2026-10-22T21:07:51.950412031Z grant.denied {"approval_wait_ms": 24, "counted": false, "factor_failure": "session_locked", "factor_key_fp": null, "factor_kind": null, "factor_policy": null, "grant_id": null, "human_in_loop": true, "reason": "approval_failed"}
+  spend 4 → 4 (chain.txt: counted_true_for_grant= 0)
+
+Arm 6 unplugged-1 — 39070350 unplugged
+  precheck (unplugged-precheck.txt): "---" (no serial listed)
+  start 21:10:11Z, end 21:10:15Z; bookmark 80302; sandbox 967d5fc7-311e-4aa9-815a-c718317f91b4 (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:10:14.902157290Z → 2026-10-22T21:10:15.348709069Z; step exit 0, wall_ms 467; rc=255
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  80347 2026-10-22T21:10:15.518674343Z grant.denied {"approval_wait_ms": 4, "counted": false, "factor_failure": "token_absent", "factor_key_fp": null, "factor_kind": null, "factor_policy": null, "grant_id": null, "human_in_loop": true, "reason": "approval_failed"}
+  spend 4 → 4 (chain.txt: counted_true_for_grant= 0)
+  operator-notes.txt: "2026-10-22T21:11:05Z operator: during arm 6 another YubiKey was briefly attached to odin, the keyring key 31781758; the operator unplugged it on noticing (ykman list printed "WARNING: Failed opening device" at 21:10Z). 39070350 was unplugged throughout the arm."
+
+Arm 7 loggedout-1 — the desktop session logged out (proxd reached only over SSH)
+  precheck (loggedout-precheck.txt, 2026-10-22T21:12:04Z; loginctl sessions, then ykman's serial):
+     1 1000 dustin      -     2869   manager       -    no -
+    26 1000 dustin      -     120598 user          -    no -
+    72  967 plasmalogin -     157805 manager-early -    no -
+    73 1000 dustin      -     158180 user          -    no -
+    c3  967 plasmalogin seat0 157733 greeter       tty1 no -
+    39070350
+  start 21:12:08Z, end 21:12:11Z; bookmark 80398; sandbox 7a6ad302-c8ac-4b61-a8d0-ef892d61ce2a (native_linux_vm, destroyed)
+  in-guest 2026-10-22T21:12:10.358343266Z → 2026-10-22T21:12:10.825625724Z; step exit 0, wall_ms 487; rc=255
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  80443 2026-10-22T21:12:10.987887544Z grant.denied {"approval_wait_ms": 23, "counted": false, "factor_failure": "pin_required", "factor_key_fp": null, "factor_kind": null, "factor_policy": null, "grant_id": null, "human_in_loop": true, "reason": "approval_failed"}
+  spend 4 → 4 (chain.txt: counted_true_for_grant= 0)
+
+Totals (chain-l1-total.txt, from bookmark 79803): last_sequence=80492 rows_read=689; seven rows,
+79869 / 79965 / 80061 / 80157 / 80251 / 80347 / 80443 (the per-arm rows above, nothing else);
+counted_true_for_grant= 4 of the grant's 6 uses.
+
+Posture after L1 (posture-after-l1.txt):
+  "2026-10-22T21:15:44Z operator (in session, paraphrase): leave odin at enforcement on - may run sandboxes and approve there, a likely common customer posture; uses odin regularly; will remove (unplug) 39070350 when not in use."

@@ -224,17 +224,18 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/6.4c; the startup line states what the resolved posture does with
     // an ask, and records the helper and the factor for the operator.
     let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
-    // gortyn/6.4c: the helper the local agent door runs, resolved ONCE here —
-    // re-resolving later could follow a swapped selfhost `current` link to
-    // another build's helper (`approval::runner::resolve_helper_path`).
+    // gortyn/6.4c: the helpers the local agent door runs, by factor kind
+    // (gortyn/7.1), resolved ONCE here — re-resolving later could follow a
+    // swapped selfhost `current` link to another build's helpers
+    // (`approval::runner::resolve_helpers`).
     #[cfg(unix)]
-    let approval_helper = approval::runner::resolve_helper_path();
+    let approval_helpers = approval::runner::resolve_helpers();
     #[cfg(not(unix))]
-    let approval_helper: Option<std::path::PathBuf> = None;
+    let approval_helpers = approval::Helpers::default();
     approval::log_startup(
         &approval_settings,
         &state_dir,
-        approval_helper.as_deref(),
+        &approval_helpers,
         grant_settings.posture,
     );
 
@@ -784,7 +785,7 @@ async fn main() -> anyhow::Result<()> {
             // destination's name (P6-24).
             approvals: Arc::new(grants::signing::ask::Approvals::new(
                 &approval_settings,
-                approval_helper.clone(),
+                approval_helpers.clone(),
                 &state_dir,
                 rustix::process::geteuid().as_raw(),
             )),

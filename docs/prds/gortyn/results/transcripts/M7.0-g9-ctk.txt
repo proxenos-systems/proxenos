@@ -1,0 +1,111 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G9 — macOS: CryptoTokenKit from a LaunchAgent-spawned helper. mac-dev (Mac17,7, macOS
+27.0), built-in panel OFF (absent from the active display list), two externals: display 4
+LG HDR WQHD+ (main) and display 3 LG SDQHD. The spike's own LaunchAgent
+`systems.proxenos.piv-spike` (ProcessType=Background, spawn type background) runs
+`piv-spike parent`, which spawns `piv-spike-ctk sign` (ad-hoc, no entitlements); the window
+instrument is the gortyn/6.0 one. Heads a1c449a3. 39070350 (factory PIN 123456).
+
+a — two SecKeyCreateSignature calls in ONE process (--count 2): PIN per operation?
+  the ask: readiness ready, answer ok cccc2236c1e4db134fb72d14764ded764fa03, at 25657 ms, verify True
+    0.01 s  ready      
+    0.01 s  sign.call call 1     
+   13.09 s  sign.ok call 1 13086    
+   13.09 s  sign.call call 2     
+   25.64 s  sign.ok call 2 12545    
+   25.64 s  signed      high_s=True
+   -1.18 s  frontmost: Ghostty
+    0.09 s  frontmost: coreautha
+    0.12 s  coreautha window 7450 appeared [1790, 325, 260, 301] on display 4
+   10.92 s  frontmost: Ghostty
+   10.96 s  coreautha window 7450 vanished [1790, 325, 260, 301] on display 4
+   13.18 s  frontmost: coreautha
+   13.21 s  coreautha window 7453 appeared [1790, 325, 260, 301] on display 4
+   23.18 s  coreautha window 7453 vanished [1790, 325, 260, 301] on display 4
+   23.18 s  frontmost: Ghostty
+  -> TWO PIN dialogs: CTK asks the PIN per OPERATION (not per insertion).
+
+b — the touch withheld inside the call; then a second call (--second-call):
+  the ask: readiness ready, answer ok 84f9ebc62e5c1a3e0e62b0618ae3f9ecb5300, at 29674 ms, verify True
+    0.01 s  ready      
+    0.01 s  sign.call call 1     
+   21.06 s  sign.error call 1 21054 CryptoTokenKit -3 SmartCard returned error 6982 
+   21.06 s  sign.call call 1, second call after the error     
+   29.65 s  sign.ok call 1, second call after the error 8588    
+   29.65 s  signed      high_s=True
+   -1.03 s  frontmost: Ghostty
+    0.07 s  frontmost: coreautha
+    0.10 s  coreautha window 7458 appeared [1790, 325, 260, 301] on display 4
+    6.58 s  frontmost: Ghostty
+    6.61 s  coreautha window 7458 vanished [1790, 325, 260, 301] on display 4
+   21.11 s  frontmost: coreautha
+   21.17 s  coreautha window 7461 appeared [1790, 325, 260, 301] on display 4
+   27.52 s  coreautha window 7461 vanished [1790, 325, 260, 301] on display 4
+   27.52 s  frontmost: Ghostty
+  -> no silent cached-PIN re-sign: the second call raised a NEW PIN dialog.
+
+c — Cancel at the PIN dialog:
+  the ask: readiness ready, answer failed helper_unavailable, at 2330 ms, verify None
+    0.01 s  ready      
+    0.01 s  sign.call call 1     
+    2.31 s  sign.error call 1 2304 com.apple.LocalAuthentication -2 Authentication canceled. 
+   -1.03 s  frontmost: Ghostty
+    0.05 s  frontmost: coreautha
+    0.11 s  coreautha window 7464 appeared [1790, 325, 260, 301] on display 4
+    2.32 s  frontmost: Ghostty
+    2.35 s  coreautha window 7464 vanished [1790, 325, 260, 301] on display 4
+
+d — ONE wrong PIN (000000), then the correct one:
+  the ask: readiness ready, answer ok 385488ef9766f75de8f94fc14ddadb45ff79a, at 23317 ms, verify True
+    0.00 s  ready      
+    0.00 s  sign.call call 1     
+   23.30 s  sign.ok call 1 23295    
+   23.30 s  signed      high_s=True
+   -1.02 s  frontmost: Ghostty
+    0.06 s  frontmost: coreautha
+    0.09 s  coreautha window 7471 appeared [1790, 325, 260, 301] on display 4
+   10.47 s  coreautha window 7474 appeared [1790, 320, 260, 322] on display 4
+   10.47 s  coreautha window 7471 vanished [1790, 325, 260, 301] on display 4
+   21.00 s  frontmost: Ghostty
+   21.03 s  coreautha window 7474 vanished [1790, 320, 260, 322] on display 4
+  retries-before.txt: PIN tries remaining:      3/3 
+  retries-after.txt: PIN tries remaining:      3/3 
+  -> the dialog SHOOK and re-asked in place, showing "2 tries left" (operator).
+
+d2 — wrong PIN at every re-ask, in ONE call:
+  the ask: readiness ready, answer failed helper_unavailable, at 17351 ms, verify None
+    0.00 s  ready      
+    0.00 s  sign.call call 1     
+   17.33 s  sign.error call 1 17328 CryptoTokenKit -5 PIN verification failed, PIN blocked 
+   -1.00 s  frontmost: Ghostty
+    0.06 s  frontmost: coreautha
+    0.10 s  coreautha window 7478 appeared [1790, 325, 260, 301] on display 4
+    5.84 s  frontmost: Ghostty
+    5.87 s  coreautha window 7478 vanished [1790, 325, 260, 301] on display 4
+    5.87 s  frontmost: coreautha
+    5.90 s  coreautha window 7481 appeared [1778, 320, 260, 322] on display 4
+   11.27 s  frontmost: Ghostty
+   11.30 s  coreautha window 7481 vanished [1790, 320, 260, 322] on display 4
+   11.30 s  frontmost: coreautha
+   11.33 s  coreautha window 7484 appeared [1785, 320, 260, 322] on display 4
+   17.35 s  coreautha window 7484 vanished [1790, 320, 260, 322] on display 4
+   17.35 s  frontmost: Ghostty
+  retries-before.txt: PIN tries remaining:      3/3 PUK tries remaining:      3/3 
+  retries-after.txt: PIN tries remaining:      0/3 PUK tries remaining:      3/3 
+  -> three dialogs ("2 tries left", "1 try left"); after the third wrong entry the dialog
+     closed with NO on-screen message; the call failed "PIN blocked"; PIN 0/3. One Mac ask
+     CAN block the PIN. Restored: ykman piv access unblock-pin (factory PUK) -> PIN 123456,
+     3/3; PUK 3/3.
+
+BANNER (decision 9), the LaunchAgent running `piv-spike-ctk banner` alone:
+  UNUserNotificationCenter from a bare binary: the process aborts —
+    *** Terminating app due to uncaught exception 'NSInternalInconsistencyException', reason: 'bundleProxyForCurrentProcess is nil: mainBundle.bundleURL file:///pri
+  osascript `display notification … with title "Proxenos"`: {'epoch_ms': 1791927186109, 'ev': 'banner.osascript', 'ms': 102, 'status': 0, 't_ms': 103}
+    posted; title "Proxenos", Script Editor's icon, the ~170-byte line in full over 4 lines
+    (the operator's screenshot, kept with the session's raw runs).
+Also: macOS's "SmartCard Pairing" agent asked for notification permission once a 9c
+certificate appeared (answered Don't Allow). No pairing offer was observed (one, if it came,
+would make the card a macOS login factor).

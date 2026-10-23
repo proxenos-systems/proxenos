@@ -515,7 +515,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0241: unfiled -->
 
-**[0242](./0242-attestation-chain-verification-against-yubicos-root.md)** Attestation-chain verification against Yubico's pinned root — Open · hardening · minor. Not a release gate. The prerequisite of the gortyn/phase-7 PRD's §Deferred fleet-scope PIN + touch: a peer relying on ANOTHER seat's attestation makes the chain load-bearing, where today only the seat's own enrollment reads it. Until the chain is verified, a Mac enrollment's policy claim is attestation-read, not token-read (decision 18's trust note): a forged attestation DER passed to `enroll --attestation` could claim `pin_touch` for a slot whose touch policy is CACHED, and the one proving signature cannot tell the two apart (a first use touches either way). Decision 18's read-time refusal predicate does NOT close this hole: a forged DER carries a forged ALWAYS / ALWAYS, and the predicate trusts the decode; only chain verification does. Forging it needs the daemon's uid, which ADR 0034 says needs no touch at all — no new authority — but a row's `factor_policy` could then misstate the seat's own posture. Nothing closes it today: it closes on Linux once gortyn/7.2a's `enroll` cross-check against GET METADATA / GET SERIAL lands (P7-8), and on the Mac once gortyn/7.2b keeps that cross-check on a G4 pass (its default, a stated deviation if dropped).
+**[0242](./0242-attestation-chain-verification-against-yubicos-root.md)** Attestation-chain verification against Yubico's pinned root — Open · hardening · minor. Not a release gate. The prerequisite of the gortyn/phase-7 PRD's §Deferred fleet-scope PIN + touch: a peer relying on ANOTHER seat's attestation makes the chain load-bearing, where today only the seat's own enrollment reads it. Until the chain is verified, a Mac enrollment's policy claim is attestation-read, not token-read (decision 18's trust note): a forged attestation DER passed to `enroll --attestation` could claim `pin_touch` for a slot whose touch policy is CACHED, and the one proving signature cannot tell the two apart (a first use touches either way). Decision 18's read-time refusal predicate does NOT close this hole: a forged DER carries a forged ALWAYS / ALWAYS, and the predicate trusts the decode; only chain verification does. Forging it needs the daemon's uid, which ADR 0034 says needs no touch at all — no new authority — but a row's `factor_policy` could then misstate the seat's own posture. Today: gortyn/7.2a's `enroll` cross-check against GET METADATA / GET SERIAL (P7-8) closes it on Linux for files `enroll` wrote, and every sign reads the token's policy and origin (amended 2026-10-15, the gortyn/phase-7 code security review's S2); on the Mac gortyn/7.2b keeps that cross-check on a G4 pass (its default, a stated deviation if dropped).
 
 **[0243](./0243-the-pr-review-posts-no-findings-when-the-session-leaves-the-json-unfenced.md)** The PR review posts no findings when the session leaves the JSON unfenced — Open · defect · minor. none. The findings are not lost: the status comment carries the session's final message as prose, array included. They are just not posted inline, so no finding has a thread or a marker to reply to.
 
@@ -547,13 +547,13 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0257](./0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)** A sandboxed harness has no typed tool that can use a brokered credential — Open · design-input. Not blocking. future/0256's doors broker a credential for an HTTP request a CLI already makes, and as proposed can police only its method and path. A tool whose policy needs more has no surface: a typed operation ("open a pull request in this repository"), a structured result, or several upstream calls approved as one step. The operator's plan of 2026-10-13: tools as WebAssembly components, hosted in a sandbox, exposed to the harness over MCP.
 
-<!-- future/0258: unfiled -->
+**[0258](./0258-the-linux-yubikey-helper-queries-yubico-readers-and-selects-piv-on-every-yubikey.md)** The Linux YubiKey helper queries only Yubico readers, and SELECTs PIV on every YubiKey it finds — Open · limitation. Not a release gate. Reopens on feedback: a user who wants a non-Yubico PIV device as an approval factor, or a user whose second YubiKey's OpenPGP session (gpg-agent, scdaemon in shared mode) is disturbed by an approval ask.
 
-<!-- future/0259: unfiled -->
+**[0259](./0259-a-yubikey-held-in-another-clients-transaction-delays-readiness.md)** A YubiKey held in another client's PC/SC transaction delays the helper's readiness until it ends — Open · limitation. Not a release gate. Reopens if a seat sees approval asks delayed or timing out (`approval_timeout`, no factor failure) while another program uses a YubiKey — most plausibly OpenSC or p11-kit holding a touch wait on a second key.
 
-<!-- future/0260: unfiled -->
+**[0260](./0260-a-mac-yubikey-ask-whose-touch-never-comes-holds-the-sheet-to-the-deadline.md)** A Mac YubiKey ask whose touch never comes holds the sheet until proxd's deadline, named `approval_timeout` — Open · deferred-feature. Not a release gate. Reopens on either trigger the gortyn/7.2b Warrant names: the dead wait measured at M7.2b's E5 judged too long in use, or seats raising `[approval].timeout_secs` well past its default of 30 s.
 
-<!-- future/0261: unfiled -->
+**[0261](./0261-consecutive-approval-asks-invite-a-reflex-approval.md)** Consecutive approval asks invite a reflex approval, and a repeat of the same action reads the same — Open · design-input. Not a release gate today. Whether anything is built in gortyn/phase-7 is decided at 7.4's kickoff (the operator's ruling, 2026-10-14); any build needs the operator's words first, since it changes the approval door's behaviour on every factor.
 
 <!-- future/0262: unfiled -->
 
@@ -631,7 +631,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0299](./0299-sandbox-suite-self-skips-ignore-require-live-sandbox.md)** The sandbox crate's live-suite self-skips ignore PROXENOS_REQUIRE_LIVE_SANDBOX — Open · limitation. Nothing; not release-gating. It is a fail-open instrument on a misprovisioned lane: `crates/proxenos-sandbox/tests/integration/native_linux.rs` gives up on several live tests with a plain `eprintln!("skipping …")` and a return, and none of those paths consults `PROXENOS_REQUIRE_LIVE_SANDBOX`, so a CI host that cannot build or start a container passes those tests by skipping. Filed from release-readiness T7d (number assigned by the coordinator, 2026-10-15).
 
-<!-- future/0300: unfiled -->
+**[0300](./0300-a-per-build-install-directory-with-one-atomic-switch-for-the-linux-apps-daemon-set.md)** A per-build install directory with one atomic switch for the Linux app's daemon set — Open · hardening. Not a release gate. The Linux app installs proxd and its helpers file by file into `<state_dir>/bin`, so a refresh needs per-file move-aside, a whole-set rollback and a never-start-on-incomplete rule to avoid running a mixed set (an old proxd beside a new helper, or the reverse). What remains open — the recorded residual of the gortyn/phase-7 code security review (#665): a double fault (a rename fails mid-install AND a rename-back fails) or a single fault that kills the install mid-rename (the app killed, a power loss) leaves a stopped but enabled unit that a later login, the toggle or Restart can start on a mixed set; and a refresh stops only the unit, so a daemon run by hand from the stable path keeps running beside the new siblings; and the lock serializing refresh, the toggle and Restart is in-process, with no single-instance guard, so a second app instance can refresh concurrently.
 
 <!-- future/0301: unfiled -->
 
@@ -641,7 +641,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0304: unfiled -->
 
-<!-- future/0305: unfiled -->
+**[0305](./0305-pinentry-gnome3s-gcr-prompter-holds-the-pin-outside-the-helpers-crash-hardening.md)** pinentry-gnome3's gcr-prompter holds the PIN outside the helper's crash hardening — Open · hardening · minor. Not a release gate. The Linux YubiKey helper keeps the PIN out of any core file for itself and for every prompt program it starts: it is non-dumpable, and it sets a core limit of one byte (0 where the inherited hard limit is 0; the PRD's data inventory, note 1, Exception 1) and a zero core-dump filter, which a prompt it execs inherits (the kernel aborts a piped core at the one-byte limit; the gortyn/phase-7 code security review's S1, amended by the GPT-6 Astra pass's A1). pinentry-gnome3 is the one prompt in the helper's discovery order that does not read the PIN in its own process: it hands the dialog to gcr-prompter, which the D-Bus session bus starts, not the helper, so gcr-prompter inherits neither setting. If gcr-prompter crashes while it holds the PIN, the desktop's crash handler receives its core. systemd-coredump drops it below a page of core limit, but gcr-prompter's limit is the session's, not the helper's. A handler that ignores the limit (Apport, per its source) keeps the full core in `/var/crash`. The helper reaches pinentry-gnome3 only when none of the five askpass paths ahead of it in `PROMPT_PATHS` exists.
 
 <!-- future/0306: unfiled -->
 
@@ -651,9 +651,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0309: unfiled -->
 
-<!-- future/0310: unfiled -->
+**[0310](./0310-the-apps-connect-handshake-has-no-deadline-against-a-hung-daemon.md)** The app's Connect handshake has no deadline against a hung daemon — Open · defect · minor. Not a release gate. `daemon_connect` (`app/src-tauri/src/daemon.rs`) takes the app's one session slot and holds it through `connect_into`'s handshake. That handshake is the socket connect, then `OpenSession`, then a `Ping`, then closing the replaced session. Each step is a `round_trip` with no deadline. A daemon that accepts the connection but never answers (hung, or stopped under a debugger) keeps the slot forever, so "Connecting…" never ends and every Connect button stays disabled. Every other command that needs the slot queues behind it. A Linux refresh refuses with the busy-slot text after its 1 s slot bound (the gortyn/phase-7 Astra round's refresh bound). The only way out is to restart the app. Plain `daemon_status` (`status_of`) also pings with no deadline, but it does not hold the operation lock. Found by the Astra round's last verifier, outside that round's scope; it predates gortyn/phase-7.
 
-<!-- future/0311: unfiled -->
+**[0311](./0311-selfhost-a-failed-install-cant-resume-at-the-same-build-and-dirty-trees-share-one-stamp.md)** selfhost: a failed install can't resume at the same build, and dirty trees share one stamp — Open · limitation. Not a release gate. To be fixed in one follow-up PR off `main` after gortyn/phase-7 merges there: A2's guard exists only on that branch. The guard (`stamp()` in `tools/selfhost/selfhost` refuses a build stamp that `current` or `lkg` already names, before any byte changes) has two costs. (1) When `selfhost install` starts a build whose daemon then fails its health check, `current` and `lkg` both name that build, and no selfhost command runs the skipped steps (the bundle's updater, `register_backend`, `assert_seeded_recipe`) without deleting state or moving `current` and `lkg` twice. (2) Every dirty tree at one commit stamps `<sha>-dirty`, so a second `selfhost update` from an edited dirty tree is refused until the developer commits or installs another build.
 
 <!-- future/0312: unfiled -->
 
@@ -661,7 +661,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0314](./0314-touched-follows-renamed-pins.md)** `evidence.mjs touched` stops guarding a pin after its rename — Open · hardening. Not blocking. Revisit when a cited test is first renamed under a closed record, or before the `1.0.0` cut, whichever comes first.
 
-<!-- future/0315: unfiled -->
+**[0315](./0315-an-orphaned-cryptotokenkit-dialog-stalls-a-token-first-mac-seat.md)** an orphaned CryptoTokenKit dialog stalls a token-first Mac seat's next ask — Open · defect · low. Not blocking. A Mac seat reaches it only with `[approval].prefer_factor = "yubikey_piv"`; revisit before a release documents token-first Macs.
 
 <!-- future/0316: unfiled -->
 

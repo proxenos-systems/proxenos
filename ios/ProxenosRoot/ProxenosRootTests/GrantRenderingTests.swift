@@ -178,11 +178,11 @@ struct GrantCardVocabulary {
         #expect(finite.budget == "4 uses — spent per ATTEMPT, not per request")
         #expect(
             finite.loop?.value
-                == "An allowance: each use needs a user-verified human approval (today: "
-                + "Touch ID at this seat), asked only for sandboxes the owner allowed to "
-                + "ask; each ask spends a use, answered or not. Unanswered or declined → "
-                + "refused. Other seats' requests → refused. At audit posture: proceeds "
-                + "without asking, logged.")
+                == "An allowance: each use needs a user-verified human approval at this "
+                + "seat, by any factor enrolled there, asked only for sandboxes the owner "
+                + "allowed to ask; each ask spends a use, answered or not. Unanswered or "
+                + "declined → refused. Other seats' requests → refused. At audit posture: "
+                + "proceeds without asking, logged.")
         #expect(finite.loop?.emphasis == .warning)
 
         let unlimited = rows(
@@ -192,10 +192,10 @@ struct GrantCardVocabulary {
         #expect(unlimited.budget == "Unbounded — asks are not capped; unanswered asks slow down")
         #expect(
             unlimited.loop?.value
-                == "An allowance: each use needs a user-verified human approval (today: "
-                + "Touch ID at this seat), asked only for sandboxes the owner allowed to "
-                + "ask. Unanswered or declined → refused. Other seats' requests → refused. "
-                + "At audit posture: proceeds without asking, logged.")
+                == "An allowance: each use needs a user-verified human approval at this "
+                + "seat, by any factor enrolled there, asked only for sandboxes the owner "
+                + "allowed to ask. Unanswered or declined → refused. Other seats' requests "
+                + "→ refused. At audit posture: proceeds without asking, logged.")
 
         // A standing signing record is no allowance: plain "Unbounded".
         let standing = rows(

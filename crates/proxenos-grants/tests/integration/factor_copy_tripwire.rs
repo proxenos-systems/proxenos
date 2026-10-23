@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The factor-copy tripwire (gortyn/phase-6 decision 8, P6-11). The phone's
-//! human-in-loop row tells the approver which human approval satisfies an
-//! allowance ("today: Touch ID at this seat"). Every factor kind the verifier
-//! accepts therefore carries a `// FACTOR-COPY-REVIEWED: <kind>` line in
-//! `GrantDiff.swift`, written when that copy was reviewed for the kind. A kind
-//! appended to [`FACTOR_KINDS`] without one fails here, so the copy is
-//! revisited before a record signed under it can be satisfied by a factor it
-//! does not name.
+//! The factor-copy tripwire (gortyn/phase-6 decision 8, P6-11): the phone's
+//! human-in-loop copy was REVIEWED for every factor kind the verifier accepts.
+//! Each kind in [`FACTOR_KINDS`] carries a `// FACTOR-COPY-REVIEWED: <kind>`
+//! line in `GrantDiff.swift`, written when that copy was reviewed for the
+//! kind; a kind appended without one fails here.
+//!
+//! The copy names no factor (gortyn/7.1, the operator's ruling of
+//! 2026-10-13: "each use needs a user-verified human approval at this seat"):
+//! the verifier accepts any enrolled kind, so a named list would turn false
+//! for records already signed the day a new kind ships. The review a new kind
+//! gets is whether it IS a user-verified human approval at the seat.
 
 use proxenos_grants::approval::FACTOR_KINDS;
 

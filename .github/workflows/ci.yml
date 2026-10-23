@@ -440,7 +440,12 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # `--exclude proxenos-factor --exclude proxenos-piv-card`: the Linux
+        # YubiKey helper and its PIV card crate (7.2b's split) link pcsc-lite,
+        # which the self-hosted pool does not carry; they build and test on
+        # their own hosted job, `factor-helper` (operator ruling 2026-10-14).
+        # Every `--workspace` step of this lane excludes both.
+        run: cargo clippy --workspace --exclude proxenos-factor --exclude proxenos-piv-card --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
         # `spikes/iroh-mesh` is its own workspace, so no `--workspace` step
         # compiles it — yet `mesh-root` and the three verifier examples are what
@@ -506,15 +511,15 @@ jobs:
             echo "::error::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it and writable Bind creates are refused; raise the runner's LimitNOFILE"
             exit 1
           fi
-          cargo nextest run --workspace --profile ci
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
         # normative compile_fail structural guards (secret.rs, pass.rs).
-        run: cargo test --doc --workspace
+        run: cargo test --doc --workspace --exclude proxenos-factor --exclude proxenos-piv-card
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace
+        run: cargo doc --no-deps --workspace --exclude proxenos-factor --exclude proxenos-piv-card
       - name: no-mesh opt-out check
         # 2026-08-07 (the ADR 0015 addendum): mesh is ON by default, so the
         # `--workspace` steps above ARE the mesh lane — workspace feature
@@ -657,6 +662,12 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: runner.environment == 'github-hosted'
         with:
+          # The factor FFI is its own workspace with its own target/ (its
+          # step below and the helper build), as the ios lane caches
+          # ios/mesh-cert-ffi.
+          workspaces: |
+            . -> target
+            macos/proxenos-factor-ffi -> target
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
@@ -698,6 +709,18 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: factor FFI rustfmt, clippy, tests (--locked)
+        # gortyn/phase-7 decision 18: macos/proxenos-factor-ffi is its own
+        # workspace (its `unsafe` stays outside the main workspace's
+        # allow-list), so scripts/gate.sh and the steps above never see it.
+        # This is its gate; the helper step below then links its release
+        # staticlib through scripts/build-approval-helper-macos.sh. Copied
+        # from the ios lane's mesh-cert-ffi step.
+        working-directory: macos/proxenos-factor-ffi
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: approval helper (swiftc build, shipped-helper check, protocol smoke)
         # gortyn/phase-6 P6-6: the PR lane builds `proxenos-approval` with swiftc
         # (the bundle jobs below run on main only). The build script signs it
@@ -718,7 +741,56 @@ jobs:
           [ "$(wc -l <"$d/out")" -eq 2 ]
           [ ! -s "$d/err" ] || { echo "the helper wrote to stderr:"; cat "$d/err"; exit 1; }
           rc=0; "$d/proxenos-approval" >"$d/usage" 2>"$d/err" || rc=$?
-          [ "$rc" -eq 64 ] && [ "$(sed -n 2p "$d/usage")" = "failed usage" ] && [ ! -s "$d/err" ]
+          # One test per line: under `bash -e` a failure early in an `&&` list
+          # never ends the step, and only the step's last line set its status.
+          [ "$rc" -eq 64 ]
+          [ "$(sed -n 2p "$d/usage")" = "failed usage" ]
+          [ ! -s "$d/err" ]
+          # The gortyn/phase-7 security review's S5: a parent that is not the
+          # pid proxd passed (here launchd's) is answered nothing, exit 1.
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=1 "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ] || { echo "the helper wrote with its parent gone:"; cat "$d/out"; exit 1; }
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
+          # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
+          # with no second rendering: exactly two assignments, each `= sheet`;
+          # and the YubiKey key is found through that same context (the
+          # binding that carries it to the PIN dialog), each pin a whole line
+          # so a commented-out line never counts. No runner can read the
+          # dialog's text; M7.2b's E2 records it.
+          src=macos/proxenos-approval
+          [ "$(cat "$src"/*.swift | grep -Ec '\.localizedReason[[:space:]]*=')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let \(key, serial\) = yubikeyReadiness\(file, context\)')" -eq 1 ]
+          # The security review's S6: both modes' first readiness check is
+          # requireUnlockedSession, which asks sessionAdmits (on the console,
+          # not locked; tests/SessionTests.swift holds its rows).
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*requireUnlockedSession\(\)')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*guard sessionAdmits\(CGSessionCopyCurrentDictionary\(\) as\? \[String: Any\]\) else \{')" -eq 1 ]
+          # S20: sign reads the factor file through readFactorFile (owner,
+          # mode, regular file; tests/FactorFileTests.swift), and both enrolls
+          # check the directory first. The real binary: a YubiKey enroll into
+          # a 0777 directory refuses before it reads its inputs.
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let file = readFactorFile\(path, maxEnrollmentBytes\)')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let refusal = factorsDirRefusal\(dir\) \{ finish\("failed \\\(refusal\)"\) \}')" -eq 2 ]
+          mkdir -p "$d/wide"
+          chmod 0777 "$d/wide"
+          "$d/proxenos-approval" enroll --kind yubikey_piv "$d/wide" --serial 1 --attestation "$d/absent.der" --attestation-issuer "$d/absent.der" >"$d/out" 2>"$d/err"
+          [ "$(sed -n 2p "$d/out")" = "failed factors_dir_writable_by_others" ]
+      - name: approval helper's Swift tests (classifyToken's rows, the pure files')
+        # gortyn/7.2b, the operator's D5 option 3 (2026-10-14): how the
+        # YubiKey mode's signing call ended, row by row — each mapping bare and
+        # wrapped in an OSStatus, the 12 s floor, −3 without 6982, an empty
+        # OSStatus, the depth cap; then the security review's rows (the parent
+        # watch, with real processes). Built from the pure files alone (not
+        # main.swift or FactorFFI.swift), so no token or dialog is involved;
+        # exits 1 on any FAIL row.
+        run: scripts/test-approval-helper-macos.sh "${RUNNER_TEMP}/approval-tests"
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:
@@ -1236,7 +1308,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
-            libz3-dev pkg-config
+            libz3-dev libpcsclite-dev pkg-config
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1422,7 +1494,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
-            libz3-dev pkg-config
+            libz3-dev libpcsclite-dev pkg-config
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -1792,7 +1864,7 @@ jobs:
       - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev pkg-config zstd
+          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config zstd
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
@@ -1814,7 +1886,7 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image + Firecracker guest)
+      - name: Build proxd + proxenos-test-client + proxenos-ssh + proxenos-factor (release, real base image + Firecracker guest)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
         # via Docker (preinstalled here), so the published proxd can create
         # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
@@ -1825,7 +1897,19 @@ jobs:
         # register_backend is guarded on it being executable, so a bundle
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+        #
+        # proxenos-factor, the YubiKey approval helper (gortyn/phase-7, P7-15),
+        # links pcsc-lite (libpcsclite-dev above); package-proxd-bundle.sh
+        # refuses a Linux bundle without it.
+        #
+        # proxd in a cargo invocation of its own, as the AppImage builds it:
+        # cargo unifies dependency features across the packages one build
+        # names, so a proxd built beside its companions could differ from the
+        # AppImage's. One rule on every Linux path that ships proxd (#651's
+        # review): its features never depend on which path built it.
+        run: |
+          cargo build --release -p proxenos-daemon
+          cargo build --release -p proxenos-test-client -p proxenos-ssh -p proxenos-factor
       - name: Fetch the pinned Firecracker VMM
         # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
         # built 2026-10-01): fetch.sh downloads the upstream release, refuses
@@ -1851,7 +1935,7 @@ jobs:
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
-            --binary proxenos-ssh \
+            --binary proxenos-ssh --binary proxenos-factor \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
@@ -2344,8 +2428,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: SPDX headers present on every authored source
         # Every authored .rs under crates/, app/src-tauri (the control-plane
-        # app's Rust core, v1.0/8.3), AND ios/ (the mesh-cert-ffi shim
-        # workspace, byzantion/1.5) must carry the AGPL-3.0-only SPDX header,
+        # app's Rust core, v1.0/8.3), ios/ (the mesh-cert-ffi shim
+        # workspace, byzantion/1.5) AND macos/ (the proxenos-factor-ffi shim
+        # workspace, gortyn/phase-7) must carry the AGPL-3.0-only SPDX header,
         # and every authored .swift under ios/ (the Proxenos Root app), macos/
         # (the proxenos-approval helper, gortyn/phase-6), crates/ (test-vector
         # generators) and spikes/ its Swift-comment flavor
@@ -2353,7 +2438,7 @@ jobs:
         # A file copied out of the repo then carries its license with it, so
         # cross-contamination into the proprietary service repo is visible.
         run: |
-          missing=$(find crates app/src-tauri ios spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          missing=$(find crates app/src-tauri ios macos spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
           if [ -n "$missing" ]; then
             echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
           fi
@@ -2368,7 +2453,7 @@ jobs:
         # the same file set (would have caught the one drifted header). The
         # year-range alternation admits future "2026-20NN" headers.
         run: |
-          holder_missing=$(find crates app/src-tauri ios spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          holder_missing=$(find crates app/src-tauri ios macos spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
           if [ -n "$holder_missing" ]; then
             echo "::error::Rust sources missing the Proxenos Systems PBC holder line:"; echo "$holder_missing"; exit 1
           fi
@@ -2566,9 +2651,11 @@ jobs:
         run: |
           rustup toolchain install 1.91.0 --profile minimal
           rustc +1.91.0 -vV
-      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
-        # The linux lane's hosted set, for the same build scripts.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev + libpcsclite-dev
+        # The linux lane's hosted set, for the same build scripts, plus
+        # pcsc-lite for proxenos-factor and proxenos-piv-card (which the
+        # linux lane excludes).
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
       - name: Provide empty prebuilt base image
         # proxenos-sandbox's build.rs would build the real base image (podman
         # and a musl std the minimal 1.91 toolchain lacks); a check needs
@@ -2581,6 +2668,195 @@ jobs:
         run: cargo +1.91.0 check --workspace --locked
       - name: check at 1.91 (ee/)
         run: cargo +1.91.0 check --manifest-path ee/Cargo.toml --workspace --locked
+
+  factor-helper:
+    # proxenos-factor, the Linux YubiKey PIV approval helper (gortyn/phase-7,
+    # P7-6), and proxenos-piv-card, its PIV commands and PC/SC transport
+    # (split out in 7.2b, shared with the Mac helper's FFI), on their own:
+    # both link pcsc-lite (pcsc-sys's pkg-config probe), which the self-hosted
+    # pool does not carry, so the linux lane builds the workspace without them
+    # and this hosted job builds, lints and tests them
+    # (operator ruling 2026-10-14: hosted, only the small binary, a few
+    # minutes). Nothing here touches a card or pcscd: the tests replay the
+    # exchanges 7.0 recorded. No rust-cache: one small crate, cold in minutes.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install libpcsclite-dev
+        run: sudo apt-get update && sudo apt-get install -y libpcsclite-dev pkg-config
+      - name: The PC/SC link library is reachable (the Linux build contract)
+        # The in-repo assertion of the Linux build box contract (P7-6):
+        # pcsc-sys finds libpcsclite through pkg-config. Failing here names
+        # the missing library instead of leaving it to the build script.
+        run: |
+          pkg-config --exists libpcsclite || {
+            echo "::error::pkg-config cannot find libpcsclite (README, Building from source)"
+            exit 1
+          }
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        with:
+          tool: cargo-nextest
+      - name: clippy (proxenos-factor, proxenos-piv-card)
+        run: cargo clippy --locked -p proxenos-factor -p proxenos-piv-card --all-targets -- -D warnings
+      - name: test (proxenos-factor, proxenos-piv-card)
+        run: cargo nextest run --locked -p proxenos-factor -p proxenos-piv-card --profile ci
+      - name: doc (proxenos-factor, proxenos-piv-card)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps -p proxenos-factor -p proxenos-piv-card
+      - name: the real helper binary (usage, the parent watch before sign)
+        # gortyn/7 secreview S13: the tests above drive the helper's parts,
+        # never its Linux `main`, the wiring proxd runs; this drives the REAL
+        # binary, as the macos lane's smoke drives proxenos-approval. (a) No
+        # arguments: `failed usage` alone on stdout, the usage on stderr, exit
+        # 64 (EX_USAGE, the Mac helper's twin). (b) A parent pid that is not
+        # its parent (proxd gone before the helper looked): exit 1 and NOTHING
+        # on stdout, so the parent watch runs before `sign` writes a line or
+        # starts a prompt. (c) The control for (b): the same ask with its real
+        # parent's pid answers the version line, then `failed
+        # helper_unavailable` (no such factor file), exit 0. The missing file
+        # fails before any card or pcscd is reached. One test per line (bash
+        # -e; the macos smoke's note).
+        run: |
+          cargo build --locked -p proxenos-factor
+          bin=target/debug/proxenos-factor
+          d="${RUNNER_TEMP}/factor-smoke"
+          mkdir -p "$d"
+          rc=0; "$bin" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 64 ]
+          [ "$(cat "$d/out")" = "failed usage" ]
+          [ -s "$d/err" ]
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=1 "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ] || { echo "the helper wrote with its parent gone:"; cat "$d/out"; exit 1; }
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+      - name: the real helper binary at a hard core limit of 0, and its refusal arms (S1)
+        # gortyn/7 Astra A1 follow-up: main runs harden() first, and no unit
+        # test runs main, so this drives the binary the step above built. (d)
+        # A hard core limit of 0 (`prlimit`, util-linux): the {1,1} raise
+        # fails with EPERM, so the helper sets {0,0} and goes on (operator
+        # ruling 2026-10-16). sign answers as the control (c) above does: exit
+        # 0, the version line then `failed helper_unavailable`, nothing on
+        # stderr (P6-1). enroll's first stderr line is its own hard-0 line,
+        # for enroll's own limit (proxd warns for its own limit in its own
+        # words), its second the no-pcscd refusal; nothing on stdout, nothing
+        # written. The refusal arms, one
+        # hardening step made to fail under a seccomp filter, unprivileged:
+        # sign exits 1 with its parent alive, the version line then `failed
+        # helper_unavailable` (before `ready`, nothing spent), nothing on
+        # stderr; enroll prints one line on stderr naming the step and never
+        # the hard-0 line, nothing on stdout, nothing written. (e)
+        # PR_SET_DUMPABLE failing with EPERM (no unprivileged process can fail
+        # it any other way). (f) setrlimit and prlimit64 failing with EPERM:
+        # where the hard limit reads nonzero the helper refuses at {1,1},
+        # and where it reads 0 its {0,0} fails too. PCSCLITE_CSOCK_NAME names
+        # no socket, so an enroll past its arm still reaches no pcscd.
+        run: |
+          bin=target/debug/proxenos-factor
+          d="${RUNNER_TEMP}/factor-unhardened"
+          mkdir -p "$d"
+          cc -o "$d/deny" -x c - <<'EOF'
+          /* deny dumpable|rlimit <command>...: runs the command with
+             prctl(PR_SET_DUMPABLE, ...), or setrlimit and every prlimit64,
+             failing EPERM. */
+          #include <errno.h>
+          #include <linux/filter.h>
+          #include <linux/seccomp.h>
+          #include <stddef.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/prctl.h>
+          #include <sys/syscall.h>
+          #include <unistd.h>
+          int main(int argc, char **argv) {
+            struct sock_filter dumpable[] = {
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prctl, 0, 3),
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_SET_DUMPABLE, 0, 1),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            };
+            struct sock_filter rlimit[] = {
+              BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+              /* Some arches (loongarch64) have no setrlimit syscall. No
+                 jump crosses this one, so every offset holds without it. */
+              #ifdef SYS_setrlimit
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_setrlimit, 1, 0),
+              #endif
+              BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 1),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+              BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+            };
+            struct sock_fprog prog;
+            if (argc > 2 && !strcmp(argv[1], "dumpable")) {
+              prog = (struct sock_fprog){sizeof dumpable / sizeof dumpable[0], dumpable};
+            } else if (argc > 2 && !strcmp(argv[1], "rlimit")) {
+              prog = (struct sock_fprog){sizeof rlimit / sizeof rlimit[0], rlimit};
+            } else {
+              fputs("usage: deny dumpable|rlimit <command>...\n", stderr);
+              return 125;
+            }
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+                prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
+              perror("deny");
+              return 125;
+            }
+            execvp(argv[2], argv + 2);
+            perror("deny");
+            return 127;
+          }
+          EOF
+          hard0='approval: the hard core-file limit is 0 for this enroll, so a crash in its PIN prompt can leave PIN digits in a crash report (e.g. Apport). Set the hard core limit to 1 for this user (still no core files); proxd warns separately if its own limit is 0.'
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ prlimit --core=0:0 "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 0 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/hard0"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" prlimit --core=0:0 "$bin" enroll "$d/hard0" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 2 ]
+          [ "$(sed -n 1p "$d/err")" = "$hard0" ]
+          [ "$(sed -n 2p "$d/err")" = "proxenos-factor enroll: the smart-card service (pcscd) cannot be reached; nothing written" ]
+          [ -z "$(ls -A "$d/hard0")" ]
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" dumpable "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/undumpable"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" dumpable "$bin" enroll "$d/undumpable" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 1 ]
+          grep -qF "cannot keep the PIN out of a core dump: PR_SET_DUMPABLE: Operation not permitted (os error 1); nothing written" "$d/err"
+          if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for another failure:"; cat "$d/err"; exit 1; fi
+          [ -z "$(ls -A "$d/undumpable")" ]
+          rc=0; PROXENOS_APPROVAL_PARENT_PID=$$ "$d/deny" rlimit "$bin" sign "$d/absent.json" >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          [ "$(sed -n 2p "$d/out")" = "failed helper_unavailable" ]
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ]
+          mkdir -m 700 "$d/rlimit-denied"
+          rc=0; PCSCLITE_CSOCK_NAME="$d/no-pcscd" "$d/deny" rlimit "$bin" enroll "$d/rlimit-denied" --serial 1 >"$d/out" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 1 ]
+          [ ! -s "$d/out" ]
+          [ "$(wc -l <"$d/err")" -eq 1 ]
+          grep -qF "cannot keep the PIN out of a core dump: setrlimit RLIMIT_CORE: Operation not permitted (os error 1); nothing written" "$d/err"
+          if grep -qF "core-file limit" "$d/err"; then echo "the hard-0 line printed for a filter's EPERM:"; cat "$d/err"; exit 1; fi
+          [ -z "$(ls -A "$d/rlimit-denied")" ]
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
@@ -2647,6 +2923,10 @@ jobs:
     # the PR's text shaped, is silent until a review relies on it. And
     # scripts/check-action-pins.py: a pin check that wrongly passes lets a
     # movable `@v5` back into every lane, so its fixtures run before the tree.
+    # And the Mac signing-files pin's mutation twin (gortyn/phase-7, P7-15).
+    # And two hermetic bash tables whose refusals fire on no other lane
+    # (gortyn/7 secreview S23): the bundle helper refusal and the selfhost
+    # layout (where a Linux build's VMM and approval helper are staged).
     # So does scripts/check-private-addresses.py: a lint that wrongly passes
     # lets a home-network address into a tree that is going public.
     # It needs PyYAML on the system python3; the runner image's yamllint
@@ -2670,6 +2950,25 @@ jobs:
         run: python3 .codex/hooks/test_patch_parser.py
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
+      - name: Mac signing-files pin, its mutation twin (macos/tools/test-assert-signing-files.sh)
+        # gortyn/phase-7 P7-15 (ruled 2026-10-13): the pin itself
+        # (macos/tools/assert-signing-files.sh) is hand-run against the
+        # integration branch, never on the PR lane, so a pin that wrongly
+        # passes is silent; this twin proves it fires, on one-byte edits to
+        # each pinned path in a scratch repository, never the checkout.
+        run: macos/tools/test-assert-signing-files.sh
+      - name: bundle helper refusal table (scripts/test-package-bundle-helpers.sh)
+        # gortyn/7 secreview S23 (F4max-4): every bundle producer passes its
+        # approval helper, so the packaging script's refusal of a Linux bundle
+        # without proxenos-factor (or a macOS one without proxenos-approval)
+        # fires only here. Hermetic: nothing is built or packaged.
+        run: scripts/test-package-bundle-helpers.sh
+      - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
+        # Where selfhost stages a Linux bundle's VMM and approval helper
+        # (beside the daemon it resolves) and what a same-stamp reinstall
+        # removes: hermetic (a sourced selfhost, a scratch home), under a
+        # second. Registered in panoptest.toml too.
+        run: tools/selfhost/test-selfhost-layout.sh
       - name: ci-gate table (scripts/ci-gate-table.py)
         run: python3 scripts/ci-gate-table.py
       - name: change-filter table (scripts/ci-change-filter-table.py)
@@ -3006,7 +3305,7 @@ jobs:
     # answers run=false) and merges nothing, so there is no verdict to give;
     # skipping the job is simpler than teaching the verdict a third shape
     # whose push lanes are skipped too. A dispatch's outcome is its producers'.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios, factor-helper]
     if: always() && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -3028,7 +3327,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
             ["linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
-             "review-probe", "ios"] as $may_skip
+             "review-probe", "ios", "factor-helper"] as $may_skip
             | ["msrv"] as $not_on_pr
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip

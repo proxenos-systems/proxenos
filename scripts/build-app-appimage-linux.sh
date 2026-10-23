@@ -93,8 +93,16 @@ fi
 
 # 1. Build proxd (release). build.rs embeds the Linux base image, or copies
 #    PROXENOS_PREBUILT_BASE_IMAGE when set (skipping the podman rootfs rebuild).
+#    Then proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
+#    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
+#    Its own invocation: cargo unifies dependency features across the
+#    packages one build names, so building the two together could change the
+#    shipped proxd's dependencies. Every Linux path that ships proxd builds it
+#    alone (ci.yml's and branch-bundles.yml's bundle jobs too; #651's review).
 echo "==> building proxd (release)"
 cargo build --release -p proxenos-daemon "${UNOPT[@]}"
+echo "==> building proxenos-factor (release)"
+cargo build --release -p proxenos-factor "${UNOPT[@]}"
 
 # 2. Stage proxd as the Tauri externalBin sidecar (triple-suffixed). Tauri
 #    strips the suffix and places `proxd` beside proxenos-app in the AppImage's
@@ -178,6 +186,14 @@ if [[ -n "${PROXENOS_FIRECRACKER_VMM_DIR:-}" ]]; then
 else
     echo "build-app-appimage-linux.sh: WARNING: PROXENOS_FIRECRACKER_VMM_DIR unset — this AppImage ships no firecracker VMM" >&2
 fi
+
+# The YubiKey approval helper (gortyn/phase-7, P7-15), beside proxd for the
+# same reason as the VMM: proxd resolves a factor kind's helper beside its own
+# executable, never from PATH (decision 3), and systemd.rs copies it next to
+# the stable proxd. Not linuxdeploy'd: it links the HOST's libpcsclite.so.1,
+# the one that speaks the host's pcscd.
+echo "==> adding proxenos-factor beside proxd"
+install -m 0755 "${TARGET_DIR}/release/proxenos-factor" "${APPDIR}/usr/bin/proxenos-factor"
 
 # The AppArmor profile template for proxd (docs/future/0278). The app fills in
 # the stable proxd's path and writes it to <state_dir>/apparmor/proxd for the

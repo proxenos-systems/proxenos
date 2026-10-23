@@ -346,12 +346,14 @@ fn the_factor_fingerprint_is_the_hex_sha256_of_the_point() {
 /// in order; a new kind APPENDS here (and to `GrantDiff.swift`'s
 /// `FACTOR-COPY-REVIEWED` markers, which the tripwire checks against
 /// `FACTOR_KINDS`). Editing or reordering an existing row is the failure.
+/// gortyn/7.1 (P7-1) appended `yubikey_piv`, `pin_touch` and the six token
+/// failures after `signature_invalid`.
 #[test]
 fn the_factor_vocabularies_are_append_only() {
     let kinds: Vec<&str> = FACTOR_KINDS.iter().map(|k| k.as_str()).collect();
-    assert_eq!(kinds, ["macos_secure_enclave"]);
+    assert_eq!(kinds, ["macos_secure_enclave", "yubikey_piv"]);
     let policies: Vec<&str> = FACTOR_POLICIES.iter().map(|p| p.as_str()).collect();
-    assert_eq!(policies, ["biometry_current_set"]);
+    assert_eq!(policies, ["biometry_current_set", "pin_touch"]);
     let failures: Vec<&str> = FACTOR_FAILURES.iter().map(|f| f.as_str()).collect();
     assert_eq!(
         failures,
@@ -364,8 +366,15 @@ fn the_factor_vocabularies_are_append_only() {
             "not_matched",
             "helper_unavailable",
             "signature_invalid",
+            "token_absent",
+            "token_busy",
+            "smartcard_unavailable",
+            "pin_required",
+            "pin_wrong",
+            "pin_blocked",
         ]
     );
+    assert_eq!(FactorKind::YubikeyPiv.policy(), FactorPolicy::PinTouch);
     assert_eq!(FactorRegistration::SeatEnrolled.as_str(), "seat_enrolled");
 }
 
@@ -379,15 +388,27 @@ fn every_vocabulary_string_round_trips_and_nothing_else_parses() {
     for policy in FACTOR_POLICIES {
         assert_eq!(FactorPolicy::from_str_exact(policy.as_str()), Some(*policy));
     }
+    // gortyn/7.1 (P7-1): the inverted pin FLIPPED — `yubikey_piv` and
+    // `pin_touch` parse now; a near-miss still does not.
+    assert_eq!(
+        FactorKind::from_str_exact("yubikey_piv"),
+        Some(FactorKind::YubikeyPiv)
+    );
+    assert_eq!(
+        FactorPolicy::from_str_exact("pin_touch"),
+        Some(FactorPolicy::PinTouch)
+    );
     for bad in [
         "",
         "Macos_Secure_Enclave",
         "macos_secure_enclave ",
-        "yubikey_piv",
+        "yubikey_fido2",
+        "yubikey-piv",
     ] {
         assert_eq!(FactorKind::from_str_exact(bad), None, "{bad:?}");
     }
     assert_eq!(FactorPolicy::from_str_exact("biometry_any"), None);
+    assert_eq!(FactorPolicy::from_str_exact("pin_touch_cached"), None);
 }
 
 /// The helper may name every failure but the daemon's own verdict on its
@@ -402,6 +423,18 @@ fn the_helper_may_report_every_failure_but_signature_invalid() {
         } else {
             assert_eq!(parsed, Some(*failure));
         }
+    }
+    // P7-1: the runner maps a real `failed <token kind>` to its own value,
+    // never to `helper_unavailable` — by the exact strings a helper writes.
+    for (token, want) in [
+        ("token_absent", FactorFailure::TokenAbsent),
+        ("token_busy", FactorFailure::TokenBusy),
+        ("smartcard_unavailable", FactorFailure::SmartcardUnavailable),
+        ("pin_required", FactorFailure::PinRequired),
+        ("pin_wrong", FactorFailure::PinWrong),
+        ("pin_blocked", FactorFailure::PinBlocked),
+    ] {
+        assert_eq!(FactorFailure::from_helper(token), Some(want), "{token}");
     }
     for bad in [
         "",
@@ -459,4 +492,64 @@ fn a_cryptokit_signature_over_the_swift_built_request_verifies() {
     other_nonce[0] ^= 1;
     let other = ApprovalRequest::ssh_sign(&other_nonce, &fixture(&blob));
     assert!(!key.verify(&other, &signature));
+}
+
+/// gortyn/7.0's G1, pinned (gortyn/7.1): a YubiKey's slot-9c key signs the
+/// SAME request bytes through PIV — the helper hands the token SHA-256 of the
+/// request, and `FactorPublicKey::verify` (which hashes inside) accepts the
+/// raw r‖s, so the factor needs no wire change (decision 1). The token emits
+/// high-S in about half its signatures (G8: 21/37 on mac-dev, 24/50 on odin)
+/// and today's verify ACCEPTS the n − s twin; both arms are pinned, so a
+/// verify that starts refusing high-S fails here, and the helper's low-S
+/// normalization is what keeps the answer canonical either way.
+#[test]
+fn a_yubikey_piv_signature_over_the_request_verifies_in_both_s_forms() {
+    let text = include_str!("../vectors/approval-yubikey-piv-v1.json");
+    let vector: serde_json::Value = serde_json::from_str(text).expect("vector json");
+    let field = |k: &str| unhex(vector[k].as_str().expect("vector field"));
+    let str_field = |k: &str| vector[k].as_str().expect("vector field").to_owned();
+
+    let nonce: [u8; 32] = field("nonce_hex").try_into().expect("a 32-byte nonce");
+    let (blob, data) = (field("key_blob_hex"), field("data_hex"));
+    let (grant, sandbox) = (str_field("grant_id"), str_field("sandbox_id"));
+    let approval = SshSignApproval {
+        key_blob: &blob,
+        data: &data,
+        flags: u32::try_from(vector["flags"].as_u64().expect("flags")).expect("u32"),
+        grant_id: &grant,
+        sandbox_id: &sandbox,
+    };
+    let request = ApprovalRequest::ssh_sign(&nonce, &approval);
+    assert_eq!(request.as_bytes(), field("request_hex").as_slice());
+    assert_eq!(
+        Sha256::digest(request.as_bytes()).as_slice(),
+        field("request_sha256_hex").as_slice(),
+        "the digest the token signed"
+    );
+
+    let low = field("signature_hex");
+    let high = field("signature_high_s_hex");
+    // The token's DER, converted to raw r‖s, is the low-S form here; the twin
+    // normalizes back to it.
+    let der = Signature::from_der(&field("signature_der_hex")).expect("the token's DER");
+    assert_eq!(der.to_bytes().as_slice(), low.as_slice());
+    let high_sig = Signature::from_slice(&high).expect("a raw r‖s");
+    assert_eq!(
+        high_sig.normalize_s().map(|s| s.to_bytes().to_vec()),
+        Some(low.clone())
+    );
+    assert!(
+        der.normalize_s().is_none(),
+        "the recorded form is already low-S"
+    );
+
+    let key = FactorPublicKey::from_sec1(&field("public_key_hex")).expect("GET METADATA's key");
+    assert!(key.verify(&request, &low), "low-S");
+    assert!(key.verify(&request, &high), "high-S (G8: accepted today)");
+
+    let mut other_nonce = nonce;
+    other_nonce[0] ^= 1;
+    let other = ApprovalRequest::ssh_sign(&other_nonce, &approval);
+    assert!(!key.verify(&other, &low));
+    assert!(!key.verify(&other, &high));
 }

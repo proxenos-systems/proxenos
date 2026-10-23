@@ -1,0 +1,15 @@
+{
+ "note": "gortyn/7.0 G1 (the record's run, harness head a1c449a3, 2026-10-13T21:47:01Z, mac-dev): a YubiKey 5 NFC (serial 39070350, fw 5.8.0) slot-9c key (ECCP256, PIN ALWAYS, touch ALWAYS, generated on the token) signed SHA-256(request) through raw PC/SC GENERAL AUTHENTICATE, with the operator's touch. Copied from docs/prds/gortyn/results/transcripts/M7.0-g1-vector.txt. signature_hex is the token's DER as raw r||s, low-S (the token emitted low-S this run); signature_high_s_hex is its n - s twin.",
+ "nonce_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+ "key_blob_hex": "0000000b7373682d65643235353139000000205a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+ "data_hex": "676f7274796e2f372e302047313a20746865206279746573207468652073736820636c69656e742061736b656420746865206167656e7420746f207369676e",
+ "flags": 0,
+ "grant_id": "g7-0-spike-grant",
+ "sandbox_id": "g7-0-spike-sandbox",
+ "request_hex": "70726f78656e6f732d617070726f76616c2d76310000000000000000087373682d7369676e000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f4ee6f8515170e090669387ae3f7fd9f109a47ba2be609bb7225ad7e5759d6ff3",
+ "request_sha256_hex": "d82c409b99d0bc6ae4410ec33e7a384a7092cdd0cba687e1bfacbe2afe8013b1",
+ "public_key_hex": "0433ce403c1e60c661e234ac8925785cd65b3a7a2df9abbbc2fa586314c5f6107af33c58b180a1685ed856a92466b8395d07113dee8cfd4ad49483522412214be2",
+ "signature_der_hex": "30450221009a99c24febac6fa4a9047422d4ddf37d7c719f60f75697909e60e9ed0b551635022048e9e5be86fca86e083719833d5ff91861a0650fc78f59d07f349ebca18cfaf5",
+ "signature_hex": "9a99c24febac6fa4a9047422d4ddf37d7c719f60f75697909e60e9ed0b55163548e9e5be86fca86e083719833d5ff91861a0650fc78f59d07f349ebca18cfaf5",
+ "signature_high_s_hex": "9a99c24febac6fa4a9047422d4ddf37d7c719f60f75697909e60e9ed0b551635b7161a4079035792f7c8e67cc2a006e75b46959ddf8844b474852c065ad62a5c"
+}
