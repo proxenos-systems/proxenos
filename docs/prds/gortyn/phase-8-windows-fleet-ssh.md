@@ -1506,8 +1506,9 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
     and run 2 odin's, once each, both read right in runs 3–5 and untraced
     (`owed/phase-8/06`).
   - (5) Clause 2: every lane green on the accepted head, CI run
-    `<the PR's run>`; kinds 61 (the "60" above is stale), no new tag (the
-    phase's proto change is two appended reason strings).
+    `39902256398` on `91868a45` (#733, 16 lanes); kinds 61 (the "60" above
+    is stale), no new tag (the phase's proto change is two appended reason
+    strings).
 
   Deviation (operator ruling 2026-10-22): only mjolnir ran the head.
   mac-dev and odin-dev ran `d519ce7` (gortyn/7.5-close, not an ancestor of
