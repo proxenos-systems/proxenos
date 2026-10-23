@@ -73,10 +73,18 @@
 # Its parse:
 #  33. a Latin-1 byte in the commit's author, the hook
 #      in a UTF-8 locale                                → blocked, named (the awk runs
-#      in the C locale: macOS awk under UTF-8 dies on that record)
+#      in the C locale: macOS awk under UTF-8 dies on that record; where this
+#      host's awk reads the byte, or en_US.UTF-8 is missing, the row says it
+#      does not discriminate here)
 #  34. the parse fails (an awk that exits 2)            → passes, with a loud SKIP
+#  36. the parse fails having named one (an awk that
+#      prints a name, then exits 2)                     → blocked, the refusal says
+#      the list may be incomplete
 #  35. the walk fails (a signed tip whose parent object
 #      is gone), naming no one                          → passes, with a loud SKIP
+#      (the object must be loose: g() turns automatic repacks off, and the row
+#      fails as an instrument problem if the object is still readable once
+#      deleted)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -91,8 +99,13 @@ repo="$root/repo"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 ssh-keygen -q -t ed25519 -N '' -C pre-push-table -f "$root/key"
+# No automatic repack may pack the loose object row 35 deletes: gc.auto=0 stops
+# gc's, and maintenance.auto=false stops the run a commit starts, which on git
+# 2.54 is a geometric repack that gc.auto=0 does not stop (measured
+# 2026-10-23). A -c here overrides one inherited through GIT_CONFIG_PARAMETERS.
 g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=true \
-        -c gpg.format=ssh -c user.signingkey="$root/key" "$@"; }
+        -c gpg.format=ssh -c user.signingkey="$root/key" \
+        -c gc.auto=0 -c maintenance.auto=false "$@"; }
 
 # The launchd lane's host: files in $root decide what the shims answer.
 shims="$root/bin"
@@ -269,7 +282,7 @@ row "21 … named with its subject, the porcelain fix given" yes \
      && grep -qF -- "why there is no one-line recipe here: owed/release-readiness/t9/21." "$root/out" \
      && grep -qF -- "Never 'git commit-tree' + 'update-ref': plumbing skips signing and the commit-msg hook." "$root/out" \
      && grep -qF -- "One already pushed reads as new until this clone fetches it: 'git fetch' first." "$root/out" \
-     && ! grep -qF -- "git rebase" "$root/out" && echo yes || echo no)"
+     && ! grep -qF -- "git rebase" "$root/out" && ! grep -qF -- "failed partway" "$root/out" && echo yes || echo no)"
 row "22 its signed twin, no allowedSignersFile → passes" 0 "$(run_hook "$signed")"
 row "22 … while %G? reads N for it (the premise)" N \
   "$(g log -1 --format=%G? "$signed" 2>/dev/null)"
@@ -327,7 +340,16 @@ remote_tip="$base"
 lat="$(printf '%s\n' "tree $(g rev-parse "$signed^{tree}")" "parent $base" \
   "author Jos$(printf '\351') <j@t> 1700000000 +0000" "committer t <t@t> 1700000000 +0000" \
   "" "a Latin-1 byte in its author" | g hash-object -t commit -w --stdin)"
-row "33 a Latin-1 byte in its author, a UTF-8 locale → blocked" 1 \
+# The row discriminates only where awk dies on that byte in en_US.UTF-8, as
+# macOS awk does on a regex match. mawk and gawk read it, and a host without
+# the locale runs awk in C, so there the row says it does not discriminate.
+why=""
+if ! grep -qixE 'en_US\.utf-?8' <<<"$(locale -a 2>/dev/null)"; then
+  why=" (not discriminating here: en_US.UTF-8 is not installed)"
+elif printf 'Jos\351\n' | LC_ALL=en_US.UTF-8 awk '/^gpgsig/' >/dev/null 2>&1; then
+  why=" (not discriminating here: this awk reads the byte in en_US.UTF-8)"
+fi
+row "33 a Latin-1 byte in its author, a UTF-8 locale → blocked$why" 1 \
   "$(export LC_ALL=en_US.UTF-8; run_hook "$lat")"
 row "33 … named" yes "$(grep -q "${lat:0:12} a Latin-1 byte in its author" "$root/out" && echo yes || echo no)"
 # The parse fails: an awk that exits 2 (a missing one exits 127).
@@ -336,21 +358,35 @@ row "34 the parse fails (an awk that exits 2) → passes" 0 "$(run_hook "$unsign
 row "34 … with a loud SKIP" yes \
   "$(grep -qF "SKIPPED the signature check — the commit walk or its parse failed (above)." "$root/out" \
      && echo yes || echo no)"
+# … having named one first, as an awk does when the walk dies partway.
+printf '#!/bin/sh\necho "            0123456789ab named before the failure"\nexit 2\n' >"$shims/awk"
+row "36 the parse fails having named one → blocked" 1 "$(run_hook "$unsigned")"
+row "36 … the refusal says the list may be incomplete" yes \
+  "$(grep -q "0123456789ab named before the failure" "$root/out" \
+     && grep -qF "The commit walk or its parse failed partway (above), so this list may be incomplete," "$root/out" \
+     && grep -qF "and its last entry may be a commit the walk could not read." "$root/out" \
+     && ! grep -q "SKIPPED the signature check" "$root/out" && echo yes || echo no)"
 rm -f "$shims/awk"
 # The walk fails, naming no one: a signed tip whose parent object is gone (the
 # last row, since it breaks this repo's history).
 g checkout -q -b gone "$base"
 lost="$(note "signed, its object about to go" gone.txt)"
 kept="$(note "signed, over the lost one" gone.txt)"
+# -f: git writes loose objects read-only, so a plain rm would ask on a terminal.
 rm -f "$repo/.git/objects/${lost:0:2}/${lost:2}"
-row "35 the walk fails (a parent object gone) → passes" 0 "$(run_hook "$kept")"
-row "35 … with a loud SKIP" yes \
-  "$(grep -qF "SKIPPED the signature check — the commit walk or its parse failed (above)." "$root/out" \
-     && echo yes || echo no)"
+if ! g cat-file -e "$lost" 2>/dev/null; then
+  row "35 the walk fails (a parent object gone) → passes" 0 "$(run_hook "$kept")"
+  row "35 … with a loud SKIP" yes \
+    "$(grep -qF "SKIPPED the signature check — the commit walk or its parse failed (above)." "$root/out" \
+       && echo yes || echo no)"
+else
+  echo "FAIL 35: the instrument, not the hook: ${lost:0:12} is still readable (packed?), so the row cannot take it away"
+  fail=1
+fi
 g checkout -q main
 
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (36 rows)"
+((fail == 0)) && echo "pre-push-table: OK (37 rows)"
 exit "$fail"

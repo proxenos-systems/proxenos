@@ -59,7 +59,7 @@ the unsigned pair.
   `git log --format='%h %G?' <base>..HEAD` must show no `N`. That is the pusher's own check, and
   it holds only on a host whose config can verify: with `gpg.ssh.allowedSignersFile` unset, a
   signed commit reads `N` too.
-- **The pre-push hook's `signatures` lane** (the signed-commits PR, rows 21–35 of
+- **The pre-push hook's `signatures` lane** (the signed-commits PR, rows 21–36 of
   `.githooks/pre-push-table.sh`). Each commit a push adds that no remote-tracking ref holds
   (nor, for an updated ref, its old remote tip) must carry a `gpgsig` header. A commit without
   one (what `%G?` reports as `N`) blocks the push. The refusal names it and gives
@@ -104,4 +104,8 @@ it: the ruleset, main's classic requirement and the lane are already live.
   measurements are in its commit log.
 - A ruleset that requires signatures on tag pushes too (target: tag), which only the operator can
   decide.
+- Scope the lane's exclusion to the pushed remote when it is origin (`--not --remotes=origin`), so
+  that an origin push judges a commit only another remote's ref holds. It would refuse a commit the
+  server holds only under `refs/pull/*` that this clone holds only under another remote's ref, with
+  `--no-verify` the only way out.
 - Accept the residual as stated.
