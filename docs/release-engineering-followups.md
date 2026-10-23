@@ -530,15 +530,12 @@ links here rather than carrying the detail inline.
     "GH013 … Commits must have verified signatures. Found 1 violation".
   - The branch was deleted.
 
-  The pre-push hook's `signatures` lane refuses the same commit before it
-  leaves the clone. It checks only that a signature is present, as a
-  `gpgsig` header (a commit without one is what `%G?` reports as `N`), and
-  leaves verification to this ruleset. There is no CI job, since the
-  ruleset already covers every branch.
+  There is no local pre-push check and no CI job: the ruleset refuses an
+  unsigned commit on every branch at push time, and the fix is to sign it
+  and push again (a local check was built and dropped, owed t9/21).
   **Rollback**: set its `enforcement` to `disabled`; never delete it, so its
   id and config survive for the re-enable. `main` then still requires
-  signatures through classic protection, while every other branch has only
-  the local lane, which `git push --no-verify` skips.
+  signatures through classic protection; every other branch has no check.
   **Owed**: the first merge-queue landing under the ruleset. None has
   happened yet: #619 landed at 10:13:13Z, 41 s before the ruleset was
   created. The queue's merge commits are GitHub-signed and verify `valid`

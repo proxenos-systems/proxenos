@@ -59,38 +59,26 @@ the unsigned pair.
   `git log --format='%h %G?' <base>..HEAD` must show no `N`. That is the pusher's own check, and
   it holds only on a host whose config can verify: with `gpg.ssh.allowedSignersFile` unset, a
   signed commit reads `N` too.
-- **The pre-push hook's `signatures` lane** (the signed-commits PR, rows 21–36 of
-  `.githooks/pre-push-table.sh`). Each commit a push adds that no remote-tracking ref holds
-  (nor, for an updated ref, its old remote tip) must carry a `gpgsig` header. A commit without
-  one (what `%G?` reports as `N`) blocks the push. The refusal names it and gives
-  `git commit --amend -S` for the newest commit; for an older one it warns that a rebase across
-  a merge of main can copy main's commits, and gives no one-line recipe (see Candidate fixes).
-  The lane tests presence only, and the ruleset verifies. It does not use `%G?` itself, because
-  on a host that cannot run the verifier, `%G?` reads `N` for a signed commit too. Two such
-  hosts: SSH signing with `gpg.ssh.allowedSignersFile` unset, and OpenPGP with no `gpg` (both
-  measured 2026-10-23). This is a host-config fact, not universal: mac-dev sets the file and
-  reads `G`. No CI job: the ruleset already enforces on every branch.
+- **No local pre-push check** (operator, 2026-10-23). The signed-commits PR built one (a
+  `signatures` lane in `.githooks/pre-push`, rows 21–36 of its table), then removed it before
+  merge: it only made the server's refusal happen earlier, on the pusher's clone, and the fix
+  either way is the same (sign the commit, push again). It was not worth its complexity (an awk
+  walk with locale and partial-failure handling, and three wrong attempts at re-sign advice). The
+  code is in the PR's history: `git show 165385b3:.githooks/pre-push`.
 
 ## The residual
 
 - The ruleset does not evaluate ancestry (the drill), so history that already holds an unsigned
   commit still pushes. That is how `main` keeps the pair.
-- A ruleset set to `disabled` (its rollback) reopens the server side. The local lane then
-  remains, and `git push --no-verify` skips it, along with every other pre-push lane.
-- The local lane checks presence, not validity: a commit with a bad signature passes it, and the
-  ruleset refuses it.
-- The local lane leaves out whatever a remote-tracking ref holds, so a commit held only by another
-  remote's ref, or by one the server has since deleted and this clone has not pruned, passes it;
-  the ruleset is expected to refuse it if it is unsigned (assumed from the drill, not drilled for
-  this case).
-- The ruleset (target: branch) never judges a tag push; the local lane judges one anyway, stricter
-  on purpose, so only a tag push made with `--no-verify` carries an unsigned commit in unjudged.
+- A ruleset set to `disabled` (its rollback) reopens every branch but `main`, which classic
+  protection still guards. Nothing local stands in for it.
+- The ruleset (target: branch) never judges a tag push, so a tag can carry an unsigned commit in.
 - The signed twins are not durable (the audit note).
 
 ## Bounds
 
 T9's RELEASE triage (the track's close) owns this item and rules its fate. Nothing here waits on
-it: the ruleset, main's classic requirement and the lane are already live.
+it: the ruleset and main's classic requirement are already live.
 
 ## Candidate fixes
 
@@ -99,13 +87,9 @@ it: the ruleset, main's classic requirement and the lane are already live.
   mechanism) keeps it out while the ruleset enforces.
 - Keep the signed twins under a ref on GitHub (a tag, say), so the audit note stays checkable
   after a gc of the operator's clone.
-- An automated re-sign recipe in the refusal, measured safe across the merge-of-main shapes. Three
-  attempts at re-sign advice in the signed-commits PR were wrong, each in a merge-of-main edge; the
-  measurements are in its commit log.
+- A local pre-push check, for an earlier failure than the server's. Built and removed in the
+  signed-commits PR (above); its code and measurements, including why `%G?` can read `N` for a
+  signed commit on a host that cannot verify, are in that PR's commit log.
 - A ruleset that requires signatures on tag pushes too (target: tag), which only the operator can
   decide.
-- Scope the lane's exclusion to the pushed remote when it is origin (`--not --remotes=origin`), so
-  that an origin push judges a commit only another remote's ref holds. It would refuse a commit the
-  server holds only under `refs/pull/*` that this clone holds only under another remote's ref, with
-  `--no-verify` the only way out.
 - Accept the residual as stated.
