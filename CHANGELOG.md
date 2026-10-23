@@ -11,6 +11,102 @@ There is no Unreleased section. The commit that bumps the workspace version
 runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
 the fragments under a new `## <version> — <date>` heading with their PR links.
 
+## 0.31.0 — 2026-10-23
+
+### Added
+
+- **On Windows, `ssh_agent_forward_seat` opens the host agent door, and
+  `proxenos-ssh enable --identity-agent` points OpenSSH at it.** The door is
+  the pipe `\\.\pipe\proxenos-agent`; `enable` writes it as
+  `IdentityAgent "//./pipe/proxenos-agent"`.
+  `enable` says on success that the pipe was found by name only, its owner
+  not checked. A non-default `--pipe` goes into both hooks as
+  `//./pipe/<name>` too (OpenSSH's KnownHostsCommand parser folds `\\`), and
+  a `--pipe` that is not a local pipe path is refused by `enable` and by both
+  hooks. So is a pipe name Windows would open under another name: a `/` in
+  it (with its `.` and `..` segments) or a trailing dot or space; every
+  client that dials proxd or the HCS helper refuses such a name before
+  opening anything. A proxd started with `ssh_agent_forward_seat` unset WARNs when
+  another process holds the door's pipe name, since a leftover
+  `IdentityAgent` line would send it your `.mesh` agent requests.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+
+### Changed
+
+- **A grant-set file proxd cannot read while it runs is now recorded.** On a
+  poll, a file that is there but was not read keeps the installed set as
+  before, and now also logs a warning and appends `grant.set_rejected` with
+  the new reason `custody_refused` (Windows: the file, or its directory, is
+  owned by, or grants, another account) or `read_failed` (any other failed read, such as
+  permissions on macOS or Linux, or on Windows a file another program still
+  holds open or locked at a second poll), once per refused file and again
+  when the file changes, rather than every poll. A revocation copied in
+  unreadable no longer goes unnoticed until the next restart refuses.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+- **proxd now refuses to start when its mesh snapshot or grant set exists
+  but cannot be read**, on every platform; only an absent file still means
+  "none yet". On Windows, a file another process holds open is retried for
+  about a second first.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+- **On Windows, `ssh_agent_socket` takes a named pipe.** Set it to
+  `\\.\pipe\openssh-ssh-agent`; any other configured shape now refuses
+  startup, and an inherited non-pipe `SSH_AUTH_SOCK` (Git Bash's) is
+  ignored instead of refusing it. A configured pipe name Windows would
+  rewrite before opening it (a `/`, or a trailing dot or space) refuses
+  startup too, since it can reach a pipe on another machine; and an agent
+  pipe whose open stalls answers as unavailable after about two seconds
+  instead of holding the request, and holds proxd's exit for at most that
+  long. An agent pipe that exists but refuses proxd's account (as when
+  another account holds its name) is warned once, not only at startup.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+- **On Windows, `[mesh] serve_agent = true` now serves `proxenos/agent/1`
+  instead of refusing startup.** Name the agent with a top-level
+  `ssh_agent_socket = '\\.\pipe\openssh-ssh-agent'`; a peer is still refused
+  unless a signed grant names it. It refuses from a network logon (an SSH
+  session), where the agent signs nothing. proxd now refuses a state
+  directory granting anyone but its account and SYSTEM, or whose DACL is not
+  protected with both entries inherited by files and subfolders at every
+  depth, and refuses a `state.db`, its `-wal`, `-shm` or `-journal` file or
+  `config.toml` granting anyone else (`config.toml` judged on the handle it
+  is read through, before startup uses it); a directory it creates is set
+  that way, and an existing one is migrated by hand. It refuses the same of
+  the mesh root, snapshot and grant set and the directory holding each (at
+  startup by not starting, at a later poll by keeping the installed set,
+  with a WARN), and of `ssh\host-pins` (the pin read fails). Copy mesh files
+  into place: a move keeps the old DACL. An `ssh\host-pins` an elevated
+  proxd wrote is now refused; reset it with
+  `icacls <state>\ssh\host-pins /reset`. A configured path whose
+  directories are all absent is judged by its first existing ancestor, and
+  refuses startup if that grants anyone else (a drive root).
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+- **On Windows, `[mesh].ssh_host_keys_dir` absent now means
+  `C:\ProgramData\ssh`, and the exposure scanner checks Windows seats.** The
+  loopback-sshd runbook gains a Windows section with a dead-man script; the
+  Windows known_hosts defaults have no reader yet.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+
+### Fixed
+
+- **Linux: proxd creates the YubiKey factors directory.** On a fresh seat
+  proxd makes `<state_dir>/approval/factors`, owner-only, when it starts, so
+  the runbook's `mkdir` step is needed only where the directory is missing. `enroll`
+  still refuses a directory that group or others can write to.
+  ([#735](https://github.com/proxenos-systems/proxenos/pull/735))
+- **On Windows, another local account can no longer stand in for proxd's
+  pipe.** Its clients (`proxenos-ssh`'s `.mesh` hooks included) refuse a pipe
+  that any account but LocalSystem or their own serves, naming that account
+  (so proxd refuses an HCS helper service installed under an `--account`
+  other than LocalSystem; a helper run in an elevated console by proxd's own
+  user owns its pipe as that user and is still reached); and the pipe no
+  longer frees its name for a moment after a failed client connect or a
+  cancelled accept, nor drops a client that connected as an accept was
+  cancelled. A pipe that cannot stand up its next instance retries every
+  100 ms with one warning, instead of spinning a core and logging a warning
+  per attempt. If the host agent door's accept loop ever ends while proxd
+  is running, proxd logs an error and shuts down (exiting non-zero) rather
+  than keep serving with the door's pipe name free for another process.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
+
 ## 0.30.0 — 2026-10-22
 
 ### Added

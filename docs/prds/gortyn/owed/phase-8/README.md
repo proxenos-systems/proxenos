@@ -1,6 +1,7 @@
 # owed/gortyn/phase-8 — owed items
 
-> **Phase:** Open
+> **Phase:** Closed
+> **Closed-at:** 0.31.0
 
 <!-- tracker:index:begin -->
 
