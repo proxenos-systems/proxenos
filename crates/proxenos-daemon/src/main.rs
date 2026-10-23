@@ -232,16 +232,22 @@ async fn main() -> anyhow::Result<()> {
     let approval_helpers = approval::runner::resolve_helpers();
     #[cfg(not(unix))]
     let approval_helpers = approval::Helpers::default();
+
+    let store = Store::open(&state_dir)
+        .await
+        .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // owed/gortyn/phase-7/01: the factors directory, made in the state
+    // directory `Store::open` just made, so the startup line's read below
+    // already sees it on a fresh seat.
+    #[cfg(target_os = "linux")]
+    approval::enrollment::ensure_factors_dir(&state_dir);
     approval::log_startup(
         &approval_settings,
         &state_dir,
         &approval_helpers,
         grant_settings.posture,
     );
-
-    let store = Store::open(&state_dir)
-        .await
-        .with_context(|| format!("open store at {}", state_dir.display()))?;
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to
@@ -2501,6 +2507,28 @@ mod nofile_tests {
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
         assert!(raise < store && raise < bind);
+    }
+
+    /// owed/gortyn/phase-7/01: the factors directory is made after
+    /// `Store::open` (which makes the state directory it lives in; before it,
+    /// a fresh seat's mkdir fails and only WARNs) and before the approval
+    /// startup line (whose read then sees it), on Linux only.
+    #[test]
+    fn main_makes_the_factors_directory_after_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let ensure = body
+            .find("\n    approval::enrollment::ensure_factors_dir(&state_dir);")
+            .expect("main must make the factors directory");
+        assert!(
+            body[..ensure].ends_with("#[cfg(target_os = \"linux\")]"),
+            "the call is gated to Linux"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let line = body
+            .find("approval::log_startup(")
+            .expect("main logs the approval startup line");
+        assert!(store < ensure && ensure < line);
     }
 }
 

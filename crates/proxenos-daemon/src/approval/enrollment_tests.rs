@@ -882,3 +882,91 @@ fn the_read_refuses_an_agreeing_file_whose_attestation_is_refused() {
     });
     assert!(parse(&v2_name(t.serial, "9c"), &at_5_3).is_ok());
 }
+
+/// owed/gortyn/phase-7/01: proxd makes the factors directory at startup. A
+/// fresh state directory gets `approval/` and `approval/factors/`, with no
+/// group or other bits, and proxd's own read accepts the directory (nothing
+/// rejected); a second call changes nothing; an existing `approval/` keeps its
+/// mode; a path that cannot be made (here `approval` is a file, so `factors`
+/// cannot be) is a WARN naming it; and an absent state directory is never
+/// made here (that is `Store::open`'s), only warned of. (A narrowing mode
+/// splice, 0600, shows under any umask; a widening one, 0777, only under a
+/// umask that lets group or other bits through, 022 included.)
+#[test]
+fn startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot() {
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let warned = |state: &Path| {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        {
+            let _guard = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .without_time()
+                    .with_ansi(false)
+                    .with_writer(log.reopen().unwrap())
+                    .finish(),
+            );
+            ensure_factors_dir(state);
+        }
+        std::fs::read_to_string(log.path()).unwrap()
+    };
+
+    let state = tempfile::tempdir().unwrap();
+    assert_eq!(warned(state.path()), "");
+    let factors = factors_dir(state.path());
+    // Owner rwx, no group or other bits: the owner bits hold under any
+    // umask that leaves the owner alone; the rest is what 0700 asks for.
+    for dir in [&state.path().join("approval"), &factors] {
+        assert_eq!(mode(dir) & 0o700, 0o700, "{dir:?}");
+        assert_eq!(mode(dir) & 0o077, 0, "{dir:?}");
+    }
+    let read = read_enrolled(&factors, uid());
+    assert!(read.factors.is_empty() && read.rejected.is_empty());
+    ensure_factors_dir(state.path());
+    assert_eq!(std::fs::read_dir(&factors).unwrap().count(), 0);
+
+    let state = tempfile::tempdir().unwrap();
+    let approval = state.path().join("approval");
+    std::fs::create_dir(&approval).unwrap();
+    std::fs::set_permissions(&approval, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ensure_factors_dir(state.path());
+    assert_eq!(
+        mode(&approval),
+        0o755,
+        "an existing approval/ keeps its mode"
+    );
+    let factors = factors_dir(state.path());
+    assert_eq!(mode(&factors) & 0o700, 0o700);
+    assert_eq!(mode(&factors) & 0o077, 0);
+
+    for (state, blocked) in [
+        // `approval` a file: `factors` cannot be made under it.
+        (tempfile::tempdir().unwrap(), true),
+        // No state directory at all: `approval` cannot be made.
+        (tempfile::tempdir().unwrap(), false),
+    ] {
+        let state_dir = if blocked {
+            std::fs::write(state.path().join("approval"), "").unwrap();
+            state.path().to_path_buf()
+        } else {
+            state.path().join("absent")
+        };
+        let failed = if blocked {
+            factors_dir(&state_dir)
+        } else {
+            state_dir.join("approval")
+        };
+        let text = warned(&state_dir);
+        assert!(
+            text.contains(" WARN ")
+                && text.contains("could not create the factors directory")
+                && text.contains(&format!("path={}", failed.display())),
+            "{text:?}"
+        );
+        if !blocked {
+            assert!(
+                !state_dir.exists(),
+                "the state directory is never made here"
+            );
+        }
+    }
+}

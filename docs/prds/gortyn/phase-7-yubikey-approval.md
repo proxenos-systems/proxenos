@@ -2141,6 +2141,11 @@ P7-20…P7-22 shipped at 7.4 and are closed here):*
   remove it before rolling back below 0.30.0, which refuses the key at startup (the
   runbook's section).
 
+  *Amended 2026-10-22 (after the close):* `owed/gortyn/phase-7/01` is Fixed by #735, a
+  patch ahead of the next close. After #734's review withdrew candidate 1 (`enroll`
+  creating the directory), the operator ruled that proxd on Linux creates it at startup
+  (operator ruling, 2026-10-22).
+
 *Amended 2026-10-22 (gortyn/7.5):*
 - **P7-16:** the production pin is now `the_production_selection_is_live_after_the_review`
   (`SELECTION = Live`, `64bf554d`). The M7.3 pin it replaces is superseded by gortyn/7.5
