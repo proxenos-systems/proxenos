@@ -57,6 +57,25 @@
 #  24. the unsigned commit behind a signed tip          → blocked
 #  25. … with that commit already on origin/main        → passes
 #  26. two refs pushed, the unsigned commit the SECOND  → blocked
+# Its scope: what neither an updated ref's old remote tip nor any
+# remote-tracking ref holds (the unsigned commit pushed before the ruleset, as
+# main's two were):
+#  27. an update whose old remote tip holds it, no
+#      remote-tracking ref                              → passes
+#  28. a NEW branch cut from a remote-tracking ref that
+#      holds it                                         → passes
+#  29. … with an unsigned commit on top                 → blocked, only that one named
+#  30. two refs over the unsigned commit                → blocked, named ONCE
+#  31. an annotated tag at the unsigned commit          → blocked, the commit named:
+#      stricter than the server, on purpose (the ruleset never judges a tag push)
+#  32. a new branch, no remote-tracking ref at all      → passes, with a loud SKIP
+# Its parse:
+#  33. a Latin-1 byte in the commit's author, the hook
+#      in a UTF-8 locale                                → blocked, named (the awk runs
+#      in the C locale: macOS awk under UTF-8 dies on that record)
+#  34. the parse fails (an awk that exits 2)            → passes, with a loud SKIP
+#  35. the walk fails (a signed tip whose parent object
+#      is gone), naming no one                          → passes, with a loud SKIP
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -100,6 +119,8 @@ EOF
 echo 0 >"$repo/verdict"
 g add -A && g commit -qm base
 base="$(g rev-parse HEAD)"
+zero=0000000000000000000000000000000000000000
+remote_tip="$base"   # the remote's tip for each pushed ref; $zero: a ref new to it
 
 commit_with() { # $1 verdict, $2 record file name → prints the new sha
   echo "$1" >"$repo/verdict"
@@ -109,7 +130,7 @@ commit_with() { # $1 verdict, $2 record file name → prints the new sha
 
 run_hook() { # $@ the pushed refs' tip shas, one stdin line each → the hook's exit status
   local rc=0 sha lines=""
-  for sha in "$@"; do lines+="refs/heads/x $sha refs/heads/x $base"$'\n'; done
+  for sha in "$@"; do lines+="refs/heads/x $sha refs/heads/x $remote_tip"$'\n'; done
   (cd "$repo" && printf '%s' "$lines" | bash "$hook" origin unused >"$root/out" 2>&1) || rc=$?
   echo "$rc"
 }
@@ -241,11 +262,12 @@ unsigned="$(g commit-tree "$(g rev-parse "$signed^{tree}")" -p "$base" \
 row "21 a commit-tree commit (no signature) → blocked" 1 "$(run_hook "$unsigned")"
 row "21 … named with its subject, the porcelain fix given" yes \
   "$(grep -q "${unsigned:0:12} recommitted by plumbing" "$root/out" \
+     && grep -qF -- "refuses these too on a branch push (it never judges a tag push):" "$root/out" \
      && grep -qF -- "'git commit --amend -S' when it is your" "$root/out" \
      && grep -qF -- "newest commit. An older one needs a rebase, and a rebase across a merge of main can copy main's commits;" "$root/out" \
      && grep -qF -- "why there is no one-line recipe here: owed/release-readiness/t9/21." "$root/out" \
      && grep -qF -- "Never 'git commit-tree' + 'update-ref': plumbing skips signing and the commit-msg hook." "$root/out" \
-     && grep -qF -- "against a stale origin/main: 'git fetch' first." "$root/out" \
+     && grep -qF -- "One already pushed reads as new until this clone fetches it: 'git fetch' first." "$root/out" \
      && ! grep -qF -- "git rebase" "$root/out" && echo yes || echo no)"
 row "22 its signed twin, no allowedSignersFile → passes" 0 "$(run_hook "$signed")"
 # A signature nobody here can check, as GitHub's web-flow merges read `E`.
@@ -262,10 +284,68 @@ g update-ref refs/remotes/origin/main "$unsigned"   # as main's two are, by deci
 row "25 that commit already on origin/main → passes" 0 "$(run_hook "$over")"
 g update-ref -d refs/remotes/origin/main
 row "26 two refs pushed, the unsigned commit the SECOND → blocked" 1 "$(run_hook "$signed" "$unsigned")"
+
+# The lane's scope, with the unsigned commit already on the server.
+remote_tip="$unsigned"
+row "27 an update whose old remote tip holds it → passes" 0 "$(run_hook "$over")"
+remote_tip=$zero
+g update-ref refs/remotes/origin/main "$base"
+g update-ref refs/remotes/origin/pushed "$over"
+g checkout -q -b cut "$over"
+cut="$(note "signed, on a branch cut from a pushed one" sig.txt)"
+row "28 a new branch cut from a pushed branch that holds it → passes" 0 "$(run_hook "$cut")"
+plumbed="$(g commit-tree "$(g rev-parse "$cut^{tree}")" -p "$cut" -m "plumbing on the new branch")"
+row "29 … with an unsigned commit on top → blocked" 1 "$(run_hook "$plumbed")"
+row "29 … only that one named" yes \
+  "$(grep -q "${plumbed:0:12} plumbing on the new branch" "$root/out" \
+     && ! grep -q "${unsigned:0:12}" "$root/out" && echo yes || echo no)"
+g update-ref -d refs/remotes/origin/pushed
+row "30 two refs over the unsigned commit → blocked" 1 "$(run_hook "$over" "$cut")"
+row "30 … named once" 1 "$(grep -c "${unsigned:0:12} recommitted by plumbing" "$root/out")"
+g -c tag.gpgSign=false tag -a -m "a tag" unsigned-tag "$unsigned"
+row "31 an annotated tag at the unsigned commit → blocked (stricter than the server, on purpose)" 1 \
+  "$(run_hook "$(g rev-parse unsigned-tag)")"
+row "31 … the commit named" yes \
+  "$(grep -q "${unsigned:0:12} recommitted by plumbing" "$root/out" && echo yes || echo no)"
+g update-ref -d refs/remotes/origin/main
+# With no remote-tracking ref every lane runs unscoped, so win needs a gate.sh.
+printf '#!/bin/sh\nexit 0\n' >"$repo/scripts/gate.sh"; chmod +x "$repo/scripts/gate.sh"
+row "32 a new branch, no remote-tracking ref at all → passes" 0 "$(run_hook "$unsigned")"
+row "32 … with a loud SKIP" yes \
+  "$(grep -qF "SKIPPED the signature check at ${unsigned:0:12} — no remote-tracking ref to scope against." "$root/out" \
+     && ! grep -q "NO signature" "$root/out" && echo yes || echo no)"
+rm -f "$repo/scripts/gate.sh"
+remote_tip="$base"
+
+# The lane's parse. A header byte that is not UTF-8 (git's own commands repair
+# one; hash-object and other tools do not), with the hook in a UTF-8 locale:
+lat="$(printf '%s\n' "tree $(g rev-parse "$signed^{tree}")" "parent $base" \
+  "author Jos$(printf '\351') <j@t> 1700000000 +0000" "committer t <t@t> 1700000000 +0000" \
+  "" "a Latin-1 byte in its author" | g hash-object -t commit -w --stdin)"
+row "33 a Latin-1 byte in its author, a UTF-8 locale → blocked" 1 \
+  "$(export LC_ALL=en_US.UTF-8; run_hook "$lat")"
+row "33 … named" yes "$(grep -q "${lat:0:12} a Latin-1 byte in its author" "$root/out" && echo yes || echo no)"
+# The parse fails: an awk that exits 2 (a missing one exits 127).
+printf '#!/bin/sh\nexit 2\n' >"$shims/awk"; chmod +x "$shims/awk"
+row "34 the parse fails (an awk that exits 2) → passes" 0 "$(run_hook "$unsigned")"
+row "34 … with a loud SKIP" yes \
+  "$(grep -qF "SKIPPED the signature check — the commit walk or its parse failed (above)." "$root/out" \
+     && echo yes || echo no)"
+rm -f "$shims/awk"
+# The walk fails, naming no one: a signed tip whose parent object is gone (the
+# last row, since it breaks this repo's history).
+g checkout -q -b gone "$base"
+lost="$(note "signed, its object about to go" gone.txt)"
+kept="$(note "signed, over the lost one" gone.txt)"
+rm -f "$repo/.git/objects/${lost:0:2}/${lost:2}"
+row "35 the walk fails (a parent object gone) → passes" 0 "$(run_hook "$kept")"
+row "35 … with a loud SKIP" yes \
+  "$(grep -qF "SKIPPED the signature check — the commit walk or its parse failed (above)." "$root/out" \
+     && echo yes || echo no)"
 g checkout -q main
 
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (27 rows)"
+((fail == 0)) && echo "pre-push-table: OK (36 rows)"
 exit "$fail"

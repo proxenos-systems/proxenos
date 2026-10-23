@@ -59,15 +59,15 @@ the unsigned pair.
   `git log --format='%h %G?' <base>..HEAD` must show no `N`. That is the pusher's own check, and
   it holds only on a host whose config can verify: with `gpg.ssh.allowedSignersFile` unset, a
   signed commit reads `N` too.
-- **The pre-push hook's `signatures` lane** (the signed-commits PR, rows 21–26 of
-  `.githooks/pre-push-table.sh`). Each commit a push adds, less what is already on
-  `origin/main`, must carry a `gpgsig` header. A commit without one (what `%G?` reports as `N`)
-  blocks the push; the refusal names it and gives the porcelain re-sign. The lane tests presence
-  only, and the ruleset verifies. It does not use `%G?` itself, because on a host that cannot run
-  the verifier, `%G?` reads `N` for a signed commit too. Two such hosts: SSH signing with
-  `gpg.ssh.allowedSignersFile` unset, and OpenPGP with no `gpg` (both measured 2026-10-23). This
-  is a host-config fact, not universal: mac-dev sets the file and reads `G`. No CI job: the
-  ruleset already enforces on every branch.
+- **The pre-push hook's `signatures` lane** (the signed-commits PR, rows 21–35 of
+  `.githooks/pre-push-table.sh`). Each commit a push adds that no remote-tracking ref holds
+  (nor, for an updated ref, its old remote tip) must carry a `gpgsig` header. A commit without
+  one (what `%G?` reports as `N`) blocks the push; the refusal names it and gives the porcelain
+  re-sign. The lane tests presence only, and the ruleset verifies. It does not use `%G?` itself,
+  because on a host that cannot run the verifier, `%G?` reads `N` for a signed commit too. Two
+  such hosts: SSH signing with `gpg.ssh.allowedSignersFile` unset, and OpenPGP with no `gpg`
+  (both measured 2026-10-23). This is a host-config fact, not universal: mac-dev sets the file
+  and reads `G`. No CI job: the ruleset already enforces on every branch.
 
 ## The residual
 
@@ -77,6 +77,12 @@ the unsigned pair.
   remains, and `git push --no-verify` skips it, along with every other pre-push lane.
 - The local lane checks presence, not validity: a commit with a bad signature passes it, and the
   ruleset refuses it.
+- The local lane leaves out whatever a remote-tracking ref holds, so a commit held only by another
+  remote's ref, or by one the server has since deleted and this clone has not pruned, passes it;
+  the ruleset is expected to refuse it if it is unsigned (assumed from the drill, not drilled for
+  this case).
+- The ruleset (target: branch) never judges a tag push; the local lane judges one anyway, stricter
+  on purpose, so only a tag push made with `--no-verify` carries an unsigned commit in unjudged.
 - The signed twins are not durable (the audit note).
 
 ## Bounds
@@ -93,4 +99,6 @@ it: the ruleset, main's classic requirement and the lane are already live.
 - An automated re-sign recipe in the refusal, measured safe across the merge-of-main shapes. Three
   attempts at re-sign advice in the signed-commits PR were wrong, each in a merge-of-main edge; the
   measurements are in its commit log.
+- A ruleset that requires signatures on tag pushes too (target: tag), which only the operator can
+  decide.
 - Accept the residual as stated.

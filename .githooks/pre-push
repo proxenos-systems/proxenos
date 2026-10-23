@@ -37,9 +37,13 @@
 #          tree's, not the pushed tip's (the same older gap as win and avf).
 #          No python3 or no script: skipped; an unscoped push: a loud SKIP.
 #
-#   signatures — on every push, each commit the push ADDS (the address lane's
-#          ranges, less what is already on origin/main) must carry a signature:
-#          a `gpgsig` header in the commit object, of any format, verified or
+#   signatures — on every push, each commit the push ADDS must carry a
+#          signature. ONE walk over every pushed tip judges what neither an
+#          updated ref's old remote tip nor any remote-tracking ref holds: a
+#          commit already pushed is not judged again, and one that two refs
+#          share is named once (narrower than the address lane's scope, on
+#          purpose: the comment at the lane says why). A signature is a
+#          `gpgsig` header in the commit object, of any format, verified or
 #          not; a commit without one is what `%G?` reports as N. The server's
 #          signed-commits ruleset verifies every signature; this is the early
 #          local refusal. Not `%G?` itself: it also prints N for a SIGNED
@@ -48,8 +52,11 @@
 #          2026-10-23), so it would refuse good pushes there. Plumbing (`git
 #          commit-tree` + `update-ref`) ignores commit.gpgsign and skips the
 #          commit-msg hook: that is how two unsigned commits reached main
-#          (owed/release-readiness/t9/21). Milliseconds. An unscoped push: a
-#          loud SKIP.
+#          (owed/release-readiness/t9/21). Milliseconds: one git process and
+#          one awk, run in the C locale so that no byte stops it. A tag push is
+#          judged too, though the ruleset (target: branch) never judges one. A
+#          new ref in a clone with no remote-tracking ref at all, or a walk or
+#          parse that fails: a loud SKIP.
 #
 #   launchd — on macOS, the live launchd bootout tripwire, at the first push
 #          after the OS build changes (and when a push touches the code it
@@ -91,6 +98,8 @@ changed=''
 undetermined=0
 pushed=()
 ranges=()   # base..tip per pushed ref, for the address lane (base empty: unscoped)
+sig_walk=() # for the signatures lane: updated refs' tips, each with ^ its old remote tip
+sig_new=()  # … and the tips of refs new to the remote
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "${local_sha:-}" ] && continue
   [ "$local_sha" = "$ZERO" ] && continue   # branch deletion — nothing to test
@@ -98,7 +107,9 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   if [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
     changed+=$'\n'"$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null)"
     ranges+=("$remote_sha..$local_sha")
+    sig_walk+=("$local_sha" "^$remote_sha")
   else
+    sig_new+=("$local_sha")
     # New branch on the remote: scope against the merge-base with origin/main.
     base="$(git merge-base "$local_sha" origin/main 2>/dev/null || true)"
     ranges+=("$base..$local_sha")
@@ -150,38 +161,47 @@ if [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
 fi
 
 # --- signatures: no commit without a signature ------------------------------
-not_main=()
-git rev-parse -q --verify origin/main >/dev/null && not_main=(--not origin/main)
-unsigned=0
-for pair in ${ranges[@]+"${ranges[@]}"}; do
-  base="${pair%%..*}" tip="${pair##*..}"
-  if [ -z "$base" ]; then
-    echo "pre-push: SKIPPED the signature check at ${tip:0:12} — no base to scope against."
-    continue
-  fi
-  for c in $(git rev-list "$base..$tip" ${not_main[@]+"${not_main[@]}"}); do
-    # The header block ends at the first blank line; a signature of any format
-    # is a `gpgsig` header there (gitformat-signature(5)). A message line that
-    # opens with "gpgsig" is not one.
-    obj="$(git cat-file commit "$c")"
-    case $'\n'"${obj%%$'\n\n'*}" in
-      *$'\ngpgsig'*) continue ;;
-    esac
-    if [ "$unsigned" -eq 0 ]; then
-      echo "pre-push: commit(s) carrying NO signature (no gpgsig header: what %G? reports as N) — push blocked."
-      echo "          The server's signed-commits ruleset verifies every signature, and refuses these too:"
-    fi
-    echo "            ${c:0:12} $(git log -1 --no-show-signature --format=%s "$c")"
-    unsigned=1
+# Not the address lane's scope, on purpose. That lane needs a base (its diff
+# reads the lines a ref adds), and its message check is the last one a message
+# gets (CI never runs it), so it re-reads every commit not on origin/main. This
+# lane has the server's ruleset behind it, so it leaves out whatever any
+# remote-tracking ref holds: a commit the server has that this clone never
+# fetched is still judged (refused only if unsigned; a fetch clears it), and
+# one that only another remote holds is left to the server.
+if [ ${#sig_new[@]} -gt 0 ] && [ -z "$(git for-each-ref --count=1 refs/remotes)" ]; then
+  for tip in "${sig_new[@]}"; do
+    echo "pre-push: SKIPPED the signature check at ${tip:0:12} — no remote-tracking ref to scope against."
   done
-done
-if [ "$unsigned" -ne 0 ]; then
+else
+  sig_walk+=(${sig_new[@]+"${sig_new[@]}"})
+fi
+# rev-list prints `commit <sha>`, then the header lines up to the first blank
+# line (a signature of any format is a `gpgsig` header there:
+# gitformat-signature(5)), then the message with every line indented four
+# spaces, so no message line can pass for either. LC_ALL=C: a header byte that
+# is not valid in the pusher's locale (a Latin-1 author name, say) must not stop
+# the parse, as it stops macOS awk under a UTF-8 locale.
+unsigned="$(git rev-list --format=raw ${sig_walk[@]+"${sig_walk[@]}"} --not --remotes | LC_ALL=C awk '
+  function out() { if (sha != "" && !signed) print "            " substr(sha, 1, 12) " " subject }
+  /^commit [0-9a-f]+$/ { out(); sha = $2; header = 1; signed = 0; subject = ""; first = 0; next }
+  header && /^gpgsig/  { signed = 1 }
+  header && $0 == ""   { header = 0; first = 1; next }
+  first                { subject = substr($0, 5); first = 0 }
+  END                  { out() }')"
+walked=$?   # under pipefail (set above): non-zero when either the walk or the awk failed
+if [ -n "$unsigned" ]; then
+  echo "pre-push: commit(s) carrying NO signature (no gpgsig header: what %G? reports as N) — push blocked."
+  echo "          The server's signed-commits ruleset refuses these too on a branch push (it never judges a tag push):"
+  printf '%s\n' "$unsigned"
   echo "          Re-create them with porcelain, which honours commit.gpgsign: 'git commit --amend -S' when it is your"
   echo "          newest commit. An older one needs a rebase, and a rebase across a merge of main can copy main's commits;"
   echo "          why there is no one-line recipe here: owed/release-readiness/t9/21."
   echo "          Never 'git commit-tree' + 'update-ref': plumbing skips signing and the commit-msg hook."
-  echo "          One already on main upstream reads as new against a stale origin/main: 'git fetch' first."
+  echo "          One already pushed reads as new until this clone fetches it: 'git fetch' first."
   exit 1
+fi
+if [ "$walked" -ne 0 ]; then
+  echo "pre-push: SKIPPED the signature check — the commit walk or its parse failed (above)."
 fi
 
 # --- win: the Windows lane's clippy + rustdoc, locally ----------------------
