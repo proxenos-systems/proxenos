@@ -14,7 +14,7 @@
 
 **[05](./05-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Promoted · defect · low · cost. Promoted-to: future/0319
 
-<!-- owed/gortyn/phase-8/06: unfiled -->
+**[06](./06-the-exposure-gates-on-node-leg-read-error-once-on-two-seats.md)** the exposure gate's on-node leg read `error` once each on two seats — Promoted · defect · low · cost. Promoted-to: future/0320
 
 <!-- owed/gortyn/phase-8/07: unfiled -->
 

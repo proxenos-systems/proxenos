@@ -1157,9 +1157,9 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `1430897c`; run ids in
   [`results/M8.x-pins.md` §P8-20](results/M8.x-pins.md#p8-20). W49's
   deviation above stands.)*
-  *(2026-10-22, gortyn/8.5 L3 arm (3): a known deviation. Through this
-  include, a Windows `ssh.exe` to a `.mesh` seat never exits after its
-  session ends; the session itself works
+  *(2026-10-22, gortyn/8.5 L3 arm (3): a second stated deviation, beside
+  W49's. Through this include, a Windows `ssh.exe` to a `.mesh` seat never
+  exits after its session ends; the session itself works
   ([`owed/phase-8/04`](owed/phase-8/04-windows-ssh-through-the-dial-bridge-never-exits.md),
   a Follow-up by operator ruling 2026-10-22).)*
 
@@ -1439,6 +1439,10 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   in the phase-3 and phase-4 PRDs; `future/0082` Resolved, `0154` updated;
   `tools/release/verify-close.sh` exits 0.
 
+*Close texts (2026-10-22, gortyn/8.5 — the review gate, L3 on the real
+fleet and the close; PR #733 into `gortyn/phase-8`; evidence
+`results/M8.5.jsonl` and `results/M8.5-real-fleet.md`).*
+
 - **P8-28 — the security review: MET, with a stated deviation.**
   `phase-8-code-security-review.md`, against the reviewed head `e00a5240`
   (#657's merge; the review is #659): 59 findings, no critical, 1 major (W1), 17 minor, 41 note; the
@@ -1498,7 +1502,9 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
     `--expect-loopback` exited 0 twice, mjolnir `wildcard` with external
     `open` and `expect=open`, thor and odin `closed`/`loopback`. Its first
     three runs exited 1 on thor's DNS record (`.35`, thor at `.67`), which
-    the operator corrected.
+    the operator corrected; run 1 also read saga's on-node leg as `error`
+    and run 2 odin's, once each, both read right in runs 3–5 and untraced
+    (`owed/phase-8/06`).
   - (5) Clause 2: every lane green on the accepted head, CI run
     `<the PR's run>`; kinds 61 (the "60" above is stale), no new tag (the
     phase's proto change is two appended reason strings).
@@ -1535,18 +1541,20 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
     (`48329515`, `d76d8a22`, and the close commit's two for the comment
     edit in `codec.rs`, M4.3 and M4.5).
 
-  With the `0.31.0` bump commit, after the main refresh: `0.31.0`, the
-  phase's one minor bump after phase-7's `0.30.0`, with `cargo clean`; the
-  README entry flipped to CLOSED (`0.31.0`); `docs/versioning.md`'s row;
-  CLAUDE.md's Status naming the close; the owed README's Closed line; the
-  changelog.
-  `tools/release/verify-close.sh 0.31.0` is run once the bump reaches `main`
-  (it reads the post-merge CI dispatch's three bundles).
+  Not yet shipped (none of it is in this tree): the `0.31.0` bump commit,
+  after the main refresh, carries `0.31.0`, the phase's one minor bump after
+  phase-7's `0.30.0`, with `cargo clean`; the README entry flipped to CLOSED
+  (`0.31.0`); `docs/versioning.md`'s row; CLAUDE.md's Status naming the
+  close; the owed README's Closed line; the changelog. P8-30's pin,
+  `tools/release/verify-close.sh 0.31.0` exiting 0, runs only once that bump
+  reaches `main` (it reads the post-merge CI dispatch's three bundles).
 
   The close triage (operator rulings, 2026-10-22): `owed/phase-8/04` (the
   Windows `ssh.exe` exit hang) is a Follow-up, fixed by the next gortyn
   phase close; `owed/phase-8/01`, `/02`, `/03` and `/05` are promoted to
-  `future/0316`–`0319`. `release-readiness/owed/t9/05` gains L3's Defender
+  `future/0316`–`0319`; `owed/phase-8/06` (two untraced one-off readings
+  of the exposure gate's on-node leg, from the #733 review) is promoted to
+  `future/0320`. `release-readiness/owed/t9/05` gains L3's Defender
   detection. Rollback note: mjolnir's seat now refuses the `0.29.0` bundle
   (the store's one-way CRLF heal), and its `ssh_agent_forward_seat` line
   comes out at the seat's next update (operator ruling, 2026-10-22).
