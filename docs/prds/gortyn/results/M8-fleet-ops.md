@@ -70,7 +70,7 @@ which always mints `human_in_loop`; the request was abandoned before any phone i
 the coordinator's publish 21:44:17Z, its boot file refreshed 21:48:25Z · odin-dev and mjolnir
 installed by the operator's lines, hashes equal to the verified artifacts.
 
-**2026-10-22 (e31).** Composed on the operator's "ready" at **20:07:27Z** (N `1792699647`),
+**2026-10-22 (e31).** Composed on the operator's go-ahead at **20:07:27Z** (N `1792699647`),
 which started (c)/(d)'s 7-day clock. A dry run of the same script against a scratch directory had
 reconciled the counts first (8 − 1 dropped = 7 carried, + 4 = 11). Phone import 20:09 · the
 operator confirmed the production root · signed `issued_at` 20:12:09Z · offline verify 20:12:28Z ·

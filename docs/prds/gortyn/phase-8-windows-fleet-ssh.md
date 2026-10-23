@@ -1441,13 +1441,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
 
 - **P8-28 — the security review: MET, with a stated deviation.**
   `phase-8-code-security-review.md`, against the reviewed head `e00a5240`
-  (#659): 59 findings, no critical, 1 major (W1), 17 minor, 41 note; the
+  (#657's merge; the review is #659): 59 findings, no critical, 1 major (W1), 17 minor, 41 note; the
   GPT-6 Astra round at `e4ca2608` found 7 more. Fixed by #667 (merged as
   `e4ca2608`, head `466f24ef`, CI run `38875348740`) and #676 (`3ae3318c`,
   head `47dd035a`, CI run `38982931899`); the verdict as built is "no
   critical or major open" (recorded 2026-10-22). Pin: L3's head `8d58fade`
   descends from the reviewed head. Deviation: it carries more than the
-  review's fixes. Its last first-parent merge, #713 (2026-10-22, head
+  review's fixes. Its last first-parent merge, #713 (2026-10-22 UTC, head
   `d76e21ed`, no review round), merged main `7b9a736c` into the phase with
   one conflict resolved in code (`enable.rs`'s `stale_include_warning`, both
   sides' conditions kept, the Windows moved door left unwarned:
@@ -1537,7 +1537,8 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
     and is no longer blocking (the fix deferred, operator ruling
     2026-10-13);
   - the phase-touched record pins: each carries a `Re-verified:` line
-    (`48329515`, `d76d8a22`).
+    (`48329515`, `d76d8a22`, and the close commit's two for the comment
+    edit in `codec.rs`, M4.3 and M4.5).
 
   The close triage (operator rulings, 2026-10-22): `owed/phase-8/04` (the
   Windows `ssh.exe` exit hang) is a Follow-up, fixed by the next gortyn
