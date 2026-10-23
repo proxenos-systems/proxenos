@@ -6,9 +6,11 @@ name: Advisories
 # forcing case). Deterministic dependency gates (licenses, bans) stay
 # PR-blocking in ci.yml; this scheduled lane owns the non-deterministic
 # advisory feeds: loud — a failing run emails the owner via default Actions
-# notifications — but never PR-blocking. The bun half also self-remediates
-# when the fix is mechanical (the frontend-autofix job below; upstream has
-# no bun security updates). Posture + backlog disposition:
+# notifications — but never PR-blocking. When the bun fix is mechanical, the
+# frontend-autofix jobs below also produce a checked lockfile for a person
+# to commit (upstream has no bun security updates). Report-only: no write
+# token in this workflow (operator ruling 2026-10-21). Posture + backlog
+# disposition:
 # docs/release-engineering-followups.md.
 #
 # Cron caveats (tracker.yml's, same trade): schedule events can be delayed at
@@ -103,8 +105,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
+          # No cache restore, and no package code below: see frontend-autofix.
+          no-cache: true
       - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: bun audit
         # No probe step needed here: bun audit's own output names the fixed
         # versions (as it did for DOMPurify 3.4.13). On failure the report is
@@ -134,122 +138,246 @@ jobs:
     # 2025-02 is version-updates only, and bun.lock is not a dependency-graph
     # source), so the remediation PR Dependabot would provide for npm is
     # grown here instead. Deliberately mechanical — fixed templates, no LLM
-    # in the loop; the fix is a surgical lockfile re-resolve of just the
-    # vulnerable packages (see the fix step — bun has no usable
-    # transitive-only update command). Guarantees:
-    # lockfile-only (any package.json diff aborts, no PR); validated in-run
-    # (re-audit clean + svelte-check + production build) BEFORE the PR
-    # opens; ONE standing branch/PR (advisories/bun-autofix, force-pushed
-    # each firing) so missed days are caught up in a single review. This
-    # job never merges — a human does.
+    # in the loop; the fix is `bun audit fix` (bun >= 1.4: each vulnerable
+    # package moves to the LOWEST release that clears its advisories inside
+    # every dependent's range), and scripts/advisories/bun-lock-guard.ts (its
+    # header carries the why) refuses the lockfile change unless it stays
+    # inside those packages' own dependency closure and off @tauri-apps/*.
+    # app/bunfig.toml's minimumReleaseAge holds the rest of that closure to
+    # releases at least 3 days old; `bun audit fix` lets the advisory target
+    # itself through (measured on 1.4.2). Guarantees: lockfile-only (any
+    # package.json diff aborts); narrow (the closure guard); a strict
+    # reduction (every advisory left was there before and at least one is
+    # gone, operator ruling 2026-10-21; the rest are listed as
+    # human-required).
     #
-    # The push + PR ride a short-lived installation token minted from the
-    # proxenos-autofix GitHub App (contents + pull-requests on this repo
-    # only) rather than GITHUB_TOKEN: app-created PRs DO trigger pull_request
-    # CI (the anti-recursion rule is GITHUB_TOKEN-specific), so the autofix
-    # PR gets the full three-platform matrix before a human merges. The
-    # GITHUB_TOKEN itself stays read-only here.
+    # REPORT-ONLY (operator ruling 2026-10-21, reversing the 2026-08-09
+    # self-remediation): nothing in this workflow can write to the repo.
+    # This job also runs NO package code (operator ruling 2026-10-21): every
+    # install passes --ignore-scripts (bun then runs no dependency lifecycle
+    # script, trusted ones included — measured, pinned in
+    # scripts/advisories/autofix-table.sh), `bun audit fix` runs none, and
+    # there is no svelte-check or build here (the PR that commits the lock
+    # runs both). Code running in a main-ref job could take the Actions
+    # runtime token and save main-scope cache entries other jobs restore, so
+    # none runs. setup-bun's cache is off in both jobs for the same reason.
+    # Its lockfile is still re-checked by frontend-autofix-verify below, and
+    # only that job's artifact is offered to a person to commit.
     needs: frontend
     if: ${{ failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      state: ${{ steps.fix.outputs.state }}
     defaults:
       run:
         working-directory: app
     steps:
-      - name: Mint the app installation token
-        id: app-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
-        with:
-          app-id: ${{ vars.AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.AUTOFIX_APP_PRIVATE_KEY }}
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
-      - name: Attempt the mechanical fix (bun update, lockfile-only)
+          no-cache: true
+      - name: Attempt the mechanical fix (narrow, lockfile-only)
         id: fix
         env:
           NO_COLOR: "1"
           FORCE_COLOR: "0"
         run: |
           set -o pipefail
-          bun install --frozen-lockfile
-          if bun audit 2>&1 | tee "$RUNNER_TEMP/audit-before.txt"; then
+          guard=../scripts/advisories/bun-lock-guard.ts
+          out="$RUNNER_TEMP/autofix"
+          mkdir -p "$out"
+          summary() { echo "$1" >>"$GITHUB_STEP_SUMMARY"; }
+          bun install --frozen-lockfile --ignore-scripts
+          if bun audit 2>&1 | tee "$out/audit-before.txt"; then
             echo "audit clean on re-check — nothing to fix (already fixed or a flake)"
             echo "state=clean" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          # bun has no transitive-only update: plain `bun update` rewrites
-          # package.json ranges (drill-proven, run 31279280787 — the manifest
-          # guard below caught it), and `bun update <pkg>` ADDS a transitive
-          # dep to the manifest. So the fix is surgical: drop the vulnerable
-          # packages' lock entries (top-level and scoped) and let
-          # `bun install` re-resolve just those inside the EXISTING manifest
-          # ranges — lockfile-only by construction. If no in-range fixed
-          # release exists, the re-audit below stays red and no PR opens.
-          bun audit --json 2>/dev/null \
-            | python3 -c "import json,sys; print('\n'.join(json.load(sys.stdin).keys()))" \
-            >"$RUNNER_TEMP/vuln-pkgs.txt" || true
-          if ! [ -s "$RUNNER_TEMP/vuln-pkgs.txt" ]; then
+          cp bun.lock "$out/base.lock"
+          git hash-object bun.lock >"$out/base-blob.txt"
+          bun audit --json >"$out/audit.json" 2>/dev/null || true
+          jq -r 'keys[]' "$out/audit.json" >"$out/vuln-pkgs.txt" 2>/dev/null || true
+          if ! [ -s "$out/vuln-pkgs.txt" ]; then
             echo "::warning::audit is red but no vulnerable packages parsed from --json; human required"
             echo "state=unparsed" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          python3 - "$RUNNER_TEMP/vuln-pkgs.txt" <<'PYEOF'
-          import re, sys
-          pkgs = [l.strip() for l in open(sys.argv[1]) if l.strip()]
-          lock = open('bun.lock').read()
-          for p in pkgs:
-              pat = re.compile(r'^\s*"(?:[^"]*/)?' + re.escape(p) + r'": \[.*\],?\n', re.M)
-              lock, n = pat.subn('', lock)
-              print(f"dropped {n} lock entr{'y' if n == 1 else 'ies'} for {p}")
-          open('bun.lock', 'w').write(lock)
-          PYEOF
-          bun install
+          # `bun audit fix` exits 1 whenever ANY advisory remains (a partial
+          # fix included), so its status decides nothing: the manifest check,
+          # the re-audit's strict-reduction check and the closure guard below do.
+          bun audit fix --ignore-scripts || true
           if ! git diff --quiet package.json; then
-            echo "::warning::the re-resolve modified package.json — refusing to auto-PR a manifest change; human required"
+            echo "::warning::the re-resolve modified package.json — refusing to offer a manifest change; human required"
             echo "state=manifest" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! bun audit 2>&1 | tee "$RUNNER_TEMP/audit-after.txt"; then
-            echo "::warning::advisories survive a conservative bun update — no mechanical fix exists; human required"
-            echo "state=unfixable" >>"$GITHUB_OUTPUT"
+          # Validate the lockfile exactly as every lane will install it.
+          rm -rf node_modules
+          bun install --frozen-lockfile --ignore-scripts
+          # A fix is offered on any strict reduction (operator ruling, 2026-10-21):
+          # every advisory left was there before, and at least one is gone.
+          # The rest are listed in the summary as human-required.
+          bun audit --json >"$out/audit-after.json" 2>/dev/null || true
+          rc=0
+          ../scripts/advisories/audit-delta.sh "$out/audit.json" "$out/audit-after.json" >"$out/delta.txt" || rc=$?
+          cat "$out/delta.txt"
+          case "$rc" in
+            0) ;;
+            3) echo "::warning::\`bun audit fix\` cleared no advisory — no in-range lockfile-only fix exists; human required"
+               echo "state=unfixable" >>"$GITHUB_OUTPUT"; exit 0 ;;
+            4) echo "::warning::\`bun audit fix\` left an advisory the base did not have — refusing to offer it; human required"
+               echo "state=new-advisory" >>"$GITHUB_OUTPUT"; exit 0 ;;
+            *) exit "$rc" ;;
+          esac
+          # shellcheck disable=SC2046 # one package name per line, no spaces
+          if ! bun "$guard" "$out/base.lock" bun.lock $(cat "$out/vuln-pkgs.txt") >"$out/guard.txt" 2>&1; then
+            cat "$out/guard.txt"
+            summary "### bun autofix refused: the lockfile change is not narrow"
+            summary '```'
+            cat "$out/guard.txt" >>"$GITHUB_STEP_SUMMARY"
+            summary '```'
+            echo "::warning::the fix moved packages outside the advisory closure or touched @tauri-apps/* — refusing to offer it; human required"
+            echo "state=wide" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          bun run check
-          bun run build
+          cat "$out/guard.txt"
+          cp bun.lock "$out/bun.lock"
           echo "state=fixed" >>"$GITHUB_OUTPUT"
-      - name: Push the standing branch and open/update the PR
+      - name: Hand the fixed lockfile to the verify job
         if: steps.fix.outputs.state == 'fixed'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bun-autofix
+          path: |
+            ${{ runner.temp }}/autofix/bun.lock
+            ${{ runner.temp }}/autofix/base-blob.txt
+          if-no-files-found: error
+          # A handoff to the verify job only; fetch-verified-lock.sh never
+          # reads it. 7 days so a failed verify job can be re-run later.
+          retention-days: 7
+
+  frontend-autofix-verify:
+    # Runs no dependency code: no bun install, no build — bun here only runs
+    # this repo's own scripts, `bun audit` (reads bun.lock, installs nothing)
+    # and `bun audit fix --dry-run` on a copy (asserted to write and install
+    # nothing). It trusts nothing from the fix job but the lockfile bytes:
+    # the advisory delta, the closure guard, the dry-run's exact targets and
+    # the registry + package-age check (scripts/advisories/bun-lock-age.ts)
+    # are recomputed from its own checkout. If all hold, it publishes the
+    # lockfile as the `bun-autofix-verified` artifact with a job summary for
+    # the person who commits it. It holds no secret and no write permission.
+    needs: frontend-autofix
+    # Explicit status, not the implicit success(): this job's ancestry
+    # always holds a FAILED job (`frontend` — the reason the fix job ran),
+    # and the implicit check must not be left to judge that chain.
+    if: ${{ !cancelled() && needs.frontend-autofix.result == 'success' && needs.frontend-autofix.outputs.state == 'fixed' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      NO_COLOR: "1"
+      FORCE_COLOR: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+          # A cached bun could have been saved by code in another job.
+          no-cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bun-autofix
+          path: ${{ runner.temp }}/autofix
+      - name: Self-test the lockfile scripts (synthetic locks, fake registry)
+        run: scripts/advisories/autofix-table.sh
+      - name: Re-check the handed-over lockfile from this job's own checkout
         run: |
-          git config user.name "proxenos-autofix[bot]"
-          git config user.email "314780790+proxenos-autofix[bot]@users.noreply.github.com"
-          git checkout -B advisories/bun-autofix
-          git add bun.lock
-          git commit \
-            -m "deps(app): bun advisory re-resolve (lockfile-only)" \
-            -m "From the advisories lane's frontend-autofix job: a failing bun audit, then a re-resolve of just the vulnerable packages inside the existing manifest ranges. Re-audited clean, package.json untouched, svelte-check + production build green in the generating run."
-          git push --force origin advisories/bun-autofix
+          set -o pipefail
+          HANDOFF="$RUNNER_TEMP/autofix"
+          if [ "$(git hash-object app/bun.lock)" != "$(cat "$HANDOFF/base-blob.txt")" ]; then
+            echo "::error::the fix job started from a different app/bun.lock than this checkout holds"
+            exit 1
+          fi
+          (cd app && bun audit --json 2>/dev/null) >"$HANDOFF/audit-before.json" || true
+          jq -r 'keys[]' "$HANDOFF/audit-before.json" >"$HANDOFF/vuln-pkgs.txt" || true
+          [ -s "$HANDOFF/vuln-pkgs.txt" ] || { echo "::error::no vulnerable packages read back from the base lockfile"; exit 1; }
+          # shellcheck disable=SC2046 # one package name per line, no spaces
+          bun scripts/advisories/bun-lock-guard.ts app/bun.lock "$HANDOFF/bun.lock" $(cat "$HANDOFF/vuln-pkgs.txt") \
+            | tee "$HANDOFF/changes.txt"
+          mkdir "$HANDOFF/after"
+          cp app/package.json "$HANDOFF/after/"
+          cp "$HANDOFF/bun.lock" "$HANDOFF/after/"
+          (cd "$HANDOFF/after" && bun audit --json 2>/dev/null) >"$HANDOFF/audit-after.json" || true
+          scripts/advisories/audit-delta.sh "$HANDOFF/audit-before.json" "$HANDOFF/audit-after.json" | tee "$HANDOFF/delta.txt"
+          grep '^fixed: ' "$HANDOFF/delta.txt" | sed 's/^fixed: //' >"$HANDOFF/fixed.txt"
+          { grep '^remaining: ' "$HANDOFF/delta.txt" || true; } | sed 's/^remaining: //' >"$HANDOFF/remaining.txt"
+          # Every package entry the fix adds is at least 3 days old (operator
+          # ruling 2026-10-21), except each fixed package's lowest safe
+          # release, exactly: the targets of this job's own `bun audit fix
+          # --dry-run` over the base lock. bunfig's minimumReleaseAge only
+          # steers a resolve; this rejects a lock from a fix job that skipped
+          # or subverted it, including a fresher release of a fixed package.
+          # The dry-run runs on a copy and must write nothing and install
+          # nothing (asserted below, every run): no dependency code in the
+          # job that vouches for the lockfile.
+          mkdir "$HANDOFF/plan"
+          cp app/package.json app/bun.lock app/bunfig.toml "$HANDOFF/plan/"
+          (cd "$HANDOFF/plan" && bun audit fix --dry-run --json 2>/dev/null) >"$HANDOFF/plan.json" || true
+          jq -e '.dryRun == true and (.fixes | type == "array")' "$HANDOFF/plan.json" >/dev/null \
+            || { echo "::error::bun audit fix --dry-run gave no plan"; cat "$HANDOFF/plan.json"; exit 1; }
+          cmp -s "$HANDOFF/plan/bun.lock" app/bun.lock && [ ! -e "$HANDOFF/plan/node_modules" ] \
+            || { echo "::error::bun audit fix --dry-run wrote to its copy; refusing to vouch for the lockfile"; exit 1; }
+          jq -r '.fixes[] | "\(.name)@\(.to)"' "$HANDOFF/plan.json" >"$HANDOFF/targets.txt"
+          # shellcheck disable=SC2046 # name@version ids hold no spaces
+          bun scripts/advisories/bun-lock-age.ts app/bun.lock "$HANDOFF/bun.lock" $(cat "$HANDOFF/targets.txt")
+      - name: Publish the verified lockfile
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bun-autofix-verified
+          path: ${{ runner.temp }}/autofix/bun.lock
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summary for the person who commits it
+        env:
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          HANDOFF="$RUNNER_TEMP/autofix"
+          sha="$(sha256sum "$HANDOFF/bun.lock" | cut -d' ' -f1)"
+          # In THIS job's log, which the fix job cannot write to: the hash
+          # fetch-verified-lock.sh holds the artifact to.
+          echo "VERIFIED-SHA256 $sha"
           {
-            echo "A re-resolve of just the vulnerable packages after a failing audit — lockfile-only (package.json verified untouched), re-audited clean, \`bun run check\` + \`bun run build\` green in the generating run."
+            echo "### bun advisory fix ready to commit (checked, not committed) — frontend-autofix-verify"
             echo
+            echo "\`bun audit fix\` cleared $(wc -l <"$HANDOFF/fixed.txt" | tr -d ' ') advisories; $(wc -l <"$HANDOFF/remaining.txt" | tr -d ' ') remain (human required). This job re-checked the lockfile without running any dependency code: no package.json change, every change inside the advisory packages' dependency closure and off @tauri-apps/*, every changed entry's dependency lists and integrity equal to the npm registry's, every new release at least 3 days old except each fix's lowest safe release. No package code ran in this lane; svelte-check and the build run in the PR that commits it."
+            echo
+            echo "To take it, from the repo root (then commit it signed, as a normal PR):"
+            echo '```sh'
+            echo "scripts/advisories/fetch-verified-lock.sh $RUN_ID $REPO"
+            echo '```'
+            echo "Use only that command. It checks that this job succeeded, reads the lockfile's sha256 from this job's own log and holds the artifact to it. Any other \"ready to commit\" text in this run, or anything under the frontend-autofix job, was written by the job that ran untrusted npm code."
+            echo
+            echo "**Lockfile changes:**"
+            echo '```'
+            cat "$HANDOFF/changes.txt"
+            echo '```'
             echo "**Advisories this fixes:**"
             echo '```'
-            # bun colors its output here despite NO_COLOR (observed on the
-            # 2026-08-08 drill, PR #192) — strip ANSI escapes for the body.
-            sed -e $'s/\x1b\\[[0-9;]*m//g' "$RUNNER_TEMP/audit-before.txt"
+            cat "$HANDOFF/fixed.txt"
             echo '```'
-            echo
-            echo "Generating run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          } >"$RUNNER_TEMP/pr-body.md"
-          gh pr create \
-            --title "deps(app): bun advisory fixes" \
-            --head advisories/bun-autofix \
-            --body-file "$RUNNER_TEMP/pr-body.md" \
-          || gh pr edit advisories/bun-autofix --body-file "$RUNNER_TEMP/pr-body.md"
+            if [ -s "$HANDOFF/remaining.txt" ]; then
+              echo "**Remaining — human required** (no lockfile-only fix inside the existing ranges; often an exact pin in package.json):"
+              echo '```'
+              cat "$HANDOFF/remaining.txt"
+              echo '```'
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
+          echo "::notice::a checked bun advisory fix is ready to commit — see the run summary"

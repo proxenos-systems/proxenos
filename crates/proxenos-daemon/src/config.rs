@@ -128,6 +128,14 @@ pub struct ApprovalFileConfig {
     /// survive (O8; every measured server drops a pending sign ~120 s after
     /// connect).
     pub timeout_secs: Option<toml::Value>,
+    /// The factor kind an ask tries first (gortyn/phase-7 decision 16): one
+    /// `FactorKind` name; absent → the native-first order. Judged against
+    /// the FULL vocabulary on every platform, so a config shared across seats
+    /// never bricks one where that kind has no helper (it just never leads);
+    /// an unknown name refuses startup (`crate::approval::Settings::resolve`).
+    /// File-only, like the table. A seat with this line cannot roll back below
+    /// 0.30.0 until it is removed (`deny_unknown_fields` there).
+    pub prefer_factor: Option<String>,
 }
 
 /// The `[grants]` table shape (gortyn/1.1). Every key optional.

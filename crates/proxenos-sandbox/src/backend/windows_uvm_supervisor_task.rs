@@ -28,7 +28,7 @@
 
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::PendingCredentials;
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
@@ -101,13 +101,9 @@ pub(super) struct Context {
     /// no-op (returns `Ok(())`).
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::native_windows_vm::ActiveUvm>>>,
     /// The control host's flush-id allocator, `Some` iff the sandbox attaches
-    /// a harness image (release-readiness harness image): the wall-clock arm
-    /// flushes it before the stop, as `destroy()` does.
+    /// a harness image (release-readiness harness image): every wall-clock
+    /// attempt flushes it before its stop, as `destroy()` does.
     pub harness_image_flush_ids: Option<Arc<AtomicU64>>,
-    /// Where the harness image's hold goes when the wall-clock stop is not
-    /// confirmed: kept for the daemon's life, never released after an
-    /// unobserved stop.
-    pub stranded_images: Arc<std::sync::Mutex<Vec<super::native_windows_vm::HarnessImageHold>>>,
 }
 
 impl std::fmt::Debug for Context {
@@ -124,14 +120,68 @@ impl std::fmt::Debug for Context {
 /// the backend's `ActiveUvm` and aborted by `destroy()` after the cleanup mutex
 /// is taken.
 pub(super) fn spawn(ctx: Context) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(ctx))
+    tokio::spawn(run(ctx, wall_clock_retry_backoff))
 }
 
-async fn run(ctx: Context) {
-    wait_for_terminal(ctx.wall_time).await;
+/// [`spawn`] over an injected retry schedule, so the hermetic tests see a
+/// retry in milliseconds; the stop is still the real helper call, against a
+/// fake helper's pipe.
+#[cfg(test)]
+pub(super) fn spawn_with_backoff(
+    ctx: Context,
+    backoff: fn(u32) -> Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(run(ctx, backoff))
+}
+
+/// future/0118: the wall clock is ENFORCED until a stop is observed, not fired
+/// once (the native-Linux arm's rule). An attempt whose helper call fails
+/// records nothing and releases nothing; it is retried after a backoff, and a
+/// `destroy()` in between is the ordinary call.
+async fn run(ctx: Context, backoff: fn(u32) -> Duration) {
+    let mut deadline = tokio::time::Instant::now() + ctx.wall_time;
+    let mut failed_attempts: u32 = 0;
+    loop {
+        wait_for_terminal(deadline).await;
+        match enforce_wall_clock(&ctx).await {
+            Enforcement::Closed => return,
+            Enforcement::Unconfirmed(error) => {
+                failed_attempts = failed_attempts.saturating_add(1);
+                let retry_in = backoff(failed_attempts);
+                tracing::warn!(
+                    sandbox_id = %ctx.sandbox_id,
+                    vm_id = %ctx.vm_id,
+                    attempt = failed_attempts,
+                    retry_in_secs = retry_in.as_secs(),
+                    %error,
+                    "windows uvm supervisor: wall-clock stop unconfirmed; the sandbox stays \
+                     ACTIVE with its entry, harness image and egress policy — retrying \
+                     (future/0118)"
+                );
+                deadline = tokio::time::Instant::now() + retry_in;
+            }
+        }
+    }
+}
+
+/// What one wall-clock enforcement attempt established (future/0118).
+enum Enforcement {
+    /// The row is closed: the helper confirmed the stop and this attempt
+    /// recorded `WallClockExceeded`, or `destroy()` already owned it.
+    Closed,
+    /// The helper call failed (its error, rendered): NOTHING was recorded or
+    /// released.
+    Unconfirmed(String),
+}
+
+/// One attempt: flush, then under the gate ask the helper to stop the UVM. Its
+/// `Ok` is the observation, as on `destroy()`'s path (`close_uvm`); only then
+/// is the sandbox's state walked back and the row closed.
+async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
     // R1: flush the harness image before the stop, OUTSIDE the gate, so the
     // bound never holds a concurrent destroy. A destroy that already claimed
-    // cleanup flushed on its own path.
+    // cleanup flushed on its own path. Every attempt flushes: the guest kept
+    // writing since the last one.
     if let Some(flush_ids) = &ctx.harness_image_flush_ids
         && !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire)
     {
@@ -151,7 +201,7 @@ async fn run(ctx: Context) {
             sandbox_id = %ctx.sandbox_id,
             "windows uvm supervisor exiting silently: destroy() owns cleanup"
         );
-        return;
+        return Enforcement::Closed;
     }
 
     // M12.3: the wall-clock arm is the only outcome this task can observe (the
@@ -160,13 +210,13 @@ async fn run(ctx: Context) {
     // M12.4/M12.5.
     let reason = TerminationReason::WallClockExceeded;
 
-    // Best-effort graceful poweroff — delegated to the privileged helper by
-    // `vm_id` (mirrors `destroy()`; the daemon holds no HCS handle). Its
-    // outcome decides only the harness image's release below: the row close
-    // that follows a FAILED shutdown here is pre-existing and owed
-    // (`owed/release-readiness/t7/11`), but the image's lock and ACE never
-    // follow it.
-    let stopped = ctx.helper.shutdown_uvm(ctx.vm_id).await.is_ok();
+    // Delegated to the privileged helper by `vm_id` (mirrors `destroy()`; the
+    // daemon holds no HCS handle). An error claims nothing: the entry, the
+    // harness image's lock and ACE, the policy and the row all stay for the
+    // retry (`owed/release-readiness/t7/11`).
+    if let Err(error) = ctx.helper.shutdown_uvm(ctx.vm_id).await {
+        return Enforcement::Unconfirmed(format!("{error:#}"));
+    }
 
     // Walk-back of all per-sandbox state. Match destroy()'s cleanup order so the
     // post-condition is identical regardless of which path won.
@@ -176,13 +226,17 @@ async fn run(ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
+    // Bound first, so the map's write guard drops at this statement: the
+    // hold's release below does blocking Win32 work (ACE revoke, unlock,
+    // close), never under the daemon-wide map lock.
     let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
-    super::native_windows_vm::settle_harness_image(
-        removed.and_then(|mut active| active.take_harness_image()),
-        stopped,
-        &ctx.stranded_images,
-        ctx.sandbox_id,
-    );
+    if let Some(mut active) = removed {
+        // A dropped JoinHandle detaches its task: abort the accept loops,
+        // as `destroy()` does.
+        active.abort_accept_tasks();
+        // The stop is observed: only now may the image's ACE and lock go.
+        drop(active.take_harness_image());
+    }
     ctx.pending_credentials
         .write()
         .await
@@ -212,12 +266,14 @@ async fn run(ctx: Context) {
         Some(ctx.sandbox_id),
     );
     ctx.audit.append_or_log(event).await;
+    Enforcement::Closed
 }
 
 /// Block until a terminal condition. M12.3 has exactly one arm — the wall-clock
-/// cap. When `proxenos-hcs` grows an HCS `SystemExited` callback (M12.4/M12.5),
-/// add a `tokio::select!` racing that signal against this sleep, mirroring the
-/// AVF twin's `state_poll_loop`.
-async fn wait_for_terminal(wall_time: Duration) {
-    tokio::time::sleep(wall_time).await;
+/// cap (and, after an unconfirmed stop, its retry). When `proxenos-hcs` grows an
+/// HCS `SystemExited` callback (M12.4/M12.5), add a `tokio::select!` racing that
+/// signal against this sleep, mirroring the AVF twin's `state_poll_loop`
+/// (`owed/release-readiness/t7/16`).
+async fn wait_for_terminal(deadline: tokio::time::Instant) {
+    tokio::time::sleep_until(deadline).await;
 }

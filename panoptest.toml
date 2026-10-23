@@ -55,7 +55,14 @@ cmd = ["tools/fleet/fleet-lock.sh", "--self-test"]
 parser = "generic"
 expect = "pass"
 timeout = "3m"
-description = "fleet-lock.sh's own check set: a positive control (the lock engages and the refusal is the lock's), serialization, a bounded wait naming the holder, stale-lock rules, release on every exit path, the bypass, the degraded root, and nesting (the same lock runs inside its ancestor's and leaves it held; a different lock, a marker without ancestry, or ancestry without the marker still refuse; two spellings of one lock nest)"
+description = "fleet-lock.sh's own check set: a positive control (the lock engages and the refusal is the lock's), serialization, a bounded wait naming the holder, stale-lock rules, release on every exit path, the bypass, the degraded root, and nesting (the same lock runs inside its ancestor's and leaves it held; a different lock, a marker without ancestry, or ancestry without the marker still refuse; two spellings of one lock nest), and the lock's lifetime is the wrapped process group's (TERM, a deferring child's HUP and Ctrl-C each stop a foreground grandchild before the release; a SIGKILLed wrapper's live group keeps the lock until it empties; a normal exit waits for leftover background work)"
+
+[suite.remote-gate-staging]
+cmd = ["tools/fleet/test-remote-gate.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "remote-gate's stage -> locked promotion boundary with a fake ssh and rsync: a queued gate leaves the stable tree untouched, promotion and the gate run together after the lock and keep target/, a refused gate cleans its staging tree, every PROXENOS_REQUIRE_* switch reaches the remote gate, and TERM to remote-gate ends the session so the box's gate work is stopped and its lock released"
 
 [suite.pre-push-table]
 cmd = [".githooks/pre-push-table.sh"]
@@ -104,7 +111,14 @@ cmd = ["tools/selfhost/test-selfhost-layout.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon, sourced as a Linux seat against a scratch home"
+description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon; an unreferenced same-stamp reinstall that carries no VMM or approval helper (Linux proxenos-factor, macOS proxenos-approval) removes the earlier install's copy, while current and lkg stamps refuse, with that refusal's text, before any file changes; an install whose daemon never answers names a next step that works and each install step it skipped, and a re-run is refused as it says; sourced as a Linux (or stub-signed Darwin) seat against a scratch home"
+
+[suite.package-bundle-helpers-table]
+cmd = ["scripts/test-package-bundle-helpers.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "package-proxd-bundle.sh refuses, by name and before anything is read or written, a Linux bundle without proxenos-factor and a macOS bundle without proxenos-approval; with the helper the same call reaches the --from check; also run by ci.yml's agent-hooks job"
 
 [suite.selfhost-health-wait-table]
 cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]

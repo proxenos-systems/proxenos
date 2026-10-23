@@ -37,6 +37,12 @@ delete `tools/fleet/` and nothing else breaks.
    eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
    export PKG_CONFIG_PATH="/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
    export LD_LIBRARY_PATH="/home/linuxbrew/.linuxbrew/lib:/home/linuxbrew/.linuxbrew/opt/dbus/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+   # proxenos-factor (the Linux YubiKey helper) and proxenos-piv-card link
+   # pcsc-lite. An atomic
+   # image ships the runtime libpcsclite.so.1 and no .pc: link that system
+   # library directly (the one the box's own pcscd speaks). Or set
+   # PROXENOS_GATE_NO_PCSC=1 to have gate.sh skip both crates by name.
+   export PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'
    # Mutation sweeps: cargo-mutants reads this natively. Size it to the box —
    # 8 on odin (32 cores / 30 GiB; a 1-job sweep left it idle).
    export CARGO_MUTANTS_JOBS=8
@@ -173,10 +179,31 @@ podman image build, a mutation sweep, an FC live arm.
 - **Degraded, never failing** — an unusable lock root warns loudly and runs the
   command anyway; a broken lock must not become a broken fleet. Contention is
   *not* degradation: a genuinely held lock refuses.
-- Abandoned locks are broken automatically (the wrapper AND its published child
-  are gone, or the lock predates the last reboot). A `kill -9`'d wrapper leaves
-  its still-running heavy child authoritative; the lock becomes stale only after
-  that child exits.
+- **The lock lives exactly as long as the wrapped command's process group.** The
+  command runs in a process group of its own. INT, TERM or HUP to the wrapper
+  (Ctrl-C, a harness stopping its task, the box's side of a closed ssh session)
+  is sent to that whole group, and the lock is released only when the group is
+  empty; after a normal exit, too, anything the command left running in its
+  group holds the lock until it ends. Before this, a signal reached only the
+  wrapper's direct child: a cancelled remote gate kept odin's lock with its
+  cargo running, and Ctrl-C stopped nothing, because a background command
+  started by a script ignores SIGINT (owed t9/06, t9/07). A process that leaves
+  the group (`setsid`, nextest's per-test groups, which nextest stops itself) is
+  not waited for. Two costs of the separate group: a wrapped command that
+  prompts on the terminal stops, and the run waits silently until a signal,
+  which the wrapper CONT-backs (stdin is `/dev/null`, as before; owed t9/09);
+  and a SIGKILL to the caller's group (`timeout -k`'s escalation) kills only
+  the wrapper; the work keeps the lock until it ends.
+- **A client that dies without exiting gets no cleanup.** `remote-gate` forwards
+  INT/TERM/HUP to its ssh, whose exit closes the session and gives the box's
+  wrapper its SIGHUP. A client SIGKILLed, a laptop asleep or a VPN gone may
+  close nothing: the box's gate runs to its end and holds the lock. A waiter's
+  busy message names the holder's pid and the commands that check it on the
+  box; its owner can stop it with `kill -TERM <pid>`.
+- Abandoned locks are broken automatically (the wrapper, its published child
+  and the child's process group are all gone, or the lock predates the last
+  reboot). A `kill -9`'d wrapper leaves its still-running heavy work
+  authoritative; the lock becomes stale only after that work exits.
 - `--self-test` runs the whole check set, including a **positive control** — a
   lock that silently never engages would otherwise print the same PASS as one
   that works. It prints its own count; this file deliberately does not restate

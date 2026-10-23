@@ -1,0 +1,2 @@
+{"id": "BASE", "command": "cargo nextest run -p proxenos-mesh --features mesh --no-fail-fast", "tests_run": 247, "status": "pass", "failing_tests": [], "head": "5f8ebe69320ec169ade06becbf535e59208586f6"}
+{"id": "BASE", "command": "cargo nextest run -p proxenos-agora --no-fail-fast", "tests_run": 101, "status": "pass", "failing_tests": [], "head": "5f8ebe69320ec169ade06becbf535e59208586f6"}

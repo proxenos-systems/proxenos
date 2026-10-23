@@ -1,0 +1,9 @@
+sandbox 98145080-9722-441d-a782-b8342749d067 kind native_macos_vm destroyed True
+exit 0 wall_ms 30500
+stdout: 2026-10-22T21:41:03.075037377Z
+rc=255
+2026-10-22T21:41:33.556683433Z
+
+stderr: sign_and_send_pubkey: signing failed for ED25519 "/workspace/k.pub" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+

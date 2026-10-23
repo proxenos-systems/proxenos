@@ -1,9 +1,10 @@
 # owed/release-readiness/t9/07 — a cancelled remote gate keeps the fleet lock on the box
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
 > **Filed:** 2026-10-21 — release-readiness odin-gate-cache (observed while stopping a gate), raised by that session at the operator's request
+> **Fixed:** 86ee731f, 71a5a9ba, 1431204e, 2f66fafd, dabb7c2c (2026-10-21) — traced on odin first (the box's wrapper DID get SIGHUP when the Mac's ssh exited, forwarded it to its direct child only, and that bash deferred it behind its foreground command, so the wrapper blocked holding the lock: t9/06's cause), then fixed by t9/06's group lifetime in `fleet-lock.sh` plus `remote-gate` running ssh in the background and forwarding INT/TERM/HUP to it while ssh is still in the job table (a signal to remote-gate itself had been deferred until ssh exited), a cancel exiting 130 as before when ssh ended on a signal (a gate that had already finished keeps its own status), and the busy message naming the holder, how to check it on the box, and that a vanished client holds until its command ends; deviation: a client that dies without exiting (SIGKILLed, a laptop asleep, a VPN gone) still holds the box's lock until its gate ends — the trace saw no hangup for 95 s and 240 s after a kill -9 — owed to t9/08's lease by the operator's ruling of 2026-10-21 (no lease in this fix); pinned by `test-remote-gate.sh`'s cancel row (TERM to remote-gate: the box's work stopped, its lock released, and remote-gate itself exiting within 10 s with 130; red with remote-gate's foreground ssh spliced back in, re-run against this row, and red without the 130 mapping, each in a fresh temp dir) and fleet-lock self-test 9b (a HUP to the wrapper over a trapping, deferring child; red with the signal sent to the child only, and red on the pre-fix script) and 9h (a failed write on the signal path, as to a hung-up terminal, must not release early; red without `set +e` there), green on macOS and odin, and the trace re-run live on odin with the fixed script (TERM and ^C: no lock and no stub within 6 s).
 
 ## The gap
 
@@ -43,5 +44,7 @@ here no signal reaches the remote `fleet-lock.sh` at all. Build the two together
 A self-test row either way: cancel a wrapped remote stub (`sleep`) from the Mac side; the remote
 lock dir and the stub must both be gone.
 
-Interim, for anyone who finds the box busy after a cancel: read the lock dir's `pid` file on the
-box and check that process before waiting the lock out.
+Since the fix: a cancel that ends the Mac's ssh (Ctrl-C, TERM to `remote-gate`) stops the box's
+gate and releases the lock. A busy message names the holder's pid and the commands that check it on
+the box; a holder whose client vanished without exiting keeps the lock until its gate ends
+(`owed/release-readiness/t9/08`), and its owner can stop it with `kill -TERM <pid>`.

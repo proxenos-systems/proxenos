@@ -33,7 +33,8 @@ pub struct Config {
     /// Verifier strictness. Absent = `Production`.
     verifier_policy: Option<PolicyChoice>,
     /// Race-closing re-sweep cadence, seconds (default 2, clamped ≥ 1 at
-    /// use). The tick only sweeps — boot-file re-reads are SIGHUP-driven.
+    /// use). The tick runs the ceiling re-evaluate (on the installed bytes,
+    /// in RAM) and the sweep — boot-file re-reads are SIGHUP-driven.
     #[serde(default = "default_sweep_secs")]
     pub sweep_secs: u64,
     /// The operational event stream (JSONL), deployment-configurable — a

@@ -1,0 +1,23 @@
+[package]
+name = "proxenos-piv-attestation"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The ONE dependency (gortyn/phase-7 decision 18, Q17): the X.509 decoder,
+# RustCrypto's x509-cert (its `der`, `spki` and `const-oid` re-exports are what
+# this crate names). No Proxenos crate, so `proxenos-factor` and
+# `proxenos-factor-ffi` link this crate without the grant plane.
+x509-cert.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# Test-only: reads the committed G5 vectors (gortyn/7.0).
+serde_json.workspace = true
+
+[lints]
+workspace = true

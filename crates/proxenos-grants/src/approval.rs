@@ -74,22 +74,30 @@ impl OperationKind {
 }
 
 /// The factor kinds a seat can enroll. **Append-only**: a kind names what a
-/// row's approval was, and the phone's copy names every kind the verifier
-/// accepts (the `FACTOR-COPY-REVIEWED` tripwire scrapes [`FACTOR_KINDS`]).
+/// row's approval was, and the phone's copy is REVIEWED for every kind the
+/// verifier accepts (the `FACTOR-COPY-REVIEWED` tripwire scrapes
+/// [`FACTOR_KINDS`]): is the kind a "user-verified human approval at this
+/// seat"? The copy names no kind (gortyn/7.1, the operator's ruling of
+/// 2026-10-13), since the verifier accepts any enrolled one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactorKind {
     /// A P-256 key in this Mac's Secure Enclave, behind Touch ID.
     MacosSecureEnclave,
+    /// A P-256 key generated in slot 9c of a YubiKey's PIV applet, behind its
+    /// PIN and a touch on every use (gortyn/phase-7). The one kind that
+    /// travels: the same key may be enrolled at several seats.
+    YubikeyPiv,
 }
 
 /// Every [`FactorKind`], in registration order. New kinds append.
-pub const FACTOR_KINDS: &[FactorKind] = &[FactorKind::MacosSecureEnclave];
+pub const FACTOR_KINDS: &[FactorKind] = &[FactorKind::MacosSecureEnclave, FactorKind::YubikeyPiv];
 
 impl FactorKind {
     /// The append-only audit string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MacosSecureEnclave => "macos_secure_enclave",
+            Self::YubikeyPiv => "yubikey_piv",
         }
     }
 
@@ -105,6 +113,7 @@ impl FactorKind {
     pub fn policy(self) -> FactorPolicy {
         match self {
             Self::MacosSecureEnclave => FactorPolicy::BiometryCurrentSet,
+            Self::YubikeyPiv => FactorPolicy::PinTouch,
         }
     }
 }
@@ -115,16 +124,23 @@ pub enum FactorPolicy {
     /// Biometry only, bound to the enrolled set: an added finger never
     /// inherits the power, and there is no passcode fallback.
     BiometryCurrentSet,
+    /// The token's PIN AND a touch for every operation: PIN policy ALWAYS and
+    /// touch policy ALWAYS on the token, read back from its attestation at
+    /// enroll and on every read (never a cached touch, never a once-per-session
+    /// PIN).
+    PinTouch,
 }
 
 /// Every [`FactorPolicy`], in registration order. New policies append.
-pub const FACTOR_POLICIES: &[FactorPolicy] = &[FactorPolicy::BiometryCurrentSet];
+pub const FACTOR_POLICIES: &[FactorPolicy] =
+    &[FactorPolicy::BiometryCurrentSet, FactorPolicy::PinTouch];
 
 impl FactorPolicy {
     /// The append-only audit string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::BiometryCurrentSet => "biometry_current_set",
+            Self::PinTouch => "pin_touch",
         }
     }
 
@@ -178,6 +194,20 @@ pub enum FactorFailure {
     /// The helper answered with a signature that does not verify against the
     /// enrolled key. Daemon-only: a helper that claims it is malformed.
     SignatureInvalid,
+    /// The enrolled token is not attached (gortyn/phase-7).
+    TokenAbsent,
+    /// The enrolled token is held exclusively by another process (scdaemon,
+    /// yubikey-agent).
+    TokenBusy,
+    /// The smart-card service cannot be reached (pcscd on Linux).
+    SmartcardUnavailable,
+    /// No PIN can be asked for: no live graphical session the prompt can draw
+    /// on, or no prompt program. Seen before `ready`, so nothing is spent.
+    PinRequired,
+    /// The PIN entered was wrong; the ask ends there, with no re-prompt.
+    PinWrong,
+    /// The token's PIN is blocked (no retries left).
+    PinBlocked,
 }
 
 /// Every [`FactorFailure`], in registration order. New values append.
@@ -190,6 +220,12 @@ pub const FACTOR_FAILURES: &[FactorFailure] = &[
     FactorFailure::NotMatched,
     FactorFailure::HelperUnavailable,
     FactorFailure::SignatureInvalid,
+    FactorFailure::TokenAbsent,
+    FactorFailure::TokenBusy,
+    FactorFailure::SmartcardUnavailable,
+    FactorFailure::PinRequired,
+    FactorFailure::PinWrong,
+    FactorFailure::PinBlocked,
 ];
 
 impl FactorFailure {
@@ -204,6 +240,12 @@ impl FactorFailure {
             Self::NotMatched => "not_matched",
             Self::HelperUnavailable => "helper_unavailable",
             Self::SignatureInvalid => "signature_invalid",
+            Self::TokenAbsent => "token_absent",
+            Self::TokenBusy => "token_busy",
+            Self::SmartcardUnavailable => "smartcard_unavailable",
+            Self::PinRequired => "pin_required",
+            Self::PinWrong => "pin_wrong",
+            Self::PinBlocked => "pin_blocked",
         }
     }
 

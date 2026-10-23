@@ -219,7 +219,8 @@ A bundle containing the fix then supplies the updater for later invocations.
    build moving to main) cannot be ordered from here: it installs with a
    warning, and `selfhost rollback` restores the last promoted-good build
    (`lkg`), which can differ from the previously running build. Identical
-   commits may be reinstalled. Skipped when there is no running build or its
+   commits pass this ancestry check; the stamp check below still protects
+   current and `lkg`. Skipped when there is no running build or its
    stamp is dirty; skipped with a warning when the comparison is unavailable;
    overridden per run by `SELFHOST_ALLOW_DOWNGRADE=1`.
 6. **Smoke** — the existing isolated boot, exactly as for a local build.
@@ -233,6 +234,12 @@ being exact about, because both are easy to overstate:
 - A candidate *is* written into `bin/` as `proxd-<sha>` before smoke runs —
   smoke boots that stamped copy. What smoke gates is the **swap**: `current`
   does not move, and the service is not restarted, until it passes.
+- A stamp already named by `current` or `lkg` is refused before any of its
+  files change. Dirty rebuilds at one commit share `<sha>-dirty`; reusing
+  that directory would change a running daemon's helper before smoke and
+  destroy its rollback copy. Commit the changes or install a different
+  build first; use `rollback` to select the existing `lkg`. An unreferenced
+  stamp can still be rebuilt, removing any helpers the new build lacks.
 
 **Prerequisites:** `gh`, authenticated. It is needed for `latest` and tag
 fetches *and* to verify provenance on a local file, so a local path is not
@@ -298,7 +305,8 @@ matching client, plus the updater from the bundle:
 
 ```
 bin/builds/<sha>/proxd             the daemon
-bin/builds/<sha>/proxenos-approval the Touch ID approval helper (macOS; gortyn/phase-6)
+bin/builds/<sha>/proxenos-approval the approval helper, Touch ID and YubiKey (macOS; gortyn/phase-6, 7)
+bin/builds/<sha>/proxenos-factor   the YubiKey approval helper (Linux; gortyn/phase-7)
 bin/builds/<sha>/firecracker       the pinned VMM (Linux bundles since 2026-10-01)
 bin/proxd-<sha> -> builds/<sha>/proxd
 bin/proxd-<sha>.origin             provenance sidecar (origin, attested, run/branch/sha)
@@ -316,8 +324,13 @@ file name stays exactly `proxenos-approval`, the name the Touch ID sheet shows
 `bin/proxd-<sha>` files; both shapes coexist, roll back and prune alike. On
 macOS the seat signs the helper with the same `PROXD_SIGN_ID` as proxd,
 `--identifier proxenos-approval`, no entitlements, and
-`check-approval-helper-macos.sh` refuses anything else. `status` shows whether
-the running build has a helper and whether a factor is enrolled.
+`check-approval-helper-macos.sh` refuses anything else. On Linux the helper is
+`proxenos-factor`, in the same place for the same reason: a Linux bundle must
+carry it (`package-proxd-bundle.sh` refuses one without), and a source build
+makes it in its own cargo step, so a host without pcsc-lite's development
+files still installs a daemon, with a warning that this build has no YubiKey
+approval. `status` shows whether the running build has a helper and whether a
+factor is enrolled.
 
 ```
 

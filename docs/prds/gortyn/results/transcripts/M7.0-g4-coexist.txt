@@ -1,0 +1,53 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G4 — macOS coexistence: raw PC/SC beside CryptoTokenKit in ONE process
+(`piv-spike-ctk`, ad-hoc signed; heads a1c449a3). mac-dev, 39070350. No scdaemon / gpg-agent
+running on mac-dev (pgrep, before the arms).
+
+IDLE — the CTK key reference for 9c held, nothing in flight; plain build (no entitlements):
+  probe [probe] 19 ms: connect 0x00000000 (2 ms), SELECT ['0x00000000', '9000'], GET SERIAL ['0x00000000', '02542a8e9000'], METADATA 80 ['0x00000000', '0101ff050101060203039000']
+  {"ev": "tk.manager", "present": false, "slots": []}
+the same, built WITH com.apple.security.smartcard:
+  probe [probe] 17 ms: connect 0x00000000 (1 ms), SELECT ['0x00000000', '9000'], GET SERIAL ['0x00000000', '02542a8e9000'], METADATA 80 ['0x00000000', '0101ff050101060203039000']
+  {"ev": "tk.manager", "present": true, "slots": ["Yubico YubiKey FIDO+CCID"]}
+  {"err": "", "ev": "tk.session", "name": "Yubico YubiKey FIDO+CCID", "ok": true, "select_sw": "9000", "serial_hex": "02542a8e"}
+CTK's token id is com.apple.pivtoken:<the CHUID GUID ykman wrote> — not the serial.
+
+IN FLIGHT — SecKeyCreateSignature on a background thread, the raw probe at +4 s while its
+PIN dialog was up (the operator waited ~5 s, then typed the PIN):
+       7 ms sign.call inflight    
+  probe [while SecKeyCreateSignature waits (dialog or touch)] 15812 ms: connect 0x00000000 (15792 ms), SELECT ['0x80100068', '0000'], GET SERIAL ['0x80100068', '0000000000000000000000000000, METADATA 80 None
+   40550 ms sign.ok inflight 40543   
+  probe [after the in-flight sign returned] 8 ms: connect 0x00000000 (3 ms), SELECT ['0x00000000', '9000'], GET SERIAL ['0x00000000', '02542a8e9000'], METADATA 80 ['0x00000000', '0101ff050101060203039000']
+  {"ev": "tk.manager", "present": false, "slots": []}
+   -0.83 s  frontmost: Ghostty
+    0.14 s  frontmost: coreautha
+    0.20 s  coreautha window 7440 appeared [1790, 325, 260, 301] on display 4
+   19.82 s  frontmost: Ghostty
+   19.86 s  coreautha window 7440 vanished [1790, 325, 260, 301] on display 4
+   19.86 s  frontmost: coreautha
+   19.89 s  coreautha window 7446 appeared [1790, 325, 260, 301] on display 4
+   37.98 s  frontmost: Ghostty
+   38.01 s  coreautha window 7446 vanished [1790, 325, 260, 301] on display 4
+  -> the probe's connect BLOCKED for the dialog, then SCARD_W_RESET_CARD (0x80100068) on SELECT,
+     and CTK raised a SECOND PIN dialog (the operator typed the PIN twice; PIN 3/3 after).
+
+AFTER + BETWEEN — sign, raw probe at once, sign again:
+      11 ms sign.call before the raw SELECT    
+    7051 ms sign.ok before the raw SELECT 7040   
+  probe [raw SELECT between two CTK signatures] 18 ms: connect 0x00000000 (2 ms), SELECT ['0x00000000', '9000'], GET SERIAL ['0x00000000', '02542a8e9000'], METADATA 80 ['0x00000000', '0101ff050101060203039000']
+    7070 ms sign.call after the raw SELECT    
+   14579 ms sign.ok after the raw SELECT 7508   
+  {"ev": "tk.manager", "present": false, "slots": []}
+   -0.93 s  frontmost: Ghostty
+    0.09 s  frontmost: coreautha
+    0.12 s  coreautha window 7607 appeared [1790, 325, 260, 301] on display 4
+    5.00 s  coreautha window 7607 vanished [1790, 325, 260, 301] on display 4
+    5.00 s  frontmost: Ghostty
+    7.12 s  frontmost: coreautha
+    7.18 s  coreautha window 7610 appeared [1790, 325, 260, 301] on display 4
+   12.79 s  frontmost: Ghostty
+   12.82 s  coreautha window 7610 vanished [1790, 325, 260, 301] on display 4
+  -> two dialogs only (one per signature).

@@ -1,0 +1,34 @@
+# The gortyn/7.0 spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0):
+# a YubiKey PIV slot-9c key signs proxd's approval request over raw PC/SC,
+# measured on mac-dev and odin-dev. THROWAWAY; on GO the APDU module's shape
+# (src/piv.rs) is promoted into 7.2a's `proxenos-factor`, not this file.
+#
+# Its own workspace root (empty `[workspace]` table — the ios/mesh-cert-ffi
+# and spikes/context-delta quarantine), so the main gate, root `cargo deny`
+# and the `unsafe` allow-list never see it. It links ONE workspace crate,
+# proxenos-grants, for the request bytes and the verify (G1 must feed exactly
+# those), so its lock resolves the root lock's url/IDNA stack
+# (scripts/check-lockfiles.sh). Built by hand:
+#
+#   cargo build --release --locked          # mac-dev
+#   linux/build.sh                          # odin-dev (no libpcsclite.so link there)
+
+[workspace]
+
+[package]
+name = "piv-spike"
+version = "0.0.1"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[dependencies]
+proxenos-grants = { path = "../../crates/proxenos-grants" }
+# FLAGGED for 7.2a (MIT; absent from the root lock): the PC/SC binding the
+# Linux helper will use. The FFI lives in pcsc-sys; this crate has no unsafe.
+pcsc = "2.9"
+# The parser decision 18's crate will use (in the root lock via rcgen).
+x509-parser = "0.18"
+p256 = "0.13"
+sha2 = "0.10"
+serde_json = "1"

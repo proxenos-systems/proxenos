@@ -11,6 +11,7 @@ mod endpoint_host_proptest;
 mod endpoint_host_table;
 mod external_seam_proptest;
 mod factor_copy_tripwire;
+mod failure_table_tripwire;
 mod fixtures;
 mod key_coverage_proptest;
 mod order_proptest;

@@ -29,29 +29,48 @@
 //! are the spend, the audit fields and the posture: the ask's lifecycle is
 //! gortyn/6.4b's.
 //!
-//! **Where the helper is.** Beside proxd's RESOLVED executable, resolved once
-//! at startup ([`resolve_helper_path`]) — never from a flag, an environment
-//! variable or `PATH`, so no production path can reach a test helper, and a
-//! later swap of selfhost's `current` link cannot pair this proxd with another
-//! build's helper. Off macOS there is none (the non-Mac stub).
+//! **Where the helper is.** One per factor kind ([`helper_file_name`]), beside
+//! proxd's RESOLVED executable, resolved once at startup ([`resolve_helpers`])
+//! — never from a flag, an environment variable or `PATH`, so no production
+//! path can reach a test helper, and a later swap of selfhost's `current` link
+//! cannot pair this proxd with another build's helper. Today macOS has one,
+//! `proxenos-approval`, serving both Mac kinds (gortyn/7.2b), and Linux the
+//! YubiKey kind's (`proxenos-factor`, gortyn/7.2a). The `sign <factor file>`
+//! line is the same for every kind: the file names its own kind.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use proxenos_grants::approval::{APPROVAL_SIGNATURE_LEN, ApprovalRequest, FactorFailure};
+use proxenos_grants::approval::{
+    APPROVAL_SIGNATURE_LEN, ApprovalRequest, FACTOR_KINDS, FactorFailure, FactorKind,
+};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::Instant;
 
-use super::{decode_lower_hex, encode_lower_hex};
+use super::{Helpers, decode_lower_hex, encode_lower_hex};
 
-/// The helper's file name, in every channel: the sheet names the helper by its
-/// executable FILE name ("proxenos-approval is trying to …", 6.0 G1), so a
+/// The Mac helper's file name, in every channel: the sheet names the helper by
+/// its executable FILE name ("proxenos-approval is trying to …", 6.0 G1), so a
 /// stamp never goes into it.
 pub(crate) const HELPER_FILE_NAME: &str = "proxenos-approval";
 
+/// The Linux YubiKey PIV helper's file name (gortyn/phase-7, decision 3): the
+/// `proxenos-factor` crate's binary.
+pub(crate) const LINUX_FACTOR_HELPER_FILE_NAME: &str = "proxenos-factor";
+
 /// The helper's first line.
 pub(crate) const PROTOCOL_VERSION_LINE: &str = "proxenos-approval/1";
+
+/// The environment variable that carries proxd's pid to the helper it
+/// spawns, so the helper can tell proxd is gone and end itself and its
+/// process group (the Linux helper's `parent_watch.rs`, #647's delta review,
+/// D5/D6; the Mac helper's `ParentWatch.swift`, the gortyn/phase-7 security
+/// review's S5 — both read this same name). The helper leads its own group
+/// (`process_group(0)` below), so on a Mac launchd's kill of the job's process
+/// group, when proxd dies abruptly, no longer reaches it. Not part of the line
+/// protocol: a hand run passes none and is never watched.
+pub(crate) const PARENT_PID_ENV: &str = "PROXENOS_APPROVAL_PARENT_PID";
 
 /// The longest line the helper may write, newline excluded. The longest legal
 /// line is `ok ` + 128 hex (131 bytes).
@@ -63,27 +82,83 @@ pub(crate) const MAX_HELPER_LINE_BYTES: usize = 256;
 /// framing's.
 pub(crate) const MAX_SHEET_TEXT_BYTES: usize = 2048;
 
-/// Where proxd expects the helper, given its own executable path RESOLVED
-/// (symlinks followed): the same directory, [`HELPER_FILE_NAME`]. One rule for
-/// every channel — the app's `Contents/MacOS/`, a bundle's root, selfhost's
+/// A platform proxd runs on, so the helper map is evaluable for every
+/// platform from any one lane (the staged-map table checks all three).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Platform {
+    Macos,
+    Linux,
+    Windows,
+}
+
+impl Platform {
+    pub(crate) const ALL: [Self; 3] = [Self::Macos, Self::Linux, Self::Windows];
+
+    /// The platform this proxd was built for.
+    pub(crate) const CURRENT: Self = if cfg!(target_os = "macos") {
+        Self::Macos
+    } else if cfg!(windows) {
+        Self::Windows
+    } else {
+        Self::Linux
+    };
+}
+
+/// The helper file that serves `kind` on `platform`, or `None` where none
+/// does (decision 3). gortyn/7.1 STAGED the map: `yubikey_piv` gets a helper
+/// on a platform only once one there can SERVE an ask — Linux's
+/// `proxenos-factor` since gortyn/7.2a, with its PIN prompt and live-session
+/// check; macOS's `proxenos-approval` (both kinds, one binary) since 7.2b
+/// taught the Swift helper format 2. Mapped earlier, a seat with a format-2
+/// file would spawn a helper that cannot serve it — a row and a backoff step
+/// per ask — where an unserved kind asks nothing (P7-5; #643's review, the
+/// operator's ruling 2026-10-14).
+pub(crate) fn helper_file_name_on(kind: FactorKind, platform: Platform) -> Option<&'static str> {
+    match (kind, platform) {
+        (FactorKind::MacosSecureEnclave, Platform::Macos) => Some(HELPER_FILE_NAME),
+        (FactorKind::MacosSecureEnclave, Platform::Linux | Platform::Windows) => None,
+        (FactorKind::YubikeyPiv, Platform::Macos) => Some(HELPER_FILE_NAME),
+        (FactorKind::YubikeyPiv, Platform::Linux) => Some(LINUX_FACTOR_HELPER_FILE_NAME),
+        (FactorKind::YubikeyPiv, Platform::Windows) => None,
+    }
+}
+
+/// [`helper_file_name_on`] for this build's platform.
+pub(crate) fn helper_file_name(kind: FactorKind) -> Option<&'static str> {
+    helper_file_name_on(kind, Platform::CURRENT)
+}
+
+/// Where proxd expects a helper, given its own executable path RESOLVED
+/// (symlinks followed): the same directory, `file_name`. One rule for every
+/// channel — the app's `Contents/MacOS/`, a bundle's root, selfhost's
 /// per-build directory, a dev build's `target/<profile>/`.
-pub(crate) fn helper_beside(resolved_exe: &Path) -> Option<PathBuf> {
-    Some(resolved_exe.parent()?.join(HELPER_FILE_NAME))
+pub(crate) fn helper_beside(resolved_exe: &Path, file_name: &str) -> Option<PathBuf> {
+    Some(resolved_exe.parent()?.join(file_name))
 }
 
-/// The helper's path for this process, or `None` where there is no factor.
-/// Call ONCE at startup and keep the answer: re-resolving later would follow a
-/// swapped `current` link to a newer build's helper.
-#[cfg(target_os = "macos")]
-pub(crate) fn resolve_helper_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    helper_beside(&exe)
+/// Every kind's helper beside `resolved_exe`, for the kinds this platform has
+/// one for. Existence is NOT checked: a mapped helper missing from disk is
+/// `helper_unavailable` at the ask, as in phase-6 (Q10), never a silent "no
+/// factor".
+pub(crate) fn helpers_beside(resolved_exe: &Path) -> Helpers {
+    let by_kind = FACTOR_KINDS
+        .iter()
+        .filter_map(|kind| {
+            let path = helper_beside(resolved_exe, helper_file_name(*kind)?)?;
+            Some((*kind, path))
+        })
+        .collect();
+    Helpers { by_kind }
 }
 
-/// The non-Mac stub: no helper, so no factor.
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn resolve_helper_path() -> Option<PathBuf> {
-    None
+/// The helpers for this process. Call ONCE at startup and keep the answer:
+/// re-resolving later would follow a swapped `current` link to a newer
+/// build's helpers. An unresolvable executable is no helper at all.
+pub(crate) fn resolve_helpers() -> Helpers {
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map(|exe| helpers_beside(&exe))
+        .unwrap_or_default()
 }
 
 /// The sheet text, checked to be ONE line the helper can read: non-empty, at
@@ -136,9 +211,13 @@ pub(crate) enum Answer {
 
 /// A helper that answered `ready` and is waiting for the request. Dropping it
 /// kills the helper (`kill_on_drop`), which dismisses its sheet (6.0, G4:
-/// within 60 ms) — the withdrawal path is simply the caller's drop.
+/// within 60 ms) — the withdrawal path is simply the caller's drop — and
+/// with it every process the helper started ([`HelperGroup`]).
 #[derive(Debug)]
 pub(crate) struct PendingAsk {
+    // Declared before the child, so it drops first: the group is killed
+    // while the helper is still unreaped and its pid still names the group.
+    _group: HelperGroup,
     _child: Child,
     // Struct fields drop in declaration order: observe AFTER the owned
     // child, not merely at a checkpoint before its destruction (SC-Q02).
@@ -170,6 +249,39 @@ impl Drop for AfterChildDrop {
     }
 }
 
+/// The helper's own process group, killed on drop (gortyn/7.2a, an operator
+/// ruling 2026-10-14). `kill_on_drop` ends only the helper; a PIN prompt it
+/// started (Linux askpass or pinentry) would outlive a deadline kill and stay
+/// on the desktop, taking a PIN that goes nowhere. The helper is spawned
+/// leading its own group, so killing the group ends the prompt with it.
+///
+/// Safe against pid reuse: the group is killed BEFORE the child handle drops,
+/// and nothing here reaps the helper earlier (no `wait`), so its pid — the
+/// group's id — stays reserved, as a zombie at worst, until then.
+#[derive(Debug)]
+struct HelperGroup(Option<rustix::process::Pid>);
+
+impl HelperGroup {
+    fn of(child: &Child) -> Self {
+        Self(
+            child
+                .id()
+                .and_then(|id| i32::try_from(id).ok())
+                .and_then(rustix::process::Pid::from_raw),
+        )
+    }
+}
+
+impl Drop for HelperGroup {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            // ESRCH (the group already gone) is the common case after an
+            // answer; nothing to do about any error at a drop.
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+    }
+}
+
 /// Spawn `<helper> sign <factor_file>` and read its readiness, with the
 /// deadline taking precedence over a line that arrives with it.
 ///
@@ -193,11 +305,18 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
         // write is not the protocol. Discarded, never piped: a pipe nobody
         // drains would block a chatty helper.
         .stderr(Stdio::null())
+        .env(PARENT_PID_ENV, std::process::id().to_string())
+        // The helper leads its own process group, so [`HelperGroup`] can end
+        // whatever it started (a PIN prompt) with it.
+        .process_group(0)
         .kill_on_drop(true)
         .spawn();
     let Ok(mut child) = spawned else {
         return Readiness::Failed(FactorFailure::HelperUnavailable);
     };
+    // Declared after the child, so on every early return below it drops
+    // first (locals drop in reverse order): the group dies with the helper.
+    let group = HelperGroup::of(&child);
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Readiness::Failed(FactorFailure::HelperUnavailable);
     };
@@ -220,6 +339,7 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
     };
     match result {
         Ok(()) => Readiness::Ready(Box::new(PendingAsk {
+            _group: group,
             _child: child,
             #[cfg(test)]
             after_child_drop: AfterChildDrop::default(),

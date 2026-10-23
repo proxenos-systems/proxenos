@@ -1,0 +1,2 @@
+rig ykman list (pid 50622) blocked 2m18s+ while the orphaned dialog held the token; killed by the session
+rig's after-read ykman (pid 54887) blocked 38s+ by the orphaned dialog; killed 2026-10-22T21:45:36Z
