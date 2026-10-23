@@ -232,16 +232,22 @@ async fn main() -> anyhow::Result<()> {
     let approval_helpers = approval::runner::resolve_helpers();
     #[cfg(not(unix))]
     let approval_helpers = approval::Helpers::default();
+
+    let store = Store::open(&state_dir)
+        .await
+        .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // owed/gortyn/phase-7/01: the factors directory, made in the state
+    // directory `Store::open` just made, so the startup line's read below
+    // already sees it on a fresh seat.
+    #[cfg(unix)]
+    approval::enrollment::ensure_factors_dir(&state_dir);
     approval::log_startup(
         &approval_settings,
         &state_dir,
         &approval_helpers,
         grant_settings.posture,
     );
-
-    let store = Store::open(&state_dir)
-        .await
-        .with_context(|| format!("open store at {}", state_dir.display()))?;
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to

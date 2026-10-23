@@ -5,8 +5,10 @@
 //!
 //! `proxenos-approval enroll` writes one file per factor into
 //! `<state_dir>/approval/factors/` — a DIRECTORY from day one, because a Mac
-//! with Touch ID and a later YubiKey holds a set (review F11). The daemon only
-//! reads it. What it trusts, it checks on the file it actually opened:
+//! with Touch ID and a later YubiKey holds a set (review F11). The daemon reads
+//! it, and creates it empty at startup when it is absent ([`ensure_factors_dir`],
+//! owed/gortyn/phase-7/01). What it trusts, it checks on the file it actually
+//! opened:
 //!
 //! - opened `O_NOFOLLOW | O_NONBLOCK` (a link is refused; a FIFO planted in the
 //!   directory cannot hang the reader), then `fstat`: a regular file, owned by
@@ -81,6 +83,36 @@ const MAX_ENTRIES: usize = 16;
 /// `<state_dir>/approval/factors`.
 pub(crate) fn factors_dir(state_dir: &Path) -> PathBuf {
     state_dir.join("approval").join("factors")
+}
+
+/// Nothing else makes the factors directory on Linux, so a fresh seat's first
+/// `proxenos-factor enroll` refused it as missing (owed/gortyn/phase-7/01).
+/// proxd makes it at startup, as its own euid, inside the state directory
+/// `Store::open` has just made, at the one path it reads: `approval/` and
+/// then `factors/`, each by ONE non-recursive `mkdir` at 0700 (less the
+/// umask, so never wider). Anything already there is left as it is, for the
+/// read and `enroll` to judge. Any other failure is a WARN naming the path,
+/// never a refusal: a seat with no factor still starts.
+pub(crate) fn ensure_factors_dir(state_dir: &Path) {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let approval = state_dir.join("approval");
+    let factors = approval.join("factors");
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    for dir in [&approval, &factors] {
+        match builder.create(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                tracing::warn!(
+                    target: "approval",
+                    "could not create {}: {e}; enroll refuses until it exists",
+                    dir.display()
+                );
+                return;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The file shape `proxenos-approval enroll` writes. Every field required and
