@@ -4,15 +4,15 @@
 
 <!-- tracker:index:begin -->
 
-**[01](./01-windows-moved-door-warning-never-fires.md)** the moved-door warning never fires on Windows — Owed · defect · low · later-phase.
+**[01](./01-windows-moved-door-warning-never-fires.md)** the moved-door warning never fires on Windows — Promoted · defect · low · later-phase. Promoted-to: future/0316
 
-**[02](./02-a-byte-range-lock-at-boot-refuses-startup-at-once.md)** a byte-range lock at boot refuses startup at once — Owed · defect · low · fix-optimization.
+**[02](./02-a-byte-range-lock-at-boot-refuses-startup-at-once.md)** a byte-range lock at boot refuses startup at once — Promoted · defect · low · fix-optimization. Promoted-to: future/0317
 
-**[03](./03-the-policy-for-a-failed-audit-append.md)** the policy for a failed audit append — Owed · design-input · fix-optimization.
+**[03](./03-the-policy-for-a-failed-audit-append.md)** the policy for a failed audit append — Promoted · design-input · fix-optimization. Promoted-to: future/0318
 
-**[04](./04-windows-ssh-through-the-dial-bridge-never-exits.md)** a Windows `ssh.exe` through `proxenos-ssh dial` never exits after its session ends — Owed · defect · moderate · cost.
+**[04](./04-windows-ssh-through-the-dial-bridge-never-exits.md)** a Windows `ssh.exe` through `proxenos-ssh dial` never exits after its session ends — Follow-up · defect · moderate · cost. Follow-up: the next gortyn phase close (operator ruling, 2026-10-22): one sub-PR that finds which side holds the stream open, with a test on the windows lane
 
-**[05](./05-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Owed · defect · low · cost.
+**[05](./05-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Promoted · defect · low · cost. Promoted-to: future/0319
 
 <!-- owed/gortyn/phase-8/06: unfiled -->
 

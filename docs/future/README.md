@@ -339,7 +339,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0153](./0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md)** A harness spends the brokered SSH agent unprompted — Resolved · design-input. Not blocking; the grant bounds every signature and each one is audited. With `--agent-brokering`, any process in the guest may ask the brokered agent for a signature, and the broker cannot tell an operator's `git push` from a harness's background job: attribution is the listener's, never the process's (invariants.md §Sandboxing). Observed 2026-09-25 in the subscription dev sandbox: right after `/login`, Claude Code 2.1.282 cloned its plugin marketplace (`anthropics/claude-plugins-official`, 3.3 MB) over `git@github.com`, and the broker served two `userauth` signatures under `ssh-signing-mac-dev-github-2` at posture `on` with no operator action.
 
-**[0154](./0154-host-resume-detector-is-likely-blind-on-windows.md)** The host-resume detector is likely blind on Windows — Open · limitation. **Track windows-parity (T6, gortyn/phase-8)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking; it costs only log attribution, on a Windows seat that sleeps. proxd's `host_resumed` line (`crates/proxenos-daemon/src/host_clock.rs`) detects a suspend as wall-clock time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW` on Apple and `CLOCK_MONOTONIC` on Linux, and neither counts sleep. On Windows it is `QueryPerformanceCounter`, which is reported to count sleep and hibernate. If so, the gap stays near zero and a Windows seat never logs the line, so the relay and peer resets after its wake stay unattributed.
+**[0154](./0154-host-resume-detector-is-likely-blind-on-windows.md)** The host-resume detector is likely blind on Windows — Open · limitation. Not blocking. Track windows-parity (T6, gortyn/phase-8) of the release-readiness PRD hoisted it 2026-10-06; gortyn/8.0 measured the detector blind on Windows (2026-10-13), and by the operator's ruling that day the fix is deferred, and the phase-8 close leaves it open. It costs only log attribution, on a Windows seat that sleeps. proxd's `host_resumed` line (`crates/proxenos-daemon/src/host_clock.rs`) detects a suspend as wall-clock time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW` on Apple and `CLOCK_MONOTONIC` on Linux, and neither counts sleep. On Windows it is `QueryPerformanceCounter`, which is reported to count sleep and hibernate. If so, the gap stays near zero and a Windows seat never logs the line, so the relay and peer resets after its wake stay unattributed.
 
 **[0155](./0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md)** A create that fails after registration leaves a running sandbox — Open · defect · minor. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux and Firecracker arms are fixed (T7a, 2026-10-12; see the as-built at the end). Still open, owner the release-readiness coordinator: the AVF (`native_macos_vm.rs`) and HCS (`native_windows_vm.rs`) arms, which append `sandbox.created` with `?` after spawning the supervisor and registering egress. Residuals of the fixed arms: a rollback that closes the row itself leaves no audit trace (no audit change, ruled 2026-10-12; it reopens on future/0087's triggers: the first multi-user seat, or any audit consumer outside the operator's seats), while one the supervisor wins, or an Unconfirmed one it later observes, leaves a `sandbox.unexpected_termination` with no `sandbox.created`; and an Unconfirmed rollback stop leaves a live sandbox with an ACTIVE row, no `sandbox.created` and no egress policy until its supervisor observes or its wall clock stops it.
 
@@ -663,13 +663,13 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0315: unfiled -->
 
-<!-- future/0316: unfiled -->
+**[0316](./0316-windows-moved-door-warning-never-fires.md)** The moved-door warning never fires on Windows — Open · defect · low. Not blocking. A missed warning on Windows only: a production daemon's pipe is fixed, so the door moves only between dev builds.
 
-<!-- future/0317: unfiled -->
+**[0317](./0317-a-byte-range-lock-at-boot-refuses-startup-at-once.md)** A byte-range lock at boot refuses startup at once — Open · defect · low. Not blocking. Availability only: a byte-range lock on a mesh trust file at boot refuses startup at once (fail-closed); a restart-loop seat recovers.
 
-<!-- future/0318: unfiled -->
+**[0318](./0318-the-policy-for-a-failed-audit-append.md)** The policy for a failed audit append — Open · design-input. Not blocking. A design input: which best-effort audit rows must retry or fail their operation; today a lost row is logged at ERROR.
 
-<!-- future/0319: unfiled -->
+**[0319](./0319-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Open · defect · low. Not blocking. A misleading boot warning only; authorization does not depend on it.
 
 <!-- future/0320: unfiled -->
 

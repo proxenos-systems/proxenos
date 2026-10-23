@@ -1,9 +1,10 @@
 # owed/gortyn/phase-8/04 — a Windows `ssh.exe` through `proxenos-ssh dial` never exits after its session ends
-> **Status:** Owed
+> **Status:** Follow-up
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Filed:** 2026-10-22 — gortyn/8.5 L3 arm (3) on mjolnir, numbered by the release-readiness coordinator
+> **Follow-up:** the next gortyn phase close (operator ruling, 2026-10-22): one sub-PR that finds which side holds the stream open, with a test on the windows lane
 
 ## The gap
 

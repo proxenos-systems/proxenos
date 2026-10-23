@@ -1097,8 +1097,10 @@ mod tests {
             Err(SandboxError::FeatureUnsupported(text)) if text == WINDOWS_AGENT_SOCKET_REFUSAL
         ));
         // gortyn/4.3 (decision 13): a FORWARDING directive is refused the same
-        // way and under the same text. A Windows seat neither dials nor serves
-        // the tenant, so forwarding buys no way past this door.
+        // way and under the same text. The HCS sandbox tier has no per-sandbox
+        // agent door, and a forwarding mount needs one, so forwarding buys no
+        // way past this refusal (the seat itself dials and serves the tenant
+        // since gortyn/8.1-8.3).
         let forwarding = vec![Mount::AgentSocket {
             capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
             forward_target_device_uuid: Some("6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b".into()),

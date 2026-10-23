@@ -42,9 +42,9 @@ mod spike;
 // impossibility for a second, weaker guard.
 mod egress;
 // The key-holding seat's refusal-row budget (gortyn/4.2). Compiled on EVERY
-// platform although its only consumer is the `cfg(unix)` mesh agent handler:
-// the logic is platform-neutral, and a `cfg(unix)` gate would leave its table
-// tests unrun on the Windows lane for no gain.
+// platform, as its consumers are since gortyn/8.2 (the mesh agent handler and
+// `grants::signing`): the logic is platform-neutral, and a `cfg(unix)` gate
+// would leave its table tests unrun on the Windows lane for no gain.
 // It keys on a bare `[u8; 32]` rather than importing `proxenos_ipc::MeshId`
 // for the same reason: that alias is behind the mesh feature, and importing it
 // would have tied this module's table tests to a feature the logic does not

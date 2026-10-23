@@ -639,6 +639,13 @@ seat** is the seat whose sandbox or host-side shell asks.
     ALPN is never offered. A discrete end-of-phase milestone on mjolnir
     verifies that currently supported Windows behaviour is unchanged (4.5).
     Windows parity is a candidate later phase (track README).
+    *(Amended 2026-10-22, gortyn/phase-8: Windows seats now dial and serve
+    the tenant. The upstream client on the OpenSSH agent's pipe (8.1), the
+    key-holding seat's serve site (8.2) and the host pipe door with
+    `enable --identity-agent` (8.3) compile and run there, live in L3
+    ([`results/M8.5-real-fleet.md`](results/M8.5-real-fleet.md)); the HCS
+    sandbox tier still has no agent door. [phase-8 PRD](phase-8-windows-fleet-ssh.md)
+    §The invariants delta.)*
 14. **A config-declared host-side door.** `ssh <target>.mesh` is inherently
     host-side — the dial door is host IPC only and a sandbox never gets the
     host socket (ADR 0007 D1) — so the joint demo's "signature approved per
@@ -1048,9 +1055,9 @@ migration (recipes are a descriptor BLOB; `grant_kind` is unconstrained TEXT).
 
 | Key | Where | Behaviour |
 |---|---|---|
-| `serve_agent` | `[mesh]`, file-only | absent = OFF; `true` injects the handler and offers the ALPN; no resolvable `ssh_agent_socket` ⇒ startup refusal; Windows ⇒ startup refusal; when set, startup WARNs one line per installed `ssh-signing` record naming a peer requester — the rows going LIVE — and again on any install that adds or changes one while serving (warn, never refuse; no set installed ⇒ WARN that the list is unknown) |
-| `ssh_agent_forward_seat` | `<state_dir>/config.toml` top level; `--ssh-agent-forward-seat` ▸ `PROXENOS_SSH_AGENT_FORWARD_SEAT` ▸ file; NOT on the app's write surface | unset ⇒ no host door socket exists (a leftover is unlinked); a canonical device uuid ⇒ the door beside the IPC socket, `<runtime dir>/proxenos-<uid>-agent.sock` (amended 2026-09-20: was `<state_dir>/ssh/agent.sock`); a runtime directory that is not a private real directory of this uid, or a path over `sun_path` ⇒ the DAEMON refuses startup (not merely the door) naming `XDG_RUNTIME_DIR` — e.g. launched with neither `XDG_RUNTIME_DIR` nor `TMPDIR`, the `/tmp` fallback; requires `[mesh]` (else startup refusal); equal to the local seat ⇒ startup refusal; Windows ⇒ startup refusal; startup WARNs the seat and the socket path |
-| `proxenos-ssh enable --identity-agent` | client flag | writes the live `IdentityAgent` line (the IPC socket's sibling, for hosts named `*.mesh`); refuses unless the host door's socket exists — an `lstat`, never a connect, never a config read (amended 2026-09-19/20, R1: was "unless the forward key is set in the resolved config", which fails open before a restart); switching variants needs `--force` and a forced regenerate names the flip; without the flag the line stays a comment; refused on Windows |
+| `serve_agent` | `[mesh]`, file-only | absent = OFF; `true` injects the handler and offers the ALPN; no resolvable `ssh_agent_socket` ⇒ startup refusal; Windows ⇒ startup refusal *(removed 2026-10-22 by gortyn/phase-8, 8.2–8.3)*; when set, startup WARNs one line per installed `ssh-signing` record naming a peer requester — the rows going LIVE — and again on any install that adds or changes one while serving (warn, never refuse; no set installed ⇒ WARN that the list is unknown) |
+| `ssh_agent_forward_seat` | `<state_dir>/config.toml` top level; `--ssh-agent-forward-seat` ▸ `PROXENOS_SSH_AGENT_FORWARD_SEAT` ▸ file; NOT on the app's write surface | unset ⇒ no host door socket exists (a leftover is unlinked); a canonical device uuid ⇒ the door beside the IPC socket, `<runtime dir>/proxenos-<uid>-agent.sock` (amended 2026-09-20: was `<state_dir>/ssh/agent.sock`); a runtime directory that is not a private real directory of this uid, or a path over `sun_path` ⇒ the DAEMON refuses startup (not merely the door) naming `XDG_RUNTIME_DIR` — e.g. launched with neither `XDG_RUNTIME_DIR` nor `TMPDIR`, the `/tmp` fallback; requires `[mesh]` (else startup refusal); equal to the local seat ⇒ startup refusal; Windows ⇒ startup refusal *(removed 2026-10-22 by gortyn/phase-8, 8.2–8.3)*; startup WARNs the seat and the socket path |
+| `proxenos-ssh enable --identity-agent` | client flag | writes the live `IdentityAgent` line (the IPC socket's sibling, for hosts named `*.mesh`); refuses unless the host door's socket exists — an `lstat`, never a connect, never a config read (amended 2026-09-19/20, R1: was "unless the forward key is set in the resolved config", which fails open before a restart); switching variants needs `--force` and a forced regenerate names the flip; without the flag the line stays a comment; refused on Windows *(until gortyn/8.3, 2026-10-22: written as `//./pipe/<name>-agent`)* |
 
 Configuration never widens what a signed artifact authorizes to a SEAT. It
 does decide which local principals may exercise that seat's authority, and

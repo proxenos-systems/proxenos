@@ -1157,6 +1157,11 @@ findings); the record `results/M8.3.jsonl`, the transcript
   `1430897c`; run ids in
   [`results/M8.x-pins.md` §P8-20](results/M8.x-pins.md#p8-20). W49's
   deviation above stands.)*
+  *(2026-10-22, gortyn/8.5 L3 arm (3): a known deviation. Through this
+  include, a Windows `ssh.exe` to a `.mesh` seat never exits after its
+  session ends; the session itself works
+  ([`owed/phase-8/04`](owed/phase-8/04-windows-ssh-through-the-dial-bridge-never-exits.md),
+  a Follow-up by operator ruling 2026-10-22).)*
 
 - **P8-21 — the flip text and the stale-include warning: MET.**
   `identity_agent_flip`, `replaced_notice` and `stale_include_warning` lose
@@ -1500,6 +1505,41 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   peers' sides of (1)–(3) ran phase-7's code, so phase-8's platform-neutral
   changes are not live-proven on macOS or Linux by L3; on those roles they
   rest on the every-lane tests (5).
+
+- **P8-30 — the close.** Shipped:
+  - `0.31.0`, the phase's one minor bump (`cargo clean` at the bump), after
+    phase-7's `0.30.0`; `tools/release/verify-close.sh 0.31.0` is run once
+    the bump reaches `main` (it reads the post-merge CI dispatch's three
+    bundles);
+  - the phase-8 entry CLOSED in `docs/prds/gortyn/README.md`, with two
+    as-built corrections to its planning text (the Windows FFI `unsafe` in
+    `proxenos-ipc`; mjolnir keeps LAN `:22`); `docs/versioning.md` gains its
+    row;
+  - CLAUDE.md's Status names the close; the kind count stays 61;
+    `.claude/rules/mesh.md` gains the phase's headline (Windows seats in the
+    tenant); `measure.py --claude-md` run;
+  - the invariants delta: the ALPN entry's "the seat is Unix" replaced, and
+    the Windows upstream's server check added to the key-holding seat's
+    bullet; the rest landed at 8.1–8.3 (the host door, `enable
+    --identity-agent`, the launch-default bullets, `main.rs`'s module
+    comments). The prose sweep (`Unix-only`, `never offers`, `neither dial`,
+    `cfg(unix)` across `crates/` and `docs/`) is classified in
+    `results/M8.5-real-fleet.md` §The close's sweep;
+  - dated amendment notes on gortyn/phase-3 decision 8 and gortyn/phase-4
+    decision 13 and its three config-table rows;
+  - `future/0082` Resolved at 8.0; `future/0154` keeps both measurements
+    and is no longer blocking (the fix deferred, operator ruling
+    2026-10-13);
+  - the phase-touched record pins: each carries a `Re-verified:` line
+    (`48329515`, `d76d8a22`).
+
+  The close triage (operator rulings, 2026-10-22): `owed/phase-8/04` (the
+  Windows `ssh.exe` exit hang) is a Follow-up, fixed by the next gortyn
+  phase close; `owed/phase-8/01`, `/02`, `/03` and `/05` are promoted to
+  `future/0316`–`0319`. `release-readiness/owed/t9/05` gains L3's Defender
+  detection. Rollback note: mjolnir's seat now refuses the `0.29.0` bundle
+  (the store's one-way CRLF heal), and its `ssh_agent_forward_seat` line
+  comes out at the seat's next update (operator ruling, 2026-10-22).
 
 ## Evidence plan
 
