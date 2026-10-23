@@ -1512,18 +1512,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   changes are not live-proven on macOS or Linux by L3; on those roles they
   rest on the every-lane tests (5).
 
-- **P8-30 — the close.** Shipped:
-  - `0.31.0`, the phase's one minor bump (`cargo clean` at the bump), after
-    phase-7's `0.30.0`; `tools/release/verify-close.sh 0.31.0` is run once
-    the bump reaches `main` (it reads the post-merge CI dispatch's three
-    bundles);
-  - the phase-8 entry CLOSED in `docs/prds/gortyn/README.md`, with two
-    as-built corrections to its planning text (the Windows FFI `unsafe` in
-    `proxenos-ipc`; mjolnir keeps LAN `:22`); `docs/versioning.md` gains its
-    row;
-  - CLAUDE.md's Status names the close; the kind count stays 61;
-    `.claude/rules/mesh.md` gains the phase's headline (Windows seats in the
-    tenant); `measure.py --claude-md` run;
+- **P8-30 — the close.** Shipped in the close sub-PR (#733):
+  - the phase-8 entry CLOSING (`0.31.0` at the bump) in
+    `docs/prds/gortyn/README.md`, with two as-built corrections to its
+    planning text (the Windows FFI `unsafe` in `proxenos-ipc`; mjolnir keeps
+    LAN `:22`);
+  - `.claude/rules/mesh.md` gains the phase's headline (Windows seats in the
+    tenant); `measure.py --claude-md` run; the kind count stays 61;
   - the invariants delta: the ALPN entry's "the seat is Unix" replaced, and
     the Windows upstream's server check added to the key-holding seat's
     bullet; the rest landed at 8.1–8.3 (the host door, `enable
@@ -1539,6 +1534,14 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   - the phase-touched record pins: each carries a `Re-verified:` line
     (`48329515`, `d76d8a22`, and the close commit's two for the comment
     edit in `codec.rs`, M4.3 and M4.5).
+
+  With the `0.31.0` bump commit, after the main refresh: `0.31.0`, the
+  phase's one minor bump after phase-7's `0.30.0`, with `cargo clean`; the
+  README entry flipped to CLOSED (`0.31.0`); `docs/versioning.md`'s row;
+  CLAUDE.md's Status naming the close; the owed README's Closed line; the
+  changelog.
+  `tools/release/verify-close.sh 0.31.0` is run once the bump reaches `main`
+  (it reads the post-merge CI dispatch's three bundles).
 
   The close triage (operator rulings, 2026-10-22): `owed/phase-8/04` (the
   Windows `ssh.exe` exit hang) is a Follow-up, fixed by the next gortyn

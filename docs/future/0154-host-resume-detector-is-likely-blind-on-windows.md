@@ -5,7 +5,7 @@
 > **Blocking:** Not blocking. Track windows-parity (T6, gortyn/phase-8) of the
 > release-readiness PRD hoisted it 2026-10-06; gortyn/8.0 measured the detector
 > blind on Windows (2026-10-13), and by the operator's ruling that day the fix is
-> deferred, and the phase-8 close leaves it open. It costs only log
+> deferred, and the gortyn/phase-8 close leaves it open. It costs only log
 > attribution, on a Windows seat that sleeps. proxd's `host_resumed` line
 > (`crates/proxenos-daemon/src/host_clock.rs`) detects a suspend as wall-clock
 > time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW` on

@@ -77,7 +77,7 @@ phase-1  capability grant model  (producer: record family, verifier, ledger, reg
                         │        └──► phase-6  Touch ID runtime approval on a
                         │                      local Mac (phase-1's human-in-loop
                         │                      record, spent at phase-3's door)
-                        └──► phase-8  Windows fleet-SSH parity — CLOSED
+                        └──► phase-8  Windows fleet-SSH parity — CLOSING
                                       (phase-3's upstream client and phase-4's
                                       tenant + host door on a named pipe;
                                       phase-2's Windows TARGET)
@@ -291,7 +291,7 @@ security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
 odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
 scope are later phases.
 
-### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **CLOSED (`0.31.0`)** (planned 2026-10-12; [PRD](phase-8-windows-fleet-ssh.md); 8.1–8.4's [code security review](phase-8-code-security-review.md))
+### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **CLOSING (`0.31.0` at the bump)** (planned 2026-10-12; [PRD](phase-8-windows-fleet-ssh.md); 8.1–8.4's [code security review](phase-8-code-security-review.md))
 
 A Windows seat holding keys in the OpenSSH agent service serves
 `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
@@ -312,7 +312,7 @@ phase after the first release, each with its own security review.
 Candidate recorded 2026-09-17 at the phase-4 planning; mjolnir is the live
 seat, saga the `windows` lane.
 
-*Closed 2026-10-22 (gortyn/8.5):* the code security review of 8.1–8.4 closed
+*The close, 2026-10-22 (gortyn/8.5; `0.31.0` at the bump):* the code security review of 8.1–8.4 closed
 with no critical or major open (#667, #676). L3 ran on the real fleet with
 mjolnir on the phase head and the records of decision 11 at grant seq 13:
 - a mac-dev sandbox signed with the key held on mjolnir, and an uncovered
@@ -361,7 +361,7 @@ P8-1–P8-30 in the PRD.
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
 - **Windows fleet-SSH parity** — PLANNED as gortyn/phase-8 (2026-10-12; the
-  entry above), CLOSED 2026-10-22 (`0.31.0`). The candidate text recorded 2026-09-17 at the phase-4
+  entry above), CLOSING 2026-10-22 (`0.31.0` at the bump). The candidate text recorded 2026-09-17 at the phase-4
   planning — phase 2's Windows-TARGET carve-out, phase 3's decision 8 (no
   named-pipe upstream client), phase 4's keyless Windows seat, phase 5's
   `.mesh` refusal on HCS — is carried in the PRD's §Thesis; its entry gate

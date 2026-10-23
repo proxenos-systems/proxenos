@@ -17,7 +17,7 @@ so it skips Windows: `dial` passes `current_door = None` there
 
 gortyn/8.3 (`df5cb740`) made the Windows door work: `enable --identity-agent` writes
 `IdentityAgent "//./pipe/<name>-agent"` (`identity_agent_pipe_form`), the `-agent` twin of the
-daemon's pipe (`proxenos_ipc::agent_door_pipe_name`). On the merged phase-8 tree, an include
+daemon's pipe (`proxenos_ipc::agent_door_pipe_name`). On the merged gortyn/phase-8 tree, an include
 written against one daemon pipe and dialled against another (a different `--pipe`) names a door
 nothing serves, and `dial` says nothing; the stale-template line's command also lacks the
 `--force` a plain `enable` would need to rewrite the door.
