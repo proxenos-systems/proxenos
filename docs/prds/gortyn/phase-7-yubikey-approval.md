@@ -2143,7 +2143,7 @@ P7-20…P7-22 shipped at 7.4 and are closed here):*
 
   *Amended 2026-10-22 (after the close):* `owed/gortyn/phase-7/01` is Fixed by #735, a
   patch ahead of the next close. After #734's review withdrew candidate 1 (`enroll`
-  creating the directory), the operator ruled that proxd creates it at startup
+  creating the directory), the operator ruled that proxd on Linux creates it at startup
   (operator ruling, 2026-10-22).
 
 *Amended 2026-10-22 (gortyn/7.5):*

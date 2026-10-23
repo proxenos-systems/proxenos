@@ -142,14 +142,14 @@ factors directory on every ask, so no restart is needed.
 **Linux.** The helper reads the attestation from the YubiKey itself. proxd
 creates the factors directory, owner-only, when it starts, and only then: a
 directory removed while proxd runs comes back at its next start. If it is
-still missing after proxd has started (an older proxd), or to make it without
-a restart, create both levels yourself. `enroll` refuses a factors directory
+missing (an older proxd, or removed while proxd runs), create both levels
+yourself. `enroll` refuses a factors directory
 that group or others can write to, so `chmod 700` one that already exists
 that way.
 
 ```sh
-# Only if approval/factors is missing after proxd has started:
-mkdir -m 700 ~/.proxenos/selfhost/state/approval ~/.proxenos/selfhost/state/approval/factors
+# Only if approval/factors is missing:
+mkdir -p -m 700 ~/.proxenos/selfhost/state/approval ~/.proxenos/selfhost/state/approval/factors
 ~/.proxenos/selfhost/bin/builds/<sha>/proxenos-factor enroll \
   ~/.proxenos/selfhost/state/approval/factors --serial <serial>
 # enrolled …/approval/factors/yubikey_piv-<serial>-9c.json

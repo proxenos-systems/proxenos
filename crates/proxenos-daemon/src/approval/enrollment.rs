@@ -6,7 +6,7 @@
 //! `proxenos-approval enroll` writes one file per factor into
 //! `<state_dir>/approval/factors/` — a DIRECTORY from day one, because a Mac
 //! with Touch ID and a later YubiKey holds a set (review F11). The daemon reads
-//! it, and creates it empty at startup when it is absent ([`ensure_factors_dir`],
+//! it, and on Linux creates it empty at startup when it is absent ([`ensure_factors_dir`],
 //! owed/gortyn/phase-7/01). What it trusts, it checks on the file it actually
 //! opened:
 //!
