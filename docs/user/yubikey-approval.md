@@ -139,12 +139,15 @@ challenge to prove the slot's key, and only then writes
 `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`. proxd reads the
 factors directory on every ask, so no restart is needed.
 
-**Linux.** The helper reads the attestation from the YubiKey itself. proxd
-creates the factors directory, owner-only, when it starts. If its group or
-others can write to it (a directory made by hand with `mkdir -p`, say),
-`enroll` refuses it: `chmod 700` it first.
+**Linux.** The helper reads the attestation from the YubiKey itself. A
+proxd newer than 0.30.0 creates the factors directory, owner-only, when it
+starts, and only then: a directory removed while proxd runs comes back at its
+next start. With proxd 0.30.0, or to make it without a restart, create it
+yourself. `enroll` refuses a factors directory that group or others can write
+to, so `chmod 700` one that already exists that way.
 
 ```sh
+mkdir -p -m 700 ~/.proxenos/selfhost/state/approval/factors   # proxd 0.30.0 only
 ~/.proxenos/selfhost/bin/builds/<sha>/proxenos-factor enroll \
   ~/.proxenos/selfhost/state/approval/factors --serial <serial>
 # enrolled …/approval/factors/yubikey_piv-<serial>-9c.json
@@ -175,8 +178,9 @@ ykman --device <serial> piv certificates export -F DER f9 f9.der
 - the firmware is older than 5.3;
 - the YubiKey and its attestation disagree, or the serial is not `--serial`;
 - an enrollment for that key already exists (pass `--replace` to replace it);
-- Linux: the factors directory is missing (start proxd once; it creates
-  it), is not owned by this user, or its group or others can write to it;
+- Linux: the factors directory is missing (a proxd newer than 0.30.0
+  creates it when it starts), is not owned by this user, or its group or
+  others can write to it;
 - no PIN prompt is in reach (Linux: run it at the seat's unlocked desktop);
 - the PIN is blocked, or not 6 to 8 characters;
 - Linux: the PIN is wrong (one retry spent; macOS's dialog asks again in

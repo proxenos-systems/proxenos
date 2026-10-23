@@ -194,10 +194,7 @@ fn a_directory_proxd_would_not_read_is_refused_first() {
     std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o770)).unwrap();
 
     for (dir, why) in [
-        (
-            base.path().join("missing"),
-            "cannot be read (missing? proxd creates it when it starts)",
-        ),
+        (base.path().join("missing"), "cannot be read (missing?)"),
         (file, "not a directory"),
         (link, "not a directory"),
         (open, "writable by group or others"),

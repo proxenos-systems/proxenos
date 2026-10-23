@@ -5,7 +5,7 @@
 > **Severity:** low
 > **Owed-because:** cost
 > **Filed:** 2026-10-21 — gortyn/7.4 builder, the local read-only pre-check of the 7.4 docs PR
-> **Fixed:** a2639a49 (2026-10-22) — proxd makes `<state_dir>/approval/factors` at startup, just after `Store::open`, as its own euid at the one path it reads: `approval/` then `factors/`, each by one non-recursive `mkdir` at 0700, anything already there left as it is, any other failure a WARN naming the path and never a refusal, and the state directory never made there; `enroll` creates nothing and its missing-directory refusal now adds "proxd creates it when it starts"; the runbook's `mkdir`/`chmod` step is gone; deviation: candidate 1 (`enroll` creates the directory) withdrawn after #734's review, which found it created mistyped paths, left root-owned directories after `sudo`, and broke P7-8's "nothing on disk while the PIN is asked" (operator ruling, 2026-10-22: candidate (B), creation where the path is derived); pinned by `startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot`, red under each splice (no `approval/` `mkdir`, mode 0755, the error swallowed, `recursive(true)`).
+> **Fixed:** #735 — a2639a49 and its review round (2026-10-22) — proxd makes `<state_dir>/approval/factors` at startup, just after `Store::open` (which makes the state directory) and before the approval startup line, as its own euid at the one path it reads: `approval/` then `factors/`, each by one non-recursive `mkdir` at 0700, anything already there left as it is, any other failure a WARN with the path as a field and never a refusal, and the state directory never made there; `enroll` is unchanged and creates nothing; the runbook keeps the `mkdir` only for proxd 0.30.0; deviation: candidate 1 (`enroll` creates the directory) withdrawn after #734's review, which found it created mistyped paths, left root-owned directories after `sudo`, and broke P7-8's "nothing on disk while the PIN is asked" (operator ruling, 2026-10-22: candidate (B), creation where the path is derived); pinned by `startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot`, red under each splice (no `approval/` `mkdir`, mode 0777, the error swallowed, `recursive(true)`), and by `main_makes_the_factors_directory_after_the_store_opens`, red with the call deleted or moved above `Store::open`.
 
 ## The gap
 
@@ -29,3 +29,7 @@ directory is this euid's and writable by no one else stays the guard either way.
    does, then applies `check_dir` unchanged; a test row for the absent case.
 2. selfhost's `ensure_dirs` and the Linux app's install create it; the runbook's `mkdir` line
    goes away with either.
+
+*History (2026-10-22):* the close triage ruled this a Follow-up for candidate 1, `enroll`
+creating the directory 0700 with a test row. That ruling was superseded the same day by
+the operator's ruling of (B), after #734's review.

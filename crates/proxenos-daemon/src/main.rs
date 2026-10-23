@@ -2508,6 +2508,28 @@ mod nofile_tests {
             .expect("main binds the IPC listener");
         assert!(raise < store && raise < bind);
     }
+
+    /// owed/gortyn/phase-7/01: the factors directory is made after
+    /// `Store::open` (which makes the state directory it lives in; before it,
+    /// a fresh seat's mkdir fails and only WARNs) and before the approval
+    /// startup line (whose read then sees it), on every `unix` seat.
+    #[test]
+    fn main_makes_the_factors_directory_after_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let ensure = body
+            .find("\n    approval::enrollment::ensure_factors_dir(&state_dir);")
+            .expect("main must make the factors directory");
+        assert!(
+            body[..ensure].ends_with("#[cfg(unix)]"),
+            "the call is gated to unix"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let line = body
+            .find("approval::log_startup(")
+            .expect("main logs the approval startup line");
+        assert!(store < ensure && ensure < line);
+    }
 }
 
 /// gortyn/4.6 review F-53: the N12 state-dir hook.

@@ -398,7 +398,7 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// this proxd's hard core-file limit is 0 ([`core_limit_warning`]): the
 /// helper inherits the limit and runs at a core limit of 0, and its `sign`
 /// says nothing (P6-1), so proxd is where the operator hears it. Here because
-/// the posture, the helper map (resolved once, just before this call) and
+/// the posture, the helper map (resolved once, before this call) and
 /// this line's own enrollment read are all in hand; that one read decides it,
 /// never a second. This is the first of two sites sharing one latch
 /// (`warn_core_limit_once`): enrolling after startup is the primary flow, so

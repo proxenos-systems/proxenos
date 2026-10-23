@@ -87,6 +87,7 @@ pub(crate) fn factors_dir(state_dir: &Path) -> PathBuf {
 
 /// Nothing else makes the factors directory on Linux, so a fresh seat's first
 /// `proxenos-factor enroll` refused it as missing (owed/gortyn/phase-7/01).
+/// It runs on every `unix` seat; a Mac's helper also makes it at write time.
 /// proxd makes it at startup, as its own euid, inside the state directory
 /// `Store::open` has just made, at the one path it reads: `approval/` and
 /// then `factors/`, each by ONE non-recursive `mkdir` at 0700 (less the
@@ -105,8 +106,9 @@ pub(crate) fn ensure_factors_dir(state_dir: &Path) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
                 tracing::warn!(
                     target: "approval",
-                    "could not create {}: {e}; enroll refuses until it exists",
-                    dir.display()
+                    path = %dir.display(),
+                    error = %e,
+                    "could not create the factors directory"
                 );
                 return;
             }

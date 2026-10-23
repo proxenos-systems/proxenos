@@ -406,7 +406,7 @@ fn check_dir(dir: &Path) -> Result<(), Refused> {
 
     let refused = |why| Err(Refused::Dir(dir.to_path_buf(), why));
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
-        return refused("cannot be read (missing? proxd creates it when it starts)");
+        return refused("cannot be read (missing?)");
     };
     if !meta.file_type().is_dir() {
         return refused("not a directory");
