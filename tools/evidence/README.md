@@ -84,8 +84,9 @@ Each criterion is exactly `{id, expected, close_text_line, pass, status}`:
   otherwise. Uppercase only. `build` derives
   it; `validate` refuses a status that disagrees with the headline in either
   direction, a headline that carries both words, and any other value. The two
-  values are additive: every record built before them is `"evaluated"` and
-  still validates (operator-approved wording, 2026-10-22).
+  values are additive: a record built before them is `"evaluated"` and still
+  validates, unless its headline carries either word (M8.4's did, and it was
+  re-emitted with this change) (operator-approved wording, 2026-10-22).
 - **`actual` is refused.** The copied form does not creep back.
 
 `derivation.splices.run_ids_in_close_texts` / `count_in_close_texts`, when
