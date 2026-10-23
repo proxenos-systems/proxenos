@@ -889,8 +889,9 @@ fn the_read_refuses_an_agreeing_file_whose_attestation_is_refused() {
 /// rejected); a second call changes nothing; an existing `approval/` keeps its
 /// mode; a path that cannot be made (here `approval` is a file, so `factors`
 /// cannot be) is a WARN naming it; and an absent state directory is never
-/// made here (that is `Store::open`'s), only warned of. (A mode splice shows
-/// only under a umask that lets group or other bits through, 022 included.)
+/// made here (that is `Store::open`'s), only warned of. (A narrowing mode
+/// splice, 0600, shows under any umask; a widening one, 0777, only under a
+/// umask that lets group or other bits through, 022 included.)
 #[test]
 fn startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot() {
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -912,8 +913,12 @@ fn startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot() {
     let state = tempfile::tempdir().unwrap();
     assert_eq!(warned(state.path()), "");
     let factors = factors_dir(state.path());
-    assert_eq!(mode(&state.path().join("approval")) & 0o077, 0);
-    assert_eq!(mode(&factors) & 0o077, 0);
+    // Owner rwx, no group or other bits: the owner bits hold under any
+    // umask that leaves the owner alone; the rest is what 0700 asks for.
+    for dir in [&state.path().join("approval"), &factors] {
+        assert_eq!(mode(dir) & 0o700, 0o700, "{dir:?}");
+        assert_eq!(mode(dir) & 0o077, 0, "{dir:?}");
+    }
     let read = read_enrolled(&factors, uid());
     assert!(read.factors.is_empty() && read.rejected.is_empty());
     ensure_factors_dir(state.path());
@@ -929,7 +934,9 @@ fn startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot() {
         0o755,
         "an existing approval/ keeps its mode"
     );
-    assert_eq!(mode(&factors_dir(state.path())) & 0o077, 0);
+    let factors = factors_dir(state.path());
+    assert_eq!(mode(&factors) & 0o700, 0o700);
+    assert_eq!(mode(&factors) & 0o077, 0);
 
     for (state, blocked) in [
         // `approval` a file: `factors` cannot be made under it.

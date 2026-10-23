@@ -85,15 +85,22 @@ pub(crate) fn factors_dir(state_dir: &Path) -> PathBuf {
     state_dir.join("approval").join("factors")
 }
 
-/// Nothing else makes the factors directory on Linux, so a fresh seat's first
+/// On Linux nothing else makes the factors directory, so a fresh seat's first
 /// `proxenos-factor enroll` refused it as missing (owed/gortyn/phase-7/01).
-/// It runs on every `unix` seat; a Mac's helper also makes it at write time.
 /// proxd makes it at startup, as its own euid, inside the state directory
 /// `Store::open` has just made, at the one path it reads: `approval/` and
 /// then `factors/`, each by ONE non-recursive `mkdir` at 0700 (less the
 /// umask, so never wider). Anything already there is left as it is, for the
 /// read and `enroll` to judge. Any other failure is a WARN naming the path,
-/// never a refusal: a seat with no factor still starts.
+/// never a refusal: a seat with no factor still starts. proxd calls it on
+/// Linux only: a Mac's helper makes the directory itself, at write time.
+#[cfg_attr(
+    all(not(test), not(target_os = "linux")),
+    expect(
+        dead_code,
+        reason = "called on Linux only; macOS's helper makes the directory"
+    )
+)]
 pub(crate) fn ensure_factors_dir(state_dir: &Path) {
     use std::os::unix::fs::DirBuilderExt as _;
 

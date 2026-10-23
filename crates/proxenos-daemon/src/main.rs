@@ -240,7 +240,7 @@ async fn main() -> anyhow::Result<()> {
     // owed/gortyn/phase-7/01: the factors directory, made in the state
     // directory `Store::open` just made, so the startup line's read below
     // already sees it on a fresh seat.
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     approval::enrollment::ensure_factors_dir(&state_dir);
     approval::log_startup(
         &approval_settings,
@@ -2512,7 +2512,7 @@ mod nofile_tests {
     /// owed/gortyn/phase-7/01: the factors directory is made after
     /// `Store::open` (which makes the state directory it lives in; before it,
     /// a fresh seat's mkdir fails and only WARNs) and before the approval
-    /// startup line (whose read then sees it), on every `unix` seat.
+    /// startup line (whose read then sees it), on Linux only.
     #[test]
     fn main_makes_the_factors_directory_after_the_store_opens() {
         let main = super::main_rs_code();
@@ -2521,8 +2521,8 @@ mod nofile_tests {
             .find("\n    approval::enrollment::ensure_factors_dir(&state_dir);")
             .expect("main must make the factors directory");
         assert!(
-            body[..ensure].ends_with("#[cfg(unix)]"),
-            "the call is gated to unix"
+            body[..ensure].ends_with("#[cfg(target_os = \"linux\")]"),
+            "the call is gated to Linux"
         );
         let store = body.find("Store::open(").expect("main opens the store");
         let line = body
