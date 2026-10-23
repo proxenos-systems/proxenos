@@ -10,9 +10,9 @@
 
 **[03](./03-the-policy-for-a-failed-audit-append.md)** the policy for a failed audit append — Owed · design-input · fix-optimization.
 
-<!-- owed/gortyn/phase-8/04: unfiled -->
+**[04](./04-windows-ssh-through-the-dial-bridge-never-exits.md)** a Windows `ssh.exe` through `proxenos-ssh dial` never exits after its session ends — Owed · defect · moderate · cost.
 
-<!-- owed/gortyn/phase-8/05: unfiled -->
+**[05](./05-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Owed · defect · low · cost.
 
 <!-- owed/gortyn/phase-8/06: unfiled -->
 

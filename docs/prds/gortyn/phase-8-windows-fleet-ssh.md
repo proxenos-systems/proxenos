@@ -1434,6 +1434,73 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   in the phase-3 and phase-4 PRDs; `future/0082` Resolved, `0154` updated;
   `tools/release/verify-close.sh` exits 0.
 
+- **P8-28 — the security review: MET, with a stated deviation.**
+  `phase-8-code-security-review.md`, against the reviewed head `e00a5240`
+  (#659): 59 findings, no critical, 1 major (W1), 17 minor, 41 note; the
+  GPT-6 Astra round at `e4ca2608` found 7 more. Fixed by #667 (merged as
+  `e4ca2608`, head `466f24ef`, CI run `38875348740`) and #676 (`3ae3318c`,
+  head `47dd035a`, CI run `38982931899`); the verdict as built is "no
+  critical or major open" (recorded 2026-10-22). Pin: L3's head `8d58fade`
+  descends from the reviewed head. Deviation: it carries more than the
+  review's fixes. Its last first-parent merge, #713 (2026-10-22, head
+  `d76e21ed`, no review round), merged main `7b9a736c` into the phase with
+  one conflict resolved in code (`enable.rs`'s `stale_include_warning`, both
+  sides' conditions kept, the Windows moved door left unwarned:
+  `owed/phase-8/01`), two test-only adaptations (`956a4e14`, `d76e21ed`) and
+  docs.
+
+- **P8-29 — L3 on the real fleet: MET, with stated deviations
+  ([`M8.5-real-fleet.md`](results/M8.5-real-fleet.md)).** 2026-10-22, at
+  epoch 31 / grant seq 13 (decision 11's records and their 2026-10-22
+  additions, [`M8-fleet-ops.md`](results/M8-fleet-ops.md)). mjolnir moved
+  first to the head `8d58fade` (bundle run `39847547447`, its archive
+  `f6dad070…` and SHA256SUMS verified on mac-dev and on the box), with
+  `serve_agent = true`, the pipe upstream and `ssh_agent_forward_seat` =
+  mac-dev; mac-dev served its agent for L3 only (operator ruling
+  2026-10-22). Clause 1 for (1)–(4):
+  - (1) A mac-dev sandbox at `on` (`--agent-forward` mjolnir) signed with
+    the phase-8 key at mjolnir: `grant.allowed{ssh-signing-mjolnir-github-1}`
+    on mjolnir's chain, `peer_device_uuid` mac-dev, `enforcement_point =
+    ssh_signing`, the served row naming the sandbox (`peer_attested_sandbox_id`);
+    GitHub answered the deploy key. Deviation: the key was registered on no
+    server, so the first run put no sign request on the wire (OpenSSH asks
+    the agent to sign only after the server accepts the key); a read-only
+    deploy key on `agent-door-scratch` (operator ruling 2026-10-22), removed
+    after.
+  - (2) `grant.denied{no_matching_grant}` on mjolnir's chain for a sign
+    request bound to odin-dev's host key, outside record (a); the served
+    row `outcome = refused` in 1,324 µs, against 3,141 and 4,185 µs for the
+    signed requests; the sandbox saw "agent refused operation". Deviations:
+    the uncovered destination is odin-dev's sshd holding the phase-8 key as
+    `restrict,command="/bin/false"` (operator ruling 2026-10-22, removed
+    after), reached over the sandbox's `.mesh` branch once its LAN `:22` was
+    refused (odin's sshd is loopback-only); the user `dustin` mismatches
+    (a)'s `git` as well.
+  - (3) From mjolnir, `ssh <odin-dev uuid>.mesh` through the host pipe door
+    (armed by `cap arm-agent-forward`): the door listed only (c)'s key;
+    mac-dev wrote `grant.allowed{ssh-signing-mac-dev-odin-dev-from-mjolnir-1}`
+    with requester mjolnir and signed; odin-dev admitted mjolnir by (d); the
+    command's output arrived. Deviation: the Windows `ssh.exe` never exited
+    after the session (`owed/phase-8/04`, a Follow-up by operator ruling
+    2026-10-22).
+  - (4) `ssh <mjolnir uuid>.mesh` from mac-dev answered `Mjolnir`; the gate
+    `--expect-loopback` exited 0 twice, mjolnir `wildcard` with external
+    `open` and `expect=open`, thor and odin `closed`/`loopback`. Its first
+    three runs exited 1 on thor's DNS record (`.35`, thor at `.67`), which
+    the operator corrected.
+  - (5) Clause 2: every lane green on the accepted head, CI run
+    `<the PR's run>`; kinds 61 (the "60" above is stale), no new tag (the
+    phase's proto change is two appended reason strings).
+
+  Deviation (operator ruling 2026-10-22): only mjolnir ran the head.
+  mac-dev and odin-dev ran `d519ce7` (gortyn/7.5-close, not an ancestor of
+  `8d58fade`), unlike M4.6, which fielded every seat at its head. The live
+  claims at the head are mjolnir's roles: the key holder's verdict in (1)
+  and (2), the dialer and host door in (3), the bridge target in (4). The
+  peers' sides of (1)–(3) ran phase-7's code, so phase-8's platform-neutral
+  changes are not live-proven on macOS or Linux by L3; on those roles they
+  rest on the every-lane tests (5).
+
 ## Evidence plan
 
 The clause each record earns (`docs/plan-template.md` §Evidence; a record
