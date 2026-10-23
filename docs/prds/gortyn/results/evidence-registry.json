@@ -25,6 +25,7 @@
     "M7.1": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-13, gortyn/7.1 — ", "end": "**7.2a — helper core**" },
     "M7.2a": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-14, gortyn/7.2a — ", "end": "**7.2b — banner, Mac mode, packaging**" },
     "M7.2b": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-14, gortyn/7.2b — ", "end": "**7.3 — live (dark until the review)**" },
-    "M7.3": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-15, gortyn/7.3 — ", "end": "**7.4 — docs**" }
+    "M7.3": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-15, gortyn/7.3 — ", "end": "**7.4 — docs**" },
+    "M7.5": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-22, gortyn/7.5 — ", "end": "*Amended 2026-10-22 (gortyn/7.5):*" }
   }
 }
