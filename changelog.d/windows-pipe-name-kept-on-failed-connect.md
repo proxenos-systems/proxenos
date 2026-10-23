@@ -13,3 +13,4 @@ section: Fixed
   per attempt. If the host agent door's accept loop ever ends while proxd
   is running, proxd logs an error and shuts down (exiting non-zero) rather
   than keep serving with the door's pipe name free for another process.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))

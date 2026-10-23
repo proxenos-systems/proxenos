@@ -14,3 +14,4 @@ section: Added
   opening anything. A proxd started with `ssh_agent_forward_seat` unset WARNs when
   another process holds the door's pipe name, since a leftover
   `IdentityAgent` line would send it your `.mesh` agent requests.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))

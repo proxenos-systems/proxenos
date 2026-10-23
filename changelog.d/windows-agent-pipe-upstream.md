@@ -10,3 +10,4 @@ section: Changed
   instead of holding the request, and holds proxd's exit for at most that
   long. An agent pipe that exists but refuses proxd's account (as when
   another account holds its name) is warned once, not only at startup.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))

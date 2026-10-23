@@ -19,3 +19,4 @@ section: Changed
   `icacls <state>\ssh\host-pins /reset`. A configured path whose
   directories are all absent is judged by its first existing ancestor, and
   refuses startup if that grants anyone else (a drive root).
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))

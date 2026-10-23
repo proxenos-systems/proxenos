@@ -9,3 +9,4 @@ section: Changed
   holds open or locked at a second poll), once per refused file and again
   when the file changes, rather than every poll. A revocation copied in
   unreadable no longer goes unnoticed until the next restart refuses.
+  ([#619](https://github.com/proxenos-systems/proxenos/pull/619))
