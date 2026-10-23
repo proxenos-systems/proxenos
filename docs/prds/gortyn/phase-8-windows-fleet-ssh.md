@@ -1519,7 +1519,8 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
   changes are not live-proven on macOS or Linux by L3; on those roles they
   rest on the every-lane tests (5).
 
-- **P8-30 — the close.** Shipped in the close sub-PR (#733):
+- **P8-30 — the close: PARTLY MET; the `0.31.0` bump and its
+  `verify-close.sh` pin follow.** Shipped in the close sub-PR (#733):
   - the phase-8 entry CLOSING (`0.31.0` at the bump) in
     `docs/prds/gortyn/README.md`, with two as-built corrections to its
     planning text (the Windows FFI `unsafe` in `proxenos-ipc`; mjolnir keeps

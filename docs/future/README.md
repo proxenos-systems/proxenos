@@ -671,7 +671,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0319](./0319-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Open · defect · low. Not blocking. A misleading boot warning only; authorization does not depend on it.
 
-**[0320](./0320-the-exposure-gates-on-node-leg-read-error-once-on-two-seats.md)** the exposure gate's on-node leg read `error` once each on two seats — Open · defect · low. Not blocking. The gate fails closed on an inconclusive leg, so each reading cost a re-run, not a wrong verdict.
+**[0320](./0320-the-exposure-gates-on-node-leg-read-error-once-on-two-seats.md)** the exposure gate's on-node leg read `error` once each on two seats — Open · defect · low. Not blocking. The gate fails closed on an inconclusive leg, so neither reading produced a wrong verdict.
 
 <!-- future/0321: unfiled -->
 

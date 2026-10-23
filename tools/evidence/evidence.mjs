@@ -185,18 +185,24 @@ function parseBlock(prd, anchor, idPattern, end) {
 // A close that holds only in part, or an item the operator dropped, says so
 // in its bold headline; the status mirrors that word so a reader of the
 // fields alone is not told MET (M8.4's P8-25 and P8-27 were `evaluated`
-// because nothing else existed). Uppercase only, and only as the verdict: the
-// word right after the headline's `: `, never a negated or quoted mention
-// later in it ("MET (NOT DESCOPED, …)").
+// because nothing else existed). The verdict is the text after the headline's
+// FIRST `: `, and its status is the word it starts with. A status word anywhere
+// else in the headline (a negated or quoted mention, a later `: DESCOPED`, a
+// headline with no `: `) is refused, never guessed at: reword the headline.
 const HEADLINE_STATUS = [["PARTLY MET", "partly_met"], ["DESCOPED", "descoped"]];
 const STATUSES = ["evaluated", ...HEADLINE_STATUS.map(([, s]) => s)];
 
-// The status a headline names, or `null` when it names more than one.
+// The status a headline's verdict names, or `null` when a status word sits
+// anywhere outside it.
 function statusOf(expected) {
-  const named = HEADLINE_STATUS.filter(([word]) => new RegExp(`(?:^|: )${word}\\b`).test(expected));
-  if (named.length > 1) return null;
-  return named.length ? named[0][1] : "evaluated";
+  const at = expected.indexOf(": ");
+  const verdict = at < 0 ? "" : expected.slice(at + 2);
+  const named = HEADLINE_STATUS.find(([word]) => verdict.startsWith(word));
+  const rest = named ? expected.slice(0, at + 2) + verdict.slice(named[0].length) : expected;
+  if (HEADLINE_STATUS.some(([word]) => rest.includes(word))) return null;
+  return named ? named[1] : "evaluated";
 }
+const OUTSIDE_VERDICT = `names ${HEADLINE_STATUS.map(([w]) => w).join(" or ")} outside its verdict (the text after its first ": "); reword it`;
 
 function criterion(item) {
   // Every item in a close-text block is a CLOSED item by construction: the
@@ -204,7 +210,7 @@ function criterion(item) {
   // would not have a close text, it would have an open question. So `pass`
   // is always true (the close text holds), and only `status` says how.
   const status = statusOf(item.expected);
-  if (status === null) throw new Error(`item ${item.id}'s headline names more than one of ${HEADLINE_STATUS.map(([w]) => w).join(", ")}: ${JSON.stringify(item.expected)}`);
+  if (status === null) throw new Error(`item ${item.id}'s headline ${OUTSIDE_VERDICT}: ${JSON.stringify(item.expected)}`);
   return { id: item.id, expected: item.expected, close_text_line: item.close_text_line, pass: true, status };
 }
 
@@ -363,7 +369,7 @@ function validateRecord(repo, scope, reg, name) {
       // Both directions: a PARTLY MET headline left `evaluated` reads as MET,
       // and a `partly_met` beside a plain headline claims a gap no text names.
       const named = statusOf(c.expected);
-      if (named === null) fail(`criterion ${c.id}'s headline names more than one of ${HEADLINE_STATUS.map(([w]) => w).join(", ")}`);
+      if (named === null) fail(`criterion ${c.id}'s headline ${OUTSIDE_VERDICT}`);
       else if (c.status !== named) fail(`criterion ${c.id} status is ${c.status}, its headline says ${named}`);
     }
     if (c.pass !== true) fail(`criterion ${c.id} pass is ${c.pass}`);
@@ -691,7 +697,6 @@ function selfTest() {
 - **U-2 — and its second.** Shipped.
 - **U-4 — the third: PARTLY MET; the rest is \`future/0001\`.** Shipped in part.
 - **U-5 — the fourth: DESCOPED by the operator's ruling.** Not built.
-- **U-6 — the fifth: MET (NOT DESCOPED, unlike U-5); the PARTLY MET of U-4 is closed here.** Shipped.
 
 **Next window**
 
@@ -767,13 +772,13 @@ function selfTest() {
     const p0 = validate(opts);
     if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
     const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
-    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8 U-6@9") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
+    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
     const wantShape = "T-1@11 T-2@13 | T-3a@19 SR-1@20 | a headline that is long enough to be hard-wrapped onto a second line | added by the review";
     if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`);
     // One criterion per status, each derived from its headline alone.
     const statuses = [t11.criteria[0], ...t21.criteria].map((c) => `${c.id}:${c.status}`).join(" ");
-    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped U-6:evaluated") throw new Error(`self-test: statuses built ${statuses}`);
+    if (statuses !== "T-1:evaluated U-1:evaluated U-2:evaluated U-4:partly_met U-5:descoped") throw new Error(`self-test: statuses built ${statuses}`);
     if (Object.keys(t11).join(",") !== "hypothesis,run_id,ci_run,host,pin,criteria_source,derivation,criteria,criteria_count,verdict,notes") throw new Error(`self-test: key order is ${Object.keys(t11)}`);
     if (build({ ...opts, record: "T1.1", rev, base: built["T1.1"], scrapeSplices: true }) !== built["T1.1"]) throw new Error("self-test: re-emitting a record from itself is not byte-identical");
     const kept = '"derivation":{"gates_local":"g \\u2014 \\"q\\"","elapsed_secs":75.0,"tests":"t","splices":{"instrument":"i","run_ids_in_close_texts":["20260101-000000Z-1-000001"],"count_in_close_texts":1}},';
@@ -797,6 +802,7 @@ function selfTest() {
     mutate("T2.1", (r) => { r.criteria[2].status = "evaluated"; }); expectFail("a PARTLY MET headline left evaluated", "U-4 status is evaluated, its headline says partly_met");
     mutate("T2.1", (r) => { r.criteria[3].status = "evaluated"; }); expectFail("a DESCOPED headline left evaluated", "U-5 status is evaluated, its headline says descoped");
     mutate("T2.1", (r) => { r.criteria[2].status = "descoped"; }); expectFail("a status naming the other gap", "U-4 status is descoped, its headline says partly_met");
+    mutate("T2.1", (r) => { r.criteria[2].expected = "the third: PARTLY MET, then DESCOPED"; }); expectFail("a recorded headline with a status word outside its verdict", "U-4's headline names PARTLY MET or DESCOPED outside its verdict");
     mutate("T1.1", (r) => { r.criteria[0].status = "partly_met"; }); expectFail("partly_met beside a plain headline", "T-1 status is partly_met, its headline says evaluated");
     mutate("T1.1", (r) => { r.criteria[0].status = "descoped"; }); expectFail("descoped beside a plain headline", "T-1 status is descoped, its headline says evaluated");
     mutate("T1.1", (r) => { r.criteria[0].status = "deferred"; }); expectFail("a status outside the grammar", "T-1 status is deferred, not one of");
@@ -833,7 +839,13 @@ function selfTest() {
       g("add", "-A"); g("commit", "-qm", "the end moved");
       return build({ ...opts, record: "T2.1", rev: g("rev-parse", "--short=8", "HEAD"), base: stub("T2.1") });
     });
-    expectThrow("a headline naming both statuses", "names more than one of", at(prd().replace("the first headline.", "the first headline: PARTLY MET; part two: DESCOPED.")));
+    // A status word outside the verdict is refused, never guessed at.
+    for (const [what, headline] of [
+      ["a headline naming both statuses", "the first headline: PARTLY MET, then DESCOPED."],
+      ["a later `: DESCOPED`", "the first headline: MET, with a deviation: DESCOPED Linux leg."],
+      ["a negated mention", "the first headline: MET (NOT DESCOPED, unlike U-5)."],
+      ["a verdict with no `: `", "the first headline — PARTLY MET."],
+    ]) expectThrow(what, "outside its verdict", at(prd().replace("the first headline.", headline)));
     expectThrow("an item the pattern loses", "the scrape lost 1 of 2", at(prd().replace("- **T-2 — a headline", "- **T-2 - a headline")));
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
