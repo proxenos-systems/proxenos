@@ -1,0 +1,2 @@
+2026-10-22T21:31:09.537201Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=f8737039-a8ab-4b65-a31a-46ff33336ebe
+2026-10-22T21:31:15.586484Z  WARN approval: an approval factor failed before ready; asking with the next enrolled factor if the deadline allows factor_kind="yubikey_piv" factor_fingerprint=sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42 factor_failure="token_absent"

@@ -51,6 +51,11 @@ only cross-cutting rules.
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
   admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
   file-only, `verifier_policy` absent = Production.
+- The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
+  the last check) and DROPS a cert, never refuses a snapshot; seats and
+  relays heal a ceiling drop (a clock that was behind) inside the install
+  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`),
+  never re-verifying otherwise; an expired drop stays sticky.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.
@@ -70,7 +75,8 @@ only cross-cutting rules.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
+  a refused re-evaluate's row is bounded by its per-epoch latch instead).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
@@ -124,8 +130,9 @@ only cross-cutting rules.
   triggers, one of which (an a2a grant-read op) fails open.
 - Runtime approval CONSUMES, never creates (gortyn/phase-6, ADR 0034): a
   `human_in_loop` record spends only at the local agent door of the seat with
-  the enrolled factor, after every standing candidate, one sheet daemon-wide;
-  its four reasons are local-only and the tenant never prompts.
+  the enrolled factor (Touch ID, or a YubiKey PIN + touch at that seat), after
+  every standing candidate, one sheet daemon-wide, fallback only before
+  readiness; its four reasons are local-only and the tenant never prompts.
 
 ### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
 - BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at

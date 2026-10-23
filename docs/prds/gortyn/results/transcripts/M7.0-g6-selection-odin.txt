@@ -1,0 +1,69 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G6 — two keys at one seat, one key at two seats, the foreign token. odin-dev (Linux 7.2.8-200.fc44, Aurora 44 "Kinoite" image, KDE Plasma 6 on Wayland under
+Plasma Login Manager, pcsc-lite 2.4.1 with polkit, pcscd socket-activated with --auto-exit),
+the fixture 39070350 resident (through the operator's dock for the 50-touch run); the harness
+built on odin from `git archive a1c449a3` (linux/build.sh: libpcsclite.so.1 linked verbatim,
+no box change); every run from a `systemd-run --user` unit (proxd's environment) unless noted.
+
+One key, two seats (decision 17): 31781758's slot, enrollment-READ at mac-dev and at odin
+(`piv-spike enroll-read`, scratch dirs, never a seat's state dir): the same public key
+0467dd7e…77d7 and fingerprint sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42
+in both files.
+
+Two keys at one seat — `parent --enrolled-dir` with yubikey_piv-31781758-9c.json and
+yubikey_piv-39070350-9c.json, both keys plugged, `--stop-after-ready` (the keyring key is never
+VERIFYed or signed with):
+: file-name order, stop after ready
+{"ask":0,"outcome":{"answered_ready":31781758},"total_ms":10,"tries":[{"file":"/home/dustin/piv-spike/enrolled-odin/yubikey_piv-31781758-9c.json","readiness":"ready","ready_ms":10,"serial":31781758,"spawn_ms":0,"stopped_after_ready":true,"version":"proxenos-approval/1","version_ms":0}]}
+PIN tries remaining:      3/3
+
+The first absent -> the second answers (31781758 unplugged, a full ask):
+YubiKey 5 NFC (5.8.0) [FIDO+CCID] Serial: 39070350
+head a1c449a3 2026-10-13T22:51:54Z
+outcome {"answer": "ok 20edb2e85b9dc7ee16e80827b17674b6b6bd1f9b6c9db6b8732597b1e6b3784e3df2b58c7b6d046915c0915c8a6a04a3f92ca3bc11e14bb75570796802331
+  try 31781758 failed token_absent 7 None None
+  try 39070350 ready 13 ok 20edb2e85b9dc7ee16e80827b17 True
+
+The foreign token: the operator's dock nano 27418629 plugged into odin beside the fixture
+(its PIV untouched: default PIN/PUK, nothing in it):
+YubiKey 5 Nano (5.7.1) [OTP+FIDO+CCID] Serial: 27418629
+YubiKey 5 NFC (5.8.0) [FIDO+CCID] Serial: 39070350
+== nano BEFORE (read-only)
+PIV version:              5.7.1
+PIN tries remaining:      3/3
+PUK tries remaining:      3/3
+WARNING: Using default PIN!
+WARNING: Using default PUK!
+WARNING: Using default Management key!
+head a1c449a3 2026-10-13T22:53:20Z
+== nano AFTER (read-only)
+PIN tries remaining:      3/3
+PUK tries remaining:      3/3
+  try 31781758 failed token_absent 12 None None
+  try 39070350 ready 22 ok 602fc226f7934dc97649105604e True
+== every APDU any helper sent to a reader it did NOT choose:
+    Yubico YubiKey OTP+FIDO+CCID 00 00 SELECT PIV 9000
+    Yubico YubiKey OTP+FIDO+CCID 00 00 GET SERIAL 9000
+   -> reader Yubico YubiKey OTP+FIDO+CCID 00 00 serial 27418629 chosen False
+    Yubico YubiKey FIDO+CCID 01 00 SELECT PIV 9000
+    Yubico YubiKey FIDO+CCID 01 00 GET SERIAL 9000
+   -> reader Yubico YubiKey FIDO+CCID 01 00 serial 39070350 chosen False
+    Yubico YubiKey OTP+FIDO+CCID 00 00 SELECT PIV 9000
+    Yubico YubiKey OTP+FIDO+CCID 00 00 GET SERIAL 9000
+   -> reader Yubico YubiKey OTP+FIDO+CCID 00 00 serial 27418629 chosen False
+    Yubico YubiKey FIDO+CCID 01 00 SELECT PIV 9000
+    Yubico YubiKey FIDO+CCID 01 00 GET SERIAL 9000
+   -> reader Yubico YubiKey FIDO+CCID 01 00 serial 39070350 chosen True
+    Yubico YubiKey FIDO+CCID 01 00 GET METADATA 9c 9000
+    Yubico YubiKey FIDO+CCID 01 00 GET METADATA 80 9000
+    Yubico YubiKey FIDO+CCID 01 00 VERIFY 9000
+    Yubico YubiKey FIDO+CCID 01 00 GENERAL AUTHENTICATE 9c 9000
+
+-> the nano got SELECT PIV + GET SERIAL from each helper that scanned the readers, was never
+   chosen and never VERIFYed; its PIN and PUK retries read 3/3 before and after (read-only
+   `ykman piv info`).
+The key_invalidated arm: M7.0-g5-attestation.txt (39070350 regenerated; the earlier file's
+readiness answered `failed key_invalidated` before `ready`).

@@ -42,6 +42,38 @@ adds until someone lists it. Access events also trace at `debug`. Changing
 any of this is a rebuild: there is no runtime override, by design (the
 identifying build for the operator's own relays is release-readiness T8.6's).
 
+**The box clock must be synced before agora starts.** Every install verifies
+each member cert against this box's clock. That check refuses:
+- a cert whose `not_after` has passed;
+- since release-readiness T8.3, a cert expiring beyond the 90-day
+  remaining-life ceiling (plus the one-day clock-skew allowance) past the
+  clock.
+
+A clock far behind, such as a boot that reads 1970 before time sync, drops
+every member at the boot install for the ceiling. Like a seat, agora heals
+that on its own for certs minted with `not_before = 0`, as Root mints them:
+each sweep tick re-verifies the installed bytes once the clock would admit a
+dropped cert, so the members return within one `sweep_secs` (agora's
+top-level config key, default 2 s, clamped ≥ 1) of the clock syncing. A cert
+with a later `not_before` is dropped as not yet valid at such a clock, and
+that does not heal.
+
+A clock far ahead drops every member as expired instead, and that does not
+heal. The same holds for a forward step while a ceiling heal is pending: the
+heal rebuilds at the stepped clock, as a restart at that clock would. No member can deliver a fix, because every member channel into it is
+membership-gated: the coordinator closes a non-member, and a boot-seeded slot
+never warms. Recovery from a clock that was ahead is one of two things:
+- restart agora once the clock is synced;
+- deploy a boot file with a GREATER epoch, then SIGHUP.
+
+A SIGHUP of the same file does nothing: identical bytes are already current.
+The box contract that prevents both:
+- agora's system unit orders `After=` and `Wants=time-sync.target`;
+- a wait unit is enabled, so that the target means "synced":
+  `systemd-time-wait-sync.service` for systemd-timesyncd, or
+  `chrony-wait.service` for chrony. Without one, `time-sync.target` is
+  reached before the clock syncs.
+
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because
 nothing depends on it, so the daemon's default can't reach it via feature

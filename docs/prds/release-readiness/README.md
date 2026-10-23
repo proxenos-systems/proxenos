@@ -198,7 +198,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor; `owed/release-readiness/t6/01` (a least-privilege HCS helper account, no gate, filed 2026-10-20) |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, 0118's macOS and Windows arms, and `owed/release-readiness/t7/05`); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and `owed/release-readiness/t7/05`; 0118's macOS and Windows arms done 2026-10-21); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
@@ -974,8 +974,8 @@ false-passes the privileged sandbox tests):
   sandboxes share one base image whose metadata any of them can change (filed
   by T7d; T7e dispatched 2026-10-17, outside the wave table below). Built by
   T7e (2026-10-18): a rootless sandbox's rootfs becomes a read-only mount.
-- **0278** (Gate RELEASE, no batch or wave yet): an AppArmor profile granting proxd
-  `userns` on Ubuntu 24.04+ (filed by T7d).
+- **0278** (Gate RELEASE): an AppArmor profile granting proxd `userns` on
+  Ubuntu 24.04+ (filed by T7d), built by T7h (2026-10-21).
 - 0007, 0012 and 0003 ride the next guest-image or kernel bump only. 0009
   stays open (the BIOS C-state arm is accepted); 0052 stays a limitation
   unless a privileged lane appears.
@@ -1637,6 +1637,10 @@ registered in `results/evidence-registry.json`.)*
     is ONE line naming the opt-in (INFO; WARN as root) and the caveats, the
     AppArmor restriction included, are `proxenos-doctor sandbox`'s; with the
     key set, the reporting above holds unchanged.
+    Superseded in part by release-readiness T7h, 2026-10-21: the relabel holds
+    unless proxd's label is exactly `proxd (unconfined)`, and the hint names
+    the shipped profile, a user's own `proxd` profile and the sysctl (three
+    fixes, not both).
   - **Root mode** is unsupported for this release and WARNs so at every
     start (`future/0248`, `future/0276`).
   - **The privilege audit and root-mode docs** are
@@ -1888,7 +1892,136 @@ registered in `results/evidence-registry.json`.)*
     user namespace" inference was not measured, so `future/0278` stays
     Gate RELEASE; Linux seats holding container-tier recipe rows refuse
     after the upgrade until the key is set or the rows are re-registered
-    (an operator step after merge).
+    (an operator step after merge); measured by T7h (2026-10-21): the
+    Firecracker tier creates no user namespace and runs unprofiled under the
+    restriction; 0278 stays Gate RELEASE on the operator's ruling of
+    2026-10-21.
+
+*Close texts (2026-10-21, release-readiness/T7h — the referenced form, as
+T9's block above: the item below is indexed by `results/T7h.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0278 — an AppArmor profile granting proxd `userns` (T7, Gate RELEASE)**
+  - **What shipped.** `assets/apparmor/proxd`: `flags=(unconfined)` +
+    `userns`, attached by path through `@{proxd_paths}`
+    (`/{usr/,usr/local/}bin/proxd`), `abi <abi/4.0>`. The AppImage carries it
+    as a template (`usr/share/proxenos/apparmor/proxd`); `deploy_unit` writes
+    it to `<state_dir>/apparmor/proxd` with the stable proxd's resolved path
+    appended (`apparmor_profile_for`: only a path of `[A-Za-z0-9/._+- ]`, a
+    stale copy removed; a failure logs one warning and never fails the
+    deploy), for the user to load with two sudo lines. proxd reads
+    its own AppArmor label at each create (`HostFacts.apparmor_label`): the
+    "likely cause" relabel and the startup caveat hold unless the label is
+    exactly `proxd (unconfined)`; the doctor, which reads its own label,
+    keeps its WARN; both name the load lines.
+  - **Deviations.** Measured on Ubuntu 26.04.1 (kernel 7.0, AppArmor 5.0.2),
+    not 24.04: inside "24.04+"; `abi <abi/4.0>` so 24.04's AppArmor 4.0
+    parses it, unmeasured there. The grant names the installing user's
+    stable path, not `@{HOME}` (operator ruling, 2026-10-21). A path outside
+    the plain set gets no file. `docs/future/0279` stays Open (the label
+    read narrows the hint without the probe).
+  - **Pinned by**, each red under a non-author verifier's splice on the
+    Linux VM (two rounds, 23 splices, every file restored and
+    sha256-checked): `the_apparmor_label_is_shipped_only_on_the_exact_label`
+    (a `starts_with("proxd")` match, a dropped trim, a `\n`-only trim, None
+    read as Unconfined); `the_apparmor_relabel_is_rootless_under_the_restriction_only`
+    (the label ignored, the unconfined-only rule, `!f.root` dropped);
+    `the_userns_caveat_drops_only_under_the_shipped_profile` (classify
+    ignoring the label, the unconfined-only rule);
+    `a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause`
+    (the label ignored, the unconfined-only rule, an inline sysctl check at
+    the create site, the profile-file filter broken both ways);
+    `the_apparmor_profile_fills_only_a_plain_absolute_path` and
+    `deploy_bundled_copies_writes_the_apparmor_profile_and_drops_a_stale_one`
+    (accepting `,`, any character but `"`, no quotes, a relative path, no
+    marker check, a stale profile kept, mode 0600, the template unfilled).
+    The resolved-path fill, the unreadable template and the non-fatal profile
+    step (review round 1) are pinned by three cases of the deploy test; their
+    splice proof is recorded in `results/T7h.jsonl`.
+  - **Measured** on the Ubuntu 26.04.1 VM (rootless, a `systemd --user`
+    proxd at the AppImage stable path, sysctl 1, 2026-10-21;
+    `results/transcripts/T7h/`): the default virtualized create and an exec
+    run unprofiled, proxd and the VMM in the initial user namespace, no
+    AppArmor denial; container tier on and unprofiled, the create refuses
+    `unavailable` (`userns_create` → `unprivileged_userns`, `capable
+    sys_admin` DENIED); sysctl 0 lifts it (control); with the filled profile
+    loaded by the two printed lines, proxd reads `proxd (unconfined)`, the
+    startup line is the clean INFO line, and the container create succeeds
+    (init's tmpfs and `proc` mounts in a non-initial user namespace); the
+    label survives the temp + rename refresh; a libcontainer failure under
+    the profile reads `internal`, the same failure unprofiled the hedged
+    hint with the file's install lines (the fill emulated with the app's
+    rule; the app's own path unit-tested). The full gate passes on odin.
+  - **Residuals.** `owed/release-readiness/t7/18` (the app does not show the
+    posture); `owed/release-readiness/t7/19` (one AppImage run on a desktop
+    Ubuntu 24.04+ host before release); `owed/release-readiness/t7/20` (the
+    startup caveat names the profile file where none exists); Ubuntu 24.04
+    unmeasured; a second Proxenos user adds their path line to the installed
+    file by hand (re-running the install line replaces the first user's
+    profile), and an external proxd at another path or a non-plain path adds
+    the attachment by hand; the file is writable by anything running as the
+    user before they load it with sudo (loading it trusts their own account,
+    like any sudo step they run); an installed `/etc` copy does not follow a
+    later release; processes proxd starts inherit the grant (the sandbox's
+    seccomp and capability drop still refuse `unshare`/`mount` inside); the
+    attached binary `<state_dir>/bin/proxd` is writable by its user, so code
+    running as that user can use the grant by replacing it (for that user's
+    processes the profile is no narrower than the sysctl; for other users'
+    it is); the exact-label rule trusts any profile named `proxd` with
+    `flags=(unconfined)`, so a user's own such profile without `userns`
+    reads as the shipped one and the hint and caveat stay quiet.
+
+*Close texts (2026-10-21, release-readiness/T7i — the referenced form, as
+T9's block above: the item below is indexed by `results/T7i.jsonl`,
+registered in `results/evidence-registry.json`. "Operator" marks the
+operator's ruling of 2026-10-21, a dated paraphrase.)*
+
+- **0118 — a failed wall-clock stop no longer retires a live macOS or Windows
+  sandbox (future/0118, the macOS and Windows arms)**
+  - **What shipped.** Both supervisors follow T7a's native-Linux rule. Each
+    attempt takes the gate and rechecks `destroy_owns_cleanup`. Only an
+    observed stop closes the row: AVF's `stop()` returning `Ok`, or the HCS
+    helper's `shutdown_uvm` `Ok`. An unconfirmed attempt records and releases
+    nothing, logs one WARN and retries on the shared `wall_clock_retry_backoff`
+    (moved to `backend/gate.rs`; 10 s, doubling to 300 s, unlimited). HCS
+    flushes the harness image before every attempt, outside the gate; its
+    confirmed stop releases the image's lock and ACE and now aborts the UVM's
+    accept loops (a pre-existing leak, folded in by operator ruling). On AVF a
+    later observation records by the operator's precedence: the `Error` state,
+    then the Paused reason, then `WallClockExceeded` if any attempt sent the
+    stop, else `Graceful`. `Paused` is not terminal while a stop is enforced.
+  - **Deviations.** Operator: the Windows helper-call timeout is deferred to
+    future/0090 (0118's timeout acceptance descoped); the native-Linux pidfd
+    residual is an accepted risk; the HCS observation is only as truthful as
+    the helper (owed/release-readiness/t6/04). There is no hermetic macOS
+    `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
+    orderings are pinned at the gate, and the live AVF leg covers the wiring.
+  - **Pins, proved to discriminate.** Windows (mjolnir, a non-author
+    verifier): finalize-on-error restored ⇒
+    `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`,
+    `repeated_hcs_wall_clock_attempts_close_the_row_once` and
+    `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row` red, the
+    ordering pin `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row`
+    green by design; the accept-loop abort removed ⇒ the release check red.
+    macOS (mac-dev, a non-author verifier): finalize-on-error restored ⇒
+    `an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active`,
+    `repeated_avf_wall_clock_attempts_close_the_row_once`,
+    `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`,
+    `a_destroy_claim_between_avf_attempts_owns_the_row` and
+    `a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason` red; the
+    Paused arm removed ⇒ the last red (after its no-second-stop check was
+    added); "sent" made non-sticky ⇒ the precedence table red; the review
+    round's Paused-at-the-deadline arm removed ⇒
+    `a_vm_paused_at_the_wall_clock_records_the_paused_reason` red (5 of 5).
+    Every revert green. The live leg: `vm_wall_clock_exit_cancels_agent_listener` under
+    `scripts/gate.sh avf`.
+  - **Supersedes.** Supersedes HarnessImage's D17, and H3's wall-clock
+    clause: the wall-clock arm keeps its entry and retries; D6 holds as
+    written (the wall-clock arm is now a path that keeps its entry).
+  - **Owed.** The harness image's release still blocks an async worker on
+    every path (destroy's, the wall-clock arm's, a failed create's): a
+    fix built in this PR was reverted after its review, and the gap is
+    `owed/release-readiness/t7/24`.
 
 *Close texts (2026-10-18, release-readiness/T9r — the referenced form, as
 T9's block above: the items below are indexed by `results/T9r.jsonl`,
@@ -2627,8 +2760,9 @@ boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
 0112 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
-T7a fixed the native-Linux arm except its pidfd residual; the macOS and
-Windows arms are open) · 0129
+Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
+followed; the Windows helper timeout went to 0090, the pidfd residual is an
+accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
@@ -2638,7 +2772,7 @@ restarting backend answers 404, not 503) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
-Ubuntu 24.04+ — filed by T7d, no batch yet) · via T8:
+Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
 virtualized-only mark — hoisted 2026-10-18).

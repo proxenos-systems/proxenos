@@ -587,14 +587,22 @@ scenario bind-none; put bind-none compare ahead
 prepare bind-none 0 PREPARED none "$SHA_A" ":"
 
 # 11. refuse_downgrade per relation (the running build is the stamp's basename).
-guard() { # <name> <relation|down> <want exit> <needle|->
+guard() { # <name> <relation|down> <want exit> <needle|-> [running stamp] [setup]
   scenario "$1"
   if [ "$2" = down ]; then : >"$tmp/$1/comparefail"; else put "$1" compare "$2"; fi
-  prepare "$1" "$3" "$4" "$SHA_B" "$SHA_A" ":"
+  prepare "$1" "$3" "$4" "${5:-$SHA_B}" "$SHA_A" "${6:-:}"
 }
 guard guard-behind behind 1 'OLDER'
 guard guard-ahead ahead 0 PREPARED
-guard guard-identical identical 0 PREPARED
+# One commit can carry two stamps (CI's 7-digit one, a seat's longer one), and
+# stamp() refuses only a stamp current or lkg names, so the line says which
+# applies: a seat's longer stamp running, the bundle's 7-digit one installs ...
+guard guard-identical identical 0 "the bundle's commit is the running build's (aaaaaaa1111); installing it as build aaaaaaa" aaaaaaa1111
+# ... while the bundle's own stamp, as current or as lkg, is already installed.
+guard guard-identical-current identical 0 "the bundle's commit is the running build's (aaaaaaa), already installed as build aaaaaaa; this run will stop before touching it" aaaaaaa
+# shellcheck disable=SC2016 # the setup is eval'd inside the sourced shell
+guard guard-identical-lkg identical 0 "the bundle's commit is the running build's (aaaaaaa1111), already installed as build aaaaaaa; this run will stop before touching it" aaaaaaa1111 \
+  'ln -sfn proxd-aaaaaaa "$SELFHOST_HOME/bin/lkg"'
 guard guard-diverged diverged 0 'have diverged'
 guard guard-compare-down down 0 'could not compare'
 

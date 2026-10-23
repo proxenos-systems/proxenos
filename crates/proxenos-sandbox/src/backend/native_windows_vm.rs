@@ -145,8 +145,22 @@ pub(super) struct ActiveUvm {
 }
 
 impl ActiveUvm {
+    /// Abort the per-UVM accept loops. Dropping the entry would only detach
+    /// them, leaving the control loop parked in its blocking HvSocket
+    /// `accept`; both cleanup owners (`close_uvm` and the wall-clock arm) call
+    /// this, the AVF twin's `abort_accept_tasks`.
+    pub(super) fn abort_accept_tasks(&self) {
+        self.control_accept_task.abort();
+        if let Some(egress_task) = &self.egress_task {
+            egress_task.abort();
+        }
+        if let Some(inference_task) = &self.inference_task {
+            inference_task.abort();
+        }
+    }
+
     /// Move the harness image's hold out of the entry, for the wall-clock arm
-    /// to release or strand by its stop's outcome.
+    /// to release after its observed stop.
     pub(super) fn take_harness_image(&mut self) -> Option<HarnessImageHold> {
         self.harness_image.take()
     }
@@ -1025,7 +1039,6 @@ impl NativeWindowsVmBackend {
                 harness_image_flush_ids: image_hold
                     .is_some()
                     .then(|| self.control.next_flush_id.clone()),
-                stranded_images: self.stranded_images.clone(),
             },
         );
 
@@ -1283,13 +1296,7 @@ impl NativeWindowsVmBackend {
         // moved-in `HvSocketListener`, whose `Drop` closes the socket and releases
         // the parked blocking `accept`. (egress/inference tasks are `None` in M12.3.)
         active.supervisor.abort();
-        active.control_accept_task.abort();
-        if let Some(egress_task) = &active.egress_task {
-            egress_task.abort();
-        }
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
+        active.abort_accept_tasks();
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
@@ -3544,6 +3551,649 @@ mod tests {
         );
 
         server.abort();
+    }
+
+    /// How the scripted fake helper answers one shutdown request (future/0118).
+    #[derive(Debug, Clone, Copy)]
+    enum FakeReply {
+        /// `ok = false`: the helper refused.
+        Refuse,
+        /// Read the request, then drop the connection with no response.
+        CloseWithoutReply,
+        /// `ok = true`: the helper confirmed the stop.
+        Confirm,
+    }
+
+    /// A fake helper on a private pipe that hands each shutdown request it
+    /// READ to the test and answers it as the test says. A request read is the
+    /// witness that an attempt ran, and the supervisor waits on the answer —
+    /// so the test inspects the sandbox at a known point of each attempt.
+    struct ScriptedHelper {
+        requests:
+            tokio::sync::mpsc::UnboundedReceiver<(Guid, tokio::sync::oneshot::Sender<FakeReply>)>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    impl ScriptedHelper {
+        fn serve(pipe: &str) -> Self {
+            use proxenos_ipc::Listener;
+            use proxenos_proto::hcs_helper::{HelperRequest, HelperResponse, helper_request};
+
+            let listener = Listener::bind_pipe(pipe.to_owned()).expect("bind scripted helper pipe");
+            let (tx, requests) = tokio::sync::mpsc::unbounded_channel();
+            let server = tokio::spawn(async move {
+                while let Ok((_peer, mut conn)) = listener.accept().await {
+                    let Ok(Some(req)) = conn.recv::<HelperRequest>().await else {
+                        continue;
+                    };
+                    let Some(helper_request::Body::Shutdown(sd)) = req.body else {
+                        continue;
+                    };
+                    let vm_id = Guid::from_str(&sd.vm_id).expect("shutdown names a GUID");
+                    let (answer, reply) = tokio::sync::oneshot::channel();
+                    if tx.send((vm_id, answer)).is_err() {
+                        return;
+                    }
+                    let ok = match reply.await {
+                        Ok(FakeReply::Confirm) => true,
+                        Ok(FakeReply::Refuse) => false,
+                        Ok(FakeReply::CloseWithoutReply) | Err(_) => continue,
+                    };
+                    let _ = conn
+                        .send(&HelperResponse {
+                            request_id: req.request_id,
+                            ok,
+                            error: if ok { String::new() } else { "injected".into() },
+                        })
+                        .await;
+                }
+            });
+            Self { requests, server }
+        }
+
+        /// The next shutdown request, answered `reply`. Panics with `what`
+        /// when none arrives: under the pre-0118 code the supervisor never
+        /// retries, so the request this waits for never comes.
+        async fn answer_next(&mut self, vm_id: Guid, reply: FakeReply, what: &str) {
+            let (requested, answer) =
+                tokio::time::timeout(Duration::from_secs(20), self.requests.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("no shutdown request: {what}"))
+                    .expect("the scripted helper stopped");
+            assert_eq!(requested, vm_id);
+            answer
+                .send(reply)
+                .expect("the helper connection is waiting");
+        }
+
+        /// Like [`Self::answer_next`], but returns the answer handle so the
+        /// test can inspect the sandbox while the attempt awaits it.
+        async fn hold_next(
+            &mut self,
+            vm_id: Guid,
+            what: &str,
+        ) -> tokio::sync::oneshot::Sender<FakeReply> {
+            let (requested, answer) =
+                tokio::time::timeout(Duration::from_secs(20), self.requests.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("no shutdown request: {what}"))
+                    .expect("the scripted helper stopped");
+            assert_eq!(requested, vm_id);
+            answer
+        }
+
+        /// No further shutdown request within `within`.
+        async fn assert_no_request(&mut self, within: Duration) {
+            assert!(
+                tokio::time::timeout(within, self.requests.recv())
+                    .await
+                    .is_err(),
+                "no further helper call was expected"
+            );
+        }
+    }
+
+    impl Drop for ScriptedHelper {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
+    }
+
+    fn scripted_helper_pipe(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\proxenos-{tag}-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        )
+    }
+
+    /// The retry schedules the hermetic wall-clock tests hand the supervisor.
+    fn retry_fast(_failed_attempts: u32) -> Duration {
+        Duration::from_millis(50)
+    }
+    fn retry_slow(_failed_attempts: u32) -> Duration {
+        Duration::from_secs(3)
+    }
+
+    /// A live UVM's footprint for the wall-clock tests: the T17 entry
+    /// ([`register_live_uvm`]) plus a real harness image hold and a real egress
+    /// policy, everything an unconfirmed stop must retain.
+    struct WallClockRig {
+        env: TestEnv,
+        /// Owns the state dir and the image for the rig's life.
+        _tmp: TempDir,
+        user: UserId,
+        session: SessionId,
+        cap: proxenos_capabilities::Capability,
+        sandbox_id: SandboxId,
+        vm_id: Guid,
+        gate: Arc<ExitGate>,
+        image: PathBuf,
+        /// Set when the entry's control accept loop is dropped (aborted).
+        accept_dropped: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl WallClockRig {
+        async fn new(pipe: &str) -> Self {
+            use proxenos_capabilities::{
+                AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol,
+            };
+
+            let tmp = TempDir::new().unwrap();
+            let env = test_env_inner(&tmp, Some(HelperClient::new(pipe.to_owned())), true).await;
+            let (user, session) = seed_user_session(&env.pool).await;
+            let cap = env
+                .capabilities
+                .issue(
+                    CapabilityGrant::SandboxExec {
+                        sandbox_patterns: vec!["*".into()],
+                    },
+                    CapabilityBinding::Session(session),
+                    user,
+                    session,
+                    None,
+                    "wall-clock-unconfirmed-test".into(),
+                )
+                .await
+                .unwrap();
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            let (gate, _supervisor_dropped, accept_dropped) = register_live_uvm(
+                &env,
+                sandbox_id,
+                vm_id,
+                user,
+                session,
+                &cap.id.0.to_string(),
+            )
+            .await;
+            let image = tmp.path().join("harness_image.vhdx");
+            let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+            let (mut hold, _format) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+            hold.started();
+            env.backend
+                .active_vms
+                .write()
+                .await
+                .get_mut(&sandbox_id)
+                .unwrap()
+                .harness_image = Some(hold);
+            let policy = NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("127.0.0.1").unwrap(),
+                        vec![443],
+                        vec![Protocol::Https],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+            env.egress
+                .as_ref()
+                .expect("the rig wires an egress proxy")
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy,
+                    crate::EgressCapabilities {
+                        network_policy: Some(cap.id),
+                        ssh_dial: None,
+                    },
+                    user,
+                    session,
+                    None,
+                )
+                .await;
+            env.backend
+                .control
+                .pending_nonces
+                .write()
+                .await
+                .insert(sandbox_id, [7; 32]);
+            Self {
+                env,
+                _tmp: tmp,
+                user,
+                session,
+                cap,
+                sandbox_id,
+                vm_id,
+                gate,
+                image,
+                accept_dropped,
+            }
+        }
+
+        /// Spawn the PRODUCTION supervisor over this sandbox, with a short wall
+        /// clock and an injected retry schedule.
+        fn spawn_supervisor(
+            &self,
+            wall_time: Duration,
+            backoff: fn(u32) -> Duration,
+        ) -> tokio::task::JoinHandle<()> {
+            let backend = &self.env.backend;
+            super::super::windows_uvm_supervisor_task::spawn_with_backoff(
+                super::super::windows_uvm_supervisor_task::Context {
+                    sandbox_id: self.sandbox_id,
+                    helper: backend.helper.clone(),
+                    wall_time,
+                    gate: Arc::clone(&self.gate),
+                    store: backend.store.clone(),
+                    audit: backend.audit.clone(),
+                    actor_user: self.user,
+                    vm_id: self.vm_id,
+                    vm_attribution: backend.vm_attribution.clone(),
+                    live_control_channels: backend.control.live_control_channels.clone(),
+                    pending_nonces: backend.control.pending_nonces.clone(),
+                    pending_credentials: backend.control.pending_credentials.clone(),
+                    egress: backend.egress.clone(),
+                    active_vms: backend.active_vms.clone(),
+                    harness_image_flush_ids: Some(backend.control.next_flush_id.clone()),
+                },
+                backoff,
+            )
+        }
+
+        async fn events(&self, kind: &str) -> usize {
+            self.env
+                .backend
+                .audit
+                .query(AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: Some(kind.into()),
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap()
+                .len()
+        }
+
+        async fn row(&self) -> crate::SandboxRecord {
+            self.env
+                .backend
+                .store
+                .get_sandbox(self.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        /// Everything an unconfirmed stop must leave in place (`when` names
+        /// the point of the test in the failure message).
+        async fn assert_retained(&self, when: &str) {
+            let backend = &self.env.backend;
+            assert!(
+                self.row().await.sandbox.terminated_at.is_none(),
+                "{when}: the row must stay ACTIVE"
+            );
+            assert!(
+                backend
+                    .active_vms
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id),
+                "{when}: the ActiveUvm entry is a later destroy's addressing"
+            );
+            assert!(
+                backend
+                    .vm_attribution
+                    .read()
+                    .await
+                    .contains_key(&self.vm_id),
+                "{when}: attribution stays for a possibly-live UVM"
+            );
+            assert!(
+                backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id),
+                "{when}: the pending maps stay"
+            );
+            assert!(
+                self.env
+                    .egress
+                    .as_ref()
+                    .unwrap()
+                    .is_registered(self.sandbox_id)
+                    .await,
+                "{when}: the egress policy stays"
+            );
+            assert!(
+                matches!(
+                    proxenos_hcs::ImageLock::acquire(&self.image),
+                    Err(proxenos_hcs::ImageError::InUse)
+                ),
+                "{when}: the image stays locked"
+            );
+            assert!(!self.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+            assert_eq!(
+                self.events("sandbox.unexpected_termination").await,
+                0,
+                "{when}"
+            );
+            assert_eq!(self.events("sandbox.destroyed").await, 0, "{when}");
+        }
+
+        /// Poll for the row's close.
+        async fn wait_for_close(&self) -> crate::SandboxRecord {
+            for _ in 0..2000 {
+                let row = self.row().await;
+                if row.sandbox.terminated_at.is_some() {
+                    return row;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("the row never closed");
+        }
+
+        /// Everything the confirmed close releases, and its one audit.
+        async fn assert_released(&self, reason: TerminationReason) {
+            let backend = &self.env.backend;
+            assert_eq!(self.row().await.sandbox.termination_reason, Some(reason));
+            assert!(
+                !backend
+                    .active_vms
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id)
+            );
+            assert!(
+                !backend
+                    .vm_attribution
+                    .read()
+                    .await
+                    .contains_key(&self.vm_id)
+            );
+            assert!(
+                !backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id)
+            );
+            assert!(
+                !self
+                    .env
+                    .egress
+                    .as_ref()
+                    .unwrap()
+                    .is_registered(self.sandbox_id)
+                    .await
+            );
+            let reopened = proxenos_hcs::ImageLock::acquire(&self.image)
+                .expect("the confirmed stop released the image's lock");
+            assert_eq!(
+                reopened.revoke_vm_ace(&self.vm_id).unwrap(),
+                0,
+                "the confirmed stop revoked the VM's ACE"
+            );
+            // An abort is observed as the task's drop; a merely dropped
+            // JoinHandle leaves the loop parked for the daemon's life.
+            for _ in 0..2000 {
+                if self.accept_dropped.load(Ordering::SeqCst) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            panic!("the confirmed stop must abort the control accept loop");
+        }
+    }
+
+    /// future/0118, Windows (T7a's rule, as the operator ruled on 2026-10-21):
+    /// a wall-clock stop the helper did not confirm — it refused, its pipe
+    /// closed with no response, or nothing was listening — records nothing and
+    /// releases nothing: the row stays ACTIVE with its entry, attribution,
+    /// pending maps, egress policy and harness image hold, and the supervisor
+    /// retries. The retry's request is the witness that the failed attempt is
+    /// over; a confirmed retry then closes the row once.
+    ///
+    /// Pre-0118 the first failure closed the row `WallClockExceeded`, stripped
+    /// the state and stranded the image, and no retry came.
+    #[tokio::test]
+    async fn an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active() {
+        for first in [FakeReply::Refuse, FakeReply::CloseWithoutReply] {
+            let pipe = scripted_helper_pipe("wall-clock-unconfirmed");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+
+            helper
+                .answer_next(rig.vm_id, first, "the wall clock's first attempt")
+                .await;
+            let retry = helper
+                .hold_next(rig.vm_id, "the supervisor must retry an unconfirmed stop")
+                .await;
+            rig.assert_retained(&format!("after a {first:?} attempt"))
+                .await;
+
+            retry.send(FakeReply::Confirm).unwrap();
+            rig.wait_for_close().await;
+            tokio::time::timeout(Duration::from_secs(10), supervisor)
+                .await
+                .expect("the supervisor ends at its close")
+                .unwrap();
+            rig.assert_released(TerminationReason::WallClockExceeded)
+                .await;
+            assert_eq!(
+                rig.events("sandbox.unexpected_termination").await,
+                1,
+                "{first:?}"
+            );
+            helper.assert_no_request(Duration::from_millis(200)).await;
+        }
+
+        // Connect failure: nothing listens at the helper's pipe when the wall
+        // clock fires. The pipe is bound well after it, so the first request
+        // the helper ever reads is the RETRY's.
+        let pipe = scripted_helper_pipe("wall-clock-no-helper");
+        let rig = WallClockRig::new(&pipe).await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(10), retry_fast);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let retry = helper
+            .hold_next(
+                rig.vm_id,
+                "the supervisor must retry after a connect failure",
+            )
+            .await;
+        rig.assert_retained("after a connect failure").await;
+        retry.send(FakeReply::Confirm).unwrap();
+        rig.wait_for_close().await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+    }
+
+    /// future/0118: repeated enforcement closes the row exactly once, on the
+    /// first confirmed stop — still ACTIVE while attempt N awaits its answer
+    /// after N-1 refusals, one terminal audit, and no helper call after it.
+    #[tokio::test]
+    async fn repeated_hcs_wall_clock_attempts_close_the_row_once() {
+        let pipe = scripted_helper_pipe("wall-clock-repeated");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+
+        for attempt in 1..=3 {
+            let answer = helper
+                .hold_next(rig.vm_id, &format!("attempt {attempt}"))
+                .await;
+            rig.assert_retained(&format!("attempt {attempt} awaiting its answer"))
+                .await;
+            answer.send(FakeReply::Refuse).unwrap();
+        }
+        helper
+            .answer_next(rig.vm_id, FakeReply::Confirm, "attempt 4")
+            .await;
+        rig.wait_for_close().await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+        assert_eq!(rig.events("sandbox.destroyed").await, 0);
+        helper.assert_no_request(Duration::from_millis(200)).await;
+    }
+
+    /// future/0118, one terminal writer: a `destroy()` between two wall-clock
+    /// attempts owns the row (`Killed { 9 }`, one `sandbox.destroyed`), and the
+    /// supervisor's next attempt is the silent loser — no helper call, no
+    /// `sandbox.unexpected_termination`.
+    ///
+    /// Pre-0118 the refused attempt had already closed the row and removed the
+    /// entry, so this destroy never reached the helper.
+    #[tokio::test]
+    async fn destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row() {
+        let pipe = scripted_helper_pipe("wall-clock-then-destroy");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_slow);
+
+        helper
+            .answer_next(
+                rig.vm_id,
+                FakeReply::Refuse,
+                "the wall clock's first attempt",
+            )
+            .await;
+        let pass = destroy_pass(&rig).await;
+        let destroy = {
+            let backend = Arc::clone(&rig.env.backend);
+            let sandbox_id = rig.sandbox_id;
+            tokio::spawn(async move {
+                backend
+                    .destroy(pass, sandbox_id, "operator cleanup".into())
+                    .await
+            })
+        };
+        helper
+            .answer_next(
+                rig.vm_id,
+                FakeReply::Confirm,
+                "destroy must reach the helper: the entry survived the refused attempt",
+            )
+            .await;
+        destroy
+            .await
+            .unwrap()
+            .expect("the confirmed destroy succeeds");
+        rig.assert_released(TerminationReason::Killed { signal: 9 })
+            .await;
+        assert_eq!(rig.events("sandbox.destroyed").await, 1);
+
+        // The production supervisor is not the entry's (pending) handle, so
+        // destroy's abort did not reach it: its next attempt finds the claim.
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor's next attempt sees destroy's claim and ends")
+            .unwrap();
+        helper.assert_no_request(Duration::from_millis(200)).await;
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
+        assert_eq!(rig.events("sandbox.destroyed").await, 1);
+    }
+
+    /// future/0118, the other ordering: an unconfirmed `destroy()` claims
+    /// nothing, so the wall clock that fires after it owns the row
+    /// (`WallClockExceeded`, one `sandbox.unexpected_termination`, no
+    /// `sandbox.destroyed`). An ordering pin: the pre-0118 code passes it too.
+    #[tokio::test]
+    async fn an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row() {
+        let pipe = scripted_helper_pipe("destroy-then-wall-clock");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+
+        // destroy() runs to its unconfirmed end BEFORE the supervisor exists,
+        // so the helper's first request is destroy's on any host's timing.
+        let pass = destroy_pass(&rig).await;
+        let destroy = {
+            let backend = Arc::clone(&rig.env.backend);
+            let sandbox_id = rig.sandbox_id;
+            tokio::spawn(async move {
+                backend
+                    .destroy(pass, sandbox_id, "operator cleanup".into())
+                    .await
+            })
+        };
+        helper
+            .answer_next(rig.vm_id, FakeReply::Refuse, "destroy's stop")
+            .await;
+        destroy
+            .await
+            .unwrap()
+            .expect_err("an unconfirmed destroy must not claim success");
+        rig.assert_retained("after an unconfirmed destroy").await;
+
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+        helper
+            .answer_next(
+                rig.vm_id,
+                FakeReply::Confirm,
+                "the wall clock after destroy",
+            )
+            .await;
+        rig.wait_for_close().await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+        assert_eq!(rig.events("sandbox.destroyed").await, 0);
+    }
+
+    async fn destroy_pass(rig: &WallClockRig) -> CapabilityCheckPass {
+        rig.env
+            .capabilities
+            .check(
+                rig.cap.id,
+                &CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(rig.session),
+                    calling_sandbox: None,
+                    operation_summary: "test.wall-clock-destroy".into(),
+                },
+            )
+            .await
+            .unwrap()
     }
 
     async fn seed_user_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {

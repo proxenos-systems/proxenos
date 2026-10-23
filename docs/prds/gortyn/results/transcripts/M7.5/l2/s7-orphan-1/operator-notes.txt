@@ -1,0 +1,2 @@
+2026-10-22T21:47:09Z operator (in session): typed the correct PIN into the orphaned S7-1 dialog (its helper already killed). PIN tries 2/3 -> 3/3 (read 21:47:04Z). The touch then emitted a Yubico OTP keystroke string (the OTP slot), i.e. no PIV operation was waiting for a touch. No new grant.* row after seq 1947433 (read to 1947477). coreautha (pid 60281) still running (a system daemon).
+2026-10-22T21:48:10Z operator: the orphaned dialog disappeared after the PIN + touch.

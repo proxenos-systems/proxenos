@@ -16,10 +16,12 @@
 > decode; only chain verification does.
 > Forging it needs the daemon's uid, which ADR 0034 says needs no touch at
 > all — no new authority — but a row's `factor_policy` could then misstate
-> the seat's own posture. Nothing closes it today: it closes on Linux once
-> gortyn/7.2a's `enroll` cross-check against GET METADATA / GET SERIAL
-> lands (P7-8), and on the Mac once gortyn/7.2b keeps that cross-check on
-> a G4 pass (its default, a stated deviation if dropped).
+> the seat's own posture. Today: gortyn/7.2a's `enroll`
+> cross-check against GET METADATA / GET SERIAL (P7-8) closes it on Linux
+> for files `enroll` wrote, and every sign reads the token's policy and
+> origin (amended 2026-10-15, the gortyn/phase-7 code security review's
+> S2); on the Mac gortyn/7.2b keeps that cross-check on a G4 pass (its
+> default, a stated deviation if dropped).
 > **Trigger:** (1) the phase that adds fleet-scope PIN + touch (`phone_signed`
 > registration; re-presenting peer-bound records) — then the chain is
 > load-bearing and this item is its prerequisite; (2) G4 failing, or 7.2b
@@ -52,4 +54,7 @@ inputs are already on disk.
 - `seat_enrolled` adds no authority (phase-7 decision 8): the uid that could
   forge an attestation already holds the agent socket.
 - Once 7.2a lands, the Linux cross-check reads the policy from the token
-  itself; the Mac does the same on a G4 pass (7.2b).
+  itself; the Mac does the same on a G4 pass (7.2b). Since the code
+  security review's S2, every sign on both platforms re-reads the token's
+  origin and policy pair too, so a slot off PIN ALWAYS + touch ALWAYS, or
+  imported, never reaches `ready` (`key_invalidated`).

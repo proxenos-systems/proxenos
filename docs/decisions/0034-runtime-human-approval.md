@@ -16,19 +16,30 @@
 > splices (`M6.1.jsonl`); (7) every lane green, the audit-kind total still
 > 60, and no new IPC oneof tag (the one new tag is the sandbox control
 > frame's 18).
+> **Amendment ratified:** 2026-10-22 — the gortyn/7.5 legs on the real fleet (L1 on odin-dev,
+> L2 on mac-dev; `docs/prds/gortyn/results/M7.5.jsonl`): the 2026-10-21 amendment's YubiKey
+> factor asked, spent and refused as written on both platforms.
 > **Note:** Drafted 2026-08-18 from the Proxenos × nono assessment. Extends
 > `future/0063` with a third legitimate role for a screenless hardware factor;
 > `future/0063` now records that role and points here for it. Paired with
 > `future/0097`, which builds the revocation path on this doctrine.
-> **Amended:** 2026-09-29 — the gortyn/phase-6 planning (Touch ID runtime
+> **Amended:** 2026-10-21 — gortyn/7.4, the phase-7 docs milestone, ahead of
+> the phase close at 7.5 (YubiKey PIV as a screenless factor on Linux and
+> macOS, `docs/prds/gortyn/phase-7-yubikey-approval.md`):
+> one amendment block after decision 10 — the YubiKey at the screenless tier
+> (decision 2), PIN + touch at endpoint scope and the PIN's cadence (decision
+> 6), six factor-failure values (decision 8), the answering factor recorded
+> with strings only (decision 9), and the custody consequence; 2026-09-29 —
+> the gortyn/phase-6 planning (Touch ID runtime
 > approval on a local Mac, `docs/prds/gortyn/phase-6-touch-approval.md`):
 > names a Mac's Secure Enclave key behind Touch ID as a screenless factor
 > (decision 2); each ASK spends (decision 4); biometry-only is user-verified
 > (decision 6); the four typed no-approval reasons (decision 8); recorded
 > spends are chain-derived and the kind total 60 (decision 9); `audit` shows
 > no prompt (decision 10); the inventories, the approval surface, the
-> consequences and the acceptance criterion follow. Status stays Draft; it
-> flips at that phase's close, on its recorded flagship.
+> consequences and the acceptance criterion follow. The status was Draft
+> then; it flipped to Accepted at that phase's close, on its recorded flagship
+> (Ratified 2026-10-07, above).
 
 ## Context
 
@@ -272,6 +283,37 @@ on a live seat before anyone depends on it.
 recorded, but the human is NOT asked: no prompt is shown, the operation
 proceeds, and the row says it would have asked. A prompt whose answer cannot
 change the outcome would teach the human to touch without reading.
+
+### Amendment 2026-10-21 — gortyn/phase-7: a YubiKey PIV key as a screenless factor
+
+*Amended 2026-10-21 (gortyn/phase-7; its PRD's decisions 1, 5, 6, 7, 8).*
+
+- **Decision 2.** A YubiKey PIV key behind PIN + touch is at the screenless
+  tier, as the ADR already says; the desktop prompt's text and the banner
+  are the daemon's — context, not a trusted display. Human-in-the-loop is
+  a person AT the seat: no session PIN over SSH, no headless mode.
+- **Decision 6.** gortyn/phase-7 uses PIN + touch at ENDPOINT scope only
+  (the seat's own sandboxes); whether PIN + touch licenses fleet scope is
+  the decision of the phase that adds `phone_signed` registration and
+  re-presents peer-bound records. The PIN's cadence is the platform's:
+  per ask where the helper verifies (Linux desktop) and per operation on
+  macOS;
+  the token's policy is PIN ALWAYS in every case (Q9).
+- **Decision 8.** Six factor-failure values are appended under
+  `approval_failed`: `token_absent`, `token_busy`, `smartcard_unavailable`,
+  `pin_required`, `pin_wrong`, `pin_blocked`. A wrong PIN after readiness
+  is an answered ask that spends; before readiness nothing is spent.
+- **Decision 9.** Strings only: the factor kind, policy and the failure
+  values are new VALUES of the existing fields; the factor recorded is the
+  one that answered `ready`. The token's serial is not recorded (Q11).
+- **Custody consequence.** The PIN is held by the OS smart-card stack, the
+  prompt program and, on Linux, the helper until its one VERIFY; never by
+  proxd, and never on disk, with three exceptions: the prompt's register state
+  where the hard core limit is 0 and the crash handler ignores the limit; a
+  crash of a prompter the helper does not start (pinentry-gnome3's
+  gcr-prompter, whose limit is the session's; `future/0305`); and, if an
+  operator turns on pcscd's or libccid's APDU tracing (off by default; the
+  runbook forbids it), the system journal (the code security review's S14).
 
 ## Data inventory
 

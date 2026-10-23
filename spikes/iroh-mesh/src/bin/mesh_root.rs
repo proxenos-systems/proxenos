@@ -60,7 +60,9 @@ use iroh_mesh_spike::grants::{
 };
 use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
-use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
+use proxenos_mesh_cert::{
+    CapabilityKey, CertPayload, MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot,
+};
 use rand_core::{OsRng, RngCore};
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -524,6 +526,19 @@ fn parse_provision_args(mut args: std::env::Args) -> Args {
             "--revoke" => revoke = Some(value()),
             "--validity-secs" => {
                 validity_secs = value().parse().unwrap_or_else(|_| usage());
+                // The member-cert ceiling is also the longest lifetime a signer
+                // may choose (ADR 0028 decision 20): verifiers refuse a cert
+                // with more remaining life than it plus a one-day skew
+                // allowance, so a longer lifetime mints members that drop.
+                if validity_secs > MEMBER_CERT_MAX_REMAINING_LIFE_SECS {
+                    eprintln!(
+                        "--validity-secs {validity_secs} exceeds the member-cert ceiling \
+                         ({MEMBER_CERT_MAX_REMAINING_LIFE_SECS} s, {} days), the longest \
+                         lifetime a signer may choose",
+                        MEMBER_CERT_MAX_REMAINING_LIFE_SECS / 86_400
+                    );
+                    std::process::exit(2);
+                }
             }
             _ => usage(),
         }

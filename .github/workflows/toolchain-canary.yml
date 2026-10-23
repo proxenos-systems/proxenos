@@ -62,11 +62,11 @@ jobs:
         # Named explicitly and driven via `+beta` below, so rust-toolchain.toml
         # keeps pinning every other lane rather than being edited for this one.
         run: rustup toolchain install beta --profile minimal --component clippy
-      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev + libpcsclite-dev
         # The `linux` job's list verbatim: the -sys crates run their pkg-config
         # probes from build scripts even under clippy, so a missing dev package
         # would fail the canary for a reason that has nothing to do with beta.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
       - name: Provide empty prebuilt base image
         # The linux-app-build idiom: build.rs copies the empty file and
         # include_bytes! yields &[], skipping the podman rootfs build AND the

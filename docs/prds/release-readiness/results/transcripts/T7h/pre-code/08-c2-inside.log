@@ -1,0 +1,24 @@
+launch-exit=0
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	0000000000001000
+NoNewPrivs:	1
+Seccomp:	2
+
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+tmpfs /dev tmpfs rw,nosuid,size=65536k,mode=755,uid=1000,gid=1000,inode64 0 0
+devpts /dev/pts devpts rw,nosuid,noexec,relatime,mode=620,ptmxmode=666,max=256 0 0
+tmpfs /tmp tmpfs rw,nosuid,nodev,relatime,size=2097152k,uid=1000,gid=1000,inode64 0 0
+proc /proc/bus proc ro,nosuid,nodev,noexec,relatime 0 0
+proc /proc/fs proc ro,nosuid,nodev,noexec,relatime 0 0
+proc /proc/irq proc ro,nosuid,nodev,noexec,relatime 0 0
+proc /proc/sys proc ro,nosuid,nodev,noexec,relatime 0 0
+proc /proc/sysrq-trigger proc ro,nosuid,nodev,noexec,relatime 0 0
+tmpfs /proc/acpi tmpfs ro,relatime,uid=1000,gid=1000,inode64 0 0
+tmpfs /proc/scsi tmpfs ro,relatime,uid=1000,gid=1000,inode64 0 0
+tmpfs /sys/firmware tmpfs ro,relatime,uid=1000,gid=1000,inode64 0 0
+user:[4026532206]
+ 
+host init userns=
+(end kernel apparmor lines)

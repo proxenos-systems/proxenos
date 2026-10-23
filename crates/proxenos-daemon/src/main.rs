@@ -331,23 +331,30 @@ async fn daemon_main() -> anyhow::Result<()> {
     // gortyn/6.4c; the startup line states what the resolved posture does with
     // an ask, and records the helper and the factor for the operator.
     let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
-    // gortyn/6.4c: the helper the local agent door runs, resolved ONCE here —
-    // re-resolving later could follow a swapped selfhost `current` link to
-    // another build's helper (`approval::runner::resolve_helper_path`).
+    // gortyn/6.4c: the helpers the local agent door runs, by factor kind
+    // (gortyn/7.1), resolved ONCE here — re-resolving later could follow a
+    // swapped selfhost `current` link to another build's helpers
+    // (`approval::runner::resolve_helpers`).
     #[cfg(unix)]
-    let approval_helper = approval::runner::resolve_helper_path();
+    let approval_helpers = approval::runner::resolve_helpers();
     #[cfg(not(unix))]
-    let approval_helper: Option<std::path::PathBuf> = None;
-    approval::log_startup(
-        &approval_settings,
-        &state_dir,
-        approval_helper.as_deref(),
-        grant_settings.posture,
-    );
+    let approval_helpers = approval::Helpers::default();
 
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // owed/gortyn/phase-7/01: the factors directory, made in the state
+    // directory `Store::open` just made, so the startup line's read below
+    // already sees it on a fresh seat.
+    #[cfg(target_os = "linux")]
+    approval::enrollment::ensure_factors_dir(&state_dir);
+    approval::log_startup(
+        &approval_settings,
+        &state_dir,
+        &approval_helpers,
+        grant_settings.posture,
+    );
 
     // Astra review A8-02 and the pre-check: a grant set that is there but
     // cannot be read (on Windows, one out of custody) refuses startup HERE —
@@ -907,7 +914,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             #[cfg(unix)]
             approvals: Arc::new(grants::signing::ask::Approvals::new(
                 &approval_settings,
-                approval_helper.clone(),
+                approval_helpers.clone(),
                 &state_dir,
                 rustix::process::geteuid().as_raw(),
             )),
@@ -3316,6 +3323,28 @@ mod nofile_tests {
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
         assert!(raise < store && raise < bind);
+    }
+
+    /// owed/gortyn/phase-7/01: the factors directory is made after
+    /// `Store::open` (which makes the state directory it lives in; before it,
+    /// a fresh seat's mkdir fails and only WARNs) and before the approval
+    /// startup line (whose read then sees it), on Linux only.
+    #[test]
+    fn main_makes_the_factors_directory_after_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let ensure = body
+            .find("\n    approval::enrollment::ensure_factors_dir(&state_dir);")
+            .expect("main must make the factors directory");
+        assert!(
+            body[..ensure].ends_with("#[cfg(target_os = \"linux\")]"),
+            "the call is gated to Linux"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let line = body
+            .find("approval::log_startup(")
+            .expect("main logs the approval startup line");
+        assert!(store < ensure && ensure < line);
     }
 }
 
