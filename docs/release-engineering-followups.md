@@ -507,6 +507,41 @@ links here rather than carrying the detail inline.
   together on purpose, and index ejections are counted over the next ~60
   merges (expected zero). The pair, the count and any ejected PR go in this
   record.
+- **Signed commits on every branch — ruleset `25714354`, ENABLED 2026-10-23
+  (owed t9/21)**: "all branches — signed commits", target `branch`, include
+  `~ALL` with no exclusions, enforcement `active`, no bypass actors, one rule
+  (`required_signatures`); created 10:13:54Z (GET, 2026-10-23). It exists
+  because a `git commit-tree` + `update-ref` rewrite on gortyn/phase-8 left
+  two unsigned commits, which reached `main` in #619's merge `c7acab73` and
+  stay in its history by decision. The audit note and the residual are
+  [`owed/release-readiness/t9/21`](prds/release-readiness/owed/t9/21-a-plumbing-rewrite-skips-commit-signing-and-the-commit-msg-hook.md).
+  Classic protection's `required_signatures` on `main` ("signatures on",
+  above) stays on as well. It was lifted for #619's merge alone, with the
+  operator's approval, and re-enabled right after it (GET `enabled: true`).
+  **The drill**, 2026-10-23, on a throwaway branch:
+  - A push of the existing tip `8fffbcc3`, whose history holds the two
+    unsigned commits, was ACCEPTED. So the rule checks the commits a push
+    adds, not their ancestry. An ancestry check would refuse every branch
+    cut from `main`, whose history holds 462 commits with no signature, the
+    pair included.
+  - A new unsigned commit (`git commit-tree` on `8fffbcc3`) was REJECTED:
+    "GH013 … Commits must have verified signatures. Found 1 violation".
+  - The branch was deleted.
+
+  The pre-push hook's `signatures` lane refuses the same commit before it
+  leaves the clone. It checks only that a signature is present, as a
+  `gpgsig` header (a commit without one is what `%G?` reports as `N`), and
+  leaves verification to this ruleset. There is no CI job, since the
+  ruleset already covers every branch.
+  **Rollback**: set its `enforcement` to `disabled`; never delete it, so its
+  id and config survive for the re-enable. `main` then still requires
+  signatures through classic protection, while every other branch has only
+  the local lane, which `git push --no-verify` skips.
+  **Owed**: the first merge-queue landing under the ruleset. None has
+  happened yet: #619 landed at 10:13:13Z, 41 s before the ruleset was
+  created. The queue's merge commits are GitHub-signed and verify `valid`
+  (`c7acab73` does). If one trips the rule anyway, set it `disabled` and
+  record that here.
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
