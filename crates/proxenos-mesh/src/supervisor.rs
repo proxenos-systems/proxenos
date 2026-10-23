@@ -10234,7 +10234,13 @@ mod tests {
         let arms: Vec<&str> = code
             .split(concat!("_ = ticker", ".tick() => {"))
             .skip(1)
-            .map(|arm| &arm[..arm.find('}').expect("the arm closes")])
+            // To the next arm, not the first `}`: the tick arm's custody read
+            // (gortyn/phase-8, A8-02) holds blocks of its own.
+            .map(|arm| {
+                &arm[..arm
+                    .find(concat!("ev = rx", ".recv()"))
+                    .expect("the next arm follows")]
+            })
             .collect();
         let [arm] = arms.as_slice() else {
             panic!("one run-loop tick arm, got {}", arms.len());
@@ -15592,7 +15598,7 @@ mod tests {
         );
         let warned = at("if let Some(refusal) = refused {");
         let warn = at("tracing::warn!(");
-        let tick = at("core.on_tick(bytes);");
+        let tick = at("core.on_tick(bytes, now_unix());");
         assert!(read < judged && judged < warned && warned < warn && warn < tick);
         assert!(
             code.contains("let mut refusals = proxenos_ipc::RefusalLatch::default();"),
@@ -15648,7 +15654,7 @@ mod tests {
                 id_self,
                 None,
             );
-            core.on_tick(Some(snap1.clone()));
+            core.on_tick(Some(snap1.clone()), now_unix());
             assert_eq!(
                 authorized.read().unwrap().epoch(),
                 1,
@@ -15659,13 +15665,13 @@ mod tests {
                 let (bytes, warn) = latch.judge(Err(refusal()), None);
                 assert!(warn.is_some(), "the refusal WARNs");
                 assert_eq!(bytes, None, "no bytes reach the gate");
-                core.on_tick(bytes);
+                core.on_tick(bytes, now_unix());
                 // The next tick finds the same refused file: no bytes, quiet.
                 let (bytes, warn) = latch.judge(Err(refusal()), None);
                 assert!(warn.is_none() && bytes.is_none());
-                core.on_tick(bytes);
+                core.on_tick(bytes, now_unix());
             } else {
-                core.on_tick(Some(b"not a snapshot".to_vec()));
+                core.on_tick(Some(b"not a snapshot".to_vec()), now_unix());
             }
             let set = authorized.read().unwrap();
             outcomes.push((set.epoch(), set.contains(&id_d), set.len()));

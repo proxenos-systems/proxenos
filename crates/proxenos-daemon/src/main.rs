@@ -3332,7 +3332,7 @@ mod nofile_tests {
     #[test]
     fn main_makes_the_factors_directory_after_the_store_opens() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         let ensure = body
             .find("\n    approval::enrollment::ensure_factors_dir(&state_dir);")
             .expect("main must make the factors directory");
