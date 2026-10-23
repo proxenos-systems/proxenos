@@ -1,0 +1,5 @@
+899498bbe24452d22cf48f2f37743ef44b7e1b636ab50fa75f82e41059b60573  /root/snapshot-31.bin
+active
+Oct 22 20:13:03 proxenos-relay-1 proxenos-agora[1972197]: 2026-10-22T20:13:03.677858Z  INFO agora: snapshot_installed source=publish epoch=31 members=5
+Oct 22 20:13:33 proxenos-relay-1 proxenos-agora[1972197]: 2026-10-22T20:13:33.985363Z  INFO proxenos_agora::run_loop: SIGHUP: boot snapshot already current epoch=31
+Oct 22 20:13:33 proxenos-relay-1 proxenos-agora[1972197]: 2026-10-22T20:13:33.986039Z  INFO proxenos_agora::run_loop: SIGHUP: epoch floors cleared forgotten=1

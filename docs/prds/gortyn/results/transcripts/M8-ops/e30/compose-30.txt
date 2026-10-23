@@ -1,0 +1,23 @@
+# compose e30 / seq 12 (ab) — 2026-10-15T21:38:43Z; N=1792100323; tools @ b63e7072792059dea6a5978b84aa64a036b7d807; seq11 manifest sha 48a2f76976dc8f327f77d29c75337d0265822fdad7b367bbd8464fcaabddb155
+/Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin: epoch 29, 5 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin: installed grant seq 11, 7 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 8 record(s), installed_seq floor 11, 6 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (1 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/8-ops/ceremony/request-30.json (version 5, installed_epoch 29, 5 existing, 0 new, 1 relays, grants replace(8 records), fresh ceremony_id)
+## hashes
+8083f71ac35e12e2437414510d3c616bc1898edccc4d8305b0401301f41b55e2  /Users/dustin/grant-evidence/8-ops/ceremony/grants-0.json
+ba416fd3631852941e9231b91b03a8c3bc9475b09bda9d4b2e860f7212d7bc5a  /Users/dustin/grant-evidence/8-ops/ceremony/grants-1.json
+dd4df0a22fed735586e218e29d057be6b48669a4b434065b1d4e9ea5575576a7  /Users/dustin/grant-evidence/8-ops/ceremony/grants-seq12.json
+b461cdf53b8909b5dcbb8afb6605980bbf731a4a639c2e25bba2e20164adb359  /Users/dustin/grant-evidence/8-ops/ceremony/request-30.json
+## carried unchanged? (6 live seq-11 records)
+carried: identical (6)
+## added
+{"grant_id":"ssh-mjolnir-from-mac-dev-incl-sandboxes-1","seat_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","subject_user":"c6bd488e-cae0-498b-a060-69678c3f204c","class":"ssh-admission","binding":{"dialer_device_uuids":["47a22b92-ecae-4dfc-8e0b-028ea98c47c9"],"target_services":["ssh"]},"not_before_unix":1792100323,"expires_at_unix":1797790465,"human_in_loop":false}
+{"grant_id":"ssh-signing-mjolnir-github-1","seat_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","subject_user":"c6bd488e-cae0-498b-a060-69678c3f204c","class":"ssh-signing","binding":{"allow_self_requester":false,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM","SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"],"key_fingerprints":["SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs"],"kinds":["userauth"],"requester_device_uuids":["47a22b92-ecae-4dfc-8e0b-028ea98c47c9"],"sshsig_namespaces":[],"users":["git"]},"not_before_unix":1792100323,"expires_at_unix":1797790465,"human_in_loop":false}
+## request summary
+{"version":5,"installed_epoch":29,"existing":5,"new":0,"relays":[{"name":"fsn1","region":"eu-fsn1","url":"https://fsn1.relay.proxenos.systems"}]}
+{"op":"replace","installed_seq":11,"records":8}

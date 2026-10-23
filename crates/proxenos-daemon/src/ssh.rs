@@ -11,8 +11,9 @@
 //! grant-blind; this file runs the whole gate and writes the seat's audit
 //! chain — the [`crate::a2a::KernelA2aHandler`] / [`crate::inference`]
 //! division, verbatim. [`crate::grants::signing::signing_verdict`] is the ssh-agent signing gate,
-//! whose wire is the per-sandbox `agent.sock` door (`crate::agent`, Unix-only;
-//! gortyn/3.2).
+//! whose wires are the per-sandbox `agent.sock` door (`crate::agent`; the
+//! door is `cfg(unix)`, gortyn/3.2) and the key-holding seat's tenant
+//! (`crate::mesh_agent`, every platform since gortyn/8.2).
 //!
 //! The entry points ask DIFFERENT predicates, and the split is the one thing a
 //! reviewer should check hardest:

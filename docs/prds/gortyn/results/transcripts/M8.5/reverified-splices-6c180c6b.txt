@@ -1,0 +1,109 @@
+## baseline-T1 at 6c180c6b (2026-10-22T19:32:47Z); diff:
+        PASS [   0.016s] (1/1) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main
+     Summary [   0.018s] 1 test run: 1 passed, 598 skipped
+exit=0
+
+## baseline-T2 at 6c180c6b (2026-10-22T19:34:04Z); diff:
+        PASS [   0.010s] (1/1) proxenos-daemon::bin/proxd agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of
+     Summary [   0.011s] 1 test run: 1 passed, 598 skipped
+exit=0
+
+## S-a at 6c180c6b (2026-10-22T19:34:05Z); diff:
+ crates/proxenos-daemon/src/main.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+diff --git a/crates/proxenos-daemon/src/main.rs b/crates/proxenos-daemon/src/main.rs
+index 7ac642c1..059eac6c 100644
+--- a/crates/proxenos-daemon/src/main.rs
++++ b/crates/proxenos-daemon/src/main.rs
+@@ -2091,9 +2091,9 @@ async fn daemon_main() -> anyhow::Result<()> {
+     // have. A pipe has no file to clean up: the name goes with the listener.
+     #[cfg(windows)]
+     if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+-        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+         let door_pipe = agent::host_door::door_pipe_beside(listener.socket_path())?;
+         let door_listener = agent::host_door::bind_door_pipe(&door_pipe)?;
++        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+         let identity = agent::host_door::DoorPipeIdentity::this_process()?;
+         let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+         let doors = agent_doors.clone();
+        FAIL [   0.016s] (1/1) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main
+    test agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 536 filtered out; finished in 0.00s
+    thread 'agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main' (54479933) panicked at crates/proxenos-daemon/src/agent/host_door_tests.rs:1567:13:
+     Summary [   0.019s] 1 test run: 0 passed, 1 failed, 598 skipped
+        FAIL [   0.016s] (1/1) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main
+exit=100
+
+## S-b at 6c180c6b (2026-10-22T19:34:09Z); diff:
+ crates/proxenos-daemon/src/main.rs | 1 -
+ 1 file changed, 1 deletion(-)
+diff --git a/crates/proxenos-daemon/src/main.rs b/crates/proxenos-daemon/src/main.rs
+index 7ac642c1..c05703fa 100644
+--- a/crates/proxenos-daemon/src/main.rs
++++ b/crates/proxenos-daemon/src/main.rs
+@@ -2091,7 +2091,6 @@ async fn daemon_main() -> anyhow::Result<()> {
+     // have. A pipe has no file to clean up: the name goes with the listener.
+     #[cfg(windows)]
+     if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+-        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+         let door_pipe = agent::host_door::door_pipe_beside(listener.socket_path())?;
+         let door_listener = agent::host_door::bind_door_pipe(&door_pipe)?;
+         let identity = agent::host_door::DoorPipeIdentity::this_process()?;
+        FAIL [   0.010s] (1/1) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main
+    test agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 536 filtered out; finished in 0.00s
+    thread 'agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main' (54481959) panicked at crates/proxenos-daemon/src/agent/host_door_tests.rs:1547:9:
+    assertion `left == right` failed: main.rs must run the local-seat check once per platform's door block
+     Summary [   0.012s] 1 test run: 0 passed, 1 failed, 598 skipped
+        FAIL [   0.010s] (1/1) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main
+exit=100
+
+## S-e at 6c180c6b (2026-10-22T19:34:16Z); diff:
+ crates/proxenos-daemon/src/agent/forward_tests.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+diff --git a/crates/proxenos-daemon/src/agent/forward_tests.rs b/crates/proxenos-daemon/src/agent/forward_tests.rs
+index 333b9236..40bc02bc 100644
+--- a/crates/proxenos-daemon/src/agent/forward_tests.rs
++++ b/crates/proxenos-daemon/src/agent/forward_tests.rs
+@@ -1081,7 +1081,7 @@ fn the_scrape_covers_every_source_the_door_is_made_of() {
+         .collect();
+     assert_eq!(
+         modules,
+-        ["forward", "host_door", "mesh_forward", "notice", "upstream"]
++        ["forward", "host_door", "mesh_forward", "notice"]
+             .into_iter()
+             .collect(),
+         "a module was added beside the door's; add its file to `door_sources` \
+        FAIL [   0.010s] (1/1) proxenos-daemon::bin/proxd agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of
+    test agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 536 filtered out; finished in 0.00s
+    thread 'agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of' (54485747) panicked at crates/proxenos-daemon/src/agent/forward_tests.rs:1082:5:
+    assertion `left == right` failed: a module was added beside the door's; add its file to `door_sources` (or say here why it authors no reason)
+     Summary [   0.011s] 1 test run: 0 passed, 1 failed, 598 skipped
+        FAIL [   0.010s] (1/1) proxenos-daemon::bin/proxd agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of
+exit=100
+
+## S-c at 6c180c6b (2026-10-22T19:34:25Z); diff:
+ crates/proxenos-daemon/src/agent/forward_tests.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+diff --git a/crates/proxenos-daemon/src/agent/forward_tests.rs b/crates/proxenos-daemon/src/agent/forward_tests.rs
+index 333b9236..0476dac1 100644
+--- a/crates/proxenos-daemon/src/agent/forward_tests.rs
++++ b/crates/proxenos-daemon/src/agent/forward_tests.rs
+@@ -1058,7 +1058,7 @@ fn door_sources() -> [String; 6] {
+         // gortyn/8.1: the upstream client's one dial. It returns io errors
+         // that the doors map to their own reasons, and authors none; scraped
+         // for the same reason as the notice.
+-        include_str!("upstream.rs").to_string(),
++        include_str!("notice.rs").to_string(),
+     ]
+ }
+ 
+        FAIL [   0.011s] (1/1) proxenos-daemon::bin/proxd agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of
+    test agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 536 filtered out; finished in 0.00s
+    thread 'agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of' (54489579) panicked at crates/proxenos-daemon/src/agent/forward_tests.rs:1105:9:
+     Summary [   0.013s] 1 test run: 0 passed, 1 failed, 598 skipped
+        FAIL [   0.011s] (1/1) proxenos-daemon::bin/proxd agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of
+exit=100
+

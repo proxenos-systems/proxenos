@@ -1,0 +1,33 @@
+extracted: 860c23d347a51168da91479a3d6a124ca02cdcff09577700aa5c639932d622ba
+===== baseline utc=2026-10-22T20:25:22.1152012Z
+install.rs sha256=eee54aedec3f221fe910b1524267bbe5c846b2e7cbe6ef4406d63c6644b28550
++   $out = & cargo nextest run -p proxenos-daemon --no-fail-fast -E $fi ...
+    Starting 1 test across 2 binaries (383 tests skipped)
+        PASS [   0.035s] (1/1) proxenos-daemon::bin/proxd 
+     Summary [   0.037s] 1 test run: 1 passed, 383 skipped
+exit=0
+===== W1: the warn site cfg(feature = "mesh") -> cfg(unix), the base form utc=2026-10-22T20:27:08.2482931Z
+install.rs sha256=a3909d229e4045e23d5b84d13f8c6a5233d54d76faadacfda12386a9485bcbd8
++   $out = & cargo nextest run -p proxenos-daemon --no-fail-fast -E $fi ...
+    Starting 1 test across 2 binaries (383 tests skipped)
+        FAIL [   0.031s] (1/1) proxenos-daemon::bin/proxd 
+    test grants::install::tests::serving_warns_when_peer_grants_first_land_and_change ... FAILED
+    failures:
+    failures:
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 378 filtered out; finished in 0.02s
+    thread 'grants::install::tests::serving_warns_when_peer_grants_first_land_and_change' (23764) panicked at 
+    assertion `left == right` failed: initial, changed and future peer records must WARN; unchanged delivery must not 
+      left: 0
+     right: 3
+     Summary [   0.033s] 1 test run: 0 passed, 1 failed, 383 skipped
+        FAIL [   0.031s] (1/1) proxenos-daemon::bin/proxd 
+error: test run failed
+exit=100
+===== restored utc=2026-10-22T20:27:28.2086828Z
+install.rs sha256=eee54aedec3f221fe910b1524267bbe5c846b2e7cbe6ef4406d63c6644b28550
++   $out = & cargo nextest run -p proxenos-daemon --no-fail-fast -E $fi ...
+    Starting 1 test across 2 binaries (383 tests skipped)
+        PASS [   0.032s] (1/1) proxenos-daemon::bin/proxd 
+     Summary [   0.034s] 1 test run: 1 passed, 383 skipped
+exit=0
+done utc=2026-10-22T20:27:48.9600865Z

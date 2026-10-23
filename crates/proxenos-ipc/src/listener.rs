@@ -1080,8 +1080,8 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
 /// `/run/user/1000-agent.sock`). A client's `--socket` is an arbitrary string,
 /// so this is refused here rather than trusted there. Each caller phrases its
 /// own refusal. Not `cfg(unix)`: it is pure path arithmetic, so every lane
-/// COMPILES it. Its twins live beside the daemon's door tests, which are
-/// Unix-only — do not read them as Windows coverage for this function.
+/// COMPILES it. Its twins live in the daemon's `host_door_tests`, which run on
+/// every lane since gortyn/8.1 (only the bind's tests there are `cfg(unix)`).
 pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
     let file_name = socket_path.file_name()?;
     if !socket_path

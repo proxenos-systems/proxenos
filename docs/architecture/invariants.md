@@ -4494,7 +4494,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `proxenos/agent/1` (**BOUND**, gortyn/4.1–4.2 — the ssh-agent-forwarding
   tenant; offered IFF a `MeshConfig` `agent_handler` is configured, the
   `ssh/1` fail-closed rule verbatim, and set only when `serve_agent` is
-  configured AND the seat is Unix with a resolvable upstream. FRAMED prost,
+  configured AND the seat has a resolvable upstream: a Unix socket, or on
+  Windows the OpenSSH agent's pipe (every platform since gortyn/8.2; the HCS
+  SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost,
   never 0-RTT; it publishes NO directory service string (unlike `presence`,
   `a2a`, `inference` and `coord`), because a seat that holds keys must not
   advertise that it does. The mesh crate carries the wire and stays
@@ -5663,6 +5665,18 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   this; the live-handle readers are the local door's and must not be shared
   here. No wire field influences the resolution — the TLS-verified peer is the
   only input.
+  **The Windows upstream (gortyn/8.1, P8-7a).** `ssh_agent_socket` names a
+  Unix socket or a Windows named pipe. On Windows, after the open and before
+  the first frame, the dial reads the pipe object's OWNER through the client
+  handle and admits only `LocalSystem` or the daemon's own account SID; any
+  other owner, or an unreadable one, drops the handle unread and the request
+  answers `upstream_unavailable` (both fail closed, WARNed once per process
+  per arm). The owner names the server only because the agent's DACL denies
+  other accounts `FILE_CREATE_PIPE_INSTANCE` (gortyn/phase-8 review W25); the
+  own-SID admission's residual (a process of this account that creates the
+  pipe while the agent is stopped) is stated beside the check in
+  `proxenos_ipc`'s `pipe_server` module (W24, operator ruling 2026-10-16).
+  The `unsafe` lives in `proxenos-ipc`.
   **The two coverage reads are different lists, from the same snapshot.** The
   core's per-request pre-check reads the NAMED keys (prompt-marked included,
   `advisory = false`) so a prompt-only key reaches the verdict and is refused

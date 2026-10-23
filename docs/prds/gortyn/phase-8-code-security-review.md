@@ -20,14 +20,15 @@
 > minor by the Claude verifiers (A8-01, A8-02; by the operator's ruling the
 > record keeps both), 4 minor and 1 note. All seven are fixed on
 > `gortyn/8-astra-fixes` (after a local pre-check and #676's review round),
-> A8-07 by the wording the operator approved, and that PR into
-> `gortyn/phase-8` is pending.
+> A8-07 by the wording the operator approved. That PR, #676, merged into
+> `gortyn/phase-8` as `3ae3318c` on 2026-10-17.
 >
 > The ship gate of gortyn/phase-8 ([PRD](phase-8-windows-fleet-ssh.md)
 > decision 12, P8-28): the code-complete review of 8.1–8.4's integrated diff
-> before 8.5 serves a real key to a peer. **Verdict: PENDING**, not yet "no
-> critical or major open". 8.5 is gated on the Astra fix PR, the `.ps1`
-> self-test at its head, and the attended visit. §Verdict lists what closes it.
+> before 8.5 serves a real key to a peer. **Verdict: no critical or major
+> open** (as built, recorded 2026-10-22). #667 and #676 merged green, the
+> `.ps1` self-test passed at the final script, and so did the attended visit.
+> §Verdict gives each condition.
 >
 > **Read with:** the [PRD](phase-8-windows-fleet-ssh.md) (decisions 3–12, §The
 > normative surface, §Codex review focus, §Risks, the P8-1…P8-27 close texts)
@@ -1192,13 +1193,14 @@ docs, and all of them are fixed in `5e487e1c`.
 
 ## Verdict
 
-**PENDING.** Neither round found a critical finding. The Claude review's one major
+**No critical or major open** (as built, recorded 2026-10-22). Neither round
+found a critical finding. The Claude review's one major
 (W1) and its gate minor (W44) are fixed, were proven red on the Windows lane
 (runs A and B), and are merged (#667, `e4ca2608`). Astra rates A8-01 and
 A8-02 major, and the Claude verifiers rate them minor; by the operator's
-ruling the record keeps both ratings (§The Astra pass). Both are fixed only on
-`gortyn/8-astra-fixes`. The verdict becomes "no critical or major open"
-only when all four of these hold:
+ruling the record keeps both ratings (§The Astra pass). Both are fixed and
+merged (#676, `3ae3318c`). The verdict needed all four of these, and all
+four hold:
 
 1. **#667 merged green: HOLDS.** `gortyn/8-security-fixes` merged into
    `gortyn/phase-8` as `e4ca2608` on 2026-10-16, with every CI lane green on
@@ -1251,17 +1253,22 @@ only when all four of these hold:
      logon (High Mandatory Level; a key logon for an Administrators account
      gets the full token), not at the console. Part A's elevation check and
      its no-`DEFERRED` check confirm the token the pins need.
-4. **The Astra fix PR: OPEN.** `gortyn/8-astra-fixes` → `gortyn/phase-8`
-   must merge with every CI lane green on its head. The Windows splice runs
-   HOLD: #677's two runs showed exactly the predicted REDs, and so did the
-   rulings round's mjolnir run, 16 of 16 (§The Astra pass), and the
-   narrowed review's re-run at `5e487e1c`, 16 of 16 (§The #676 review
-   round).
+4. **The Astra fix PR: HOLDS.** #676 (`gortyn/8-astra-fixes` →
+   `gortyn/phase-8`) merged as `3ae3318c` on 2026-10-17, with every CI lane
+   green on its final head `47dd035a` (CI run `38982931899`). The Windows
+   splice runs HOLD: #677's two runs showed exactly the predicted REDs, and
+   so did the rulings round's mjolnir run, 16 of 16 (§The Astra pass), and
+   the narrowed review's re-run at `5e487e1c`, 16 of 16 (§The #676 review
+   round). Between the attended visit's `eec2222c` and the final head, the
+   `.ps1` is byte-identical to `27639663`'s. The `proxenos-hcs-helper` and
+   `proxenos-audit` diffs are comment-only, and the one code fix
+   (`34b57811`, a lost refusal row retried in `grants/install.rs`) is
+   covered by the `5e487e1c` re-run. No code under the elevated pins changed.
 
 ## What this changes for 8.5
 
-8.5 waits on the verdict (§Verdict). #667 has merged; the Astra fix PR has
-not. W1's client-side owner check and W44's state-dir custody are behaviour
+8.5 waited on the verdict, which now holds (§Verdict): #667 and #676 have
+merged. W1's client-side owner check and W44's state-dir custody are behaviour
 changes on every Windows seat and dialer. The Astra fixes add more:
 custody judged on `config.toml`'s read handle; custody of the mesh trust
 chain and `ssh\host-pins`, with their directories; on every OS, a bounded
@@ -1273,7 +1280,9 @@ moved** (`tools/fleet/test-mesh.md`, re-root step 5): a moved file keeps
 its old DACL, and A8-02's read refuses it. Both seats were measured clean
 for A8-02 on 2026-10-16 (§The Astra pass), so the fix refuses neither.
 M8.5's record lists every `expect=open` seat (mjolnir, saga). No wire, IPC
-tag, error code or config key changes, and kinds stay 60. Two reasons are
+tag, error code or config key changes, and phase-8 adds no audit kind. The
+total was 60 when this was written; it is 61 since release-readiness's
+`recipe.updated` (`2a9ce2b8`, reached `gortyn/phase-8` through #713). Two reasons are
 appended to `grant.set_rejected`: `custody_refused` and `read_failed`, for a
 polled grant-set file that is there but was never read. After copying mesh
 files onto a seat, check that proxd's account can read them.

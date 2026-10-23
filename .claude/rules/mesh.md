@@ -188,3 +188,13 @@ launch-defaults config bullets).**
 - Revocation on the fleet is an ATTRIBUTED close: the key holder's
   `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
   reason, asserted before the held upstream releases.
+
+**Windows seats in the tenant (gortyn/phase-8; full text: invariants.md's
+key-holding seat and launch-defaults config bullets; `results/M8.5-real-fleet.md`).**
+- A Windows seat dials AND serves `proxenos/agent/1`: the upstream is the
+  OpenSSH agent's pipe, admitted only when its OWNER is `LocalSystem` or the
+  daemon's own SID, else `upstream_unavailable` before any frame; the HCS
+  sandbox tier still has no agent door (refused typed).
+- Windows seats keep LAN `:22`, key-only, beside the mesh (decision 9 as
+  re-amended): the scanner gate exempts an `expect=open` seat's exposure only,
+  never an inconclusive leg.

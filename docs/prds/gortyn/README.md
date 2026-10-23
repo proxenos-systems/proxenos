@@ -77,7 +77,7 @@ phase-1  capability grant model  (producer: record family, verifier, ledger, reg
                         │        └──► phase-6  Touch ID runtime approval on a
                         │                      local Mac (phase-1's human-in-loop
                         │                      record, spent at phase-3's door)
-                        └──► phase-8  Windows fleet-SSH parity — PLANNED
+                        └──► phase-8  Windows fleet-SSH parity — CLOSING
                                       (phase-3's upstream client and phase-4's
                                       tenant + host door on a named pipe;
                                       phase-2's Windows TARGET)
@@ -291,12 +291,15 @@ security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
 odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
 scope are later phases.
 
-### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **8.1–8.4 SHIPPED and reviewed; 8.5 gated on the review's fixes** (planned 2026-10-12; [PRD](phase-8-windows-fleet-ssh.md); 8.1–8.4's [code security review](phase-8-code-security-review.md))
+### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **CLOSING (`0.31.0` at the bump)** (planned 2026-10-12; [PRD](phase-8-windows-fleet-ssh.md); 8.1–8.4's [code security review](phase-8-code-security-review.md))
 
 A Windows seat holding keys in the OpenSSH agent service serves
 `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
 named-pipe door, and is loopback-only behind the mesh — gortyn/8.0–8.4, with
 no new wire tag, audit kind, grant format, config key or `unsafe`;
+*(as built: the new `unsafe` blocks are Windows FFI in `proxenos-ipc` (the
+upstream server check and the review's state-dir custody), and mjolnir keeps
+LAN `:22`, key-only, beside the mesh (decision 9 as re-amended 2026-10-15))*;
 gortyn/8.5 is the close (a code-complete security review of 8.1–8.4, the
 real-fleet leg, the minor bump). **Entry gate (RULED 2026-10-05, amending
 phase-3 decision 8's "the source-only posture ends (OV signing)"): fleet
@@ -308,6 +311,24 @@ Smart Card KSP; Windows Hello only after an H0 spike) are a named successor
 phase after the first release, each with its own security review.
 Candidate recorded 2026-09-17 at the phase-4 planning; mjolnir is the live
 seat, saga the `windows` lane.
+
+*The close, 2026-10-22 (gortyn/8.5; `0.31.0` at the bump):* the code security review of 8.1–8.4 closed
+with no critical or major open (#667, #676). L3 ran on the real fleet with
+mjolnir on the phase head and the records of decision 11 at grant seq 13:
+- a mac-dev sandbox signed with the key held on mjolnir, and an uncovered
+  destination was refused there;
+- mjolnir dialed odin-dev through its host pipe door, the signature made at
+  mac-dev;
+- mac-dev reached mjolnir's sshd through the bridge, and the scanner gate
+  passed.
+
+Only mjolnir ran the head: mac-dev and odin-dev ran phase-7's build, so
+phase-8's platform-neutral changes rest on the every-lane tests (operator
+ruling, 2026-10-22). Found at L3: a Windows `ssh.exe` through the dial bridge
+never exits after its session (`owed/phase-8/04`, a Follow-up), and Defender
+flagged two CI-built exes (`release-readiness/owed/t9/05`). Records:
+`results/M8.5.jsonl` and `M8.5-real-fleet.md`, with the per-item close texts
+P8-1–P8-30 in the PRD.
 
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
@@ -340,7 +361,7 @@ seat, saga the `windows` lane.
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
 - **Windows fleet-SSH parity** — PLANNED as gortyn/phase-8 (2026-10-12; the
-  entry above). The candidate text recorded 2026-09-17 at the phase-4
+  entry above), CLOSING 2026-10-22 (`0.31.0` at the bump). The candidate text recorded 2026-09-17 at the phase-4
   planning — phase 2's Windows-TARGET carve-out, phase 3's decision 8 (no
   named-pipe upstream client), phase 4's keyless Windows seat, phase 5's
   `.mesh` refusal on HCS — is carried in the PRD's §Thesis; its entry gate

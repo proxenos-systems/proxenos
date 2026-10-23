@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "20f8809b-d788-4e27-b24e-0d8d8b44d747",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "d1b471e4-6784-4615-94a2-861d380a587a",
+    "network_policy_capability_id": "fb968ab2-af69-4598-a4f2-69487fb3ba41",
+    "sandbox_id": "5e3e26d2-f277-462c-9fd7-6eb097f4f4f0",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMi4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjIuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4yLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gNXMK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 9795
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh-add -l; echo \"ssh-add exit=$?\""
+      ],
+      "ended_ns": 1792100927382388000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792100927359043000,
+      "stderr_base64": "",
+      "stdout_base64": "MjU2IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IChFRDI1NTE5KQoyNTYgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgKEVEMjU1MTkpCjI1NiBTSEEyNTY6OGJESDBLSzJsVVJPWFlYcjZHS1JjTk4zaHZKRmJxcXJHQ3R1aVRLSnNWWSBTSEEyNTY6OGJESDBLSzJsVVJPWFlYcjZHS1JjTk4zaHZKRmJxcXJHQ3R1aVRLSnNWWSBwcm94ZW5vczogc29tZSB1c2VzIG1heSBub3QgYmUgYXZhaWxhYmxlIHRvIHRoaXMgc2FuZGJveDsgd2h5OiAvcnVuL3Byb3hlbm9zL2FnZW50LXJlZnVzYWwgKEVEMjU1MTkpCnNzaC1hZGQgZXhpdD0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 20
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh -T -o BatchMode=yes git@github.com; echo \"ssh -T exit=$? (1 is GitHub normal no-shell exit)\""
+      ],
+      "ended_ns": 1792100988434456000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792100927382404000,
+      "stderr_base64": "c2lnbl9hbmRfc2VuZF9wdWJrZXk6IHNpZ25pbmcgZmFpbGVkIGZvciBFRDI1NTE5ICJTSEEyNTY6ZDBBRk9UdzFlOU45M3A5OU9BVE9TNEVxNHJTMjYyK1NqMUFwdk5qQUNCWSIgZnJvbSBhZ2VudDogYWdlbnQgcmVmdXNlZCBvcGVyYXRpb24NCnNpZ25fYW5kX3NlbmRfcHVia2V5OiBzaWduaW5nIGZhaWxlZCBmb3IgRUQyNTUxOSAiU0hBMjU2OjhiREgwS0sybFVST1hZWHI2R0tSY05OM2h2SkZicXFyR0N0dWlUS0pzVlkgcHJveGVub3M6IHNvbWUgdXNlcyBtYXkgbm90IGJlIGF2YWlsYWJsZSB0byB0aGlzIHNhbmRib3g7IHdoeTogL3J1bi9wcm94ZW5vcy9hZ2VudC1yZWZ1c2FsIiBmcm9tIGFnZW50OiBhZ2VudCByZWZ1c2VkIG9wZXJhdGlvbg0KZ2l0QGdpdGh1Yi5jb206IFBlcm1pc3Npb24gZGVuaWVkIChwdWJsaWNrZXkpLg0K",
+      "stdout_base64": "c3NoIC1UIGV4aXQ9MjU1ICgxIGlzIEdpdEh1YiBub3JtYWwgbm8tc2hlbGwgZXhpdCkK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 61049
+    }
+  ]
+}

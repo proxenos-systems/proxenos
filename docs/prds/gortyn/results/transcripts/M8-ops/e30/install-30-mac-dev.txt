@@ -1,0 +1,4 @@
+# install e30 — mac-dev (compose host) snapshot then set — t_drop 2026-10-15T21:44:09.826022Z
+dropped; 2026-10-15T21:44:09.849826Z
+e4d95834dd48a8b36bb3acceb98fcf4e3041338964bed201a69e6a918019f523  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+fe619aabcab258361fdf522a0519482789020cf12e8e3f4feebc17ccf19643a2  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
