@@ -140,12 +140,11 @@ challenge to prove the slot's key, and only then writes
 factors directory on every ask, so no restart is needed.
 
 **Linux.** The helper reads the attestation from the YubiKey itself. It
-does not create the factors directory, so make it first, owner-only (the
-`chmod` also fixes a directory that already exists with a wider mode):
+creates the factors directory, owner-only, when it is absent. It refuses
+one that already exists with a wider mode (`writable by group or others`):
+`chmod 700` that directory, then run `enroll` again.
 
 ```sh
-mkdir -p ~/.proxenos/selfhost/state/approval/factors
-chmod 700 ~/.proxenos/selfhost/state/approval/factors
 ~/.proxenos/selfhost/bin/builds/<sha>/proxenos-factor enroll \
   ~/.proxenos/selfhost/state/approval/factors --serial <serial>
 # enrolled …/approval/factors/yubikey_piv-<serial>-9c.json

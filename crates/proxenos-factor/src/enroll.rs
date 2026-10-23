@@ -9,7 +9,8 @@
 //! **In order, every refusal BEFORE the PIN is asked** (the proving signature
 //! is the only step that touches a PIN retry):
 //! 0. the directory, as proxd's read requires it: a directory (not a link),
-//!    this euid's, writable by no one else;
+//!    this euid's, writable by no one else — created 0700 first when absent,
+//!    with at most its absent parent (owed/gortyn/phase-7/01);
 //! 1. the token with `--serial`, by the same serial pin as `sign`;
 //! 2. GET METADATA 9c: present (firmware < 5.3 has no GET METADATA), P-256,
 //!    generated ON the token (origin 1; an imported key is refused), PIN
@@ -178,6 +179,7 @@ pub(crate) fn run<C: Cards>(
     now: impl Fn() -> Instant,
     created_at: OffsetDateTime,
 ) -> Result<PathBuf, Refused> {
+    create_absent(request.dir);
     check_dir(request.dir)?;
     let mut cards = establish().map_err(|_| Refused::Smartcard)?;
     let mut card = card::open_pinned(&mut cards, request.serial).map_err(|e| match e {
@@ -394,6 +396,25 @@ fn prove(
     let signature = Signature::from_slice(&rs).map_err(|_| Refused::ProofFailed)?;
     key.verify_prehash(&digest, &signature)
         .map_err(|_| Refused::ProofFailed)
+}
+
+/// A fresh seat has no factors directory: nothing on Linux makes
+/// `<state_dir>/approval/factors` (owed/gortyn/phase-7/01). Make `dir` and
+/// its parent, each 0700 by ONE non-recursive `mkdir`: the parent's fails
+/// unless the state directory exists, so a wrong path or a seat that never
+/// started still refuses, and neither touches anything already there. Every
+/// failure is left for [`check_dir`], unchanged, to judge. The Mac helper
+/// creates at write time with every intermediate; here it is two levels at
+/// most, before the token step.
+fn create_absent(dir: &Path) {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    if let Some(parent) = dir.parent() {
+        let _ = builder.create(parent);
+    }
+    let _ = builder.create(dir);
 }
 
 /// The directory as the daemon's read requires it

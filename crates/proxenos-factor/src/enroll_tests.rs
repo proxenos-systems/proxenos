@@ -193,8 +193,11 @@ fn a_directory_proxd_would_not_read_is_refused_first() {
     std::fs::create_dir(&open).unwrap();
     std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o770)).unwrap();
 
+    // Absent three levels deep: `enroll` creates at most two (the
+    // owed/gortyn/phase-7/01 rows below), so this still refuses.
+    let missing = base.path().join("none").join("approval").join("factors");
     for (dir, why) in [
-        (base.path().join("missing"), "cannot be read (missing?)"),
+        (missing, "cannot be read (missing?)"),
         (file, "not a directory"),
         (link, "not a directory"),
         (open, "writable by group or others"),
@@ -215,6 +218,76 @@ fn a_directory_proxd_would_not_read_is_refused_first() {
         assert_eq!(refused, Err(Refused::Dir(dir.clone(), why)), "{dir:?}");
         assert!(desktop.asked.is_none());
     }
+    assert!(!base.path().join("none").exists(), "nothing is created");
+}
+
+/// owed/gortyn/phase-7/01: a fresh seat has no factors directory. An absent
+/// one is created 0700 before step 0 judges it, with its absent parent when
+/// the state directory exists; an existing parent keeps its mode; the token
+/// is then looked for (`Smartcard` here: no reader). Absent three levels
+/// deep still refuses (the row above).
+#[test]
+fn an_absent_factors_directory_is_created_owner_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let attempt = |dir: &Path| {
+        run::<ReplayCards>(
+            &Request {
+                dir,
+                serial: SERIAL,
+                replace: false,
+            },
+            || Err(CardError::Unavailable),
+            &mut FakeDesktop::entering(b"123456"),
+            &mut |_| {},
+            Instant::now,
+            OffsetDateTime::UNIX_EPOCH,
+        )
+    };
+
+    // The parent present: the leaf alone.
+    let state = tempfile::tempdir().unwrap();
+    let approval = state.path().join("approval");
+    std::fs::create_dir(&approval).unwrap();
+    std::fs::set_permissions(&approval, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let factors = approval.join("factors");
+    assert_eq!(attempt(&factors), Err(Refused::Smartcard));
+    assert_eq!(mode(&factors), 0o700);
+    assert_eq!(mode(&approval), 0o755, "an existing parent keeps its mode");
+
+    // The parent absent, the state directory present: both.
+    let state = tempfile::tempdir().unwrap();
+    let approval = state.path().join("approval");
+    let factors = approval.join("factors");
+    assert_eq!(attempt(&factors), Err(Refused::Smartcard));
+    assert_eq!((mode(&approval), mode(&factors)), (0o700, 0o700));
+    assert_eq!(std::fs::read_dir(&factors).unwrap().count(), 0);
+
+    // A second enroll over what the failed first left: every check before
+    // the PIN passes on the recordings (the rig cannot sign a fresh
+    // challenge, so the PIN step is as far as a replay goes).
+    let rig = Rig::new();
+    let (card, _) = ReplayCard::new(reads(), &rig.clock);
+    let mut desktop = FakeDesktop::entering(b"123456");
+    desktop.in_reach = Err(Failure::PinRequired);
+    let clock = rig.clock.clone();
+    assert_eq!(
+        run(
+            &Request {
+                dir: &factors,
+                serial: SERIAL,
+                replace: false,
+            },
+            move || Ok(ReplayCards::one(card)),
+            &mut desktop,
+            &mut |_| {},
+            move || clock.now(),
+            OffsetDateTime::UNIX_EPOCH,
+        ),
+        Err(Refused::NoPrompt(Failure::PinRequired))
+    );
+    assert_eq!(mode(&factors), 0o700);
 }
 
 #[test]
