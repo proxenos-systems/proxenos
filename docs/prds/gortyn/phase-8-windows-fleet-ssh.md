@@ -1452,7 +1452,13 @@ the live run on the Branch-bundles build of `a290d7e6` (bundle run
   one conflict resolved in code (`enable.rs`'s `stale_include_warning`, both
   sides' conditions kept, the Windows moved door left unwarned:
   `owed/phase-8/01`), two test-only adaptations (`956a4e14`, `d76e21ed`) and
-  docs.
+  docs. Reviewed 2026-10-22 by operator ruling (one read-only Opus pass over
+  those three phase-side hunks): clean. The resolution is the union of both
+  sides' intents: phase-8's dropped clause was a no-op on Unix and obsolete
+  on Windows since 8.3, and on Windows `dial` passes no current door, so the
+  result there is the phase-8 parent's. No test assertion was weakened (the
+  only test edit is the helper's added `None`). The scrape anchor and the
+  in-custody state dir keep their tests' intent.
 
 - **P8-29 — L3 on the real fleet: MET, with stated deviations
   ([`M8.5-real-fleet.md`](results/M8.5-real-fleet.md)).** 2026-10-22, at
