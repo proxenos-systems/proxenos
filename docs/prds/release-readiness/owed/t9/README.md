@@ -40,8 +40,48 @@
 
 <!-- owed/release-readiness/t9/18: unfiled -->
 
-<!-- owed/release-readiness/t9/19: unfiled -->
+**[19](./19-the-hcs-helper-service-folder-sits-under-a-user-modifiable-parent.md)** the HCS helper service's folder sits under a user-modifiable parent — Owed · hardening · low · later-phase.
 
-<!-- owed/release-readiness/t9/20: unfiled -->
+**[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Owed · hardening · medium · later-phase.
+
+<!-- owed/release-readiness/t9/21: unfiled -->
+
+<!-- owed/release-readiness/t9/22: unfiled -->
+
+<!-- owed/release-readiness/t9/23: unfiled -->
+
+<!-- owed/release-readiness/t9/24: unfiled -->
+
+<!-- owed/release-readiness/t9/25: unfiled -->
+
+<!-- owed/release-readiness/t9/26: unfiled -->
+
+<!-- owed/release-readiness/t9/27: unfiled -->
+
+<!-- owed/release-readiness/t9/28: unfiled -->
+
+<!-- owed/release-readiness/t9/29: unfiled -->
+
+<!-- owed/release-readiness/t9/30: unfiled -->
+
+<!-- owed/release-readiness/t9/31: unfiled -->
+
+<!-- owed/release-readiness/t9/32: unfiled -->
+
+<!-- owed/release-readiness/t9/33: unfiled -->
+
+<!-- owed/release-readiness/t9/34: unfiled -->
+
+<!-- owed/release-readiness/t9/35: unfiled -->
+
+<!-- owed/release-readiness/t9/36: unfiled -->
+
+<!-- owed/release-readiness/t9/37: unfiled -->
+
+<!-- owed/release-readiness/t9/38: unfiled -->
+
+<!-- owed/release-readiness/t9/39: unfiled -->
+
+<!-- owed/release-readiness/t9/40: unfiled -->
 
 <!-- tracker:index:end -->

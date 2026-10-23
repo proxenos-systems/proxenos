@@ -36,6 +36,14 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
   flagged.)*
 - Signing improves the reputation SmartScreen and Defender give a file. It does not guarantee
   that no detection fires.
+- *(2026-10-22, the #733 review:)* the seat-bin exclusions sit in a folder the seat user can
+  write, so any process running as that user can replace `proxenos-ssh.exe` with a binary
+  Defender never scans, and it runs as that user at the next ProxyCommand dial. The exclusions end
+  when signed builds replace the unsigned ones (this item's fix); the scope is the operator's
+  ruling. The LocalSystem helper service does not run from the seat bin: its binary is under
+  `C:\Users\Public\proxenos-rr-hcs\svc\`, whose ACL is SYSTEM and Administrators full control
+  and the seat user read-and-execute only (measured on mjolnir, 2026-10-22). Its parent folder is
+  a separate residual, `owed/release-readiness/t9/19`.
 
 ## Candidate fixes (unverified)
 
