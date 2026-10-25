@@ -135,15 +135,15 @@ pub use base_image::{
 };
 pub use egress::{EgressError, EgressProxy};
 pub use error::SandboxError;
-pub use exec::{ExecCommand, ExecutionReport, Signal};
+pub use exec::{ExecCommand, ExecStop, ExecStopCause, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::{EgressCapabilities, SandboxRegistry};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub use registry_impl::SandboxRegistryImpl;
+pub use registry_impl::{ContainerOptIn, SandboxRegistryImpl, container_gate};
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{
-    EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
-    WasiFeatures,
+    EnvEntry, EnvValue, HARNESS_IMAGE_BYTES, Mount, NetworkingMode, ResourceLimits,
+    SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 pub use ssh_plumbing::SeatPinLookup;
 // Re-exports for callers constructing `NetworkingMode::DnsAllowList`

@@ -728,13 +728,17 @@ fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
         // Asked as if no path were supplied: a role that still binds needs a
         // folder (the operator's, or the app's for the harness); one that
         // does not is guest scratch.
-        let binds = launch_realization(
+        // The app launches through `recipe_launch`, which mints its own
+        // lifecycle, so the writable-binds axis is `true` here as there.
+        let realization = launch_realization(
             linux,
             windows,
             kind,
             parsed.unwrap_or(MountRole::Workspace),
             false,
-        ) == MountRealization::HostBind;
+            true,
+        );
+        let binds = realization == MountRealization::HostBind;
         out.push(LaunchRoleView {
             role: m.role.clone(),
             guest_path: m.guest_path.clone(),
@@ -743,7 +747,8 @@ fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
             pickable: known && !harness,
             required: binds && !harness,
             managed: binds && harness,
-            temporary: !binds,
+            temporary: realization == MountRealization::GuestTmpfs,
+            image: realization == MountRealization::GuestImage,
         });
     }
     out
@@ -2814,10 +2819,15 @@ mod tests {
                 roles[0].pickable && roles[0].required && !roles[0].temporary,
                 "{os}"
             );
-            assert!(
-                roles[1].managed && !roles[1].pickable && !roles[1].required,
-                "{os}"
-            );
+            assert!(!roles[1].pickable && !roles[1].required, "{os}");
+            // Windows `Native` is HCS: the harness is the recipe's image
+            // there (release-readiness harness image); the container and
+            // AVF keep the managed folder.
+            if os == "windows" {
+                assert!(roles[1].image && !roles[1].managed, "{os}");
+            } else {
+                assert!(roles[1].managed && !roles[1].image, "{os}");
+            }
         }
         for os in ["linux", "windows"] {
             let roles = plan_roles(os, &recipe_with("native_vm", &both));
@@ -2825,7 +2835,10 @@ mod tests {
                 roles[0].pickable && !roles[0].required && roles[0].temporary,
                 "{os}"
             );
-            assert!(!roles[1].managed && roles[1].temporary, "{os}");
+            assert!(
+                roles[1].image && !roles[1].managed && !roles[1].temporary,
+                "{os}"
+            );
         }
         let mac_vm = plan_roles("macos", &recipe_with("native_vm", &both));
         assert!(mac_vm[1].managed, "macOS binds at native_vm too");
@@ -2968,10 +2981,19 @@ mod tests {
                 // zipping fewer pairs (#642 F6).
                 assert_eq!(roles.len(), expected.len(), "{os} {name}");
                 for (view, role) in roles.iter().zip(expected) {
-                    let binds = launch_realization(linux, windows, kind, role, false)
-                        == MountRealization::HostBind;
+                    let realization = launch_realization(linux, windows, kind, role, false, true);
+                    let binds = realization == MountRealization::HostBind;
                     let cell = format!("{os} {name} {:?}", role);
-                    assert_eq!(view.temporary, !binds, "{cell}");
+                    assert_eq!(
+                        view.temporary,
+                        realization == MountRealization::GuestTmpfs,
+                        "{cell}"
+                    );
+                    assert_eq!(
+                        view.image,
+                        realization == MountRealization::GuestImage,
+                        "{cell}"
+                    );
                     if role == MountRole::Harness {
                         assert_eq!(view.managed, binds, "{cell}");
                         assert!(!view.pickable && !view.required, "{cell}");

@@ -4064,3 +4064,272 @@ async fn live_fc_per_exec_wall_clock() {
         .await
         .unwrap();
 }
+
+// ---- the recipe's harness image (release-readiness harness image) --------
+//
+// The live legs of W5 / W6 / X1 and the D8 pin. Skip unless
+// PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image built from THIS tree (the
+// entrypoint's `proxenos.disk` branch and e2fsprogs in the runtime rootfs).
+
+/// A live spec carrying `image` as the harness image at `/harness`.
+fn image_spec(image: &std::path::Path) -> SandboxSpec {
+    SandboxSpec {
+        mounts: vec![Mount::HarnessImage {
+            image: image.to_path_buf(),
+            guest: "/harness".into(),
+        }],
+        ..live_vm_spec()
+    }
+}
+
+async fn create_with_image(fx: &Fixture, image: &std::path::Path) -> SandboxId {
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            image_spec(image),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox with a harness image");
+    wait_for_handshake(fx, sandbox.id).await;
+    sandbox.id
+}
+
+/// Whether another open of `image` can take its exclusive flock now.
+fn image_lock_is_free(image: &std::path::Path) -> bool {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(image)
+        .unwrap();
+    file.try_lock().is_ok()
+}
+
+/// W5 + W6 + the format-once rule, on one image across two VMs: the image is
+/// ext4 on `/dev/vdb` at `/harness` (`nosuid,nodev`), sockets and locks work
+/// in it, and writes made WITHOUT a `sync` survive a destroy. The probe's
+/// writes are on the device already when its exec ends (B3: the guest syncs
+/// after every exec), so R1's flush is pinned by `late`: a write a
+/// background process makes 0.3 s AFTER its exec ended, still in the page
+/// cache at the destroy 0.8 s in — writeback takes a page only after 1 s
+/// (`dirty_expire`) and the journal commits 1 s after that write opens a
+/// transaction (`commit=1`), so only the flush saves it. The second VM
+/// adopts (`old`): a reformat would lose the marker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_harness_image_persists_unsynced_writes_across_a_destroy() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let home = TempDir::new().unwrap();
+    let image = home.path().join("harness_image");
+
+    let first = create_with_image(&fx, &image).await;
+    let probe = exec_sh(
+        &fx,
+        first,
+        "findmnt -no SOURCE,FSTYPE,OPTIONS /harness && \
+         node -e 'const s=require(\"net\").createServer().listen(\"/harness/s.sock\",()=>s.close())' && \
+         flock -n /harness/lockfile true && \
+         for i in $(seq 1 200); do echo line-$i > /harness/f-$i; done && \
+         echo marker > /harness/marker",
+    )
+    .await;
+    assert_eq!(probe.exit_code, Some(0), "W5 probe; stderr={}", err(&probe));
+    let mnt = out(&probe);
+    assert!(
+        mnt.starts_with("/dev/vdb ext4"),
+        "the image is ext4 on /dev/vdb: {mnt}"
+    );
+    assert!(mnt.contains("nosuid") && mnt.contains("nodev"), "{mnt}");
+    let late = exec_sh(
+        &fx,
+        first,
+        "(sleep 0.3; echo late > /harness/late) </dev/null >/dev/null 2>&1 &",
+    )
+    .await;
+    assert_eq!(late.exit_code, Some(0), "stderr={}", err(&late));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    fx.backend
+        .destroy(fx.mint_pass().await, first, "W6 A".into())
+        .await
+        .unwrap();
+
+    let second = create_with_image(&fx, &image).await;
+    let read = exec_sh(
+        &fx,
+        second,
+        "cat /harness/marker && ls /harness | grep -c '^f-' && cat /harness/late",
+    )
+    .await;
+    assert_eq!(read.exit_code, Some(0), "stderr={}", err(&read));
+    assert_eq!(
+        out(&read),
+        "marker\n200\nlate\n",
+        "every un-synced write survived the destroy (late: only R1's flush saves it), and \
+         the image was adopted, not reformatted"
+    );
+    fx.backend
+        .destroy(fx.mint_pass().await, second, "W6 B".into())
+        .await
+        .unwrap();
+}
+
+/// X1 / R6: while the VM runs, the image's lock is held — by the VMM, not by
+/// proxd (proxd keeps no descriptor on the image) — so a second opener (a
+/// second daemon) is refused; the lock frees once the VMM is gone. And D8
+/// (owed t7/09): the API socket is gone once the VM runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_the_running_vmm_alone_holds_the_image_lock() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let home = TempDir::new().unwrap();
+    let image = home.path().join("harness_image");
+    let id = create_with_image(&fx, &image).await;
+
+    assert!(
+        !image_lock_is_free(&image),
+        "the running VM's image is locked"
+    );
+    let proxd_holds_it = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .any(|target| target == image);
+    assert!(
+        !proxd_holds_it,
+        "proxd closed its copy: the VMM is the only holder"
+    );
+    let api_sock = fx
+        .state_dir
+        .join("fc")
+        .join(id.to_string())
+        .join("api.sock");
+    assert!(
+        !api_sock.exists(),
+        "the API socket is unlinked after InstanceStart"
+    );
+
+    // A second launch of the same image is refused by the lock.
+    let refused = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            image_spec(&image),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect_err("the image is held");
+    assert!(
+        refused
+            .to_string()
+            .contains("another sandbox or another proxd"),
+        "{refused}"
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, id, "X1".into())
+        .await
+        .unwrap();
+    assert!(image_lock_is_free(&image), "released at the VMM's death");
+}
+
+/// F-1: a VM that ends through the guest's own init exit — here the signal
+/// RPC (SIGTERM to the entrypoint) — keeps its un-synced writes: the
+/// entrypoint syncs the image on every exit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_a_signalled_guest_keeps_its_unsynced_writes() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let home = TempDir::new().unwrap();
+    let image = home.path().join("harness_image");
+    let first = create_with_image(&fx, &image).await;
+    let w = exec_sh(&fx, first, "echo signalled > /harness/marker").await;
+    assert_eq!(w.exit_code, Some(0), "stderr={}", err(&w));
+    fx.backend
+        .signal(fx.mint_pass().await, first, proxenos_sandbox::Signal::Term)
+        .await
+        .unwrap();
+    // The init's exit ends the VM; wait for the row to close.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let row = fx.store.get_sandbox(first).await.unwrap().unwrap();
+        if row.sandbox.terminated_at.is_some() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the signalled VM ended"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let second = create_with_image(&fx, &image).await;
+    let r = exec_sh(&fx, second, "cat /harness/marker").await;
+    assert_eq!(out(&r), "signalled\n", "stderr={}", err(&r));
+    fx.backend
+        .destroy(fx.mint_pass().await, second, "F-1".into())
+        .await
+        .unwrap();
+}
+
+/// owed/release-readiness/t13/03: a caller's stop on a REAL Firecracker
+/// micro-VM (the shared arm, `exec_stop`). Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_exec_caller_stop() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let id = sandbox.id;
+    let fx_ref = &fx;
+    crate::exec_stop::assert_exec_stop(
+        "FC",
+        &fx.audit,
+        id,
+        &|argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
+            Box::pin(async move {
+                let pass = fx_ref.mint_pass().await;
+                let fut = fx_ref.backend.exec_in_until(
+                    pass,
+                    id,
+                    proxenos_sandbox::ExecCommand {
+                        argv: argv.iter().map(|a| a.to_string()).collect(),
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: true,
+                        capture_stderr: true,
+                        wall_time: Duration::ZERO,
+                    },
+                    stop,
+                );
+                crate::exec_stop::capped(argv, fut).await
+            })
+        },
+    )
+    .await;
+    fx.backend
+        .destroy(fx.mint_pass().await, id, "test done".into())
+        .await
+        .unwrap();
+}

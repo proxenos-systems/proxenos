@@ -1,0 +1,59 @@
+# arm 4 (l3): mac-dev -> mjolnir sshd over the mesh — 2026-10-22T22:53:55Z
+$ ssh mjolnir-mesh hostname
+Mjolnir
+2026-10-22T22:53:56.0639402Z
+rc=0
+===== gate run 1 utc=2026-10-22T22:53:59Z
+GATE: seat thor external probe was inconclusive (v4=error v6=absent)
+EXEMPT: seat mjolnir (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+EXEMPT: seat saga (expect=open) classifies 'error', external (v4=open v6=absent): its exposure is not gated
+GATE: seat saga (expect=open) on-node leg was inconclusive ('error')
+# ssh-exposure (port 22, gate)
+thor           macos    external[v4=error v6=absent]  on-node[loopback]
+odin           linux    external[v4=closed v6=absent]  on-node[loopback]
+mjolnir        windows  external[v4=open v6=absent]  on-node[wildcard]  expect[open]
+saga           windows  external[v4=open v6=absent]  on-node[error]  expect[open]
+exit=1
+===== gate run 2 utc=2026-10-22T22:55:04Z
+GATE: seat thor external probe was inconclusive (v4=error v6=absent)
+GATE: seat odin classifies 'error', expected loopback
+EXEMPT: seat mjolnir (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+EXEMPT: seat saga (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+# ssh-exposure (port 22, gate)
+thor           macos    external[v4=error v6=absent]  on-node[loopback]
+odin           linux    external[v4=closed v6=absent]  on-node[error]
+mjolnir        windows  external[v4=open v6=absent]  on-node[wildcard]  expect[open]
+saga           windows  external[v4=open v6=absent]  on-node[wildcard]  expect[open]
+exit=1
+===== gate run 3 (--json) utc=2026-10-22T22:57:59Z
+GATE: seat thor external probe was inconclusive (v4=error v6=absent)
+EXEMPT: seat mjolnir (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+EXEMPT: seat saga (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+{"probe":"ssh-exposure","port":22,"mode":"gate","exempted":["mjolnir","saga"],"seats":[
+  {"name":"thor","os":"macos","external_v4":"error","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"odin","os":"linux","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"mjolnir","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"},
+  {"name":"saga","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"}
+]}
+exit=1
+# operator 2026-10-22: thor.idealsolenoid.com had resolved to the .35 LAN address while thor's en0 is .67 (runs 1-3). The operator pinned .67 in UniFi, DNS record updated, resolver cache flushed
+===== gate run 4 utc=2026-10-22T23:29:07Z
+EXEMPT: seat mjolnir (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+EXEMPT: seat saga (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+{"probe":"ssh-exposure","port":22,"mode":"gate","exempted":["mjolnir","saga"],"seats":[
+  {"name":"thor","os":"macos","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"odin","os":"linux","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"mjolnir","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"},
+  {"name":"saga","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"}
+]}
+exit=0
+===== gate run 5 utc=2026-10-22T23:29:11Z
+EXEMPT: seat mjolnir (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+EXEMPT: seat saga (expect=open) classifies 'wildcard', external (v4=open v6=absent): its exposure is not gated
+{"probe":"ssh-exposure","port":22,"mode":"gate","exempted":["mjolnir","saga"],"seats":[
+  {"name":"thor","os":"macos","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"odin","os":"linux","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"mjolnir","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"},
+  {"name":"saga","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"}
+]}
+exit=0

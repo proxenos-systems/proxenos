@@ -54,6 +54,10 @@ pub struct HostFacts {
     /// NOT decisive: an AppArmor profile for proxd that grants `userns`
     /// lifts it, and no sysctl shows that.
     pub apparmor_restricts_userns: bool,
+    /// The probing process's own AppArmor label: proxd's in the daemon,
+    /// whether the profile Proxenos ships (future/0278) is the one the kernel
+    /// attached at exec. The doctor reads its own, which is never that one.
+    pub apparmor_label: AppArmorLabel,
     /// The user session bus resolves the way libcgroups 0.6.0 resolves it
     /// ([`session_bus_reachable`]).
     pub session_bus: bool,
@@ -147,8 +151,13 @@ impl Residual {
             Residual::UsernsPresumedRestricted => {
                 "kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user \
                  namespaces unless an AppArmor profile for proxd grants `userns`; if none \
-                 does, sandbox creates fail. Fix: an AppArmor profile for proxd allowing \
-                 `userns`, or sysctl kernel.apparmor_restrict_unprivileged_userns=0."
+                 does, sandbox creates fail. Fix: load the profile the Proxenos app writes \
+                 for proxd (`sudo install -m 0644 <state_dir>/apparmor/proxd \
+                 /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`, \
+                 then restart proxd), which lifts the restriction for proxd and the \
+                 programs it starts (and for anything running as you that replaces that \
+                 binary); or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which \
+                 lifts it for every user's processes."
             }
             Residual::RootInUserNamespace => {
                 "proxd runs as uid 0 inside a user namespace (a toolbox or rootless \
@@ -258,41 +267,114 @@ impl Posture {
         ))
     }
 
+    /// Which startup line this posture earns (release-readiness T7f). With
+    /// the container tier off, its host caveats are not this start's news —
+    /// the doctor reports them — except root mode, which WARNs at every start
+    /// whatever the tier (the project's ruling, not a host fact).
+    pub fn startup_line(&self, container_allowed: bool) -> StartupLine {
+        if !container_allowed {
+            return StartupLine::Off {
+                root_unsupported: self.residuals.contains(&Residual::RootModeUnsupported),
+            };
+        }
+        if self.residuals.is_empty() && self.refusals.is_empty() {
+            StartupLine::Clean
+        } else {
+            StartupLine::Degraded
+        }
+    }
+
     /// Log the posture once: INFO when the mode carries no caveat, WARN
-    /// otherwise (the swap-probe shape: one line per start).
-    pub fn log(&self) {
+    /// otherwise (the swap-probe shape: one line per start). With the
+    /// container tier off, one line saying so, naming the opt-in.
+    pub fn log(&self, container_allowed: bool) {
         let residuals: Vec<&str> = self.residuals.iter().map(|r| r.describe()).collect();
         let refusals: Vec<&str> = self.refusals.iter().map(|r| r.describe()).collect();
-        if residuals.is_empty() && refusals.is_empty() {
-            tracing::info!(
+        match self.startup_line(container_allowed) {
+            StartupLine::Off {
+                root_unsupported: false,
+            } => tracing::info!(
+                container_tier = "off (opt-in)",
+                "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; `proxenos-doctor \
+                 sandbox` reports this host's container prerequisites"
+            ),
+            StartupLine::Off {
+                root_unsupported: true,
+            } => tracing::warn!(
+                container_tier = "off (opt-in)",
+                mode = self.mode.as_str(),
+                residual = Residual::RootModeUnsupported.describe(),
+                "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; this daemon runs as root"
+            ),
+            StartupLine::Clean => tracing::info!(
+                container_tier = "on",
                 mode = self.mode.as_str(),
                 guarantee = self.guarantee.describe(),
                 "native-Linux sandbox posture"
-            );
-        } else {
-            tracing::warn!(
+            ),
+            StartupLine::Degraded => tracing::warn!(
+                container_tier = "on",
                 mode = self.mode.as_str(),
                 guarantee = self.guarantee.describe(),
                 residuals = residuals.join(" | "),
                 refusals = refusals.join(" | "),
                 "native-Linux sandbox posture is degraded on this host"
-            );
+            ),
         }
     }
+}
+
+/// The container-tier opt-in rule (release-readiness T7f, ADR 0038), shared
+/// verbatim by proxd's startup line and `proxenos-doctor sandbox`, which
+/// prints it without reading the file.
+pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container tier is opt-in: \
+     set `allow_container = true` under `[sandbox]` in the daemon's \
+     `<state_dir>/config.toml` and restart proxd";
+
+/// The startup line's shape (release-readiness T7f).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupLine {
+    /// Container tier on, no caveat: INFO.
+    Clean,
+    /// Container tier on, with caveats or refusals: WARN.
+    Degraded,
+    /// Container tier off: INFO naming the opt-in, or WARN when the daemon
+    /// runs as root (root mode is unsupported whatever the tier).
+    Off {
+        /// The root-mode residual is present.
+        root_unsupported: bool,
+    },
 }
 
 /// The `unavailable` text for a rootless create that failed inside
 /// libcontainer on a host under the AppArmor userns restriction (row R6a;
 /// operator ruling of 2026-10-15, option B). Hedged on purpose: the sysctl
 /// makes AppArmor the likely cause, not a proven one, and the failure's own
-/// detail goes to proxd's log. The decisive probe is future/0279; the
-/// packaged fix is future/0278.
-pub fn apparmor_likely_cause(detail_logged: bool) -> String {
+/// detail goes to proxd's log. `profile` is the profile the app wrote for this
+/// proxd (`<state_dir>/apparmor/proxd`, future/0278) when it exists. The
+/// decisive probe is future/0279.
+pub fn apparmor_likely_cause(detail_logged: bool, profile: Option<&Path>) -> String {
+    let load = match profile {
+        Some(p) => format!(
+            "load the profile written for this proxd (`sudo install -m 0644 '{}' \
+             /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`), then \
+             restart proxd; it lifts the restriction for proxd and the programs it starts \
+             (and for anything running as you that replaces that binary)",
+            p.display()
+        ),
+        None => "an AppArmor profile for proxd allowing `userns` (Proxenos ships one: \
+                 `usr/share/proxenos/apparmor/proxd` inside the AppImage, or \
+                 `assets/apparmor/proxd` in its source; add your proxd's path to its \
+                 `@{proxd_paths}` first), then restart proxd"
+            .to_string(),
+    };
     format!(
         "the container create failed inside libcontainer; likely cause: AppArmor's \
          unprivileged-userns restriction is active on this host \
-         (kernel.apparmor_restrict_unprivileged_userns=1). Fix: an AppArmor profile for \
-         proxd allowing `userns`, or sysctl kernel.apparmor_restrict_unprivileged_userns=0.{}",
+         (kernel.apparmor_restrict_unprivileged_userns=1) and proxd's AppArmor label does not \
+         show the profile Proxenos ships. Fix: {load}; or, if you run your own `proxd` \
+         profile, add `userns` to it; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, \
+         which lifts it for every user's processes.{}",
         if detail_logged {
             " The failure's detail is in proxd's log."
         } else {
@@ -303,10 +385,21 @@ pub fn apparmor_likely_cause(detail_logged: bool) -> String {
 
 /// Whether a rootless create's libcontainer failure is relabelled with
 /// [`apparmor_likely_cause`] (row R6a, option B): rootless, under the AppArmor
-/// userns restriction. The caller appends the swap-accounting note when that
-/// presumption fired too, so the client sees every likely cause.
+/// userns restriction, and proxd's label not exactly the shipped profile's
+/// (future/0278; operator ruling, 2026-10-21: only that exact label is known
+/// to grant `userns`, so any other profile, or an unreadable label, keeps the
+/// hint). The caller appends the swap-accounting note when that presumption
+/// fired too, so the client sees every likely cause.
 pub fn relabel_as_apparmor(f: &HostFacts) -> bool {
-    !f.root && f.apparmor_restricts_userns
+    !f.root && userns_presumed_restricted(f)
+}
+
+/// The AppArmor sysctl is set and proxd's label is not exactly the shipped
+/// profile's, the one label known to grant `userns`: the ONE rule both the
+/// rootless caveat ([`classify`]) and the create relabel
+/// ([`relabel_as_apparmor`]) read, so the two cannot drift apart.
+fn userns_presumed_restricted(f: &HostFacts) -> bool {
+    f.apparmor_restricts_userns && f.apparmor_label != AppArmorLabel::Shipped
 }
 
 /// The scenario table (ADR 0008 decision 3), as a pure function.
@@ -339,7 +432,10 @@ pub fn classify(f: &HostFacts) -> Posture {
             }
             if f.userns_clone_disabled {
                 refusals.push(Refusal::UsernsDisabled);
-            } else if f.apparmor_restricts_userns {
+            } else if userns_presumed_restricted(f) {
+                // Only the exact shipped label is known to grant `userns`
+                // (operator ruling, 2026-10-21): any other profile keeps
+                // the caveat.
                 residuals.push(Residual::UsernsPresumedRestricted);
             }
             if !f.session_bus {
@@ -431,10 +527,43 @@ pub fn sysctl_flag(body: Option<&str>) -> Option<bool> {
     }
 }
 
+/// The label of the profile Proxenos ships for proxd (`assets/apparmor/proxd`,
+/// future/0278) as the kernel reports it: the profile's name and its mode.
+pub const SHIPPED_APPARMOR_LABEL: &str = "proxd (unconfined)";
+
+/// proxd's own AppArmor label, as the kernel attached it at exec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppArmorLabel {
+    /// No profile: the label reads `unconfined`.
+    Unconfined,
+    /// Exactly [`SHIPPED_APPARMOR_LABEL`].
+    Shipped,
+    /// Any other profile, mode or stack, including a profile named `proxd`
+    /// in another mode: none of them is known to grant `userns`.
+    Other,
+    /// No AppArmor attr file could be read.
+    Unreadable,
+}
+
+/// Classify an AppArmor attr body (`/proc/self/attr/apparmor/current`). The
+/// kernel ends it with a newline; anything but the two exact labels is
+/// [`AppArmorLabel::Other`].
+pub fn apparmor_label(body: Option<&str>) -> AppArmorLabel {
+    match body.map(|b| b.trim_end_matches(['\n', '\0'])) {
+        None => AppArmorLabel::Unreadable,
+        Some("unconfined") => AppArmorLabel::Unconfined,
+        Some(SHIPPED_APPARMOR_LABEL) => AppArmorLabel::Shipped,
+        Some(_) => AppArmorLabel::Other,
+    }
+}
+
 /// The Linux probes that fill [`HostFacts`].
 #[cfg(target_os = "linux")]
 pub mod probe {
-    use super::{HostFacts, LandlockLevel, on_path, session_bus_reachable, sysctl_flag};
+    use super::{
+        AppArmorLabel, HostFacts, LandlockLevel, apparmor_label, on_path, session_bus_reachable,
+        sysctl_flag,
+    };
     use std::path::Path;
 
     /// Probe every fact. `root` is the caller's (the backend's `host_uid`).
@@ -446,6 +575,7 @@ pub mod probe {
             cgroup_v2: cgroup_v2(),
             userns_clone_disabled,
             apparmor_restricts_userns,
+            apparmor_label: own_apparmor_label(),
             session_bus: session_bus(),
             busctl: busctl(),
             max_user_namespaces_zero: max_user_namespaces_zero(),
@@ -468,6 +598,21 @@ pub mod probe {
         let apparmor =
             sysctl_flag(read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").as_deref());
         (clone == Some(false), apparmor == Some(true))
+    }
+
+    /// This process's AppArmor label. A stacking kernel (5.1+) keeps it in
+    /// the LSM's own directory; an older one only in the shared
+    /// `/proc/self/attr/current`, which another major LSM (SELinux) owns
+    /// when AppArmor is absent; that reading is [`AppArmorLabel::Other`]
+    /// and harmless, since only the AppArmor sysctl makes the label matter.
+    pub fn own_apparmor_label() -> AppArmorLabel {
+        let read = |p: &str| std::fs::read_to_string(p).ok();
+        let body = if Path::new("/proc/self/attr/apparmor").is_dir() {
+            read("/proc/self/attr/apparmor/current")
+        } else {
+            read("/proc/self/attr/current")
+        };
+        apparmor_label(body.as_deref())
     }
 
     /// `user.max_user_namespaces` reads exactly 0. Unreadable or absent
@@ -556,11 +701,43 @@ mod tests {
             cgroup_v2: true,
             userns_clone_disabled: false,
             apparmor_restricts_userns: false,
+            apparmor_label: AppArmorLabel::Unconfined,
             session_bus: true,
             busctl: true,
             max_user_namespaces_zero: false,
             systemd_booted: true,
             root_in_user_namespace: false,
+        }
+    }
+
+    /// release-readiness T7f: the startup line follows the opt-in. Off, a
+    /// degraded host's caveats leave the line (the doctor has them) but root
+    /// mode still WARNs; on, the pre-T7f INFO/WARN split is unchanged.
+    #[test]
+    fn the_startup_line_follows_the_opt_in() {
+        let clean = classify(&capable_rootless());
+        let degraded = classify(&HostFacts {
+            apparmor_restricts_userns: true,
+            ..capable_rootless()
+        });
+        let root = classify(&HostFacts {
+            root: true,
+            ..capable_rootless()
+        });
+        assert!(
+            !degraded.residuals.is_empty(),
+            "instrument: a degraded host"
+        );
+        let off = |root_unsupported| StartupLine::Off { root_unsupported };
+        for (label, posture, allowed, want) in [
+            ("clean, off", &clean, false, off(false)),
+            ("degraded, off", &degraded, false, off(false)),
+            ("root, off", &root, false, off(true)),
+            ("clean, on", &clean, true, StartupLine::Clean),
+            ("degraded, on", &degraded, true, StartupLine::Degraded),
+            ("root, on", &root, true, StartupLine::Degraded),
+        ] {
+            assert_eq!(posture.startup_line(allowed), want, "{label}");
         }
     }
 
@@ -810,6 +987,7 @@ mod tests {
                     cgroup_v2: false,
                     userns_clone_disabled: true,
                     apparmor_restricts_userns: false,
+                    apparmor_label: AppArmorLabel::Unreadable,
                     session_bus: false,
                     busctl: false,
                     max_user_namespaces_zero: true,
@@ -861,10 +1039,10 @@ mod tests {
             .map(|r| r.describe())
             .chain(ALL_REFUSALS.iter().map(|r| r.describe()))
             .collect();
-        for t in texts
-            .into_iter()
-            .chain([apparmor_likely_cause(true).leak() as &str])
-        {
+        for t in texts.into_iter().chain([
+            apparmor_likely_cause(true, None).leak() as &str,
+            apparmor_likely_cause(true, Some(Path::new("/s/apparmor/proxd"))).leak(),
+        ]) {
             assert!(!t.contains("proxd as root"), "{t}");
             assert!(!t.contains("root unit"), "{t}");
         }
@@ -886,19 +1064,39 @@ mod tests {
         Refusal::NoSystemd,
     ];
 
-    /// R6a's relabel rule: rootless and the AppArmor sysctl set.
+    /// R6a's relabel rule: rootless, the AppArmor sysctl set, and proxd's
+    /// label anything but exactly the shipped profile's (future/0278).
     #[test]
     fn the_apparmor_relabel_is_rootless_under_the_restriction_only() {
         let r6a = HostFacts {
             apparmor_restricts_userns: true,
             ..capable_rootless()
         };
-        let rows: [(&str, HostFacts, bool); 3] = [
+        let label = |apparmor_label| HostFacts {
+            apparmor_label,
+            ..r6a
+        };
+        let rows: [(&str, HostFacts, bool); 7] = [
             ("R6a", r6a, true),
             ("R2, no restriction", capable_rootless(), false),
             (
                 "root under the sysctl",
                 HostFacts { root: true, ..r6a },
+                false,
+            ),
+            ("the shipped profile", label(AppArmorLabel::Shipped), false),
+            ("another profile", label(AppArmorLabel::Other), true),
+            (
+                "an unreadable label",
+                label(AppArmorLabel::Unreadable),
+                true,
+            ),
+            (
+                "the shipped profile, no restriction",
+                HostFacts {
+                    apparmor_label: AppArmorLabel::Shipped,
+                    ..capable_rootless()
+                },
                 false,
             ),
         ];
@@ -909,18 +1107,63 @@ mod tests {
 
     #[test]
     fn the_apparmor_likely_cause_is_hedged_and_names_both_fixes() {
-        let m = apparmor_likely_cause(true);
+        let m = apparmor_likely_cause(true, None);
         assert!(m.contains("likely cause"), "{m}");
         assert!(
             m.contains("kernel.apparmor_restrict_unprivileged_userns=1"),
             "{m}"
         );
         assert!(m.contains("allowing `userns`"), "{m}");
+        assert!(m.contains("assets/apparmor/proxd"), "{m}");
+        assert!(
+            m.contains("`usr/share/proxenos/apparmor/proxd` inside the AppImage"),
+            "{m}"
+        );
+        assert!(
+            m.contains("userns=0, which lifts it for every user's processes"),
+            "{m}"
+        );
         assert!(
             m.ends_with("The failure's detail is in proxd's log."),
             "{m}"
         );
-        assert!(!apparmor_likely_cause(false).contains("proxd's log"));
+        assert!(!apparmor_likely_cause(false, None).contains("proxd's log"));
+
+        // With the profile the app wrote, the hint names its exact install lines.
+        let m = apparmor_likely_cause(true, Some(Path::new("/s/apparmor/proxd")));
+        assert!(
+            m.contains(
+                "`sudo install -m 0644 '/s/apparmor/proxd' /etc/apparmor.d/proxd && sudo \
+                 apparmor_parser -r /etc/apparmor.d/proxd`"
+            ),
+            "{m}"
+        );
+        assert!(m.contains("restart proxd"), "{m}");
+        assert!(m.contains("userns=0"), "{m}");
+    }
+
+    /// The startup and doctor caveat follows the same exact label: the
+    /// shipped profile drops it, any other label keeps it (operator ruling,
+    /// 2026-10-21).
+    #[test]
+    fn the_userns_caveat_drops_only_under_the_shipped_profile() {
+        for (label, want) in [
+            (AppArmorLabel::Unconfined, true),
+            (AppArmorLabel::Shipped, false),
+            (AppArmorLabel::Other, true),
+            (AppArmorLabel::Unreadable, true),
+        ] {
+            let p = classify(&HostFacts {
+                apparmor_restricts_userns: true,
+                apparmor_label: label,
+                ..capable_rootless()
+            });
+            assert_eq!(
+                p.residuals.contains(&Residual::UsernsPresumedRestricted),
+                want,
+                "{label:?}"
+            );
+        }
     }
 
     #[test]
@@ -1013,6 +1256,56 @@ mod tests {
             on_path("busctl", None, exe),
             "unset PATH searches /usr/bin:/bin"
         );
+    }
+
+    #[test]
+    fn the_apparmor_label_is_shipped_only_on_the_exact_label() {
+        let rows: [(&str, Option<&str>, AppArmorLabel); 9] = [
+            (
+                "shipped",
+                Some("proxd (unconfined)\n"),
+                AppArmorLabel::Shipped,
+            ),
+            (
+                "shipped, no newline",
+                Some("proxd (unconfined)"),
+                AppArmorLabel::Shipped,
+            ),
+            (
+                "shipped, NUL",
+                Some("proxd (unconfined)\0"),
+                AppArmorLabel::Shipped,
+            ),
+            (
+                "unconfined",
+                Some("unconfined\n"),
+                AppArmorLabel::Unconfined,
+            ),
+            (
+                "a proxd profile enforcing",
+                Some("proxd (enforce)\n"),
+                AppArmorLabel::Other,
+            ),
+            (
+                "a proxd profile complaining",
+                Some("proxd (complain)\n"),
+                AppArmorLabel::Other,
+            ),
+            (
+                "stacked",
+                Some("proxd//&other (unconfined)\n"),
+                AppArmorLabel::Other,
+            ),
+            (
+                "an SELinux context",
+                Some("unconfined_u:unconfined_r:unconfined_t:s0"),
+                AppArmorLabel::Other,
+            ),
+            ("unreadable", None, AppArmorLabel::Unreadable),
+        ];
+        for (name, body, want) in rows {
+            assert_eq!(apparmor_label(body), want, "{name}");
+        }
     }
 
     #[test]

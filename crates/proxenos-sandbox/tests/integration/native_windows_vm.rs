@@ -169,6 +169,8 @@ async fn build_harness() -> Harness {
         egress: None,
         inference: None,
         helper,
+        // The live legs launch no recipe, so no harness image to sweep.
+        harness_images: None,
     }));
 
     let registry = SandboxRegistryImpl::new(backend.clone(), SandboxStore::new(pool), attribution);
@@ -1417,6 +1419,70 @@ async fn live_hcs_per_exec_wall_clock() {
                     .signal(pass, id, proxenos_sandbox::Signal::Kill)
                     .await
                     .map_err(|e| format!("signal: {e:?}"))
+            })
+        },
+    )
+    .await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// owed/release-readiness/t13/03: a caller's stop on a REAL HCS UVM (the
+/// shared arm, `exec_stop`). Opt-in: PROXENOS_RUN_WINDOWS_HCS_TESTS=1 and a
+/// guest image built with the per-exec-signal entrypoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_exec_caller_stop() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_exec_caller_stop: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mut spec = minimal_spec();
+    spec.limits.wall_time = Duration::from_secs(120);
+    let sandbox = harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a UVM");
+    wait_for_hvsock_handshake(&harness, sandbox.id).await;
+    let id = sandbox.id;
+    let harness_ref = &harness;
+    crate::exec_stop::assert_exec_stop(
+        "HCS",
+        &harness.audit,
+        id,
+        &|argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
+            let pass = pass.clone();
+            Box::pin(async move {
+                let fut = harness_ref.backend.exec_in_until(
+                    pass,
+                    id,
+                    ExecCommand {
+                        argv: argv.iter().map(|a| a.to_string()).collect(),
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: true,
+                        capture_stderr: true,
+                        wall_time: Duration::ZERO,
+                    },
+                    stop,
+                );
+                crate::exec_stop::capped(argv, fut).await
             })
         },
     )

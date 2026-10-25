@@ -1,0 +1,94 @@
+gortyn/7.4 — does `ssh-askpass-gnome` provide /usr/bin/ssh-askpass (the helper's 3rd prompt path,
+ahead of /usr/bin/pinentry-gnome3, the 6th)? docs/user/yubikey-approval.md's GNOME/Apport line.
+Run on mac-dev in Docker, no root on any seat: a fresh container per image, `apt-get install
+--no-install-recommends ssh-askpass-gnome`, then update-alternatives and the helper's seven
+PROMPT_PATHS (crates/proxenos-factor/src/prompt.rs). Images: debian:trixie-slim at the digest
+assets/base-image/ pins, and ubuntu:24.04 at the digest it resolved to that day.
+
+Result: on both, the package installs /usr/lib/openssh/gnome-ssh-askpass and registers it as the
+`ssh-askpass` alternative (priority 30), so /usr/bin/ssh-askpass exists (a link through
+/etc/alternatives) and the helper resolves it before pinentry-gnome3. Before the install,
+/usr/bin/ssh-askpass is absent on both.
+
+======== debian:trixie-slim (2026-10-22T04:00:30Z)
+== image: debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+== os: Debian GNU/Linux 13 (trixie)
+== before install: /usr/bin/ssh-askpass
+ls: cannot access '/usr/bin/ssh-askpass': No such file or directory
+== installed: ssh-askpass-gnome 1:10.0p1-7+deb13u4
+== dpkg -L ssh-askpass-gnome (bin/libexec paths)
+/usr/lib/openssh
+/usr/lib/openssh/gnome-ssh-askpass
+== update-alternatives --display ssh-askpass
+ssh-askpass - auto mode
+  link best version is /usr/lib/openssh/gnome-ssh-askpass
+  link currently points to /usr/lib/openssh/gnome-ssh-askpass
+  link ssh-askpass is /usr/bin/ssh-askpass
+  slave ssh-askpass.1.gz is /usr/share/man/man1/ssh-askpass.1.gz
+/usr/lib/openssh/gnome-ssh-askpass - priority 30
+  slave ssh-askpass.1.gz: /usr/share/man/man1/gnome-ssh-askpass.1.gz
+== ls -l /usr/bin/ssh-askpass; readlink -f
+lrwxrwxrwx 1 root root 29 May  6 12:33 /usr/bin/ssh-askpass -> /etc/alternatives/ssh-askpass
+/usr/lib/openssh/gnome-ssh-askpass
+== the helper's PROMPT_PATHS, present?
+absent  /usr/libexec/openssh/ssh-askpass
+absent  /usr/lib/ssh/ssh-askpass
+present /usr/bin/ssh-askpass -> /usr/lib/openssh/gnome-ssh-askpass
+absent  /usr/bin/ksshaskpass
+absent  /usr/libexec/seahorse/ssh-askpass
+absent  /usr/bin/pinentry-gnome3
+absent  /usr/bin/pinentry-qt
+exit 0
+
+======== ubuntu:24.04 (2026-10-22T04:00:49Z)
+== image: ubuntu@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
+== os: Ubuntu 24.04.5 LTS
+== before install: /usr/bin/ssh-askpass
+ls: cannot access '/usr/bin/ssh-askpass': No such file or directory
+== installed: ssh-askpass-gnome 1:9.6p1-3ubuntu13.20
+== dpkg -L ssh-askpass-gnome (bin/libexec paths)
+/usr/lib/openssh
+/usr/lib/openssh/gnome-ssh-askpass
+== update-alternatives --display ssh-askpass
+ssh-askpass - auto mode
+  link best version is /usr/lib/openssh/gnome-ssh-askpass
+  link currently points to /usr/lib/openssh/gnome-ssh-askpass
+  link ssh-askpass is /usr/bin/ssh-askpass
+  slave ssh-askpass.1.gz is /usr/share/man/man1/ssh-askpass.1.gz
+/usr/lib/openssh/gnome-ssh-askpass - priority 30
+  slave ssh-askpass.1.gz: /usr/share/man/man1/gnome-ssh-askpass.1.gz
+== ls -l /usr/bin/ssh-askpass; readlink -f
+lrwxrwxrwx 1 root root 29 Oct  8 17:19 /usr/bin/ssh-askpass -> /etc/alternatives/ssh-askpass
+/usr/lib/openssh/gnome-ssh-askpass
+== the helper's PROMPT_PATHS, present?
+absent  /usr/libexec/openssh/ssh-askpass
+absent  /usr/lib/ssh/ssh-askpass
+present /usr/bin/ssh-askpass -> /usr/lib/openssh/gnome-ssh-askpass
+absent  /usr/bin/ksshaskpass
+absent  /usr/libexec/seahorse/ssh-askpass
+absent  /usr/bin/pinentry-gnome3
+absent  /usr/bin/pinentry-qt
+exit 0
+
+======== the check script
+#!/bin/sh
+set -eu
+echo "== image: $IMAGE"
+. /etc/os-release; echo "== os: $PRETTY_NAME"
+export DEBIAN_FRONTEND=noninteractive
+echo "== before install: /usr/bin/ssh-askpass"
+ls -l /usr/bin/ssh-askpass 2>&1 || true
+apt-get update -qq >/dev/null
+apt-get install -y -qq --no-install-recommends ssh-askpass-gnome >/dev/null 2>&1
+echo "== installed: $(dpkg-query -W -f='${Package} ${Version}' ssh-askpass-gnome)"
+echo "== dpkg -L ssh-askpass-gnome (bin/libexec paths)"
+dpkg -L ssh-askpass-gnome | grep -E 'bin/|libexec|lib/openssh' || true
+echo "== update-alternatives --display ssh-askpass"
+update-alternatives --display ssh-askpass 2>&1 || true
+echo "== ls -l /usr/bin/ssh-askpass; readlink -f"
+ls -l /usr/bin/ssh-askpass 2>&1 || true
+readlink -f /usr/bin/ssh-askpass 2>&1 || true
+echo "== the helper's PROMPT_PATHS, present?"
+for p in /usr/libexec/openssh/ssh-askpass /usr/lib/ssh/ssh-askpass /usr/bin/ssh-askpass /usr/bin/ksshaskpass /usr/libexec/seahorse/ssh-askpass /usr/bin/pinentry-gnome3 /usr/bin/pinentry-qt; do
+  if [ -e "$p" ]; then echo "present $p -> $(readlink -f "$p")"; else echo "absent  $p"; fi
+done

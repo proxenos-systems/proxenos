@@ -75,6 +75,9 @@ pub mod fc_supervisor_task;
 #[cfg(target_os = "linux")]
 pub mod firecracker;
 pub mod gate;
+// The recipe's harness image, host side (release-readiness harness image):
+// the shared format/token half and the Unix open/check/lock.
+pub(crate) mod harness_image;
 // T7d (ADR 0008 decision 3): the container tier's mode/guarantee classifier.
 // Platform-neutral so every lane pins its table; `proxenos-doctor` compiles
 // the same file via `#[path]`.
@@ -716,7 +719,10 @@ pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
 /// before any sandbox exists, so there is no `sandbox.create_failed` to file.
 pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), SandboxError> {
     for mount in mounts {
-        if let crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } = mount {
+        if let crate::Mount::Bind { guest, .. }
+        | crate::Mount::Tmpfs { guest, .. }
+        | crate::Mount::HarnessImage { guest, .. } = mount
+        {
             check_guest_mount_path(guest).map_err(SandboxError::InvalidSpec)?;
         }
     }

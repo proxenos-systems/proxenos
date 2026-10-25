@@ -1,0 +1,7 @@
+2026-10-22T21:12:04Z
+ 1 1000 dustin      -     2869   manager       -    no -
+26 1000 dustin      -     120598 user          -    no -
+72  967 plasmalogin -     157805 manager-early -    no -
+73 1000 dustin      -     158180 user          -    no -
+c3  967 plasmalogin seat0 157733 greeter       tty1 no -
+39070350

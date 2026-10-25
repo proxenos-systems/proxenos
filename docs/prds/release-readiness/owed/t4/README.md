@@ -19,13 +19,13 @@
 
 **[08](./08-telemetry-file-growth-in-a-persisted-home.md)** Telemetry file growth in a persisted harness home — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t4/09: unfiled -->
+**[09](./09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md)** A host-crash durability test of the AVF image's disk sync mode — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t4/10: unfiled -->
 
-<!-- owed/release-readiness/t4/11: unfiled -->
+**[11](./11-the-guest-wide-writeback-sysctls-cost-on-a-workspace-share-is-unmeasured.md)** The guest-wide writeback sysctls' cost on a workspace share is unmeasured — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t4/12: unfiled -->
+**[12](./12-a-vm-tier-create-refusal-leaves-the-recipe-directory.md)** A VM-tier create refusal leaves the recipe's directory behind — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t4/13: unfiled -->
 
@@ -42,5 +42,25 @@
 <!-- owed/release-readiness/t4/19: unfiled -->
 
 <!-- owed/release-readiness/t4/20: unfiled -->
+
+<!-- owed/release-readiness/t4/21: unfiled -->
+
+<!-- owed/release-readiness/t4/22: unfiled -->
+
+<!-- owed/release-readiness/t4/23: unfiled -->
+
+<!-- owed/release-readiness/t4/24: unfiled -->
+
+<!-- owed/release-readiness/t4/25: unfiled -->
+
+<!-- owed/release-readiness/t4/26: unfiled -->
+
+<!-- owed/release-readiness/t4/27: unfiled -->
+
+<!-- owed/release-readiness/t4/28: unfiled -->
+
+<!-- owed/release-readiness/t4/29: unfiled -->
+
+<!-- owed/release-readiness/t4/30: unfiled -->
 
 <!-- tracker:index:end -->

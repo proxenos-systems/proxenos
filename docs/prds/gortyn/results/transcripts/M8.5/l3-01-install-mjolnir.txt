@@ -1,0 +1,13 @@
+===== l3 install utc=2026-10-22T22:15:40.9747164Z whoami=mjolnir\dustin
+bundle verified: 7 sums, git_sha_full=8d58fade7a44ec85ebf46c7b8b8b6c117cf27395
+seat stopped
+kept the running bin: C:\Users\Public\proxenos-8.5-L3\bin-before-20261022T221540Z (9 files, proxd 91bc89848ba3395e)
+bin replaced; config: +ssh_agent_socket +ssh_agent_forward_seat (top), +serve_agent under [mesh]; was saved to C:\Users\Public\proxenos-8.5-L3\config.toml.before-20261022T221540Z
+proxd 0.29.0
+2026-10-22T22:15:46.823133Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+2026-10-22T22:15:46.894207Z  INFO mesh: mesh_started policy=Production epoch=31 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-10-22T22:15:46.894410Z  WARN agent: the host agent door is OPEN: every process of this account, in any session, can ask the named seat to sign, under the owner's capabilities, and its requests are indistinguishable from the operator's own seat=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 source="configured (config.toml)" pipe=\\.\pipe\proxenos-agent
+2026-10-22T22:15:46.894421Z  INFO proxd: ready state_dir=C:\Users\dustin\proxenos-seat\state socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-22T22:15:46.911590Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester â€” within its validity window, any principal on that seat can ask for these keys grant_id=ssh-signing-mjolnir-github-1 requesters=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 keys=SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs kinds=userauth any_user=false users=git any_destination=false allow_unbound_destination=false destinations=SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU,SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM,SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s namespaces= human_in_loop=false not_before_unix=1792100323 expires_at_unix=1797790465 valid_now=true
+2026-10-22T22:15:46.912220Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=13 age_secs=7417 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1795291929
+ready; utc=2026-10-22T22:15:47.8253887Z

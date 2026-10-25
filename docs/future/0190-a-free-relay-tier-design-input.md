@@ -1077,8 +1077,14 @@ S2's proposed fix.
   operator decision 12, and the sweep enforces the bound.
   - Who keeps access: a removed device, an older cert of a current device, or
     a thief of a seat's transport key.
-  - For how long: until that cert's `not_after`. Today's ceremony mints certs
-    for 90 days (30 before 2026-10-11), and no verifier caps it
+  - For how long: until that cert's `not_after`. The signer's default
+    lifetime is 90 days (30 before 2026-10-11; `defaultValiditySeconds`,
+    `ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`); the last
+    ceremony (epoch 31, 2026-10-22) minted 30-day certs
+    (`docs/prds/gortyn/results/M8-fleet-ops.md`). Since release-readiness
+    T8.3 (2026-10-21), every verifier refuses a cert with more than 90 days
+    plus one day of remaining life (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
+    `MEMBER_CERT_CLOCK_SKEW_SECS`, `crates/proxenos-mesh-cert/src/lib.rs`)
     (`future/0130`; open finding #19).
   - What they can do meanwhile: use the mesh's free allowance, and possibly
     get the mesh blocked.

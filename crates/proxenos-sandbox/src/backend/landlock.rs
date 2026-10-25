@@ -92,6 +92,11 @@ pub fn compute_paths(spec: &SandboxSpec) -> (Vec<PathBuf>, Vec<PathBuf>) {
             SbMount::AgentSocket { .. } => {
                 // Carried inside the existing read-only control directory bind.
             }
+            SbMount::HarnessImage { guest, .. } => {
+                // The container tier never carries one (the registry's
+                // platform door refuses it); writable like every VM tier's.
+                rw.push(guest.clone());
+            }
             SbMount::InferenceSocket => {
                 // The inference UDS surfaces inside the same
                 // `/run/proxenos` directory the DaemonSocket bind

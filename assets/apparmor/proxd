@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# AppArmor profile for proxd (docs/future/0278). Under Ubuntu 24.04+'s
+# kernel.apparmor_restrict_unprivileged_userns=1 an unprofiled proxd cannot
+# use the user namespace a rootless container sandbox needs; this profile
+# grants `userns` and confines nothing else (Ubuntu's own pattern for
+# unconfined applications). Processes proxd starts inherit it; the sandbox's
+# own seccomp filter and capability drop still apply inside a sandbox.
+#
+# It attaches by path. The installed /usr paths are below. The Proxenos app
+# writes a copy to <state_dir>/apparmor/proxd with the line under the marker
+# filled in with the installing user's stable proxd path, so the grant attaches
+# to that one binary (and what it starts), not to every user's home. Load it
+# once as root:
+#   sudo install -m 0644 <state_dir>/apparmor/proxd /etc/apparmor.d/proxd
+#   sudo apparmor_parser -r /etc/apparmor.d/proxd
+# then restart proxd.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+@{proxd_paths}=/{usr/,usr/local/}bin/proxd
+# @@PROXENOS_STABLE_PROXD@@
+
+profile proxd @{proxd_paths} flags=(unconfined) {
+  userns,
+
+  include if exists <local/proxd>
+}

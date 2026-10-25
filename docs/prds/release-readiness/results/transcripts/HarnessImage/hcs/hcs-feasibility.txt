@@ -1,0 +1,87 @@
+HCS harness-image feasibility evidence (mjolnir, 2026-10-20; times PDT unless the line is a proxd UTC log line)
+Host: Windows NT 10.0.26300, Hyper-V host build 10.0.26100.9711; the scratch proxd runs UNELEVATED via limited.ps1
+(Safer NORMALUSER: Administrators deny-only, Medium integrity, <= 5 privileges; TokenElevation=1, see the token note).
+Helper: the product's proxenos-hcs-helper installed as a LocalSystem service on the scratch pipe
+\\.\pipe\proxenos-hi-helper (operator-authorized Step 0); the live seat's proxd (\\.\pipe\proxenos) untouched.
+
+== F-1 CreateVirtualDisk (VIRTUAL_STORAGE_TYPE_DEVICE_VHDX explicit, dynamic, 8 GiB) from the unelevated proxd
+First attempt, extensionless name, collection dir absent:      win32=3 (path not found) -> the bench creates the dir.
+Extensionless name:  splice_image: CreateVirtualDisk image=...\proxenos-recipes\<pi>\harness_image win32=0 ms=15
+.vhdx name (every later launch): CreateVirtualDisk ... harness_image.vhdx win32=0 ms=9..15
+No privilege beyond the user's write access to the directory was needed (proxd token: Administrators deny-only).
+The created file: 4194304 bytes, owner MJOLNIR\Dustin, inherits the directory ACL.
+
+== F-2 NTFS attributes of the created VHDX
+splice_image: harness image attributes ... attrs="0x20" sparse=false compressed=false encrypted=false nlink=1
+fsutil sparse queryflag: "This file is NOT set as sparse"; Get-Item .Attributes: Archive.
+
+== F-3 HCS attach of the EXTENSIONLESS file  -> REFUSED; .vhdx RULED for HCS (operator, 2026-10-20)
+Hyper-V-Worker 12140: Attachment '...\harness_image (Lun 1)' failed to open because of error:
+  'The file or directory is corrupted and unreadable.' (ERROR_FILE_CORRUPT 0x80070570)
+Same bytes, four cases (img\f3\, lock=off, ace=vm, format=new):
+  ours.vhdx   (proxd's CreateVirtualDisk file, copied with .vhdx)  -> /dev/sdb ext4 rw mounted
+  ours_noext  (same bytes, no extension)                             -> ERROR_FILE_CORRUPT
+  pre.vhdx    (diskpart 'create vdisk ... type=expandable')          -> /dev/sdb ext4 rw mounted
+  pre_noext   (same bytes, no extension)                             -> ERROR_FILE_CORRUPT
+The HCS Attachment schema carries no format field; vmwp takes the format from the extension.
+
+== Lock shape vs vmwp (the design's "two openers" edge)
+lockopen=rw (proxd holds a R/W handle, share READ|WRITE, no DELETE, + LockFileEx past EOF):
+  Hyper-V-Worker 12140: ... failed to open because of error: 'The process cannot access the file because it is
+  being used by another process.' (ERROR_SHARING_VIOLATION 0x80070020)
+lockopen=r  (READ access handle, share READ|WRITE, no DELETE, + exclusive LockFileEx 1 byte at 0x7FFFFFFF_FFFFFFFE): admitted
+lock=sidecar (<image>.lock holds the LockFileEx; nothing open on the image): admitted
+lock=off: admitted
+-> the rounds use lockopen=r.
+
+== Per-VM ACE (proxd, not the helper)
+SID derivation: S-1-5-83-1-<the GUID's four little-endian DWORDs>; icacls resolves it to
+  NT VIRTUAL MACHINE\<VM GUID>, and the Hyper-V-Worker events for that VM carry the same GUID.
+Lifecycle (lockshape run): "ACE granted sid=S-1-5-83-1-..." at create, "ACE revoked ... r=Ok(())" at destroy;
+  the verifier saw exactly one NT VIRTUAL MACHINE entry while the VM ran and none after.
+
+== F-4 M5 and the auto-grant question
+M5 (SYSTEM-owned, SYSTEM-only DACL VHDX in img\m5\, attached rw via the LocalSystem helper, proxd ace=none open=off):
+  Hyper-V-Worker 12290: 80070005 Account does not have permission to open attachment '...\sysonly.vhdx (Lun 1)'.
+  Error: 'Access is denied.'   -> PASS (no user -> SYSTEM file write through the helper)
+Auto-grant control (user-owned VHDX, inheritance removed, DACL = MJOLNIR\Dustin:F only):
+  ace=none -> Hyper-V-Worker 12290/12010: Failed to Power on with Error 'Access is denied.' (0x80070005)
+  ace=vm   -> /dev/sdb ext4 mounted
+  -> HCS does NOT auto-grant the VM access; proxd's per-VM ACE is necessary and sufficient.
+Bench caveat: under C:\Users\Public\proxenos-hi the inherited ACL grants NT AUTHORITY\SERVICE Modify; a file
+  there attaches with no per-VM ACE at all (F4-noace, F4-group). %LOCALAPPDATA% (the product's collection)
+  carries no such ACE.
+
+== Token note (verifier check 7; coordinator side check)
+restricted-token proxd (limited.ps1): TokenElevation=1 ElevationType=1 IntegrityRID=0x2000, Administrators deny-only
+S4U scheduled task "Run with limited privileges": TokenElevation=0 ElevationType=1 IntegrityRID=0x3000 (High),
+  and the VHDX it created is owned by BUILTIN\Administrators -> not a filtered token either.
+F-1 + an IMG smoke from that task's proxd: CreateVirtualDisk ok, /dev/sdb ext4 mounted (mkfs 135 ms, fsck 7, mount 82).
+The run therefore states "tested with a Safer NORMALUSER token"; a real UAC-filtered interactive token was not used.
+
+== Torn image after a hard VM stop (x1b, then a copy in img\torn\)
+After a hard stop (proxd killed, reconcile terminated the UVM) the next launch's RECIPE SETUP failed:
+  "setup command failed in sandbox ... (exit Some(1), termination None); the sandbox keeps running for inspection"
+  (the guest console showed "/dev/sdb: recovering journal", "clean", ext4 mounted r/w: the filesystem was sound).
+The kept sandbox holds the image: a relaunch is refused "harness image ... is in use by another sandbox".
+After reconcile cleared it, the next relaunch on the same (copied) image succeeded; its setup stderr shows npm
+  repairing torn cache entries: "npm warn tar TAR_BAD_ARCHIVE: Unrecognized archive format" /
+  "tarball cached data for ... seems to be corrupted. Refreshing cache." (many packages).
+
+== Defender (incident, 02:16)
+Get-MpThreatDetection: ThreatName Trojan:Win32/Bearfoos.B!ml, SeverityID 5, InitialDetectionTime 02:16:05,
+  LastThreatStatusChangeTime 02:16:19, Resources {file svc\proxenos-hcs-helper.exe, process pid 11768,
+  service proxenos-hcs-helper}, ActionSuccess True. SCM 7034 at 02:16:19 ("terminated unexpectedly").
+The helper was quarantined and its service removed. Operator ruling: a Defender ExclusionPath for
+  C:\Users\Public\proxenos-hi\svc only; the service was reinstalled at 02:35.
+
+== F-7 (helper identity)
+LocalSystem: create, start, HvSocket exec, shutdown, the .vhdx rw attach all PASS; M5 refused (Access denied).
+NT SERVICE\proxenos-hcs-helper, not in Hyper-V Administrators, and in it (S-1-5-32-578):
+  every request -> "helper create: helper create_uvm: helper closed without a response"
+  (the proxd error chain, surfaced by splice f2177919); no Hyper-V-Compute/Worker event: HCS never called.
+Cause not isolated. Code-read suspect (assumed): the helper's pipe accept reads the client SID by
+  ImpersonateNamedPipeClient + OpenThreadToken(TOKEN_QUERY, OpenAsSelf=TRUE) (proxenos-ipc peer.rs:296) on an
+  identification-level token; with OpenAsSelf=TRUE the token DACL is checked against the helper's own identity,
+  which a virtual account is not in; the accept path then drops the connection (listener.rs:693-699).
+Narrowing the helper to Hyper-V Administrators: DROPPED by operator ruling 2026-10-20; the helper stays LocalSystem.

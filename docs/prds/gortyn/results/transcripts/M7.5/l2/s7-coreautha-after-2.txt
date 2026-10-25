@@ -1,0 +1,2 @@
+54883 tee s7-coreautha-after-2.txt
+60281 /System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha

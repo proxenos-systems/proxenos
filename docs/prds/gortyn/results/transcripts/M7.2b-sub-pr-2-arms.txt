@@ -1,0 +1,137 @@
+gortyn/7.2b, sub-PR 2 (#651): the operator-present arms
+(docs/prds/gortyn/phase-7-yubikey-approval.md, P7-12 / P7-14 / P7-15; G12)
+
+Run 2026-10-14 22:13–23:53 PDT (06:13–06:53Z on 10-15) with the operator
+present at each arm, every arm launched only on the operator's "ready", after
+an action card. Rendered from the run directories' raw files: the spike
+parent's asks.jsonl, the CryptoTokenKit instrument's JSONL, piv-spike g12's
+JSON, and odin's l1.out files. Elapsed times to an answer are the operator's
+reaction time: context, never a metric.
+
+Code: PR #651 head 0d9ed172 (CI green: 19 pass, 6 PR-lane skips, ci-gate
+pass; the review CLEAR after two rounds).
+- Mac helper H3: scripts/build-approval-helper-macos.sh on 0d9ed172's tree,
+  sha256 8d3495457c26e5d8fa03759433d1200841b4fd6f109086bd0b9fa9cb22ee8d76.
+- Linux helper: Branch bundles run 38688864198 on 0d9ed172 (all 7 jobs
+  green). proxd-linux-x86_64-0d9ed17.tar.zst carries proxenos-factor beside
+  proxd; its SHA256SUMS entry and the extracted file are both
+  550b6bf3f87ec54055a186a76664673679ed359aeeb17965f24a6da3a04932ce.
+
+Keys: 31781758, the operator's keyring key (YubiKey 5C NFC, fw 5.7.1), at
+mac-dev. 39070350, the test key (YubiKey 5 NFC, fw 5.8.0, factory PIN/PUK by
+ruling), at odin for Part 1, then mac-dev. PIN tries were read with
+`ykman --device <serial> piv info` before and after each part, never during a
+call. 31781758 was sent no wrong PIN and ended 3/3.
+
+-- Part 1: odin-dev (Fedora 44 atomic, kernel 7.2.9, pcsc-lite 2.4.1, libnotify
+   0.8.8, KDE Plasma on Wayland), 39070350 attached; PIN tries 3/3 before.
+
+L1, P7-12's clause 1: one ask on the BUNDLE's proxenos-factor.
+- Launched in the user manager's context, as proxd's service spawns it:
+  `systemd-run --user --wait --pipe ~/p651-7.2b/l1.sh`. The script pipes the
+  request for nonce 5a×32 and the sheet line into `proxenos-factor sign` on a
+  0600 copy of 7.2a's enrollment file.
+- Sheet: sign in to github.com as "git" for sandbox m72b-l1 with key
+  SHA256:m72b — one signature; this ask uses one use of allowance "m72b-l1"
+- run 1, 06:31:16 → 06:31:39Z: proxenos-approval/1, ready, failed pin_wrong.
+  The operator mistyped the PIN: one VERIFY with no re-prompt (Q15). PIN
+  2/3 after.
+- run 2, 06:34:33 → 06:34:59Z: ready, `ok 0d91503d…a21b`. PIN 3/3 after.
+  Verified on mac-dev (`piv-spike verify`, the 9c key 0433ce40…, nonce
+  5a×32): verify_low_s true, as_given true, given_was_high_s false. The
+  operator's photo of this run shows the askpass window carrying the whole
+  sheet line + " — YubiKey PIN:". The banner sat outside the frame.
+- run 3, 06:42:31Z (40 ms): failed token_absent before ready. The key was
+  unplugged (being moved), so nothing was spent.
+- run 4, 06:43:19 → 06:43:35Z: ready, `ok 4432e649…a3a2`, verified the same
+  way (low_s true, as_given true, high_s false). PIN 3/3 after. THE BANNER,
+  photographed at 11:43 PM (M7.2b-l1-banner.jpg): a KDE notification titled
+  "Proxenos" carrying the sheet line as sent, quotes and dashes intact, then
+  "Enter the PIN, then touch the YubiKey when it blinks."
+
+-- Part 2: mac-dev (macOS 27.0), 31781758; PIN tries 3/3 before. Helper H3
+   under the spike's throwaway LaunchAgent (systems.proxenos.piv-spike, never
+   dogfood), with E1's scratch enrollment file.
+
+F1, 06:13:18Z: one ask, deadline 60 s (time for screenshots; not under
+test). ready at 212 ms, then the request and sheet (sandbox m72b-f1), Apple's
+PIN dialog, the touch → `ok d6d0f6ef…0bea` at 19.1 s; the spike's verify:
+true. PIN 3/3 after. The raw readiness (proxenos-piv-card over PCSC.framework:
+SELECT, GET SERIAL, SELECT, GET METADATA 9c, GET METADATA 80) passed before
+`ready`, so macOS's PC/SC names the reader "Yubico YubiKey …": G12's raw log
+below lists "Yubico YubiKey FIDO+CCID" for 39070350.
+
+F2, 06:19:05Z: the key unplugged (`ykman list` empty) → failed token_absent
+at 54 ms, before ready, from the raw read. No dialog, no banner, nothing
+spent.
+
+-- Part 3: mac-dev, 39070350 moved from odin; 31781758 unplugged. PIN tries 3/3
+   before.
+
+Pre-checks, no PIN:
+- `ykman piv keys attest -F der 9c` (601 bytes) and `certificates export -F der
+  f9` (761 bytes).
+- `piv-spike-ctk probe --serial 39070350`: CryptoTokenKit shows "Key For
+  Digital Signature (gortyn 7.0 spike 9c)", token
+  com.apple.pivtoken:510966134C8D416D9F2F4750EA774B1A, public key 0433ce40….
+
+F3, 06:46:07 → 06:46:31Z: `proxenos-approval enroll --kind yubikey_piv
+<scratch>/factors --serial 39070350 --attestation leaf.der
+--attestation-issuer f9.der` (H3).
+- Before the PIN: the leaf decoded and the issuer checked as ONE DER
+  certificate (ce6a8ab9), then the raw cross-check (GET METADATA 9c: P-256,
+  generated, ALWAYS/ALWAYS, the attested key; GET SERIAL = the attested
+  serial) and the PIN's retries (3), all passed.
+- One PIN, one touch → `ok …/yubikey_piv-39070350-9c.json
+  sha256:6e2d251e1f2f718b27cbe99d691c0c4cb4e8d21bbb899178da899048bb79450c`,
+  0600. That is the fingerprint 7.2a's Linux enroll recorded for this key
+  (M7.2a, P7-10).
+- PIN 3/3 after.
+
+G12: after CryptoTokenKit's −3/6982, can a raw GENERAL AUTHENTICATE re-sign
+without a VERIFY?
+- Each arm, `spikes/piv-approval/mac/g12.sh` under `mac/agent.sh`:
+  CryptoTokenKit signs (the instrument's `sign`, F3's file); the operator
+  enters the PIN and withholds the touch until CryptoTokenKit returns. At
+  once, `piv-spike g12` sends a GA over the same request with NO VERIFY.
+- select, run 1, 06:48:27Z:
+  - CryptoTokenKit −3 "SmartCard returned error 6982" at 22.8 s.
+  - The GA after open_pinned (SELECT + GET SERIAL, 30 ms): the key kept
+    blinking, and the GA answered 6982 after 14,479 ms with no touch.
+  - The card's instruction "touch only if it blinks AGAIN" could not work:
+    the key blinks straight through both windows. So the script gained a
+    spoken "touch now" plus a banner at the GA's start.
+- select, run 2, 06:50:11Z:
+  - CryptoTokenKit −3/6982 at 19.9 s.
+  - The GA at 26 ms; the operator touched at the cue, and the GA answered
+    6982 at 1,668 ms. The card took the touch and refused: after the SELECT,
+    no PIN-verified state.
+  - (Run 1's long wait was the touch window, not proof of a verified state:
+    the card waits for the touch, then checks.)
+- noselect, run 1, 06:52:01Z:
+  - CryptoTokenKit −3/6982 at 21.1 s.
+  - GET SERIAL with NO SELECT on "Yubico YubiKey FIDO+CCID" → 6d00 (the
+    instruction not supported by the selected applet). So no GA was sent.
+    The cue died with the job, since the script ended at once.
+- PIN 3/3 after every arm: nothing but CryptoTokenKit's one dialog VERIFYs.
+- VERDICT, G12 FAILS: after CryptoTokenKit's −3/6982 the PIV applet is
+  deselected, and a GA after a fresh SELECT is refused on the touch. The Mac
+  cannot re-issue the touch without a fresh VERIFY, which the design forbids.
+  By the Warrant: A+ stays (the "no touch" banner, then proxd's deadline),
+  and `touch_timeout` is shelved as docs/future/0260.
+
+F4, OPTIONAL and destructive, on the test key only, with the operator's OK:
+#644's F2 read after a −5.
+- One ask on F3's file (H3, deadline 90 s). ready at 107 ms; three wrong
+  PINs in Apple's dialog, which re-asks in place → failed pin_blocked at
+  8.2 s, named by the raw retry read (GET METADATA 80: 0 left).
+- `ykman piv info` after: PIN 0/3, PUK 3/3. Then `ykman --device 39070350 piv
+  access unblock-pin` with the factory PUK → "New PIN set": PIN 3/3, PUK
+  3/3, PIN back to factory.
+
+Not run (stated, not hidden):
+- key_invalidated on a real token: regenerating 9c would replace the enrolled
+  key, so it is the unit and FFI rows only.
+- token_busy on the Mac: no second client held the card.
+- pin_wrong from a −5 with retries left: no measurement has ever produced
+  that −5. It is covered by the Swift rows and the shim's code mapping.

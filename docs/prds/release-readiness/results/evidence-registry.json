@@ -9,6 +9,10 @@
     "T4b": {
       "anchor": "*Close texts (2026-10-13, release-readiness/T4b — "
     },
+    "EmudhraGuest": {
+      "id_pattern": "EG-\\d+",
+      "anchor": "*Close texts (2026-10-25, release-readiness/EmudhraGuest — "
+    },
     "T7d": {
       "anchor": "*Close texts (2026-10-15, release-readiness/T7d — "
     },
@@ -32,6 +36,28 @@
     "T7g": {
       "id_pattern": "t7/\\d{2}",
       "anchor": "*Close texts (2026-10-19, release-readiness/T7g — "
+    },
+    "T7f": {
+      "anchor": "*Close texts (2026-10-20, release-readiness/T7f — "
+    },
+    "HarnessImage": {
+      "id_pattern": "[RHMQDN]\\d+|P[12]′|t7/09",
+      "anchor": "*Close texts (2026-10-20, release-readiness/HarnessImage — "
+    },
+    "T13c": {
+      "id_pattern": "t13/\\d{2}",
+      "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "
+    },
+    "T7i": {
+      "anchor": "*Close texts (2026-10-21, release-readiness/T7i — "
+    },
+    "T8.3": {
+      "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
+      "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
+      "anchor": "*Close texts (2026-10-21, release-readiness/T8.3 — "
+    },
+    "T7h": {
+      "anchor": "*Close texts (2026-10-21, release-readiness/T7h — "
     }
   }
 }

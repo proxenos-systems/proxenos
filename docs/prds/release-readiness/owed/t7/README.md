@@ -19,28 +19,68 @@
 
 **[08](./08-a-stop-signal-that-beats-the-exec-registration-is-dropped.md)** a per-exec stop signal that beats the exec's registration is dropped — Owed · defect · low · second-opinion.
 
-**[09](./09-the-firecracker-api-socket-stays-live-after-boot.md)** The Firecracker API socket stays live after boot — Owed · defect · medium · cost.
+**[09](./09-the-firecracker-api-socket-stays-live-after-boot.md)** The Firecracker API socket stays live after boot — Fixed · defect · medium · cost. Fixed: 8dcdca26 (2026-10-20) — proxd unlinks `${state_dir}/fc/<id>/api.sock` right after `InstanceStart`, in the harness-image build (PR A), not the egress-hardening round (operator ruling D8 (a), 2026-10-20), so no new connection can reach the VMM's API once the VM runs; a failed unlink WARNs and the create goes on; deviation: the FC `PATCH /drives` arm was not run, and the unlink removes only the name: a process that connected in the boot window, before `InstanceStart`, keeps its connection (proxd's own connections, one per PUT, are closed by then; owed release-readiness/t7/15); pinned by `live_fc_the_running_vmm_alone_holds_the_image_lock` (the path is gone once the VM runs; red with the unlink spliced out, a non-author verifier on odin, 2026-10-20).
 
-<!-- owed/release-readiness/t7/10: unfiled -->
+**[10](./10-the-container-off-startup-line-is-not-pinned-end-to-end.md)** the container-off startup line is not pinned end to end — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t7/11: unfiled -->
+**[11](./11-the-hcs-wall-clock-arm-closes-a-row-on-an-unconfirmed-shutdown.md)** The HCS wall-clock arm closes a row on an unconfirmed shutdown — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t7/12: unfiled -->
+**[12](./12-the-windows-daemon-e2e-falls-through-to-a-live-seat.md)** the Windows daemon end to end falls through to a live seat — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/13: unfiled -->
+**[13](./13-a-container-tier-request-is-not-refused-on-windows-or-macos.md)** A container-tier request is not refused on Windows or macOS — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t7/14: unfiled -->
+**[14](./14-a-nested-mount-needs-its-mount-point.md)** A mount nested under the harness image or a tmpfs needs its mount point — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t7/15: unfiled -->
+**[15](./15-a-pre-boot-api-socket-connection-outlives-the-unlink.md)** A connection made to the Firecracker API socket before boot outlives its unlink — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t7/16: unfiled -->
+**[16](./16-a-stopped-hcs-uvm-keeps-its-harness-image-until-destroy.md)** A stopped HCS UVM keeps its harness image until destroy — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t7/17: unfiled -->
+**[17](./17-the-container-live-tests-pick-a-stale-base-image-from-target.md)** the container live tests can pick a stale base image from `target/` — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t7/18: unfiled -->
+**[18](./18-the-app-does-not-show-the-sandbox-posture.md)** the app does not show the Linux sandbox posture — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t7/19: unfiled -->
+**[19](./19-the-appimage-profile-path-has-not-run-on-a-desktop.md)** the AppImage's AppArmor profile path has not run on a desktop — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t7/20: unfiled -->
+**[20](./20-the-startup-caveat-names-a-profile-file-that-may-not-exist.md)** the startup caveat names a profile file that may not exist — Owed · defect · low · second-opinion.
+
+**[21](./21-a-stale-profile-outlives-a-switch-to-an-external-proxd.md)** a stale AppArmor profile outlives a switch to an external proxd — Owed · defect · low · second-opinion.
+
+**[22](./22-the-binary-copy-writes-through-a-symlinked-tmp.md)** the app's binary copy writes through a symlinked `.tmp` — Owed · hardening · second-opinion.
+
+<!-- owed/release-readiness/t7/23: unfiled -->
+
+**[24](./24-the-hcs-harness-image-release-blocks-an-async-worker.md)** The HCS harness image's release blocks an async worker — Owed · defect · low · fix-optimization.
+
+**[25](./25-bun-1-4-2-still-bundles-emsign-ecc-root-ca-g3.md)** Bun 1.4.2 still bundles `emSign ECC Root CA - G3` — Owed · defect · low · cost.
+
+<!-- owed/release-readiness/t7/26: unfiled -->
+
+<!-- owed/release-readiness/t7/27: unfiled -->
+
+<!-- owed/release-readiness/t7/28: unfiled -->
+
+<!-- owed/release-readiness/t7/29: unfiled -->
+
+<!-- owed/release-readiness/t7/30: unfiled -->
+
+<!-- owed/release-readiness/t7/31: unfiled -->
+
+<!-- owed/release-readiness/t7/32: unfiled -->
+
+<!-- owed/release-readiness/t7/33: unfiled -->
+
+<!-- owed/release-readiness/t7/34: unfiled -->
+
+<!-- owed/release-readiness/t7/35: unfiled -->
+
+<!-- owed/release-readiness/t7/36: unfiled -->
+
+<!-- owed/release-readiness/t7/37: unfiled -->
+
+<!-- owed/release-readiness/t7/38: unfiled -->
+
+<!-- owed/release-readiness/t7/39: unfiled -->
+
+<!-- owed/release-readiness/t7/40: unfiled -->
 
 <!-- tracker:index:end -->

@@ -279,6 +279,11 @@ want `git push` today).
    consistent with the source-only posture until OV signing (and with
    phase-2's Windows-target carve-out: the Windows seat keeps its legacy SSH
    flow meanwhile).
+   *(Amended 2026-10-22, gortyn/phase-8: the host side shipped, the
+   upstream client on `\\.\pipe\openssh-ssh-agent` (8.1) and the host pipe
+   door (8.3); the HCS sandbox tier still refuses the agent-socket directive
+   typed, the successor phase's. [phase-8 PRD](phase-8-windows-fleet-ssh.md)
+   §The invariants delta.)*
 9. **G1's network path (decided 2026-09-07, S5; ADR 0037):** SSH leaves a
    `DnsAllowList` sandbox through the one existing CONNECT path, admitted
    under the recipe's declared `Ssh` destination — never relabeled as HTTPS,

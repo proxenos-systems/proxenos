@@ -54,13 +54,14 @@ use crate::backend::control_host::{
     read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
+use crate::backend::harness_image::ImageFormat;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::inference::InferenceConnectionSink;
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::spec::{HARNESS_IMAGE_BYTES, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -75,7 +76,7 @@ use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -137,6 +138,212 @@ pub(super) struct ActiveUvm {
     /// to M12.5 (same raw-stream blocker as egress). `destroy()` aborts it when
     /// wired.
     inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// The recipe's harness image this UVM attaches at LUN 1, when the spec
+    /// carries one: its lock and this VM's ACE, released only after an
+    /// OBSERVED stop (see [`HarnessImageHold`]).
+    harness_image: Option<HarnessImageHold>,
+}
+
+impl ActiveUvm {
+    /// Abort the per-UVM accept loops. Dropping the entry would only detach
+    /// them, leaving the control loop parked in its blocking HvSocket
+    /// `accept`; both cleanup owners (`close_uvm` and the wall-clock arm) call
+    /// this, the AVF twin's `abort_accept_tasks`.
+    pub(super) fn abort_accept_tasks(&self) {
+        self.control_accept_task.abort();
+        if let Some(egress_task) = &self.egress_task {
+            egress_task.abort();
+        }
+        if let Some(inference_task) = &self.inference_task {
+            inference_task.abort();
+        }
+    }
+
+    /// Move the harness image's hold out of the entry, for the wall-clock arm
+    /// to release after its observed stop.
+    pub(super) fn take_harness_image(&mut self) -> Option<HarnessImageHold> {
+        self.harness_image.take()
+    }
+}
+
+/// One sandbox's hold on the recipe's harness image (release-readiness
+/// harness image): proxd's READ handle + `LockFileEx` on the VHDX, and the
+/// per-VM worker account's read/write ACE proxd granted on it.
+///
+/// Dropping it IS the release: the ACE is revoked, then the lock closed.
+/// So it is dropped only where the UVM is known stopped — a failure before
+/// `create_uvm`, or after a `shutdown_uvm` that returned `Ok`; a stop that
+/// was not confirmed hands it to [`NativeWindowsVmBackend::stranded_images`]
+/// instead, which keeps both for the daemon's life (the next start's
+/// reconcile sweep removes the ACE). A create future dropped mid-flight
+/// drops it too: the plan's "async job dropped" row.
+///
+/// A file this launch created whose UVM never started is deleted at that
+/// release, best-effort (rr-hib-13 (1)): nothing wrote it, and a later
+/// launch would adopt it as `old` and fail its fsck on zeros, every time
+/// (D7). Firecracker and AVF need no such delete: they keep the file and
+/// the next launch formats it as `new`, since it has no allocated blocks.
+pub(super) struct HarnessImageHold {
+    /// `None` only inside `drop`, which may consume it to delete the file.
+    lock: Option<proxenos_hcs::ImageLock>,
+    /// The VM whose ACE this hold granted (set before the grant, so a grant
+    /// that fails half-way is still revoked; revoking an absent ACE is a
+    /// no-op).
+    vm_ace: Option<Guid>,
+    /// This launch created the file and its UVM has not started: the
+    /// release deletes it. Cleared once the start succeeds, and when the
+    /// hold is stranded (the stop was not observed).
+    delete_on_release: bool,
+}
+
+impl HarnessImageHold {
+    /// Create (when absent) or adopt the image at `path`, lock it, run the
+    /// adopt checks, and grant `vm_id`'s ACE — all before `create_uvm`.
+    /// Blocking (file and virtual-disk calls). Returns the format decision
+    /// with it: `Some` only when this launch created the file (D7: a crash
+    /// after a create leaves a file a later launch refuses at its fsck, and
+    /// "delete it to reset" is the remedy, never a host-side content probe).
+    fn open(
+        path: &Path,
+        owner_sid: &str,
+        vm_id: Guid,
+    ) -> Result<(Self, Option<ImageFormat>), SandboxError> {
+        let refuse = |e: proxenos_hcs::ImageError| image_refusal(path, e);
+        let (lock, created) = match proxenos_hcs::ImageLock::acquire(path) {
+            Ok(lock) => (lock, false),
+            Err(e) if e.is_not_found() => {
+                proxenos_hcs::create_virtual_disk(path, HARNESS_IMAGE_BYTES, owner_sid)
+                    .map_err(refuse)?;
+                // A file this call created but cannot lock has no hold to
+                // reset it, and a later launch would adopt it unformatted
+                // (D7): delete it, best-effort. A handle another proxd
+                // opened in between shares no delete, so the delete then
+                // fails and the file is theirs.
+                let lock = proxenos_hcs::ImageLock::acquire(path).map_err(|e| {
+                    if let Err(delete) = std::fs::remove_file(path) {
+                        tracing::warn!(
+                            image = %path.display(),
+                            error = %delete,
+                            "could not delete the harness image this launch created and could \
+                             not lock: if another proxd holds it, it is theirs; otherwise a \
+                             later launch fails its check until it is deleted"
+                        );
+                    }
+                    refuse(e)
+                })?;
+                (lock, true)
+            }
+            Err(e) => return Err(refuse(e)),
+        };
+        let mut hold = Self {
+            lock: Some(lock),
+            vm_ace: None,
+            delete_on_release: created,
+        };
+        hold.image()
+            .check_adoptable(owner_sid, HARNESS_IMAGE_BYTES)
+            .map_err(refuse)?;
+        hold.vm_ace = Some(vm_id);
+        hold.image().grant_vm_ace(&vm_id).map_err(refuse)?;
+        tracing::info!(
+            image = %path.display(),
+            %vm_id,
+            created,
+            "harness image locked and granted to the VM"
+        );
+        Ok((hold, created.then(ImageFormat::fresh)))
+    }
+
+    fn image(&self) -> &proxenos_hcs::ImageLock {
+        self.lock.as_ref().expect("the lock is taken only by drop")
+    }
+
+    /// The image's path.
+    pub(super) fn path(&self) -> &Path {
+        self.image().path()
+    }
+
+    /// The UVM started: the guest may have written the image, so it is
+    /// never deleted from here on.
+    fn started(&mut self) {
+        self.delete_on_release = false;
+    }
+}
+
+impl Drop for HarnessImageHold {
+    fn drop(&mut self) {
+        let Some(lock) = self.lock.take() else { return };
+        if let Some(vm_id) = self.vm_ace.take()
+            && let Err(e) = lock.revoke_vm_ace(&vm_id)
+        {
+            tracing::warn!(
+                image = %lock.path().display(),
+                %vm_id,
+                error = %e,
+                "could not revoke the VM's ACE on the harness image; the next start's \
+                 reconcile sweep removes it"
+            );
+        }
+        if self.delete_on_release {
+            let path = lock.path().to_path_buf();
+            if let Err(e) = lock.delete() {
+                tracing::warn!(
+                    image = %path.display(),
+                    error = %e,
+                    "could not delete the harness image this launch created and never \
+                     started; a later launch fails its check until it is deleted"
+                );
+            }
+        }
+        // Otherwise `lock` drops here: unlock, then close.
+    }
+}
+
+/// The typed refusal for a harness-image failure: a held lock is
+/// `unavailable` (the FC/AVF text), a file this daemon may not adopt names
+/// the path and the remedy, anything else is a backend error.
+fn image_refusal(path: &Path, e: proxenos_hcs::ImageError) -> SandboxError {
+    match e {
+        proxenos_hcs::ImageError::InUse => SandboxError::ResourceUnavailable(format!(
+            "the harness image {} is in use by another sandbox or another proxd",
+            path.display()
+        )),
+        proxenos_hcs::ImageError::NotAdoptable(_) => SandboxError::InvalidSpec(format!(
+            "the harness image {} cannot be used: {e}; delete it to reset",
+            path.display()
+        )),
+        proxenos_hcs::ImageError::Io { .. } => {
+            SandboxError::Backend(format!("harness image {}: {e}", path.display()))
+        }
+    }
+}
+
+/// Release a harness-image hold after a stop attempt: drop it (revoke the
+/// ACE, close the lock) iff the stop was observed; otherwise keep it held in
+/// `stranded` for the daemon's life, with one WARN. The UVM may still be
+/// writing the image, so neither its lock nor its ACE may go.
+pub(super) fn settle_harness_image(
+    hold: Option<HarnessImageHold>,
+    stopped: bool,
+    stranded: &std::sync::Mutex<Vec<HarnessImageHold>>,
+    sandbox_id: SandboxId,
+) {
+    let Some(mut hold) = hold else { return };
+    if stopped {
+        drop(hold);
+        return;
+    }
+    hold.delete_on_release = false;
+    tracing::warn!(
+        sandbox_id = %sandbox_id,
+        image = %hold.path().display(),
+        "the UVM's stop was not confirmed: its harness image stays locked and granted \
+         until this daemon exits (a relaunch of the recipe is refused as in use)"
+    );
+    stranded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(hold);
 }
 
 /// A startup survivor retained when reconcile has to let the daemon start
@@ -202,6 +409,12 @@ pub struct NativeWindowsVmBackendDeps {
     /// `proxenos_ipc::default_helper_pipe_name()` in production; a per-test pipe
     /// (served by an in-process helper) in the integration tests.
     pub helper: HelperClient,
+    /// The managed harness collection (`%LOCALAPPDATA%\proxenos-recipes`) and
+    /// the image file name inside each recipe folder (`harness_image.vhdx`),
+    /// both from `proxenos_recipes::harness_folder` (which this crate cannot
+    /// depend on). Read only by the startup reconcile's ACE sweep; `None`
+    /// (no `LOCALAPPDATA`, or a test) skips the sweep.
+    pub harness_images: Option<(PathBuf, &'static str)>,
 }
 
 impl std::fmt::Debug for NativeWindowsVmBackendDeps {
@@ -278,6 +491,12 @@ pub struct NativeWindowsVmBackend {
     /// credentials, live channels, exec-id allocator) —
     /// single-sourced in [`ControlHost`] (byzantion/7.1).
     control: ControlHost,
+    /// See [`NativeWindowsVmBackendDeps::harness_images`].
+    harness_images: Option<(PathBuf, &'static str)>,
+    /// Harness-image holds whose UVM stop was never confirmed on a path that
+    /// could not keep the `ActiveUvm` entry: kept, never read, so the lock
+    /// and the ACE outlive any possibly-live UVM for this daemon's life.
+    stranded_images: Arc<std::sync::Mutex<Vec<HarnessImageHold>>>,
 }
 
 impl std::fmt::Debug for NativeWindowsVmBackend {
@@ -330,6 +549,8 @@ impl NativeWindowsVmBackend {
             degraded_survivors: Arc::new(RwLock::new(HashMap::new())),
             vm_attribution: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_windows_vm", deps.audit, deps.broker),
+            harness_images: deps.harness_images,
+            stranded_images: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 
@@ -391,6 +612,45 @@ impl NativeWindowsVmBackend {
         let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
 
+        // release-readiness harness image: create (when absent) or adopt the
+        // recipe's VHDX, lock it, check it and grant THIS VM's worker account
+        // its ACE, all before any HCS call — so a held or planted image
+        // refuses with no compute system to roll back, and the worker can
+        // open it at create. From here every exit either drops the hold (the
+        // UVM never existed, or its stop was confirmed) or strands it.
+        let mut image_hold: Option<HarnessImageHold> = None;
+        let image_format = match spec.mounts.iter().find_map(|m| match m {
+            Mount::HarnessImage { image, .. } => Some(image.clone()),
+            _ => None,
+        }) {
+            None => None,
+            Some(path) => {
+                // LUN 1 behind the LUN-0 rootdisk is what makes the image the
+                // guest's `/dev/sdb`, the node its token names.
+                if self.guest_rootdisk.is_none() {
+                    return Err(SandboxError::FeatureUnsupported(
+                        "a harness image needs the VHDX rootdisk boot (the image rides SCSI \
+                         LUN 1 behind it); this daemon has no guest rootdisk"
+                            .into(),
+                    ));
+                }
+                let owner = self.bind_principal_sid.clone().ok_or_else(|| {
+                    SandboxError::Backend(
+                        "the daemon's user SID is unknown, so no harness image can be created \
+                         or adopted"
+                            .into(),
+                    )
+                })?;
+                let (hold, format) = tokio::task::spawn_blocking(move || {
+                    HarnessImageHold::open(&path, &owner, vm_id)
+                })
+                .await
+                .map_err(|e| SandboxError::Backend(format!("harness image task: {e}")))??;
+                image_hold = Some(hold);
+                Some(format)
+            }
+        };
+
         // v1.0/3.5 + 7.4 (M12.5a): egress / inference env is injected iff each
         // channel is wired; the data-plane HvSocket listeners are bound + their
         // accept loops spawned further down (per-UVM => the listener is the
@@ -424,8 +684,11 @@ impl NativeWindowsVmBackend {
         // MAX_PLAN9_SHARES Binds is a typed refusal here — returned before any HCS
         // call, so no compute system is created (this replaces the 9.1 groundwork's
         // blanket Bind refusal / the former M12.3 silent drop).
-        let (mount_tokens, plan9_shares) =
-            crate::codec::translate_windows_mounts(&spec.mounts, proxenos_hcs::PLAN9_PORT)?;
+        let (mount_tokens, plan9_shares) = crate::codec::translate_windows_mounts(
+            &spec.mounts,
+            proxenos_hcs::PLAN9_PORT,
+            image_format.as_ref().map(Option::as_ref),
+        )?;
 
         // Kernel cmdline, bounded before the VM exists (R24, `future/0144`).
         // The boot tokens (`console=ttyS0` for the COM0 pipe,
@@ -474,6 +737,10 @@ impl NativeWindowsVmBackend {
             .service(&control_svc, true, &bind_principals);
         if let Some(rootdisk) = &self.guest_rootdisk {
             doc_builder = doc_builder.scsi_rootdisk(rootdisk.to_string_lossy().into_owned());
+        }
+        if let Some(hold) = &image_hold {
+            doc_builder =
+                doc_builder.scsi_harness_image(hold.path().to_string_lossy().into_owned());
         }
         if egress_wired {
             doc_builder = doc_builder.service(
@@ -526,9 +793,18 @@ impl NativeWindowsVmBackend {
             .create_uvm(&sandbox_id.to_string(), vm_id, document)
             .await
         {
-            self.audit_create_failed(&spec, "hcs_create", &e.to_string(), pass)
+            // A failed call may still have left a UVM in the helper (a reply
+            // lost after the create): a held image is released only once the
+            // helper confirms there is none (an unknown id is its no-op `Ok`).
+            if image_hold.is_some() {
+                self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
+                    .await;
+            }
+            // `{e:#}`: the helper's reason (an M5 refusal, HCS's HRESULT)
+            // is the anyhow chain's inner context, which `{e}` drops.
+            self.audit_create_failed(&spec, "hcs_create", &format!("{e:#}"), pass)
                 .await;
-            return Err(SandboxError::Backend(format!("helper create: {e}")));
+            return Err(SandboxError::Backend(format!("helper create: {e:#}")));
         }
 
         // 2. Bind the HOST control listener now that the VM exists, but BEFORE
@@ -539,7 +815,8 @@ impl NativeWindowsVmBackend {
         let listener = match HvSocketListener::bind(vm_id, control_svc) {
             Ok(l) => l,
             Err(e) => {
-                let _ = self.helper.shutdown_uvm(vm_id).await;
+                self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
+                    .await;
                 self.audit_create_failed(&spec, "hvsocket_bind", &e.to_string(), pass)
                     .await;
                 return Err(SandboxError::Backend(format!("hvsocket bind: {e}")));
@@ -560,7 +837,8 @@ impl NativeWindowsVmBackend {
             ) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    let _ = self.helper.shutdown_uvm(vm_id).await;
+                    self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
+                        .await;
                     self.audit_create_failed(&spec, "hvsocket_egress_bind", &e.to_string(), pass)
                         .await;
                     return Err(SandboxError::Backend(format!("hvsocket egress bind: {e}")));
@@ -576,7 +854,8 @@ impl NativeWindowsVmBackend {
             ) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    let _ = self.helper.shutdown_uvm(vm_id).await;
+                    self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
+                        .await;
                     self.audit_create_failed(
                         &spec,
                         "hvsocket_inference_bind",
@@ -635,10 +914,14 @@ impl NativeWindowsVmBackend {
                 .await
                 .remove(&sandbox_id);
             // Ask the helper to shut the created-but-unbooted UVM down.
-            let _ = self.helper.shutdown_uvm(vm_id).await;
-            self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
+            self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                 .await;
-            return Err(SandboxError::Backend(format!("helper start: {e}")));
+            self.audit_create_failed(&spec, "hcs_start", &format!("{e:#}"), pass)
+                .await;
+            return Err(SandboxError::Backend(format!("helper start: {e:#}")));
+        }
+        if let Some(hold) = &mut image_hold {
+            hold.started();
         }
 
         // 5b. Best-effort COM0 serial-console capture (boot diagnosability — the
@@ -690,7 +973,8 @@ impl NativeWindowsVmBackend {
                 .write()
                 .await
                 .remove(&sandbox_id);
-            let _ = self.helper.shutdown_uvm(vm_id).await;
+            self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
+                .await;
             return Err(insert_err);
         }
 
@@ -752,6 +1036,9 @@ impl NativeWindowsVmBackend {
                 pending_credentials: self.control.pending_credentials.clone(),
                 egress: self.egress.clone(),
                 active_vms: self.active_vms.clone(),
+                harness_image_flush_ids: image_hold
+                    .is_some()
+                    .then(|| self.control.next_flush_id.clone()),
             },
         );
 
@@ -764,6 +1051,7 @@ impl NativeWindowsVmBackend {
                 control_accept_task,
                 egress_task,
                 inference_task,
+                harness_image: image_hold.take(),
             },
         );
 
@@ -784,12 +1072,41 @@ impl NativeWindowsVmBackend {
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+        if let Err(e) = self.audit.append(event).await {
+            // future/0155, the Firecracker twin's shape: the caller never
+            // learns this id, so a UVM left running here would hold its
+            // harness image until the wall clock. Unregister egress, then
+            // `destroy()`'s own gated close (flush, shutdown, release only on
+            // the helper's confirmation); no terminal event (there is no
+            // `sandbox.created` for it to close).
+            if let Some(egress) = &self.egress {
+                egress.unregister_sandbox_policy(sandbox_id).await;
+            }
+            if let Err(close) = self.close_uvm(sandbox_id).await {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %close,
+                    "create: the sandbox.created append failed and the rollback did not close \
+                     the row; egress is unregistered (future/0155)"
+                );
+            }
+            return Err(SandboxError::Backend(format!("audit append: {e}")));
+        }
 
         Ok(sandbox)
+    }
+
+    /// A create failure after `create_uvm`: ask the helper to stop the UVM
+    /// (its result otherwise ignored, as before the harness image) and
+    /// release the image only if the helper confirmed the stop.
+    async fn stop_after_failed_create(
+        &self,
+        vm_id: Guid,
+        sandbox_id: SandboxId,
+        image: Option<HarnessImageHold>,
+    ) {
+        let stopped = self.helper.shutdown_uvm(vm_id).await.is_ok();
+        settle_harness_image(image, stopped, &self.stranded_images, sandbox_id);
     }
 
     async fn audit_create_failed(
@@ -820,7 +1137,20 @@ impl NativeWindowsVmBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        self.control.exec_in(pass, sandbox_id, command).await
+        self.exec_in_until(pass, sandbox_id, command, ExecStop::new())
+            .await
+    }
+
+    /// [`Self::exec_in`] that also ends the exec when `stop` fires
+    /// (`owed/release-readiness/t13/03`; `ControlHost::exec_in` has the rules).
+    pub async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.control.exec_in(pass, sandbox_id, command, stop).await
     }
 
     /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
@@ -857,43 +1187,81 @@ impl NativeWindowsVmBackend {
     /// and returns it — the row stays ACTIVE and the retry is the ordinary
     /// call. Both Windows arms now share the degraded arm's posture
     /// (`destroy_degraded_survivor`), which future/0090 asked for.
+    ///
+    /// A sandbox with a harness image is flushed first, outside the gate, and
+    /// its image's lock and ACE go only after the confirmed stop
+    /// (`close_uvm`).
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        let gate = match self
+        if !self.active_vms.read().await.contains_key(&sandbox_id) {
+            // R19: unregister the egress policy (idempotent) even when
+            // the supervisor already reaped the `active` entry — this
+            // backend was the one twin that never unregistered it, so
+            // `PolicyRegistry`'s map grew for the daemon's lifetime.
+            // It lives here, not ahead of the lookup: an unconfirmed
+            // destroy must not strip a live sandbox's policy.
+            if let Some(egress) = &self.egress {
+                egress.unregister_sandbox_policy(sandbox_id).await;
+            }
+            return self
+                .destroy_degraded_survivor(pass, sandbox_id, reason)
+                .await;
+        }
+        if !self.close_uvm(sandbox_id).await? {
+            return Ok(());
+        }
+
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    /// The gated close [`Self::destroy`] runs before its audit, shared with
+    /// `create`'s audit-append rollback (future/0155, the Firecracker twin's
+    /// `close_vm`). `Ok(true)` = the helper confirmed the stop and the row is
+    /// closed; `Ok(false)` = no entry (the supervisor or a concurrent destroy
+    /// got there first). An `Err` from the helper claims nothing and releases
+    /// nothing — the entry, the supervisor and the harness image's lock and
+    /// ACE all stay, and the retry is the ordinary call.
+    async fn close_uvm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
+        let Some((gate, harness_image)) = self
             .active_vms
             .read()
             .await
             .get(&sandbox_id)
-            .map(|active| Arc::clone(&active.gate))
-        {
-            Some(gate) => gate,
-            None => {
-                // R19: unregister the egress policy (idempotent) even when
-                // the supervisor already reaped the `active` entry — this
-                // backend was the one twin that never unregistered it, so
-                // `PolicyRegistry`'s map grew for the daemon's lifetime.
-                // It lives here, not ahead of the lookup: an unconfirmed
-                // destroy must not strip a live sandbox's policy.
-                if let Some(egress) = &self.egress {
-                    egress.unregister_sandbox_policy(sandbox_id).await;
-                }
-                return self
-                    .destroy_degraded_survivor(pass, sandbox_id, reason)
-                    .await;
-            }
+            .map(|active| (Arc::clone(&active.gate), active.harness_image.is_some()))
+        else {
+            return Ok(false);
         };
+        // R1: flush the harness image before the stop, OUTSIDE the gate, so
+        // the bound never holds a concurrent destroy or the supervisor.
+        if harness_image {
+            self.control.flush_harness_image(sandbox_id).await;
+        }
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let vm_id = {
             let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
-                return Ok(());
+                return Ok(false);
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
-                return Ok(());
+                return Ok(false);
             }
             current.vm_id
         };
@@ -914,25 +1282,21 @@ impl NativeWindowsVmBackend {
             ))
         })?;
 
-        let active = {
+        let mut active = {
             let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
                 .remove(&sandbox_id)
                 .expect("active entry was rechecked while holding its cleanup gate")
         };
+        // The stop is observed: only now may the image's ACE and lock go.
+        drop(active.harness_image.take());
 
         // Cancel the supervisor + accept loop. Aborting the accept loop drops the
         // moved-in `HvSocketListener`, whose `Drop` closes the socket and releases
         // the parked blocking `accept`. (egress/inference tasks are `None` in M12.3.)
         active.supervisor.abort();
-        active.control_accept_task.abort();
-        if let Some(egress_task) = &active.egress_task {
-            egress_task.abort();
-        }
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
+        active.abort_accept_tasks();
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
@@ -958,22 +1322,7 @@ impl NativeWindowsVmBackend {
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await?;
-
-        let owner = self
-            .store
-            .get_sandbox(sandbox_id)
-            .await?
-            .map(|r| r.sandbox.owner_user)
-            .ok_or(SandboxError::NotFound)?;
-        let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
-        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
-
-        Ok(())
+        Ok(true)
     }
 
     /// Destroy a survivor retained by degraded startup reconcile. A restarted
@@ -1135,7 +1484,35 @@ impl NativeWindowsVmBackend {
         }
         let report = orphan_active_rows(&self.store, &self.audit, active).await;
         self.degraded_survivors.write().await.clear();
+        // H3: only now, with every survivor confirmed down and reconcile not
+        // degraded, may stale per-VM ACEs go (a degraded start returned above:
+        // a survivor may still be writing its image).
+        self.sweep_harness_image_aces().await;
         Ok(report)
+    }
+
+    /// The reconcile sweep (H3 + F-6): remove every per-VM worker-account ACE
+    /// (`S-1-5-83-1-*`) a previous daemon left on a harness image — a killed
+    /// proxd, or a release that failed. It touches only the exact
+    /// `<collection>\<uuid>\harness_image.vhdx` paths (no recursion, never
+    /// inside a recipe's `harness\`, never through a reparse point), and only
+    /// an image whose lock THIS proxd can take: a held one belongs to another
+    /// proxd's live VM (or one mid-create) and is left alone.
+    async fn sweep_harness_image_aces(&self) {
+        let Some((collection, image_file)) = self.harness_images.clone() else {
+            return;
+        };
+        match tokio::task::spawn_blocking(move || sweep_image_aces(&collection, image_file)).await {
+            Ok((images, aces)) if aces > 0 => tracing::info!(
+                images,
+                aces,
+                "windows reconcile: removed stale per-VM ACEs from harness images"
+            ),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "windows reconcile: the harness-image ACE sweep panicked")
+            }
+        }
     }
 
     /// Retain every active row when the all-or-nothing shutdown pass fails.
@@ -1252,6 +1629,63 @@ fn uvm_shutdown_targets(active: &[SandboxRecord]) -> Vec<(SandboxId, Guid)> {
             }
         })
         .collect()
+}
+
+/// `FILE_ATTRIBUTE_REPARSE_POINT` (winnt.h): a junction, a symbolic link or
+/// any other reparse point, none of which the sweep descends through.
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+/// The sweep's body: blocking file and ACL work. Returns (images swept, ACEs
+/// removed). Every failure is per image and logged; nothing here can stop
+/// the daemon from starting.
+fn sweep_image_aces(collection: &Path, image_file: &str) -> (usize, usize) {
+    use std::os::windows::fs::MetadataExt;
+    let entries = match std::fs::read_dir(collection) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (0, 0),
+        Err(e) => {
+            tracing::warn!(
+                collection = %collection.display(),
+                error = %e,
+                "windows reconcile: cannot list the harness collection; no ACE sweep"
+            );
+            return (0, 0);
+        }
+    };
+    // `DirEntry::metadata` does not traverse a reparse point on Windows.
+    let children = entries.filter_map(Result::ok).map(|entry| {
+        let plain_dir = entry
+            .metadata()
+            .is_ok_and(|m| m.is_dir() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0);
+        (entry.file_name(), plain_dir)
+    });
+    let (mut images, mut aces) = (0, 0);
+    for path in proxenos_hcs::image_sweep_candidates(collection, image_file, children) {
+        match proxenos_hcs::ImageLock::acquire(&path) {
+            Ok(lock) => match lock.strip_vm_aces() {
+                Ok(n) => {
+                    images += 1;
+                    aces += n;
+                }
+                Err(e) => tracing::warn!(
+                    image = %path.display(),
+                    error = %e,
+                    "windows reconcile: could not remove stale per-VM ACEs"
+                ),
+            },
+            Err(e) if e.is_not_found() => {}
+            Err(proxenos_hcs::ImageError::InUse) => tracing::info!(
+                image = %path.display(),
+                "windows reconcile: harness image held by another proxd; its ACEs are left"
+            ),
+            Err(e) => tracing::warn!(
+                image = %path.display(),
+                error = %e,
+                "windows reconcile: harness image skipped by the ACE sweep"
+            ),
+        }
+    }
+    (images, aces)
 }
 
 impl super::NativeSandboxBackend for NativeWindowsVmBackend {
@@ -1722,6 +2156,7 @@ mod tests {
             // placeholder pipe the test never connects to.
             helper: helper
                 .unwrap_or_else(|| HelperClient::new(r"\\.\pipe\proxenos-hcs-helper-unit-test")),
+            harness_images: None,
         }));
         TestEnv {
             pool,
@@ -1850,6 +2285,129 @@ mod tests {
                 .is_empty(),
             "an over-cap create must leave no row"
         );
+    }
+
+    /// rr-hib-13 (1): a create that fails before its UVM starts deletes the
+    /// harness image it created (a later launch would adopt the unwritten
+    /// file and fail its fsck, D7), and never one it adopted. The failure
+    /// here is the translator's second-image refusal, after the hold opened
+    /// the first. The hold's other releases: a started UVM's image, and a
+    /// stranded one, stay.
+    #[tokio::test]
+    async fn a_create_that_fails_before_start_deletes_only_the_image_it_created() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+        let (user, session) = seed_user_session(&env.pool).await;
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap_id = env
+            .capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+                "test.hcs_image_reset".into(),
+            )
+            .await
+            .unwrap()
+            .id;
+        let image = tmp.path().join("harness_image.vhdx");
+        let create = |image: PathBuf| {
+            let env = &env;
+            let grant = grant.clone();
+            async move {
+                let pass = env
+                    .capabilities
+                    .check(
+                        cap_id,
+                        &grant,
+                        CheckContext {
+                            calling_task: None,
+                            calling_session: Some(session),
+                            calling_sandbox: None,
+                            operation_summary: "test.hcs_image_reset".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let spec = SandboxSpec {
+                    kind_requested: SandboxKindRequest::Native,
+                    limits: ResourceLimits {
+                        memory_bytes: 128 * 1024 * 1024,
+                        cpu_millicores: 1000,
+                        pids_max: Some(64),
+                        wall_time: Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                    mounts: vec![
+                        Mount::HarnessImage {
+                            image: image.clone(),
+                            guest: PathBuf::from("/harness"),
+                        },
+                        Mount::HarnessImage {
+                            image: image.with_file_name("second.vhdx"),
+                            guest: PathBuf::from("/harness2"),
+                        },
+                    ],
+                    env: vec![],
+                    networking: NetworkingMode::None,
+                    wasm_module: None,
+                    wasi_features: WasiFeatures {
+                        preopened_dirs: vec![],
+                        env_vars: vec![],
+                        allow_wasi_threads: false,
+                        allow_network: false,
+                        daemon_host_functions: false,
+                    },
+                    label: "hcs-image-reset".into(),
+                    recipe_id: String::new(),
+                    recipe_content_hash: String::new(),
+                    name_hint: "hcs".into(),
+                };
+                env.backend
+                    .create(
+                        pass,
+                        spec,
+                        user,
+                        None,
+                        session,
+                        crate::EgressCapabilities::default(),
+                    )
+                    .await
+                    .unwrap_err()
+            }
+        };
+
+        let err = create(image.clone()).await;
+        assert!(
+            matches!(&err, SandboxError::InvalidSpec(m) if m.contains("exactly one harness image")),
+            "{err:?}"
+        );
+        assert!(
+            !image.exists(),
+            "the image this failed launch created is deleted"
+        );
+
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        proxenos_hcs::create_virtual_disk(&image, HARNESS_IMAGE_BYTES, &owner_sid).unwrap();
+        create(image.clone()).await;
+        assert!(image.exists(), "an adopted image is never deleted");
+        std::fs::remove_file(&image).unwrap();
+
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let (mut started, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+        started.started();
+        drop(started);
+        assert!(image.exists(), "a started UVM's image is never deleted");
+        std::fs::remove_file(&image).unwrap();
+
+        let (stranded, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+        let held = std::sync::Mutex::new(Vec::new());
+        settle_harness_image(Some(stranded), false, &held, SandboxId(Uuid::new_v4()));
+        drop(held);
+        assert!(image.exists(), "an unobserved stop never deletes the image");
     }
 
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback
@@ -2491,6 +3049,46 @@ mod tests {
         server.abort();
     }
 
+    /// H3 + F-6: the reconcile sweep strips stale per-VM ACEs from an image
+    /// this proxd can lock, and leaves an image another holder has locked
+    /// (another proxd's live VM) untouched.
+    #[test]
+    fn the_ace_sweep_strips_free_images_and_leaves_held_ones() {
+        let tmp = TempDir::new().unwrap();
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        let stale_vm = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let image_at = |id: &str| {
+            let dir = tmp.path().join(id);
+            std::fs::create_dir(&dir).unwrap();
+            let path = dir.join("harness_image.vhdx");
+            proxenos_hcs::create_virtual_disk(&path, 1 << 30, &owner_sid).unwrap();
+            let lock = proxenos_hcs::ImageLock::acquire(&path).unwrap();
+            lock.grant_vm_ace(&stale_vm).unwrap();
+            (path, lock)
+        };
+        let (free, free_lock) = image_at("6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b");
+        drop(free_lock); // a killed proxd: lock gone, ACE left
+        let (_held, held_lock) = image_at("11111111-2222-4333-8444-555555555555");
+
+        assert_eq!(
+            sweep_image_aces(tmp.path(), "harness_image.vhdx"),
+            (1, 1),
+            "one free image swept of its one stale ACE; the held image skipped"
+        );
+        assert_eq!(
+            held_lock.revoke_vm_ace(&stale_vm).unwrap(),
+            1,
+            "left in place"
+        );
+        let free_lock = proxenos_hcs::ImageLock::acquire(&free).unwrap();
+        assert_eq!(free_lock.revoke_vm_ace(&stale_vm).unwrap(), 0, "swept");
+        // A missing collection is no sweep, never an error.
+        assert_eq!(
+            sweep_image_aces(&tmp.path().join("absent"), "harness_image.vhdx"),
+            (0, 0)
+        );
+    }
+
     /// The selector reconcile drives, pinned directly: only a well-formed
     /// `uvm_<guid>` handle yields a shutdown target.
     #[test]
@@ -2697,6 +3295,7 @@ mod tests {
                 control_accept_task,
                 egress_task: None,
                 inference_task: None,
+                harness_image: None,
             },
         );
         env.backend
@@ -2785,6 +3384,27 @@ mod tests {
             &cap.id.0.to_string(),
         )
         .await;
+        // Release-readiness harness image: a real image (created, locked,
+        // checked and granted by the create path's own open) rides the entry.
+        // Its lock and this VM's ACE must outlive the failed destroy and go
+        // with the confirmed one (F-2).
+        let image = tmp.path().join("harness_image.vhdx");
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        let (mut hold, format) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+        assert!(
+            format.is_some(),
+            "created this launch: the guest formats it"
+        );
+        // This entry stands for a started UVM (create's `started()`), so no
+        // release below may delete the file.
+        hold.started();
+        env.backend
+            .active_vms
+            .write()
+            .await
+            .get_mut(&sandbox_id)
+            .unwrap()
+            .harness_image = Some(hold);
         let pass = env
             .capabilities
             .check(
@@ -2858,6 +3478,13 @@ mod tests {
         assert!(!accept_dropped.load(Ordering::SeqCst));
         assert!(!gate.destroy_owns_cleanup.load(Ordering::Acquire));
         assert_eq!(terminal_events().await, 0);
+        assert!(
+            matches!(
+                proxenos_hcs::ImageLock::acquire(&image),
+                Err(proxenos_hcs::ImageError::InUse)
+            ),
+            "an unconfirmed stop keeps the image locked"
+        );
 
         // The helper recovers: the retry is the ordinary call.
         fail.store(false, Ordering::SeqCst);
@@ -2903,8 +3530,670 @@ mod tests {
         );
         assert!(accept_dropped.load(Ordering::SeqCst), "accept loop aborted");
         assert_eq!(terminal_events().await, 1, "exactly one sandbox.destroyed");
+        let reopened = proxenos_hcs::ImageLock::acquire(&image)
+            .expect("the confirmed stop released the image's lock");
+        assert_eq!(
+            reopened.revoke_vm_ace(&vm_id).unwrap(),
+            0,
+            "the confirmed stop revoked the VM's ACE"
+        );
+        drop(reopened);
+        // A relaunch adopts the image: no format.
+        let (_again, format) = HarnessImageHold::open(
+            &image,
+            &owner_sid,
+            Guid::from_bytes(*Uuid::new_v4().as_bytes()),
+        )
+        .unwrap();
+        assert!(
+            format.is_none(),
+            "an adopted image is never reformatted (D7)"
+        );
 
         server.abort();
+    }
+
+    /// How the scripted fake helper answers one shutdown request (future/0118).
+    #[derive(Debug, Clone, Copy)]
+    enum FakeReply {
+        /// `ok = false`: the helper refused.
+        Refuse,
+        /// Read the request, then drop the connection with no response.
+        CloseWithoutReply,
+        /// `ok = true`: the helper confirmed the stop.
+        Confirm,
+    }
+
+    /// A fake helper on a private pipe that hands each shutdown request it
+    /// READ to the test and answers it as the test says. A request read is the
+    /// witness that an attempt ran, and the supervisor waits on the answer —
+    /// so the test inspects the sandbox at a known point of each attempt.
+    struct ScriptedHelper {
+        requests:
+            tokio::sync::mpsc::UnboundedReceiver<(Guid, tokio::sync::oneshot::Sender<FakeReply>)>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    impl ScriptedHelper {
+        fn serve(pipe: &str) -> Self {
+            use proxenos_ipc::Listener;
+            use proxenos_proto::hcs_helper::{HelperRequest, HelperResponse, helper_request};
+
+            let listener = Listener::bind_pipe(pipe.to_owned()).expect("bind scripted helper pipe");
+            let (tx, requests) = tokio::sync::mpsc::unbounded_channel();
+            let server = tokio::spawn(async move {
+                while let Ok((_peer, mut conn)) = listener.accept().await {
+                    let Ok(Some(req)) = conn.recv::<HelperRequest>().await else {
+                        continue;
+                    };
+                    let Some(helper_request::Body::Shutdown(sd)) = req.body else {
+                        continue;
+                    };
+                    let vm_id = Guid::from_str(&sd.vm_id).expect("shutdown names a GUID");
+                    let (answer, reply) = tokio::sync::oneshot::channel();
+                    if tx.send((vm_id, answer)).is_err() {
+                        return;
+                    }
+                    let ok = match reply.await {
+                        Ok(FakeReply::Confirm) => true,
+                        Ok(FakeReply::Refuse) => false,
+                        Ok(FakeReply::CloseWithoutReply) | Err(_) => continue,
+                    };
+                    let _ = conn
+                        .send(&HelperResponse {
+                            request_id: req.request_id,
+                            ok,
+                            error: if ok { String::new() } else { "injected".into() },
+                        })
+                        .await;
+                }
+            });
+            Self { requests, server }
+        }
+
+        /// The next shutdown request, answered `reply`. Panics with `what`
+        /// when none arrives: under the pre-0118 code the supervisor never
+        /// retries, so the request this waits for never comes.
+        async fn answer_next(&mut self, vm_id: Guid, reply: FakeReply, what: &str) {
+            let (requested, answer) =
+                tokio::time::timeout(Duration::from_secs(20), self.requests.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("no shutdown request: {what}"))
+                    .expect("the scripted helper stopped");
+            assert_eq!(requested, vm_id);
+            answer
+                .send(reply)
+                .expect("the helper connection is waiting");
+        }
+
+        /// Like [`Self::answer_next`], but returns the answer handle so the
+        /// test can inspect the sandbox while the attempt awaits it.
+        async fn hold_next(
+            &mut self,
+            vm_id: Guid,
+            what: &str,
+        ) -> tokio::sync::oneshot::Sender<FakeReply> {
+            let (requested, answer) =
+                tokio::time::timeout(Duration::from_secs(20), self.requests.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("no shutdown request: {what}"))
+                    .expect("the scripted helper stopped");
+            assert_eq!(requested, vm_id);
+            answer
+        }
+
+        /// No further shutdown request within `within`.
+        async fn assert_no_request(&mut self, within: Duration) {
+            assert!(
+                tokio::time::timeout(within, self.requests.recv())
+                    .await
+                    .is_err(),
+                "no further helper call was expected"
+            );
+        }
+    }
+
+    impl Drop for ScriptedHelper {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
+    }
+
+    fn scripted_helper_pipe(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\proxenos-{tag}-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        )
+    }
+
+    /// The retry schedules the hermetic wall-clock tests hand the supervisor.
+    fn retry_fast(_failed_attempts: u32) -> Duration {
+        Duration::from_millis(50)
+    }
+    fn retry_slow(_failed_attempts: u32) -> Duration {
+        Duration::from_secs(3)
+    }
+
+    /// A live UVM's footprint for the wall-clock tests: the T17 entry
+    /// ([`register_live_uvm`]) plus a real harness image hold and a real egress
+    /// policy, everything an unconfirmed stop must retain.
+    struct WallClockRig {
+        env: TestEnv,
+        /// Owns the state dir and the image for the rig's life.
+        _tmp: TempDir,
+        user: UserId,
+        session: SessionId,
+        cap: proxenos_capabilities::Capability,
+        sandbox_id: SandboxId,
+        vm_id: Guid,
+        gate: Arc<ExitGate>,
+        image: PathBuf,
+        /// Set when the entry's control accept loop is dropped (aborted).
+        accept_dropped: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl WallClockRig {
+        async fn new(pipe: &str) -> Self {
+            use proxenos_capabilities::{
+                AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol,
+            };
+
+            let tmp = TempDir::new().unwrap();
+            let env = test_env_inner(&tmp, Some(HelperClient::new(pipe.to_owned())), true).await;
+            let (user, session) = seed_user_session(&env.pool).await;
+            let cap = env
+                .capabilities
+                .issue(
+                    CapabilityGrant::SandboxExec {
+                        sandbox_patterns: vec!["*".into()],
+                    },
+                    CapabilityBinding::Session(session),
+                    user,
+                    session,
+                    None,
+                    "wall-clock-unconfirmed-test".into(),
+                )
+                .await
+                .unwrap();
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            let (gate, _supervisor_dropped, accept_dropped) = register_live_uvm(
+                &env,
+                sandbox_id,
+                vm_id,
+                user,
+                session,
+                &cap.id.0.to_string(),
+            )
+            .await;
+            let image = tmp.path().join("harness_image.vhdx");
+            let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+            let (mut hold, _format) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+            hold.started();
+            env.backend
+                .active_vms
+                .write()
+                .await
+                .get_mut(&sandbox_id)
+                .unwrap()
+                .harness_image = Some(hold);
+            let policy = NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("127.0.0.1").unwrap(),
+                        vec![443],
+                        vec![Protocol::Https],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+            env.egress
+                .as_ref()
+                .expect("the rig wires an egress proxy")
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy,
+                    crate::EgressCapabilities {
+                        network_policy: Some(cap.id),
+                        ssh_dial: None,
+                    },
+                    user,
+                    session,
+                    None,
+                )
+                .await;
+            env.backend
+                .control
+                .pending_nonces
+                .write()
+                .await
+                .insert(sandbox_id, [7; 32]);
+            Self {
+                env,
+                _tmp: tmp,
+                user,
+                session,
+                cap,
+                sandbox_id,
+                vm_id,
+                gate,
+                image,
+                accept_dropped,
+            }
+        }
+
+        /// Spawn the PRODUCTION supervisor over this sandbox, with a short wall
+        /// clock and an injected retry schedule.
+        fn spawn_supervisor(
+            &self,
+            wall_time: Duration,
+            backoff: fn(u32) -> Duration,
+        ) -> tokio::task::JoinHandle<()> {
+            let backend = &self.env.backend;
+            super::super::windows_uvm_supervisor_task::spawn_with_backoff(
+                super::super::windows_uvm_supervisor_task::Context {
+                    sandbox_id: self.sandbox_id,
+                    helper: backend.helper.clone(),
+                    wall_time,
+                    gate: Arc::clone(&self.gate),
+                    store: backend.store.clone(),
+                    audit: backend.audit.clone(),
+                    actor_user: self.user,
+                    vm_id: self.vm_id,
+                    vm_attribution: backend.vm_attribution.clone(),
+                    live_control_channels: backend.control.live_control_channels.clone(),
+                    pending_nonces: backend.control.pending_nonces.clone(),
+                    pending_credentials: backend.control.pending_credentials.clone(),
+                    egress: backend.egress.clone(),
+                    active_vms: backend.active_vms.clone(),
+                    harness_image_flush_ids: Some(backend.control.next_flush_id.clone()),
+                },
+                backoff,
+            )
+        }
+
+        async fn events(&self, kind: &str) -> usize {
+            self.env
+                .backend
+                .audit
+                .query(AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: Some(kind.into()),
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap()
+                .len()
+        }
+
+        async fn row(&self) -> crate::SandboxRecord {
+            self.env
+                .backend
+                .store
+                .get_sandbox(self.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        /// Everything an unconfirmed stop must leave in place (`when` names
+        /// the point of the test in the failure message).
+        async fn assert_retained(&self, when: &str) {
+            let backend = &self.env.backend;
+            assert!(
+                self.row().await.sandbox.terminated_at.is_none(),
+                "{when}: the row must stay ACTIVE"
+            );
+            assert!(
+                backend
+                    .active_vms
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id),
+                "{when}: the ActiveUvm entry is a later destroy's addressing"
+            );
+            assert!(
+                backend
+                    .vm_attribution
+                    .read()
+                    .await
+                    .contains_key(&self.vm_id),
+                "{when}: attribution stays for a possibly-live UVM"
+            );
+            assert!(
+                backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id),
+                "{when}: the pending maps stay"
+            );
+            assert!(
+                self.env
+                    .egress
+                    .as_ref()
+                    .unwrap()
+                    .is_registered(self.sandbox_id)
+                    .await,
+                "{when}: the egress policy stays"
+            );
+            assert!(
+                matches!(
+                    proxenos_hcs::ImageLock::acquire(&self.image),
+                    Err(proxenos_hcs::ImageError::InUse)
+                ),
+                "{when}: the image stays locked"
+            );
+            assert!(!self.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+            assert_eq!(
+                self.events("sandbox.unexpected_termination").await,
+                0,
+                "{when}"
+            );
+            assert_eq!(self.events("sandbox.destroyed").await, 0, "{when}");
+        }
+
+        /// Poll for the row's close.
+        async fn wait_for_close(&self) -> crate::SandboxRecord {
+            for _ in 0..2000 {
+                let row = self.row().await;
+                if row.sandbox.terminated_at.is_some() {
+                    return row;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("the row never closed");
+        }
+
+        /// Everything the confirmed close releases, and its one audit.
+        async fn assert_released(&self, reason: TerminationReason) {
+            let backend = &self.env.backend;
+            assert_eq!(self.row().await.sandbox.termination_reason, Some(reason));
+            assert!(
+                !backend
+                    .active_vms
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id)
+            );
+            assert!(
+                !backend
+                    .vm_attribution
+                    .read()
+                    .await
+                    .contains_key(&self.vm_id)
+            );
+            assert!(
+                !backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id)
+            );
+            assert!(
+                !self
+                    .env
+                    .egress
+                    .as_ref()
+                    .unwrap()
+                    .is_registered(self.sandbox_id)
+                    .await
+            );
+            let reopened = proxenos_hcs::ImageLock::acquire(&self.image)
+                .expect("the confirmed stop released the image's lock");
+            assert_eq!(
+                reopened.revoke_vm_ace(&self.vm_id).unwrap(),
+                0,
+                "the confirmed stop revoked the VM's ACE"
+            );
+            // An abort is observed as the task's drop; a merely dropped
+            // JoinHandle leaves the loop parked for the daemon's life.
+            for _ in 0..2000 {
+                if self.accept_dropped.load(Ordering::SeqCst) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            panic!("the confirmed stop must abort the control accept loop");
+        }
+    }
+
+    /// future/0118, Windows (T7a's rule, as the operator ruled on 2026-10-21):
+    /// a wall-clock stop the helper did not confirm — it refused, its pipe
+    /// closed with no response, or nothing was listening — records nothing and
+    /// releases nothing: the row stays ACTIVE with its entry, attribution,
+    /// pending maps, egress policy and harness image hold, and the supervisor
+    /// retries. The retry's request is the witness that the failed attempt is
+    /// over; a confirmed retry then closes the row once.
+    ///
+    /// Pre-0118 the first failure closed the row `WallClockExceeded`, stripped
+    /// the state and stranded the image, and no retry came.
+    #[tokio::test]
+    async fn an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active() {
+        for first in [FakeReply::Refuse, FakeReply::CloseWithoutReply] {
+            let pipe = scripted_helper_pipe("wall-clock-unconfirmed");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+
+            helper
+                .answer_next(rig.vm_id, first, "the wall clock's first attempt")
+                .await;
+            let retry = helper
+                .hold_next(rig.vm_id, "the supervisor must retry an unconfirmed stop")
+                .await;
+            rig.assert_retained(&format!("after a {first:?} attempt"))
+                .await;
+
+            retry.send(FakeReply::Confirm).unwrap();
+            rig.wait_for_close().await;
+            tokio::time::timeout(Duration::from_secs(10), supervisor)
+                .await
+                .expect("the supervisor ends at its close")
+                .unwrap();
+            rig.assert_released(TerminationReason::WallClockExceeded)
+                .await;
+            assert_eq!(
+                rig.events("sandbox.unexpected_termination").await,
+                1,
+                "{first:?}"
+            );
+            helper.assert_no_request(Duration::from_millis(200)).await;
+        }
+
+        // Connect failure: nothing listens at the helper's pipe when the wall
+        // clock fires. The pipe is bound well after it, so the first request
+        // the helper ever reads is the RETRY's.
+        let pipe = scripted_helper_pipe("wall-clock-no-helper");
+        let rig = WallClockRig::new(&pipe).await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(10), retry_fast);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let retry = helper
+            .hold_next(
+                rig.vm_id,
+                "the supervisor must retry after a connect failure",
+            )
+            .await;
+        rig.assert_retained("after a connect failure").await;
+        retry.send(FakeReply::Confirm).unwrap();
+        rig.wait_for_close().await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+    }
+
+    /// future/0118: repeated enforcement closes the row exactly once, on the
+    /// first confirmed stop — still ACTIVE while attempt N awaits its answer
+    /// after N-1 refusals, one terminal audit, and no helper call after it.
+    #[tokio::test]
+    async fn repeated_hcs_wall_clock_attempts_close_the_row_once() {
+        let pipe = scripted_helper_pipe("wall-clock-repeated");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+
+        for attempt in 1..=3 {
+            let answer = helper
+                .hold_next(rig.vm_id, &format!("attempt {attempt}"))
+                .await;
+            rig.assert_retained(&format!("attempt {attempt} awaiting its answer"))
+                .await;
+            answer.send(FakeReply::Refuse).unwrap();
+        }
+        helper
+            .answer_next(rig.vm_id, FakeReply::Confirm, "attempt 4")
+            .await;
+        rig.wait_for_close().await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+        assert_eq!(rig.events("sandbox.destroyed").await, 0);
+        helper.assert_no_request(Duration::from_millis(200)).await;
+    }
+
+    /// future/0118, one terminal writer: a `destroy()` between two wall-clock
+    /// attempts owns the row (`Killed { 9 }`, one `sandbox.destroyed`), and the
+    /// supervisor's next attempt is the silent loser — no helper call, no
+    /// `sandbox.unexpected_termination`.
+    ///
+    /// Pre-0118 the refused attempt had already closed the row and removed the
+    /// entry, so this destroy never reached the helper.
+    #[tokio::test]
+    async fn destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row() {
+        let pipe = scripted_helper_pipe("wall-clock-then-destroy");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_slow);
+
+        helper
+            .answer_next(
+                rig.vm_id,
+                FakeReply::Refuse,
+                "the wall clock's first attempt",
+            )
+            .await;
+        let pass = destroy_pass(&rig).await;
+        let destroy = {
+            let backend = Arc::clone(&rig.env.backend);
+            let sandbox_id = rig.sandbox_id;
+            tokio::spawn(async move {
+                backend
+                    .destroy(pass, sandbox_id, "operator cleanup".into())
+                    .await
+            })
+        };
+        helper
+            .answer_next(
+                rig.vm_id,
+                FakeReply::Confirm,
+                "destroy must reach the helper: the entry survived the refused attempt",
+            )
+            .await;
+        destroy
+            .await
+            .unwrap()
+            .expect("the confirmed destroy succeeds");
+        rig.assert_released(TerminationReason::Killed { signal: 9 })
+            .await;
+        assert_eq!(rig.events("sandbox.destroyed").await, 1);
+
+        // The production supervisor is not the entry's (pending) handle, so
+        // destroy's abort did not reach it: its next attempt finds the claim.
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor's next attempt sees destroy's claim and ends")
+            .unwrap();
+        helper.assert_no_request(Duration::from_millis(200)).await;
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
+        assert_eq!(rig.events("sandbox.destroyed").await, 1);
+    }
+
+    /// future/0118, the other ordering: an unconfirmed `destroy()` claims
+    /// nothing, so the wall clock that fires after it owns the row
+    /// (`WallClockExceeded`, one `sandbox.unexpected_termination`, no
+    /// `sandbox.destroyed`). An ordering pin: the pre-0118 code passes it too.
+    #[tokio::test]
+    async fn an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row() {
+        let pipe = scripted_helper_pipe("destroy-then-wall-clock");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+
+        // destroy() runs to its unconfirmed end BEFORE the supervisor exists,
+        // so the helper's first request is destroy's on any host's timing.
+        let pass = destroy_pass(&rig).await;
+        let destroy = {
+            let backend = Arc::clone(&rig.env.backend);
+            let sandbox_id = rig.sandbox_id;
+            tokio::spawn(async move {
+                backend
+                    .destroy(pass, sandbox_id, "operator cleanup".into())
+                    .await
+            })
+        };
+        helper
+            .answer_next(rig.vm_id, FakeReply::Refuse, "destroy's stop")
+            .await;
+        destroy
+            .await
+            .unwrap()
+            .expect_err("an unconfirmed destroy must not claim success");
+        rig.assert_retained("after an unconfirmed destroy").await;
+
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+        helper
+            .answer_next(
+                rig.vm_id,
+                FakeReply::Confirm,
+                "the wall clock after destroy",
+            )
+            .await;
+        rig.wait_for_close().await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+        assert_eq!(rig.events("sandbox.destroyed").await, 0);
+    }
+
+    async fn destroy_pass(rig: &WallClockRig) -> CapabilityCheckPass {
+        rig.env
+            .capabilities
+            .check(
+                rig.cap.id,
+                &CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(rig.session),
+                    calling_sandbox: None,
+                    operation_summary: "test.wall-clock-destroy".into(),
+                },
+            )
+            .await
+            .unwrap()
     }
 
     async fn seed_user_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {

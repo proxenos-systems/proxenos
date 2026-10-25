@@ -1,9 +1,10 @@
 # owed/release-readiness/t7/09 — The Firecracker API socket stays live after boot
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
 > **Filed:** 2026-10-19 — the harness-image design's adversarial review (finding M1); filed by the release-readiness coordinator on the operator's ruling the same day (paraphrased: owed, Gate RELEASE, fixed in the next round's egress-hardening work)
+> **Fixed:** 8dcdca26 (2026-10-20) — proxd unlinks `${state_dir}/fc/<id>/api.sock` right after `InstanceStart`, in the harness-image build (PR A), not the egress-hardening round (operator ruling D8 (a), 2026-10-20), so no new connection can reach the VMM's API once the VM runs; a failed unlink WARNs and the create goes on; deviation: the FC `PATCH /drives` arm was not run, and the unlink removes only the name: a process that connected in the boot window, before `InstanceStart`, keeps its connection (proxd's own connections, one per PUT, are closed by then; owed release-readiness/t7/15); pinned by `live_fc_the_running_vmm_alone_holds_the_image_lock` (the path is gone once the VM runs; red with the unlink spliced out, a non-author verifier on odin, 2026-10-20).
 
 ## The gap
 

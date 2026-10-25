@@ -58,63 +58,95 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_capabilities::{AgentApproval, CapabilityEngine, CapabilityGrant, CheckContext};
 use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
-use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
+use proxenos_proto::audit::AgentRequestPayload;
 use proxenos_sandbox::agent::{
     AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentForwardScope, AgentScope,
     BoxedAgentStream, RefusalNotice,
 };
-use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
+use proxenos_ssh_agent_broker::connection::{Outcome, Record, Step};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder};
 use proxenos_ssh_agent_broker::identities::{ApprovalKeys, ApprovalPointer, Coverage};
 use proxenos_ssh_agent_broker::message::kind;
-use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
+use proxenos_ssh_agent_broker::session_bind::BindOutcome;
 use proxenos_ssh_agent_broker::verdict::SignKindTag;
 use proxenos_types::{CapabilityId, SandboxId, UserId};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 
+// gortyn/8.1 (P8-6): the per-sandbox LOCAL door's driving half (`serve`,
+// `drive`, `open`) stays Unix-only. It drives gortyn/phase-6's ask, whose
+// modules (`grants::signing::ask`, `approval::sheet`) are Unix-only, and no
+// Windows tier has a sandbox agent socket to feed it (HCS refuses the
+// directive typed). Everything else here compiles on every platform.
+#[cfg(unix)]
 use crate::approval::sheet::SheetSources;
+#[cfg(unix)]
 use crate::grants::signing::ask::{
     Approvals, Client, ForwardedRequest, SandboxLine, SheetSource, watch_client,
 };
+#[cfg(unix)]
 use crate::grants::signing::{AskInputs, SigningRequest, SigningVerdict, signing_verdict_asking};
+#[cfg(unix)]
+use proxenos_proto::audit::AgentConnectionClosedPayload;
+#[cfg(unix)]
+use proxenos_ssh_agent_broker::connection::{Connection, UpstreamFailure};
+#[cfg(unix)]
+use proxenos_ssh_agent_broker::session_bind::BindRefusal;
+#[cfg(unix)]
+use tokio::io::AsyncWrite;
 
 // gortyn/4.3: the forwarding door. Mesh-crate-free, so it and its tests build
 // on the mesh-less lane; the mesh adapter behind its seam is the gated half.
 pub(crate) mod forward;
 // gortyn/4.4: the HOST door's authority — the owner-armed pair's selector.
-// No cfg gate of its own, but this whole module is `cfg(unix)` (`mod agent` in
-// main.rs), so the selector is compiled and table-tested on the macOS and
-// Linux lanes only; the Windows lane never builds it, and the config key
-// refuses there.
+// No cfg gate of its own: since gortyn/8.1 it is compiled and table-tested on
+// every lane, Windows included. Its listeners are gated inside it: the Unix
+// socket beside the IPC socket, and since gortyn/8.3 the Windows pipe twin.
 pub(crate) mod host_door;
-#[cfg(all(unix, feature = "mesh"))]
+// The forwarding door's mesh half. Every platform with the mesh since
+// gortyn/8.3: the Windows host pipe door dials through it.
+#[cfg(feature = "mesh")]
 pub(crate) mod mesh_forward;
 // gortyn/6.2: the refusal notice's line (P6-8); the door publishes it before
-// answering any refusal.
+// answering any refusal. Wholly the per-sandbox local door's (see the note on
+// `AgentBroker`), so unread on Windows.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod notice;
+// gortyn/8.1 (P8-7, P8-7a, P8-8): the upstream agent client's one dial — a
+// Unix socket, or on Windows a named pipe with a bounded busy retry and a
+// server check before the first frame.
+pub(crate) mod upstream;
 
+// gortyn/8.3: the items marked `cfg_attr(windows, allow(dead_code))` in this
+// module and its submodules belong to the per-sandbox LOCAL door and the
+// sandbox FORWARDING mount, which have no Windows caller — no Windows tier has
+// a sandbox agent socket yet (HCS refuses the directive typed; the successor
+// phase's door). They stay compiled there, one verdict path (P8-6); the
+// Windows host pipe door and the serving seat use the rest, which is why the
+// module-wide allowance `main.rs` carried until 8.3 is gone.
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
     pub capabilities: Arc<dyn CapabilityEngine>,
+    #[cfg_attr(windows, allow(dead_code))]
     pub shutdown: CancellationToken,
     /// Doors and their detached durable work drain before the store closes.
     pub work: TaskTracker,
+    #[cfg_attr(windows, allow(dead_code))]
     pub upstream: Option<PathBuf>,
     /// gortyn/4.3: whether this seat has a mesh at all — the create-time
     /// answer for a FORWARDING mount, as `upstream` is for a local one.
     /// Known at launch and never re-read: a configured mesh that is
     /// unreachable is a per-request refusal, never a create refusal.
+    #[cfg_attr(windows, allow(dead_code))]
     pub mesh_configured: bool,
     pub plane: Arc<GrantPlane>,
     pub audit: Arc<dyn AuditLog>,
@@ -122,9 +154,11 @@ pub(crate) struct AgentBroker {
     /// gortyn/6.4c: the daemon-wide approval state — THE sheet permit, the
     /// helper resolved once at startup, where the factors are enrolled, and
     /// the effective timeout. ONE per daemon.
+    #[cfg(unix)]
     pub approvals: Arc<Approvals>,
     /// gortyn/6.4c (P6-24): where a sheet's names come from — the daemon's
     /// own records, read per ask.
+    #[cfg(unix)]
     pub sheets: Arc<SheetSources>,
 }
 
@@ -140,9 +174,11 @@ pub(crate) struct AgentBroker {
 /// express.
 pub(crate) enum Ask<'a> {
     /// gortyn/phase-3's LOCAL door: one capability, this seat's own agent upstream.
+    #[cfg_attr(windows, allow(dead_code))]
     Local(AgentScope),
     /// gortyn/4.3: a sandbox's forwarding mount, both capabilities pre-issued
     /// at create from the recipe's declared grants.
+    #[cfg_attr(windows, allow(dead_code))]
     Sandbox {
         scope: AgentScope,
         forward: &'a AgentForwardScope,
@@ -259,6 +295,7 @@ pub(crate) struct Checked {
     /// gortyn/6.4c (O2): the tag-28 rung the presence check JUDGED — the held
     /// grant's, read from the one check's pass, never by a second check or a
     /// later read. Only the local door reads it (whether its sandbox may ask).
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) approval: AgentApproval,
 }
 
@@ -273,6 +310,7 @@ impl AgentBroker {
     /// `notice` is this sandbox's refusal notice (gortyn/6.2), which `drive`
     /// publishes before it answers any refusal; `line` is its approval line
     /// and backoff (gortyn/6.4c, H1/H2), shared by its connections.
+    #[cfg(unix)]
     pub async fn serve<S>(
         &self,
         scope: AgentScope,
@@ -327,6 +365,7 @@ impl AgentBroker {
     /// of the installed set; at `audit` the broker neither orders nor
     /// decorates (advisory), so the listing is today's while the rows'
     /// `key_covered` says what `on` would do.
+    #[cfg_attr(windows, allow(dead_code))]
     fn coverage(&self) -> DoorCoverage {
         let posture = self.plane.posture();
         if !posture.evaluates() {
@@ -355,6 +394,7 @@ impl AgentBroker {
     /// rung the one capability check judged (O2) — is `prompt` AND this seat
     /// can ask (a helper, a factor enrolled: the ask's own read). Read per
     /// request, and only where a comment will carry it.
+    #[cfg(unix)]
     async fn pointer(&self, coverage: &DoorCoverage, axis: AgentApproval) -> ApprovalPointer {
         let decorated = !coverage.advisory
             && coverage
@@ -368,6 +408,7 @@ impl AgentBroker {
         )
     }
 
+    #[cfg(unix)]
     async fn drive<S>(
         &self,
         scope: AgentScope,
@@ -816,15 +857,19 @@ impl AgentBroker {
         }
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     async fn round_trip(
         &self,
-        stream: &mut Option<UnixStream>,
+        stream: &mut Option<upstream::Upstream>,
         request: &[u8],
     ) -> Result<Frame, UpstreamError> {
         if stream.is_none() {
             let path = self.upstream.as_ref().ok_or(UpstreamError::Unavailable)?;
+            // Counts nothing: the local door's bound is its driven limit, and
+            // this dial has no Windows caller (Unix's `connect` is async, so a
+            // dropped request cancels it).
             *stream = Some(
-                UnixStream::connect(path)
+                upstream::dial(path, ())
                     .await
                     .map_err(|_| UpstreamError::Unavailable)?,
             );
@@ -841,12 +886,6 @@ impl AgentBroker {
     }
 }
 
-/// How long the startup probe waits on `connect(2)` before reporting the
-/// upstream as unreachable. A local agent socket answers in microseconds; a
-/// launcher that hands the daemon a dead path (or a privacy layer that never
-/// answers) should not hold startup longer than this.
-const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
-
 /// Startup-only reachability probe of the configured upstream agent socket
 /// (gortyn/3.4 P3-10). LOG-ONLY by contract: `available()` means "an
 /// upstream is configured", never "reachable", and an unreachable upstream
@@ -855,18 +894,47 @@ const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
 /// denial surfaces at `connect(2)`, and sending nothing means no upstream
 /// prompt is raised on the operator's behalf. The stream is dropped
 /// unread, so a strict agent sees an empty connection, which every agent
-/// tolerates.
+/// tolerates. On Windows the same dial the doors use (gortyn/8.1): a busy
+/// pipe is retried to the same deadline, and a server outside the admitted
+/// set is refused before the connection is handed back.
+///
+/// The bound, per platform (gortyn/8.1 review F4, D5). Unix: this timeout
+/// around `connect(2)`, unchanged — `connect` is async, so the timer bounds
+/// it. Windows: no timer here; the dial carries its own. Its busy retry stops
+/// at the deadline, and since gortyn/phase-8 review W52 the synchronous pipe
+/// open (`CreateFileW`) and owner read (`GetSecurityInfo`) run off the
+/// runtime under the dial's outer timer, one busy pause past the deadline
+/// (`upstream::open_checked`), so a stalled open answers `TimedOut` too. A
+/// second timer here, at the deadline, could only race the retry and mask
+/// its "the pipe stayed busy" wording.
 pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()> {
-    tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, UnixStream::connect(path))
-        .await
-        .map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("no answer within {UPSTREAM_PROBE_DEADLINE:?}"),
-            )
-        })?
-        .map(drop)
+    #[cfg(unix)]
+    let dialed = {
+        use upstream::UPSTREAM_PROBE_DEADLINE;
+        tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, upstream::dial(path, ()))
+            .await
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("no answer within {UPSTREAM_PROBE_DEADLINE:?}"),
+                )
+            })?
+    };
+    #[cfg(windows)]
+    let dialed = upstream::dial(path, ()).await;
+    dialed.map(drop)
 }
+
+/// The remedy the probe's WARN names, per OS (gortyn/8.1 review F5, D2): the
+/// macOS privacy (TCC) hint on macOS only, the agent service on Windows, and
+/// none elsewhere — a Linux seat has no System Settings to check.
+const PROBE_FAILURE_HINT: &str = if cfg!(target_os = "macos") {
+    " (macOS: check System Settings › Privacy & Security for proxd)"
+} else if cfg!(windows) {
+    " (Windows: is the OpenSSH ssh-agent service running? Get-Service ssh-agent)"
+} else {
+    ""
+};
 
 /// The startup diagnostic, kept with the probe so both outcomes use one renderer.
 pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source: &str) {
@@ -890,8 +958,8 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
                 path = %upstream_path_for_log(path),
                 probe = "failed",
                 %error,
-                "upstream agent socket unreachable — the door will answer upstream_unavailable \
-                 (macOS: check System Settings › Privacy & Security for proxd)"
+                "upstream agent socket unreachable — the door will answer \
+                 upstream_unavailable{PROBE_FAILURE_HINT}"
             ),
         },
     }
@@ -899,12 +967,23 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
 
 /// Escape controls and non-ASCII bytes without allocating an unbounded copy of
 /// an environment/config path. The actual connect still uses the original path.
+///
+/// gortyn/8.1 (P8-9): a named-pipe path keeps its backslashes literal, so it
+/// reads as the operator typed it (`\\.\pipe\openssh-ssh-agent`, not
+/// `\\\\.\\pipe\\…`); every other byte is escaped exactly as for a
+/// socket path, whose rendering is unchanged.
 fn upstream_path_for_log(path: &std::path::Path) -> String {
     const MAX_PATH_BYTES: usize = 256;
+    let pipe = proxenos_ipc::is_local_pipe_path(path);
     let bytes = path.as_os_str().as_encoded_bytes();
-    let mut rendered = bytes[..bytes.len().min(MAX_PATH_BYTES)]
-        .escape_ascii()
-        .to_string();
+    let mut rendered = String::new();
+    for &byte in &bytes[..bytes.len().min(MAX_PATH_BYTES)] {
+        if pipe && byte == b'\\' {
+            rendered.push('\\');
+        } else {
+            rendered.extend(byte.escape_ascii().map(char::from));
+        }
+    }
     if bytes.len() > MAX_PATH_BYTES {
         rendered.push_str("...[truncated]");
     }
@@ -914,6 +993,7 @@ fn upstream_path_for_log(path: &std::path::Path) -> String {
 impl AgentBroker {
     /// The create-time gate (P4-33), target-aware and decided HERE so that no
     /// backend carries forwarding policy.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn available(&self, forward_target: Option<&str>) -> bool {
         match forward_target {
             // Unchanged for every local mount, on every tier: a seat with no
@@ -930,6 +1010,7 @@ impl AgentBroker {
     /// shares its one `notice` (gortyn/6.2) and its one approval line and
     /// backoff (gortyn/6.4c, H1/H2): created HERE, once per sandbox, and
     /// dropped with the door — no daemon-wide map to grow (Q1).
+    #[cfg(unix)]
     pub(crate) fn open(&self, scope: AgentScope, notice: RefusalNotice) -> AgentChannelHandle {
         let broker = self.clone();
         let sandbox_line = Arc::new(SandboxLine::new());
@@ -1000,6 +1081,7 @@ where
 /// returning once it is there. The notice is legibility, never a control: a
 /// failed write is a WARN, the previous notice stays, and the refusal is
 /// answered regardless.
+#[cfg_attr(windows, allow(dead_code))]
 async fn publish_notice(notice: &RefusalNotice, sandbox: SandboxId, line: Option<String>) {
     let Some(line) = line else {
         return;
@@ -1079,6 +1161,7 @@ pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
 /// where nothing is read), and whether the posture is advisory (`off` or
 /// `audit`: the broker then neither refuses for coverage, nor orders the
 /// listing, nor decorates a comment).
+#[cfg_attr(windows, allow(dead_code))]
 struct DoorCoverage {
     standing: Vec<Fingerprint>,
     allowance: Option<Vec<Fingerprint>>,
@@ -1088,6 +1171,7 @@ struct DoorCoverage {
 impl DoorCoverage {
     /// The broker's view, with the pointer a human-in-loop key's comment
     /// carries for this sandbox.
+    #[cfg_attr(windows, allow(dead_code))]
     fn view(&self, pointer: ApprovalPointer) -> Coverage<'_> {
         Coverage {
             keys: &self.standing,
@@ -1113,6 +1197,7 @@ pub(crate) enum CoverageCheck {
 
 impl CoverageCheck {
     /// The local door's rule: the check runs iff the posture evaluates.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn at(posture: EnforcePosture) -> Self {
         if posture.evaluates() {
             Self::Ran
@@ -1238,7 +1323,7 @@ pub(crate) fn micros(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 #[cfg(test)]
@@ -1246,14 +1331,16 @@ mod notice_tests;
 
 // gortyn/6.4c: the door goes live — P6-22's coverage table, P6-24 through the
 // door, and the door-level pins 6.4b owed.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod approval_tests;
 
-#[cfg(all(test, unix))]
+// gortyn/8.3: every lane — the host door's authority tests are P8-18's pin
+// on Windows; the Unix-only local-door and sink tests are gated inside.
+#[cfg(test)]
 mod forward_tests;
 
-// gortyn/4.4: the host door's SELECTOR twins. No `unix` gate of their own,
-// but they live under `mod agent`, which is `cfg(unix)`: they run on the macOS
-// and Linux lanes, never on Windows.
+// gortyn/4.4: the host door's SELECTOR twins. No `unix` gate of their own:
+// since gortyn/8.1 they run on the Windows lane too; the bind's tests inside
+// are gated beside the bind.
 #[cfg(test)]
 mod host_door_tests;

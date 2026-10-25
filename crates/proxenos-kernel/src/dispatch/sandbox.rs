@@ -528,10 +528,15 @@ pub(crate) fn network_row_to_proto(r: &NetworkConnectionRow) -> proto::NetworkEv
 /// Handles `SandboxExec`: gated on a supplied `SandboxExec` capability whose
 /// name patterns cover the resolved sandbox name (lattice subsumption), after
 /// the owner-opacity load.
+///
+/// The exec is awaited inline, so the connection is watched meanwhile
+/// ([`await_watching_client`], `owed/release-readiness/t13/03`): returns
+/// `Some` when the client went away (or the daemon is shutting down)
+/// before the exec ended; the exec was stopped and nothing was written.
 pub(crate) async fn handle_sandbox_exec(
     ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxExecRequest,
-) -> Result<(), KernelError> {
+) -> Result<Option<ExecStopCause>, KernelError> {
     let kernel: &Kernel = ctx.kernel;
     let conn = &mut *ctx.conn;
     let request_id = ctx.request_id;
@@ -545,7 +550,7 @@ pub(crate) async fn handle_sandbox_exec(
             "sandbox backend not available on this host",
         )
         .await?;
-        return Ok(());
+        return Ok(None);
     };
     let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
         send_error(
@@ -555,11 +560,11 @@ pub(crate) async fn handle_sandbox_exec(
             "sandbox_id is not a UUID",
         )
         .await?;
-        return Ok(());
+        return Ok(None);
     };
     let Some(sandbox) = load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     // The exec capability is scoped to sandbox *names* (glob patterns);
     // build the required grant from the resolved name so a held
@@ -579,7 +584,7 @@ pub(crate) async fn handle_sandbox_exec(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let command = match sandbox_codec::decode_exec_command(&req.command_payload) {
         Ok(c) => c,
@@ -591,24 +596,35 @@ pub(crate) async fn handle_sandbox_exec(
                 "command_payload could not be decoded",
             )
             .await?;
-            return Ok(());
+            return Ok(None);
         }
     };
-    match registry.exec_in(pass, sandbox_id, command).await {
-        Ok(report) => {
-            conn.send(&proto::ServerFrame {
-                request_id,
-                body: Some(proto::server_frame::Body::SandboxExec(
-                    proto::SandboxExecResponse {
-                        report_payload: sandbox_codec::encode_execution_report(&report),
-                    },
-                )),
-            })
-            .await?;
+    let stop = ExecStop::new();
+    let (result, gone) = await_watching_client(
+        conn,
+        ctx.shutdown,
+        &stop,
+        registry.exec_in_until(pass, sandbox_id, command, stop.clone()),
+    )
+    .await;
+    answer_after_watch(gone, &stop, async {
+        match result {
+            Ok(report) => {
+                conn.send(&proto::ServerFrame {
+                    request_id,
+                    body: Some(proto::server_frame::Body::SandboxExec(
+                        proto::SandboxExecResponse {
+                            report_payload: sandbox_codec::encode_execution_report(&report),
+                        },
+                    )),
+                })
+                .await?;
+            }
+            Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
         }
-        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// `SandboxAttach` (tag 91, v1.0/8.1): start an interactive PTY exec

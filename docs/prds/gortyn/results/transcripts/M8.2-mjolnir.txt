@@ -1,0 +1,153 @@
+# gortyn/8.2 — P8-15 live check on mjolnir: transcript of the recorded run, 2026-10-14.
+#
+# Seat: mjolnir (Windows, x86_64-pc-windows-msvc), device 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2,
+#   endpoint dbff293c…; task proxenos-seat (Interactive, at logon), proxd 0.29.0 (the attested
+#   ci.yml bundle in C:\Users\dustin\proxenos-seat\bin); operator logged in at the console
+#   (session 1). Driven from mac-dev over SSH (tools/fleet/win-pwsh); every remote write was an
+#   operator `!` line.
+# Dialer: mac-dev, device 47a22b92-ecae-4dfc-8e0b-028ea98c47c9, endpoint 7f48a6fe…; its selfhost
+#   proxd; grants enforce on.
+# Tree: gortyn/8.2-serve-agent at 9352bea54efcda4e4e524da81205f35be94b70fa (PR #630; CI run
+#   38511304655, every lane green, ci-gate pass).
+# Bundle: Branch bundles run 38516535864 (hosted windows-latest), artifact proxd-windows-x86_64,
+#   proxd-windows-x86_64-9352bea.tar.zst sha256 61a0efe68f7faa4ad43102276a5a2356f73d0e34d1f0a846c7f967a78a3cd4db,
+#   manifest git_sha_full 9352bea54efcda4e4e524da81205f35be94b70fa, built 2026-10-14T05:55:52Z;
+#   SHA256SUMS verified on mac-dev (7 files) and on the box (proxd.exe, proxenos-test-client.exe).
+# Shape (operator rulings: option A; "use the CI bundle"; "leaves the seat untouched"): the seat task
+#   and its proxd stopped; a COPY of the seat's state (state.db included, taken after the stop;
+#   daemon.lock and the unpacked guest image excluded; owner + ACLs kept) under
+#   C:\Users\dustin\m82\state-<UTC>; the two keys added to the COPY's config.toml only; the 8.2 proxd
+#   as the one-shot Interactive task proxenos-m82-seat with --backend memory; then the seat task
+#   restarted. The seat's binary, config, store and Credential Manager were never written.
+# Scripts: m82-stage.ps1, m82-open.ps1, m82-close.ps1 (the session's worktree, .claude/m82-live/).
+# Output is the scripts' own (PowerShell, ASCII); mac-dev rows are query-audit, read-only, reduced
+#   to the named payload fields; sandbox step output decoded from base64.
+
+
+## A — stage (seat running)
+===== stage utc=2026-10-14T06:17:02.3485095Z
+sha256 ok ./proxd.exe 1f59ac9229f184ac883ba18381d35e5a09059bfb8137b89dba88486df932832a
+sha256 ok ./proxenos-test-client.exe 46bd779a4a50801d2f8705a7ecab93e5c09f30288fb9651fa4edd783fccc1824
+proxd 0.29.0
+registered proxenos-m82-seat (Interactive, no trigger)
+Running
+
+## C0 — control (mac-dev; the seat on 0.29.0)
+$ test-client recipe register --name m82-forward-mjolnir --harness pi --tier virtualized --agent-brokering --agent-forward 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2
+id=44019f9d-f3cb-402f-b5a7-27b157c54150 agent_brokering=True agent_forward_target=605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 agent_approval=deny kind_requested=native_vm
+$ test-client recipe launch 44019f9d-f3cb-402f-b5a7-27b157c54150 --workspace ~/m82/ws --harness ~/m82/harness --exec 'ssh-add -l; echo "ssh-add rc=$?"'
+sandbox_id=8c1f9e8c-9c44-4196-a9b0-e608bab222a4 kind=native_macos_vm setup exit=0 setup_wall_ms=12190 destroyed=True
+step: /bin/sh -c ssh-add -l; echo "ssh-add rc=$?"
+  exit_code=0 wall_ms=31
+  stdout: ssh-add rc=1
+  stderr: error fetching identities: agent refused operation
+--- mac-dev rows (query-audit)
+1435401 2026-10-14T06:17:38.390524Z agent.request {"advisory_denial": "", "bind_attempt": "", "bound_by": "", "client_capability": "", "connection_id": "b5a89b0d-7a39-425c-b3a6-b98dc053341e", "correlation_id": "d2a0bd81-1a14-4186-a6b1-acc88425bc54", "derived_device_uuid": "", "destination_fingerprint": "", "detail": "", "direction": "dialed", "duration_us": 15695, "forward_capability": "0e1ab264-e0ef-409f-b629-2764960961ba", "grant_id": "", "iden
+1435402 2026-10-14T06:17:38.391146Z agent.connection_closed {"connection_id": "b5a89b0d-7a39-425c-b3a6-b98dc053341e", "correlation_id": "d2a0bd81-1a14-4186-a6b1-acc88425bc54", "direction": "dialed", "duration_us": 17002, "peer_device_uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2", "presenting_endpoint_id": "", "reason": "mesh_closed", "requests": 1, "sandbox_id": "8c1f9e8c-9c44-4196-a9b0-e608bab222a4"}
+1435401 {'outcome': 'refused', 'reason': 'peer_unreachable', 'message_type': 11, 'direction': 'dialed', 'request_index': None, 'is_forwarding': None, 'forward_capability': '0e1ab264-e0ef-409f-b629-2764960961ba'}
+
+## B, attempt 1 — failed safe (the copy's mesh key owned by BUILTIN\Administrators; the seat restarted by the script)
+===== open utc=2026-10-14T06:21:57.9220528Z
+seat stopped; pipe free
+robocopy_exit=1 (0-7 = success)
+state.db sha256 src=14B59ED8C76C85A1C9251D253C2C71FF94914DA3118E98AF06CDC06BE06DC044 dst=14B59ED8C76C85A1C9251D253C2C71FF94914DA3118E98AF06CDC06BE06DC044
+--- the copy config.toml (keys lines)
+ssh_agent_socket = '\\.\pipe\openssh-ssh-agent'
+[mesh]
+serve_agent = true
+[[mesh.coordinators]]
+config sha256=C6D3CD8C60B2A89CB299D35A6AD2630B98B06EE827EEE1C17567E38CE6731A26
+ready=False after 90s
+--- log lines of interest
+2026-10-14T06:22:01.536892Z  WARN proxenos_store: healed migration checksums that a CRLF checkout recorded (a Windows bundle built before line-ending-independent checksums); the SQL is identical, and every such bundle now refuses this store versions=[1, 2, 3, 4, 5, 6, 7]
+Error: load the mesh transport key
+NOT READY: stopping the copy daemon and restarting the seat
+
+## B, attempt 2 — the window opens (fixed: owner + ACLs copied into a fresh dir, owners asserted)
+===== open utc=2026-10-14T06:25:24.3030840Z
+seat stopped; pipe free
+copy dir: C:\Users\dustin\m82\state-20261014T062527Z
+robocopy_exit=1 (0-7 = success)
+state.db sha256 src=14B59ED8C76C85A1C9251D253C2C71FF94914DA3118E98AF06CDC06BE06DC044 dst=14B59ED8C76C85A1C9251D253C2C71FF94914DA3118E98AF06CDC06BE06DC044
+owner mesh\transport.key seat=MJOLNIR\Dustin copy=MJOLNIR\Dustin
+owner mesh\capability.key seat=MJOLNIR\Dustin copy=MJOLNIR\Dustin
+--- m82-run.ps1
+$env:NO_COLOR = '1'
+Remove-Item Env:SSH_AUTH_SOCK -ErrorAction SilentlyContinue
+cmd /c ""C:\Users\dustin\m82\bin\proxd.exe" --state-dir "C:\Users\dustin\m82\state-20261014T062527Z" --backend memory --log-level info,mesh=debug >> "C:\Users\dustin\m82\proxd-m82.log" 2>&1"
+--- the copy config.toml (keys lines)
+ssh_agent_socket = '\\.\pipe\openssh-ssh-agent'
+[mesh]
+serve_agent = true
+[[mesh.coordinators]]
+config sha256=C6D3CD8C60B2A89CB299D35A6AD2630B98B06EE827EEE1C17567E38CE6731A26
+ready=True after 0s
+proxd pid=7924 session=1 path=C:\Users\dustin\m82\bin\proxd.exe
+--- log lines of interest
+2026-10-14T06:25:27.897861Z  WARN proxenos_store: healed migration checksums that a CRLF checkout recorded (a Windows bundle built before line-ending-independent checksums); the SQL is identical, and every such bundle now refuses this store versions=[1, 2, 3, 4, 5, 6, 7]
+2026-10-14T06:25:28.592975Z  INFO agent: upstream agent socket source="configured (config.toml)" path=\\.\pipe\openssh-ssh-agent probe="ok"
+2026-10-14T06:25:28.598864Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+2026-10-14T06:25:28.654882Z  INFO mesh: mesh_started policy=Production epoch=29 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-10-14T06:25:28.655094Z  INFO proxd: ready state_dir=C:\Users\dustin\m82\state-20261014T062527Z socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-14T06:25:28.658196Z  INFO grants: serve_agent: no installed ssh-signing record names a peer requester, so no peer can be served yet seq=11
+2026-10-14T06:25:28.658216Z  INFO grants: grant_set_installed seq=11 issued_at=1791310522 records=7 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+
+## C — the live open (mac-dev; the 8.2 copy serving)
+$ test-client recipe launch 44019f9d-f3cb-402f-b5a7-27b157c54150 (same arguments)
+sandbox_id=276421db-eabc-49e1-95ca-78892368b65d kind=native_macos_vm setup exit=0 setup_wall_ms=13859 destroyed=True
+step: /bin/sh -c ssh-add -l; echo "ssh-add rc=$?"
+  exit_code=0 wall_ms=73
+  stdout: ssh-add rc=1
+  stderr: error fetching identities: agent refused operation
+--- mac-dev rows (query-audit)
+1435527 2026-10-14T06:29:42.302813Z agent.request {'outcome': 'refused', 'reason': 'no_matching_grant', 'message_type': 11, 'direction': 'dialed', 'peer_device_uuid': '605462cd-ae0f-474f-8e31-a2f4e9b9c8c2', 'sandbox_id': '276421db-eabc-49e1-95ca-78892368b65d', 'forward_capability': '1214b275-9530-4063-80a8-9e25f6fbbf0b', 'correlation_id': 'd7726f42-3fd7-47a4-93ed-ec969ce1434b'}
+1435528 2026-10-14T06:29:42.303437Z agent.connection_closed {'reason': 'mesh_closed', 'direction': 'dialed', 'peer_device_uuid': '605462cd-ae0f-474f-8e31-a2f4e9b9c8c2', 'requests': 1, 'sandbox_id': '276421db-eabc-49e1-95ca-78892368b65d', 'correlation_id': 'd7726f42-3fd7-47a4-93ed-ec969ce1434b'}
+
+## D — the copy's chain, then the window closes
+===== close utc=2026-10-14T06:30:11.9299305Z
+----- query-audit --kind grant.denied
+[
+  {
+    "actor_sandbox": null,
+    "actor_session": null,
+    "actor_task": null,
+    "actor_user": null,
+    "event_kind": "grant.denied",
+    "id": "01a1391a-4109-70a1-a3a9-ba40819f1f6e",
+    "payload": {
+      "advisory": false,
+      "approval_backoff_secs": null,
+      "approval_timeout_secs": null,
+      "approval_wait_ms": null,
+      "approved": null,
+      "class": "ssh-signing",
+      "counted": null,
+      "enforcement_point": "ssh_signing",
+      "factor_failure": null,
+      "factor_key_fp": null,
+      "factor_kind": null,
+      "factor_policy": null,
+      "factor_registration": null,
+      "grant_id": null,
+      "human_in_loop": null,
+      "peer_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "presenting_endpoint_id": "7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32",
+      "reason": "no_matching_grant",
+      "suppressed": 0
+    },
+    "sequence": 298,
+    "timestamp": "2026-10-14T06:29:44.3293452Z"
+  }
+]
+----- query-audit --kind agent.request
+[]
+----- query-audit --kind agent.connection_closed
+[]
+copy daemon gone: pipe held=False
+===== window end utc=2026-10-14T06:30:35.8667322Z seat pipe held: True
+proxd pid=15636 session=1 path=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+proxd 0.29.0
+
+## E — clean up (mac-dev)
+$ test-client recipe remove 44019f9d-f3cb-402f-b5a7-27b157c54150
+{"ok": true}

@@ -25,8 +25,11 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan; no `unsafe`. (2026-09-28:
+  reconcile is identity-checked `killpg` then orphan; no `unsafe` but the one
+  `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
   `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
+  (2026-10-20: gained the sibling `exec_in_until`,
+  `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
   typed); each connection serves on a dedicated landlocked thread — the SOLE
   fs boundary, refused at create where landlock cannot be ARMED (the LSM's
@@ -49,15 +52,23 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   failure kills/reaps the VMM and rolls back the scope/slice before create
   fails. Lock acquisition failure never proceeds unlocked. Failed spontaneous
   child waits record `BackendError`, never a fabricated successful exit.
+- The harness role is a second drive (the recipe's harness image, rw, never root,
+  `Writeback`); the VMM inherits proxd's flock descriptor and is its ONLY holder,
+  the drive attached through it. A future jailer that closes inherited fds or
+  chroots the drive path breaks this (N4). `api.sock` is unlinked after
+  `InstanceStart`.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
-  0013, the AVF twin; 2026-09-28: `create` gained the `SshDial` id, gortyn/5);
+  0013, the AVF twin; 2026-09-28: `create` gained the `SshDial` id, gortyn/5;
+  2026-10-20: gained the sibling `exec_in_until`,
+  `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.);
   three per-UVM HvSocket ports mirror the vsock split; `proxenos-hcs` is the
   sole NEW allowed-`unsafe` crate (Windows-only).
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
-  a scoped named pipe; HvSocket bind is SDDL-principal-gated.
+  a scoped named pipe it owns (its own token user), which the daemon's
+  `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
 - The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
   default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
   placeholder is retired — an unreadable credential drops the client.
@@ -65,6 +76,7 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
   WARN, the daemon starts) — never a refusal to start.
 - The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor).
-  A `NativeVm` recipe: harness role = writable guest tmpfs, workspace = vp9fs
-  share (the one 564 port). A `Native` recipe binds both roles as vp9fs shares,
-  an omitted harness path as the managed harness folder (`future/0141` B-lite).
+  Both kinds: harness role = the recipe's harness image on SCSI LUN 1 (per-VM
+  write ACE set by proxd, never the helper; READ handle + `LockFileEx`);
+  workspace = vp9fs share when supplied (the one 564 port), guest tmpfs
+  otherwise on `NativeVm`.

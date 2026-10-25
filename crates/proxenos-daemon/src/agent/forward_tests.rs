@@ -5,15 +5,29 @@
 //! `tests.rs`, which is phase 3's local-door suite and whose behaviour this
 //! milestone must not change (P4-31) — the only edit there is the one struct
 //! field the compiler requires.
+//!
+//! gortyn/8.3: runs on the Windows lane too — the host door's authority tests
+//! are P8-18's pin there. The driver is generic over its stream, so the
+//! client end is a socket pair on Unix and an in-memory duplex on Windows
+//! ([`stream_pair`]); the tests that drive the Unix-only per-sandbox LOCAL
+//! door or the sandbox sink are gated `unix` one by one.
 
 use super::*;
+// On Unix these reach the suite through `super::*`; `agent.rs` imports them
+// for its Unix-only local door, so the Windows lane names them here.
 use proxenos_audit::SqliteAuditLog;
 use proxenos_capabilities::CapabilityEngineImpl;
 use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, VerifierPolicy};
+#[cfg(windows)]
+use proxenos_proto::audit::AgentConnectionClosedPayload;
+#[cfg(windows)]
+use proxenos_ssh_agent_broker::connection::Connection;
 use proxenos_store::Store;
 use std::sync::RwLock;
 use tempfile::TempDir;
 use time::OffsetDateTime;
+#[cfg(windows)]
+use tokio::io::AsyncWrite;
 
 const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
@@ -63,12 +77,17 @@ async fn broker(upstream: bool, mesh_configured: bool) -> (TempDir, AgentBroker)
         mesh_configured,
         plane,
         // gortyn/6.4c: no helper, so no factor — this door never asks.
+        #[cfg(unix)]
         approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
-            &crate::approval::Settings { timeout_secs: 30 },
-            None,
+            &crate::approval::Settings {
+                timeout_secs: 30,
+                prefer_factor: None,
+            },
+            crate::approval::Helpers::default(),
             dir.path(),
             0,
         )),
+        #[cfg(unix)]
         sheets: Arc::new(crate::approval::sheet::SheetSources::new(
             proxenos_sandbox::SandboxStore::new(pool.clone()),
             Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
@@ -132,6 +151,7 @@ use super::forward::{
 use proptest::strategy::Strategy as _;
 use prost::Message as _;
 use proxenos_audit::AuditQuery;
+#[cfg(unix)]
 use proxenos_sandbox::agent::AgentConnectionSink as _;
 use proxenos_ssh_agent_broker::framing::encode_frame;
 use proxenos_ssh_agent_broker::generators::{
@@ -141,7 +161,28 @@ use proxenos_ssh_agent_broker::identities::{Identity, encode_identities_answer};
 use proxenos_ssh_agent_broker::wire::Writer;
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use tokio::net::UnixListener;
+use std::time::Duration;
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
+
+/// The test's end of one door connection. A socket pair on Unix, where the
+/// doors' streams are sockets; an in-memory duplex on Windows, which has no
+/// socketpair. The driver is generic over the stream, so either drives the
+/// same code.
+#[cfg(unix)]
+type ClientStream = UnixStream;
+#[cfg(windows)]
+type ClientStream = tokio::io::DuplexStream;
+
+/// One connected pair: the client's end and the door's.
+#[cfg(unix)]
+fn stream_pair() -> (ClientStream, UnixStream) {
+    UnixStream::pair().unwrap()
+}
+#[cfg(windows)]
+fn stream_pair() -> (ClientStream, tokio::io::DuplexStream) {
+    tokio::io::duplex(1 << 16)
+}
 
 /// Another key-holding seat, for the K1-behind-K2 cases.
 const OTHER_TARGET: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
@@ -532,10 +573,17 @@ impl DoorRig {
         };
 
         // This seat's OWN agent. It records and refuses: a forwarding door
-        // that ever reached it has already failed.
-        let listener = UnixListener::bind(dir.path().join("upstream.sock")).unwrap();
+        // that ever reached it has already failed. Unix only: on Windows no
+        // local driver exists to reach it (the per-sandbox local door is
+        // Unix-only), so the recorder there stays empty by construction.
         let local_upstream = Arc::new(Mutex::new(Vec::new()));
+        #[cfg(windows)]
+        let upstream_task = tokio::spawn(async {});
+        #[cfg(unix)]
+        let listener = UnixListener::bind(dir.path().join("upstream.sock")).unwrap();
+        #[cfg(unix)]
         let recorded = local_upstream.clone();
+        #[cfg(unix)]
         let upstream_task = tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let recorded = recorded.clone();
@@ -573,7 +621,7 @@ impl DoorRig {
         Self::new(posture, FORWARD_TARGET, FORWARD_TARGET).await
     }
 
-    fn connect(&self) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
+    fn connect(&self) -> (ClientStream, CancellationToken, tokio::task::JoinHandle<()>) {
         self.connect_as(self.scope, self.forward.clone())
     }
 
@@ -581,8 +629,8 @@ impl DoorRig {
         &self,
         scope: AgentScope,
         forward: AgentForwardScope,
-    ) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
-        let (client, socket) = UnixStream::pair().unwrap();
+    ) -> (ClientStream, CancellationToken, tokio::task::JoinHandle<()>) {
+        let (client, socket) = stream_pair();
         let stop = CancellationToken::new();
         let child = stop.clone();
         let doors = self.doors.clone();
@@ -628,8 +676,8 @@ impl DoorRig {
     fn connect_host(
         &self,
         door: Arc<super::host_door::HostDoor>,
-    ) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
-        let (client, socket) = UnixStream::pair().unwrap();
+    ) -> (ClientStream, CancellationToken, tokio::task::JoinHandle<()>) {
+        let (client, socket) = stream_pair();
         let stop = CancellationToken::new();
         let child = stop.clone();
         let doors = self.doors.clone();
@@ -978,7 +1026,7 @@ fn the_capability_denial_has_exactly_one_producer() {
     assert!(sources[0].contains("async fn check_request_capabilities"));
 }
 
-/// The door's four sources with `DOOR_AUTHORED_REASONS`' own declaration cut
+/// The door's six sources with `DOOR_AUTHORED_REASONS`' own declaration cut
 /// out, so a scrape for a reason LITERAL sees only the sites that author one.
 ///
 /// The const necessarily spells all five, and it is a classification, not a
@@ -991,7 +1039,7 @@ fn the_capability_denial_has_exactly_one_producer() {
 /// the relay gate's justification with nothing going red. `agent.rs` stays
 /// FIRST — `the_capability_denial_has_exactly_one_producer` asserts the site
 /// lives in `sources[0]`.
-fn door_sources() -> [String; 5] {
+fn door_sources() -> [String; 6] {
     let forward = include_str!("forward.rs");
     let anchor = concat!("const DOOR_AUTHORED", "_REASONS: &[&str] = &[");
     let (before, rest) = forward
@@ -1010,6 +1058,10 @@ fn door_sources() -> [String; 5] {
         // and authors none; scraped anyway, so a reason literal ever added
         // there is classified like any other.
         include_str!("notice.rs").to_string(),
+        // gortyn/8.1: the upstream client's one dial. It returns io errors
+        // that the doors map to their own reasons, and authors none; scraped
+        // for the same reason as the notice.
+        include_str!("upstream.rs").to_string(),
     ]
 }
 
@@ -1032,7 +1084,7 @@ fn the_scrape_covers_every_source_the_door_is_made_of() {
         .collect();
     assert_eq!(
         modules,
-        ["forward", "host_door", "mesh_forward", "notice"]
+        ["forward", "host_door", "mesh_forward", "notice", "upstream"]
             .into_iter()
             .collect(),
         "a module was added beside the door's; add its file to `door_sources` \
@@ -1194,6 +1246,7 @@ fn the_two_key_holding_reasons_are_authored_by_the_serving_seat() {
 /// because grants are the ENFORCING seat's and this door runs no verdict; it
 /// hands the client the key-holding seat's identities answer byte for byte;
 /// and its rows leave the three local-verdict fields EMPTY.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfiltered() {
     let rig = DoorRig::forwarding(EnforcePosture::On).await;
@@ -2007,6 +2060,7 @@ async fn a_target_equal_to_this_seat_never_dials() {
 /// signing clients holds `AGENT_DRIVEN_LIMIT` streams at the key-holding seat,
 /// below that seat's per-peer bound, and a second door on the same seat still
 /// opens. Un-cap the accept loop and the first door takes all 64.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_saturated_door_leaves_a_second_door_able_to_open() {
     let rig = DoorRig::forwarding(EnforcePosture::Off).await;
@@ -2428,7 +2482,7 @@ async fn a_seat_with_no_owner_refuses_and_creates_no_user() {
         .await
         .unwrap();
     let door = Arc::new(super::host_door::HostDoor::new(FORWARD_TARGET.to_owned()));
-    let (client, socket) = UnixStream::pair().unwrap();
+    let (client, socket) = stream_pair();
     let stop = CancellationToken::new();
     let child = stop.clone();
     let task = tokio::spawn(async move {

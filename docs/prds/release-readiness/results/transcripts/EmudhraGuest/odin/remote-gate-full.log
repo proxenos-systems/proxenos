@@ -1,0 +1,32 @@
+>> stage ~/workspace/proxenos/.claude/worktrees/rr-emudhra-guest-image  ->  odin-dev:fleet/proxenos.upload.1792912286-75991-27930/
+>> gate  scripts/gate.sh (full)  @  odin-dev  (serialized promotion)
+fleet-lock: /tmp/proxenos-fleet.lock.d is held; waiting up to 3600s for the box to come free.
+    holder:   emudhra-s3 windows-guest build
+    host:     odin
+    user:     dustin
+    pid:      3088678
+    started:  2026-10-25T07:11:15Z
+    eta:      2026-10-25T07:51:15Z  (a 40-minute estimate, not a promise)
+    command:  bash assets/windows-guest/build.sh
+    check it: ps -o pid,ppid,lstart,args -p 3088678
+              pgrep -l -g 3088762   (the wrapped command and its process group)
+    a holder whose client vanished (laptop asleep, VPN dropped, ssh killed -9) keeps the lock
+    until its command ends on its own. Its owner can stop it with kill -TERM 3088678:
+    the wrapper stops the whole group, then releases.
+fleet-lock: still waiting — 61s elapsed, 3539s left
+PASS  lockfiles
+PASS  fmt
+PASS  clippy
+PASS  spike (ceremony tools)
+PASS  test (nextest)
+PASS  doctests
+PASS  doc
+PASS  app (clippy desktop) [ci-app container]
+PASS  app (test desktop) [ci-app container]
+PASS  app (doc desktop) [ci-app container]
+PASS  app (bindings drift vs synced tree)
+SKIP  app (frontend): app/node_modules is absent — run 'cd app && bun install' once (platform-neutral: the Mac gate and CI's app job run it)
+INFO  CLAUDE.md 26162 bytes (~12074 tokens; tools/context-footprint/measure.py --claude-md for the monthly cost)
+GATE: PASSED (full)
+Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.
+exit=0

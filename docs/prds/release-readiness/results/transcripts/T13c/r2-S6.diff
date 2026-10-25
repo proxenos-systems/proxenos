@@ -1,0 +1,25 @@
+diff --git a/.claude/r2-pristine/crates/proxenos-kernel/src/recipe_launch.rs b/crates/proxenos-kernel/src/recipe_launch.rs
+index b2e1236f..c77720da 100644
+--- a/.claude/r2-pristine/crates/proxenos-kernel/src/recipe_launch.rs
++++ b/crates/proxenos-kernel/src/recipe_launch.rs
+@@ -676,18 +676,10 @@ pub async fn recipe_launch_until(
+             {
+                 // The stop ends the wait at once, not a poll later, and
+                 // never tries the exec again: no command starts, no row.
+-                Err(SandboxError::NotFound) if stop.is_stopped() => {
+-                    stop.mark_ended();
+-                    break Err(SandboxError::NotFound);
+-                }
+-                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
++                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline && !stop.is_stopped() => {
+                     tokio::select! {
+-                        biased;
+-                        _ = stop.stopped() => {
+-                            stop.mark_ended();
+-                            break Err(SandboxError::NotFound);
+-                        }
+                         _ = tokio::time::sleep(SETUP_READY_POLL) => {}
++                        _ = stop.stopped() => {}
+                     }
+                 }
+                 other => break other,

@@ -36,7 +36,12 @@
 //! - **File-scoped, not directories.** `SE_FILE_OBJECT` accepts a directory,
 //!   but the owner-only DACL here carries no `OICI` inherit flags — applied
 //!   to a directory it would silently break child inheritance. Key *files*
-//!   only; a directory posture would be its own, different SDDL.
+//!   only; the state DIRECTORY's posture is its own SDDL
+//!   ([`crate::owner_only_dir_sddl`], gortyn/phase-8 review W44), written by
+//!   [`create_owner_only_dir`] / [`adopt_owner_only_dir`] and read back for
+//!   [`crate::state_custody`] by [`read_object_security`]. Its rule is exact
+//!   (owner + SYSTEM), unlike [`acl_grants_beyond_owner`]'s, which tolerates
+//!   Administrators on a key file.
 //! - **Non-ACL filesystems fail closed.** On FAT32/exFAT/some SMB shares the
 //!   security calls fail (or synthesize an Everyone DACL); the error/refusal
 //!   propagates — a filesystem that cannot express a DACL cannot protect a
@@ -61,10 +66,15 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
-    GetSecurityDescriptorDacl, LookupAccountSidW, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE,
-    SID_NAME_USE, WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+    LookupAccountSidW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES,
+    SECURITY_DESCRIPTOR_CONTROL, SECURITY_MAX_SID_SIZE, SID_NAME_USE, WELL_KNOWN_SID_TYPE,
+    WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
+use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+
+use crate::dir_custody::{DaclEntry, ObjectSecurity, owner_only_dir_sddl};
 
 /// SDDL revision passed to `ConvertStringSecurityDescriptorToSecurityDescriptorW`
 /// (the `pipe_security.rs` twin — private there, redeclared rather than coupled).
@@ -246,6 +256,24 @@ fn owner_only_sddl(owner_sid: &str) -> String {
 /// `D:NO_ACCESS_CONTROL` sddl yields a null DACL pointer, passed through
 /// deliberately (assigning a NULL DACL = unrestricted — the tests use it).
 fn parse_sddl_dacl(sddl: &str) -> io::Result<(LocalFreeGuard, *const ACL)> {
+    let guard = parse_sddl(sddl)?;
+    let sd: PSECURITY_DESCRIPTOR = guard.0;
+    let mut present: BOOL = 0;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut defaulted: BOOL = 0;
+    // SAFETY: `sd` is the valid descriptor parsed above; the out-params are
+    // writable locals. `dacl` (possibly null) points INTO `sd` — the guard
+    // keeps it alive. BOOL + GetLastError idiom.
+    let ok = unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((guard, dacl as *const ACL))
+}
+
+/// Parse `sddl` into an owned self-relative security descriptor (the guard
+/// owns it; its `.0` is the `PSECURITY_DESCRIPTOR`).
+fn parse_sddl(sddl: &str) -> io::Result<LocalFreeGuard> {
     let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: `wide` is a valid NUL-terminated UTF-16 buffer alive for the
@@ -263,18 +291,7 @@ fn parse_sddl_dacl(sddl: &str) -> io::Result<(LocalFreeGuard, *const ACL)> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    let guard = LocalFreeGuard(sd);
-    let mut present: BOOL = 0;
-    let mut dacl: *mut ACL = std::ptr::null_mut();
-    let mut defaulted: BOOL = 0;
-    // SAFETY: `sd` is the valid descriptor parsed above; the out-params are
-    // writable locals. `dacl` (possibly null) points INTO `sd` — the guard
-    // keeps it alive. BOOL + GetLastError idiom.
-    let ok = unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((guard, dacl as *const ACL))
+    Ok(LocalFreeGuard(sd))
 }
 
 /// The file's owner SID as its `S-1-…` string, queried by name.
@@ -474,6 +491,24 @@ pub fn set_owner_only_acl(path: &Path) -> io::Result<()> {
 /// `path` (including [`acl_grants_beyond_owner`]) fail with a sharing
 /// violation; check custody after the handle is dropped.
 pub fn create_owner_only_file(path: &Path) -> io::Result<File> {
+    create_protected_file(path, None)
+}
+
+/// Create `path` as [`create_owner_only_file`] does, but granting this
+/// daemon's ACCOUNT and SYSTEM rather than the file's OWNER and SYSTEM (Astra
+/// review A8-02): the posture [`read_trusted_file_and_dir`]'s rule admits,
+/// for a file proxd writes and later trusts (`ssh\host-pins`). The two differ
+/// only for an elevated proxd: its files are owned by
+/// `BUILTIN\Administrators` (the elevated token's default owner), which
+/// [`create_owner_only_file`] would then grant, and the rule refuses.
+pub fn create_custody_file(path: &Path) -> io::Result<File> {
+    let account = crate::current_process_user_sid()?;
+    create_protected_file(path, Some(&account))
+}
+
+/// [`create_owner_only_file`] and [`create_custody_file`]: the DACL grants
+/// `grantee`, or the file's owner when `None`, and SYSTEM.
+fn create_protected_file(path: &Path, grantee: Option<&str>) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     // `write(true)` satisfies std's create_new validation; `access_mode`
     // then replaces the derived mask verbatim, so it must re-request the
@@ -486,7 +521,7 @@ pub fn create_owner_only_file(path: &Path) -> io::Result<File> {
         .share_mode(0)
         .access_mode(FILE_GENERIC_WRITE | WRITE_DAC)
         .open(path)?;
-    match set_owner_only_acl_on_handle(&file) {
+    match set_owner_only_acl_on_handle(&file, grantee) {
         Ok(()) => Ok(file),
         Err(e) => {
             // Close before removing (share_mode(0) blocks even our own
@@ -499,33 +534,39 @@ pub fn create_owner_only_file(path: &Path) -> io::Result<File> {
 }
 
 /// The handle-based half of [`create_owner_only_file`]: read the owner off
-/// the handle, apply the protected owner-only DACL through the same handle.
-fn set_owner_only_acl_on_handle(file: &File) -> io::Result<()> {
+/// the handle (unless `grantee` names the SID to grant instead), apply the
+/// protected DACL granting it and SYSTEM through the same handle.
+fn set_owner_only_acl_on_handle(file: &File, grantee: Option<&str>) -> io::Result<()> {
     let handle = file.as_raw_handle() as HANDLE;
-    let mut owner: PSID = std::ptr::null_mut();
-    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: `handle` is a live file handle with READ_CONTROL (see the open
-    // mask in the caller); out-params are writable locals. WIN32_ERROR-return
-    // idiom: nothing is allocated on failure; on success `owner` points INTO
-    // `sd`, owned by the named guard.
-    let rc = unsafe {
-        GetSecurityInfo(
-            handle,
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut sd,
-        )
+    let grantee = match grantee {
+        Some(sid) => sid.to_string(),
+        None => {
+            let mut owner: PSID = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            // SAFETY: `handle` is a live file handle with READ_CONTROL (see
+            // the open mask in the caller); out-params are writable locals.
+            // WIN32_ERROR-return idiom: nothing is allocated on failure; on
+            // success `owner` points INTO `sd`, owned by the named guard.
+            let rc = unsafe {
+                GetSecurityInfo(
+                    handle,
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION,
+                    &mut owner,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut sd,
+                )
+            };
+            if rc != ERROR_SUCCESS {
+                return Err(io::Error::from_raw_os_error(rc as i32));
+            }
+            let _sd = LocalFreeGuard(sd);
+            sid_string(owner)?
+        }
     };
-    if rc != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(rc as i32));
-    }
-    let _sd = LocalFreeGuard(sd);
-    let owner_str = sid_string(owner)?;
-    let (_guard, dacl) = parse_sddl_dacl(&owner_only_sddl(&owner_str))?;
+    let (_guard, dacl) = parse_sddl_dacl(&owner_only_sddl(&grantee))?;
     // SAFETY: `handle` is live and carries WRITE_DAC (the open mask); `dacl`
     // points into `_guard`'s descriptor, alive past the call. WIN32_ERROR-
     // return idiom.
@@ -535,6 +576,444 @@ fn set_owner_only_acl_on_handle(file: &File) -> io::Result<()> {
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    Ok(())
+}
+
+/// One [`read_object_security`]: the owner and DACL in
+/// [`crate::state_custody`]'s terms, plus what a refusal needs to name a
+/// principal. Account names are NOT looked up by the read (review #667 #14:
+/// `LookupAccountSidW` can be a domain round trip per entry, and a passing
+/// read never shows a name); [`Self::describe`] renders them on the refusal
+/// path, from the SIDs inside the descriptor this value keeps alive. Not
+/// `Send`: it holds pointers into that descriptor.
+pub struct SecurityRead {
+    security: ObjectSecurity,
+    /// The owner and each allow entry's SID: its string and the SID itself,
+    /// inside `_sd`.
+    sids: Vec<(String, PSID)>,
+    /// The descriptor the `sids` point into; dropped (freed) last, with the
+    /// value.
+    _sd: LocalFreeGuard,
+}
+
+impl SecurityRead {
+    /// The owner and DACL as read.
+    pub fn security(&self) -> &ObjectSecurity {
+        &self.security
+    }
+
+    /// `violation` as the refusal states it, each SID it names rendered
+    /// `NAME (SID)` when it is one of this read's and its name resolves, the
+    /// bare SID otherwise (a SID the DACL lacks, such as a missing SYSTEM
+    /// entry). The text the eager read produced.
+    pub fn describe(&self, violation: &crate::CustodyViolation) -> String {
+        violation.describe(
+            |wanted| match self.sids.iter().find(|(sid, _)| sid == wanted) {
+                Some((_, psid)) => render_sid(*psid),
+                None => wanted.to_string(),
+            },
+        )
+    }
+}
+
+/// `path`'s owner and DACL in [`crate::state_custody`]'s terms, read by name
+/// (gortyn/phase-8 review W44): the owner's SID, whether the DACL is protected
+/// (`SE_DACL_PROTECTED`), and each entry — an allow entry with its SID string
+/// and ACE flags (the directory rule reads `OI` / `CI`), a deny entry typed
+/// only, any other ACE type by number (its SID is not located — the same
+/// fail-closed reading as [`acl_grants_beyond_owner`]). A NULL DACL reads as
+/// `dacl: None`. No account name is looked up here (see [`SecurityRead`]).
+pub fn read_object_security(path: &Path) -> io::Result<SecurityRead> {
+    let wide = wide_path(path);
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: as `acl_grants_beyond_owner`'s read: `wide` is NUL-terminated
+    // and alive for the call; the out-params are writable locals; nothing is
+    // allocated on failure (WIN32_ERROR-return idiom); on success `owner` and
+    // `dacl` point INTO `sd`, owned by the guard below, which the returned
+    // `SecurityRead` keeps alive with every SID pointer taken from it.
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    // SAFETY: the call succeeded, so `sd` is the descriptor it allocated and
+    // `owner` and `dacl` point into it (`dacl` null for a NULL DACL).
+    unsafe { security_read(sd, owner, dacl) }
+}
+
+/// The owner and DACL of the object `file` opened, read off that handle
+/// rather than by name (gortyn/phase-8 Astra review A8-01), in
+/// [`read_object_security`]'s terms. `file` must carry `READ_CONTROL`, which
+/// a std read open does (`GENERIC_READ` includes it).
+fn read_handle_security(file: &File) -> io::Result<SecurityRead> {
+    let handle = file.as_raw_handle() as HANDLE;
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `handle` is the live handle `file` owns, borrowed for the call;
+    // the out-params are writable locals; nothing is allocated on failure
+    // (WIN32_ERROR-return idiom); on success `owner` and `dacl` point INTO
+    // `sd`, which `security_read` takes ownership of.
+    let rc = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    // SAFETY: as `read_object_security`'s: the call succeeded, so `sd` is the
+    // descriptor it allocated and `owner` and `dacl` point into it.
+    unsafe { security_read(sd, owner, dacl) }
+}
+
+/// The half [`read_object_security`] and [`read_handle_security`] share: the
+/// descriptor's protection flag, the owner and each DACL entry.
+///
+/// # Safety
+///
+/// `sd` is a `LocalAlloc`'d self-relative descriptor this call takes
+/// ownership of (freed when the returned read drops, or before an error
+/// returns), and `owner` and `dacl` point into it; `dacl` may be null (a NULL
+/// DACL).
+unsafe fn security_read(
+    sd: PSECURITY_DESCRIPTOR,
+    owner: PSID,
+    dacl: *mut ACL,
+) -> io::Result<SecurityRead> {
+    let guard = LocalFreeGuard(sd);
+    let mut control: SECURITY_DESCRIPTOR_CONTROL = 0;
+    let mut revision: u32 = 0;
+    // SAFETY: `sd` is the valid self-relative descriptor just returned, alive
+    // via `guard`; `control` and `revision` are writable locals. Review #667
+    // #4: the directory rule needs `SE_DACL_PROTECTED`. BOOL + GetLastError
+    // idiom.
+    let ok = unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let owner_sid = sid_string(owner)?;
+    let mut sids = vec![(owner_sid.clone(), owner)];
+    let protected = control & SE_DACL_PROTECTED != 0;
+    if dacl.is_null() {
+        return Ok(SecurityRead {
+            security: ObjectSecurity {
+                owner_sid,
+                protected,
+                dacl: None,
+            },
+            sids,
+            _sd: guard,
+        });
+    }
+
+    let mut info = ACL_SIZE_INFORMATION {
+        AceCount: 0,
+        AclBytesInUse: 0,
+        AclBytesFree: 0,
+    };
+    // SAFETY: `dacl` is non-null (checked above) and points into the live
+    // `sd`; `info` is a writable ACL_SIZE_INFORMATION sized by size_of. BOOL
+    // + GetLastError idiom.
+    let ok = unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut info).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut entries = Vec::with_capacity(info.AceCount as usize);
+    for i in 0..info.AceCount {
+        let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `i < AceCount` per the size query above; on success `ace`
+        // points to a kernel-validated ACE inside `dacl` (alive via `guard`).
+        // BOOL + GetLastError idiom.
+        let ok = unsafe { GetAce(dacl, i, &mut ace) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: every ACE begins with an ACE_HEADER, a fixed 4-byte `Copy`
+        // struct ({AceType, AceFlags, AceSize}): copying the header alone
+        // reads only those bytes (unlike an ACE struct copy, which would cut
+        // its variable-length SID).
+        let header = unsafe { *(ace as *const ACE_HEADER) };
+        entries.push(match header.AceType {
+            ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {
+                // SAFETY: types 0 and 9 share ACCESS_ALLOWED_ACE's layout
+                // ({Header, Mask, SidStart}); `SidStart`'s ADDRESS is taken
+                // through the raw pointer, never via a struct copy (see
+                // `acl_grants_beyond_owner`), so the variable-length SID is
+                // read in place inside `guard`'s descriptor.
+                let sid =
+                    unsafe { &raw const (*(ace as *const ACCESS_ALLOWED_ACE)).SidStart } as PSID;
+                let sid_str = sid_string(sid)?;
+                sids.push((sid_str.clone(), sid));
+                DaclEntry::Allow {
+                    sid: sid_str,
+                    flags: header.AceFlags,
+                }
+            }
+            ACCESS_DENIED_ACE_TYPE
+            | ACCESS_DENIED_OBJECT_ACE_TYPE
+            | ACCESS_DENIED_CALLBACK_ACE_TYPE
+            | ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE => DaclEntry::Deny,
+            other => DaclEntry::Other(other),
+        });
+    }
+    Ok(SecurityRead {
+        security: ObjectSecurity {
+            owner_sid,
+            protected,
+            dacl: Some(entries),
+        },
+        sids,
+        _sd: guard,
+    })
+}
+
+/// Read `path` whole through ONE handle, trusting it only when the custody
+/// rule admits the file that handle opened (gortyn/phase-8 Astra review
+/// A8-01): the owner and DACL are read off the handle and judged by
+/// [`crate::state_custody`]'s [`crate::StateObject::File`] rule, then the bytes
+/// are read from the same handle. A by-name check beside a by-name read is two
+/// opens: a file another account could change, or remove once read, between
+/// them is judged on one object and consumed from another.
+///
+/// An absent file is the open's own `NotFound`, passed through unchanged (the
+/// caller's absent arm). A file the rule refuses, or whose owner and DACL
+/// cannot be read, is a [`crate::CustodyRefusal`] (kind `PermissionDenied`).
+/// Any other failure is the open's or the read's own error, and once the file
+/// is open never `NotFound`: only a file the open did not find is absent.
+///
+/// For a file directly in the state directory (`config.toml`): the directory
+/// is `Store::open`'s to judge, by the stricter directory rule.
+pub fn read_trusted_file(path: &Path) -> io::Result<Vec<u8>> {
+    read_in_custody(path, false)
+}
+
+/// [`read_trusted_file`], and the directory holding the file judged too, by
+/// [`crate::trusted_file_custody`] (Astra review A8-02): for the mesh root,
+/// snapshot and grant set and the SSH host pins, wherever a config key puts
+/// them. The directory's owner and DACL are read by name after the file is
+/// open. A file the open does not find is absent (`NotFound`) only when its
+/// directory is absent too or passes [`crate::absent_file_custody`]: an
+/// account that could delete a file in custody there is refused like one
+/// that could swap it.
+pub fn read_trusted_file_and_dir(path: &Path) -> io::Result<Vec<u8>> {
+    read_in_custody(path, true)
+}
+
+/// An error raised after the file was found: never `NotFound`, which only
+/// the open of an absent file may return.
+fn not_absent(e: io::Error) -> io::Error {
+    if e.kind() == io::ErrorKind::NotFound {
+        io::Error::other(e)
+    } else {
+        e
+    }
+}
+
+/// The directory a trusted file is judged in: its parent, `.` for a bare
+/// name; none for a path with no parent (a root), which refuses.
+fn containing_dir(path: &Path) -> Option<&Path> {
+    match path.parent() {
+        Some(dir) if dir.as_os_str().is_empty() => Some(Path::new(".")),
+        other => other,
+    }
+}
+
+/// [`read_trusted_file`] and [`read_trusted_file_and_dir`].
+fn read_in_custody(path: &Path, directory: bool) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    // std's default sharing: a courier's copy or rename-over, or the app's
+    // write, is never blocked by a read (the Astra delta backed out a
+    // READ-only share). `config.toml`'s read: an absent file is absent; the
+    // state directory is `Store::open`'s to judge.
+    let opened = match File::open(path) {
+        Err(absent) if absent.kind() == io::ErrorKind::NotFound && !directory => {
+            return Err(absent);
+        }
+        other => other,
+    };
+    let account = crate::current_process_user_sid().map_err(not_absent)?;
+    let refused = |object: &Path, found: String| crate::CustodyRefusal {
+        path: object.to_path_buf(),
+        found,
+        account: account.clone(),
+    };
+    let dir = match directory.then(|| containing_dir(path)) {
+        None => None,
+        Some(Some(dir)) => Some(dir),
+        Some(None) => {
+            return Err(refused(path, "it has no directory to judge".to_string()).into());
+        }
+    };
+    // One absent path per reader: `config.toml`'s returned above; this arm
+    // is the directory-judging reader's.
+    let mut file = match (opened, dir) {
+        (Ok(file), _) => file,
+        (Err(absent), Some(dir)) if absent.kind() == io::ErrorKind::NotFound => {
+            // Absent only beside the FIRST EXISTING directory above it, judged
+            // by the file rule: whoever could delete the file, or a directory
+            // holding it, must not make it read as absent.
+            for judged in dir.ancestors() {
+                let judged = if judged.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    judged
+                };
+                let judged_read = match read_object_security(judged) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => {
+                        return Err(refused(
+                            judged,
+                            format!(
+                                "its owner and DACL could not be read ({e}), so the file below \
+                                 it is not known to be absent"
+                            ),
+                        )
+                        .into());
+                    }
+                    Ok(judged_read) => judged_read,
+                };
+                return match crate::absent_file_custody(Some(judged_read.security()), &account) {
+                    Ok(()) => Err(absent),
+                    Err(violation) => Err(refused(judged, judged_read.describe(&violation)).into()),
+                };
+            }
+            return Err(refused(path, "no directory above it exists to judge".to_string()).into());
+        }
+        (Err(e), _) => return Err(e),
+    };
+    let read = read_handle_security(&file).map_err(|e| {
+        refused(
+            path,
+            format!("its owner and DACL could not be read off the handle that opened it ({e})"),
+        )
+    })?;
+    if let Some(dir) = dir {
+        let dir_read = read_object_security(dir).map_err(|e| {
+            refused(
+                dir,
+                format!("its owner and DACL could not be read ({e}), so the file in it is not"),
+            )
+        })?;
+        crate::trusted_file_custody(dir_read.security(), read.security(), &account).map_err(
+            |(object, violation)| match object {
+                crate::TrustedObject::Directory => refused(dir, dir_read.describe(&violation)),
+                crate::TrustedObject::File => refused(path, read.describe(&violation)),
+            },
+        )?;
+    } else {
+        crate::state_custody(read.security(), &account, crate::StateObject::File)
+            .map_err(|violation| refused(path, read.describe(&violation)))?;
+    }
+    drop(read);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(not_absent)?;
+    Ok(bytes)
+}
+
+/// Create the directory `path` (its parent must exist) owned by `owner_sid`
+/// and carrying [`crate::owner_only_dir_sddl`]'s protected, inheritable
+/// owner + SYSTEM DACL **from the moment it exists** — the descriptor is
+/// `CreateDirectoryW`'s own, so there is no window under an inherited ACL
+/// (the [`create_owner_only_file`] posture, for a directory). An existing
+/// `path` fails `AlreadyExists`. `owner_sid` must be one the caller's token
+/// may assign as owner: its own user SID always is.
+pub fn create_owner_only_dir(path: &Path, owner_sid: &str) -> io::Result<()> {
+    let sd = parse_sddl(&owner_only_dir_sddl(owner_sid))?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: 0,
+    };
+    let wide = wide_path(path);
+    // SAFETY: `wide` is NUL-terminated and alive for the call; `attributes`
+    // points at `sd`'s descriptor, alive past the call (named guard, scope
+    // end); the kernel copies the descriptor into the new directory. BOOL +
+    // GetLastError idiom.
+    let ok = unsafe { CreateDirectoryW(wide.as_ptr(), &attributes) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Re-own the EXISTING directory `path` to `owner_sid` and replace its DACL
+/// with [`crate::owner_only_dir_sddl`]'s (protected: every inherited entry is
+/// dropped). For the one directory [`crate::state_dir_adoptable`] admits — an
+/// empty one only the daemon's account and the OS could have touched; never a
+/// migration of a populated one (the operator's, by hand).
+pub fn adopt_owner_only_dir(path: &Path, owner_sid: &str) -> io::Result<()> {
+    let sd = parse_sddl(&owner_only_dir_sddl(owner_sid))?;
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut owner_defaulted: BOOL = 0;
+    // SAFETY: `sd.0` is the valid descriptor parsed above; the out-params are
+    // writable locals; `owner` points INTO `sd`, kept alive by the guard past
+    // the set below. BOOL + GetLastError idiom.
+    let ok = unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut owner_defaulted) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut present: BOOL = 0;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut dacl_defaulted: BOOL = 0;
+    // SAFETY: as above; `dacl` points INTO `sd`.
+    let ok =
+        unsafe { GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut dacl_defaulted) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if owner.is_null() || dacl.is_null() {
+        return Err(io::Error::other(
+            "the owner-only directory descriptor parsed without an owner or a DACL",
+        ));
+    }
+    let wide = wide_path(path);
+    // SAFETY: `wide` is NUL-terminated and alive for the call; `owner` and
+    // `dacl` point into `sd`'s descriptor, alive past the call. PROTECTED
+    // drops the inherited entries so the explicit DACL is the whole story.
+    // WIN32_ERROR-return idiom.
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION
+                | DACL_SECURITY_INFORMATION
+                | PROTECTED_DACL_SECURITY_INFORMATION,
+            owner,
             std::ptr::null_mut(),
             dacl,
             std::ptr::null(),
@@ -672,9 +1151,351 @@ mod tests {
         assert_eq!(acl_grants_beyond_owner(&path).unwrap(), None);
     }
 
+    /// W44, the create posture: a directory `create_owner_only_dir` made reads
+    /// back owned by this account, protected, with exactly this account and
+    /// SYSTEM, each inherited by files and subfolders (review #667 #4), and a
+    /// file created inside inherits the same two entries (`OICI`).
+    #[test]
+    fn a_created_state_dir_is_owner_and_system_and_its_children_inherit() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        let read = read_object_security(&dir).unwrap();
+        let read = read.security();
+        assert_eq!(
+            crate::state_custody(read, &sid, crate::StateObject::Directory),
+            Ok(()),
+            "{read:?}"
+        );
+        assert!(read.protected, "{read:?}");
+        let allowed: Vec<(&str, u8)> = read
+            .dacl
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                DaclEntry::Allow { sid, flags } => Some((sid.as_str(), *flags)),
+                _ => None,
+            })
+            .collect();
+        let oici = crate::OBJECT_INHERIT_ACE | crate::CONTAINER_INHERIT_ACE;
+        assert_eq!(
+            allowed,
+            [(sid.as_str(), oici), (crate::LOCAL_SYSTEM_SID, oici)],
+            "exactly the two, in order, each OICI"
+        );
+        std::fs::write(dir.join("state.db"), b"x").unwrap();
+        let child = read_object_security(&dir.join("state.db")).unwrap();
+        assert_eq!(
+            crate::state_custody(child.security(), &sid, crate::StateObject::File),
+            Ok(()),
+            "{:?}",
+            child.security()
+        );
+        // An existing path is not re-created.
+        assert_eq!(
+            create_owner_only_dir(&dir, &sid).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+    }
+
+    /// W44, the refusal: one extra allow entry on the state directory — here
+    /// Everyone, inheritable — fails custody by its SID, and the refusal
+    /// renders it `NAME (S-1-1-0)`: the name is looked up on this path only
+    /// (review #667 #14), and the text is the eager read's.
+    #[test]
+    fn an_extra_entry_on_a_state_dir_fails_custody_by_name() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        apply_sddl(
+            &dir,
+            &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FR;;;WD)"),
+        );
+        let read = read_object_security(&dir).unwrap();
+        let violation = crate::state_custody(read.security(), &sid, crate::StateObject::Directory)
+            .expect_err("Everyone's grant refuses");
+        assert_eq!(violation, crate::CustodyViolation::Grant("S-1-1-0".into()));
+        let text = read.describe(&violation);
+        // Everyone always resolves; its name is locale-dependent, its SID not.
+        assert!(
+            text.starts_with("its DACL grants ")
+                && text.ends_with(" (S-1-1-0)")
+                && text.len() > "its DACL grants  (S-1-1-0)".len(),
+            "{text}"
+        );
+    }
+
+    /// Review #667 #4: a hand migration that grants the two WITHOUT `(OI)(CI)`
+    /// fails custody, naming the account whose entry does not inherit.
+    #[test]
+    fn a_state_dir_granting_the_two_without_inheritance_fails_custody() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        apply_sddl(&dir, &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)"));
+        let read = read_object_security(&dir).unwrap();
+        assert_eq!(
+            crate::state_custody(read.security(), &sid, crate::StateObject::Directory),
+            Err(crate::CustodyViolation::NotInherited(sid.clone()))
+        );
+    }
+
+    /// Astra review A8-05, the read's half: the OS hands the no-propagate
+    /// flag through, so entries that stop at the direct children
+    /// (`(OI)(CI)(NP)`) fail custody, naming the account first.
+    #[test]
+    fn a_state_dir_whose_two_entries_do_not_propagate_fails_custody() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        apply_sddl(&dir, &format!("D:P(A;OICINP;FA;;;{sid})(A;OICINP;FA;;;SY)"));
+        let read = read_object_security(&dir).unwrap();
+        assert_eq!(
+            crate::state_custody(read.security(), &sid, crate::StateObject::Directory),
+            Err(crate::CustodyViolation::NotInherited(sid.clone()))
+        );
+    }
+
+    /// W44, adoption: an existing empty directory (inheriting whatever its
+    /// parent grants) is re-owned and protected, and then passes custody.
+    #[test]
+    fn an_adopted_dir_is_owner_and_system() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        std::fs::create_dir(&dir).unwrap();
+        adopt_owner_only_dir(&dir, &sid).unwrap();
+        let read = read_object_security(&dir).unwrap();
+        assert_eq!(
+            crate::state_custody(read.security(), &sid, crate::StateObject::Directory),
+            Ok(()),
+            "{:?}",
+            read.security()
+        );
+    }
+
     #[test]
     fn missing_file_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         assert!(acl_grants_beyond_owner(&dir.path().join("absent")).is_err());
+    }
+
+    /// Astra review A8-01, the reader: in a directory in custody, a file that
+    /// inherits the two entries reads back whole; the same file granting
+    /// Everyone is a custody refusal (never `NotFound`) naming it by SID, its
+    /// bytes unread; an absent file is the open's own `NotFound`, no refusal.
+    #[test]
+    fn read_trusted_file_reads_an_inherited_file_and_refuses_one_granting_another() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        create_owner_only_dir(&dir, &sid).unwrap();
+        let file = dir.join("config.toml");
+        std::fs::write(&file, b"log_level = \"debug\"\n").unwrap();
+        assert_eq!(
+            read_trusted_file(&file).unwrap(),
+            b"log_level = \"debug\"\n"
+        );
+
+        apply_sddl(
+            &file,
+            &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FR;;;WD)"),
+        );
+        let refused = read_trusted_file(&file).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, file);
+        assert!(
+            refusal.found.starts_with("its DACL grants ") && refusal.found.ends_with(" (S-1-1-0)"),
+            "{}",
+            refusal.found
+        );
+
+        let absent = read_trusted_file(&dir.join("absent.toml")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound);
+        assert!(crate::custody_refusal(&absent).is_none());
+    }
+
+    /// Astra review A8-02, the reader with its directory: a file in an
+    /// inherited `mesh\` under a state directory in custody reads back; a
+    /// non-inheriting grant to Everyone on `mesh\` alone (the file untouched)
+    /// refuses, naming the DIRECTORY; the same on the file names the file. An
+    /// absent file, or an absent `mesh\`, is the open's `NotFound`.
+    #[test]
+    fn read_trusted_file_and_dir_judges_the_directory_holding_the_file() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let absent =
+            read_trusted_file_and_dir(&state.join("mesh").join("snapshot.bin")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "no mesh dir");
+        let mesh = state.join("mesh");
+        std::fs::create_dir(&mesh).unwrap();
+        let file = mesh.join("snapshot.bin");
+        std::fs::write(&file, b"snapshot").unwrap();
+        assert_eq!(read_trusted_file_and_dir(&file).unwrap(), b"snapshot");
+        let absent = read_trusted_file_and_dir(&mesh.join("grant-set.bin")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "no grant set");
+        assert!(crate::custody_refusal(&absent).is_none());
+
+        let status = std::process::Command::new("icacls")
+            .arg(&mesh)
+            .args(["/grant", "*S-1-1-0:(W)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let file_read = read_object_security(&file).unwrap();
+        assert_eq!(
+            crate::state_custody(file_read.security(), &sid, crate::StateObject::File),
+            Ok(()),
+            "INSTRUMENT: the grant reached the directory only"
+        );
+        drop(file_read);
+        let refused = read_trusted_file_and_dir(&file).unwrap_err();
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, mesh, "the directory is named");
+        assert!(refusal.found.ends_with(" (S-1-1-0)"), "{}", refusal.found);
+        // The file-only read does not judge the directory (config.toml's).
+        assert_eq!(read_trusted_file(&file).unwrap(), b"snapshot");
+
+        let status = std::process::Command::new("icacls")
+            .arg(&mesh)
+            .args(["/remove:g", "*S-1-1-0"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /remove:g");
+        apply_sddl(
+            &file,
+            &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FR;;;BA)"),
+        );
+        let refused = read_trusted_file_and_dir(&file).unwrap_err();
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, file, "the file is named");
+        assert!(
+            refusal.found.ends_with(" (S-1-5-32-544)"),
+            "{}",
+            refusal.found
+        );
+    }
+
+    /// Astra review A8-02, the delete half: a file the open does not find, in
+    /// a directory granting Everyone, is a custody refusal naming the
+    /// DIRECTORY (an account that could delete a file in custody there must
+    /// not make it read as absent); in a clean directory, or with no
+    /// directory at all, it is `NotFound`. `config.toml`'s file-only read
+    /// still takes an absent file as absent (its directory is the store's).
+    #[test]
+    fn an_absent_file_in_a_directory_granting_another_principal_is_refused() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let ssh = state.join("ssh");
+        let pins = ssh.join("host-pins");
+        let absent = read_trusted_file_and_dir(&pins).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "no ssh dir");
+        std::fs::create_dir(&ssh).unwrap();
+        let absent = read_trusted_file_and_dir(&pins).unwrap_err();
+        assert_eq!(
+            absent.kind(),
+            std::io::ErrorKind::NotFound,
+            "a clean ssh dir"
+        );
+        assert!(crate::custody_refusal(&absent).is_none());
+
+        let status = std::process::Command::new("icacls")
+            .arg(&ssh)
+            .args(["/grant", "*S-1-1-0:(M)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let refused = read_trusted_file_and_dir(&pins).unwrap_err();
+        assert_ne!(refused.kind(), std::io::ErrorKind::NotFound);
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, ssh, "the directory is named");
+        assert!(refusal.found.ends_with(" (S-1-1-0)"), "{}", refusal.found);
+        let absent = read_trusted_file(&ssh.join("config.toml")).unwrap_err();
+        assert_eq!(
+            absent.kind(),
+            std::io::ErrorKind::NotFound,
+            "file-only read"
+        );
+    }
+
+    /// Astra pre-check, the ancestors: a file whose directory is gone too is
+    /// judged against the FIRST EXISTING directory above it. Under a state
+    /// directory in custody that is absent (`NotFound`); under a directory
+    /// granting Everyone (a redirect whose parent another account deleted)
+    /// it refuses, naming that directory.
+    #[test]
+    fn an_absent_file_and_parent_are_judged_by_the_first_existing_ancestor() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let absent =
+            read_trusted_file_and_dir(&state.join("gone").join("snapshot.bin")).unwrap_err();
+        assert_eq!(absent.kind(), std::io::ErrorKind::NotFound, "in custody");
+        let loose = state.join("redirect");
+        std::fs::create_dir(&loose).unwrap();
+        let status = std::process::Command::new("icacls")
+            .arg(&loose)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(M)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let refused =
+            read_trusted_file_and_dir(&loose.join("gone").join("snapshot.bin")).unwrap_err();
+        let refusal = crate::custody_refusal(&refused).expect("a custody refusal");
+        assert_eq!(refusal.path, loose, "the first existing ancestor is named");
+        assert!(refusal.found.ends_with(" (S-1-1-0)"), "{}", refusal.found);
+    }
+
+    /// Astra review A8-02, the writer: a file `create_custody_file` made in a
+    /// directory in custody grants exactly this account and SYSTEM, and reads
+    /// back through the directory-judging read. (It differs from
+    /// `create_owner_only_file` only when elevated, where the owner is
+    /// Administrators: that half waits for an elevated run.)
+    #[test]
+    fn a_custody_file_grants_the_account_and_system_and_reads_back() {
+        let sid = crate::current_process_user_sid().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        create_owner_only_dir(&state, &sid).unwrap();
+        let ssh = state.join("ssh");
+        std::fs::create_dir(&ssh).unwrap();
+        let path = ssh.join("host-pins");
+        let mut f = create_custody_file(&path).unwrap();
+        f.write_all(b"pins").unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        let read = read_object_security(&path).unwrap();
+        let allowed: Vec<&str> = read
+            .security()
+            .dacl
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                DaclEntry::Allow { sid, .. } => Some(sid.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(allowed, [sid.as_str(), crate::LOCAL_SYSTEM_SID]);
+        assert!(read.security().protected);
+        drop(read);
+        assert_eq!(read_trusted_file_and_dir(&path).unwrap(), b"pins");
+        assert_eq!(
+            create_custody_file(&path).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
     }
 }

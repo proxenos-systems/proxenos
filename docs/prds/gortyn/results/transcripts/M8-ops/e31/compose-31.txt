@@ -1,0 +1,31 @@
+# (c)/(d) expire at 1793304447 (2026-10-29T20:07:27Z)
+# compose e31 / seq 13 — 2026-10-22T20:07:27Z; N=1792699647; tools @ main b63e7072 (pinned binary); seq12 manifest sha dd4df0a22fed735586e218e29d057be6b48669a4b434065b1d4e9ea5575576a7
+allowance "touch-odin-dev-github-finite-1": ssh-signing, human in loop, 6 uses, window 1792699647 → 1797790465; wrote /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-1.json (8 record(s)) — compose the ceremony with compose-request --grants /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-1.json
+allowance "touch-mac-dev-github-finite-2": ssh-signing, human in loop, 6 uses, window 1792699647 → 1797790465; wrote /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-2.json (9 record(s)) — compose the ceremony with compose-request --grants /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-2.json
+/Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin: epoch 30, 5 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin: installed grant seq 12, 8 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 11 record(s), installed_seq floor 12, 7 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (1 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/seq13-ops/ceremony/request-31.json (version 5, installed_epoch 30, 5 existing, 0 new, 1 relays, grants replace(11 records), fresh ceremony_id)
+## hashes
+d63c99d7f7bc9c599cfc5ddf72cd1f7939169343d31de3b99077b13cd3bce53f  /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-0.json
+1e7d0fa8ce60fcfbea10f52fd851ea4813d93a901ea2dc390ce935c31b2aa8dc  /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-1.json
+29e9e3b91eb3e7df66f80e31d2bb6049faa044ecf4ece1b06eed898d74bae051  /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-2.json
+fd5e28e5cfbf5d877471059535c0dd91c449c6260bb75b68677e21af0c94fc0c  /Users/dustin/grant-evidence/seq13-ops/ceremony/grants-seq13.json
+95f9fe5e53d9c517c05c27c96ae344d32102f9282f3d7dda6f3dfb706743fb4e  /Users/dustin/grant-evidence/seq13-ops/ceremony/request-31.json
+## carried unchanged? (seq-12 records minus DROP_IDS)
+carried: identical (7)
+## dropped by omission
+["touch-mac-dev-github-finite-1"]
+## added
+{"binding":{"allow_self_requester":true,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM","SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"],"key_fingerprints":["SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo"],"kinds":["userauth"],"requester_device_uuids":[],"sshsig_namespaces":[],"users":["git"]},"class":"ssh-signing","expires_at_unix":1797790465,"grant_id":"touch-odin-dev-github-finite-1","human_in_loop":true,"not_before_unix":1792699647,"seat_device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","subject_user":"6cf85aeb-3efc-4d99-abde-856d3fdbe4de","use_count":6}
+{"binding":{"allow_self_requester":true,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM","SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"],"key_fingerprints":["SHA256:GtSwEbzzFUo2hjCvwS15dvhIR5688s2frlTSWR6BIT8"],"kinds":["userauth"],"requester_device_uuids":[],"sshsig_namespaces":[],"users":["git"]},"class":"ssh-signing","expires_at_unix":1797790465,"grant_id":"touch-mac-dev-github-finite-2","human_in_loop":true,"not_before_unix":1792699647,"seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec","use_count":6}
+{"grant_id":"ssh-signing-mac-dev-odin-dev-from-mjolnir-1","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec","class":"ssh-signing","binding":{"allow_self_requester":false,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":["SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE","SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y","SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA"],"key_fingerprints":["SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw"],"kinds":["userauth"],"requester_device_uuids":["605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"],"sshsig_namespaces":[],"users":["dustin"]},"not_before_unix":1792699647,"expires_at_unix":1793304447,"human_in_loop":false}
+{"grant_id":"ssh-odin-dev-from-mjolnir-1","seat_device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","subject_user":"6cf85aeb-3efc-4d99-abde-856d3fdbe4de","class":"ssh-admission","binding":{"dialer_device_uuids":["605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"],"target_services":["ssh"]},"not_before_unix":1792699647,"expires_at_unix":1793304447,"human_in_loop":false}
+## request summary
+{"version":5,"installed_epoch":30,"existing":5,"new":0,"relays":[{"name":"fsn1","region":"eu-fsn1","url":"https://fsn1.relay.proxenos.systems"}]}
+{"op":"replace","installed_seq":12,"records":11}

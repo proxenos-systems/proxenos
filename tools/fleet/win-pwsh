@@ -14,29 +14,57 @@
 #   tools/fleet/win-pwsh < script.ps1                 # script on stdin
 #   echo 'Get-Date' | tools/fleet/win-pwsh
 #   tools/fleet/win-pwsh --host other-win -c '...'    # override the host
+#   tools/fleet/win-pwsh --batch -c '...'             # never prompt (ssh BatchMode)
+#   tools/fleet/win-pwsh --fleet-env FILE -c '...'    # read FLEET_WIN_HOST from FILE
 #
-# Host: $FLEET_WIN_HOST from fleet.env, else the `mjolnir` ssh alias.
+# Host, first match wins (the order this script had before fleet.env moved
+# into a child shell): --host; else FLEET_WIN_HOST as fleet.env (or
+# --fleet-env FILE) sets it, an assignment there overriding an exported value;
+# else an exported FLEET_WIN_HOST; else the `mjolnir` ssh alias. Only
+# FLEET_WIN_HOST is read from the file, in a child shell, and only when no
+# --host is given.
 # File copy is just scp (already reliable): scp local 'mjolnir:C:/path/file'.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-env_file="${here}/fleet.env"
-if [[ -f "$env_file" ]]; then
-  # shellcheck disable=SC1090
-  source "$env_file"
-fi
-host="${FLEET_WIN_HOST:-mjolnir}"
+host="" env_file=""
 
 mode="stdin" arg=""
+# `--batch`: ssh/scp with BatchMode, so an unattended caller (the exposure
+# scanner's on-node leg) fails instead of waiting on a password prompt.
+declare -a ssh_opts=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --host) host="$2"; shift 2;;
+    --fleet-env) env_file="$2"; shift 2;;
+    --batch) ssh_opts=(-o BatchMode=yes); shift;;
     -c) mode="cmd";  arg="$2"; shift 2;;
     -f) mode="file"; arg="$2"; shift 2;;
     -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "${BASH_SOURCE[0]}"; exit 0;;
     *) echo "win-pwsh: unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
+
+# fleet.env is read in a CHILD shell, for FLEET_WIN_HOST alone, and not at all
+# when --host names the box (the exposure scanner always passes it): sourced
+# in-process, a function (`ssh`, `iconv`, `printf` beat PATH and builtins), a
+# PATH edit or a shell option in the operator's file would ride into the
+# scanner's Windows leg alone, and into its self-test, which drives this
+# script with a fake `ssh` on PATH. The scanner reads FLEET_SEATS the same way.
+if [[ -n "$env_file" && ! -f "$env_file" ]]; then
+  echo "win-pwsh: no such fleet env file: $env_file" >&2; exit 2
+fi
+if [[ -z "$host" ]]; then
+  env_file="${env_file:-${here}/fleet.env}"
+  # The child inherits an exported FLEET_WIN_HOST, so a file that does not
+  # set it yields the exported value, and one that does overrides it.
+  if [[ -f "$env_file" ]]; then
+    host="$(bash -c 'source "$1" >/dev/null 2>&1; printf "%s" "${FLEET_WIN_HOST:-}"' _ "$env_file")"
+  else
+    host="${FLEET_WIN_HOST:-}"
+  fi
+  host="${host:-mjolnir}"
+fi
 
 case "$mode" in
   cmd)  script="$arg";;
@@ -67,7 +95,7 @@ run_filtered() {
 
 # ~8191-char Windows command-line limit; stay well under it (prefix + ssh overhead).
 if [[ ${#b64} -le 7000 ]]; then
-  run_filtered ssh "$host" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $b64"
+  run_filtered ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$host" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $b64"
 else
   # Too long to pass inline: drop the script in the remote home and run with -File.
   # sshd starts non-interactive commands in the user's home, so a bare filename
@@ -76,9 +104,9 @@ else
   remote="win-pwsh-$$.ps1"
   # $remote (our local PID) is meant to expand client-side; it has no spaces/metachars.
   # shellcheck disable=SC2029
-  cleanup() { rm -f "$tmp_local"; ssh "$host" "del \"$remote\"" >/dev/null 2>&1 || true; }
+  cleanup() { rm -f "$tmp_local"; ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$host" "del \"$remote\"" >/dev/null 2>&1 || true; }
   trap cleanup EXIT
   printf '%s' "$full" > "$tmp_local"
-  scp -q "$tmp_local" "${host}:${remote}"
-  run_filtered ssh "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File $remote"
+  scp -q ${ssh_opts[@]+"${ssh_opts[@]}"} "$tmp_local" "${host}:${remote}"
+  run_filtered ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File $remote"
 fi

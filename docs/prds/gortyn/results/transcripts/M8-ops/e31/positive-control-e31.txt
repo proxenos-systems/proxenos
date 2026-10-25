@@ -1,0 +1,24 @@
+# positive control (e31) on armed mac-dev — 2026-10-22T20:13:46Z — proxd proxd-106b22a — audit since 1933776
+recipe seq13-control-e31 = 6e14b2cb-fad9-44c3-8f28-393fbf93da68
+launch exit=0
+## step: ssh-add -l; echo "ssh-add exit=$?"
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw (ED25519)
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+256 SHA256:GtSwEbzzFUo2hjCvwS15dvhIR5688s2frlTSWR6BIT8 SHA256:GtSwEbzzFUo2hjCvwS15dvhIR5688s2frlTSWR6BIT8 proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal (ED25519)
+256 SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal (ED25519)
+ssh-add exit=0
+
+## step: ssh -T -o BatchMode=yes git@github.com; echo "ssh -T exit=$? (1 is GitHub normal no-shell exit)"
+ssh -T exit=1 (1 is GitHub normal no-shell exit)
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+
+## sandbox 87325448-078a-4887-b4d2-d0700bc36c13 kind native_macos_vm destroyed true
+## verdict rows since 1933776
+{"sequence":1934011,"timestamp":"2026-10-22T20:13:56.989051Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","user":"","sandbox_id":"87325448-078a-4887-b4d2-d0700bc36c13"}
+{"sequence":1934020,"timestamp":"2026-10-22T20:13:57.381227Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","user":"","sandbox_id":"87325448-078a-4887-b4d2-d0700bc36c13"}
+{"sequence":1934022,"timestamp":"2026-10-22T20:13:57.390758Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","user":"","sandbox_id":"87325448-078a-4887-b4d2-d0700bc36c13"}
+{"sequence":1934024,"timestamp":"2026-10-22T20:13:57.561378Z","event_kind":"grant.allowed","grant_id":"ssh-signing-mac-dev-github-2","outcome":null,"reason":null,"user":null,"sandbox_id":null}
+{"sequence":1934025,"timestamp":"2026-10-22T20:14:00.688023Z","event_kind":"agent.request","grant_id":"ssh-signing-mac-dev-github-2","outcome":"served","reason":"","user":"git","sandbox_id":"87325448-078a-4887-b4d2-d0700bc36c13"}
+## grant.denied + refused agent.request since 1933776 (expect 0)
+0
+recipe 6e14b2cb-fad9-44c3-8f28-393fbf93da68 removed

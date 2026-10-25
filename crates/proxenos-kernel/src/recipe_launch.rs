@@ -71,7 +71,7 @@ use proxenos_recipes::{
     resolve_launch,
 };
 use proxenos_sandbox::{
-    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
+    EnvEntry, EnvValue, ExecCommand, ExecStop, ExecutionReport, Mount, Sandbox, SandboxError,
     SandboxRegistry, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
@@ -244,6 +244,32 @@ pub async fn recipe_launch(
     recipe_id: RecipeId,
     params: LaunchParams,
 ) -> Result<LaunchOutcome, RecipeLaunchError> {
+    recipe_launch_until(
+        kernel,
+        user_id,
+        session_id,
+        recipe_id,
+        params,
+        ExecStop::new(),
+    )
+    .await
+}
+
+/// [`recipe_launch`] for a caller that may go away mid-launch (the sync
+/// door, `owed/release-readiness/t13/03`): a fired `stop` ends the
+/// setup command ([`SandboxRegistry::exec_in_until`]; one
+/// `sandbox.exec_failed` names the cause) or the wait for the sandbox to
+/// become ready (no row: no command started, so there is no
+/// `sandbox.exec_started` to close). It never interrupts the create, which
+/// runs to its end either way.
+pub async fn recipe_launch_until(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    recipe_id: RecipeId,
+    params: LaunchParams,
+    stop: ExecStop,
+) -> Result<LaunchOutcome, RecipeLaunchError> {
     // Fail fast on missing infrastructure BEFORE issuing anything: a
     // doomed launch must not leave orphan capabilities.
     let Some(recipes) = kernel.recipe_registry.as_ref() else {
@@ -266,6 +292,19 @@ pub async fn recipe_launch(
     let linux = cfg!(target_os = "linux");
     let windows = cfg!(target_os = "windows");
     let kind = recipe.kind_requested;
+    // release-readiness T7f (ADR 0038): on Linux the container tier is
+    // opt-in, and the registry refuses a `Native` create without the key.
+    // Refuse a container-tier recipe here first, with the registry's own
+    // refusal, before any mint or folder reservation (the
+    // backend-availability precedent above), so a launch that cannot succeed
+    // issues and revokes nothing.
+    #[cfg(target_os = "linux")]
+    if kind == proxenos_sandbox::SandboxKindRequest::Native
+        && let Some(opt_in) = kernel.container_opt_in.get()
+    {
+        proxenos_sandbox::container_gate(Some(opt_in))
+            .map_err(|e| RecipeLaunchError::Create(CreateRefusal::Sandbox(e)))?;
+    }
     // release-readiness future/0141 B-lite: an omitted harness path on a
     // tier where that role binds realizes as the managed harness folder,
     // reserved for this launch on this daemon. Before any mint (the
@@ -273,8 +312,14 @@ pub async fn recipe_launch(
     let mut params = params;
     // The harness role's realization never depends on whether a path was
     // supplied (`launch_realization`'s Harness arm), so `false` is exact.
-    let harness_binds = launch_realization(linux, windows, kind, MountRole::Harness, false)
-        == MountRealization::HostBind;
+    // The lifecycle axis is `true`: this launch mints its own lifecycle
+    // below, claiming `allow_writable_binds` exactly when the resolved spec
+    // carries a writable Bind, and an image claims nothing (the operator's
+    // Q6 ruling, 2026-10-19). The `false` rows wait for a non-owner launcher.
+    let harness_realization =
+        launch_realization(linux, windows, kind, MountRole::Harness, false, true);
+    let harness_binds = harness_realization == MountRealization::HostBind;
+    let harness_is_image = harness_realization == MountRealization::GuestImage;
     // release-readiness T13 (R-12): the collection refusal, its own step —
     // on every tier, for every supplied role, whatever the recipe mounts,
     // and before any mint. Skipped only when the collection has no location
@@ -287,9 +332,18 @@ pub async fn recipe_launch(
         harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
     }
     let managed = managed_harness(kernel, sandboxes, &recipe, harness_binds, &mut params).await?;
+    let image = managed_image(
+        kernel,
+        sandboxes,
+        &recipe,
+        harness_is_image,
+        windows,
+        &mut params,
+    )
+    .await?;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
-        launch_realization(linux, windows, kind, role, supplied(role))
+        launch_realization(linux, windows, kind, role, supplied(role), true)
     })?;
 
     // gortyn/5.1 P5-13 (PRD decision 2, "born gated"): a recipe declaring a
@@ -313,11 +367,15 @@ pub async fn recipe_launch(
         }
     }
 
-    let harness_reservation = match managed {
-        Some((reservation, payload)) => {
+    // At most one is Some: a tier's harness role binds or is an image.
+    let harness_reservation = match (managed, image) {
+        (Some((reservation, payload)), _) => {
             Some(prepare_managed_harness(&recipe, payload, reservation).await?)
         }
-        None => None,
+        (None, Some((reservation, image))) => {
+            Some(prepare_harness_image_dir(&recipe, image, reservation).await?)
+        }
+        (None, None) => None,
     };
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
@@ -645,11 +703,24 @@ pub async fn recipe_launch(
         let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
         let report = loop {
             match registry
-                .exec_in(pass.clone(), sandbox.id, command.clone())
+                .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
                 .await
             {
+                // The stop ends the wait at once, not a poll later, and
+                // never tries the exec again: no command starts, no row.
+                Err(SandboxError::NotFound) if stop.is_stopped() => {
+                    stop.mark_ended();
+                    break Err(SandboxError::NotFound);
+                }
                 Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
-                    tokio::time::sleep(SETUP_READY_POLL).await;
+                    tokio::select! {
+                        biased;
+                        _ = stop.stopped() => {
+                            stop.mark_ended();
+                            break Err(SandboxError::NotFound);
+                        }
+                        _ = tokio::time::sleep(SETUP_READY_POLL) => {}
+                    }
                 }
                 other => break other,
             }
@@ -755,6 +826,95 @@ async fn managed_harness(
     Ok(Some((reservation, payload)))
 }
 
+/// The recipe's harness image for this launch, if its tier takes one
+/// (release-readiness harness image): derives the path from the recipe id,
+/// sets it on the params, and reserves it on this daemon so a second launch
+/// of the same recipe is refused before any mint, naming the holder. The
+/// image's directory is prepared later ([`prepare_harness_image_dir`]); the
+/// file itself is the backend's.
+///
+/// With no collection configured (kernel-level rigs), the params carry no
+/// image and `resolve_launch` refuses the launch.
+async fn managed_image(
+    kernel: &Kernel,
+    sandboxes: &dyn SandboxRegistry,
+    recipe: &HarnessRecipe,
+    harness_is_image: bool,
+    windows: bool,
+    params: &mut LaunchParams,
+) -> Result<Option<(Reservation, PathBuf)>, RecipeLaunchError> {
+    if !harness_is_image || !declares_harness(recipe) {
+        return Ok(None);
+    }
+    let collection = match kernel.harness_collection.get() {
+        Some(Ok(collection)) => collection,
+        Some(Err(unavailable)) => {
+            return Err(
+                harness_folder::for_image(HarnessFolderError::CollectionUnavailable(*unavailable))
+                    .into(),
+            );
+        }
+        None => return Ok(None),
+    };
+    let image = harness_folder::plan_image(
+        collection,
+        &recipe.id,
+        windows,
+        kernel.state_dir.get().map(PathBuf::as_path),
+        kernel
+            .runtime_dir
+            .get()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    )
+    .map_err(harness_folder::for_image)?;
+    let reservation = kernel
+        .harness_folders
+        .reserve(&image, sandboxes)
+        .await
+        .map_err(harness_folder::for_image)?;
+    params.harness_image = Some(image.clone());
+    Ok(Some((reservation, image)))
+}
+
+/// Create or adopt the reserved image's directory — after every refusal made
+/// before create and before the first mint, with the reservation travelling
+/// into the blocking task exactly as [`prepare_managed_harness`]'s does. A
+/// refusal AT create (a VM tier this host lacks) leaves the directory, empty
+/// (owed release-readiness/t4/12).
+async fn prepare_harness_image_dir(
+    recipe: &HarnessRecipe,
+    image: PathBuf,
+    reservation: Reservation,
+) -> Result<Reservation, RecipeLaunchError> {
+    let at = image.clone();
+    let (created, network, image, reservation) =
+        blocking("creating or adopting the image's folder", at, move || {
+            let created =
+                harness_folder::prepare_image_dir(&image).map_err(harness_folder::for_image)?;
+            // The image FILE is the backend's and need not exist yet, so ask
+            // about its directory (just created or adopted above).
+            let network = image.parent().and_then(harness_folder::network_filesystem);
+            Ok((created, network, image, reservation))
+        })
+        .await?;
+    if let Some(fs) = network {
+        tracing::warn!(
+            path = %image.display(),
+            filesystem = %fs,
+            "the harness image is on a network filesystem: its lock may not exclude another \
+             machine sharing this home"
+        );
+    }
+    tracing::info!(
+        recipe = %recipe.name,
+        path = %image.display(),
+        created,
+        "harness image folder"
+    );
+    Ok(reservation)
+}
+
 fn declares_harness(recipe: &HarnessRecipe) -> bool {
     recipe
         .mount_spec
@@ -762,9 +922,10 @@ fn declares_harness(recipe: &HarnessRecipe) -> bool {
         .any(|m| m.role == MountRole::Harness)
 }
 
-/// Create or adopt the reserved folder — after every other refusal, so a
-/// launch turned away for another reason leaves nothing on disk, and before
-/// the first capability is minted.
+/// Create or adopt the reserved folder — after every refusal made before
+/// create, so a launch refused there leaves nothing on disk, and before the
+/// first capability is minted. A refusal AT create (the tier unavailable,
+/// the backend failing) leaves the folder; the reservation is released.
 ///
 /// The reservation travels INTO the blocking task: if the launch future is
 /// dropped mid-prepare, the folder stays held until the detached work is

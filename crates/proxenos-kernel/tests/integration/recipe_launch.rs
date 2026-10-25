@@ -66,6 +66,23 @@ pub(crate) struct CreateCall {
     lifecycle_cap: CapabilityId,
 }
 
+/// The checkpoints of a held exec ([`FakeSandboxRegistry::hold_next_exec`]):
+/// `entered` once it runs, `stopped` once its stop is cancelled; it returns
+/// only after `release`, and `finished` then counts it, so a test can tell
+/// an exec awaited to its end from one whose future was dropped.
+#[derive(Clone, Default)]
+pub(crate) struct ExecHold {
+    pub(crate) entered: Arc<tokio::sync::Notify>,
+    pub(crate) stopped: Arc<tokio::sync::Notify>,
+    pub(crate) release: Arc<tokio::sync::Notify>,
+    pub(crate) finished: Arc<std::sync::atomic::AtomicU32>,
+    /// The cause the stop fired with.
+    pub(crate) cause: Arc<Mutex<Option<proxenos_sandbox::ExecStopCause>>>,
+    /// Return a report with the fake's exit code after the release, as an
+    /// exec whose exit won the race against the stop does.
+    pub(crate) finish_ok: bool,
+}
+
 pub(crate) struct FakeSandboxRegistry {
     pub(crate) creates: Mutex<Vec<CreateCall>>,
     pub(crate) execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
@@ -92,8 +109,14 @@ pub(crate) struct FakeSandboxRegistry {
     /// waits for the second before returning — a launch held mid-create, so
     /// a concurrent launch meets its in-flight harness-folder reservation.
     create_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// When set, the next exec waits for its caller's stop
+    /// (`owed/release-readiness/t13/03`): see [`ExecHold`].
+    exec_hold: Mutex<Option<ExecHold>>,
     /// When set, `get` fails — a holder whose row cannot be read.
     fail_get: Mutex<bool>,
+    /// `exec_in_until` calls made with the caller's stop already fired
+    /// (`owed/release-readiness/t13/03`: a stopped launch never tries again).
+    pub(crate) execs_after_stop: std::sync::atomic::AtomicU32,
 }
 
 impl FakeSandboxRegistry {
@@ -109,8 +132,18 @@ impl FakeSandboxRegistry {
             network_events: Mutex::new(Vec::new()),
             fail_create: Mutex::new(None),
             create_gate: Mutex::new(None),
+            exec_hold: Mutex::new(None),
             fail_get: Mutex::new(false),
+            execs_after_stop: std::sync::atomic::AtomicU32::new(0),
         }
+    }
+
+    /// Hold the next exec until its `stop` is cancelled, then until the
+    /// test releases it: a running exec whose caller may go away. (Its
+    /// callers are the `cfg(unix)` wire tests.)
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn hold_next_exec(&self, hold: ExecHold) {
+        *self.exec_hold.lock().unwrap() = Some(hold);
     }
 
     /// Hold the next `create` until `release` is notified; `entered` is
@@ -243,10 +276,48 @@ impl SandboxRegistry for FakeSandboxRegistry {
 
     async fn exec_in(
         &self,
-        _pass: CapabilityCheckPass,
+        pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
+        self.exec_in_until(pass, sandbox_id, command, proxenos_sandbox::ExecStop::new())
+            .await
+    }
+
+    async fn exec_in_until(
+        &self,
+        _pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: proxenos_sandbox::ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        if stop.is_stopped() {
+            self.execs_after_stop
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let hold = self.exec_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.entered.notify_one();
+            *hold.cause.lock().unwrap() = Some(stop.stopped().await);
+            hold.stopped.notify_one();
+            hold.release.notified().await;
+            hold.finished
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if hold.finish_ok {
+                return Ok(ExecutionReport {
+                    exit_code: Some(self.exec_exit_code),
+                    termination: None,
+                    stdout: Some(Vec::new()),
+                    stderr: Some(Vec::new()),
+                    wall_time_elapsed: Duration::from_millis(5),
+                    peak_memory_bytes: 0,
+                });
+            }
+            stop.mark_ended();
+            return Err(SandboxError::Backend(
+                "exec stopped: its caller is gone".into(),
+            ));
+        }
         {
             let mut not_ready = self.exec_not_ready_first.lock().unwrap();
             if *not_ready > 0 {
@@ -577,16 +648,16 @@ pub(crate) fn host_proj() -> PathBuf {
 fn params() -> LaunchParams {
     LaunchParams {
         host_paths: vec![(MountRole::Workspace, host_proj())],
+        harness_image: None,
     }
 }
 
 /// A second absolute host path, for the harness role (same platform note as
-/// [`host_proj`]).
+/// [`host_proj`]). Off Windows only: there the harness role is the recipe's
+/// image on both kinds and takes no host path.
+#[cfg(not(windows))]
 fn host_harness() -> PathBuf {
-    #[cfg(unix)]
-    return PathBuf::from("/home/op/harness");
-    #[cfg(windows)]
-    return PathBuf::from(r"C:\Users\op\harness");
+    PathBuf::from("/home/op/harness")
 }
 
 async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
@@ -874,7 +945,11 @@ async fn native_vm_launch_realizes_workspace_by_supplied_path() {
     );
 
     // Unsupplied: the same recipe's workspace realizes as scratch tmpfs.
-    let mounts = launched_mounts(LaunchParams { host_paths: vec![] }).await;
+    let mounts = launched_mounts(LaunchParams {
+        host_paths: vec![],
+        harness_image: None,
+    })
+    .await;
     assert_eq!(mounts.len(), 1);
     assert_eq!(mounts[0].role, "workspace");
     assert_eq!(mounts[0].realization, "tmpfs");
@@ -1124,6 +1199,7 @@ async fn setup_exec_waits_out_the_control_handshake() {
 /// must read `"harness"`, not the unknown-role fallback. (Both roles bind
 /// on this platform × tier, so both paths are supplied and both records
 /// appear.)
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn launch_mount_records_carry_the_harness_role() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -1141,6 +1217,7 @@ async fn launch_mount_records_carry_the_harness_role() {
             (MountRole::Workspace, host_proj()),
             (MountRole::Harness, host_harness()),
         ],
+        harness_image: None,
     };
     recipe_launch(&h.kernel, h.user, h.session, id, two_role_params)
         .await
@@ -1865,6 +1942,7 @@ async fn check_dial(
 /// which counts as `off`) refuse a seat-declaring recipe `bad_request`,
 /// naming the posture and the arming runbook, with the capability count
 /// unchanged — the refusal comes before ANY mint.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_seat_declaring_recipe_launches_only_at_posture_on() {
     let seat = || seat_recipe("seat", &[(&format!("{SEAT_A}.mesh"), vec![])]);
@@ -1917,6 +1995,70 @@ async fn a_seat_declaring_recipe_launches_only_at_posture_on() {
     }
 }
 
+/// release-readiness T7f (ADR 0038, `/review` on #698): on Linux a
+/// container-tier recipe on a daemon without `[sandbox] allow_container`
+/// refuses before any mint, with the registry's own `TierUnavailable` text,
+/// and never reaches create. The key set admits it; a VM-floor recipe is
+/// not this check's business. Unset (every other test here) is unchecked.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_container_recipe_without_the_opt_in_refuses_before_any_mint() {
+    let opt_in = |allowed| proxenos_sandbox::ContainerOptIn {
+        allowed,
+        config_path: PathBuf::from("/state/config.toml"),
+    };
+
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    h.kernel.container_opt_in.set(opt_in(false)).unwrap();
+    let container = h
+        .recipes
+        .register_recipe(recipe("container"), h.session)
+        .await
+        .unwrap();
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, container, params())
+        .await
+        .expect_err("refused without the key");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                SandboxError::TierUnavailable(m)
+            )) if m.contains("the container tier is off on this daemon")
+                && m.contains("/state/config.toml")
+        ),
+        "{err}"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        before,
+        "refused before any mint"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "no create");
+
+    let mut vm = recipe("vm");
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    let vm = h.recipes.register_recipe(vm, h.session).await.unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, vm, params())
+        .await
+        .expect("a VM-floor recipe is not gated by the opt-in");
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    h.kernel.container_opt_in.set(opt_in(true)).unwrap();
+    let container = h
+        .recipes
+        .register_recipe(recipe("container"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, container, params())
+        .await
+        .expect("the key admits the container tier");
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+}
+
 // =============================================================================
 // release-readiness future/0141 B-lite: the managed harness folder
 // =============================================================================
@@ -1932,12 +2074,14 @@ fn two_roles(name: &str) -> HarnessRecipe {
     r
 }
 
+#[cfg(not(windows))]
 fn with_harness(path: PathBuf) -> LaunchParams {
     LaunchParams {
         host_paths: vec![
             (MountRole::Workspace, host_proj()),
             (MountRole::Harness, path),
         ],
+        harness_image: None,
     }
 }
 
@@ -1953,6 +2097,7 @@ async fn managed_rig(fake: Arc<FakeSandboxRegistry>) -> (Harness, TempDir, PathB
     (h, home, collection)
 }
 
+#[cfg(not(windows))]
 fn bound_harness(fake: &FakeSandboxRegistry, create: usize) -> PathBuf {
     fake.creates.lock().unwrap()[create]
         .spec_mounts
@@ -1966,6 +2111,7 @@ fn bound_harness(fake: &FakeSandboxRegistry, create: usize) -> PathBuf {
         .expect("a harness bind")
 }
 
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn an_omitted_harness_path_binds_the_managed_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -1990,6 +2136,7 @@ fn own_folder(collection: &std::path::Path, id: RecipeId) -> PathBuf {
     collection.join(id.0.to_string()).join("harness")
 }
 
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_second_launch_is_refused_while_the_first_sandbox_runs() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2031,6 +2178,7 @@ async fn a_second_launch_is_refused_while_the_first_sandbox_runs() {
     assert_eq!(bound_harness(&fake, 1), bound_harness(&fake, 0));
 }
 
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_supplied_path_that_is_the_managed_folder_takes_the_same_rule() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2058,6 +2206,7 @@ async fn a_supplied_path_that_is_the_managed_folder_takes_the_same_rule() {
     );
 }
 
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn another_path_inside_the_collection_is_refused() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2093,6 +2242,7 @@ async fn another_path_inside_the_collection_is_refused() {
     assert!(fake.creates.lock().unwrap().is_empty());
 }
 
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn an_explicit_path_outside_the_collection_keeps_the_override() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2119,6 +2269,7 @@ async fn an_explicit_path_outside_the_collection_keeps_the_override() {
 /// release-readiness T13 (0268): a RENAME is an in-place update, so it
 /// moves nothing on disk — the next launch binds the same folder. Splice:
 /// keying the folder by name (or re-minting the id on update) turns this red.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_rename_moves_nothing_on_disk() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2160,6 +2311,7 @@ async fn a_rename_moves_nothing_on_disk() {
 /// release-readiness T13 (0268): a SAVE (any in-place edit) keeps the
 /// harness folder, its sign-in included. Splice: the app's old
 /// remove-then-register (a new id) turns this red.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_save_keeps_the_harness_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2197,6 +2349,7 @@ async fn a_save_keeps_the_harness_folder() {
 
 /// release-readiness T13: a name the retired folder-name guard refused now
 /// launches into its id folder.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn any_recipe_name_launches_into_its_id_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2218,6 +2371,7 @@ async fn any_recipe_name_launches_into_its_id_folder() {
 /// the collection (a home-directory workspace) are each refused — even for a recipe that declares no harness mount, so the
 /// harness-role early returns do not skip it. Splice: running the check only
 /// for the harness role (today's) turns the workspace rows red.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_launch_refuses_any_role_inside_or_containing_the_collection() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2236,6 +2390,7 @@ async fn a_launch_refuses_any_role_inside_or_containing_the_collection() {
     let other_folder = own_folder(&collection, both);
     let workspace = |path: PathBuf| LaunchParams {
         host_paths: vec![(MountRole::Workspace, path)],
+        harness_image: None,
     };
     let cases: Vec<(RecipeId, LaunchParams, &str)> = vec![
         (workspace_only, workspace(other_folder.clone()), "inside"),
@@ -2253,6 +2408,7 @@ async fn a_launch_refuses_any_role_inside_or_containing_the_collection() {
             both,
             LaunchParams {
                 host_paths: vec![(MountRole::Workspace, own_folder(&collection, both))],
+                harness_image: None,
             },
             "inside",
         ),
@@ -2306,6 +2462,7 @@ async fn the_collection_refusal_holds_where_the_harness_does_not_bind() {
         id,
         LaunchParams {
             host_paths: vec![(MountRole::Workspace, own_folder(&collection, id))],
+            harness_image: None,
         },
     )
     .await
@@ -2326,6 +2483,7 @@ async fn the_collection_refusal_holds_where_the_harness_does_not_bind() {
 /// release-readiness T13 (Q5): the collection's canonical spelling, recorded
 /// beside the configured one, catches a collection-side alias; the own
 /// folder through that spelling is refused with the expected path.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn the_canonical_collection_spelling_is_tested_too() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2347,6 +2505,7 @@ async fn the_canonical_collection_spelling_is_tested_too() {
         id,
         LaunchParams {
             host_paths: vec![(MountRole::Workspace, alias.join("x"))],
+            harness_image: None,
         },
     )
     .await
@@ -2397,6 +2556,7 @@ async fn without_a_collection_an_omitted_path_keeps_the_missing_path_refusal() {
 
 /// Ordering 1: a second launch while the first is still inside create is
 /// refused at once; once the first completes, the folder is its sandbox's.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_launch_in_flight_holds_the_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2439,6 +2599,7 @@ async fn a_launch_in_flight_holds_the_folder() {
 
 /// Ordering 2: a launch whose create fails releases its reservation, so the
 /// next launch is admitted.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_failed_create_releases_the_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0).failing_create("backend down"));
@@ -2459,6 +2620,7 @@ async fn a_failed_create_releases_the_folder() {
 
 /// A failed setup leaves its sandbox running, so it keeps the folder: the
 /// error says to destroy it, and a relaunch is refused naming it.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_failed_setup_keeps_the_folder_and_says_so() {
     let fake = Arc::new(FakeSandboxRegistry::new(1));
@@ -2490,6 +2652,7 @@ async fn a_failed_setup_keeps_the_folder_and_says_so() {
 /// A launch refused for another reason (here, a missing workspace path)
 /// leaves no folder on disk: the folder is made only once every other
 /// refusal has passed.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_launch_refused_elsewhere_creates_no_folder() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2512,6 +2675,7 @@ async fn a_launch_refused_elsewhere_creates_no_folder() {
 
 /// A `..` spelling of the managed path binds the canonical path the
 /// no-follow checks ran on, never the caller's spelling.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn a_dotted_spelling_of_the_managed_path_binds_the_canonical_one() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2533,6 +2697,7 @@ async fn a_dotted_spelling_of_the_managed_path_binds_the_canonical_one() {
 }
 
 /// A holder whose row cannot be read is a conflict, never a silent share.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
 #[tokio::test]
 async fn an_unreadable_holder_is_a_conflict() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -2554,4 +2719,318 @@ async fn an_unreadable_holder_is_a_conflict() {
         "{err}"
     );
     assert_eq!(fake.creates.lock().unwrap().len(), 1);
+}
+
+// ---- the harness image (release-readiness harness image) ----------------
+
+/// The recipe's harness image path, as the kernel derives it on this host.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn own_image(collection: &std::path::Path, id: RecipeId) -> PathBuf {
+    let name = if cfg!(windows) {
+        "harness_image.vhdx"
+    } else {
+        "harness_image"
+    };
+    collection.join(id.0.to_string()).join(name)
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn image_mount(fake: &FakeSandboxRegistry, create: usize) -> (PathBuf, PathBuf) {
+    fake.creates.lock().unwrap()[create]
+        .spec_mounts
+        .iter()
+        .find_map(|m| match m {
+            Mount::HarnessImage { image, guest } => Some((image.clone(), guest.clone())),
+            _ => None,
+        })
+        .expect("a harness image mount")
+}
+
+/// On an image tier the harness role is the recipe's image: the spec names
+/// the kernel-derived file at the role's guest path, the recipe's directory
+/// is prepared private and the FILE is left to the backend, the launch
+/// record says `image`, and the pre-issued lifecycle does NOT claim
+/// `allow_writable_binds` for it (the operator's Q6 ruling) — with no
+/// workspace path supplied, nothing in the spec claims the axis.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn an_image_tier_launch_mounts_the_recipes_image_and_claims_no_axis() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let mut vm = two_roles("vm-image");
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+
+    let outcome = recipe_launch(&h.kernel, h.user, h.session, id, LaunchParams::default())
+        .await
+        .unwrap();
+
+    let image = own_image(&collection, id);
+    assert_eq!(
+        image_mount(&fake, 0),
+        (image.clone(), PathBuf::from("/harness"))
+    );
+    assert!(
+        image.parent().unwrap().is_dir(),
+        "the recipe's directory is prepared"
+    );
+    assert!(!image.exists(), "the image file is the backend's to create");
+
+    let lifecycle = h
+        .kernel
+        .capabilities
+        .get(outcome.lifecycle_capability_id)
+        .await
+        .unwrap()
+        .expect("lifecycle cap exists");
+    assert_eq!(
+        lifecycle.grant,
+        CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: vec![IsolationTier::SeparateKernel],
+            allow_writable_binds: false,
+        },
+        "the image claims no writable-binds axis"
+    );
+
+    let launched = h
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.launched".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mounts = audit_proto::RecipeLaunchedPayload::decode(launched[0].payload.as_slice())
+        .unwrap()
+        .mounts;
+    let harness = mounts
+        .iter()
+        .find(|m| m.role == "harness")
+        .expect("{mounts:?}");
+    assert_eq!(harness.realization, "image");
+    assert_eq!(harness.host_path, image.to_string_lossy());
+}
+
+/// H1 on an image tier: a second launch of the same recipe on this daemon
+/// is refused before any mint, naming the holder and the destroy command;
+/// an observed exit frees the image for the next launch.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_second_image_launch_is_refused_naming_the_holder_and_the_destroy_command() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let mut vm = two_roles("vm-held");
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, LaunchParams::default())
+        .await
+        .unwrap();
+    let issued = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, LaunchParams::default())
+        .await
+        .expect_err("the image is held");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ImageInUse { holder, path })
+            if *holder == first.sandbox.id && *path == own_image(&collection, id)),
+        "{err}"
+    );
+    assert!(
+        err.to_string().contains(&format!(
+            "proxenos-test-client sandbox destroy {}",
+            first.sandbox.id
+        )),
+        "{err}"
+    );
+    assert_eq!(fake.creates.lock().unwrap().len(), 1, "no second create");
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        issued,
+        "refused before any mint"
+    );
+
+    fake.terminate(first.sandbox.id);
+    recipe_launch(&h.kernel, h.user, h.session, id, LaunchParams::default())
+        .await
+        .unwrap();
+    assert_eq!(image_mount(&fake, 1), image_mount(&fake, 0));
+}
+
+/// D5: one form per tier — a supplied harness path is refused on an image
+/// tier, before any mint, even the path to the recipe's own folder.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn an_image_tier_refuses_a_supplied_harness_path() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, home, collection) = managed_rig(fake.clone()).await;
+    let mut vm = two_roles("vm-supplied");
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+    let elsewhere = home.path().join("my-harness");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    for path in [elsewhere, own_folder(&collection, id)] {
+        let issued = count_kind(&h.audit, "capability.issued").await;
+        let err = recipe_launch(
+            &h.kernel,
+            h.user,
+            h.session,
+            id,
+            LaunchParams {
+                host_paths: vec![(MountRole::Harness, path.clone())],
+                harness_image: None,
+            },
+        )
+        .await
+        .expect_err("refused");
+        assert!(
+            err.to_string().contains("harness image"),
+            "{}: {err}",
+            path.display()
+        );
+        assert!(fake.creates.lock().unwrap().is_empty());
+        assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn vm_two_roles(name: &str) -> HarnessRecipe {
+    let mut vm = two_roles(name);
+    vm.kind_requested = SandboxKindRequest::NativeVm;
+    vm
+}
+
+/// The image reservation, ordering 1: a second launch while the first is
+/// still inside create is refused at once; once the first completes, the
+/// image is its sandbox's.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_launch_in_flight_holds_the_image() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-flight"), h.session)
+        .await
+        .unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    fake.gate_next_create(entered.clone(), release.clone());
+
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, params());
+    let second = async {
+        entered.notified().await;
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+            .await
+            .expect_err("in flight");
+        release.notify_one();
+        err
+    };
+    let (first, err) = tokio::join!(first, second);
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::ForImage { inner })
+                if matches!(**inner, HarnessFolderError::LaunchInProgress { .. })
+        ),
+        "{err}"
+    );
+    let first = first.unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("now the sandbox holds it");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ImageInUse { holder, .. }) if *holder == first.sandbox.id),
+        "{err}"
+    );
+}
+
+/// The image reservation, ordering 2: a create that fails — the shape a
+/// cross-daemon lock refusal takes, since the backend takes that lock —
+/// revokes the pre-issues and releases the reservation, so the next launch
+/// is admitted.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_failed_create_releases_the_image() {
+    let fake = Arc::new(
+        FakeSandboxRegistry::new(0)
+            .failing_create("harness image in use by another sandbox or another proxd"),
+    );
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-fail"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("create fails");
+    fake.stop_failing_create();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect("the failed launch held nothing");
+}
+
+/// H1: a failed setup leaves its sandbox running with the image attached,
+/// so a relaunch is refused naming that sandbox and the destroy command.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn a_failed_setup_keeps_the_image_and_names_the_destroy_command() {
+    let fake = Arc::new(FakeSandboxRegistry::new(1));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-setup"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("setup exits 1");
+    let RecipeLaunchError::SetupCommandFailed {
+        sandbox_id: kept, ..
+    } = err
+    else {
+        panic!("expected SetupCommandFailed, got {err}");
+    };
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the failed setup's sandbox keeps the image");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ImageInUse { holder, .. }) if *holder == kept),
+        "{err}"
+    );
+    assert!(
+        err.to_string()
+            .contains(&format!("proxenos-test-client sandbox destroy {kept}")),
+        "{err}"
+    );
+}
+
+/// An unreadable holder row is a conflict, never a silent share, and its
+/// text carries no "explicit harness path" way out on an image tier.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn an_unreadable_image_holder_is_a_conflict() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(vm_two_roles("vm-unread"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    fake.fail_gets();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("unconfirmed");
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::ForImage { inner })
+                if matches!(**inner, HarnessFolderError::HolderUnconfirmed { .. })
+        ),
+        "{err}"
+    );
+    assert!(!err.to_string().contains("explicit harness path"), "{err}");
 }

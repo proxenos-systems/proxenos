@@ -1,0 +1,11 @@
+recipe: container=c7cc0914-5993-4af2-bc56-3782fe2bfe90
+launch exit: ct=0
+[ct] kind=native_linux sandbox=23e31ebd-2137-4d9f-beb9-12dc8b9b078c all_steps_ok=True destroyed=True
+[ct] setup exit=0 stderr_tail='ode@2.1.310 (postinstall: node install.cjs)\nnpm warn install-scripts\nnpm warn install-scripts Run `npm install -g --allow-scripts=@anthropic-ai/claude-code` to allow these scripts once, or `npm config set allow-scripts=@anthropic-ai/claude-code --location=user` to allow them for all global installs.'
+[ct] step0 exit=0 error=None
+[ct] step0 stdout='v24.22.1\n1.4.2'
+[ct] step0 stderr=''
+[ct] step1 exit=0 error=None
+[ct] step1 stdout='guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)\nguest-trust-check: ok (node 24.22.1, bun 1.4.2)'
+[ct] step1 stderr=''
+exit=0

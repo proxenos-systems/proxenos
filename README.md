@@ -218,8 +218,9 @@ published build yet (no tagged release, Homebrew Cask, or AppImage download; tho
 at the public-release gate). Until then, build it from source — the
 [DMG](scripts/build-app-dmg-macos.sh) on macOS, the
 [AppImage](scripts/build-app-appimage-linux.sh) on Linux (in a toolbox/distrobox on an
-immutable host) — then complete the short onboarding (optionally enroll a
-hosted-provider key and/or point it at a local engine — LM Studio or vLLM on Linux,
+immutable host, with the build dependencies below, `libpcsclite-dev` among them) — then
+complete the short onboarding (optionally enroll a hosted-provider key and/or point it
+at a local engine — LM Studio or vLLM on Linux,
 oMLX/LM Studio on macOS) and launch a harness. See
 [`docs/architecture/app.md`](docs/architecture/app.md),
 [`docs/architecture/linux-packaging.md`](docs/architecture/linux-packaging.md), and
@@ -264,10 +265,19 @@ LM Studio is the proven local engine there.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
-- **`swiftc`** — macOS only, for `proxenos-approval`, the Touch ID approval
-  helper that ships beside `proxd` (`scripts/build-approval-helper-macos.sh`; the
-  Command Line Tools suffice: `xcode-select --install`). A plain `cargo build`
-  does not need it; the bundle, DMG and selfhost builds do.
+- **`pcsc-lite`** development files — for `proxenos-factor`, the Linux YubiKey PIV
+  approval helper, and `proxenos-piv-card`, its PIV card crate, whose `pcsc-sys` finds
+  `libpcsclite` through `pkg-config` (Linux only; on macOS it links the system's
+  `PCSC.framework`, nothing to install). A host carrying only the runtime `libpcsclite.so.1` (an atomic image without
+  its `-devel` package) can build against it directly instead:
+  `PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'` in the
+  build's environment — a build-time setting of `pcsc-sys`, nothing Proxenos reads.
+- **`swiftc`** — macOS only, for `proxenos-approval`, the approval helper that
+  ships beside `proxd` for both Mac factor kinds, Touch ID and YubiKey
+  (`scripts/build-approval-helper-macos.sh`, which also builds the YubiKey mode's
+  Rust shim `macos/proxenos-factor-ffi`; the Command Line Tools suffice:
+  `xcode-select --install`). A plain `cargo build` does not need it; the bundle,
+  DMG and selfhost builds do.
 - **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
   the local cross-check of the Windows CI lane's clippy and rustdoc (`rustup
   target add x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install
@@ -276,11 +286,11 @@ LM Studio is the proven local engine there.
 
 | Platform | Install command |
 | --- | --- |
-| Debian / Ubuntu | `sudo apt install protobuf-compiler libz3-dev libseccomp-dev libdbus-1-dev pkg-config` |
-| Fedora | `sudo dnf install protobuf-compiler z3-devel libseccomp-devel dbus-devel pkgconf-pkg-config` |
-| Arch / Manjaro | `sudo pacman -S protobuf z3 libseccomp dbus pkgconf` |
-| openSUSE | `sudo zypper install protobuf-devel z3-devel libseccomp-devel dbus-1-devel pkg-config` |
-| Alpine | `sudo apk add protoc z3-dev libseccomp-dev dbus-dev pkgconf` |
+| Debian / Ubuntu | `sudo apt install protobuf-compiler libz3-dev libseccomp-dev libdbus-1-dev libpcsclite-dev pkg-config` |
+| Fedora | `sudo dnf install protobuf-compiler z3-devel libseccomp-devel dbus-devel pcsc-lite-devel pkgconf-pkg-config` |
+| Arch / Manjaro | `sudo pacman -S protobuf z3 libseccomp dbus pcsclite pkgconf` |
+| openSUSE | `sudo zypper install protobuf-devel z3-devel libseccomp-devel dbus-1-devel pcsc-lite-devel pkg-config` |
+| Alpine | `sudo apk add protoc z3-dev libseccomp-dev dbus-dev pcsc-lite-dev pkgconf` |
 | macOS | `brew install protobuf z3` (and `xcode-select --install` for `swiftc`) |
 | Windows | `protoc` on `PATH`; system Z3 only if building `proxenos-prover` |
 
@@ -288,9 +298,22 @@ One Linux *runtime* prerequisite is separate from the build: the virtualized
 (micro-VM) tier runs an external `firecracker` binary (v1.16.x — version-checked at
 daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
-`PATH`). Without it — or without `/dev/kvm` — micro-VM launches refuse with a typed
-error and the container tier still works. The container tier expects a cgroups-v2
-host; full rootless isolation parity needs Landlock (kernel ≥ 6.2).
+`PATH`). Recipes and the CLI request this virtualized tier by default; without the
+binary — or without `/dev/kvm` — a micro-VM launch refuses with a typed error. The
+container tier (the host's shared kernel) is opt-in: set `allow_container = true`
+under `[sandbox]` in `<state_dir>/config.toml`, restart proxd, and request
+`--tier container` ([ADR 0038](docs/decisions/0038-linux-container-tier-is-opt-in.md)).
+It expects a cgroups-v2 host; full rootless isolation parity needs Landlock
+(kernel ≥ 6.2).
+
+A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
+`pcscd` + `libpcsclite.so.1`, `systemd-logind`, and a PIN prompt program at a logged-in
+desktop (an OpenSSH askpass — `ssh-askpass`, `ksshaskpass` — or GnuPG's
+`pinentry-gnome3` / `pinentry-qt`). Without them the helper `proxenos-factor` refuses
+before anything is spent (`smartcard_unavailable`, `pin_required`); the rest of the
+daemon is unaffected. Each ask also posts a desktop banner carrying the request
+through `/usr/bin/notify-send` (libnotify: `libnotify-bin` on Debian/Ubuntu, `libnotify`
+on Fedora); without it the ask proceeds with no banner.
 
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 
@@ -300,6 +323,9 @@ Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew a
 ```sh
 brew install protobuf z3 libseccomp dbus
 export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/share/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
+# proxenos-factor links the image's own libpcsclite.so.1 — the one its pcscd
+# speaks — never a brew copy:
+export PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'
 cargo build --workspace
 ```
 
@@ -593,6 +619,8 @@ proxenos/
 │   ├── proxenos-hcs-helper/        # binary: LocalSystem HCS helper    (v1.0, Windows)
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
+│   ├── proxenos-piv-attestation/   # YubiKey PIV attestation decode + refusal predicate (gortyn)
+│   ├── proxenos-piv-card/          # YubiKey PIV APDUs + the PC/SC transport, Linux + Mac helpers (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
 │   ├── proxenos-ssh-agent-broker/  # ssh-agent protocol core: framing, allow-list, TBS, session-bind (gortyn)
 │   │
@@ -647,7 +675,9 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 - **`unsafe` is disallowed** except in four crates that genuinely need it —
   `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and `proxenos-hcs`
   (the Windows-only HCS / HvSocket FFI binding, `cfg(target_os="windows")`) — and every
-  block there carries a `// SAFETY:` comment naming the invariant it upholds.
+  block there carries a `// SAFETY:` comment naming the invariant it upholds. Outside the
+  main workspace, the two C-interface shims that link into a signed app,
+  `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`, carry `unsafe` under the same rule.
 
 Contributor conventions, the normative invariants, and the full design rationale live in
 [`CLAUDE.md`](CLAUDE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and

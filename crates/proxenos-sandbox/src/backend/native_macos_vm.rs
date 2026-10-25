@@ -43,7 +43,7 @@ use crate::backend::control_host::{
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
-use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
@@ -795,13 +795,34 @@ impl NativeMacOsVmBackend {
     /// this as the v1 path until 4.5d's entrypoint integration
     /// adds a vsock-level "shutdown" frame.
     pub(super) async fn stop_vm_async(vm: &arcbox_vz::VirtualMachine) -> Result<(), SandboxError> {
+        Self::stop_vm_classified(vm)
+            .await
+            .map_err(|failure| SandboxError::Backend(failure.message))
+    }
+
+    /// [`Self::stop_vm_async`] keeping whether a failed stop was SENT
+    /// (future/0118): the supervisor's later-observation reason reads
+    /// it. arcbox-vz's `stop` returns `InvalidState` before dispatch
+    /// when `can_stop` is false and `Internal` when the dispatch threw
+    /// (nothing reached the VM); a `Timeout` and the outer 12 s timeout
+    /// come after a dispatch that ran. Any other error is counted as
+    /// not sent: only a stop known to have been dispatched may label a
+    /// later `Stopped` as the wall clock's.
+    pub(super) async fn stop_vm_classified(
+        vm: &arcbox_vz::VirtualMachine,
+    ) -> Result<(), super::vm_supervisor_task::StopFailure> {
+        use super::vm_supervisor_task::StopFailure;
         // SAFETY: see start_vm_async — same argument.
         match tokio::time::timeout(Duration::from_secs(12), SendFuture(vm.stop())).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(SandboxError::Backend(format!("avf stop: {e}"))),
-            Err(_) => Err(SandboxError::Backend(
-                "avf stop: timed out after 12s".into(),
-            )),
+            Ok(Err(e)) => Err(StopFailure {
+                sent: matches!(e, arcbox_vz::VZError::Timeout(_)),
+                message: format!("avf stop: {e}"),
+            }),
+            Err(_) => Err(StopFailure {
+                sent: true,
+                message: "avf stop: timed out after 12s".into(),
+            }),
         }
     }
 
@@ -1184,24 +1205,26 @@ impl NativeMacOsVmBackend {
         }
 
         let gate = Arc::new(ExitGate::default());
-        let supervisor = super::vm_supervisor_task::spawn(super::vm_supervisor_task::Context {
-            sandbox_id,
-            vm: vm.clone(),
-            wall_time: spec.limits.wall_time,
-            gate: gate.clone(),
-            store: self.store.clone(),
-            audit: self.audit.clone(),
-            attribution: self.attribution.clone(),
-            actor_user: owner,
-            cid,
-            live_control_channels: self.control.live_control_channels.clone(),
-            pending_nonces: self.control.pending_nonces.clone(),
-            pending_credentials: self.control.pending_credentials.clone(),
-            pending_client_files: self.control.pending_client_files.clone(),
-            pending_notices: self.control.pending_notices.clone(),
-            egress: self.egress.clone(),
-            active_vms: self.active_vms.clone(),
-        });
+        let supervisor = super::vm_supervisor_task::spawn(
+            super::vm_supervisor_task::Context {
+                sandbox_id,
+                wall_time: spec.limits.wall_time,
+                gate: gate.clone(),
+                store: self.store.clone(),
+                audit: self.audit.clone(),
+                attribution: self.attribution.clone(),
+                actor_user: owner,
+                cid,
+                live_control_channels: self.control.live_control_channels.clone(),
+                pending_nonces: self.control.pending_nonces.clone(),
+                pending_credentials: self.control.pending_credentials.clone(),
+                pending_client_files: self.control.pending_client_files.clone(),
+                pending_notices: self.control.pending_notices.clone(),
+                egress: self.egress.clone(),
+                active_vms: self.active_vms.clone(),
+            },
+            vm.clone(),
+        );
         let listener_task = tokio::spawn(run_vsock_listener_loop(
             listener,
             Arc::clone(self),
@@ -1354,7 +1377,20 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        self.control.exec_in(pass, sandbox_id, command).await
+        self.exec_in_until(pass, sandbox_id, command, ExecStop::new())
+            .await
+    }
+
+    /// [`Self::exec_in`] that also ends the exec when `stop` fires
+    /// (`owed/release-readiness/t13/03`; `ControlHost::exec_in` has the rules).
+    pub async fn exec_in_until(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+        stop: ExecStop,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.control.exec_in(pass, sandbox_id, command, stop).await
     }
 
     /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
@@ -3677,5 +3713,607 @@ mod tests {
             matches!(guest.read(&mut [0u8; 1]), Ok(0)),
             "dropping the unpolled future must close the accepted descriptor"
         );
+    }
+
+    // ---- future/0118: the AVF supervisor's enforced stop ----------------
+    //
+    // AVF builds no VM in an unsigned test binary, so these drive the
+    // PRODUCTION supervisor loop (`vm_supervisor_task::spawn_with`) over a
+    // scripted VM state and a scripted stop: each stop the supervisor makes
+    // is handed to the test, which answers it. A stop request is the
+    // witness that an attempt ran, and the supervisor waits on the answer,
+    // so the test inspects the sandbox at a known point of each attempt.
+    // There is no `ActiveVm` (it needs a real VM): the `active_vms` map
+    // stays empty, and retention is observed through the row, the audit,
+    // the attribution, the pending maps and a real egress policy.
+
+    use super::super::vm_supervisor_task::{self as avf_supervisor, StopFailure};
+    use arcbox_vz::VirtualMachineState;
+
+    type StopAnswer = tokio::sync::oneshot::Sender<Result<(), StopFailure>>;
+
+    fn not_sent() -> StopFailure {
+        StopFailure {
+            sent: false,
+            message: "avf stop: invalid state (scripted)".into(),
+        }
+    }
+
+    fn sent() -> StopFailure {
+        StopFailure {
+            sent: true,
+            message: "avf stop: timed out (scripted)".into(),
+        }
+    }
+
+    fn avf_retry_fast(_failed_attempts: u32) -> StdDuration {
+        StdDuration::from_millis(50)
+    }
+    fn avf_retry_slow(_failed_attempts: u32) -> StdDuration {
+        StdDuration::from_secs(3)
+    }
+
+    struct AvfWallClockRig {
+        backend: Arc<NativeMacOsVmBackend>,
+        egress: Arc<EgressProxy>,
+        /// Owns the state dir for the rig's life.
+        _tmp: TempDir,
+        user: UserId,
+        sandbox_id: SandboxId,
+        cid: u32,
+        gate: Arc<ExitGate>,
+        state: Arc<std::sync::Mutex<VirtualMachineState>>,
+        /// How many times the supervisor read the VM's state.
+        state_reads: Arc<std::sync::atomic::AtomicUsize>,
+        stops: tokio::sync::mpsc::UnboundedReceiver<StopAnswer>,
+        stops_tx: tokio::sync::mpsc::UnboundedSender<StopAnswer>,
+    }
+
+    impl AvfWallClockRig {
+        async fn new(initial: VirtualMachineState) -> Self {
+            use proxenos_capabilities::{
+                AllowedDestination, CapabilityBinding, CapabilityGrant, DnsHostPattern,
+                NetworkPolicy, Protocol,
+            };
+            use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+
+            let tmp = TempDir::new().unwrap();
+            let store = Store::open(tmp.path()).await.unwrap();
+            let pool = store.pool().clone();
+            let audit: Arc<dyn AuditLog> =
+                Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+            let capabilities: Arc<dyn CapabilityEngine> =
+                Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+            let broker = Arc::new(BrokerImpl::new(
+                pool.clone(),
+                Box::new(MemoryBackend::new()),
+                capabilities.clone(),
+                audit.clone(),
+            ));
+            let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
+            let attribution = Arc::new(Attribution::new());
+            let egress = Arc::new(EgressProxy::new(
+                capabilities.clone(),
+                audit.clone(),
+                attribution.clone(),
+                sandbox_store.clone(),
+            ));
+            let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+                state_dir: tmp.path().to_path_buf(),
+                store: sandbox_store,
+                audit: audit.clone(),
+                attribution,
+                broker,
+                guest_kernel: tmp.path().join("vmlinuz"),
+                guest_initrd: tmp.path().join("initrd.img"),
+                guest_rootdisk: tmp.path().join("rootdisk.raw"),
+                egress: Some(egress.clone()),
+                inference: None,
+                agent: None,
+                operator_known_hosts: Vec::new(),
+                seat_pins: None,
+            }));
+
+            let identity = SqliteIdentityStore::new(pool.clone(), audit);
+            let user = identity
+                .get_or_create_local_user(OsUserInfo {
+                    uid_or_sid: "1000".into(),
+                    username: "avf-wall-clock-test".into(),
+                    display_name: "AVF wall-clock test".into(),
+                })
+                .await
+                .unwrap();
+            let session = identity
+                .open_session(
+                    &user,
+                    ClientInfo {
+                        name: "avf-wall-clock-test".into(),
+                        version: "0".into(),
+                        host: "localhost".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let cap = capabilities
+                .issue(
+                    CapabilityGrant::sandbox_lifecycle_all(),
+                    CapabilityBinding::Session(session.id),
+                    user.id,
+                    session.id,
+                    None,
+                    "test.avf_wall_clock".into(),
+                )
+                .await
+                .unwrap();
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let now = OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, \
+                    authorizing_capability, spec_payload, limits_payload, \
+                    effective_cpu_millicores, created_at, label) \
+                 VALUES (?, 'native_macos_vm', 'avf-wall-clock-test', ?, ?, ?, ?, ?, 1000, ?, \
+                    'avf-wall-clock-test')",
+            )
+            .bind(sandbox_id.0.to_string())
+            .bind(user.id.0.to_string())
+            .bind(session.id.0.to_string())
+            .bind(cap.id.0.to_string())
+            .bind(Vec::<u8>::new())
+            .bind(Vec::<u8>::new())
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            let cid = 77;
+            backend.attribution.register_vsock(cid, sandbox_id).await;
+            backend
+                .control
+                .pending_nonces
+                .write()
+                .await
+                .insert(sandbox_id, [7; 32]);
+            let policy = NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("127.0.0.1").unwrap(),
+                        vec![443],
+                        vec![Protocol::Https],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+            egress
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy,
+                    crate::EgressCapabilities {
+                        network_policy: Some(cap.id),
+                        ssh_dial: None,
+                    },
+                    user.id,
+                    session.id,
+                    None,
+                )
+                .await;
+
+            let (stops_tx, stops) = tokio::sync::mpsc::unbounded_channel();
+            Self {
+                backend,
+                egress,
+                _tmp: tmp,
+                user: user.id,
+                sandbox_id,
+                cid,
+                gate: Arc::new(ExitGate::default()),
+                state: Arc::new(std::sync::Mutex::new(initial)),
+                state_reads: Arc::default(),
+                stops,
+                stops_tx,
+            }
+        }
+
+        fn set_state(&self, state: VirtualMachineState) {
+            *self.state.lock().unwrap() = state;
+        }
+
+        /// Spawn the PRODUCTION supervisor loop over the scripted VM.
+        fn spawn_supervisor(
+            &self,
+            wall_time: StdDuration,
+            backoff: fn(u32) -> StdDuration,
+        ) -> tokio::task::JoinHandle<()> {
+            let state = Arc::clone(&self.state);
+            self.spawn_supervisor_over(wall_time, backoff, move || *state.lock().unwrap())
+        }
+
+        /// [`Self::spawn_supervisor`] over a caller's state source (counted
+        /// in `state_reads` all the same).
+        fn spawn_supervisor_over(
+            &self,
+            wall_time: StdDuration,
+            backoff: fn(u32) -> StdDuration,
+            state: impl Fn() -> VirtualMachineState + Send + Sync + 'static,
+        ) -> tokio::task::JoinHandle<()> {
+            let reads = Arc::clone(&self.state_reads);
+            let stops = self.stops_tx.clone();
+            avf_supervisor::spawn_with(
+                avf_supervisor::Context {
+                    sandbox_id: self.sandbox_id,
+                    wall_time,
+                    gate: Arc::clone(&self.gate),
+                    store: self.backend.store.clone(),
+                    audit: self.backend.audit.clone(),
+                    attribution: self.backend.attribution.clone(),
+                    actor_user: self.user,
+                    cid: self.cid,
+                    live_control_channels: self.backend.control.live_control_channels.clone(),
+                    pending_nonces: self.backend.control.pending_nonces.clone(),
+                    pending_credentials: self.backend.control.pending_credentials.clone(),
+                    pending_client_files: self.backend.control.pending_client_files.clone(),
+                    pending_notices: self.backend.control.pending_notices.clone(),
+                    egress: Some(self.egress.clone()),
+                    active_vms: self.backend.active_vms.clone(),
+                },
+                move || {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    state()
+                },
+                move || {
+                    let (answer, reply) = tokio::sync::oneshot::channel();
+                    let sent_to_test = stops.send(answer).is_ok();
+                    async move {
+                        assert!(sent_to_test, "the test stopped listening");
+                        reply.await.expect("the test answers every stop")
+                    }
+                },
+                backoff,
+            )
+        }
+
+        /// The next stop the supervisor makes. Panics with `what` when none
+        /// comes: under the pre-0118 code the supervisor never retries.
+        async fn next_stop(&mut self, what: &str) -> StopAnswer {
+            tokio::time::timeout(StdDuration::from_secs(20), self.stops.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no stop attempt: {what}"))
+                .expect("the supervisor's stop sender lives in the task")
+        }
+
+        /// Answer the next stop `Ok` the way AVF does: `Stopped` was polled.
+        async fn confirm_next_stop(&mut self, what: &str) {
+            let answer = self.next_stop(what).await;
+            self.set_state(VirtualMachineState::Stopped);
+            let _ = answer.send(Ok(()));
+        }
+
+        async fn assert_no_stop(&mut self, within: StdDuration) {
+            assert!(
+                tokio::time::timeout(within, self.stops.recv())
+                    .await
+                    .is_err(),
+                "no further stop was expected"
+            );
+        }
+
+        async fn events(&self, kind: &str) -> usize {
+            self.backend
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: Some(kind.into()),
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap()
+                .len()
+        }
+
+        async fn row(&self) -> crate::SandboxRecord {
+            self.backend
+                .store
+                .get_sandbox(self.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        /// Everything an unconfirmed stop must leave in place.
+        async fn assert_retained(&self, when: &str) {
+            assert!(
+                self.row().await.sandbox.terminated_at.is_none(),
+                "{when}: the row must stay ACTIVE"
+            );
+            assert_eq!(
+                self.backend.attribution.lookup_vsock(self.cid).await,
+                Some(self.sandbox_id),
+                "{when}: attribution stays for a possibly-live VM"
+            );
+            assert!(
+                self.backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id),
+                "{when}: the pending maps stay"
+            );
+            assert!(
+                self.egress.is_registered(self.sandbox_id).await,
+                "{when}: the egress policy stays"
+            );
+            assert!(!self.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+            assert_eq!(
+                self.events("sandbox.unexpected_termination").await,
+                0,
+                "{when}"
+            );
+        }
+
+        async fn wait_for_close(&self) -> crate::SandboxRecord {
+            for _ in 0..2000 {
+                let row = self.row().await;
+                if row.sandbox.terminated_at.is_some() {
+                    return row;
+                }
+                tokio::time::sleep(StdDuration::from_millis(5)).await;
+            }
+            panic!("the row never closed");
+        }
+
+        /// The close the supervisor owns: `reason`, everything released, one
+        /// terminal audit.
+        async fn assert_closed(&self, reason: TerminationReason) {
+            assert_eq!(self.row().await.sandbox.termination_reason, Some(reason));
+            assert_eq!(self.backend.attribution.lookup_vsock(self.cid).await, None);
+            assert!(
+                !self
+                    .backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&self.sandbox_id)
+            );
+            assert!(!self.egress.is_registered(self.sandbox_id).await);
+            assert_eq!(self.events("sandbox.unexpected_termination").await, 1);
+        }
+    }
+
+    async fn join_supervisor(supervisor: tokio::task::JoinHandle<()>) {
+        tokio::time::timeout(StdDuration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+    }
+
+    /// future/0118, macOS (T7a's rule, as the operator ruled on 2026-10-21):
+    /// a wall-clock stop AVF did not confirm — refused before dispatch, or
+    /// dispatched and not seen `Stopped` in time — records nothing and
+    /// releases nothing; the supervisor retries, and a confirmed retry
+    /// closes the row once as `WallClockExceeded`.
+    ///
+    /// Pre-0118 the first failure closed the row and stripped the state, and
+    /// no retry came.
+    #[tokio::test]
+    async fn an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active() {
+        for failure in [not_sent, sent] {
+            let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+            let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
+
+            let first = rig.next_stop("the wall clock's first attempt").await;
+            let failure = failure();
+            let what = format!("after a failed stop (sent: {})", failure.sent);
+            first.send(Err(failure)).unwrap();
+            let retry = rig
+                .next_stop("the supervisor must retry an unconfirmed stop")
+                .await;
+            rig.assert_retained(&what).await;
+
+            rig.set_state(VirtualMachineState::Stopped);
+            retry.send(Ok(())).unwrap();
+            rig.wait_for_close().await;
+            join_supervisor(supervisor).await;
+            rig.assert_closed(TerminationReason::WallClockExceeded)
+                .await;
+            rig.assert_no_stop(StdDuration::from_millis(200)).await;
+        }
+    }
+
+    /// future/0118: repeated enforcement closes the row exactly once — still
+    /// ACTIVE while attempt N awaits its answer after N-1 failures.
+    #[tokio::test]
+    async fn repeated_avf_wall_clock_attempts_close_the_row_once() {
+        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
+        for attempt in 1..=3 {
+            let answer = rig.next_stop(&format!("attempt {attempt}")).await;
+            rig.assert_retained(&format!("attempt {attempt} awaiting its answer"))
+                .await;
+            answer.send(Err(sent())).unwrap();
+        }
+        rig.confirm_next_stop("attempt 4").await;
+        rig.wait_for_close().await;
+        join_supervisor(supervisor).await;
+        rig.assert_closed(TerminationReason::WallClockExceeded)
+            .await;
+        rig.assert_no_stop(StdDuration::from_millis(200)).await;
+    }
+
+    /// One row of the observation table: what it shows, the VM's state at
+    /// the wall clock, the two attempts' failures, the state the poll then
+    /// sees, and the reason it must record.
+    type ObservationCase = (
+        &'static str,
+        VirtualMachineState,
+        [fn() -> StopFailure; 2],
+        VirtualMachineState,
+        TerminationReason,
+    );
+
+    /// future/0118, the reason a later OBSERVATION records (ruled 2026-10-21:
+    /// Linux's "sent" rule plus one precedence — `Error` state > the Paused
+    /// reason > `WallClockExceeded` if any attempt was sent > `Graceful`). The
+    /// VM stops on its own while an unconfirmed attempt awaits its answer;
+    /// that attempt fails too, and the poll's `Stopped` (or `Error`) closes
+    /// the row with no further stop.
+    #[tokio::test]
+    async fn a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason() {
+        let cases: [ObservationCase; 5] = [
+            (
+                "nothing was ever sent",
+                VirtualMachineState::Running,
+                [not_sent, not_sent],
+                VirtualMachineState::Stopped,
+                TerminationReason::Graceful,
+            ),
+            (
+                "the first attempt was sent (sticky)",
+                VirtualMachineState::Running,
+                [sent, not_sent],
+                VirtualMachineState::Stopped,
+                TerminationReason::WallClockExceeded,
+            ),
+            (
+                "a Paused VM started the stop",
+                VirtualMachineState::Paused,
+                [sent, sent],
+                VirtualMachineState::Stopped,
+                TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
+            ),
+            (
+                "the VM errored after a sent stop",
+                VirtualMachineState::Running,
+                [sent, sent],
+                VirtualMachineState::Error,
+                TerminationReason::BackendError("avf error state".into()),
+            ),
+            (
+                "a Paused VM errored",
+                VirtualMachineState::Paused,
+                [sent, sent],
+                VirtualMachineState::Error,
+                TerminationReason::BackendError("avf error state".into()),
+            ),
+        ];
+        for (what, initial, failures, observed, want) in cases {
+            let mut rig = AvfWallClockRig::new(initial).await;
+            let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
+
+            let first = rig.next_stop(&format!("{what}: the first attempt")).await;
+            first.send(Err(failures[0]())).unwrap();
+            let second = rig.next_stop(&format!("{what}: the retry")).await;
+            rig.assert_retained(what).await;
+            rig.set_state(observed);
+            second.send(Err(failures[1]())).unwrap();
+
+            rig.wait_for_close().await;
+            join_supervisor(supervisor).await;
+            rig.assert_closed(want).await;
+            rig.assert_no_stop(StdDuration::from_millis(200)).await;
+        }
+    }
+
+    /// future/0118, one terminal writer: a `destroy()` claim between two
+    /// attempts (stored under the gate, exactly as `destroy()` stores it after
+    /// its observed stop) makes the supervisor's next attempt a silent loser
+    /// — no stop, no row write, no audit. `destroy()` itself needs a real VM;
+    /// its side of the protocol is unchanged and pinned by the live leg.
+    ///
+    /// Pre-0118 the failed attempt had already closed the row.
+    #[tokio::test]
+    async fn a_destroy_claim_between_avf_attempts_owns_the_row() {
+        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_slow);
+        let first = rig.next_stop("the wall clock's first attempt").await;
+        first.send(Err(sent())).unwrap();
+        {
+            // The gate is free only once the failed attempt released it.
+            let _claim = rig.gate.cleanup_in_progress.lock().await;
+            rig.assert_retained("before destroy's claim").await;
+            rig.gate.destroy_owns_cleanup.store(true, Ordering::Release);
+        }
+        join_supervisor(supervisor).await;
+        rig.assert_no_stop(StdDuration::from_millis(200)).await;
+        assert!(
+            rig.row().await.sandbox.terminated_at.is_none(),
+            "the supervisor wrote no row: destroy owns it"
+        );
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
+    }
+
+    /// future/0118: a VM that paused since the last poll, as the wall clock
+    /// fires, is stopped for the pause: the re-read under the gate sees
+    /// `Paused`, and the precedence puts the Paused reason above
+    /// `WallClockExceeded`. The state source turns `Paused` on its third read:
+    /// the poll reads at ~0 and ~100 ms and sleeps to ~200 ms, so the 150 ms
+    /// deadline wins and the third read is the one under the gate. The clock
+    /// is real: a runtime stalled past ~200 ms lets the poll see the pause
+    /// first, which records the same reason, so the test passes on that path
+    /// without reaching the read under the gate. Asserting the read count
+    /// instead would turn that stall into a red gate (review delta, 2026-10-21).
+    #[tokio::test]
+    async fn a_vm_paused_at_the_wall_clock_records_the_paused_reason() {
+        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let supervisor =
+            rig.spawn_supervisor_over(StdDuration::from_millis(150), avf_retry_slow, move || {
+                if reads.fetch_add(1, Ordering::SeqCst) + 1 >= 3 {
+                    VirtualMachineState::Paused
+                } else {
+                    VirtualMachineState::Running
+                }
+            });
+        let stop = rig.next_stop("the stop at the wall clock").await;
+        stop.send(Ok(())).unwrap();
+        rig.wait_for_close().await;
+        join_supervisor(supervisor).await;
+        rig.assert_closed(TerminationReason::BackendError(
+            "vm entered paused state unexpectedly".into(),
+        ))
+        .await;
+    }
+
+    /// future/0118: a Paused VM's failed stop is retried on the backoff, not
+    /// by the poll — while enforcing, `Paused` is not terminal, so the poll
+    /// keeps its 100 ms pace instead of returning at once on every pass — and
+    /// the confirmed stop records the Paused reason.
+    #[tokio::test]
+    async fn a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason() {
+        let mut rig = AvfWallClockRig::new(VirtualMachineState::Paused).await;
+        let supervisor = rig.spawn_supervisor(StdDuration::from_secs(600), avf_retry_slow);
+        let first = rig.next_stop("the Paused VM's stop").await;
+        first.send(Err(sent())).unwrap();
+
+        let reads_before = rig.state_reads.load(Ordering::SeqCst);
+        // The retry is the 3 s backoff's: a poll that returned on `Paused`
+        // would start the next stop at once (with a real AVF stop that fails
+        // fast, a tight loop of stops).
+        rig.assert_no_stop(StdDuration::from_millis(1000)).await;
+        let reads = rig.state_reads.load(Ordering::SeqCst) - reads_before;
+        assert!(
+            reads <= 30,
+            "the poll must keep its 100 ms pace on a Paused VM it is stopping: {reads} reads in 1 s"
+        );
+        rig.assert_retained("after the Paused VM's failed stop")
+            .await;
+
+        rig.confirm_next_stop("the Paused VM's retry").await;
+        rig.wait_for_close().await;
+        join_supervisor(supervisor).await;
+        rig.assert_closed(TerminationReason::BackendError(
+            "vm entered paused state unexpectedly".into(),
+        ))
+        .await;
     }
 }

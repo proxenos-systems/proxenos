@@ -194,7 +194,7 @@ jobs:
       - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev pkg-config zstd
+          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config zstd
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
@@ -216,7 +216,7 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image + Firecracker guest)
+      - name: Build proxd + proxenos-test-client + proxenos-ssh + proxenos-factor (release, real base image + Firecracker guest)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
         # via Docker (preinstalled here), so the published proxd can create
         # sandboxes.
@@ -225,7 +225,19 @@ jobs:
         # register_backend is guarded on it being executable, so a bundle
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+        #
+        # proxenos-factor, the YubiKey approval helper (gortyn/phase-7, P7-15),
+        # links pcsc-lite (libpcsclite-dev above); package-proxd-bundle.sh
+        # refuses a Linux bundle without it.
+        #
+        # proxd in a cargo invocation of its own, as the AppImage builds it:
+        # cargo unifies dependency features across the packages one build
+        # names, so a proxd built beside its companions could differ from the
+        # AppImage's. One rule on every Linux path that ships proxd (#651's
+        # review): its features never depend on which path built it.
+        run: |
+          cargo build --release -p proxenos-daemon
+          cargo build --release -p proxenos-test-client -p proxenos-ssh -p proxenos-factor
       - name: Fetch the pinned Firecracker VMM
         # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
         # built 2026-10-01): fetch.sh downloads the upstream release, refuses
@@ -251,7 +263,7 @@ jobs:
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
-            --binary proxenos-ssh \
+            --binary proxenos-ssh --binary proxenos-factor \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"

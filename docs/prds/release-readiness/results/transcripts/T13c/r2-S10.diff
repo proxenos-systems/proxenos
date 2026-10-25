@@ -1,0 +1,13 @@
+diff --git a/.claude/r2-pristine/crates/proxenos-kernel/src/dispatch/shared.rs b/crates/proxenos-kernel/src/dispatch/shared.rs
+index 45ff4488..9a3055bd 100644
+--- a/.claude/r2-pristine/crates/proxenos-kernel/src/dispatch/shared.rs
++++ b/crates/proxenos-kernel/src/dispatch/shared.rs
+@@ -73,7 +73,7 @@ pub(crate) async fn answer_after_watch(
+ ) -> Result<Option<ExecStopCause>, KernelError> {
+     match gone {
+         None => answer.await.map(|()| None),
+-        Some(ExecStopCause::DaemonShutdown) if !stop.ended() => {
++        Some(ExecStopCause::DaemonShutdown) if true => {
+             if let Err(e) = answer.await {
+                 tracing::warn!(error = %e, "a sync door's answer during shutdown was not sent");
+             }

@@ -294,7 +294,9 @@
       recipe_version: "0.1.0",
       setup_command: null,
       entrypoint: [],
-      kind_requested: "native",
+      // Require virtualized starts ON (release-readiness T7f): on Linux the
+      // container tier is a seat-side opt-in the app cannot set.
+      kind_requested: "native_vm",
       limits: {
         memory_bytes: 4 * 1024 ** 3,
         cpu_millicores: 2000,
@@ -580,6 +582,10 @@
     if (h?.managed && p.harness_home) {
       parts.push(
         `The harness home is also shared, at ${h.guest_path}. Its tools, caches and logins are kept at ${p.harness_home} between launches; the CLI can launch with a different one.`,
+      );
+    } else if (h?.image) {
+      parts.push(
+        `The harness home at ${h.guest_path} is this recipe's harness image: its tools, caches and logins are kept between launches in one file Proxenos manages. A host harness folder is refused.`,
       );
     } else if (h?.temporary) {
       parts.push(
@@ -1391,7 +1397,7 @@
         Require virtualized<Info
           text={editing.kind_requested === "wasm"
             ? "This recipe requests the WASM host, which was set outside this editor and is kept as stored."
-            : "Requests a virtualized sandbox. When off, the seat's default applies, and it can also run virtualized. This is a request; it does not name the backend."}
+            : "Requests a virtualized sandbox, the default for new recipes. When off, the seat's default applies: on macOS and Windows that is virtualized too, and on Windows it also keeps the harness home's tools and logins between launches; on Linux it is a container, which the seat refuses unless its operator has enabled containers. This is a request; it does not name the backend."}
         />
       </label>
       <label>
@@ -1755,7 +1761,7 @@
       <p class="hint tight">
         {editingIsNew
           ? "Registering gives this recipe its id."
-          : "Saving keeps this recipe's id and its harness folder. If the recipe changed since you opened it, the save is refused: reload it and edit again."}
+          : "Saving keeps this recipe's id and its harness data: the harness folder or harness image its earlier launches wrote, installed tools and logins included, which the edited recipe uses as is. If the recipe changed since you opened it, the save is refused: reload it and edit again."}
       </p>
     </div>
     <div class="actions">

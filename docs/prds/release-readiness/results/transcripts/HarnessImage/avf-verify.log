@@ -1,0 +1,19 @@
+CTL d=1 mode=off
+daemon 1 pid 42204 up: yes
+CTL d=1 mode=on image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image attach=path lazy=1
+LAUNCH label=V1-img d=1 rc=1 host_ms=115 setup_ms= setup_rc= load=1.73 3.14 4.03 vms=0 err=Error: daemon error: code=internal message=internal error 
+LAUNCH label=V2-img-old d=1 rc=1 host_ms=101 setup_ms= setup_rc= load=1.73 3.14 4.03 vms=0 err=Error: daemon error: code=internal message=internal error 
+CTL d=1 mode=on image=~/hi/h/.proxenos/recipes/5049c0de-0000-4000-8000-000000000001/harness_image attach=path lazy=1 token=off
+LAUNCH label=V3-tokenoff d=1 rc=1 host_ms=106 setup_ms= setup_rc= load=1.73 3.14 4.03 vms=0 err=Error: daemon error: code=internal message=internal error 
+LAUNCH label=V3b-tokenoff-fsckn d=1 rc=1 host_ms=99 setup_ms= setup_rc= load=1.73 3.14 4.03 vms=0 err=Error: daemon error: code=internal message=internal error 
+CTL d=1 mode=off
+LAUNCH label=V4-vfs d=1 rc=0 host_ms=13047 setup_ms=12396 setup_rc=0 load=2.03 3.13 4.01 vms=0 err=
+V4-vfs HH_FS arm=vfs rep=v proxenos_mount_1 virtiofs rw,relatime
+V4-vfs HH arm=vfs rep=v w=df used_kib=1608004040 avail_kib=340400000
+V4-vfs HH_V findmnt proxenos_mount_1 virtiofs rw,relatime
+V4-vfs HH_V token proxenos.mount.0=proxenos_mount_0:/workspace:rw
+V4-vfs HH_V token proxenos.mount.1=proxenos_mount_1:/harness:rw
+V4-vfs HH_V token proxenos.tmpfs.0=/run/proxenos:16793600
+V4-vfs HH_V e2fs=1.47.2-3+b12/2125KiB blk=vda  nproc=2 mem=MemTotal:_4018760_kB
+STEPRC label=V4-vfs 0/null destroyed=true ok=true
+VMS_LEFT 0

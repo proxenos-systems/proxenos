@@ -20,17 +20,18 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Decode + verify snapshot bytes against the pinned root. A hard `Err`
-/// (undecodable, outer signature, authority mismatch, alien version,
-/// unverifiable revocation) means the caller keeps its installed state —
-/// fail closed.
+/// Decode + verify snapshot bytes against the pinned root, with every
+/// cert-validity check read at `now`. A hard `Err` (undecodable, outer
+/// signature, authority mismatch, alien version, unverifiable revocation)
+/// means the caller keeps its installed state — fail closed.
 pub fn verify_snapshot_bytes(
     root_pub: &[u8],
     bytes: &[u8],
     policy: VerifierPolicy,
+    now: u64,
 ) -> anyhow::Result<AuthorizedSet> {
     let snapshot = SignedSnapshot::decode(bytes).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
-    AuthorizedSet::from_snapshot(&snapshot, root_pub, now_unix(), policy)
+    AuthorizedSet::from_snapshot(&snapshot, root_pub, now, policy)
         .map_err(|e| anyhow::anyhow!("verify: {e}"))
 }
 
@@ -48,7 +49,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: u64::MAX,
+            not_after_unix: crate::boot::now_unix() + 30 * 86_400,
             format_version: 0,
             capability_pubkey: vec![],
             transport_key_kind: 0,
@@ -75,6 +76,7 @@ mod tests {
             &root.root_public_sec1(),
             &bytes,
             VerifierPolicy::AllowDevSoftware,
+            now_unix(),
         )
         .unwrap();
         assert_eq!((set.epoch(), set.len()), (1, 1));
@@ -87,7 +89,8 @@ mod tests {
             verify_snapshot_bytes(
                 &root.root_public_sec1(),
                 &tampered,
-                VerifierPolicy::AllowDevSoftware
+                VerifierPolicy::AllowDevSoftware,
+                now_unix()
             )
             .is_err()
         );
@@ -98,7 +101,8 @@ mod tests {
             verify_snapshot_bytes(
                 &other.root_public_sec1(),
                 &bytes,
-                VerifierPolicy::AllowDevSoftware
+                VerifierPolicy::AllowDevSoftware,
+                now_unix()
             )
             .is_err()
         );
@@ -121,12 +125,17 @@ mod tests {
             &root.root_public_sec1(),
             &bytes,
             VerifierPolicy::AllowDevSoftware,
+            now_unix(),
         )
         .unwrap();
         assert_eq!(dev.len(), 1);
-        let prod =
-            verify_snapshot_bytes(&root.root_public_sec1(), &bytes, VerifierPolicy::Production)
-                .unwrap();
+        let prod = verify_snapshot_bytes(
+            &root.root_public_sec1(),
+            &bytes,
+            VerifierPolicy::Production,
+            now_unix(),
+        )
+        .unwrap();
         assert!(prod.is_empty(), "software-provenance certs must drop");
         assert_eq!(prod.epoch(), 1, "the epoch is the payload's, verified");
     }

@@ -102,3 +102,27 @@ snapshot — a case the 90-day staleness ceiling already accepts.
 - **The cliff stays synchronized** — every ceremony re-mints all certs — so
   the warning has to work (`future/0116`) and the days-to-lapse belongs in
   front of the operator, not in a DEBUG row.
+
+## The release half is resolved (2026-10-21, release-readiness T8.3)
+
+**Resolved (release half):** release-readiness T8.3 (B2, 2026-10-21). This
+closes the first inherited item above, the seat-side ceiling.
+- `verify_cert` refuses a member cert whose `not_after` is more than 90 days
+  plus a one-day clock-skew allowance past the verifier's clock: a
+  remaining-life bound, and the last check.
+- A seat that dropped a cert for the ceiling re-verifies the same installed
+  bytes once its clock admits it, so the seat heals when its clock corrects.
+- Deviation from D8 option A: none.
+- The Root half waits for R4 to reach `main`: an optional shorter lifetime
+  chosen at the ceremony, with 90 days as the default and the maximum.
+- Pinning tests: `ceiling_boundary_table` and its proptest twin
+  `ceiling_admits_exactly_the_ruled_range`
+  (`crates/proxenos-mesh-cert/tests/format_freeze_*.rs`), and
+  `a_ceiling_drop_heals_on_the_same_bytes_without_a_new_epoch`
+  (`crates/proxenos-mesh/src/supervisor.rs`). Each was proved to
+  discriminate by a non-author splice run (`T8.3.jsonl`).
+
+The item stays **Open** for the rest of its list. Refresh below half-life,
+the refresh line on the approval and the number itself remain with the
+live-factor-channel ADR. The 90-day stopgap is R4 (`55c113b2`, on
+`release-readiness/beta`).

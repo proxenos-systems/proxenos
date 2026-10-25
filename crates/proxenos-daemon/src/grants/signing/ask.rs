@@ -25,7 +25,9 @@
 //!    both permits released, no helper
 //! the sheet's names from the daemon's records (P6-24) — reads only;
 //!    withdrawal, then the deadline, above them — nothing spent
-//! readiness (`ready`) — a fault spends nothing (review F1)
+//! readiness (`ready`) — a fault spends nothing (review F1); the candidates
+//!    in order, the next only after a fault (gortyn/7.3, P7-17; under a live
+//!    `SELECTION`)
 //! withdrawal / deadline again — nothing spent
 //! the fresh spend-last call (Q04) — NEVER cancelled: withdrawal and deadline
 //!    are retained and read after it; its own result first (R2-Q03)
@@ -47,7 +49,7 @@ use std::time::Duration;
 
 use proxenos_capabilities::AgentApproval;
 use proxenos_grants::approval::{
-    APPROVAL_NONCE_LEN, ApprovalRequest, EnrolledFactor, FactorFailure, SshSignApproval,
+    APPROVAL_NONCE_LEN, ApprovalRequest, EnrolledFactor, FactorFailure, FactorKind, SshSignApproval,
 };
 use proxenos_grants::{ApprovalSpend, DenyReason, SelfSeatSign, SelfSeatVerdict, Verdict};
 use proxenos_kernel::GrantPlane;
@@ -59,10 +61,10 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::{ApprovalFields, now_unix};
-use crate::approval::Settings;
 use crate::approval::enrollment::{self, Enrollment};
 use crate::approval::runner::{self, Answer, Readiness, SheetText};
 use crate::approval::sheet::{SheetDraft, SheetSources};
+use crate::approval::{Helpers, Settings};
 
 /// The backoff's cap: `timeout × 2^4` = 16 × the timeout (H2).
 const BACKOFF_CAP_DOUBLINGS: u32 = 4;
@@ -81,15 +83,27 @@ pub(crate) struct Approvals {
     /// sandbox's line ever waits on it, so its queue is round-robin across
     /// sandboxes (H1).
     sheet: Arc<Semaphore>,
-    /// `proxenos-approval` beside proxd's resolved executable, resolved ONCE
-    /// at startup (`runner::resolve_helper_path`). `None` — every non-Mac
-    /// seat — is no factor: the enrollment is never read.
-    helper: Option<PathBuf>,
+    /// Each factor kind's helper beside proxd's resolved executable, resolved
+    /// ONCE at startup (`runner::resolve_helpers`): both macOS kinds (one
+    /// binary, `proxenos-approval`; gortyn/7.2b), Linux's YubiKey kind
+    /// (`proxenos-factor`; gortyn/7.2a), none on Windows. None at all is no
+    /// factor: the enrollment is never read. A factor whose kind has no
+    /// helper here is read and dropped (gortyn/7.1).
+    helpers: Helpers,
     /// `<state_dir>/approval/factors`, read per ask so a re-enroll needs no
     /// restart.
     factors_dir: PathBuf,
+    /// `[approval] prefer_factor`: the kind tried first (decision 16).
+    prefer_factor: Option<FactorKind>,
+    /// Whether the ask routes the ordered selection (gortyn/7.3) or keeps
+    /// the first enrolled factor ([`SELECTION`] in production).
+    selection: Selection,
     /// The daemon's own uid: the only owner an enrollment is trusted from.
     uid: u32,
+    /// The entries the last per-ask read refused, each with its reason: a
+    /// refusal is logged when it first appears, not at every read
+    /// ([`Self::enrolled`]; gortyn/7 secreview S10).
+    refused: Mutex<Vec<(PathBuf, enrollment::Rejected)>>,
     /// The effective `[approval] timeout_secs` — every ask's bound, and the
     /// value its row carries.
     timeout_secs: u32,
@@ -100,22 +114,22 @@ pub(crate) struct Approvals {
 }
 
 impl Approvals {
-    pub(crate) fn new(
-        settings: &Settings,
-        helper: Option<PathBuf>,
-        state_dir: &Path,
-        uid: u32,
-    ) -> Self {
+    pub(crate) fn new(settings: &Settings, helpers: Helpers, state_dir: &Path, uid: u32) -> Self {
         Self {
             sheet: Arc::new(Semaphore::new(1)),
-            helper,
+            helpers,
             factors_dir: enrollment::factors_dir(state_dir),
+            prefer_factor: settings.prefer_factor,
+            selection: SELECTION,
             uid,
+            refused: Mutex::default(),
             timeout_secs: settings.timeout_secs,
             second: Duration::from_secs(1),
         }
     }
 
+    /// The rigs' approvals. `helper` is the Touch ID kind's (every phase-6
+    /// rig's puppet), or none.
     #[cfg(test)]
     pub(crate) fn scaled(
         timeout_secs: u32,
@@ -126,9 +140,14 @@ impl Approvals {
     ) -> Self {
         Self {
             sheet: Arc::new(Semaphore::new(1)),
-            helper,
+            helpers: helper.map_or_else(Helpers::default, |path| {
+                Helpers::only(FactorKind::MacosSecureEnclave, path)
+            }),
             factors_dir,
+            prefer_factor: None,
+            selection: Selection::Live,
             uid,
+            refused: Mutex::default(),
             timeout_secs,
             second,
         }
@@ -144,8 +163,38 @@ impl Approvals {
             .expect(NEVER_CLOSED)
     }
 
+    /// The rigs' approvals with these helpers and this preference (P7-19).
+    #[cfg(test)]
+    pub(crate) fn with_factors(mut self, helpers: Helpers, prefer: Option<FactorKind>) -> Self {
+        self.helpers = helpers;
+        self.prefer_factor = prefer;
+        self
+    }
+
+    /// The rigs' approvals under `selection` — the production value is
+    /// [`SELECTION`], pinned by its own test.
+    #[cfg(test)]
+    pub(crate) fn with_selection(mut self, selection: Selection) -> Self {
+        self.selection = selection;
+        self
+    }
+
     fn timeout(&self) -> Duration {
         self.second * self.timeout_secs
+    }
+
+    /// The factors one ask tries, in order, from the ONE enrollment read the
+    /// ask made (never re-read between tries: a file written mid-ask is no
+    /// candidate). Live: [`ordered`]. Dark (the rollback): the first by file
+    /// name, alone.
+    fn candidates<'a>(
+        &self,
+        enrolled: &'a [(Enrollment, &'a Path)],
+    ) -> Vec<&'a (Enrollment, &'a Path)> {
+        match self.selection {
+            Selection::Dark => enrolled.first().into_iter().collect(),
+            Selection::Live => ordered(enrolled, self.prefer_factor, |(e, _)| e.factor.kind),
+        }
     }
 
     /// Whether a sandbox holding `axis` can ask on this seat: its axis is
@@ -156,27 +205,116 @@ impl Approvals {
         !self.enrolled(axis).await.is_empty()
     }
 
-    /// What this request may ask with. The axis decides first: `deny` is no
-    /// factor, whatever is enrolled (decision 7, "blocked, and it says so" —
-    /// the entry then answers `prompt_unavailable`). No helper is no factor
-    /// (the non-Mac stub). Otherwise the enrollment read, per ask; a read that
-    /// could not run is no factor — fail-closed, never a sheet.
-    async fn enrolled(&self, axis: AgentApproval) -> Vec<Enrollment> {
+    /// What this request may ask with: each usable factor paired with its
+    /// kind's helper. The axis decides first: `deny` is no factor, whatever is
+    /// enrolled (decision 7, "blocked, and it says so" — the entry then
+    /// answers `prompt_unavailable`). No helper is no factor (a Windows
+    /// seat). Otherwise the enrollment read, per ask, and HERE — the one place
+    /// — a factor whose kind has no helper is dropped (gortyn/7.1, P7-3: a
+    /// Linux seat with a stray format-1 file, or a Mac with a format-2 file
+    /// before 7.2b's helper reads it, asks nothing); a read that could not
+    /// run is no factor — fail-closed, never a sheet. An entry the read
+    /// refuses is logged once, when it (or its reason) first appears.
+    async fn enrolled(&self, axis: AgentApproval) -> Vec<(Enrollment, &Path)> {
         match axis {
             AgentApproval::Deny => return Vec::new(),
             AgentApproval::Prompt => {}
         }
-        if self.helper.is_none() {
+        if self.helpers.is_empty() {
             return Vec::new();
         }
         let (dir, uid) = (self.factors_dir.clone(), self.uid);
-        tokio::task::spawn_blocking(move || enrollment::read_enrolled(&dir, uid).factors)
-            .await
-            .unwrap_or_default()
+        let Ok(read) =
+            tokio::task::spawn_blocking(move || enrollment::read_enrolled(&dir, uid)).await
+        else {
+            return Vec::new();
+        };
+        // The startup line logs what is refused then (`approval::log_startup`),
+        // but enrolling after startup is the primary flow, and a file refused
+        // now otherwise surfaces only as `prompt_unavailable` (secreview S10).
+        // Change-gated, not per read: this runs per sign request and per
+        // identities request, before any backoff, so a WARN per read would be
+        // sandbox-driven spam. The first read after startup repeats a refusal
+        // the startup line already named, once.
+        {
+            let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+            for (path, why) in read.rejected.iter().filter(|r| !refused.contains(r)) {
+                tracing::warn!(
+                    target: "approval",
+                    path = %path.display(),
+                    reason = why.as_str(),
+                    "an approval enrollment entry is not usable; asks skip it until it is fixed"
+                );
+            }
+            *refused = read.rejected;
+        }
+        read.factors
+            .into_iter()
+            .filter_map(|e| {
+                let helper = self.helpers.for_kind(e.factor.kind)?;
+                Some((e, helper))
+            })
+            .collect()
     }
 }
 
 const NEVER_CLOSED: &str = "the approval semaphores are never closed";
+
+/// Whether an ask routes the ordered selection and its fallback (gortyn/7.3,
+/// P7-16, P7-17), or keeps phase-6's `enrolled.first()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Selection {
+    /// One try, the first enrolled factor by file name; `prefer_factor` read
+    /// and logged, not routed. Kept as the review's rollback: flipping back
+    /// is S22's three edits in reverse — [`SELECTION`], this
+    /// `expect(dead_code)` back onto `Live`, and the pin
+    /// `the_production_selection_is_live_after_the_review`. Nothing else: the
+    /// two-factor build and the startup line's test follow [`SELECTION`], so
+    /// the rollback's own gate run pins `Dark`'s whole lifecycle.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the rollback value: only the rigs route it since gortyn/7.5 flipped `SELECTION`"
+        )
+    )]
+    Dark,
+    /// The ordered candidates, the next tried only after a failure before
+    /// `ready`, inside the one deadline and the one sheet permit.
+    Live,
+}
+
+/// THE switch the gortyn/phase-7 security review clears (decision 10): the
+/// selection landed DARK — routed only by the rigs (`Approvals::scaled`) — and
+/// gortyn/7.5 flipped this line to `Live` once the review's dispositions
+/// landed. Pinned by `the_production_selection_is_live_after_the_review`.
+pub(crate) const SELECTION: Selection = Selection::Live;
+
+/// A factor kind's place in the default order: native first (decision 5,
+/// Q13) — a native factor cannot be present by accident; a plugged-in token
+/// can. Exhaustive, so a new kind is ranked deliberately, never by default.
+fn native_rank(kind: FactorKind) -> u8 {
+    match kind {
+        FactorKind::MacosSecureEnclave => 0,
+        FactorKind::YubikeyPiv => 1,
+    }
+}
+
+/// The selection order (P7-16): `prefer` first, then native first, and within
+/// a kind the input's order — `read_enrolled`'s file-name order. A stable
+/// sort, so nothing else moves. Pure: its table and proptest read it alone.
+pub(crate) fn ordered<T>(
+    items: &[T],
+    prefer: Option<FactorKind>,
+    kind: impl Fn(&T) -> FactorKind,
+) -> Vec<&T> {
+    let mut out: Vec<&T> = items.iter().collect();
+    out.sort_by_key(|item| {
+        let k = kind(item);
+        (Some(k) != prefer, native_rank(k))
+    });
+    out
+}
 
 /// `timeout × 2^(k−1)`, capped at 16 × the timeout (H2): the seconds a
 /// sandbox's line stays closed after its `k`-th consecutive ask that held the
@@ -479,7 +617,7 @@ pub(super) async fn decide(
     inputs: AskInputs,
 ) -> Asked {
     let enrolled = inputs.approvals.enrolled(inputs.axis).await;
-    let factors: Vec<EnrolledFactor> = enrolled.iter().map(|e| e.factor.clone()).collect();
+    let factors: Vec<EnrolledFactor> = enrolled.iter().map(|(e, _)| e.factor.clone()).collect();
     match plane.self_seat_verify(&sign, &factors, now).await {
         SelfSeatVerdict::Standing { grant_id, counted } => {
             Asked::plain(Verdict::Allow { grant_id }, counted)
@@ -487,7 +625,37 @@ pub(super) async fn decide(
         SelfSeatVerdict::Deny(denial) => Asked::plain(Verdict::Deny(denial.reason), false),
         SelfSeatVerdict::NeedsApproval if advisory => would_ask(plane, sign, &factors).await,
         SelfSeatVerdict::NeedsApproval => match sandbox {
-            Some(sandbox) => ask(plane, sign, sandbox, inputs).await,
+            Some(sandbox) => {
+                // Linux: the hard-core-limit-0 warning's second site (gortyn/7
+                // Astra A1, operator ruling 2026-10-16). The startup line
+                // (`approval::log_startup`) warns only for a YubiKey enrolled
+                // by then, but enrolling after startup is the primary flow
+                // (the per-ask read, `Approvals::enrolled`), so the first ask
+                // that finds one at a hard limit of 0 warns, through the latch
+                // the startup line shares: once per process across both. No
+                // posture check: only `on` reaches this arm (`advisory` is
+                // `audit`'s, and at `off` `verdict_task` evaluates nothing);
+                // that `audit`'s would-be ask and an identities read stay
+                // silent is pinned by `factor_sets::`
+                // `an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent`.
+                // `enrolled` pairs each factor with its kind's helper, so a
+                // YubiKey in it is both enrolled and served. The latch is read
+                // first: once it is spent, no ask pays for the getrlimit and
+                // the scan (the narrowed review's F7).
+                #[cfg(target_os = "linux")]
+                if !crate::approval::core_limit_warned() {
+                    let yubikey = enrolled
+                        .iter()
+                        .any(|(e, _)| e.factor.kind == FactorKind::YubikeyPiv);
+                    crate::approval::warn_core_limit_once(
+                        proxenos_kernel::EnforcePosture::On,
+                        yubikey,
+                        yubikey,
+                        rustix::process::getrlimit(rustix::process::Resource::Core).maximum,
+                    );
+                }
+                ask(plane, sign, sandbox, inputs).await
+            }
             // No listener attributed it, so no sheet could name it: refused as
             // what it then is — this request cannot ask. The local door always
             // attributes (its sandbox is fixed at create).
@@ -820,7 +988,7 @@ impl Run<'_> {
         // The fresh standing-first classification, BEFORE any helper
         // (R2-Q01, R3-Q01): it spends counted standing records as today and
         // never the allowance. Not cancellable past its ledger await.
-        let factors: Vec<EnrolledFactor> = enrolled.iter().map(|e| e.factor.clone()).collect();
+        let factors: Vec<EnrolledFactor> = enrolled.iter().map(|(e, _)| e.factor.clone()).collect();
         match self
             .plane
             .self_seat_verify(&self.sign, &factors, now_unix())
@@ -840,18 +1008,19 @@ impl Run<'_> {
             }
             SelfSeatVerdict::NeedsApproval => {}
         }
-        // `NeedsApproval` needs a factor, and a factor needs a helper.
-        let (Some(helper), Some(enrollment)) =
-            (self.inputs.approvals.helper.as_deref(), enrolled.first())
-        else {
-            return Ending::Unspent {
-                reason: DenyReason::PromptUnavailable,
-                grant_id: None,
-                human_in_loop: None,
-                factor: None,
-                failure: None,
-            };
+        // `NeedsApproval` needs a factor; `enrolled` paired each with its
+        // kind's helper. The candidates are fixed HERE, from this one read.
+        let no_factor = || Ending::Unspent {
+            reason: DenyReason::PromptUnavailable,
+            grant_id: None,
+            human_in_loop: None,
+            factor: None,
+            failure: None,
         };
+        let candidates = self.inputs.approvals.candidates(&enrolled);
+        if candidates.is_empty() {
+            return no_factor();
+        }
         // The sheet's names, from the daemon's records (P6-24): read HERE,
         // under the permit and before the helper — so a standing sign never
         // pays for the lookup, and a recipe removed while the ask waited
@@ -892,19 +1061,45 @@ impl Run<'_> {
                 }
             }
         };
-        // Readiness (review F1): a fault here spends nothing.
-        let pending = tokio::select! {
-            biased;
-            () = self.inputs.withdraw.cancelled() => {
-                return unspent(DenyReason::ApprovalWithdrawn, None, None);
-            }
-            readiness = runner::start_sign(helper, &enrollment.path, self.deadline) => match readiness {
-                Readiness::Ready(pending) => pending,
-                Readiness::Failed(failure) => {
+        // Readiness (review F1): a fault here spends nothing. The candidates in
+        // order (P7-17), all under THIS permit and THIS deadline: the next is
+        // tried only after a `Failed` — never after the deadline, never after
+        // `ready` — and only the last-tried factor's failure reaches the row;
+        // an earlier one is a WARN (Q8). Withdrawal is read before each try.
+        let mut tries = candidates.into_iter().peekable();
+        let (pending, enrollment) = loop {
+            // Never empty here (checked above); the arm keeps it total.
+            let Some((enrollment, helper)) = tries.next() else {
+                return no_factor();
+            };
+            let readiness = tokio::select! {
+                biased;
+                () = self.inputs.withdraw.cancelled() => {
+                    return unspent(DenyReason::ApprovalWithdrawn, None, None);
+                }
+                readiness = runner::start_sign(helper, &enrollment.path, self.deadline) => readiness,
+            };
+            match readiness {
+                Readiness::Ready(pending) => break (pending, enrollment),
+                Readiness::Failed(failure) if tries.peek().is_none() => {
                     return unspent(DenyReason::ApprovalFailed, None, Some(failure));
                 }
-                Readiness::DeadlinePassed => return unspent(DenyReason::ApprovalTimeout, None, None),
-            },
+                Readiness::Failed(failure) => tracing::warn!(
+                    target: "approval",
+                    factor_kind = enrollment.factor.kind.as_str(),
+                    // Two keys of one kind (G6) are told apart only by this.
+                    factor_fingerprint = %enrollment.factor.public_key.fingerprint(),
+                    factor_failure = failure.as_str(),
+                    // "If the deadline allows": past it, the next try returns
+                    // `DeadlinePassed` without spawning (the code security
+                    // review's S23, F1-2).
+                    "an approval factor failed before ready; asking with the next enrolled factor \
+                     if the deadline allows"
+                ),
+                Readiness::DeadlinePassed => {
+                    return unspent(DenyReason::ApprovalTimeout, None, None);
+                }
+            }
         };
         #[cfg(test)]
         let pending = pending.with_child_drop_observer(
@@ -1088,6 +1283,35 @@ where
     }
 }
 
+// The ask's tables against the rig's fake helpers. Compiled three times: here
+// with ONE enrolled factor (Touch ID's); in `two_factor` with a YubiKey factor
+// enrolled beside it under the production selection, `SELECTION`, Touch ID
+// answering; in `token_first` with the same two, `Live` and `prefer_factor =
+// "yubikey_piv"`, the YubiKey answering (gortyn/7.3, P7-19).
+// Tables that fix their own enrolled set sit under `one_factor_only!` and run
+// once.
+#[cfg(test)]
+macro_rules! one_factor_only {
+    ($($item:item)*) => { $($item)* };
+}
+#[cfg(test)]
+const RIG_FACTORS: usize = 1;
+#[cfg(test)]
+const RIG_PREFER: Option<FactorKind> = None;
+#[cfg(test)]
+const RIG_SELECTION: Selection = Selection::Live;
 #[cfg(test)]
 #[path = "ask_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ask_selection_proptest.rs"]
+mod selection_proptest;
+
+// P7-19: the same tables with two enrolled factors, each kind answering.
+#[cfg(test)]
+#[path = "ask_token_first_tests.rs"]
+mod token_first;
+#[cfg(test)]
+#[path = "ask_two_factor_tests.rs"]
+mod two_factor;

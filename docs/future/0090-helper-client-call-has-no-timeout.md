@@ -33,6 +33,13 @@ the structurally identical problem with `child.wait()` under the gate and it was
 moved out in the same review round; the Windows shape cannot be moved out, since
 the helper call IS the stop.)
 
+Since future/0118's Windows arm (2026-10-21) the supervisor's wall-clock attempt is
+a second such site: it awaits `shutdown_uvm` under the same gate and retries an
+unconfirmed stop on the shared backoff, so a wedged helper parks it there too, and
+every `destroy()` behind it. 0118's "transport/timeout failure" acceptance was
+descoped to this item by the operator's ruling of 2026-10-21; the transport errors
+and a helper refusal are pinned there.
+
 ## What to do
 
 Put the timeout in `HelperClient::call` rather than at each call site — every

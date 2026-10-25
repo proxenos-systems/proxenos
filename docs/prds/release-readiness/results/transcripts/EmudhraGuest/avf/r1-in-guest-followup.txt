@@ -1,0 +1,20 @@
+exit 0
+-rw-r--r-- 1 root root 6349 Jan  1  1970 /etc/ca-certificates.conf
+159
+155:mozilla/emSign_ECC_Root_CA_-_C3.crt
+156:mozilla/emSign_Root_CA_-_C1.crt
+157:mozilla/emSign_Root_CA_-_G1.crt
+--- mozilla dir:
+emSign_ECC_Root_CA_-_C3.crt
+emSign_Root_CA_-_C1.crt
+emSign_Root_CA_-_G1.crt
+--- /etc/ssl/certs links:
+5860aaa6.0
+emSign_ECC_Root_CA_-_C3.pem
+emSign_Root_CA_-_C1.pem
+emSign_Root_CA_-_G1.pem
+--- bun:
+/usr/local/bin/bun
+-rwxr-xr-x 1 root root 79420872 Jan  1  1970 /usr/local/bin/bun
+
+

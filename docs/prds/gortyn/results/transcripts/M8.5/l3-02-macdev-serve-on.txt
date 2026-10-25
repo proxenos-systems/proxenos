@@ -1,0 +1,14 @@
+# gortyn/8.5 L3 step 2: mac-dev serves its agent for L3 only (ruled by the operator on 2026-10-22: C1 + (i)).
+# The operator's line: macdev-serve.sh on (mac-dev, proxd-d519ce7). The terminal's output, verbatim.
+13a14,15
+> # gortyn/8.5 L3 only (operator ruling 2026-10-22): removed after L3.
+> serve_agent = true
+kickstarted 2026-10-22T22:21:07Z
+2026-10-22T22:21:07.486067Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-10-22T22:21:22.288600Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, event_kind, actor_user, actor_session, actor_task, actor_sandbox, payload, prev_hash, entry_hash FROM audit_entries WHERE sequence >= ? ORDER BY sequence ASC\n" rows_affected=0 rows_returned=1951456 elapsed=13.632334625s elapsed_secs=13.632334625 slow_threshold=1s
+2026-10-22T22:21:25.291928Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+2026-10-22T22:21:25.292394Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+2026-10-22T22:21:25.304261Z  INFO proxd: ready state_dir=/Users/dustin/.proxenos/selfhost/state socket=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501.sock version="0.29.0"
+2026-10-22T22:21:25.309963Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat can ask for these keys grant_id=ssh-signing-mac-dev-odin-dev-from-mjolnir-1 requesters=605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 keys=SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw kinds=userauth any_user=false users=dustin any_destination=false allow_unbound_destination=false destinations=SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE,SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y,SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA namespaces= human_in_loop=false not_before_unix=1792699647 expires_at_unix=1793304447 valid_now=true
+2026-10-22T22:21:25.310555Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=13 age_secs=7756 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1795291929
+## on done 2026-10-22T22:21:29Z

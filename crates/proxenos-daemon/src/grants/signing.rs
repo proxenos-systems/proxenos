@@ -24,15 +24,20 @@
 //! authentication; an advisory signature has no second layer. So for
 //! `Requester::Peer(_)` both posture short-circuits below are unreachable.
 
-// The only production callers are the per-sandbox agent door (`crate::agent`)
-// and the mesh key-holding seat (`crate::mesh_agent`), both `cfg(unix)`: the
-// Windows daemon has no agent listener and never offers the tenant (PRD
-// decision 8 / decision 13), so there this module is reached only by
-// `ssh.rs`'s tests. Silencing dead-code on that target keeps the ssh.rs
-// intra-doc links to this module resolving on every platform's doc build.
+// The production callers are the per-sandbox agent door (`crate::agent`'s
+// asking path, `cfg(unix)`) and the mesh key-holding seat
+// (`crate::mesh_agent`, `feature = "mesh"`, every platform since gortyn/8.2
+// P8-13; gortyn/phase-4 decision 13 kept it Unix-only before that). So the
+// module is dead only on a non-Unix build WITHOUT the mesh feature, where it
+// is reached only by `ssh.rs`'s tests; silencing dead-code there alone keeps
+// the ssh.rs intra-doc links resolving on that build and leaves the lint live
+// on a mesh Windows build.
 #![cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "no agent door on Windows until the HCS transport")
+    not(any(unix, feature = "mesh")),
+    allow(
+        dead_code,
+        reason = "off Unix the only production caller is the mesh key-holding seat"
+    )
 )]
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
@@ -71,9 +76,12 @@ pub(crate) mod ask;
 #[cfg(unix)]
 pub(crate) use ask::AskInputs;
 
-/// No ask exists off Unix: no platform there has an agent door (Windows has
-/// no agent transport), so the verdict task's ask arm is uninhabited — it
-/// compiles, and nothing can reach it.
+/// No ask exists off Unix: the ask's one caller is the per-sandbox LOCAL
+/// door's driving half, which stays Unix-only (gortyn/8.1 P8-6: no Windows
+/// tier has a sandbox agent socket; HCS refuses the directive typed). Windows
+/// has an agent transport since gortyn/8.1–8.3 (the upstream pipe, the host
+/// door, the key-holding seat), but none of it asks, so the verdict task's ask
+/// arm is uninhabited there — it compiles, and nothing can reach it.
 #[cfg(not(unix))]
 pub(crate) enum AskInputs {}
 
@@ -174,11 +182,13 @@ pub(crate) struct DenialRequest {
 /// Decorate an agent request row with the device its destination hostkey pins
 /// to. Audit metadata only; it never grants authority.
 ///
-/// It lives HERE rather than in the tenant because both callers need it and
-/// the tenant is `cfg(unix)` (the agent tenant is Unix-only, PRD decision 13)
-/// while this module compiles on every platform. The Windows lane is what
-/// found that: a `cfg(unix)` item called from a shared file compiles on macOS
-/// AND Linux and fails only there.
+/// It lives HERE rather than in the tenant because both callers need it (the
+/// agent door in `crate::agent` and the tenant in `crate::mesh_agent`) and
+/// this module compiles on every platform. It was put here while the tenant
+/// was `cfg(unix)` (gortyn/phase-4 decision 13; the tenant is
+/// `feature = "mesh"` on every platform since gortyn/8.2). The Windows lane is
+/// what found that: a `cfg(unix)` item called from a shared file compiles on
+/// macOS AND Linux and fails only there.
 ///
 /// The verdict seam runs it inside its DETACHED task. Running it before the
 /// verdict — where the denial row is built — charged a blocking pin-store

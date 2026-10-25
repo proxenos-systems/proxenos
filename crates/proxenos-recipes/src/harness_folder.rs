@@ -77,10 +77,45 @@ pub fn payload_path(collection: &Path, id: &RecipeId) -> PathBuf {
     collection.join(id.0.to_string()).join(PAYLOAD_DIR)
 }
 
+/// The harness image file name on Firecracker and macOS AVF: no extension,
+/// no OS file association (design Q6, as ruled 2026-10-19).
+pub const IMAGE_FILE: &str = "harness_image";
+
+/// The harness image file name on Windows HCS: the Hyper-V worker takes the
+/// virtual-disk format from the extension and refuses an extensionless file
+/// (the 2026-10-20 measurement, F-3; the operator's Q6 amendment).
+pub const IMAGE_FILE_VHDX: &str = "harness_image.vhdx";
+
+/// The harness image of the recipe `id` (release-readiness harness image):
+/// `<collection>/<recipe id>/harness_image`, `harness_image.vhdx` on Windows.
+/// It sits beside the payload folder, which an image tier never uses.
+pub fn image_path(windows: bool, collection: &Path, id: &RecipeId) -> PathBuf {
+    let name = if windows { IMAGE_FILE_VHDX } else { IMAGE_FILE };
+    collection.join(id.0.to_string()).join(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn image_path_per_platform() {
+        let id = RecipeId(Uuid::from_u128(7));
+        assert_eq!(
+            image_path(false, Path::new("/c"), &id),
+            PathBuf::from(format!("/c/{}/harness_image", id.0))
+        );
+        assert_eq!(
+            image_path(true, Path::new("/c"), &id),
+            PathBuf::from(format!("/c/{}/harness_image.vhdx", id.0))
+        );
+        assert_eq!(
+            image_path(false, Path::new("/c"), &id).parent(),
+            payload_path(Path::new("/c"), &id).parent(),
+            "the image sits in the recipe's own directory, beside the payload folder"
+        );
+    }
 
     #[test]
     fn collection_dir_per_platform() {

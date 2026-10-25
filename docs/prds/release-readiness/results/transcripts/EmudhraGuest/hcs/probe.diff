@@ -1,0 +1,91 @@
+--- a/crates/proxenos-sandbox/tests/integration/native_windows_vm.rs	2026-10-25 00:20:49
++++ b/crates/proxenos-sandbox/tests/integration/native_windows_vm.rs	2026-10-25 00:20:49
+@@ -1493,3 +1493,88 @@
+         .await
+         .expect("destroy");
+ }
++
++/// SCRATCH PROBE (rr-emudhra-s3, #718 HCS leg; never committed): in-guest
++/// `node --version` and a re-run of assets/guest-trust-check.sh, delivered over
++/// a read-only /workspace share from PROXENOS_S3_PROBE_DIR.
++#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++async fn live_hcs_s3_emudhra_trust_probe() {
++    if !opt_in() {
++        eprintln!("skipping live_hcs_s3_emudhra_trust_probe: opt-in");
++        return;
++    }
++    let host_dir = PathBuf::from(
++        std::env::var("PROXENOS_S3_PROBE_DIR").expect("PROXENOS_S3_PROBE_DIR"),
++    );
++    assert!(host_dir.join("guest-trust-check.sh").is_file());
++    grant_vm_worker_access(&host_dir);
++
++    let harness = build_harness().await;
++    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
++    let spec = spec_with_mounts(
++        vec![Mount::Bind {
++            host: host_dir.clone(),
++            guest: "/workspace".into(),
++            readonly: true,
++        }],
++        Duration::from_secs(300),
++        "s3-emudhra-probe",
++    );
++    let sandbox = harness
++        .backend
++        .create(
++            pass.clone(),
++            spec,
++            user,
++            None,
++            session,
++            proxenos_sandbox::EgressCapabilities::default(),
++        )
++        .await
++        .expect("create a UVM with the probe share");
++    wait_for_hvsock_handshake(&harness, sandbox.id).await;
++
++    let path = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH";
++    let v = exec_sh(
++        &harness,
++        &pass,
++        sandbox.id,
++        &format!("{path}; node --version"),
++        Duration::from_secs(60),
++    )
++    .await;
++    eprintln!(
++        "S3-PROBE-NODE: exit={:?} out={} err={}",
++        v.exit_code,
++        out(&v).trim(),
++        err(&v).trim()
++    );
++    let c = exec_sh(
++        &harness,
++        &pass,
++        sandbox.id,
++        &format!("{path}; sh /workspace/guest-trust-check.sh"),
++        Duration::from_secs(120),
++    )
++    .await;
++    eprintln!(
++        "S3-PROBE-CHECK: exit={:?}\n--- stdout ---\n{}\n--- stderr ---\n{}",
++        c.exit_code,
++        out(&c),
++        err(&c)
++    );
++
++    harness
++        .backend
++        .destroy(pass, sandbox.id, "test cleanup".into())
++        .await
++        .expect("destroy");
++
++    assert_eq!(v.exit_code, Some(0), "node --version failed");
++    assert_eq!(out(&v).trim(), "v24.22.1", "in-guest node version");
++    assert_eq!(c.exit_code, Some(0), "in-guest guest-trust-check failed");
++    assert!(
++        format!("{}{}", out(&c), err(&c)).contains("guest-trust-check: ok"),
++        "no ok line from the in-guest check"
++    );
++}

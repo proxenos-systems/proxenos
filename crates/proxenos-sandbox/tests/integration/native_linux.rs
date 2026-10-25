@@ -2563,3 +2563,97 @@ async fn exec_per_exec_wall_clock() {
         .await
         .unwrap();
 }
+
+/// owed/release-readiness/t13/03: a caller's stop on the container tier
+/// (the shared arm, `exec_stop`). With PROXENOS_T7_08_SWEEP=1 it also runs
+/// the owed t7/08 early-stop measurement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_caller_stop() {
+    let _serial = serial_guard().await;
+    use proxenos_sandbox::ExecCommand;
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping exec_caller_stop: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping exec_caller_stop: no prebuilt rootfs available");
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = harness
+        .backend
+        .create(
+            pass,
+            fixture_spec(),
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a container sandbox");
+    let backend = harness.backend.clone();
+    let id = sandbox.id;
+    let (_u, _s, ready_pass) = issue_sandbox_lifecycle(&harness).await;
+    let ready = await_handshake_then(&backend, id, Duration::from_secs(10), || async {
+        backend
+            .exec_in(
+                ready_pass,
+                id,
+                ExecCommand {
+                    argv: vec!["true".into()],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: false,
+                    capture_stderr: false,
+                    wall_time: Duration::from_secs(10),
+                },
+            )
+            .await
+    })
+    .await;
+    assert!(
+        matches!(ready, Some(Ok(_))),
+        "the container's control channel never came up"
+    );
+    let harness_ref = &harness;
+    let exec_until = |argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
+        Box::pin(async move {
+            let (_u, _s, pass) = issue_sandbox_lifecycle(harness_ref).await;
+            let fut = harness_ref.backend.exec_in_until(
+                pass,
+                id,
+                ExecCommand {
+                    argv: argv.iter().map(|a| a.to_string()).collect(),
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: true,
+                    capture_stderr: true,
+                    wall_time: Duration::ZERO,
+                },
+                stop,
+            );
+            crate::exec_stop::capped(argv, fut).await
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>>
+    };
+    crate::exec_stop::assert_exec_stop("CONTAINER", &harness.audit, id, &exec_until).await;
+    if std::env::var_os("PROXENOS_T7_08_SWEEP").is_some() {
+        crate::exec_stop::measure_early_stop(
+            "CONTAINER",
+            &harness.audit,
+            id,
+            &exec_until,
+            &[0, 2, 5, 10, 15, 20],
+            3,
+        )
+        .await;
+    }
+    let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .unwrap();
+}

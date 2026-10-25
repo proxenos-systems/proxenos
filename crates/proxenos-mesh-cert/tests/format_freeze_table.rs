@@ -37,9 +37,10 @@ use proxenos_mesh_cert::{
     GrantRecord, GrantRecordPayload, GrantSet, GrantSetPayload, GrantSignatureSuite,
     INFERENCE_ENVELOPE_TTL_SECS, KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
     KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX,
-    MINT_CURRENT_GRANT_PROFILES, MINT_CURRENT_GRANT_SET_PROFILE, MeshRoot, RELAY_ROLE_RELAY,
-    REVOCATION_DOMAIN_LABEL, REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher,
-    RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
+    MEMBER_CERT_CLOCK_SKEW_SECS, MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MINT_CURRENT_GRANT_PROFILES,
+    MINT_CURRENT_GRANT_SET_PROFILE, MeshRoot, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
+    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher, RelayVoucherPayload,
+    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SUPPORTED_GRANT_PROFILES,
     SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
     VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
@@ -541,6 +542,13 @@ const VECTOR_SIGNING_SCALAR: [u8; 32] = [
 const VECTOR_NOT_BEFORE: u64 = 1_700_000_000;
 const VECTOR_NOT_AFTER: u64 = 4_000_000_000;
 
+/// The clock the frozen cert vectors verify at. Their signed expiry is decades
+/// past `NOW`, which the member-cert remaining-life ceiling refuses (pinned in
+/// `golden_vectors_pin_the_v3_encoding`); the bytes are frozen, so the
+/// verifying clock moves into their final N1 instead. Envelope, grant and
+/// voucher windows still verify at `NOW`.
+const VECTOR_NOW: u64 = VECTOR_NOT_AFTER - MEMBER_CERT_MAX_REMAINING_LIFE_SECS;
+
 fn vector_signer() -> SigningKey {
     SigningKey::from_slice(&VECTOR_SIGNING_SCALAR).unwrap()
 }
@@ -668,7 +676,22 @@ fn golden_vectors_pin_the_v3_encoding() {
     // The committed artifacts themselves verify and admit under Production —
     // decoded from the files, not from the rebuild.
     let committed_cert = DeviceCert::decode(&include_bytes!("vectors/cert-v3.bin")[..]).unwrap();
-    let payload = verify_cert(&committed_cert, &issuer, NOW, VerifierPolicy::Production).unwrap();
+    // At the fixed `NOW` the frozen expiry is beyond the ceiling: refused by
+    // name, with the inputs carried.
+    assert_eq!(
+        verify_cert(&committed_cert, &issuer, NOW, VerifierPolicy::Production),
+        Err(CertError::RemainingLifeExceedsCeiling {
+            not_after_unix: VECTOR_NOT_AFTER,
+            now_unix: NOW,
+        })
+    );
+    let payload = verify_cert(
+        &committed_cert,
+        &issuer,
+        VECTOR_NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
     assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
     assert_eq!(payload.format_version, FORMAT_VERSION);
     let committed_snapshot =
@@ -676,7 +699,7 @@ fn golden_vectors_pin_the_v3_encoding() {
     let set = AuthorizedSet::from_snapshot(
         &committed_snapshot,
         &issuer,
-        NOW,
+        VECTOR_NOW,
         VerifierPolicy::Production,
     )
     .unwrap();
@@ -699,7 +722,7 @@ fn golden_vectors_pin_the_v3_encoding() {
     let set2 = AuthorizedSet::from_snapshot(
         &committed_snapshot2,
         &issuer,
-        NOW,
+        VECTOR_NOW,
         VerifierPolicy::Production,
     )
     .unwrap();
@@ -712,9 +735,13 @@ fn golden_vectors_pin_the_v3_encoding() {
     let committed_empty =
         SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v3-empty-relays.bin")[..])
             .unwrap();
-    let set_empty =
-        AuthorizedSet::from_snapshot(&committed_empty, &issuer, NOW, VerifierPolicy::Production)
-            .unwrap();
+    let set_empty = AuthorizedSet::from_snapshot(
+        &committed_empty,
+        &issuer,
+        VECTOR_NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
     assert_eq!((set_empty.len(), set_empty.epoch()), (2, 1));
     assert!(set_empty.relays().is_empty());
 }
@@ -968,8 +995,13 @@ fn build_envelope_vector_artifacts() -> (CapabilityKey, AuthorizedSet, Capabilit
     let sig: Signature = signer.sign(&signing_bytes);
     let snapshot =
         assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap();
-    let set = AuthorizedSet::from_snapshot(&snapshot, &authority, NOW, VerifierPolicy::Production)
-        .unwrap();
+    let set = AuthorizedSet::from_snapshot(
+        &snapshot,
+        &authority,
+        VECTOR_NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
 
     let envelope = mint_envelope(
         &capability,
@@ -1109,7 +1141,8 @@ fn epoch4_rekey_shape_stays_functional_under_v3() {
     // ceremony re-mint's BYTE pin is snapshot-v3-2.bin's job.
     let (issuer, capability_b, snapshot4) = build_epoch4_rekey_artifacts();
     let set4 =
-        AuthorizedSet::from_snapshot(&snapshot4, &issuer, NOW, VerifierPolicy::Production).unwrap();
+        AuthorizedSet::from_snapshot(&snapshot4, &issuer, VECTOR_NOW, VerifierPolicy::Production)
+            .unwrap();
     assert_eq!((set4.len(), set4.epoch()), (2, 4));
     assert!(set4.contains(&[0xA1u8; 32]) && set4.contains(&[0xB2u8; 32]));
 
@@ -1141,7 +1174,8 @@ fn epoch4_rekey_shape_stays_functional_under_v3() {
     // empty slot (the build_vector_artifacts world) — refuses closed.
     let (_, _, snapshot1, _, _) = build_vector_artifacts();
     let set1 =
-        AuthorizedSet::from_snapshot(&snapshot1, &issuer, NOW, VerifierPolicy::Production).unwrap();
+        AuthorizedSet::from_snapshot(&snapshot1, &issuer, VECTOR_NOW, VerifierPolicy::Production)
+            .unwrap();
     assert!(matches!(
         verify_envelope(&envelope, &[0xA1u8; 32], &set1, NOW),
         Err(EnvelopeError::IssuerHasNoCapabilityKey)
@@ -1205,7 +1239,7 @@ fn swift_v3_fixture_is_byte_identical_and_production_valid() {
     // consuming-side check that matters.
     let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
         .expect("the committed signing bytes must carry the v3 cert label");
-    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    let payload = verify_cert(&cert, swift_pub, VECTOR_NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
     assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-007377696674");
     assert_eq!(payload.format_version, FORMAT_VERSION);
@@ -1241,7 +1275,7 @@ fn swift_v3_fixture_is_byte_identical_and_production_valid() {
     let set = AuthorizedSet::from_snapshot(
         &committed_snapshot2,
         swift_pub,
-        NOW,
+        VECTOR_NOW,
         VerifierPolicy::Production,
     )
     .unwrap();
@@ -1284,7 +1318,7 @@ fn swift_v3_capability_fixture_is_byte_identical_and_production_valid() {
 
     let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
         .expect("the committed signing bytes must carry the v3 cert label");
-    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    let payload = verify_cert(&cert, swift_pub, VECTOR_NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-737769667463");
     assert_eq!(payload.capability_pubkey, fixture_capability_pub(0xD3));
 }
@@ -2623,4 +2657,217 @@ fn regenerate_grant_vectors() {
         &artifacts.set_unknown.root_sig,
         artifacts.set_unknown.encode_to_vec(),
     );
+}
+
+// =============================================================================
+// The member-cert remaining-life ceiling (release-readiness T8.3, D8 option A,
+// ADR 0028 decision 20). `verify_cert` refuses `not_after > now + N1 + S`.
+// Root mints with `not_before = 0` and no signing time, so these pin what the
+// check actually guarantees — expiry at most N1 + S ahead of the verifier's
+// clock — and its residual, never a deadline measured from removal.
+// =============================================================================
+
+const N1: u64 = MEMBER_CERT_MAX_REMAINING_LIFE_SECS;
+const S: u64 = MEMBER_CERT_CLOCK_SKEW_SECS;
+const DAY: u64 = 86_400;
+const CEILING_POLICY: VerifierPolicy = VerifierPolicy::AllowDevSoftware;
+
+/// A cert shaped like a live fleet cert (`not_before = 0`) expiring at
+/// `not_after`.
+fn ceiling_cert(root: &MeshRoot, not_after: u64) -> DeviceCert {
+    let mut p = member_payload([0xC1u8; 32], "00000000-0000-4000-8000-0000000000c1");
+    p.not_before_unix = 0;
+    p.not_after_unix = not_after;
+    root.mint(p).unwrap()
+}
+
+fn ceiling_verdict(root: &MeshRoot, not_after: u64, now: u64) -> Result<(), CertError> {
+    verify_cert(
+        &ceiling_cert(root, not_after),
+        &root.root_public_sec1(),
+        now,
+        CEILING_POLICY,
+    )
+    .map(|_| ())
+}
+
+fn over_ceiling(not_after: u64, now: u64) -> Result<(), CertError> {
+    Err(CertError::RemainingLifeExceedsCeiling {
+        not_after_unix: not_after,
+        now_unix: now,
+    })
+}
+
+#[test]
+fn ceiling_constants_are_the_ruled_values() {
+    // N1 = 90 days (decision 20), S = 1 day (N23, ruled 2026-10-18).
+    assert_eq!(N1, 7_776_000);
+    assert_eq!(S, 86_400);
+    // The operator-approved refusal text names both values in words, so it
+    // is pinned beside them: a change to either constant fails here.
+    let text = CertError::RemainingLifeExceedsCeiling {
+        not_after_unix: 0,
+        now_unix: 0,
+    }
+    .to_string();
+    assert_eq!(
+        text,
+        format!(
+            "cert expiry is beyond the remaining-life ceiling ({} days plus {} day of clock \
+             skew) from this verifier's clock; this clock may be behind the signer's",
+            N1 / DAY,
+            S / DAY
+        )
+    );
+}
+
+#[test]
+fn ceiling_boundary_table() {
+    let root = MeshRoot::generate();
+    // (case, not_after, now, verdict)
+    let cases: Vec<(&str, u64, u64, Result<(), CertError>)> = vec![
+        ("at the ceiling", NOW + N1 + S, NOW, Ok(())),
+        (
+            "one second past the ceiling",
+            NOW + N1 + S + 1,
+            NOW,
+            over_ceiling(NOW + N1 + S + 1, NOW),
+        ),
+        // A fresh default-lifetime cert minted by a phone at T = NOW.
+        ("fresh 90 d, clocks agree", NOW + N1, NOW, Ok(())),
+        (
+            "fresh 90 d, verifier behind by S",
+            NOW + N1,
+            NOW - S,
+            Ok(()),
+        ),
+        (
+            "fresh 90 d, verifier behind by S + 1",
+            NOW + N1,
+            NOW - S - 1,
+            over_ceiling(NOW + N1, NOW - S - 1),
+        ),
+        ("fresh 90 d, verifier ahead by S", NOW + N1, NOW + S, Ok(())),
+        (
+            "fresh 90 d, verifier ahead by 30 d",
+            NOW + N1,
+            NOW + 30 * DAY,
+            Ok(()),
+        ),
+        // Live fleet shapes: 30-day (main's default) and R4's 90-day.
+        ("live 30 d at mint", NOW + 30 * DAY, NOW, Ok(())),
+        (
+            "live 30 d near lapse",
+            NOW + 30 * DAY,
+            NOW + 29 * DAY,
+            Ok(()),
+        ),
+        // Expiry itself is unchanged and inclusive at `not_after`.
+        ("at expiry", NOW + N1, NOW + N1, Ok(())),
+        (
+            "one second past expiry",
+            NOW + N1,
+            NOW + N1 + 1,
+            Err(CertError::Expired),
+        ),
+        // Overflow-safe: `now + N1 + S` past u64::MAX bounds nothing.
+        ("now near u64::MAX", u64::MAX, u64::MAX - 10, Ok(())),
+        ("now = u64::MAX", u64::MAX, u64::MAX, Ok(())),
+        (
+            "now just inside the checked add",
+            u64::MAX,
+            u64::MAX - N1 - S - 1,
+            over_ceiling(u64::MAX, u64::MAX - N1 - S - 1),
+        ),
+        ("now = 0", N1 + S, 0, Ok(())),
+        (
+            "now = 0, past the ceiling",
+            N1 + S + 1,
+            0,
+            over_ceiling(N1 + S + 1, 0),
+        ),
+    ];
+    for (case, not_after, now, want) in cases {
+        assert_eq!(ceiling_verdict(&root, not_after, now), want, "{case}");
+    }
+}
+
+#[test]
+fn ceiling_ignores_not_before_so_live_certs_pass() {
+    // Every live cert has `not_before = 0`: a WINDOW check
+    // (`not_after − not_before`) would refuse all of them. A 30-day cert with
+    // a decades-wide window passes.
+    let root = MeshRoot::generate();
+    let cert = ceiling_cert(&root, NOW + 30 * DAY);
+    verify_cert(&cert, &root.root_public_sec1(), NOW, CEILING_POLICY)
+        .expect("not_before = 0 with 30 days left passes");
+}
+
+#[test]
+fn overlong_cert_is_admitted_late_the_residual() {
+    // D8's residual, pinned (not fixed): an already-signed 180-day cert is
+    // refused now, and first admitted once the clock reaches its final N1 + S.
+    let root = MeshRoot::generate();
+    let not_after = NOW + 180 * DAY;
+    let first_admit = not_after - N1 - S;
+    assert_eq!(
+        ceiling_verdict(&root, not_after, NOW),
+        over_ceiling(not_after, NOW)
+    );
+    assert_eq!(
+        ceiling_verdict(&root, not_after, first_admit - 1),
+        over_ceiling(not_after, first_admit - 1)
+    );
+    assert_eq!(ceiling_verdict(&root, not_after, first_admit), Ok(()));
+}
+
+#[test]
+fn snapshot_drops_an_over_ceiling_cert_and_reports_when_it_heals() {
+    let root = MeshRoot::generate();
+    let ok = {
+        let mut p = member_payload([0xD1u8; 32], "00000000-0000-4000-8000-0000000000d1");
+        p.not_after_unix = NOW + 30 * DAY;
+        root.mint(p).unwrap()
+    };
+    let over_not_after = NOW + N1 + S + 3600;
+    let over = {
+        let mut p = member_payload([0xD2u8; 32], "00000000-0000-4000-8000-0000000000d2");
+        p.not_after_unix = over_not_after;
+        root.mint(p).unwrap()
+    };
+    let snapshot = root.sign_snapshot(1, &[ok, over], &[]).unwrap();
+    let pk = root.root_public_sec1();
+    let set = AuthorizedSet::from_snapshot(&snapshot, &pk, NOW, CEILING_POLICY).unwrap();
+    // The over-ceiling cert drops; the rest of the snapshot installs.
+    assert_eq!(set.len(), 1);
+    assert!(set.contains(&[0xD1u8; 32]) && !set.contains(&[0xD2u8; 32]));
+    // Due exactly when the clock reaches the cert's final N1 + S.
+    assert!(!set.ceiling_heal_due(NOW));
+    assert!(!set.ceiling_heal_due(NOW + 3599));
+    assert!(set.ceiling_heal_due(NOW + 3600));
+    assert!(set.ceiling_heal_due(over_not_after));
+    // Expired by then: the rebuild would admit nothing, so never due.
+    assert!(!set.ceiling_heal_due(over_not_after + 1));
+    // The same bytes at that clock admit it.
+    let healed = AuthorizedSet::from_snapshot(&snapshot, &pk, NOW + 3600, CEILING_POLICY).unwrap();
+    assert_eq!(healed.len(), 2);
+    assert!(!healed.ceiling_heal_due(NOW + 3600));
+}
+
+#[test]
+fn a_non_ceiling_drop_is_never_heal_due() {
+    let root = MeshRoot::generate();
+    let expired = {
+        let mut p = member_payload([0xE1u8; 32], "00000000-0000-4000-8000-0000000000e1");
+        p.not_after_unix = NOW - 1;
+        root.mint(p).unwrap()
+    };
+    let snapshot = root.sign_snapshot(1, &[expired], &[]).unwrap();
+    let set =
+        AuthorizedSet::from_snapshot(&snapshot, &root.root_public_sec1(), NOW, CEILING_POLICY)
+            .unwrap();
+    assert!(set.is_empty());
+    for t in [0, NOW - N1, NOW, NOW + N1, u64::MAX] {
+        assert!(!set.ceiling_heal_due(t), "expired drop heal-due at {t}");
+    }
 }

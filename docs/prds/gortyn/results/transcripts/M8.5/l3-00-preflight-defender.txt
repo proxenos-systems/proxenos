@@ -1,0 +1,225 @@
+# gortyn/8.5 L3 step 0: pre-flight on mjolnir (read-only), Defender's detection, the exclusions (operator), the re-stage
+# audit bookmarks before L3 (head sequence, paged by --since; the server caps a page at 10_000): mac-dev 1951145, odin-dev 80716, mjolnir 1518
+
+## pre-flight (preflight.ps1, read-only) 21:54:19Z
+== utc 2026-10-22T21:54:19.9008150Z whoami mjolnir\dustin
+== proxd processes
+
+   Id SessionId StartTime             Path                                       
+   -- --------- ---------             ----                                       
+14064         1 10/21/2026 1:02:47 PM C:\Users\dustin\proxenos-seat\bin\proxd.exe
+
+
+
+== seat task
+
+TaskName        State
+--------        -----
+proxenos-seat Running
+
+
+
+== seat dir
+
+Name                    LastWriteTime        
+----                    -------------        
+bin                     10/15/2026 1:18:45 PM
+llama                   10/7/2026 4:50:55 PM 
+state                   10/22/2026 1:15:53 PM
+state.m74-copy          10/7/2026 5:35:20 PM 
+ab-baseline.log         10/7/2026 7:03:30 PM 
+ab-baseline.log.out     10/7/2026 7:00:21 PM 
+ab-batch512.log         10/7/2026 6:02:49 PM 
+ab-batch512.log.out     10/7/2026 6:01:55 PM 
+ab-fa-off.log           10/7/2026 6:03:39 PM 
+ab-fa-off.log.out       10/7/2026 6:03:04 PM 
+ab-lazy-on.log          10/7/2026 7:06:28 PM 
+ab-lazy-on.log.out      10/7/2026 7:03:33 PM 
+ab-no-ckpt.log          10/7/2026 6:01:38 PM 
+ab-no-ckpt.log.out      10/7/2026 6:00:47 PM 
+ab3-lazy-mtp.log        10/7/2026 7:14:26 PM 
+ab3-lazy-mtp.log.out    10/7/2026 7:11:49 PM 
+ab3-lazy.log            10/7/2026 7:11:46 PM 
+ab3-lazy.log.out        10/7/2026 7:09:15 PM 
+backends.ps1            10/7/2026 4:50:52 PM 
+download-flash-next.ps1 10/7/2026 4:50:50 PM 
+download-ud-iq4xs.ps1   10/7/2026 7:26:59 PM 
+fresh-store.ps1         10/7/2026 5:35:17 PM 
+install-seat.ps1        10/7/2026 4:50:50 PM 
+kill-seat.ps1           10/7/2026 4:50:50 PM 
+llama-starts.log        10/8/2026 9:35:06 PM 
+llama.json              10/8/2026 9:35:06 PM 
+llama.log               10/11/2026 7:06:05 PM
+proxd.log               10/22/2026 2:20:02 PM
+repair-and-start.ps1    10/7/2026 5:11:28 PM 
+repair-migrations.py    10/7/2026 5:11:28 PM 
+run-llama.ps1           10/7/2026 8:27:22 PM 
+run-seat.ps1            10/7/2026 5:35:17 PM 
+seat-starts.log         10/21/2026 1:02:46 PM
+stage-remote.ps1        10/7/2026 4:50:50 PM 
+stop-llama.ps1          10/7/2026 4:50:52 PM 
+stop-seat.ps1           10/7/2026 4:50:52 PM 
+
+
+
+== bin
+
+Name                        Length LastWriteTime        
+----                        ------ -------------        
+manifest.json                  624 10/15/2026 1:18:37 PM
+proxd.exe                153262592 10/15/2026 1:18:39 PM
+proxenos-hcs-helper.exe    2958336 10/15/2026 1:18:39 PM
+proxenos-ssh.exe           3693056 10/15/2026 1:18:39 PM
+proxenos-test-client.exe   6524928 10/15/2026 1:18:39 PM
+sbom.Cargo.lock             255319 10/7/2026 4:50:50 PM 
+sbom.spdx.json             1164938 10/15/2026 1:18:39 PM
+selfhost                     94177 10/15/2026 1:18:39 PM
+SHA256SUMS                     591 10/7/2026 4:50:52 PM 
+
+
+
+== proxd --version
+proxd 0.29.0
+== state dir ACL (W44)
+C:\Users\dustin\proxenos-seat\state NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+                                    MJOLNIR\Dustin:(OI)(CI)(F)
+
+Successfully processed 1 files; Failed processing 0 files
+== .pub read grant (future/0271)
+C:\ProgramData\ssh\ssh_host_ecdsa_key.pub MJOLNIR\Dustin:(R)
+                                          BUILTIN\Administrators:(F)
+                                          NT AUTHORITY\SYSTEM:(F)
+
+Successfully processed 1 files; Failed processing 0 files
+C:\ProgramData\ssh\ssh_host_ed25519_key.pub MJOLNIR\Dustin:(R)
+                                            BUILTIN\Administrators:(F)
+                                            NT AUTHORITY\SYSTEM:(F)
+
+Successfully processed 1 files; Failed processing 0 files
+C:\ProgramData\ssh\ssh_host_rsa_key.pub MJOLNIR\Dustin:(R)
+                                        BUILTIN\Administrators:(F)
+                                        NT AUTHORITY\SYSTEM:(F)
+
+Successfully processed 1 files; Failed processing 0 files
+== OpenSSH agent service + keys
+
+Name       Status StartType
+----       ------ ---------
+ssh-agent Running Automatic
+
+
+
+256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs proxenos-phase-8 mjolnir (ED25519)
+== sshd
+
+Name  Status
+----  ------
+sshd Running
+
+
+
+== Public
+
+Name                          
+----                          
+Documents                     
+Downloads                     
+Music                         
+Pictures                      
+proxenos-8.0                  
+proxenos-8.1                  
+proxenos-8.3                  
+proxenos-8.5-L3               
+proxenos-hcs-smoke            
+proxenos-rr-0118              
+proxenos-rr-build             
+proxenos-rr-exec              
+proxenos-rr-hcs               
+proxenos-t7-05                
+proxenos-windows-guest        
+proxenos-windows-guest-archive
+proxenos-windows-guest-legacy 
+Videos                        
+proxenos-windows-guest.tar.zst
+
+
+
+== run-seat: the seat dir's own *.ps1 scripts, printed in full by the pre-flight; omitted here (not L3 evidence).
+
+## stage check (stagecheck.ps1, read-only) 21:54Z: Defender removed two exes while it hashed the bundle
+BAD ./proxenos-hcs-helper.exe   (Get-FileHash: 'Operation did not complete successfully because the file contains a virus or potentially unwanted software.')
+BAD ./proxenos-ssh.exe          (the same)
+
+## Defender's view (defender.ps1, read-only) 21:54:37Z
+== utc 2026-10-22T21:54:37.2031438Z
+== signatures
+AntivirusSignatureVersion     : 1.461.145.0
+AntivirusSignatureLastUpdated : 10/21/2026 4:33:44 PM
+RealTimeProtectionEnabled     : True
+== detections
+InitialDetectionTime : 10/22/2026 2:54:22 PM
+ThreatID             : 2147731849
+ActionSuccess        : True
+Resources            : {file:_C:\Users\Public\proxenos-8.5-L3\bundle\proxenos-hcs-helper.exe, file:_C:\Users\Public\proxenos-8.5-L3\bundle\proxenos-ssh.exe}
+InitialDetectionTime : 10/20/2026 2:16:05 AM
+ThreatID             : 2147731849
+ActionSuccess        : True
+Resources            : {file:_C:\Users\Public\proxenos-hi\svc\proxenos-hcs-helper.exe, process:_pid:11768,ProcessStart:134369595321338181, service:_proxenos-hcs-helper}
+== threats
+ThreatID         : 2147731849
+ThreatName       : Trojan:Win32/Bearfoos.B!ml
+SeverityID       : 5
+IsActive         : False
+DidThreatExecute : True
+== exclusions (count only)
+paths=2 procs=1
+== C:\Users\Public\proxenos-8.5-L3\bundle
+manifest.json                         624 7a52de011050d4d2
+proxd.exe                       154694656 37bb498c6740f798
+proxenos-test-client.exe          6609920 73ec5e337fe07c1c
+sbom.spdx.json                    1165489 6b0fb520015c91fb
+selfhost                            98021 cbbd73335ff3f3fc
+SHA256SUMS                            590 fe36b2e0f4f0e3b6
+== C:\Users\dustin\proxenos-seat\bin
+manifest.json                         624 03b8c082b044cec0
+proxd.exe                       153262592 91bc89848ba3395e
+proxenos-hcs-helper.exe           2958336 775b013c1490628e
+proxenos-ssh.exe                  3693056 7d60fc89f446506a
+proxenos-test-client.exe          6524928 c5f63e3cd4ea93ab
+sbom.Cargo.lock                    255319 b55d09ce47a1fb5a
+sbom.spdx.json                    1164938 2c7bd30e98986436
+selfhost                            94177 d4f97bcec7416284
+SHA256SUMS                            591 d294156cfe72d8a3
+
+## a fresh download on mac-dev (gh run download 39847547447 -n proxd-windows-x86_64)
+proxd-windows-x86_64-8d58fad.tar.zst sha256 f6dad070aaf130f508c9893767b58278c2c9a21819cea223dd411183fa64de24 (= its .sha256 file)
+SHA256SUMS: manifest.json proxd.exe proxenos-hcs-helper.exe proxenos-ssh.exe proxenos-test-client.exe sbom.spdx.json selfhost: OK
+git_sha_full 8d58fade7a44ec85ebf46c7b8b8b6c117cf27395
+proxenos-ssh.exe sha256 14971df20a48119bf5d8b6b155764f25741339e8b0584f60760e0bb7816c3f78
+proxenos-hcs-helper.exe sha256 180a5f82697b6aaf98010cd54d367de616c03306cdf7f6b407868286595d1061
+
+## the operator's line (elevated over ssh): defender-exclude.ps1 add
+add done 2026-10-22T22:15:05.8250570Z
+exclusion paths now:
+C:\Users\dustin\proxenos-seat\bin\proxenos-hcs-helper.exe
+C:\Users\dustin\proxenos-seat\bin\proxenos-ssh.exe
+C:\Users\Dustin\workspace\proxenos-g80\target
+C:\Users\Public\proxenos-8.5-L3\bundle\proxenos-hcs-helper.exe
+C:\Users\Public\proxenos-8.5-L3\bundle\proxenos-ssh.exe
+C:\Users\Public\proxenos-rr-hcs
+
+## the two exes re-copied from the mac-dev download (scp), then the stage check again
+ok  ./manifest.json
+ok  ./proxd.exe
+ok  ./proxenos-hcs-helper.exe
+ok  ./proxenos-ssh.exe
+ok  ./proxenos-test-client.exe
+ok  ./sbom.spdx.json
+ok  ./selfhost
+manifest: 8d58fade7a44ec85ebf46c7b8b8b6c117cf27395
+proxd 0.29.0
+parse l3-install.ps1 errors=0
+parse l3-rollback.ps1 errors=0
+parse arm3.ps1 errors=0
+parse rows.ps1 errors=0
+parse defender-exclude.ps1 errors=0

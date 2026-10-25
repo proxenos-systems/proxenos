@@ -1,0 +1,41 @@
+   Compiling proxenos-sandbox v0.29.0 (<worktree>/crates/proxenos-sandbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.99s
+────────────
+ Nextest run ID 21f327c8-0322-49d3-aa31-74327eb4f909 with nextest profile: default
+    Starting 11 tests across 1 binary (142 tests skipped)
+        PASS [   0.009s] ( 1/11) proxenos-sandbox exec::tests::exec_stop_cause_reason_strs_are_the_pinned_table
+        PASS [   0.012s] ( 2/11) proxenos-sandbox backend::control_host::tests::the_stop_takes_an_exit_that_already_arrived_without_sending
+        PASS [   0.041s] ( 3/11) proxenos-sandbox backend::control_host::tests::a_stop_before_the_send_never_starts_the_command
+        PASS [   0.041s] ( 4/11) proxenos-sandbox backend::control_host::tests::the_row_names_the_stops_first_cause
+        PASS [   0.041s] ( 5/11) proxenos-sandbox backend::control_host::tests::an_exit_already_there_wins_over_the_stop
+        PASS [   0.142s] ( 6/11) proxenos-sandbox backend::control_host::tests::a_stop_during_a_parked_send_never_starts_the_command
+        PASS [   0.142s] ( 7/11) proxenos-sandbox backend::control_host::tests::an_exec_that_stops_on_sigterm_reports_wall_clock_without_a_sigkill
+        PASS [   0.143s] ( 8/11) proxenos-sandbox backend::control_host::tests::a_stop_during_the_wall_clock_stop_keeps_wall_clock
+        PASS [   0.143s] ( 9/11) proxenos-sandbox backend::control_host::tests::a_channel_closing_mid_stop_is_named_in_the_row
+        SLOW [>120.000s] (─────) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+        SLOW [>120.000s] (─────) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected
+        SLOW [>240.000s] (─────) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected
+        SLOW [>240.000s] (─────) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+ TERMINATING [>360.000s] (─────) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+ TERMINATING [>360.000s] (─────) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected
+     TIMEOUT [ 360.007s] (10/11) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected
+  stdout ───
+
+    running 1 test
+    test backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected has been running for over 60 seconds
+
+    (test timed out)
+
+     TIMEOUT [ 360.007s] (11/11) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+  stdout ───
+
+    running 1 test
+    test backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row has been running for over 60 seconds
+
+    (test timed out)
+
+────────────
+     Summary [ 360.008s] 11 tests run: 9 passed, 2 timed out, 142 skipped
+     TIMEOUT [ 360.007s] (10/11) proxenos-sandbox backend::control_host::tests::an_exit_just_after_the_stop_is_still_client_disconnected
+     TIMEOUT [ 360.007s] (11/11) proxenos-sandbox backend::control_host::tests::a_stop_mid_exec_signals_that_exec_and_writes_one_row
+error: test run failed

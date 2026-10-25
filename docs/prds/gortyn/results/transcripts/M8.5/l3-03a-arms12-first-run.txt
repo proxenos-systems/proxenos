@@ -1,0 +1,34 @@
+# gortyn/8.5 L3 step 3: arms (1)+(2), first run (tag l3): GitHub + GitLab, the phase-8 key registered on neither.
+# No sign request (type 13) reached mjolnir: OpenSSH asks the agent to sign only after the server accepts the offered key.
+# -> operator ruling, 2026-10-22: a read-only deploy key on proxenos-systems/agent-door-scratch
+#    (id 167364506) and odin's authorized_keys line restrict,command="/bin/false" <phase-8 key> (both removed after L3, l3-06).
+
+# arms 1+2 (l3) on mac-dev -> mjolnir — 2026-10-22T22:23:16Z — proxd proxd-d519ce7 — mac-dev audit since 1955150
+recipe l3-arm12-l3 = 73897659-ef55-46d8-9ac8-b099ef6b7aee
+launch exit=0
+## step: ssh-add -l; echo "ssh-add exit=$?"
+256 SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs (ED25519)
+ssh-add exit=0
+
+## step: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new git@github.com; echo "arm1 ssh -T github exit=$?"
+arm1 ssh -T github exit=255
+git@github.com: Permission denied (publickey).
+
+## step: ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new git@gitlab.com; echo "arm2 ssh -T gitlab exit=$?"
+arm2 ssh -T gitlab exit=255
+Warning: Permanently added 'gitlab.com' (ED25519) to the list of known hosts.
+git@gitlab.com: Permission denied (publickey).
+
+## sandbox 984fc76e-03f4-4ec9-b01c-ff9e38b9ff52 kind native_macos_vm destroyed true
+## mac-dev rows since 1955150
+{"sequence":1955221,"timestamp":"2026-10-22T22:23:28.071529Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"","bound_by":"","client_capability":"","connection_id":"a58d8a90-b0d8-43aa-899a-cc2e0108c594","correlation_id":"abf59cdd-0043-4e39-8a14-3ceb7748b310","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":29004,"forward_capability":"d111fe01-adad-49f2-b9d0-55c347f76ca1","grant_id":"","identities_answered":1,"identities_withheld":0,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type":11,"na
+{"sequence":1955222,"timestamp":"2026-10-22T22:23:28.072432Z","event_kind":"agent.connection_closed","payload":{"connection_id":"a58d8a90-b0d8-43aa-899a-cc2e0108c594","correlation_id":"abf59cdd-0043-4e39-8a14-3ceb7748b310","direction":"dialed","duration_us":30065,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"","reason":"eof","requests":1,"sandbox_id":"984fc76e-03f4-4ec9-b01c-ff9e38b9ff52"}}
+{"sequence":1955231,"timestamp":"2026-10-22T22:23:28.454783Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"session_bind","client_capability":"","connection_id":"d3787870-dd06-4e33-8637-809ed8ff3ced","correlation_id":"b1fd0ff0-aa0c-45e7-acd5-8ed75107c42a","derived_device_uuid":"","destination_fingerprint":"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","detail":"","direction":"dialed","duration_us":6547,"forward_capability":"d111fe01-adad-49f2-b9d0-55c347f76ca1","grant_id":"","identities_answered":null,"identities_withheld":null,"is_for
+{"sequence":1955234,"timestamp":"2026-10-22T22:23:28.467001Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"","client_capability":"","connection_id":"d3787870-dd06-4e33-8637-809ed8ff3ced","correlation_id":"b1fd0ff0-aa0c-45e7-acd5-8ed75107c42a","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":11410,"forward_capability":"d111fe01-adad-49f2-b9d0-55c347f76ca1","grant_id":"","identities_answered":1,"identities_withheld":0,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type
+{"sequence":1955235,"timestamp":"2026-10-22T22:23:28.543169Z","event_kind":"agent.connection_closed","payload":{"connection_id":"d3787870-dd06-4e33-8637-809ed8ff3ced","correlation_id":"b1fd0ff0-aa0c-45e7-acd5-8ed75107c42a","direction":"dialed","duration_us":95049,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"","reason":"eof","requests":2,"sandbox_id":"984fc76e-03f4-4ec9-b01c-ff9e38b9ff52"}}
+{"sequence":1955245,"timestamp":"2026-10-22T22:23:29.003005Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"session_bind","client_capability":"","connection_id":"39bdb55d-cf31-4adb-af14-7036c633884e","correlation_id":"fb1e41b2-922c-444b-9b8f-291bde193b6c","derived_device_uuid":"","destination_fingerprint":"SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8","detail":"","direction":"dialed","duration_us":6480,"forward_capability":"d111fe01-adad-49f2-b9d0-55c347f76ca1","grant_id":"","identities_answered":null,"identities_withheld":null,"is_for
+{"sequence":1955248,"timestamp":"2026-10-22T22:23:29.016009Z","event_kind":"agent.request","payload":{"advisory_denial":"","bind_attempt":"verified","bound_by":"","client_capability":"","connection_id":"39bdb55d-cf31-4adb-af14-7036c633884e","correlation_id":"fb1e41b2-922c-444b-9b8f-291bde193b6c","derived_device_uuid":"","destination_fingerprint":"","detail":"","direction":"dialed","duration_us":12044,"forward_capability":"d111fe01-adad-49f2-b9d0-55c347f76ca1","grant_id":"","identities_answered":1,"identities_withheld":0,"is_forwarding":null,"key_covered":null,"key_fingerprint":"","message_type
+{"sequence":1955249,"timestamp":"2026-10-22T22:23:29.1352Z","event_kind":"agent.connection_closed","payload":{"connection_id":"39bdb55d-cf31-4adb-af14-7036c633884e","correlation_id":"fb1e41b2-922c-444b-9b8f-291bde193b6c","direction":"dialed","duration_us":138954,"peer_device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","presenting_endpoint_id":"","reason":"eof","requests":2,"sandbox_id":"984fc76e-03f4-4ec9-b01c-ff9e38b9ff52"}}
+recipe 73897659-ef55-46d8-9ac8-b099ef6b7aee removed
+
+## mjolnir rows since 1518 for this run: 1533-1540, agent.request types 11/27/11 and agent.connection_closed eof only; no grant.* row (rows-mjolnir-l3.jsonl)

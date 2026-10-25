@@ -2,6 +2,9 @@
 
 > **Status:** Accepted
 > **Date:** 2026-06-03
+> **Note:** [ADR 0038](0038-linux-container-tier-is-opt-in.md) (Proposed, 2026-10-19,
+> release-readiness T7f) makes this container tier opt-in on Linux: off unless
+> `[sandbox] allow_container = true` in `<state_dir>/config.toml`.
 > **Related:** [ADR 0007](0007-sandbox-session-authority-hardening.md) (sandbox containment), [Amendment 06](../architecture/amendments/06-platform-with-sandboxed-harnesses.md) (sandboxed harnesses), [principles.md](../architecture/principles.md) (Principle 7 containment, least privilege), [architecture/invariants.md](../architecture/invariants.md) (rootless cgroup / rootfs-RO rules), [docs/future/0005](../future/0005-rootless-linux-cgroups.md) (rootless cgroups, Resolved). Follows the 4.9 rootless bring-up (commit landing the live `native_linux` suite).
 
 ## Context
@@ -86,7 +89,10 @@ root as a genuine auto-fallback means the systemd/old-kernel constraints become
   `max_user_namespaces=0` (either mode), and for no Landlock, systemd not
   booted, no session bus, no `busctl` or `unprivileged_userns_clone=0`
   (rootless). The Ubuntu AppArmor restriction WARNs and labels a late failure
-  "likely cause" (`future/0278`, `future/0279`).
+  "likely cause" (`future/0278`, `future/0279`). Superseded in part by
+  release-readiness T7h, 2026-10-21: the relabel holds unless proxd's label is
+  exactly `proxd (unconfined)`, and the hint names the shipped profile, a
+  user's own `proxd` profile and the sysctl.
 - **Decision 4:** unchanged (no kernel floor).
 
 *As built (release-readiness T7e, 2026-10-18).* The rootless rootfs is a

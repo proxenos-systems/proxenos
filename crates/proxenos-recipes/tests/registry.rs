@@ -537,6 +537,7 @@ async fn a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch() {
                 (MountRole::Workspace, PathBuf::from("/srv/ws")),
                 (MountRole::Harness, PathBuf::from("/srv/harness")),
             ],
+            harness_image: None,
         },
         |_| proxenos_recipes::MountRealization::HostBind,
     )

@@ -192,22 +192,76 @@ impl Connection {
     /// accepts — WITHOUT bound: a pipe that stays busy keeps this future
     /// pending, so a caller that must not hang bounds the call itself
     /// (`proxenos-ssh` runs it inside its pre-switch deadline). The resulting
-    /// [`PeerInfo`] records the daemon (server) side; the client does not
-    /// itself verify it.
+    /// [`PeerInfo`] records the daemon (server) side.
+    ///
+    /// **The server is checked** (gortyn/phase-8 review W1): after the open
+    /// and before this returns — so before any byte can be written — the pipe
+    /// object's OWNER is read through the client handle (`pipe_owner_sid`, the
+    /// P8-7a mechanism) and must be `LocalSystem` or this process's own user
+    /// SID; anything else (another local account holding the name while proxd
+    /// is down, or an elevated server whose default owner is
+    /// `BUILTIN\Administrators`) drops the handle unread and fails
+    /// [`IpcError::PipeServerNotAdmitted`] naming the owner found. An owner
+    /// that cannot be read fails [`IpcError::PipeServerUnverified`], and so
+    /// does a caller whose OWN SID cannot be read, before anything is opened
+    /// (fail closed whatever the server: review #667 #9). proxd's
+    /// own pipe names its owner explicitly (`host_pipe_sddl`'s `O:`), so an
+    /// elevated proxd still passes.
+    ///
+    /// **The name is checked first** (gortyn/phase-8 code security review,
+    /// W38): a `name` that is not a local pipe path whose name Win32 opens as
+    /// written (`local_pipe_name_opened_as_written`) — a drive path, a relative one, a
+    /// remote pipe, or a `/` with its `.` / `..` segments that resolves out of
+    /// `pipe\` — fails [`IpcError::PipeNameNotLocal`] before anything is
+    /// opened. Every pipe client (`proxenos-ssh`'s dial and known-hosts, the
+    /// test client, the HCS helper client) dials through here, so this is
+    /// their one name check.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
+        // Before the open, so a drive path is never opened at all (review
+        // W38): the owner check below would refuse a foreign file only after
+        // its open.
+        if crate::local_pipe_name_opened_as_written(std::path::Path::new(name)).is_none() {
+            return Err(IpcError::PipeNameNotLocal {
+                pipe: name.to_owned(),
+            });
+        }
+        let own = crate::pipe_security::current_process_user_sid().map_err(|source| {
+            IpcError::PipeServerUnverified {
+                pipe: name.to_owned(),
+                source,
+            }
+        })?;
+        Self::connect_pipe_admitting(name, &crate::pipe_server::connect_pipe_admitted(&own)).await
+    }
+
+    /// [`Self::connect_pipe`] with its admitted set as a VALUE: production
+    /// passes `connect_pipe_admitted(<own SID>)`; a rig, which cannot serve a
+    /// pipe as another account, passes a set without its own SID so its server
+    /// stands in for the squatter (the upstream dial's `dial_pipe` pattern).
+    #[cfg(windows)]
+    pub(crate) async fn connect_pipe_admitting(
+        name: &str,
+        admitted: &[&str],
+    ) -> Result<Self, IpcError> {
+        use std::os::windows::io::AsHandle as _;
         use tokio::net::windows::named_pipe::ClientOptions;
-        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
         let client = loop {
             match ClientOptions::new().open(name) {
                 Ok(c) => break c,
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                Err(e) if e.raw_os_error() == Some(crate::ERROR_PIPE_BUSY) => {
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
                 Err(e) => return Err(IpcError::Io(e)),
             }
         };
+        let client = crate::pipe_server::admit_pipe_server(
+            name,
+            client,
+            |client| crate::pipe_security::pipe_owner_sid(client.as_handle()),
+            admitted,
+        )?;
         let peer = PeerInfo {
             uid: 0,
             pid: None,
@@ -391,6 +445,113 @@ fn map_decode_error(e: io::Error) -> IpcError {
 mod tests {
     use super::*;
     use prost::Message;
+
+    /// W38's call site, which the name table below cannot see:
+    /// `connect_pipe` refuses a name `local_pipe_name_opened_as_written`
+    /// rejects (`None`) BEFORE anything is opened — the check and its
+    /// `PipeNameNotLocal` return come ahead of the dial, and the open lives
+    /// only in `connect_pipe_admitting`.
+    /// `connect_pipe` is `cfg(windows)`, so a scrape is its only every-lane
+    /// pin. Comment lines dropped, CRLF normalized (a Windows checkout).
+    #[test]
+    fn connect_pipe_checks_the_name_before_the_dial() {
+        let code: String = include_str!("connection.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let anchor = concat!("pub async fn connect_pipe", "(name: &str)");
+        let body = code
+            .split_once(anchor)
+            .unwrap_or_else(|| panic!("connection.rs no longer contains `{anchor}`"))
+            .1
+            .split_once("\n    }\n")
+            .expect("`connect_pipe` is unclosed")
+            .0;
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("`connect_pipe` no longer contains `{needle}`"))
+        };
+        let checked = at(concat!(
+            "if crate::local_pipe_name_opened_as_written",
+            "(std::path::Path::new(name)).is_none() {"
+        ));
+        let refused = at("return Err(IpcError::PipeNameNotLocal {");
+        let dialed = at("Self::connect_pipe_admitting(name,");
+        assert!(
+            checked < refused && refused < dialed,
+            "the name is refused before the dial: {body}"
+        );
+        assert!(
+            !body.contains(".open("),
+            "`connect_pipe` opens nothing itself"
+        );
+    }
+
+    /// W38: `connect_pipe`'s name check, on every lane. The accepted rows are
+    /// every name a caller dials (the default pipe, its `-agent` twin, the
+    /// HCS helper's, the test rigs'); each refused row in the second table
+    /// passes the PREFIX test alone, so only `pipe_name_opens_as_written`
+    /// refuses it.
+    #[test]
+    fn connect_pipe_dials_only_a_local_pipe_opened_as_written_table() {
+        let pipe_name_is_dialable = |name: &str| {
+            crate::local_pipe_name_opened_as_written(std::path::Path::new(name)).is_some()
+        };
+        for name in [
+            r"\\.\pipe\proxenos",
+            r"\\.\pipe\proxenos-agent",
+            r"\\.\pipe\proxenos-dev-agent",
+            r"\\.\pipe\proxenos-hcs-helper",
+            r"\\.\pipe\proxenos-hcs-helper-test-4242-7",
+            r"\\.\pipe\proxenos-e2e-7",
+            r"\\.\pipe\proxenos-test-owner-w1-host-4242-1760000000123456789",
+            r"\\.\pipe\pro.xenos",
+            r"\\.\PIPE\Proxenos",
+            r"\\?\pipe\proxenos",
+            r"\\?\pipe\proxenos-agent",
+        ] {
+            assert!(pipe_name_is_dialable(name), "{name}");
+        }
+        for name in [
+            r"\\.\pipe\../x",
+            r"\\.\pipe\x/../y",
+            r"\\.\pipe\./x",
+            r"\\.\pipe\x/..",
+            r"\\.\pipe\x/y",
+            r"\\.\pipe\x/../../UNC/h/p/n",
+            r"\\.\pipe\x/../../C:/probe.txt",
+            r"\\?\pipe\a/../proxenos",
+            r"\\.\pipe\x.",
+            r"\\.\pipe\x ",
+            r"\\.\pipe\proxenos-agent.",
+        ] {
+            assert!(
+                crate::is_local_pipe_path(std::path::Path::new(name)),
+                "{name}: the prefix test alone admits it"
+            );
+            assert!(!pipe_name_is_dialable(name), "{name}");
+        }
+        // Refused by the prefix test as written: the hook form unmapped
+        // (`connect_pipe` takes the mapped name), mixed slashes, a file, a
+        // remote pipe, the drive path the `\\` fold leaves.
+        for name in [
+            "//./pipe/proxenos",
+            "//?/pipe/x",
+            r"//./pipe\x",
+            r"\\./pipe/x",
+            r"//.\pipe/x",
+            r"\\.\pipe/x/..",
+            r"\.\pipe\proxenos",
+            r"\\server\pipe\proxenos",
+            r"C:\Users\x\not-a-pipe",
+            "proxenos",
+            "",
+        ] {
+            assert!(!pipe_name_is_dialable(name), "{name}");
+        }
+    }
     use proxenos_proto::ipc::PingResponse;
 
     #[test]

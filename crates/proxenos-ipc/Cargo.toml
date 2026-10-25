@@ -9,6 +9,11 @@ repository.workspace = true
 
 [features]
 default = []
+# gortyn/8.2: test-only surface (`create_owned_pipe_instance`, a pipe owned by
+# the test process for rigs that stand in for the operator's agent service).
+# Enabled only as a DEV-dependency feature (the daemon's), never in a
+# production build — the `proxenos-sandbox` `test-seams` precedent.
+test-seams = []
 # ADR 0015 graduation: the mesh transport seam (`transport` module) + iroh
 # behind it. OFF by default so the `--workspace` gate never compiles iroh's
 # large transitive tree (the app `desktop` feature precedent); CI keeps the
@@ -40,8 +45,9 @@ proxenos-mesh-cert = { workspace = true, optional = true }
 # `net`: UnixStream/UnixListener (unix) AND the Windows named-pipe + TcpStream
 # adoption paths (v1.0/phase-12 M12.1). `time`: the named-pipe client's
 # ERROR_PIPE_BUSY retry sleep. Both were previously satisfied only by workspace
-# feature-unification; declare them explicitly here.
-tokio = { workspace = true, features = ["io-util", "net", "time"] }
+# feature-unification; declare them explicitly here. `rt`: the trusted-file boot
+# reads' `spawn_blocking` (gortyn/phase-8 #676 round 1).
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
 
@@ -66,10 +72,15 @@ vsock.workspace = true
 # LookupAccountSidW ride Win32_Security, ConvertSidToStringSidW /
 # ConvertStringSidToSidW ride Win32_Security_Authorization, and
 # ImpersonateNamedPipeClient rides the baseline Win32_System_Pipes.
+# gortyn/8.1 (P8-7/P8-7a): `GetSecurityInfo` + `SE_KERNEL_OBJECT` (the upstream
+# pipe owner's read) ride Win32_Security_Authorization; the upstream dial's
+# `SECURITY_*` qos constants ride Win32_Storage_FileSystem (tokio
+# enables the same feature on its own windows-sys).
 # Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
 windows-sys = { workspace = true, features = [
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Threading",
 ] }
 

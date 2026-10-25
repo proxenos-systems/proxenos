@@ -11,8 +11,9 @@
 //! grant-blind; this file runs the whole gate and writes the seat's audit
 //! chain — the [`crate::a2a::KernelA2aHandler`] / [`crate::inference`]
 //! division, verbatim. [`crate::grants::signing::signing_verdict`] is the ssh-agent signing gate,
-//! whose wire is the per-sandbox `agent.sock` door (`crate::agent`, Unix-only;
-//! gortyn/3.2).
+//! whose wires are the per-sandbox `agent.sock` door (`crate::agent`; the
+//! door is `cfg(unix)`, gortyn/3.2) and the key-holding seat's tenant
+//! (`crate::mesh_agent`, every platform since gortyn/8.2).
 //!
 //! The entry points ask DIFFERENT predicates, and the split is the one thing a
 //! reviewer should check hardest:
@@ -94,9 +95,10 @@ pub(crate) struct KernelSshHandler {
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
     flow_audit: FlowAuditSink,
-    /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`): where the sshd host
-    /// PUBLIC keys are read from, per admission — never cached, so a host-key
-    /// rotation is served without a daemon restart. Public halves only.
+    /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`; `C:\ProgramData\ssh`
+    /// on Windows): where the sshd host PUBLIC keys are read from, per
+    /// admission — never cached, so a host-key rotation is served without a
+    /// daemon restart. Public halves only.
     host_keys_dir: PathBuf,
     /// `[mesh].ssh_target_port` (default 22): the loopback port the `"ssh"`
     /// service splices to.
@@ -123,7 +125,15 @@ impl KernelSshHandler {
     /// The target-side splice destination, dispatched FROM the admitted
     /// `target_service` — the ADR 0031 devcontainer hook: a second service is
     /// a new arm HERE, never a refactor of the mesh splice. Always loopback:
-    /// the bridge only ever reaches the seat's own local services.
+    /// the bridge only ever reaches a listener on this seat.
+    ///
+    /// Loopback is not ownership. On Windows `127.0.0.1:22` is claimable by
+    /// any local user while sshd does not hold it (gortyn/phase-8 review W7),
+    /// and nothing here checks who listens. proxd's pin checks still pass
+    /// against such an impostor (they compare the host keys this seat SERVES,
+    /// read from the admin-owned `.pub` files), so the control is the
+    /// dialer's ssh client checking the KEX host key against those pins. The
+    /// listener-owner check is `docs/future/0284`.
     ///
     /// `None` is structurally unreachable — the vocabulary is closed at the
     /// grant layer (`binding_covers` is exact membership over

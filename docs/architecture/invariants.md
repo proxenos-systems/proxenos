@@ -89,9 +89,12 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
-  byzantion/5.4 — an inbound coord publish that installs is the seat's own
-  trust-state transition, the SAME kinds); payload growth is append-only
+  `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
+  joined at byzantion/5.4 — an inbound coord publish that installs is the
+  seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
+  release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
+  rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
+  per epoch); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -113,7 +116,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `off`, which is what puts a disarm on the tamper-evident chain rather
   than only in a rotating log; `grant.set_rejected`'s `reason` is
   append-only from birth (the nineteen `GrantError::reason()` strings +
-  `decode` + `rollback_refused`) and its two sequence fields are populated
+  `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
+  for a polled file that is there but was never read, gortyn/phase-8's
+  Astra round) and its two sequence fields are populated
   ONLY on `rollback_refused`, the one arm where the candidate is
   authenticated; `grant.set_installed` carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
@@ -121,7 +126,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
   statement to one row; a PARKED delivery (no snapshot binds this seat yet)
   emits nothing, and the poller's unchanged-bytes memo holds the chain to
-  one row per delivered artifact rather than one per tick;
+  one row per delivered artifact rather than one per tick (an unread file,
+  which has no bytes, to one row per refused file: the failure plus the
+  file's modification time and length);
   `source ∈ {file, coordinator, publish}` append-only, the
   `mesh.snapshot_*` vocabulary) → **57** (+3
   `grant.allowed`/`grant.denied`/`grant.set_aging`, gortyn/1.1 — the grant
@@ -174,7 +181,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `MountRealization`) carry `repeated MountRecordProto`, the proto file's ONE
   marker-less shared sub-record — NOT a payload, so no new kind (the registered
   count stays 51). The `realization` strings (`bind` | `virtiofs` | `9p` |
-  `tmpfs`) and `role` strings (`workspace` | `harness`) are append-only
+  `tmpfs` | `image`; `image` is the harness image on both carrying payloads,
+  `host_path` the image file, `read_write` true) and `role` strings (`workspace` | `harness`) are append-only
   discriminants. `DaemonSocket`/`InferenceSocket`/`AgentSocket` (gortyn/3.2)
   are channels, not filesystem mounts — never recorded (pinned by
   `mount_records_maps_binds_and_tmpfs_and_skips_channels`). Legacy blobs decode
@@ -199,9 +207,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
   repeats the lookup and the empty-table check under it, so two first
   connections cannot both become owner, and the same identity twice gets one
-  user. A refusal logs the stored and presented identities (WARN). Pinned by
-  `proxenos-identity`'s `two_first_connections_*` tests, which hold the write
-  lock so both first connections reach the decision together.
+  user. LocalSystem (`S-1-5-18`) is never created as the owner: on an empty
+  table its first connection is refused like a second identity's
+  (`AutoCreateRefused`, WARN), though the host pipe's DACL admits it
+  (gortyn/phase-8 review W4). A refusal logs the stored and presented
+  identities (WARN). Pinned by `proxenos-identity`'s `two_first_connections_*`
+  tests, which hold the write lock so both first connections reach the
+  decision together. The LocalSystem refusal is pinned by
+  `local_system_first_on_an_empty_store_never_becomes_owner` and
+  `local_system_racing_the_operator_never_becomes_owner`.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
@@ -237,6 +251,48 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   refactor that replaces a threaded `UserId`/`actor_user` with a hardcoded
   operator identity, or introduces a global "current user", is a structural
   violation. v1 has exactly one user; the structure does not assume it.
+- **Windows state-dir custody: nothing in the state directory is trusted
+  before it is judged** (gortyn/phase-8 review W44; Astra round A8-01,
+  A8-02, A8-05).
+  - The state directory must be owned by the daemon's account. Its DACL is
+    protected and grants exactly that account and `LocalSystem`, each by an
+    entry carrying `OI` and `CI` with `NO_PROPAGATE` clear.
+  - An existing directory out of custody is refused. Only an EMPTY one the
+    account, SYSTEM or Administrators could have made is adopted.
+  - `state.db`, its `-wal`, `-shm` and `-journal`, and `config.toml` are
+    judged by the file rule before SQLite or the config layer uses them.
+    Under the file rule, the owner is the account, SYSTEM or Administrators,
+    and allow entries name only the account and SYSTEM.
+  - `config.toml`, the mesh root, the snapshot, the grant set and
+    `ssh\host-pins` are judged on the handle they are read through. The four
+    mesh and ssh files' containing directory takes the file rule too, and
+    for an absent one so does its first existing ancestor; `config.toml`'s
+    directory is the state directory, which `Store::open` then judges by the
+    directory rule.
+  - Only NotFound is absent. A refusal at startup refuses startup. At a
+    later poll it keeps the last verified set and WARNs once per refused
+    file, and a refused grant set appends `grant.set_rejected` (reason
+    `custody_refused`); if that append fails, a later poll that still
+    refuses the file WARNs and appends it.
+  - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
+    tables), `file_acl` (the Windows readers), `proxenos-store`
+    `Store::open`, and their Windows rigs.
+- **A mesh snapshot or grant set that exists but cannot be read refuses
+  startup on every OS** (the Astra round's pre-check). Only an absent file
+  means "none yet". On Windows a sharing violation at boot is retried,
+  boundedly (~1 s), first. At a later poll such a grant set is not
+  installed: it WARNs and appends `grant.set_rejected` (reason
+  `read_failed`) once per refused file, and again only when the failure or
+  the file's version (modification time and length) changes from the last
+  reported, re-armed when the file reads or is absent again, except that a
+  Windows sharing or lock violation counts only when the file is still held
+  at the next poll. A row whose append fails is not counted: a later poll
+  that still finds the file unread WARNs and appends it.
+- **proxd's wait for its blocking jobs after the drain is bounded** by
+  `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
+  a normal return and on an unwind, and stays under launchd's 5 s grace. A
+  stalled blocking job never holds the exit that W14's fail-stop restart
+  depends on (Astra A8-04).
 
 ---
 
@@ -370,11 +426,12 @@ See also `docs/architecture/capabilities.md`,
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
   directory the client binary lives in — could rewrite them. That directory
-  also holds the approval helper on macOS (`proxenos-approval`,
-  gortyn/phase-6): the one host executable a sandbox can have proxd run on
-  demand, as the operator and outside every sandbox, by one signing request
-  on a human-in-loop key — so the warning names it beside the client binary
-  (the phase-6 security review's S1). The third hook
+  also holds the approval helpers (`proxenos-approval` on macOS,
+  gortyn/phase-6; `proxenos-factor` on Linux, gortyn/phase-7): the host
+  executables a sandbox can have proxd run on demand, as the operator and
+  outside every sandbox, by one signing request on a human-in-loop key — so
+  the warning names them beside the client binary (the phase-6 security
+  review's S1; the gortyn/phase-7 code security review's S15). The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,
@@ -618,6 +675,9 @@ See also `docs/architecture/capabilities.md`,
   append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
+  release-readiness harness image's `MountProto.harness_image = 6`
+  (`HarnessImageMountProto { image, guest }`: persisted spec only; the raw create
+  door refuses it, so only `recipe_launch` produces one) —
   `SandboxSpecProto.recipe_content_hash = 11`, `SandboxSpecProto.recipe_id = 12`
   (release-readiness T13) — launch-established provenance like field 11: only
   `recipe_launch` sets it, and the raw create door clears both before the shared core;
@@ -1006,8 +1066,14 @@ See also `docs/architecture/sandboxing.md`,
   the handshake position by `ready_frame_precedes_client_files_and_client_files_precede_exec`).
   gortyn/6.2 added `agent_refusal_notice = 18` (daemon → entrypoint; the VM
   tiers' refusal notice, the next bullet; pinned by
-  `agent_refusal_notice_frame_round_trips_and_pins_tag_18`). New variants
-  extend the oneof with new tag numbers from 19+; never renumber.
+  `agent_refusal_notice_frame_round_trips_and_pins_tag_18`). The
+  release-readiness harness image added `flush_request = 19` (daemon →
+  entrypoint: `syncfs` every harness-image mount; carries a `flush_id`) and
+  `flush_reply = 20` (entrypoint → daemon: the same `flush_id` and the outcome;
+  a reply whose id is not the pending one is ignored), sent only when the spec
+  carries a harness image, before a stop's kill. The guest's error text is
+  length-bounded and logged escaped, never parsed. New variants extend the
+  oneof with new tag numbers from 21+; never renumber.
 - **The refusal notice says why, and nothing else (gortyn/6.2).** The ssh-agent
   protocol's FAILURE carries no text, so a sandbox learns why the local agent
   door refused it from ONE file, `/run/proxenos/agent-refusal`, on every tier
@@ -1093,8 +1159,18 @@ See also `docs/architecture/sandboxing.md`,
   where a probed prerequisite for its mode is missing refuses `create` with
   `unavailable` naming the fix, before anything is allocated
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
-  failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
-  causes still fail late.
+  failed create instead (`host_posture::apparmor_likely_cause`) unless proxd runs
+  under the profile Proxenos ships (its label exactly `proxd (unconfined)`,
+  future/0278), and unprobed causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
+  ADR 0038).** Without `allow_container = true` under `[sandbox]` in
+  `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
+  shared registry door, after the capability checks, naming the key, the file and
+  `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
+  container row are untouched, and the refusal is never a silent upgrade to the VM tier.
+  With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
+  the daemon runs as root, since root mode is unsupported whatever the tier), and the
+  container caveats move to `proxenos-doctor sandbox`, which prints the rule without
+  reading the file.
 - **The sandbox rootfs is a read-only mount in both modes, with Landlock
   beneath it.** A root daemon sets OCI `root.readonly`
   (`oci_spec::build_root`). A rootless daemon cannot: youki 0.6.0's root
@@ -1354,11 +1430,7 @@ See also `docs/architecture/sandboxing.md`,
   attempts that issued nothing (nothing addressable) leave the reason to the
   destroy hint or `Graceful`. A `destroy()` between attempts owns the row as
   above and the supervisor's later observation is the silent loser: one
-  terminal writer throughout. Three residuals stay Open in `future/0118`: the
-  pidfd arm treats an `AsyncFd::readable` error as an exit without an
-  observation, and the Windows (`windows_uvm_supervisor_task.rs`) and macOS
-  (`vm_supervisor_task.rs`) wall-clock arms still finalize on an unconfirmed
-  stop. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
+  terminal writer throughout. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
   (kill failed, live init at the bound, nothing addressable, `/proc` unreadable),
   `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
   `destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row` and
@@ -1368,6 +1440,54 @@ See also `docs/architecture/sandboxing.md`,
   `the_wall_clock_grace_waits_only_after_a_sigterm`,
   `the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed`,
   `wall_clock_retry_backoff_table`, and the live `wall_clock_terminates`.
+  **The macOS (AVF) and Windows (HCS) supervisors follow the same rule**
+  (`future/0118`, ruled 2026-10-21). Each attempt takes the gate and rechecks the
+  claim. Only an observed stop closes the row: on AVF, `stop()` returning `Ok` (it
+  polled `Stopped`); on HCS, the helper's `shutdown_uvm` `Ok`, the reply
+  `destroy()` already treats as the observation. An unconfirmed attempt records
+  and releases NOTHING (the entry, the attribution, the pending maps, the egress
+  policy, and on HCS the harness image's lock and ACE). It logs one WARN, releases
+  the gate and retries on the shared `wall_clock_retry_backoff` (10 s, doubling to
+  a 300 s cap, without limit) until a stop is observed or `destroy()` claims. HCS
+  flushes the harness image before every attempt, outside the gate, and its
+  confirmed stop aborts the UVM's accept loops. On AVF a VM that entered `Paused`
+  is stopped the same way; while a stop is being enforced, `Paused` is not
+  terminal to the state poll. A close the AVF supervisor records follows one
+  precedence: the `Error` state (`BackendError("avf error state")`), then the
+  Paused reason if a Paused VM started the stop, then `WallClockExceeded` if any
+  attempt SENT the stop (a dispatched stop not seen `Stopped` in time; once sent,
+  always sent), else `Graceful`.
+  Accepted residuals:
+  - HCS: the observation is only as truthful as the helper. It replies `Ok` when
+    both HCS stop calls failed (`owed/release-readiness/t6/04`).
+  - HCS: a crashed helper's handle close only starts the teardown, so a retry's
+    "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
+    The window is about the retry delay plus the helper's restart; it is
+    unmeasured.
+  - HCS: a helper that accepts and never answers parks the supervisor, and any
+    `destroy()`, under the gate. There is no helper-call timeout (`future/0090`;
+    0118's timeout acceptance is descoped by the operator's ruling).
+  - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
+    reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
+    queue answers.
+  - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
+    without an observation. That error fires only when tokio's I/O driver shuts
+    down (daemon exit), whose row write needs the same runtime, and the next
+    start's reconcile orphans every Linux survivor.
+  Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
+  (refused, closed without a response, nothing listening),
+  `repeated_hcs_wall_clock_attempts_close_the_row_once`,
+  `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row`,
+  `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (an ordering
+  pin), `an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active`,
+  `repeated_avf_wall_clock_attempts_close_the_row_once`,
+  `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`,
+  `a_destroy_claim_between_avf_attempts_owns_the_row` (the destroy side pinned at
+  the gate: an unsigned test builds no AVF VM),
+  `a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason`,
+  `a_vm_paused_at_the_wall_clock_records_the_paused_reason`,
+  `wall_clock_retry_backoff_table` (now on every lane), and the live
+  `vm_wall_clock_exit_cancels_agent_listener`.
   The oom counter is sampled BEFORE the `ExitGate` mutex is awaited
   (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
   as its teardown takes, and the emptied cgroup
@@ -1528,7 +1648,10 @@ See also `docs/architecture/sandboxing.md`,
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
   `libcontainer_start`, `credential_injection`, `mount_setup`, `nonce_collision`,
   `nonce_mismatch`. `sandbox.exec_failed` reasons: `wall_clock`,
-  `entrypoint_disconnected`, `child_spawn`, `internal`. `sandbox.signal_sent`
+  `entrypoint_disconnected`, `child_spawn`, `internal`, and the three causes
+  of a stopped sync exec (`ExecStopCause::reason_str`, 2026-10-20,
+  `owed/release-readiness/t13/03`): `client_disconnected`,
+  `request_during_exec`, `daemon_shutdown`. `sandbox.signal_sent`
   discriminants: `term`, `kill`, `int`, `hup`, `usr1`, `usr2`.
   `sandbox.unexpected_termination` reason strings come from
   `codec::termination_reason_str`: `graceful`, `killed:<signal>`,
@@ -1603,9 +1726,11 @@ See also `docs/architecture/sandboxing.md`,
   nonce binds that claim against impersonation. The egress guest never names itself: it
   opens the per-VM listener and sends a raw `CONNECT host:port`, and the daemon
   attributes it from the listener's own captured `sandbox_id`. There is **no claim to
-  forge, so no nonce to verify.** Both backends' egress is **per-sandbox by
-  construction** (Linux: a per-sandbox bind-mounted socket + `SO_PEERCRED`; macOS: a
-  per-VM vsock listener), and egress carries no secrets (CONNECT-passthrough) and no
+  forge, so no nonce to verify.** Every backend's egress is **per-sandbox by
+  construction** (Linux container tier: the daemon's one shared `egress.sock`,
+  hard-linked into each sandbox's control directory and attributed per connection by a
+  `SO_PEERCRED` peer lookup; Firecracker, AVF and HCS: a per-VM listener), and egress
+  carries no secrets (CONNECT-passthrough) and no
   authority (it cannot issue control ops) — its security is the per-connection policy +
   capability re-check at the proxy, not channel authentication. **Add a handshake only
   if** egress lets the guest assert an identity/selector, OR egress becomes
@@ -1833,7 +1958,8 @@ See also `docs/architecture/sandboxing.md`,
   because the proxy cannot read the encrypted stream. `NetworkPolicy.mitm_enabled` (the
   reserved TLS-terminating mode, `NetworkPolicyProto.mitm_enabled = 3`) is **not
   implemented in v1.0** — leaving the flag unhandled would silently downgrade a deep-audit
-  request to plaintext passthrough, so `handle_sandbox_create` **refuses** any
+  request to plaintext passthrough, so `create_sandbox_in_process` (reached from the wire
+  create and from `recipe_launch`) **refuses** any
   `DnsAllowList` create whose policy sets `mitm_enabled = true` with `bad_request`
   ("mitm_enabled is reserved for a future release …"), *before* the backend-availability
   guard (host-independent; hermetically tested by `sandbox_e2e.rs::sandbox_management_through_ipc`
@@ -2354,30 +2480,33 @@ See also `docs/architecture/sandboxing.md`,
   `a_failed_create_revokes_the_launchs_pre_issues` and
   `a_failed_create_revokes_every_kind_of_pre_issue` among them, + the
   `recipes_live_e2e{,_macos}` daemon suites.)
-- **Role-mount realization is decided PER ROLE; the harness role is scratch-only on the
-  Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
-  recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
+- **Role-mount realization is decided PER ROLE; on the read-only-root VM tiers the harness role is
+  the recipe's harness image (release-readiness harness image, 2026-10-20; ADR 0026 D6 as amended;
+  recasting byzantion/9.5's scratch-only rule as-built).** `resolve_launch` takes a
   caller-supplied `impl Fn(MountRole) -> MountRealization`, consulted once per declared
   role, and `proxenos-recipes`' `launch_realization(linux, windows, kind, role,
-  path_supplied)` is that function, called by both the kernel and the app core. It takes
+  path_supplied, writable_axis)` is that function, called by both the kernel and the app core. It takes
   the platform as ARGUMENTS rather than reading `cfg!` inline, so every platform arm
   unit-tests on every CI lane and `proxenos-recipes` stays cfg-free. The matrix:
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
-  - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.
-    Originally a MEASURED constraint (byzantion/9.5: the `p9` server refused `TSYMLINK`, so
-    a shared `/harness` was a `HOME` no package manager could install into); as of ADR 0027
-    that forcing constraint is GONE — the vendored server creates symlinks under a
-    containment policy and `npm` installs into a share. The rule PERSISTS as policy,
-    not necessity: VM-tier harness state is per-launch by design, `future/0015` §1 removes
-    the harness install cost entirely when it matters, and reverting the harness role to a
-    share is a separate product decision (not taken with ADR 0027, whose scope is the
-    workspace role). `live_fc_share_link_semantics_and_installers` pins the link matrix and
-    the now-succeeding shared-workspace install.
-  - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF realizes Bind as
-    virtio-fs (ledger 12's "semantic no-op" holds), youki as an OCI bind mount, both of
-    which carry symlinks. HCS refuses Bind TYPED naming `future/0037` as of byzantion/9.1 —
-    the recorded M12.3 silent drop is dead, the Plan9 realization lands at 9.7.
+  - **Linux × `NativeVm` × Harness and Windows × (`Native` | `NativeVm`) × Harness** ⇒
+    `GuestImage` when the launch's lifecycle admits `allow_writable_binds`, `GuestTmpfs` when it
+    does not; a supplied harness path is refused (`bad_request`) on both arms. The image is keyed
+    per recipe, not per session or seat, so a launch without the axis never mounts it: it could
+    read a sign-in another session left there and plant what a fully trusted session runs next.
+    `recipe_launch` mints its own lifecycle and feeds the axis `true`; the `false` rows are pinned
+    by the table and go live when a non-owner launcher arrives. The image does NOT claim
+    `allow_writable_binds` (it opens no host path the host reads), so the seeded pre-issue is
+    unchanged. Revisit this when a non-owner launcher is designed: then a launch without the axis
+    silently gets scratch instead of a refusal, and one with it gets the shared image without having
+    claimed a host-write right (the named trigger for re-opening Q6, operator 2026-10-20). The
+    byzantion/9.5 scratch-only rule and its ADR-0027 "policy, not necessity" note are
+    RETIRED (`live_fc_share_link_semantics_and_installers` still pins the link matrix and the
+    shared-workspace install).
+  - **Every other platform × tier** ⇒ `HostBind` throughout: the Linux container as an OCI bind
+    mount, macOS AVF as virtio-fs (ledger 12's "semantic no-op" holds), Windows `Native`'s
+    workspace as a vp9fs share; all of them carry symlinks.
 
   Under `GuestTmpfs` a role becomes `Mount::Tmpfs` at its declared guest path (1 GiB cap,
   riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW set), and BOTH a
@@ -2385,24 +2514,88 @@ See also `docs/architecture/sandboxing.md`,
   realizing one would silently widen it writable) are `InvalidLaunchParams` →
   `bad_request`. The first of those is how a `--harness <dir>` is turned away on the FC
   tier — refused, never silently dropped, because a dropped path means the operator's
-  directory just fails to appear. Under `HostBind` a role's path is REQUIRED (a missing one
+  directory just fails to appear. Under `GuestImage` the role becomes `Mount::HarnessImage { image,
+  guest }` at its declared guest path (the image path from the recipe id, never the caller), and a
+  read-only harness role mount is `bad_request` as under `GuestTmpfs`. Under `HostBind` a role's path is REQUIRED (a missing one
   refuses), so off-tier the supply stays all-or-nothing. The tier's own rules then apply at
   create — Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its
   `p9` server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
   layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
   present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
   RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
-- **The seeded brokered recipes request the VM floor (byzantion/8.3, ledger 12); a
-  builder change never reaches a stored row.** `claude-code`/`pi`/`opencode`
-  builders set `kind_requested: NativeVm`; the interactive-broker variant and the
-  `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
-  silently inherit the floor; `--tier virtualized` is the explicit opt-in,
-  `--interactive` included. The Bind-mount runbook was recorded container-only
-  and `--interactive --tier virtualized` refused until **2026-09-24**, when the
+- **A harness image is proxd's alone (release-readiness harness image, 2026-10-20).** On the VM
+  tiers that realize the harness role as `GuestImage`, the role is ONE file per recipe,
+  `<collection>/<recipe id>/harness_image` (Firecracker; macOS AVF with its own build) or
+  `harness_image.vhdx` (HCS: the Hyper-V worker takes the format from the extension), attached
+  as the guest's second writable block device and mounted ext4 by the guest entrypoint.
+
+  **Who touches it.**
+  - proxd creates, locks, attaches and deletes it, and nothing else does: no host component
+    mounts, parses, fscks or format-probes its FILESYSTEM (on HCS the host's VHDX driver parses
+    the container by necessity; antivirus scanners still read the bytes).
+  - The raw create door refuses `Mount::HarnessImage` (`bad_request`), so only `recipe_launch`,
+    from the recipe id, can name one.
+  - It does not claim `allow_writable_binds`.
+
+  **Open and create (every tier).** Open no-follow, create exclusive and no-follow at mode 0600;
+  the open file must be regular, owned by the user, `nlink == 1` and 0600. The attach goes
+  through the locked descriptor where the backend allows it.
+
+  **Format.** The guest formats only on the host's `new` (a file created this launch, or on
+  Firecracker/AVF one with no allocated blocks). `new` names the filesystem UUID and hash seed the
+  host chose for this image. A device that already carries an ext4 superblock with that UUID —
+  this launch's own format, met again after a guest reset rebooted the VM in place — is not
+  reformatted. The guest runs `e2fsck -p` before every mount, and never formats a device for
+  lacking an ext4 magic. A failed fsck or mount fails the launch, naming the
+  image path and "delete it to reset". The image is 8 GiB sparse, with no growth. On HCS, a
+  file this launch created whose UVM never started is deleted at release once the stop is
+  observed, best-effort (a file another handle still holds stays, with a WARN); Firecracker and
+  AVF keep such a file, and the next launch formats it as `new`, since it has no allocated blocks.
+
+  **The mount token.** `proxenos.disk.<i>=<dev>:<guest>:old` or
+  `proxenos.disk.<i>=<dev>:<guest>:new:<fs-uuid>:<hash-seed>`, with a host-written device
+  node (`/dev/vdb` Firecracker/AVF, `/dev/sdb` HCS); the entrypoint refuses a missing or
+  read-only node and mounts `nosuid,nodev,errors=remount-ro`.
+
+  **One VM writes it at a time.** The OS lock lives as long as the writer:
+  - **Firecracker:** proxd takes `flock(LOCK_EX|LOCK_NB)` and hands the descriptor to the VMM,
+    which is then the ONLY holder (release = the VMM's death, so an unconfirmed destroy keeps it
+    held).
+  - **AVF:** a `try_lock` pre-check, then the framework's own exclusive lock for the VM's life.
+  - **HCS:** proxd holds a read-access handle (sharing read and write, not delete) plus an
+    exclusive one-byte `LockFileEx` at `0x7FFFFFFF_FFFFFFFE` from before the attach until the
+    observed UVM stop. proxd itself grants the VM's write ACE (`S-1-5-83-1-<GUID>`, never the
+    helper) on a protected DACL; it revokes the ACE on every exit path, and reconcile sweeps
+    ACEs of non-running VMs.
+  - A held lock refuses the launch `unavailable`.
+
+  **Every stop flushes first.**
+  - **proxd-initiated stops:** destroy and wall-clock expiry ask the guest to `syncfs` the image
+    (control frames 19/20, correlated by `flush_id`), bounded by 2 s. The
+    bound covers the enqueue too. On timeout the backend kills anyway and WARNs.
+  - **Guest exits:** the guest entrypoint `syncfs`es every image mount on every exit of its
+    init: a termination signal, a closed control channel (a proxd crash or stop), a shutdown
+    request, a normal return.
+  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.**
+  - **The window no sync covers** — a VMM or UVM killed with no flush acknowledged, reconcile of
+    an orphan that never saw EOF, a host power loss, and a first-launch format interrupted before
+    the handshake — can lose recent writes; the next mount's `e2fsck -p` repairs, and a torn
+    first format is "delete it to reset".
+  - **The format decision:** a guest cannot widen the host's `new` on Firecracker or HCS. On AVF
+    a full-device discard can return the file to zero allocated blocks, which reformats only that
+    recipe's own image.
+- **Every builder requests the VM floor (byzantion/8.3 ledger 12; release-readiness T7f,
+  ADR 0038); a builder change never reaches a stored row.** The `claude-code`/`pi`/`opencode`
+  seeds, the interactive-broker variant and the `recipe register` shape all set
+  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
+  defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
+  which a Linux daemon refuses without `[sandbox] allow_container`. (History: the two variants
+  pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
+  container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
   operator widened the subscription runbook to the VM tier as its own decision
-  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
-  refusal had been a normative choice, not a capability limit; the widening is
-  pinned by `register_tier_lands_on_every_branch_including_interactive`). Seeding is
+  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the refusal had
+  been a normative choice, not a capability limit; the widening is pinned by
+  `register_tier_lands_on_every_branch_including_interactive`.) Seeding is
   insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
   builder reaches fresh installs and new registrations only. The three reseed generations
   that flipped stock rows to the current builder (`default-recipes-vm-floor`,
@@ -2411,7 +2604,8 @@ See also `docs/architecture/sandboxing.md`,
   widening of the default would reach upgrading installs silently. An install that
   ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
-  tier, from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  tier (on Linux such a row refuses at launch until the key is set or the row
+  re-registered, T7f), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
   any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
@@ -2865,19 +3059,23 @@ Capabilities above; this section covers the app + the distribution build.)
   defaults ONLY. Top level: `http_listen`, `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
-  file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
+  file ▸ env, no flag); and four file-only tables, `[mesh]` (presence IS
+  enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
-  `steal_focus`). (This list read `http_listen …
+  `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
+  unknown refuses startup, absent = native-first) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
+  bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
+  off Linux; an older proxd refuses a file that contains it, so a rollback removes it
+  first). (This list read `http_listen …
   backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
   the as-built `FileConfig`.) An absent file is ordinary, a malformed /
   unknown-key file fails startup — so a top-level key written AFTER a table
   header lands inside that table and refuses.
   `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
-  forwards to and GRANTS NOTHING: unset ⇒ no door socket exists and a leftover
-  is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
-  without `[mesh]`, when it names THIS seat, and when the daemon's runtime
+  forwards to and GRANTS NOTHING: unset ⇒ no door exists (on Unix a leftover
+  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, without
+  `[mesh]`, when it names THIS seat, and, on Unix, when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
@@ -2889,7 +3087,23 @@ Capabilities above; this section covers the app + the distribution build.)
   not its ancestor chain: the contract assumes ancestors remain protected
   against replacement by other users, with sticky-bit protection where an
   ancestor permits group/other writes (`docs/future/0127`).
-  `proxenos-ssh enable --identity-agent` holds the door to the same standard
+  On Windows (gortyn/8.3) the door is the daemon pipe's `-agent` twin
+  (`proxenos_ipc::agent_door_pipe_name`, the ONE derivation), bound through
+  `Listener::bind_pipe` as the pipe's first instance, so its DACL is the host
+  pipe's (owner + `LocalSystem`). The derivation refuses a name Win32's open
+  would rewrite (a `/`, or a trailing dot or space), so startup, the bind and
+  `enable` name the same pipe. Startup refuses early, before the store opens,
+  when the twin's name is already listed, and the bind refuses a name still
+  held. Each accepted client meets `pipe_client_refusal` in order: proxd's own
+  process is refused whatever its identity (its anonymous upstream dial is the
+  configuration error the refusal names), then a client with no readable SID or
+  of another account — strict SID equality, `LocalSystem` refused, the Unix uid
+  rule. Session is not a boundary: pipe names are machine-global. An upstream
+  that names the door pipe, compared as `CreateFileW` opens it (through Win32's
+  path rewrite, ignoring case), refuses startup. A name another account takes
+  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
+  standard
   before it points ssh at it, judged from outside by `lstat` and never by a
   connect: the socket must exist and be a socket (a dangling `IdentityAgent`
   would hide the operator's own agent keys from every `.mesh` host), owned by
@@ -2903,7 +3117,13 @@ Capabilities above; this section covers the app + the distribution build.)
   (`is_private_dir_of`, `is_door_socket_of`), tabled arm by arm in
   `door_standard_predicates_table` (gortyn/4.6 review, F-73). A socket file a
   crashed daemon left behind passes,
-  since detecting it would mean connecting. The flag refuses on Windows. The
+  since detecting it would mean connecting. On Windows the flag checks the twin
+  by listing the pipe namespace, never by an open, and so establishes only that
+  a pipe of that name exists (PRD Q-2): the daemon's first-instance bind and
+  early refusal are the compensators. It takes the twin from the same
+  derivation, which refuses a name Win32's open would rewrite, and writes
+  `IdentityAgent "//./pipe/<name>"`, the one spelling OpenSSH for Windows 9.5p2
+  reads verbatim (measured, gortyn/8.3 M0). The
   config file is NOT on the app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
   construction. App UI preferences stay
@@ -3056,7 +3276,12 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   directories (a flat older install keeps `bin/firecracker-<sha>` behind an
   alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
-  daemon and the doctor). `/dev/kvm` stays the seat's.
+  daemon and the doctor). `/dev/kvm` stays the seat's. The AppImage also carries
+  the AppArmor profile template for proxd (`usr/share/proxenos/apparmor/proxd`,
+  future/0278); `deploy_unit` writes it, filled in with the stable proxd's own
+  resolved path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
+  outside [A-Za-z0-9/._+- ] gets none; a stale copy is removed). Nothing installs
+  it under /etc.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -3107,6 +3332,8 @@ following are normative. *Amended 2026-09-28 (gortyn/phase-5, by the operator's 
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
   composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
@@ -3183,8 +3410,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
   `ShutdownUvm`), driven by the authenticated per-user broker over a SCOPED named
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
-  `LocalSystem`; the project's first named-pipe trust boundary). The helper protocol
-  is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
+  `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
+  for the service), so the daemon's `connect_pipe` owner check (W1) admits it; a
+  helper service under any account other than `LocalSystem` or the daemon's
+  own is refused; the project's first named-pipe trust boundary). The helper
+  protocol is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
   adds no `proxenos.ipc.v1` oneof tag.
 
 - **Every Windows host IPC pipe is scoped at construction; no production
@@ -3229,11 +3459,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   unpack — so the tier's memory floor is **1 GiB** (the 9.9 dividend over the
   fat initramfs's 2 GiB). On the RO root the role mounts split per
   `launch_realization` (byzantion/9.10 — Windows HCS joins Firecracker's
-  per-role arm): the HARNESS role is a writable guest tmpfs ALWAYS (the
-  `npm install -g` / cache / `~/.claude` home), the WORKSPACE role a vp9fs
-  share when a path is supplied (the Plan9 bullet above) and guest tmpfs when
-  not; macOS AVF stays HostBind throughout (deliberate asymmetry — its share
-  vehicle gives the harness a writable home). The pre-9.9 fat-initramfs boot
+  per-role arm): the HARNESS role (both kinds) is the recipe's harness image,
+  `harness_image.vhdx`, attached on SCSI controller 0 LUN 1 read-write (guest
+  tmpfs when the lifecycle lacks `allow_writable_binds`), and the WORKSPACE role
+  is a vp9fs share when a path is supplied (the Plan9 bullet above) and guest
+  tmpfs when not on `NativeVm` (required on `Native`); macOS AVF stays HostBind
+  throughout until its own harness-image build. The pre-9.9 fat-initramfs boot
   arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
   a general chainable builder for the control-only M12.2 smoke test, and the
   sandbox backend never calls it). The `.vhdx` artifact is per-capture
@@ -3302,6 +3533,8 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
+(2026-10-20: gained the sibling `exec_in_until`,
+`owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
@@ -3478,9 +3711,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
   when a host path is supplied and guest tmpfs when not, while the harness
-  role is guest tmpfs always (originally because the 9p plane refused symlinks;
-  since ADR 0027 the plane creates them, so this is now policy — a shared
-  harness is a separate product decision, not a share-plane limit). A supplied
+  role is the recipe's harness image: a second drive `harness` (rw, never root,
+  `cache_type` `Writeback`), attached through the locked descriptor
+  (`path_on_host = /proc/self/fd/<n>`), its mountpoint in the landlock RW set;
+  guest tmpfs when the lifecycle lacks `allow_writable_binds`. A supplied
   harness path and an ro role mount are both
   `bad_request`, checked BEFORE tier availability; under the share arm an ro
   `Bind` is the backend's own typed refusal (full text in the sandboxing
@@ -3587,9 +3821,16 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
   recorded at v1.0/phase-12 M0). Every `unsafe` block in these crates carries a
   `// SAFETY:` comment naming the invariant it upholds; no other crate may
-  introduce `unsafe`. The list is enumerated identically in `README.md`
-  ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
-  changing it is an invariants amendment, never a quiet edit. The
+  introduce `unsafe`. A SECOND enumerated list names the C-interface shims
+  OUTSIDE the main workspace that link into a signed app — `ios/mesh-cert-ffi`
+  (already shipping: the pre-existing, previously unlisted exception this
+  amendment regularizes) and `macos/proxenos-factor-ffi` (gortyn/phase-7) —
+  under the same per-block `// SAFETY:` rule; a further shim is an amendment,
+  never a quiet addition. `proxenos-factor` and `proxenos-piv-attestation`
+  have no `unsafe` (amended at gortyn/7.4, ahead of the gortyn/phase-7
+  close; operator ruling 2026-10-13). Both lists are enumerated identically in `README.md`
+  ("How it's built") and the `CLAUDE.md` "Code conventions" checklist —
+  changing either is an invariants amendment, never a quiet edit. The
   `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
   four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is
   encapsulated by the `windows-service` crate, and its pipe-ACL `unsafe` lives in
@@ -3927,7 +4168,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Recorded revisit trigger: the first presentation-based verification flow (offline
   verification; `future/0038` depth-≥2 org flows) — re-openable as a snapshot
   `format_version` bump, old verifiers reject-unknown and fail CLOSED; ③
-  `not_before` (both validity bounds enforced); ④ **symmetric admission is
+  `not_before` (both validity bounds enforced). `verify_cert` refuses a member
+  cert whose `not_after` is more than 90 days plus a one-day clock-skew
+  allowance past the verifier's clock (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
+  `MEMBER_CERT_CLOCK_SKEW_SECS`; `RemainingLifeExceedsCeiling`, append-only). It
+  is a remaining-life bound, never a window (`not_before = 0` on every
+  Root-minted cert), its sum is checked (overflow passes), and it is the last
+  check; ④ **symmetric admission is
   structural** — `IrohTransport::bind`/`bind_local` REQUIRE the `AdmissionHook`
   (a hookless mesh endpoint is unrepresentable through the seam; a `compile_fail`
   doctest + the CI mesh `--doc` step keep the guard executed; an empty
@@ -3939,7 +4186,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   outer-signature / authority-mismatch / unknown-version / unverifiable-inner-
   revocation failure — the consumer keeps its installed set (installing empty on
   tamper would be a mesh-wide DoS lever) — while individually-invalid certs still
-  drop silently; rollback resistance is the CALLER's install-iff-greater check on
+  drop (WARN-logged, never a snapshot refusal); rollback resistance is the CALLER's install-iff-greater check on
   `.epoch()` (authorities publish from 1; `RevocationPayload.seq` is doc-deprecated,
   stamped = epoch); ⑥ **key provenance** is a mint-stamped u32 **closed enum**
   describing the custody class of the ISSUING key, self-attested by the signer
@@ -4249,7 +4496,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). **Mesh dispatch exists and is
+  (equal/lower refused, the set kept). Its ONE same-epoch exception is the
+  member-cert ceiling heal (release-readiness T8.3; inside the gate since T8
+  D2(b)): the gate's same-bytes re-evaluate. While the installed set holds a
+  cert dropped for the remaining-life ceiling and the clock would now admit
+  it, the gate re-verifies the SAME installed bytes. The mode takes no bytes
+  and commits only while the installed bytes are byte-identical to those it
+  verified, at the unchanged epoch. No new bytes, no epoch move; audited as
+  `snapshot_installed{source=reevaluate}`; a refused rebuild keeps the set and
+  is not retried. It heals a clock that was BEHIND the signer's; a cert
+  dropped as expired (a clock that was ahead) and every other drop stay
+  sticky until a newer epoch. The relay heals the same way (§the base
+  coordinator). **Mesh dispatch exists and is
   envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
   connections carry presence, and — on `proxenos/a2a/1` only —
   envelope-gated dispatch: every a2a operation presents a signed capability
@@ -4318,7 +4576,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `proxenos/agent/1` (**BOUND**, gortyn/4.1–4.2 — the ssh-agent-forwarding
   tenant; offered IFF a `MeshConfig` `agent_handler` is configured, the
   `ssh/1` fail-closed rule verbatim, and set only when `serve_agent` is
-  configured AND the seat is Unix with a resolvable upstream. FRAMED prost,
+  configured AND the seat has a resolvable upstream: a Unix socket, or on
+  Windows the OpenSSH agent's pipe (every platform since gortyn/8.2; the HCS
+  SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost,
   never 0-RTT; it publishes NO directory service string (unlike `presence`,
   `a2a`, `inference` and `coord`), because a seat that holds keys must not
   advertise that it does. The mesh crate carries the wire and stays
@@ -4402,7 +4662,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   per source — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
-  the chain never under-reports silently. Two of the three sources are
+  the chain never under-reports silently. The one exception is a refused
+  same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
+  T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
+  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
   `Publish` per stream) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
@@ -4569,7 +4832,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ORDINARY member (its own transport key + phone-signed cert; no root key, no
   other device's key) and serves the authority-keyed latest `SignedSnapshot`
   over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
-  and applies the caller-owned install-iff-greater — hygiene, not trust:
+  and applies the caller-owned install-iff-greater, with the seat's one
+  same-epoch exception, the same-bytes ceiling re-evaluate (release-readiness
+  T8 D2(b)): every sweep tick (single-mesh, and each hosted slot) re-verifies
+  the installed bytes once this box's clock admits a ceiling-dropped cert,
+  and pushes the unchanged epoch so coord connections re-check membership —
+  hygiene, not trust:
   consumers ALWAYS re-verify against their own pinned root under their own
   explicit policy (H9). Any member may publish (the artifact is
   self-authenticating). Push-on-change is a latency optimization, NEVER the
@@ -5332,7 +5600,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   including `off` — that is what puts a disarm on the tamper-evident chain
   rather than only in a rotating log. `grant.set_rejected`'s `reason` is
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
-  `rollback_refused`), and its two sequence fields are populated ONLY on
+  `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
+  and `read_failed`, for a polled file that is there but was never read, once
+  per refused file and never at boot, where the read refuses startup instead),
+  and its two sequence fields are populated ONLY on
   `rollback_refused`, the one arm where the candidate is authenticated —
   elsewhere copying a `seq` out of an unverified payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the
@@ -5422,7 +5693,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 - **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
   `human_in_loop` record is spendable at runtime only at the local agent door
   of the seat holding an enrolled, user-verified factor (Touch ID at that
-  seat), and only after every standing candidate. One sheet daemon-wide; asks
+  seat, or a YubiKey PIN + touch at that seat), and only after every
+  standing candidate. One sheet daemon-wide; asks
   FIFO within a sandbox and round-robin across sandboxes (one place per
   sandbox in the daemon-wide line, `SandboxLine`, and a per-sandbox backoff
   after asks that held the permit and ended without an approval, failures
@@ -5460,6 +5732,25 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   closes; launchd's grace for that drain is `ExitTimeOut` 50 in both plists
   (its default is 5 s, measured; `results/M6.5-real-fleet.md`). The tag-28
   revocation lag is the §Capabilities residual (S7, as corrected by SC-Q03).
+  **More than one factor (gortyn/phase-7).** The enrolled set may hold more
+  than one factor; selection is native-first by kind (`macos_secure_enclave`,
+  then `yubikey_piv`, then file-name order), `[approval].prefer_factor`
+  moving one kind to the front, and fallback happens ONLY before readiness,
+  under ONE deadline and ONE sheet permit, the row naming the factor that
+  answered `ready`. A factor's PIN never reaches proxd and never touches disk
+  (ADR 0034's custody consequence names the two crash-report exceptions and
+  the APDU-tracing one).
+  Helpers are resolved by kind beside proxd, never from `PATH`, the
+  environment or a flag; every factor is user-verified at ENDPOINT scope (a
+  YubiKey PIN + touch at the seat, Touch ID at the seat). Format 1 is
+  Mac-only and format 2 is every other kind, whose public key, slot, serial,
+  firmware and policy the daemon re-derives from its attestation on every
+  read and re-checks with the one two-arm refusal predicate and the decode's
+  policy refusal (`attestation_refused`, D1 / #7). The four factor value sets
+  gain values only: `factor_kind` `yubikey_piv`; `factor_policy`
+  `pin_touch`; `factor_failure` `token_absent`, `token_busy`,
+  `smartcard_unavailable`, `pin_required`, `pin_wrong`, `pin_blocked`; and the
+  enrollment refusals `bad_token`, `kind_data_mismatch`, `attestation_refused`.
 - **The `proxenos/agent/1` key-holding seat enforces by requester TYPE, not by
   posture, and resolves the requester per REQUEST from ONE snapshot**
   (gortyn/4.2, `proxenos-daemon/src/mesh_agent.rs`). The local agent door
@@ -5484,6 +5775,18 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   this; the live-handle readers are the local door's and must not be shared
   here. No wire field influences the resolution — the TLS-verified peer is the
   only input.
+  **The Windows upstream (gortyn/8.1, P8-7a).** `ssh_agent_socket` names a
+  Unix socket or a Windows named pipe. On Windows, after the open and before
+  the first frame, the dial reads the pipe object's OWNER through the client
+  handle and admits only `LocalSystem` or the daemon's own account SID; any
+  other owner, or an unreadable one, drops the handle unread and the request
+  answers `upstream_unavailable` (both fail closed, WARNed once per process
+  per arm). The owner names the server only because the agent's DACL denies
+  other accounts `FILE_CREATE_PIPE_INSTANCE` (gortyn/phase-8 review W25); the
+  own-SID admission's residual (a process of this account that creates the
+  pipe while the agent is stopped) is stated beside the check in
+  `proxenos_ipc`'s `pipe_server` module (W24, operator ruling 2026-10-16).
+  The `unsafe` lives in `proxenos-ipc`.
   **The two coverage reads are different lists, from the same snapshot.** The
   core's per-request pre-check reads the NAMED keys (prompt-marked included,
   `advisory = false`) so a prompt-only key reaches the verdict and is refused

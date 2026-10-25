@@ -43,7 +43,7 @@
 
 use crate::error_codes;
 use crate::jobs::{JobFailure, JobSnapshot, job_state_str};
-use crate::recipe_launch::{RecipeLaunchError, recipe_launch};
+use crate::recipe_launch::{RecipeLaunchError, recipe_launch_until};
 use crate::sandbox_create::{
     CreateOrigin, CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value,
     create_sandbox_in_process,
@@ -74,7 +74,8 @@ use proxenos_routing::{
     codec as routing_codec, decide,
 };
 use proxenos_sandbox::{
-    NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
+    ExecStop, ExecStopCause, NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal,
+    codec as sandbox_codec,
 };
 use proxenos_types::{
     BackendInstanceId, CapabilityId, CredentialId, HandleId, JobId, NodeId, PoolId, RecipeId,
@@ -254,9 +255,11 @@ pub async fn handle_connection(
         // The peer passed the transport's admission (the peer-uid check on
         // Unix, the pipe DACL on Windows) but is not the store's owner: a
         // store whose owner was created under another uid (a restored state
-        // dir, `sudo proxd`), LocalSystem on the Windows pipe, or a pre-R39
-        // Windows store keyed by the placeholder "0" (future/0132). The
-        // identity store logs both identities; the answer names neither.
+        // dir, `sudo proxd`), LocalSystem on the Windows pipe (on a fresh
+        // store too: SYSTEM never becomes the owner, gortyn/phase-8 review
+        // W4), or a pre-R39 Windows store keyed by the placeholder "0"
+        // (future/0132). The identity store logs both identities; the answer
+        // names neither.
         Err(IdentityError::AutoCreateRefused) => {
             send_error(
                 &mut conn,
@@ -466,6 +469,23 @@ async fn run_session(
     run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
 }
 
+/// After a sync door stopped its exec ([`await_watching_client`]): a gone
+/// client ends the loop with its close reason, so the teardown revokes the
+/// session's grants now; a shutdown returns `None` and the loop's own
+/// shutdown arm answers it (`unavailable`, `daemon_shutdown`).
+fn end_after_exec(
+    gone: ExecStopCause,
+    close_reason: &mut &'static str,
+) -> Option<Result<(), KernelError>> {
+    // The session close reasons (append-only).
+    *close_reason = match gone {
+        ExecStopCause::DaemonShutdown => return None,
+        ExecStopCause::ClientDisconnected => "client_disconnect",
+        ExecStopCause::RequestDuringExec => "request_during_exec",
+    };
+    Some(Ok(()))
+}
+
 /// Inner request loop, separated so the cleanup in
 /// [`handle_connection`] always runs.
 async fn run_dispatch(
@@ -609,7 +629,11 @@ async fn run_dispatch(
                 handle_sandbox_get(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxExec(req)) => {
-                handle_sandbox_exec(&mut ctx, req).await?;
+                if let Some(gone) = handle_sandbox_exec(&mut ctx, req).await?
+                    && let Some(end) = end_after_exec(gone, close_reason)
+                {
+                    return end;
+                }
             }
             Some(proto::client_frame::Body::SandboxAttach(req)) => {
                 // v1.0/8.1 — the one mode-switching RPC: on success the
@@ -762,7 +786,11 @@ async fn run_dispatch(
                 handle_get_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::LaunchRecipe(req)) => {
-                handle_launch_recipe(&mut ctx, req).await?;
+                if let Some(gone) = handle_launch_recipe(&mut ctx, req).await?
+                    && let Some(end) = end_after_exec(gone, close_reason)
+                {
+                    return end;
+                }
             }
             // release-readiness T13 (0268): the in-place update, tag 104.
             Some(proto::client_frame::Body::UpdateRecipe(req)) => {
@@ -841,5 +869,31 @@ mod os_identity_tests {
             uid_or_sid_for(&peer(0, Some(a))),
             uid_or_sid_for(&peer(0, Some(b)))
         );
+    }
+}
+
+#[cfg(test)]
+mod end_after_exec_tests {
+    use super::end_after_exec;
+    use proxenos_sandbox::ExecStopCause;
+
+    /// The session close reasons a stopped sync exec writes are
+    /// append-only (`owed/release-readiness/t13/03`); daemon shutdown
+    /// leaves the reason to the loop's shutdown arm.
+    #[test]
+    fn exec_stop_close_reasons_are_the_pinned_table() {
+        for (cause, want) in [
+            (ExecStopCause::ClientDisconnected, Some("client_disconnect")),
+            (
+                ExecStopCause::RequestDuringExec,
+                Some("request_during_exec"),
+            ),
+            (ExecStopCause::DaemonShutdown, None),
+        ] {
+            let mut reason = "unset";
+            let end = end_after_exec(cause, &mut reason);
+            assert_eq!(end.is_some(), want.is_some(), "{cause:?}");
+            assert_eq!(reason, want.unwrap_or("unset"), "{cause:?}");
+        }
     }
 }

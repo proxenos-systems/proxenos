@@ -268,7 +268,13 @@ fn resolve_account(account: &str) -> Option<OsString> {
 /// means a dedicated service account (or a virtual account) ADDED to that group,
 /// and whether the HvSocket/HCS rights survive that drop has to be measured on a
 /// real Windows host. Until that empirical M12.5 result lands, `LocalSystem` is the
-/// known-working floor and `--account` exists to test alternatives.
+/// known-working floor and `--account` exists to test alternatives. A service
+/// under any other account is NOT a supported posture: its pipe is owned by that
+/// account, which the daemon's `Connection::connect_pipe` refuses unless it is
+/// the daemon's own account (a same-account service is admitted, as a same-user
+/// console helper is; LocalSystem or the caller's own SID only — gortyn/phase-8
+/// review W1), so the future
+/// Hyper-V-Administrators narrowing must revisit `connect_pipe`'s admitted set.
 pub fn install_service(allow_sid: &str, account: &str, pipe: Option<&str>) -> anyhow::Result<()> {
     let manager_access = ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE;
     let manager = ServiceManager::local_computer(None::<&str>, manager_access)

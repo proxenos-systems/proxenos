@@ -1,0 +1,1 @@
+2026-10-22T21:30:40Z operator: besides the YubiKey PIN + touch, Bitwarden (the upstream SSH agent holding key B) raised its own key-use approval notification; the operator approved it. That prompt is the agent's own, after proxd's verdict; not proxd's factor.

@@ -122,6 +122,16 @@ So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
 launch.
 
+**On Linux, `Native` is opt-in** (release-readiness T7f, [ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md)).
+Every builder requests `NativeVm`, and `recipe register --tier` defaults to
+`virtualized`. The `Linux × Native` rows apply only on a daemon with
+`allow_container = true` under `[sandbox]` in its `<state_dir>/config.toml`;
+without it a `Native` launch refuses `unavailable` naming the key. A recipe with
+a **read-only bind** is the common case: the micro-VM tier serves read-write
+binds only, so on Linux it needs the key (and `--tier container`) or a
+read-write bind (read-only serving is owed:
+[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
+
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize
 `node_modules/.bin` entries as symlinks — and the 9p share plane refused
@@ -610,7 +620,8 @@ as hosts they never chose. An install
 that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
 One that never did keeps its older rows: from before 0.20.0 the seeded
 `claude-code`, `pi` and `opencode` stay at the container tier instead of the VM
-floor; from before 0.23.0 Pi keeps its one pinned model instead of listing the
+floor (on Linux such a row refuses at launch, T7f, until the key is set or the
+row is re-registered); from before 0.23.0 Pi keeps its one pinned model instead of listing the
 broker's models; from before 0.27.1 the seeded rows keep `*.github.com`. Only
 the glob is named at startup (the WARN below). For any of them, upgrade through
 0.29.x first, or remove and re-register the seeded recipes. **Registered copies keep the glob:** a recipe registered before
@@ -836,8 +847,16 @@ depends on how the tier realizes the `harness` role:
 
 | Tier | `harness` folder | The login |
 |---|---|---|
-| Linux container, macOS AVF | a host folder (bind / virtio-fs) | persists across launches |
-| Linux Firecracker, Windows HCS | VM-private scratch, always | per launch — `/login` again each time |
+| Linux container (`--tier container`, opt-in) | a host folder (bind) | persists across launches |
+| Linux Firecracker, Windows HCS | the recipe's harness image | persists across launches (recent writes may be lost if the host or proxd crashes) |
+| macOS AVF | a host folder (virtio-fs) | persists across launches |
+
+Since release-readiness T7f (2026-10-19, ADR 0038) `recipe register --interactive` defaults to
+`--tier virtualized` like every other shape; since the harness image (2026-10-20) the login
+persists there on Linux and Windows. On Windows there is no container tier: a `--tier container`
+request runs the same HCS VM and takes the harness image too (a typed refusal is a separate
+follow-up). On Linux, `--tier container` (with `allow_container = true` under
+`[sandbox]`) uses the recipe's managed folder instead.
 
 **The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
 recorded run below):

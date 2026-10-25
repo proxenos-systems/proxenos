@@ -1,0 +1,36 @@
+# post-checks e31 2026-10-22T20:14:05Z
+# expect: set      6744ce69c879e4161f3a631ddf1f09646f54bb33735348edd799df3ae0ce2e4a
+# expect: snapshot 899498bbe24452d22cf48f2f37743ef44b7e1b636ab50fa75f82e41059b60573
+## mac-dev fleet status
+{"device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","installed_epoch":31,"members":5,"not_after":["2026-11-21T20:12:09Z"],"peers":["23ce9d5d=gone/null","605462cd=up/direct","c41d6486=up/direct","e1f22cd0=gone/null"]}
+-- mesh.snapshot_installed (newest two)
+{"sequence":1695349,"timestamp":"2026-10-20T19:51:49.357215Z","payload":{"epoch":30,"members":5,"source":"file"}}
+{"sequence":1933775,"timestamp":"2026-10-22T20:13:03.25788Z","payload":{"epoch":31,"members":5,"source":"file"}}
+-- grant.set_installed (newest two)
+{"sequence":1695350,"timestamp":"2026-10-20T19:51:49.380863Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792100581,"records_verified":8,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":12,"source":"file"}}
+{"sequence":1933776,"timestamp":"2026-10-22T20:13:03.425119Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792699929,"records_verified":11,"refresh_interval_secs":0,"revoked_grant_ids":["touch-mac-dev-github-finite-1"],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":13,"source":"file"}}
+-- grant.set_rejected (newest; expect none after the install)
+## odin-dev fleet status
+{"device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","installed_epoch":31,"members":5,"not_after":["2026-11-21T20:12:09Z"],"peers":["23ce9d5d=gone/null","47a22b92=up/direct","605462cd=up/direct","e1f22cd0=gone/null"]}
+-- mesh.snapshot_installed (newest two)
+{"sequence":76482,"timestamp":"2026-10-19T22:37:13.028947634Z","payload":{"epoch":30,"members":5,"source":"file"}}
+{"sequence":79278,"timestamp":"2026-10-22T20:13:03.902171208Z","payload":{"epoch":31,"members":5,"source":"coordinator"}}
+-- grant.set_installed (newest two)
+{"sequence":76483,"timestamp":"2026-10-19T22:37:13.041474147Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792100581,"records_verified":8,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","seq":12,"source":"file"}}
+{"sequence":79282,"timestamp":"2026-10-22T20:13:08.082874197Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1792699929,"records_verified":11,"refresh_interval_secs":0,"revoked_grant_ids":["touch-mac-dev-github-finite-1"],"scope_device_uuid":"","seat_device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","seq":13,"source":"file"}}
+-- grant.set_rejected (newest; expect none after the install)
+## mjolnir mesh files
+899498bbe24452d22cf48f2f37743ef44b7e1b636ab50fa75f82e41059b60573
+6744ce69c879e4161f3a631ddf1f09646f54bb33735348edd799df3ae0ce2e4a
+snapshot.bin NT AUTHORITY\SYSTEM:(I)(F)
+             MJOLNIR\Dustin:(I)(F)
+
+Successfully processed 1 files; Failed processing 0 files
+grant-set.bin NT AUTHORITY\SYSTEM:(I)(F)
+              MJOLNIR\Dustin:(I)(F)
+
+Successfully processed 1 files; Failed processing 0 files
+## fsn1 agora
+active
+Oct 22 20:13:03 proxenos-relay-1 proxenos-agora[1972197]: 2026-10-22T20:13:03.677858Z  INFO agora: snapshot_installed source=publish epoch=31 members=5
+Oct 22 20:13:33 proxenos-relay-1 proxenos-agora[1972197]: 2026-10-22T20:13:33.985363Z  INFO proxenos_agora::run_loop: SIGHUP: boot snapshot already current epoch=31

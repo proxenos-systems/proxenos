@@ -112,9 +112,21 @@ fn assert_names_none(lines: &[String], ids: &[&[u8]]) {
     }
 }
 
-const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
+
+/// Take a seat's temporary directory into the daemon's custody on Windows
+/// (Astra review A8-02): the supervisor reads the root and snapshot, and the
+/// directory holding them, in custody, and a bare temporary directory
+/// carries the profile's entries (the CI lane's grant
+/// `BUILTIN\Administrators`). Nothing elsewhere.
+fn custody_dir(dir: &std::path::Path) {
+    #[cfg(windows)]
+    proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
+        .unwrap();
+    #[cfg(not(windows))]
+    let _ = dir;
+}
 
 fn payload(id: [u8; 32], device: &str) -> CertPayload {
     CertPayload {
@@ -124,7 +136,7 @@ fn payload(id: [u8; 32], device: &str) -> CertPayload {
         role: "member".to_string(),
         chain_depth: 1,
         allowed_routes: vec![],
-        not_after_unix: NEVER_EXPIRES,
+        not_after_unix: proxenos_agora::boot::now_unix() + 30 * 86_400,
         format_version: 0, // stamped by mint
         capability_pubkey: vec![],
         transport_key_kind: 0, // stamped by mint
@@ -153,7 +165,7 @@ fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
     AuthorizedSet::from_snapshot(
         &SignedSnapshot::decode(bytes).unwrap(),
         root_pub,
-        1_800_000_000,
+        proxenos_agora::boot::now_unix(),
         VerifierPolicy::AllowDevSoftware,
     )
     .unwrap()
@@ -800,6 +812,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
     };
 
     let dir = tempfile::tempdir().unwrap();
+    custody_dir(dir.path());
     let root = MeshRoot::generate();
 
     // The daemon's identity comes from its (pre-created) transport key.
@@ -963,6 +976,7 @@ async fn install_gate_parity_across_personas() {
     }
 
     let dir = tempfile::tempdir().unwrap();
+    custody_dir(dir.path());
     let root = MeshRoot::generate();
     let sup_key = dir.path().join("sup/transport.key");
     let id_sup = proxenos_mesh::load_or_create_transport_key(&sup_key)
@@ -1003,11 +1017,14 @@ async fn install_gate_parity_across_personas() {
     // garbage/tampered/foreign-authority → Invalid; strictly-greater →
     // Installed; rollback and equal-epoch-different-bytes → refused;
     // byte-identical → the silent idempotent arm; greater again → Installed.
+    // `snap2` is minted once: the byte-identical case must replay these bytes,
+    // and a mint stamps `now_unix()` into `not_after`.
+    let snap2 = snap(2, false);
     let cases: Vec<(Vec<u8>, Class)> = vec![
         (b"not a snapshot".to_vec(), Class::Invalid),
         (tampered, Class::Invalid),
         (foreign, Class::Invalid),
-        (snap(2, false), Class::Installed(2)),
+        (snap2.clone(), Class::Installed(2)),
         (
             snap(1, false),
             Class::Rollback {
@@ -1022,7 +1039,7 @@ async fn install_gate_parity_across_personas() {
                 candidate: 2,
             },
         ),
-        (snap(2, false), Class::AlreadyCurrent(2)),
+        (snap2, Class::AlreadyCurrent(2)),
         (snap(3, false), Class::Installed(3)),
     ];
 
@@ -1629,6 +1646,7 @@ mod hosted_multitenant {
         use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};
 
         let dir = tempfile::tempdir().unwrap();
+        custody_dir(dir.path());
         let agora = HostedAgora::start(dir.path()).await;
 
         // The seat's identity is its provisioned transport key.
@@ -1752,6 +1770,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
     use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};
 
     let dir = tempfile::tempdir().unwrap();
+    custody_dir(dir.path());
     let root = MeshRoot::generate();
 
     let sup_key_path = dir.path().join("seat/transport.key");
