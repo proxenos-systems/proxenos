@@ -403,6 +403,10 @@ impl CapabilityEngine for FailsToInstantiate {
     ) -> Result<u32, proxenos_capabilities::CapabilityError> {
         self.0.revoke_session_capabilities(session, reason).await
     }
+
+    fn revocations(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.0.revocations()
+    }
 }
 
 pub(crate) fn open_session_frame(req_id: u64) -> proto::ClientFrame {

@@ -167,12 +167,27 @@ pub trait CapabilityEngine: Send + Sync {
         session: SessionId,
         reason: &str,
     ) -> Result<u32, CapabilityError>;
+
+    /// A receiver for the engine's revocation GENERATION: a counter that
+    /// moves after every revocation write ([`Self::revoke`] and
+    /// [`Self::revoke_session_capabilities`], descendants included).
+    ///
+    /// Added for `owed/release-readiness/t13/04`: a holder of an authority
+    /// that outlives one check (a live egress tunnel) subscribes BEFORE its
+    /// check and re-runs [`Self::check`] when the generation moves. It names
+    /// no capability, so a holder never needs to know which rows a cascade
+    /// reached, and a `watch` never drops the "changed" bit the way a
+    /// lagging broadcast drops values. No default: an implementer whose
+    /// signal never fires would leave every such holder open.
+    fn revocations(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 /// Default implementation of [`CapabilityEngine`].
 pub struct CapabilityEngineImpl {
     store: CapabilityStore,
     audit: Arc<dyn AuditLog>,
+    /// The revocation generation ([`CapabilityEngine::revocations`]).
+    revocations: tokio::sync::watch::Sender<u64>,
 }
 
 impl CapabilityEngineImpl {
@@ -181,7 +196,16 @@ impl CapabilityEngineImpl {
         Self {
             store: CapabilityStore::new(pool),
             audit,
+            revocations: tokio::sync::watch::Sender::new(0),
         }
+    }
+
+    /// Move the revocation generation. Called after every revocation write
+    /// whatever its result: a commit can land and still report an error,
+    /// and a spurious move only costs its holders one re-check.
+    fn bump_revocations(&self) {
+        self.revocations
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
     /// Idempotently seed `templates` into `capability_templates`.
@@ -339,10 +363,9 @@ impl CapabilityEngine for CapabilityEngineImpl {
             return Err(CapabilityError::NotFound);
         }
         let now = OffsetDateTime::now_utc();
-        let revoked = self
-            .store
-            .mark_descendants_revoked(id, now, &reason)
-            .await?;
+        let revoked = self.store.mark_descendants_revoked(id, now, &reason).await;
+        self.bump_revocations();
+        let revoked = revoked?;
         let cascade_count = revoked.len() as u32;
         for (idx, revoked_id) in revoked.iter().enumerate() {
             let payload = audit_proto::CapabilityRevokedPayload {
@@ -544,10 +567,9 @@ impl CapabilityEngine for CapabilityEngineImpl {
         let now = OffsetDateTime::now_utc();
         let mut total: u32 = 0;
         for root in roots {
-            let revoked = self
-                .store
-                .mark_descendants_revoked(root, now, reason)
-                .await?;
+            let revoked = self.store.mark_descendants_revoked(root, now, reason).await;
+            self.bump_revocations();
+            let revoked = revoked?;
             let cascade_count = revoked.len() as u32;
             for (idx, id) in revoked.iter().enumerate() {
                 let payload = audit_proto::CapabilityRevokedPayload {
@@ -562,6 +584,10 @@ impl CapabilityEngine for CapabilityEngineImpl {
             total += cascade_count;
         }
         Ok(total)
+    }
+
+    fn revocations(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.revocations.subscribe()
     }
 }
 

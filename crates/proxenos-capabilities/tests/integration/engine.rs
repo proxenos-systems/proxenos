@@ -442,6 +442,60 @@ async fn revoke_unknown_root_returns_not_found() {
     assert!(matches!(result, Err(CapabilityError::NotFound)));
 }
 
+/// owed/release-readiness/t13/04: the revocation generation moves on BOTH
+/// revocation writers, a descendant-only revoke included, and an issue does
+/// not move it. A holder subscribed before its check re-checks on the move.
+#[tokio::test]
+async fn the_revocation_generation_moves_on_both_revoke_paths() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let mut revocations = engine.revocations();
+
+    let root = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !revocations.has_changed().unwrap(),
+        "an issue is not a revocation"
+    );
+
+    engine
+        .revoke(child.id, "descendant only".into(), session)
+        .await
+        .unwrap();
+    assert!(revocations.has_changed().unwrap(), "`revoke` moves it");
+    revocations.borrow_and_update();
+
+    let n = engine
+        .revoke_session_capabilities(session, "session close")
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "the root alone was still live");
+    assert!(
+        revocations.has_changed().unwrap(),
+        "the session-close cascade moves it"
+    );
+}
+
 // =============================================================================
 // check happy + every error path
 // =============================================================================
