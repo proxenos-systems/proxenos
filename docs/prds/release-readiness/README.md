@@ -90,11 +90,14 @@ cutover is a **fleet re-root**:
 carries the certs re-mint at the current 30-day member-cert validity
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
 decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
-again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
-2026-11-14T21:43Z per that ceremony's output; the live value is read from
-`QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
-W3 starting no later than D − 8 ≈ 2026-11-06** (the go/no-go), a day before
-the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-07), so a
+again, and the shared gortyn/7.5 + gortyn/8.5 ceremony on 2026-10-22 (epoch
+31, grant seq 13) re-minted them once more, so the next cert deadline is
+**D ≈ 2026-11-21** (`not_after` 2026-11-21T20:12:09Z, read back at mac-dev
+and odin-dev after that ceremony, `docs/prds/gortyn/results/M8-fleet-ops.md`
+and its `transcripts/M8-ops/e31/post-checks-e31.txt`; the live value is read
+from `QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
+W3 starting no later than D − 8 ≈ 2026-11-13** (the go/no-go), a day before
+the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-14), so a
 failed W3's rollback and the fallback re-mint still land inside that window
 (operator, 2026-10-18; §Rulings taken 2026-10-18), in two signings: a genesis
 epoch under the new root (a fresh phone signs epoch 1 and refuses any request
@@ -257,7 +260,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 - 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
   certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
-  D − 8: W3 starts no later than 2026-11-06).
+  D − 8: W3 starts no later than 2026-11-06). Those dates were computed from
+  the epoch-30 certs. The rule is D − 8, and §Dating gives the current
+  dates.
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -645,8 +650,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-06,
-the re-mint's owed-by is D − 7 ≈ 2026-11-07).**
+**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-13,
+the re-mint's owed-by is D − 7 ≈ 2026-11-14).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
