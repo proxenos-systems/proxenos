@@ -137,9 +137,10 @@ own rules.
     `report.py`'s markers needs `--legacy`, which checks nothing — say so.
 - Replies post under the operator's account: only on the PR this session was
   asked to work on, never as a backfill (#565, #566).
-- Cap: the first pass + ONE `delta` (`/review delta medium`). Soft for a
-  MAJOR only: a further `delta` needs a MAJOR from the last review, or one a
-  fix introduced, written as the reason in the `/review` request comment.
+- Cap: the first pass + ONE `delta` (`/review delta medium`; TWO on a close,
+  record or version-bump PR: operator, 2026-10-23). Soft for a MAJOR only: a
+  further `delta` needs a MAJOR from the last review, or one a fix introduced,
+  written as the reason in the `/review` request comment.
   Past the cap this round's pre-check replaces review. An "incomplete" run
   writes no marker: the next `delta` re-reviews from the last certified one,
   or the whole PR when there is none (the status comment says it fell back).

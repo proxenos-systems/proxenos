@@ -44,7 +44,7 @@
 
 **[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Owed · hardening · medium · later-phase.
 
-<!-- owed/release-readiness/t9/21: unfiled -->
+**[21](./21-a-plumbing-rewrite-skips-commit-signing-and-the-commit-msg-hook.md)** a plumbing rewrite skips commit signing and the commit-msg hook — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/22: unfiled -->
 
