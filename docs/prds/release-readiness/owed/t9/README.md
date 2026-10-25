@@ -46,7 +46,7 @@
 
 **[21](./21-a-plumbing-rewrite-skips-commit-signing-and-the-commit-msg-hook.md)** a plumbing rewrite skips commit signing and the commit-msg hook — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/22: unfiled -->
+**[22](./22-a-branch-cut-before-c7acab73-cannot-take-main-by-merge.md)** a branch cut before `c7acab73` cannot take main by merge — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/23: unfiled -->
 
