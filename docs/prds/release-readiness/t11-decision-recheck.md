@@ -4,9 +4,13 @@
 > session from a read-only audit of the 31 Accepted ADRs: four Opus 5.5
 > slices, run while `main` moved from `3ccd586d` to `9338d8f7`. The
 > coordinating session spot-checked each slice's headline citations
-> against the tree; the audit record itself is kept outside the repo
-> until the operator rules on what to bring in. Every verdict below is
-> a HYPOTHESIS until the operator rules on it.
+> against the tree. The audit record is input, not evidence. It is the
+> operator's own record, kept outside the repo in their
+> `proxenos-adr-audit` folder on mac-dev (a README and four group files,
+> read at `3ccd586d`), and no retention is set for it. Every ruling written
+> here carries its own citation (path, ADR or sha), so that it can be
+> checked from the tree without the record. Every verdict below is a
+> HYPOTHESIS until the operator rules on it.
 > **Scope:** Ruling 0 (what `1.0.0` freezes); a ruling on every Accepted
 > ADR the audit marked REVISIT or STALE-TEXT; the statuses of ADR 0022 and
 > ADR 0038; a proposed fate for every Open `future/` item that Appendix B
@@ -27,9 +31,11 @@
 
 ## Thesis
 
-At `3ccd586d`, no Accepted ADR had ever been Superseded (0 of 31), and no
-tracked `future/` item had ever been Declined (0 of 245). Decisions only
-accumulate. The audit marked 13 ADRs REVISIT, meaning an assumption the
+At `3ccd586d`, no ADR had ever been given Status Superseded (0 of 31
+Accepted), and no tracked `future/` item had ever been Declined (0 of 245).
+Six ADRs (0004, 0005, 0006, 0015, 0026, 0028) record a partial
+supersession of an earlier ADR, but each earlier ADR stayed Accepted.
+Decisions only accumulate. The audit marked 13 ADRs REVISIT, meaning an assumption the
 decision rests on is weakened or falsified, with a cited path, ADR or sha.
 It marked another 13 STALE-TEXT: the decision holds, but the text no longer
 describes what shipped. The first public release is the last point at which
@@ -106,22 +112,45 @@ REVISIT order.
   becomes Accepted, stays Draft with its byzantion reason written into the
   header, or becomes Deprecated.
 - ADR 0038 — Proposed, though its decision ships in the code. It becomes
-  Accepted, or the code follows the ruling.
+  Accepted, or the operator rules against it and the shipped code is
+  reverted: the Linux container tier stops being opt-in. That revert also
+  reverses the text that already asserts the decision: CLAUDE.md's
+  Sandboxing bullets, `invariants.md` (lines 1108, 2484 and 2962 at
+  `9338d8f7`), the byzantion/phase-8 as-built lines marked "Superseded in
+  part by release-readiness T7f", and `owed/release-readiness/t7/13`. It
+  would be recorded as a reversal, not left as drift.
 - ADR 0034 — its body says "Status stays Draft" under an Accepted
   header. This one is an Amend text fix.
 
-**Found in passing (verify, then fix or file):** CLAUDE.md's "kills are
-ALWAYS cgroup-scoped" bullet does not describe Firecracker's startup
-reconcile, which `killpg`s matching process groups. It may be a wording
-gap or a violation; nobody has checked yet.
+**Found in passing (checked 2026-10-25; a wording gap, not a violation):**
+CLAUDE.md's checklist headline says "kills are ALWAYS cgroup-scoped AND the
+cgroup is identity-checked". Its full text in `invariants.md` writes that
+rule for the `native_linux` container reconcile, and writes Firecracker's
+reconcile separately: identity-checked `killpg`, then orphan. That is
+byzantion/phase-8 ledger 8 (`phase-8-firecracker-microvm.md`), which chose
+a process-group kill over a per-VM cgroup kill. The code matches the full
+text. Every Firecracker kill signals the process group
+(`crates/proxenos-sandbox/src/backend/firecracker.rs`, `killpg_sigkill`).
+Reconcile and `destroy` first check the start time recorded at spawn
+(`killpg_if_identity_matches`). The calls without that check hold the
+child before it is reaped, so its PID cannot have been recycled. No owed
+item is filed. The proposal is an Amend text that narrows the headline to
+the native-Linux reconcile and names Firecracker's identity-checked
+`killpg`. CLAUDE.md is normative, so the operator rules the wording.
+Ruling: —
 
-### D1 — do the one-way rulings gate RELEASE? (open)
+Any deferral T11 itself turns up is an owed item under
+`docs/prds/release-readiness/owed/t11/`, never a new `future/`.
 
-**Recommendation:** yes, as a new **REL-11**: "every one-way REVISIT ADR in
-the T11 PRD carries a ruling". The gate is the ruling, not its outcome. A
-Re-open that has to land before the release is hoisted into Appendix B,
-and REL-9 then carries it. The alternative is that T11 stays wholly
-non-gating, which leaves a reversal found after `1.0.0` to cost a major.
+### D1 — what does T11 gate? (open)
+
+**Recommendation:** a new **REL-11**: "Ruling 0's ADR is Accepted, and every
+one-way REVISIT ADR in the T11 PRD carries a ruling". Ruling 0 belongs in
+the gate too: without it, the cut follows two texts this PRD shows
+disagree. The gate is the ruling, not its outcome. A Re-open that has to
+land before the release is hoisted into Appendix B, and REL-9 then carries
+it. The alternative is that T11 stays wholly non-gating. That leaves both
+the freeze question and a reversal found after `1.0.0` to cost a major.
 REL-11 is added only after the operator rules on D1.
 
 ### The open `future/` pass
@@ -174,6 +203,10 @@ T11 closes when:
 - Every REVISIT and STALE-TEXT ADR above carries a ruling, and that ruling
   has landed: the amendment merged, the superseding ADR drafted, or the
   item hoisted.
-- ADR 0022's and ADR 0038's statuses are ruled.
+- ADR 0022's and ADR 0038's statuses are ruled, and ADR 0034's body
+  agrees with its Accepted header.
 - Every Open `future/` item that Appendix B does not hoist has a fate.
-- The found-in-passing item is fixed or filed.
+- The found-in-passing kill headline carries a ruling, and that ruling has
+  landed.
+- Every T11 owed item under `docs/prds/release-readiness/owed/t11/` has
+  its fate.

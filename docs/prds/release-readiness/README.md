@@ -18,12 +18,17 @@
 > cutover (§The beta ring and the cutover), the wave plan, and the hoisted
 > `future/` items (Appendix B). Phase-sized tracks get their own PRDs:
 > gortyn/phase-7 (YubiKey factor), gortyn/phase-8 (Windows fleet-SSH
-> parity), the free relay tier, and the desktop UX pass.
+> parity), the free relay tier, and the desktop UX pass. T11's decision
+> re-check also has its own PRD.
 > **Not in scope:** the `1.0.0` cut, which follows
 > [`docs/versioning.md`](../../versioning.md) and
 > [`v1.0/pre-1.0-release-readiness.md`](../v1.0/pre-1.0-release-readiness.md)
-> §1 (the first public release); the phone round-trip live factor channel
-> (operator ruling 2026-10-05: screenless factors only).
+> §1 (the first public release). §1's cut rule disagrees with its own
+> frozen-surface list and with `versioning.md` on whether the mesh formats
+> freeze at `1.0.0`, and T11's Ruling 0 settles that question
+> ([its PRD](t11-decision-recheck.md)). Also out of scope: the phone
+> round-trip live factor channel (operator ruling 2026-10-05: screenless
+> factors only).
 > **Related:** [`docs/release-engineering-followups.md`](../../release-engineering-followups.md)
 > (the pre-release blockers, item by item) ·
 > [`future/0057`](../../future/0057-entitlement-deployment-rings.md) (rings) ·
@@ -202,7 +207,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
-| T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR |
+| T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
 | T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
 
@@ -1056,7 +1061,7 @@ Integrity device recall for the free tier; a JNI or UniFFI binding of
 Compose twin of `ContentView`; a bounded-egress tripwire equivalent. Output:
 a decision note and a PRD skeleton.
 
-## T11 — hygiene
+## T11 — hygiene and the decision re-check
 
 `future/` items the inventory found already resolved or shelved are closed
 with evidence or left open with a reason (this PR's body lists the verdicts).
@@ -1073,7 +1078,7 @@ list of frozen surfaces, and `docs/versioning.md` disagree on whether the
 mesh formats freeze at `1.0.0`. The operator then rules each REVISIT and
 STALE-TEXT ADR (Keep, Re-open or Amend text), ADR 0022's and ADR 0038's
 statuses, and each Declined fate in an open-`future/` pass. D1 is open:
-whether the one-way rulings gate RELEASE as a new REL-11.
+whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 
 ## T12 — store-release (Gate RELEASE)
 
