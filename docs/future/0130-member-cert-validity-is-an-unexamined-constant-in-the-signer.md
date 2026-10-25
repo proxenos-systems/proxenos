@@ -10,8 +10,9 @@
 > until 2026-10-11 and is 90 days from that change (release-readiness R4; see
 > its 2026-10-11 note). The
 > value has two references in the app, no UI, no composer flag and no recorded
-> rationale, and no verifier enforces a ceiling on it — envelopes cap at 7 days
-> and grants at their class ceiling, a member cert at nothing. With renewal a
+> rationale, and until release-readiness T8.3 (2026-10-21; its note below) no
+> verifier enforced a ceiling on it — envelopes cap at 7 days and grants at
+> their class ceiling, a member cert at nothing. With renewal a
 > manual, attended, AirDrop-proximity ceremony, 30 days makes the cert the
 > fleet's binding cadence and its lapse a synchronized cliff: all nine certs are
 > minted in one Face-ID window, so a missed ceremony plus any daemon restart

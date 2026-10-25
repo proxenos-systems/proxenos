@@ -87,8 +87,9 @@ cutover is a **fleet re-root**:
   2026-12-20, so it rides).
 
 **Dating.** The gortyn/6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
-carries the certs re-mint at the current 30-day member-cert validity
-(`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
+carries the certs re-mint at the 30-day member-cert validity of the app
+build that signed it (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`,
+90 days since R4's `55c113b2`, 2026-10-11). The gortyn/phase-8
 decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
 again, and the shared gortyn/7.5 + gortyn/8.5 ceremony on 2026-10-22 (epoch
 31, grant seq 13) re-minted them once more, so the next cert deadline is

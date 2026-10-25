@@ -2754,7 +2754,7 @@ fn ceiling_boundary_table() {
             NOW + 30 * DAY,
             Ok(()),
         ),
-        // Live fleet shapes: 30-day (main's default) and R4's 90-day.
+        // Live fleet shapes: 30-day (the default before 2026-10-11) and R4's 90-day.
         ("live 30 d at mint", NOW + 30 * DAY, NOW, Ok(())),
         (
             "live 30 d near lapse",
