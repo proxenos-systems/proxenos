@@ -496,6 +496,145 @@ async fn the_revocation_generation_moves_on_both_revoke_paths() {
     );
 }
 
+/// Records the revocation generation at every `capability.revoked` append
+/// (`owed/release-readiness/t13/04`, the PR review's ordering finding).
+struct RevokeOrderProbe {
+    inner: Arc<dyn AuditLog>,
+    generation: std::sync::Mutex<Option<tokio::sync::watch::Receiver<u64>>>,
+    at_revoked_rows: std::sync::Mutex<Vec<u64>>,
+}
+
+#[async_trait::async_trait]
+impl AuditLog for RevokeOrderProbe {
+    async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+        if event.kind == "capability.revoked"
+            && let Some(generation) = self.generation.lock().unwrap().as_ref()
+        {
+            let now = *generation.borrow();
+            self.at_revoked_rows.lock().unwrap().push(now);
+        }
+        self.inner.append(event).await
+    }
+
+    async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+        self.inner.query(filter).await
+    }
+
+    async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError> {
+        self.inner.verify_chain(fast).await
+    }
+}
+
+/// The generation moves once per revocation, after that revocation's
+/// `capability.revoked` rows: `revoke` (a root plus its child) and each root
+/// of a two-root session cascade. So a holder woken by a move records its
+/// `capability.denied` after the rows it cites, and a tunnel under the first
+/// root of a cascade is woken without waiting for the rest.
+#[tokio::test]
+async fn the_revocation_generation_moves_after_the_revoked_rows() {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let (user, session) = seed_user_session(store.pool()).await;
+    let probe = Arc::new(RevokeOrderProbe {
+        inner: Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()),
+        generation: std::sync::Mutex::new(None),
+        at_revoked_rows: std::sync::Mutex::new(Vec::new()),
+    });
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), probe.clone());
+    let issue = |label: &'static str| {
+        engine.issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            label.into(),
+        )
+    };
+    let root = issue("root").await.unwrap();
+    engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+    issue("second root").await.unwrap();
+    issue("third root").await.unwrap();
+    *probe.generation.lock().unwrap() = Some(engine.revocations());
+
+    assert_eq!(
+        engine
+            .revoke(root.id, "owner".into(), session)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap(),
+        2,
+        "the two roots still live"
+    );
+    // Each row carries the generation from BEFORE its own revocation's move.
+    assert_eq!(*probe.at_revoked_rows.lock().unwrap(), [0, 0, 1, 2]);
+    assert_eq!(*engine.revocations().borrow(), 3, "one move per revocation");
+}
+
+/// A revocation whose audit append fails still moves the generation: its
+/// rows committed, so a holder must re-check.
+#[tokio::test]
+async fn a_failed_revoked_append_still_moves_the_generation() {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let (user, session) = seed_user_session(store.pool()).await;
+    let fail = Arc::new(AtomicBool::new(false));
+    let audit = Arc::new(FaultInjectingAuditLog {
+        inner: Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()),
+        fail: fail.clone(),
+    });
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), audit);
+    let mut observer = engine.revocations();
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root".into(),
+        )
+        .await
+        .unwrap();
+    fail.store(true, Ordering::SeqCst);
+    assert!(
+        engine
+            .revoke(cap.id, "owner".into(), session)
+            .await
+            .is_err()
+    );
+    assert!(
+        observer.has_changed().unwrap(),
+        "the error exit moves it too"
+    );
+    assert!(
+        engine
+            .get(cap.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revoked_at
+            .is_some()
+    );
+    observer.borrow_and_update();
+}
+
 // =============================================================================
 // check happy + every error path
 // =============================================================================

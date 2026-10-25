@@ -169,8 +169,9 @@ pub trait CapabilityEngine: Send + Sync {
     ) -> Result<u32, CapabilityError>;
 
     /// A receiver for the engine's revocation GENERATION: a counter that
-    /// moves after every revocation write ([`Self::revoke`] and
-    /// [`Self::revoke_session_capabilities`], descendants included).
+    /// moves after each revocation ([`Self::revoke`], and each root of
+    /// [`Self::revoke_session_capabilities`], descendants included), after its
+    /// store write and its `capability.revoked` rows, on every exit.
     ///
     /// Added for `owed/release-readiness/t13/04`: a holder of an authority
     /// that outlives one check (a live egress tunnel) subscribes BEFORE its
@@ -200,12 +201,16 @@ impl CapabilityEngineImpl {
         }
     }
 
-    /// Move the revocation generation. Called after every revocation write
-    /// whatever its result: a commit can land and still report an error,
-    /// and a spurious move only costs its holders one re-check.
-    fn bump_revocations(&self) {
-        self.revocations
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    /// A guard that moves the revocation generation when its scope ends: after
+    /// a revocation's store write AND its `capability.revoked` rows, so a
+    /// holder woken by THIS move records its `capability.denied` after this
+    /// revocation's rows, and on every exit (an error, or the future dropped
+    /// mid-write), because a commit can land and still report an error. (A
+    /// concurrent move, an expiry wake or a fresh CONNECT can still judge the
+    /// revoked row before its `capability.revoked` lands.) A spurious move only
+    /// costs its holders one re-check.
+    fn revocation_bump(&self) -> RevocationBump<'_> {
+        RevocationBump(&self.revocations)
     }
 
     /// Idempotently seed `templates` into `capability_templates`.
@@ -362,10 +367,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
         if self.store.get_capability(id).await?.is_none() {
             return Err(CapabilityError::NotFound);
         }
+        let _bump = self.revocation_bump();
         let now = OffsetDateTime::now_utc();
-        let revoked = self.store.mark_descendants_revoked(id, now, &reason).await;
-        self.bump_revocations();
-        let revoked = revoked?;
+        let revoked = self
+            .store
+            .mark_descendants_revoked(id, now, &reason)
+            .await?;
         let cascade_count = revoked.len() as u32;
         for (idx, revoked_id) in revoked.iter().enumerate() {
             let payload = audit_proto::CapabilityRevokedPayload {
@@ -568,9 +575,13 @@ impl CapabilityEngine for CapabilityEngineImpl {
         let now = OffsetDateTime::now_utc();
         let mut total: u32 = 0;
         for root in roots {
-            let revoked = self.store.mark_descendants_revoked(root, now, reason).await;
-            self.bump_revocations();
-            let revoked = revoked?;
+            // One move per root, after that root's rows: a tunnel under an
+            // early root is cut without waiting for the rest of the cascade.
+            let _bump = self.revocation_bump();
+            let revoked = self
+                .store
+                .mark_descendants_revoked(root, now, reason)
+                .await?;
             let cascade_count = revoked.len() as u32;
             for (idx, id) in revoked.iter().enumerate() {
                 let payload = audit_proto::CapabilityRevokedPayload {
@@ -589,6 +600,16 @@ impl CapabilityEngine for CapabilityEngineImpl {
 
     fn revocations(&self) -> tokio::sync::watch::Receiver<u64> {
         self.revocations.subscribe()
+    }
+}
+
+/// See [`CapabilityEngineImpl::revocation_bump`].
+struct RevocationBump<'a>(&'a tokio::sync::watch::Sender<u64>);
+
+impl Drop for RevocationBump<'_> {
+    fn drop(&mut self) {
+        self.0
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 }
 

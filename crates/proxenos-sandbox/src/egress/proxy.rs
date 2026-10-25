@@ -549,6 +549,10 @@ async fn splice<C, U>(
             refusal = tunnel_refusal(proxy, sandbox_id, reg, judge) => Ending::Cut(refusal),
         }
     };
+    // The physical end comes first: neither side waits on the audit writes
+    // below (a cut's FIN reaches the seat before its close row is written).
+    drop(client);
+    drop(upstream);
     let (uploaded, downloaded, clean) = match &ending {
         Ending::Copied(Ok((up, down))) => (*up, *down, true),
         Ending::Copied(Err(e)) => {
@@ -607,7 +611,7 @@ enum Ending {
 /// authority its CONNECT was admitted under, re-checked when the engine's
 /// revocation generation moves or the earliest of its capabilities' expiries
 /// passes.
-pub(super) struct Rejudge<'a> {
+struct Rejudge<'a> {
     /// The `.mesh` seat, whose `SshDial` is re-checked too; `None` for TCP.
     seat: Option<&'a str>,
     /// Subscribed before the CONNECT's own check.
@@ -643,8 +647,16 @@ async fn tunnel_refusal(
     reg: &RegisteredPolicy,
     mut judge: Rejudge<'_>,
 ) -> TunnelRefusal {
+    // Set when the expiry woke the last pass and the re-check passed anyway
+    // (an engine whose clock disagrees by a tick, or a wall clock stepped
+    // back): the next expiry wait first sleeps one poll, so the disagreement
+    // costs one `check` per poll, never a hot loop.
+    let mut backoff = false;
     loop {
         let expiry = async {
+            if backoff {
+                tokio::time::sleep(EXPIRY_POLL).await;
+            }
             match judge.expires_at {
                 Some(at) => loop {
                     let left = at - OffsetDateTime::now_utc();
@@ -657,16 +669,19 @@ async fn tunnel_refusal(
                 None => std::future::pending().await,
             }
         };
-        tokio::select! {
-            changed = judge.revocations.changed() => if changed.is_err() {
-                return TunnelRefusal {
-                    grant: RevokedGrant::NetworkPolicy,
-                    capability: reg.capability_id,
-                    reason: "internal",
-                };
-            },
-            () = expiry => {}
-        }
+        backoff = tokio::select! {
+            changed = judge.revocations.changed() => {
+                if changed.is_err() {
+                    return TunnelRefusal {
+                        grant: RevokedGrant::NetworkPolicy,
+                        capability: reg.capability_id,
+                        reason: "internal",
+                    };
+                }
+                false
+            }
+            () = expiry => true,
+        };
         if let Some(refusal) = recheck(proxy, sandbox_id, reg, judge.seat).await {
             return refusal;
         }
