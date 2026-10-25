@@ -104,14 +104,18 @@ epoch under the new root (a fresh phone signs epoch 1 and refuses any request
 whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
-re-issues the standing grants and — only if gortyn/8.0 has produced
-mjolnir's key before the manifest freeze (Q6b, §T6) — gortyn/phase-8's
-STANDING records for mjolnir (never an allowance; otherwise they take a
-dedicated signing after 8.2 + 8.4). The gortyn/phase-7 YubiKey allowance waits for a later grant
-signing: W3's phone build cannot carry gortyn/phase-7's copy edit, which
-reaches `main` in wave 4, after W3, and without it the phone's
-human-in-the-loop row reads "today: Touch ID at this seat", which would
-misdescribe a YubiKey seat to the approver. W3 must come before tester
+re-issues the standing grants. gortyn/phase-8's records for mjolnir did not
+wait for W3. They took dedicated signings on 2026-10-15 and 2026-10-22
+(epochs 30 and 31), and Q6b was re-ruled on 2026-10-21 to that shape
+(`docs/prds/gortyn/results/M8-fleet-ops.md`). Records (a) and (b) run to
+2026-12-20, so they are among the standing grants signing 2 re-issues.
+Records (c) and (d) lapse on 2026-10-29, before W3. The 2026-10-22 signing
+also carried gortyn/7.5's two YubiKey allowances. The reason the YubiKey
+allowance was to wait past W3 no longer holds: gortyn/phase-7's phone copy
+edit is on `main` (the allowance copy names no factor,
+`ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift`), so a W3 build from a beta
+branch that has merged `main` carries it. Whether signing 2 re-issues those
+allowances under the new root is open, for the operator. W3 must come before tester
 onboarding and any new house Touch ID enrollment. W2 may upload and install
 an **operator-only beta TestFlight build on a scratch root** to measure H2;
 that rehearsal does not open Gate BETA. The personal Developer ID stays
@@ -695,10 +699,9 @@ New root; its words and hash recorded. AGENT on the production box:
 composes the genesis epoch (R4's new-root path) for every running member,
 **mjolnir included**; the phone approves after the words are checked at each
 seat. **Signing 2:** the first grant set under the new root, new grant ids: the
-re-issued standing grants (K_U) and, if gortyn/8.0 has mjolnir's key by
-the manifest freeze (§T6, Q6b), gortyn/phase-8's standing records;
-the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
-re-root). Verify **both signed artifacts offline before installing either
+re-issued standing grants (K_U, and gortyn/phase-8's records (a) and (b),
+first signed 2026-10-15); gortyn/7.5's YubiKey allowances only if the
+operator rules them in (§The re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop with the service
 manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats;

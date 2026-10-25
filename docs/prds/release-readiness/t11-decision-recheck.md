@@ -225,7 +225,15 @@ check before its own kill). The calls without that check hold the
 child before it is reaped, so its PID cannot have been recycled. No owed
 item is filed. The proposal is an Amend text that narrows the headline to
 the native-Linux reconcile and names Firecracker's identity-checked
-`killpg`. CLAUDE.md is normative, so the operator rules the wording.
+`killpg`. Two code comments overstate the check in the same way:
+`firecracker.rs:318-320` ("Every kill in this backend therefore goes
+through the same identity check") and `fc_supervisor_task.rs:273-277`
+(which says `destroy` goes through `killpg_if_identity_matches`). The real
+shape: `destroy` runs `identity_matches_checked` and then a bare
+`killpg_sigkill`, and the create-rollback and supervisor kills are
+unchecked because they hold the un-reaped child. Correcting both comments
+rides the same ruling as the headline. CLAUDE.md is normative, so the
+operator rules the wording.
 Ruling: —
 
 Any deferral T11 itself turns up is an owed item under
