@@ -1,5 +1,4 @@
 # owed/release-readiness/t11/01 — Firecracker's destroy checks the VMM's identity, then signals, in two steps
-
 > **Status:** Owed
 > **Kind:** defect
 > **Severity:** low
@@ -40,6 +39,23 @@ severity is low.
 No child handle or pidfd survives a daemon restart, so a pidfd fix for
 `destroy` leaves reconcile's window open.
 
+This narrows a closed claim. byzantion/phase-8 ledger 8
+(`docs/prds/byzantion/phase-8-firecracker-microvm.md`) says
+reconcile verifies identity and then kills, "never a raw `kill(pid)` at a
+recycled PID", and `docs/prds/byzantion/results/M8.5.jsonl` records the
+reap as "the identity-checked killpg". Both describe the check and the
+signal as one guarantee, though they are two steps. The closed phase docs
+are left as they are. The fix PR carries any correction note.
+
+`destroy` then confirms death with `wait_for_death(handle.pid,
+DESTROY_KILL_BOUND)` (:1631; `supervisor_task.rs:715`). It polls
+`pid_alive` on the bare PID every 50 ms for up to the whole bound, with no
+identity check. That window is seconds, not instructions. Its direction is
+fail-safe. If the supervisor reaps the VMM and the PID is reused while it
+polls, the new process reads as alive. `destroy` then returns "destroy
+unconfirmed" and the row stays ACTIVE: no false death claim, and no second
+signal.
+
 The other kill sites are not affected. The create rollbacks (:982, each
 followed by `child.wait()`) and the wall-clock arm
 (`fc_supervisor_task.rs:278`) hold the child before it is reaped, so its
@@ -47,9 +63,15 @@ PID cannot have been recycled.
 
 ## Candidate fixes
 
+Owner: release-readiness T7 (linux-parity), the track for the Linux
+sandbox fixes. Firecracker runs on Linux only, and the fix needs the odin
+gate.
+
 - **`destroy`:** take a pidfd at spawn (`pidfd_open`), keep it in
   `ActiveVm`, and signal through it (`pidfd_send_signal`). A pidfd names
-  that one process even after its PID is reused. Sized read-only by the
+  that one process even after its PID is reused. Observe death through
+  the same pidfd (it polls readable on exit), not `wait_for_death` on the
+  bare PID. Sized read-only by the
   arbiter session at about 40–60 lines, Linux-only, so it needs the odin
   gate.
   - It signals the process, not the group. Keeping the group kill means

@@ -233,9 +233,9 @@ through the same identity check") and `firecracker.rs:1625` ("Identity
 held under the gate"). `fc_supervisor_task.rs:273-277` names the wrong
 function for `destroy`. The proposal is an Amend text that narrows the
 headline to the native-Linux reconcile and names Firecracker's
-identity-checked `killpg`. The comment corrections ride the same ruling,
-or the owed item's fix. CLAUDE.md is normative, so the operator rules the
-wording. Ruling: —
+check-then-`killpg` and its residual window (owed t11/01). The comment
+corrections ride the same ruling, or the owed item's fix. CLAUDE.md is
+normative, so the operator rules the wording. Ruling: —
 
 Any deferral T11 itself turns up is an owed item under
 `docs/prds/release-readiness/owed/t11/`, never a new `future/`.

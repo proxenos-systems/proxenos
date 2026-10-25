@@ -105,8 +105,10 @@ whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the 
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
 re-issues the standing grants. gortyn/phase-8's records for mjolnir did not
-wait for W3. They took the dedicated signing Q6b names (§T6), on
-2026-10-15 and 2026-10-22 (epochs 30 and 31,
+wait for W3. They took dedicated signings, as Q6b allows. Q6b was ruled
+2026-10-12 with a dedicated-signing branch, then re-ruled 2026-10-21 so
+that phase-8's records take a dedicated small signing (both in §T6). The
+signings were on 2026-10-15 and 2026-10-22 (epochs 30 and 31,
 `docs/prds/gortyn/results/M8-fleet-ops.md` §The records). Records (a) and
 (b) run to 2026-12-20, so they are among the standing grants signing 2
 re-issues. Records (c) and (d) lapse on 2026-10-29, before W3; (d) is the
@@ -218,7 +220,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
-| T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR |
+| T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
 | T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
 
@@ -269,6 +271,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
   certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
   D − 8: W3 starts no later than 2026-11-06).
+  *(2026-10-25 note, not a ruling: these dates came from the epoch-30
+  certs. The rule is D − 8 / D − 7, and §Dating holds the current dates.)*
 
 ### Defaults (stand unless the operator rules otherwise)
 
