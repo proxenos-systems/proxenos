@@ -6,7 +6,7 @@
 
 **[01](./01-firecracker-destroy-check-then-kill.md)** Firecracker's destroy checks the VMM's identity, then signals, in two steps — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t11/02: unfiled -->
+**[02](./02-firecracker-reconcile-check-then-killpg.md)** Firecracker's reconcile checks a survivor's identity, then signals its group, in two steps — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t11/03: unfiled -->
 
