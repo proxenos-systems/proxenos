@@ -1,0 +1,795 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+────────────
+ Nextest run ID d8c557b4-0e13-401a-8fc0-e02dc792375d with nextest profile: default
+    Starting 51 tests across 6 binaries (742 tests and 59 binaries skipped)
+        PASS [   0.008s] ( 1/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_api_flagship
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_api_flagship ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_claude_code_api_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.008s] ( 2/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_against_omlx
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_against_omlx ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_claude_code_against_omlx: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.008s] ( 3/51) proxenos-daemon::integration attach_live_e2e_macos::live_macos_pty_attach_interactive_session
+  stdout ───
+
+    running 1 test
+    test attach_live_e2e_macos::live_macos_pty_attach_interactive_session ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_pty_attach_interactive_session: PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; hosted rootless CI cannot stand up the in-container PTY substrate — see docs/future/0052)
+
+        PASS [   0.007s] ( 4/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_flagship
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_flagship ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_claude_code_broker_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.007s] ( 5/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_lmstudio
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_lmstudio ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_claude_code_broker_lmstudio: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.007s] ( 6/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_hosted
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_hosted ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_claude_code_broker_hosted: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.007s] ( 7/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_opencode_broker_flagship
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_opencode_broker_flagship ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_opencode_broker_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.007s] ( 8/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_pi_broker_flagship
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_pi_broker_flagship ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_pi_broker_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.007s] ( 9/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_seeded_claude_code_install
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e_macos::live_macos_recipe_launch_seeded_claude_code_install ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_recipe_launch_seeded_claude_code_install: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   5.677s] (10/51) proxenos-daemon::integration attach_live_e2e_macos::live_macos_tmux_session_survives_a_dropped_attach
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:42.390315Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:42.390409Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:42.523503Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test attach_live_e2e_macos::live_macos_tmux_session_survives_a_dropped_attach ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.67s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    live_macos_tmux_session_survives_a_dropped_attach: PASS on native_macos_vm — the pane's shell outlived a dropped attach and was rejoined; the dropped client was hung up; UTF-8 drawn
+
+        PASS [   5.902s] (11/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_daemon_restart_reconciles_orphan
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:42.380405Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:42.380501Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:42.515215Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    2026-10-25T07:36:43.543169Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:43.543198Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:43.670801Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_daemon_restart_reconciles_orphan ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.90s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   0.008s] (12/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_egress_group_smoke
+  stdout ───
+
+    running 1 test
+    test sandbox_live_e2e_macos::live_macos_egress_group_smoke ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_egress_group_smoke: set PROXENOS_EGRESS_GROUP_SMOKE to case ids or `all`
+
+        PASS [  10.532s] (13/51) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_provisions_sandbox
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:42.397375Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:42.397470Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:42.532456Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test recipes_live_e2e_macos::live_macos_recipe_launch_provisions_sandbox ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 10.52s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    live_macos_recipe_launch_provisions_sandbox: in-guest node v24.22.1
+
+        PASS [  10.550s] (14/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_allows
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:42.395644Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:42.395738Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:42.528499Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_allows ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 10.54s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    in-policy curl: exit=35 stderr=curl: (35) TLS connect error: error:0A0000F4:SSL routines::unexpected message
+
+
+        PASS [   9.740s] (15/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_guest_init_reaps_orphans_and_bounds_exec_pids
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:47.776539Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:47.776635Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:47.914176Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_guest_init_reaps_orphans_and_bounds_exec_pids ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 9.73s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    live_macos_guest_init_reaps_orphans_and_bounds_exec_pids: while held: "max 1\n32\n"
+
+        PASS [   5.284s] (16/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_guest_without_pids_max_still_caps_exec_memory
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:52.615915Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:52.616006Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:52.748538Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_guest_without_pids_max_still_caps_exec_memory ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.28s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   5.274s] (17/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:52.607404Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:52.607503Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:52.742496Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.27s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    live_macos_happy_path: in-guest bun 1.4.2
+
+        PASS [  10.223s] (18/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_denies
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:47.777800Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:47.777888Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:47.917692Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_denies ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 10.22s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    out-of-policy curl: exit=56 stderr=curl: (56) CONNECT tunnel failed, response 403
+
+
+        PASS [   0.008s] (19/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_real_internet_git_clone_allows
+  stdout ───
+
+    running 1 test
+    test sandbox_live_e2e_macos::live_macos_real_internet_git_clone_allows ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_real_internet_git_clone_allows: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.007s] (20/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_real_internet_git_clone_denies
+  stdout ───
+
+    running 1 test
+    test sandbox_live_e2e_macos::live_macos_real_internet_git_clone_denies ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_macos_real_internet_git_clone_denies: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   5.908s] (21/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_multi_user_isolation
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:59.182099Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:59.182188Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:59.316080Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_multi_user_isolation ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.90s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   6.132s] (22/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:57.660600Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:57.660695Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:57.794843Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 6.12s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    AVF-E2E-DEAD-CLI: kill -> session.closed in 52.449417ms (exec: sleep 120, no wall)
+
+        PASS [   6.587s] (23/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_mount_enforcement
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:59.181688Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:59.181777Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:59.319134Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_mount_enforcement ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 6.58s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   9.002s] (24/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_wall_clock_terminates
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:36:59.175670Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:36:59.175758Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:36:59.316033Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_wall_clock_terminates ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 8.99s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   5.260s] (25/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_writable_bind_roundtrip
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:03.803126Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:37:03.803218Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:37:03.934555Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_writable_bind_roundtrip ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.25s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   0.017s] (26/51) proxenos-sandbox backend::native_macos_vm::tests::avf_agent_env_table
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_agent_env_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.040s] (27/51) proxenos-sandbox backend::native_macos_vm::tests::avf_agent_gate_table
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_agent_gate_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.03s
+
+
+        PASS [   0.016s] (28/51) proxenos-sandbox backend::native_macos_vm::tests::avf_control_handshake_future_owns_its_connection_until_polled
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_control_handshake_future_owns_its_connection_until_polled ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.016s] (29/51) proxenos-sandbox backend::native_macos_vm::tests::avf_create_plan_refuses_mounts_overlapping_the_guest_run_dir
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_create_plan_refuses_mounts_overlapping_the_guest_run_dir ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.024s] (30/51) proxenos-sandbox backend::native_macos_vm::tests::avf_create_refuses_a_guest_path_before_allocating_identity
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_create_refuses_a_guest_path_before_allocating_identity ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.02s
+
+
+        PASS [   0.008s] (31/51) proxenos-sandbox backend::native_macos_vm::tests::avf_listener_backlog_is_bounded_and_queued_descriptors_close
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_listener_backlog_is_bounded_and_queued_descriptors_close ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (32/51) proxenos-sandbox backend::native_macos_vm::tests::avf_listener_backlog_per_port_is_the_consumers_admission_depth
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_listener_backlog_per_port_is_the_consumers_admission_depth ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (33/51) proxenos-sandbox backend::native_macos_vm::tests::avf_listener_refusal_is_logged_once_and_outside_the_registry_lock
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_listener_refusal_is_logged_once_and_outside_the_registry_lock ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.00s
+
+
+        PASS [   0.024s] (34/51) proxenos-sandbox backend::native_macos_vm::tests::avf_listener_set_table
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_listener_set_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.02s
+
+
+        PASS [   0.016s] (35/51) proxenos-sandbox backend::native_macos_vm::tests::avf_plan_refuses_a_guest_path_that_would_inject
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_plan_refuses_a_guest_path_that_would_inject ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.016s] (36/51) proxenos-sandbox backend::native_macos_vm::tests::avf_run_dir_and_client_files_table
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::avf_run_dir_and_client_files_table ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.064s] (37/51) proxenos-sandbox backend::native_macos_vm::tests::build_vm_config_validates_with_minimal_inputs
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::build_vm_config_validates_with_minimal_inputs ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.06s
+
+
+        PASS [   0.009s] (38/51) proxenos-sandbox backend::native_macos_vm::tests::console_endpoints_close_before_failed_setup_returns
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::console_endpoints_close_before_failed_setup_returns ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.00s
+
+
+        PASS [   0.007s] (39/51) proxenos-sandbox backend::native_macos_vm::tests::cpu_count_and_effective_rounds_up
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::cpu_count_and_effective_rounds_up ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.00s
+
+
+        PASS [   0.016s] (40/51) proxenos-sandbox backend::native_macos_vm::tests::create_rollback_drops_every_pre_start_registration
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::create_rollback_drops_every_pre_start_registration ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.016s] (41/51) proxenos-sandbox backend::native_macos_vm::tests::handshake_accepts_matching_nonce_and_attribution
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::handshake_accepts_matching_nonce_and_attribution ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.017s] (42/51) proxenos-sandbox backend::native_macos_vm::tests::handshake_rejects_attribution_mismatch
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::handshake_rejects_attribution_mismatch ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.016s] (43/51) proxenos-sandbox backend::native_macos_vm::tests::handshake_rejects_nonce_mismatch
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::handshake_rejects_nonce_mismatch ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.01s
+
+
+        PASS [   0.070s] (44/51) proxenos-sandbox backend::native_macos_vm::tests::timed_out_start_holds_slot_through_completion_and_rollback
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::timed_out_start_holds_slot_through_completion_and_rollback ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 170 filtered out; finished in 0.06s
+
+
+        PASS [   6.690s] (45/51) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_writable_scratch
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:05.270096Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:37:05.270186Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:37:05.410626Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test sandbox_live_e2e_macos::live_macos_writable_scratch ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 6.68s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   3.279s] (46/51) proxenos-sandbox::integration native_macos_vm::vm_create_destroy_round_trip
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:07.944628Z  INFO arcbox_vz::socket: Listening on port 52000 with handle 1
+    2026-10-25T07:37:08.153109Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.131974] Key type psk registered sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.153238Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132124] rtc-pl031 20050000.pl031: registered as rtc0 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.153274Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132154] rtc-pl031 20050000.pl031: setting system clock to 2026-10-25T07:37:08 UTC (1792913828) sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.153464Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132348] NET: Registered PF_INET6 protocol family sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.155078Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.133964] Segment Routing with IPv6 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.155102Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.133994] In-situ OAM (IOAM) with IPv6 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.155134Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134023] mip6: Mobile IPv6 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.155168Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134048] NET: Registered PF_PACKET protocol family sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.155739Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134629] registered taskstats version 1 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.155828Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134717] Loading compiled-in X.509 certificates sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.161222Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.140098] Loaded X.509 cert 'Build time autogenerated kernel key: 41add0795e09e48e912acee11165334fbfa7bfd1' sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.161928Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.140814] Demotion targets for Node 0: null sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.161980Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.140873] Key type .fscrypt registered sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.162004Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.140893] Key type fscrypt-provisioning registered sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167592Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146476] Key type encrypted registered sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167636Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146507] AppArmor: AppArmor sha256 policy hashing enabled sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167664Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146551] ima: No TPM chip found, activating TPM-bypass! sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167694Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146578] ima: Allocated hash algorithm: sha256 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167719Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146611] ima: No architecture policies found sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167742Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146639] evm: Initialising EVM extended attributes: sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167764Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146658] evm: security.selinux sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167788Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146678] evm: security.SMACK64 (disabled) sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167813Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146701] evm: security.SMACK64EXEC (disabled) sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167829Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146727] evm: security.SMACK64TRANSMUTE (disabled) sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167853Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146743] evm: security.SMACK64MMAP (disabled) sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167874Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146767] evm: security.apparmor sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167892Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146788] evm: security.ima sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167909Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146807] evm: security.capability sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.167926Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146824] evm: HMAC attrs: 0x1 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.189203Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.168075] clk: Disabling unused clocks sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.189229Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.168120] PM: genpd: Disabling unused power domains sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.189478Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.168361] Freeing unused kernel memory: 2176K sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.190005Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.168886] Checked W+X mappings: passed, no W+X pages found sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.190029Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.168921] Run /init as init process sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.192907Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Loading, please wait... sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.200361Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Starting systemd-udevd version 257.13-1~deb13u1 sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.267892Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.246749] virtio_blk virtio1: 1/0/0 default/read/poll queues sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.268037Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.246925] virtio_blk virtio1: [vda] 1146880 512-byte logical blocks (587 MB/560 MiB) sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.293264Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Loading essential drivers ... done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.293518Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-premount ... done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.293760Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Mounting root file system ... Begin: Running /scripts/local-top ... done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.293943Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-premount ... done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.309136Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.310085Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.288955] EXT4-fs (vda): mounted filesystem 00000000-0000-0000-0000-000000000000 ro with ordered data mode. Quota mode: none. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.310134Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.310317Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-bottom ... done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.327422Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-bottom ... done. sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.337800Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.316672] NET: Registered PF_VSOCK protocol family sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.345546Z  INFO proxenos_sandbox::backend::control_host: control channel established backend="native_macos_vm" sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    2026-10-25T07:37:08.361826Z  INFO proxenos_sandbox::backend::control_channel: control-channel owner: peer closed sandbox_id=0821f910-d00e-46fd-8e60-3a4ec3c294be
+    test native_macos_vm::vm_create_destroy_round_trip ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 3.27s
+
+
+        PASS [   5.217s] (47/51) proxenos-sandbox::integration native_macos_vm::vm_exec_caller_stop
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:08.878843Z  INFO arcbox_vz::socket: Listening on port 52000 with handle 1
+    2026-10-25T07:37:09.100723Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134694] Key type psk registered sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.100852Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134847] rtc-pl031 20050000.pl031: registered as rtc0 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.100901Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134875] rtc-pl031 20050000.pl031: setting system clock to 2026-10-25T07:37:09 UTC (1792913829) sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.101064Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.135059] NET: Registered PF_INET6 protocol family sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.102499Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.136496] Segment Routing with IPv6 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.102528Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.136524] In-situ OAM (IOAM) with IPv6 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.102549Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.136556] mip6: Mobile IPv6 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.102576Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.136572] NET: Registered PF_PACKET protocol family sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.103146Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137139] registered taskstats version 1 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.103238Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137232] Loading compiled-in X.509 certificates sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.108662Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.142647] Loaded X.509 cert 'Build time autogenerated kernel key: 41add0795e09e48e912acee11165334fbfa7bfd1' sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.109359Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.143353] Demotion targets for Node 0: null sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.109411Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.143413] Key type .fscrypt registered sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.109430Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.143430] Key type fscrypt-provisioning registered sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115088Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149076] Key type encrypted registered sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115146Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149108] AppArmor: AppArmor sha256 policy hashing enabled sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115178Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149170] ima: No TPM chip found, activating TPM-bypass! sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115202Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149193] ima: Allocated hash algorithm: sha256 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115223Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149226] ima: No architecture policies found sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115249Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149250] evm: Initialising EVM extended attributes: sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115269Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149271] evm: security.selinux sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115290Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149290] evm: security.SMACK64 (disabled) sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115315Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149312] evm: security.SMACK64EXEC (disabled) sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115341Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149335] evm: security.SMACK64TRANSMUTE (disabled) sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115361Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149362] evm: security.SMACK64MMAP (disabled) sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115382Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149382] evm: security.apparmor sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115401Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149403] evm: security.ima sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115433Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149422] evm: security.capability sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.115447Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.149445] evm: HMAC attrs: 0x1 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.136962Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.170945] clk: Disabling unused clocks sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.137006Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.170983] PM: genpd: Disabling unused power domains sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.137548Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.171512] Freeing unused kernel memory: 2176K sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.138064Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.172050] Checked W+X mappings: passed, no W+X pages found sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.138104Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.172087] Run /init as init process sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.139819Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Loading, please wait... sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.147623Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Starting systemd-udevd version 257.13-1~deb13u1 sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.214478Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.248460] virtio_blk virtio1: 1/0/0 default/read/poll queues sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.214640Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.248629] virtio_blk virtio1: [vda] 1146880 512-byte logical blocks (587 MB/560 MiB) sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.240231Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Loading essential drivers ... done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.240653Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-premount ... done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.240964Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Mounting root file system ... Begin: Running /scripts/local-top ... done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.241239Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-premount ... done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.256867Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.257866Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.291829] EXT4-fs (vda): mounted filesystem 00000000-0000-0000-0000-000000000000 ro with ordered data mode. Quota mode: none. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.257922Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.258112Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-bottom ... done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.278560Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-bottom ... done. sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.288093Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.322074] NET: Registered PF_VSOCK protocol family sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:09.296657Z  INFO proxenos_sandbox::backend::control_host: control channel established backend="native_macos_vm" sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    2026-10-25T07:37:11.376201Z  INFO proxenos_sandbox::backend::control_channel: control-channel owner: peer closed sandbox_id=de436d86-65c5-4890-b242-ea03fd7cd354
+    test native_macos_vm::vm_exec_caller_stop ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 5.21s
+
+  stderr ───
+    AVF-EXEC-STOP: stop -> return in 402µs
+
+        PASS [  11.962s] (48/51) proxenos-daemon::integration ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:05.272436Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:37:05.272525Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:37:05.406858Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    test ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 11.96s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+
+        PASS [   7.814s] (49/51) proxenos-sandbox::integration native_macos_vm::vm_wall_clock_exit_cancels_agent_listener
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:14.154654Z  INFO arcbox_vz::socket: Listening on port 52000 with handle 1
+    2026-10-25T07:37:14.154681Z  INFO arcbox_vz::socket: Listening on port 52007 with handle 2
+    2026-10-25T07:37:14.361398Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132412] Key type psk registered sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.361530Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132568] rtc-pl031 20050000.pl031: registered as rtc0 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.361571Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132597] rtc-pl031 20050000.pl031: setting system clock to 2026-10-25T07:37:14 UTC (1792913834) sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.361738Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.132771] NET: Registered PF_INET6 protocol family sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.363104Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134145] Segment Routing with IPv6 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.363130Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134173] In-situ OAM (IOAM) with IPv6 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.363151Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134202] mip6: Mobile IPv6 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.363178Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134218] NET: Registered PF_PACKET protocol family sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.363749Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134792] registered taskstats version 1 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.363842Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.134877] Loading compiled-in X.509 certificates sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.369227Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.140257] Loaded X.509 cert 'Build time autogenerated kernel key: 41add0795e09e48e912acee11165334fbfa7bfd1' sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.369961Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.140992] Demotion targets for Node 0: null sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.370014Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.141061] Key type .fscrypt registered sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.370039Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.141080] Key type fscrypt-provisioning registered sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375500Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146538] Key type encrypted registered sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375534Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146569] AppArmor: AppArmor sha256 policy hashing enabled sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375559Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146604] ima: No TPM chip found, activating TPM-bypass! sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375584Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146624] ima: Allocated hash algorithm: sha256 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375612Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146653] ima: No architecture policies found sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375644Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146682] evm: Initialising EVM extended attributes: sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375662Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146710] evm: security.selinux sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375686Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146728] evm: security.SMACK64 (disabled) sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375709Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146751] evm: security.SMACK64EXEC (disabled) sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375728Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146775] evm: security.SMACK64TRANSMUTE (disabled) sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375748Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146795] evm: security.SMACK64MMAP (disabled) sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375779Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146821] evm: security.apparmor sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375802Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146844] evm: security.ima sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375822Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146867] evm: security.capability sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.375840Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.146886] evm: HMAC attrs: 0x1 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.395877Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.166909] clk: Disabling unused clocks sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.395898Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.166942] PM: genpd: Disabling unused power domains sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.396132Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.167169] Freeing unused kernel memory: 2176K sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.396645Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.167675] Checked W+X mappings: passed, no W+X pages found sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.396666Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.167713] Run /init as init process sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.397360Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Loading, please wait... sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.403865Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Starting systemd-udevd version 257.13-1~deb13u1 sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.471696Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.242717] virtio_blk virtio1: 1/0/0 default/read/poll queues sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.471828Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.242865] virtio_blk virtio1: [vda] 1146880 512-byte logical blocks (587 MB/560 MiB) sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.496819Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Loading essential drivers ... done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.497056Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-premount ... done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.497292Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Mounting root file system ... Begin: Running /scripts/local-top ... done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.497462Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-premount ... done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.513538Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.514569Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.285595] EXT4-fs (vda): mounted filesystem 00000000-0000-0000-0000-000000000000 ro with ordered data mode. Quota mode: none. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.514635Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.514835Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-bottom ... done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.535232Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-bottom ... done. sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.545492Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.316517] NET: Registered PF_VSOCK protocol family sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:14.554159Z  INFO proxenos_sandbox::backend::control_host: control channel established backend="native_macos_vm" sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    2026-10-25T07:37:19.159622Z  INFO proxenos_sandbox::backend::control_channel: control-channel owner: peer closed sandbox_id=042e15e9-f465-46e5-9d6f-081f81a6e689
+    test native_macos_vm::vm_wall_clock_exit_cancels_agent_listener ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 7.80s
+
+
+        PASS [  12.192s] (50/51) proxenos-sandbox::integration native_macos_vm::vm_per_exec_wall_clock
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:11.029776Z  INFO arcbox_vz::socket: Listening on port 52000 with handle 1
+    2026-10-25T07:37:11.235822Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.123169] Key type psk registered sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.235957Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.123324] rtc-pl031 20050000.pl031: registered as rtc0 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.235994Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.123352] rtc-pl031 20050000.pl031: setting system clock to 2026-10-25T07:37:11 UTC (1792913831) sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.236163Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.123532] NET: Registered PF_INET6 protocol family sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.237609Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.124976] Segment Routing with IPv6 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.237634Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.125006] In-situ OAM (IOAM) with IPv6 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.237660Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.125032] mip6: Mobile IPv6 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.237685Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.125054] NET: Registered PF_PACKET protocol family sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.238283Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.125651] registered taskstats version 1 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.238366Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.125738] Loading compiled-in X.509 certificates sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.243856Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.131201] Loaded X.509 cert 'Build time autogenerated kernel key: 41add0795e09e48e912acee11165334fbfa7bfd1' sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.244547Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.131917] Demotion targets for Node 0: null sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.244598Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.131974] Key type .fscrypt registered sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.244625Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.131992] Key type fscrypt-provisioning registered sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250040Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137408] Key type encrypted registered sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250076Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137434] AppArmor: AppArmor sha256 policy hashing enabled sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250104Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137471] ima: No TPM chip found, activating TPM-bypass! sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250121Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137495] ima: Allocated hash algorithm: sha256 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250143Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137519] ima: No architecture policies found sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250181Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137541] evm: Initialising EVM extended attributes: sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250201Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137575] evm: security.selinux sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250222Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137595] evm: security.SMACK64 (disabled) sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250242Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137620] evm: security.SMACK64EXEC (disabled) sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250263Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137636] evm: security.SMACK64TRANSMUTE (disabled) sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250274Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137658] evm: security.SMACK64MMAP (disabled) sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250293Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137668] evm: security.apparmor sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250315Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137686] evm: security.ima sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250334Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137709] evm: security.capability sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.250354Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.137726] evm: HMAC attrs: 0x1 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.269078Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.156443] clk: Disabling unused clocks sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.269098Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.156471] PM: genpd: Disabling unused power domains sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.270748Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.158105] Freeing unused kernel memory: 2176K sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.271289Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.158635] Checked W+X mappings: passed, no W+X pages found sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.271312Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.158682] Run /init as init process sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.275483Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Loading, please wait... sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.283014Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Starting systemd-udevd version 257.13-1~deb13u1 sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.352894Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.240232] virtio_blk virtio1: 1/0/0 default/read/poll queues sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.353058Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.240408] virtio_blk virtio1: [vda] 1146880 512-byte logical blocks (587 MB/560 MiB) sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.379228Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Loading essential drivers ... done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.379518Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-premount ... done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.379760Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Mounting root file system ... Begin: Running /scripts/local-top ... done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.379963Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-premount ... done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.396009Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.397097Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.284431] EXT4-fs (vda): mounted filesystem 00000000-0000-0000-0000-000000000000 ro with ordered data mode. Quota mode: none. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.397146Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.397373Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/local-bottom ... done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.417554Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Begin: Running /scripts/init-bottom ... done. sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.427826Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: [    0.315176] NET: Registered PF_VSOCK protocol family sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:11.436008Z  INFO proxenos_sandbox::backend::control_host: control channel established backend="native_macos_vm" sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    2026-10-25T07:37:20.550011Z  INFO proxenos_sandbox::backend::control_channel: control-channel owner: peer closed sandbox_id=cbb03f22-de9b-4960-8b69-c0c84ecb2285
+    test native_macos_vm::vm_per_exec_wall_clock ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 12.18s
+
+  stderr ───
+    AVF-EXEC-WALL: elapsed 3.003916167s at a 3s wall; deadline -> exit observed in 3.916167ms
+
+        PASS [  35.482s] (51/51) proxenos-daemon::integration ssh_e2e::g1_macos::notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured
+  stdout ───
+
+    running 1 test
+    2026-10-25T07:37:07.274382Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-10-25T07:37:07.274473Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-10-25T07:37:07.406822Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+    2026-10-25T07:37:07.408225Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+    2026-10-25T07:37:08.422383Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1793000222
+    2026-10-25T07:37:38.137213Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+    test ssh_e2e::g1_macos::notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 35.47s
+
+  stderr ───
+    ~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/target/debug/proxd: replacing existing signature
+    NOTICE-LAG tier=avf n=25 min_us=62 p50_us=111 p95_us=145 max_us=267 already_present=25/25
+
+────────────
+     Summary [  60.401s] 51 tests run: 51 passed, 742 skipped
+exit=0

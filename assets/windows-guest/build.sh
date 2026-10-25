@@ -131,6 +131,7 @@ rm -rf "$BUILD_CONTEXT"
 mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
+cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
 
 ROOTFS_TAG="proxenos-windows-guest-rootfs-$$"
 BUILDER_TAG="proxenos-windows-guest-builder-$$"

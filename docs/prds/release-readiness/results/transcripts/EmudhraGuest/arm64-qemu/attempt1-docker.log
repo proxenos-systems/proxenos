@@ -1,0 +1,21 @@
+>> binfmt
+enabled
+interpreter /usr/bin/qemu-aarch64-static
+flags: F
+offset 0
+magic 7f454c460201010000000000000000000200b700
+mask ffffffffffffff00fffffffffffffffffeffffff
+>> host x86_64 7.2.11-200.fc44.x86_64
+/usr/bin/docker
+/usr/bin/podman
+1.98.0-x86_64-unknown-linux-gnu (overridden by '~/fleet/emudhra-s2/tree-68161e46/rust-toolchain.toml')
+aarch64-unknown-linux-musl
+x86_64-unknown-linux-gnu
+x86_64-unknown-linux-musl
+>> start 2026-10-25T07:30:03Z
+>> end 2026-10-25T07:30:12Z wall=9s exit=1
+total 4
+drwxr-xr-x. 1 dustin dustin 116 Oct 25 00:30 build-context
+-rw-r--r--. 1 dustin dustin 343 Oct 25 00:30 build.log
+drwxr-xr-x. 1 dustin dustin  98 Oct 25 00:30 entrypoint-build
+exit=1

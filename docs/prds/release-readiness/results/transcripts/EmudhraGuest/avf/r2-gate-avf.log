@@ -1,0 +1,34 @@
+   Compiling iroh v1.2.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/third_party/iroh)
+   Compiling proxenos-sandbox v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-sandbox)
+   Compiling iroh-mdns-address-lookup v0.4.0
+   Compiling proxenos-ipc v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-ipc)
+   Compiling proxenos-mesh v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-mesh)
+   Compiling proxenos-hcs-helper v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-hcs-helper)
+   Compiling proxenos-ssh v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-ssh)
+   Compiling proxenos-agora v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-agora)
+   Compiling proxenos-recipes v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-kernel)
+   Compiling proxenos-test-client v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-test-client)
+   Compiling proxenos-daemon v0.29.0 (~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.91s
+warming 65 macOS test binaries (jobs=2) so nextest does not thrash syspolicyd…
+PASS  avf (build)
+PASS  avf (sign proxenos_sandbox-7768ab8d1fcfb3d5)
+PASS  avf (sign integration-94b15dddf16f889b)
+PASS  avf (nextest)
+WARN  avf: 12 skip/limitation diagnostic(s) in the filter (the affected test arms did not complete):
+      skipping live_macos_egress_group_smoke: set PROXENOS_EGRESS_GROUP_SMOKE to case ids or `all`
+      skipping live_macos_pty_attach_interactive_session: PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; hosted rootless CI cannot stand up the in-container PTY substrate — see docs/future/0052)
+      skipping live_macos_real_internet_git_clone_allows: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_real_internet_git_clone_denies: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_claude_code_against_omlx: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_claude_code_api_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_claude_code_broker_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_claude_code_broker_hosted: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_claude_code_broker_lmstudio: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_opencode_broker_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_pi_broker_flagship: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+      skipping live_macos_recipe_launch_seeded_claude_code_install: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+GATE: PASSED (avf)
+fleet-lock: waiting for the rest of process group 36395 to exit before releasing /private/tmp/proxenos-macdev.lock.d
+exit=0

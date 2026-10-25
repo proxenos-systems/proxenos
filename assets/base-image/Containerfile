@@ -16,14 +16,16 @@
 # than apt-install, because trixie's packaged nodejs is 20.x (past
 # upstream EOL) while harnesses target the active LTS.
 #
-# Pinning: multi-arch index digest captured 2026-06-09 via
+# Pinning: multi-arch index digest captured 2026-10-21 via
 #   `docker buildx imagetools inspect node:24-trixie-slim`
-# (Node v24.16.0; 24 'Krypton' is Active LTS until 2028-04). The SAME
+# (Node v24.22.1; 24 'Krypton' is Active LTS until 2028-04). 24.22.1 is
+# the floor: it drops `emSign ECC Root CA - G3` from the bundled roots and
+# refuses the eight compromised eMudhra intermediates by key. The SAME
 # digest pins the arm64 manifest in assets/macos-guest/Containerfile —
 # bump both in lockstep. The donor's base is the same Debian release
 # as the pin above, so the node binary's shared-lib needs (libstdc++,
 # libgcc_s) are satisfied by the trixie userland as-is.
-FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 
 # ---- Donor stage: Bun ----
 # Bun joins Node as a guest JS runtime. Concrete driver: the in-repo
@@ -89,6 +91,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git wget bash openssh-client \
       tmux ncurses-term \
+ && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
+      ge 20250419+deb13u1 \
+      || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
  && apt-get clean
 
 # Aggressive cleanup. The savings: ~10-15 MB compressed depending on
@@ -128,6 +133,16 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Bun runtime from the donor stage — a single binary at
 # /usr/local/bin/bun (no module tree to recreate, unlike Node).
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+
+# eMudhra distrust (CVE-2026-111943): fail the build if the system store,
+# Node's bundled roots or Bun's still trust a distrusted root (except G3 in
+# Bun 1.4.2, owed/release-readiness/t7/25), or if Node is below 24.22.1.
+# The script is shared by all four guest images; build.sh stages it into the
+# build context. The apt step above refuses a ca-certificates older than
+# 20250419+deb13u1 (DSA-6572-1), which also keeps a host from replaying an
+# apt layer cached before the fix.
+COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
 
 # Git's SSH transport must be runnable in the cleaned runtime image.
 RUN ssh -V

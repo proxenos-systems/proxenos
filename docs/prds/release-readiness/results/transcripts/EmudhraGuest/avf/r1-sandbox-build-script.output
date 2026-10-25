@@ -1,0 +1,16 @@
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-agent-entrypoint/src
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/crates/proxenos-agent-entrypoint/Cargo.toml
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/guest-trust-check.sh
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/base-image/Containerfile
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/base-image/build.sh
+cargo:rerun-if-env-changed=PROXENOS_PREBUILT_BASE_IMAGE
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/macos-guest/Containerfile
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/macos-guest/build.sh
+cargo:rerun-if-env-changed=PROXENOS_PREBUILT_MACOS_GUEST_IMAGE
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/windows-guest/Containerfile
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/windows-guest/build.sh
+cargo:rerun-if-env-changed=PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/firecracker-guest/Containerfile
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/firecracker-guest/build.sh
+cargo:rerun-if-changed=~/workspace/proxenos/.claude/worktrees/rr-emudhra-s4/assets/firecracker-guest/build-kernel.sh
+cargo:rerun-if-env-changed=PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE

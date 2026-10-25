@@ -70,6 +70,14 @@ fn main() {
         .join("Cargo.toml");
     println!("cargo:rerun-if-changed={}", entrypoint_src_dir.display());
     println!("cargo:rerun-if-changed={}", entrypoint_manifest.display());
+    // Every guest image's Containerfile runs this shared check.
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_dir
+            .join("assets")
+            .join("guest-trust-check.sh")
+            .display()
+    );
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     build_linux_base_image(&workspace_dir, &out_dir, &target_os);

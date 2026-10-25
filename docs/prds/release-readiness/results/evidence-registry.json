@@ -9,6 +9,10 @@
     "T4b": {
       "anchor": "*Close texts (2026-10-13, release-readiness/T4b — "
     },
+    "EmudhraGuest": {
+      "id_pattern": "EG-\\d+",
+      "anchor": "*Close texts (2026-10-25, release-readiness/EmudhraGuest — "
+    },
     "T7d": {
       "anchor": "*Close texts (2026-10-15, release-readiness/T7d — "
     },

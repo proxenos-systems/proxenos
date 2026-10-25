@@ -51,7 +51,7 @@
 
 **[24](./24-the-hcs-harness-image-release-blocks-an-async-worker.md)** The HCS harness image's release blocks an async worker — Owed · defect · low · fix-optimization.
 
-<!-- owed/release-readiness/t7/25: unfiled -->
+**[25](./25-bun-1-4-2-still-bundles-emsign-ecc-root-ca-g3.md)** Bun 1.4.2 still bundles `emSign ECC Root CA - G3` — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t7/26: unfiled -->
 

@@ -1,0 +1,1478 @@
+build-macos-guest: container engine = docker
+build-macos-guest: [1/7] compiling proxenos-agent-entrypoint (aarch64-musl, release)
+build-macos-guest:   entrypoint: 1.6M (8s)
+build-macos-guest: [2/7] building rootfs + builder images (linux/arm64)
+[1/3] STEP 1/1: FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+Resolved "node" as an alias (/etc/containers/registries.conf.d/000-shortnames.conf)
+Trying to pull docker.io/library/node@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea...
+Getting image source signatures
+Copying blob sha256:fa64d274d670231702fd366788bd6c92b883b9cb543b8f398b3f1965f32d7363
+Copying blob sha256:96cda7cf3683af96fa99c257b42734f73fdb2354e7345e85f168c009b6e081fb
+Copying blob sha256:ddc0c1e36a6793411b6c8d48e1ddad2987405d377da92bcf532ed3181c2e4d62
+Copying blob sha256:b1d8d853f539bba36491a8834aab6e9447040d85f06da3df83f9043d9fd5208d
+Copying blob sha256:775732ffa67fcf6fce56af133501770ae959cd12c1ea524e449f62e99a42d10f
+Copying config sha256:9eda3a1599206db0753a87c46cc52f3fa4ffc3e1aa34b85460172d4052215771
+Writing manifest to image destination
+--> 9eda3a159920
+[2/3] STEP 1/1: FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+Trying to pull docker.io/oven/bun@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73...
+Getting image source signatures
+Copying blob sha256:e18fef4fbdb850b673d32d9e76cf087c0330698fd449518e5c359e8d50309039
+Copying blob sha256:b914c2ada70b1c83f784d8af5d0d41e8a4d679a210ec792a2f771f4c3ef71797
+Copying blob sha256:7f50a08a25277c02b8dfc99818a21e12083215981e0aa03cb07cb74c9116f205
+Copying blob sha256:e87a721b36953f523e09591cdf0d0373b8a8c05a42c93498a811e74d9618c435
+Copying blob sha256:2e5ceeedb887e7521c2ce1ab4233f8005c78c890c5265f6ed2bca5faeec3c1bd
+Copying blob sha256:8bf5abf28be4fdf35a434be7404f5e2a81efa7258775433c666676a539326508
+Copying blob sha256:fdef7c37ea21963bd8d543ff3f6858da9bdf689c13e1a1e28a040f1ebb2cf671
+Copying config sha256:90f0e10cdab296ad6e2fe4261e0fffb4f9451a8ae12897a0667fa52acc44127b
+Writing manifest to image destination
+--> 90f0e10cdab2
+[3/3] STEP 1/17: FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+Resolved "debian" as an alias (/etc/containers/registries.conf.d/000-shortnames.conf)
+Trying to pull docker.io/library/debian@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a...
+Getting image source signatures
+Copying blob sha256:e4fb5f1cd4d4ee56da574ef5ed88a5c74f100ba98caacf6c5ef26cee66525179
+Copying config sha256:3a548dd93f88facc58fc334c4bc004bd37f9e49b0253eab1fcad740f4e1798ca
+Writing manifest to image destination
+[3/3] STEP 2/17: ENV DEBIAN_FRONTEND=noninteractive
+--> 70caca976bac
+[3/3] STEP 3/17: RUN apt-get update  && apt-get install -y --no-install-recommends         linux-image-cloud-arm64         kmod         ca-certificates         curl         git         openssh-client         tmux         ncurses-term  && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)"       ge 20250419+deb13u1       || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; }  && rm -rf /var/lib/apt/lists/*
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:4 http://deb.debian.org/debian trixie/main arm64 Packages [9614 kB]
+Get:5 http://deb.debian.org/debian trixie-updates/main arm64 Packages [720 B]
+Get:6 http://deb.debian.org/debian-security trixie-security/main arm64 Packages [271 kB]
+Fetched 10.1 MB in 3s (3842 kB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  adduser cpio dracut-install git-man initramfs-tools initramfs-tools-bin
+  initramfs-tools-core klibc-utils libapparmor1 libbrotli1 libcbor0.10
+  libcom-err2 libcurl3t64-gnutls libcurl4t64 libedit2 liberror-perl
+  libevent-core-2.1-7t64 libexpat1 libffi8 libfido2-1 libgdbm-compat4t64
+  libgdbm6t64 libgnutls30t64 libgssapi-krb5-2 libidn2-0 libjemalloc2
+  libk5crypto3 libkeyutils1 libklibc libkmod2 libkrb5-3 libkrb5support0
+  libldap2 libnghttp2-14 libnghttp3-9 libngtcp2-16 libngtcp2-crypto-gnutls8
+  libp11-kit0 libperl5.40 libpsl5t64 librtmp1 libsasl2-2 libsasl2-modules-db
+  libssh2-1t64 libssl3t64 libsystemd-shared libsystemd0 libtasn1-6 libudev1
+  libunistring5 linux-base linux-image-6.12.113+deb13-cloud-arm64 logsave
+  openssl openssl-provider-legacy perl perl-base perl-modules-5.40 systemd
+  udev
+Suggested packages:
+  liblocale-gettext-perl cron quota libarchive-dev gettext-base git-doc
+  git-email git-gui gitk gitweb git-cvs git-mediawiki git-svn bash-completion
+  gdbm-l10n gnutls-bin krb5-doc krb5-user sensible-utils libarchive13t64
+  libbpf1 libcryptsetup12 libdw1t64 libelf1t64 libgcrypt20 libip4tc2
+  libpwquality1 libqrencode4 libtss2-rc0t64 firmware-linux-free linux-doc-6.12
+  debian-kernel-handbook keychain libpam-ssh monkeysphere ssh-askpass perl-doc
+  libterm-readline-gnu-perl | libterm-readline-perl-perl make
+  libtap-harness-archive-perl systemd-container systemd-homed systemd-userdbd
+  systemd-boot systemd-resolved systemd-repart libtss2-tcti-device0 polkitd
+Recommended packages:
+  bash-completion patch less zstd busybox | busybox-static krb5-locales
+  libldap-common publicsuffix libsasl2-modules apparmor xauth netbase
+  default-dbus-system-bus | dbus-system-bus linux-sysctl-defaults
+  systemd-timesyncd | time-daemon systemd-cryptsetup
+The following NEW packages will be installed:
+  adduser ca-certificates cpio curl dracut-install git git-man initramfs-tools
+  initramfs-tools-bin initramfs-tools-core klibc-utils kmod libapparmor1
+  libbrotli1 libcbor0.10 libcom-err2 libcurl3t64-gnutls libcurl4t64 libedit2
+  liberror-perl libevent-core-2.1-7t64 libexpat1 libffi8 libfido2-1
+  libgdbm-compat4t64 libgdbm6t64 libgnutls30t64 libgssapi-krb5-2 libidn2-0
+  libjemalloc2 libk5crypto3 libkeyutils1 libklibc libkmod2 libkrb5-3
+  libkrb5support0 libldap2 libnghttp2-14 libnghttp3-9 libngtcp2-16
+  libngtcp2-crypto-gnutls8 libp11-kit0 libperl5.40 libpsl5t64 librtmp1
+  libsasl2-2 libsasl2-modules-db libssh2-1t64 libsystemd-shared libtasn1-6
+  libunistring5 linux-base linux-image-6.12.113+deb13-cloud-arm64
+  linux-image-cloud-arm64 logsave ncurses-term openssh-client openssl perl
+  perl-modules-5.40 systemd tmux udev
+The following packages will be upgraded:
+  libssl3t64 libsystemd0 libudev1 openssl-provider-legacy perl-base
+5 upgraded, 63 newly installed, 0 to remove and 22 not upgraded.
+Need to get 68.5 MB of archives.
+After this operation, 250 MB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main arm64 perl-base arm64 5.40.1-6+deb13u1 [1529 kB]
+Get:2 http://deb.debian.org/debian-security trixie-security/main arm64 openssl-provider-legacy arm64 3.5.7-1~deb13u3 [314 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security/main arm64 libssl3t64 arm64 3.5.7-1~deb13u3 [2770 kB]
+Get:4 http://deb.debian.org/debian trixie/main arm64 libsystemd-shared arm64 257.13-1~deb13u1 [1922 kB]
+Get:5 http://deb.debian.org/debian trixie/main arm64 libapparmor1 arm64 4.1.0-1 [42.9 kB]
+Get:6 http://deb.debian.org/debian trixie/main arm64 libsystemd0 arm64 257.13-1~deb13u1 [422 kB]
+Get:7 http://deb.debian.org/debian trixie/main arm64 systemd arm64 257.13-1~deb13u1 [2921 kB]
+Get:8 http://deb.debian.org/debian-security trixie-security/main arm64 libexpat1 arm64 2.9.0-1~deb13u1 [114 kB]
+Get:9 http://deb.debian.org/debian trixie/main arm64 linux-base all 4.12.1 [25.5 kB]
+Get:10 http://deb.debian.org/debian trixie/main arm64 libkmod2 arm64 34.2-2 [59.7 kB]
+Get:11 http://deb.debian.org/debian trixie/main arm64 kmod arm64 34.2-2 [90.3 kB]
+Get:12 http://deb.debian.org/debian trixie/main arm64 cpio arm64 2.15+dfsg-2 [247 kB]
+Get:13 http://deb.debian.org/debian trixie/main arm64 dracut-install arm64 106-6 [35.9 kB]
+Get:14 http://deb.debian.org/debian trixie/main arm64 initramfs-tools-bin arm64 0.148.4 [17.4 kB]
+Get:15 http://deb.debian.org/debian trixie/main arm64 libklibc arm64 2.0.14-1 [46.7 kB]
+Get:16 http://deb.debian.org/debian trixie/main arm64 klibc-utils arm64 2.0.14-1 [102 kB]
+Get:17 http://deb.debian.org/debian trixie/main arm64 logsave arm64 1.47.2-3+b12 [24.8 kB]
+Get:18 http://deb.debian.org/debian trixie/main arm64 libudev1 arm64 257.13-1~deb13u1 [145 kB]
+Get:19 http://deb.debian.org/debian trixie/main arm64 udev arm64 257.13-1~deb13u1 [1397 kB]
+Get:20 http://deb.debian.org/debian trixie/main arm64 initramfs-tools-core all 0.148.4 [50.7 kB]
+Get:21 http://deb.debian.org/debian trixie/main arm64 initramfs-tools all 0.148.4 [17.4 kB]
+Get:22 http://deb.debian.org/debian-security trixie-security/main arm64 linux-image-6.12.113+deb13-cloud-arm64 arm64 6.12.113-1 [28.3 MB]
+Get:23 http://deb.debian.org/debian trixie/main arm64 adduser all 3.152 [191 kB]
+Get:24 http://deb.debian.org/debian-security trixie-security/main arm64 openssl arm64 3.5.7-1~deb13u3 [1473 kB]
+Get:25 http://deb.debian.org/debian-security trixie-security/main arm64 ca-certificates all 20250419+deb13u1 [161 kB]
+Get:26 http://deb.debian.org/debian trixie/main arm64 ncurses-term all 6.5+20250216-2 [518 kB]
+Get:27 http://deb.debian.org/debian trixie/main arm64 libedit2 arm64 3.1-20250104-1 [89.3 kB]
+Get:28 http://deb.debian.org/debian trixie/main arm64 libcbor0.10 arm64 0.10.2-2 [27.4 kB]
+Get:29 http://deb.debian.org/debian trixie/main arm64 libfido2-1 arm64 1.15.0-1+b1 [74.3 kB]
+Get:30 http://deb.debian.org/debian trixie/main arm64 libkrb5support0 arm64 1.21.3-5+deb13u1 [32.5 kB]
+Get:31 http://deb.debian.org/debian trixie/main arm64 libcom-err2 arm64 1.47.2-3+b12 [24.9 kB]
+Get:32 http://deb.debian.org/debian trixie/main arm64 libk5crypto3 arm64 1.21.3-5+deb13u1 [81.4 kB]
+Get:33 http://deb.debian.org/debian trixie/main arm64 libkeyutils1 arm64 1.6.3-6 [9716 B]
+Get:34 http://deb.debian.org/debian trixie/main arm64 libkrb5-3 arm64 1.21.3-5+deb13u1 [308 kB]
+Get:35 http://deb.debian.org/debian trixie/main arm64 libgssapi-krb5-2 arm64 1.21.3-5+deb13u1 [128 kB]
+Get:36 http://deb.debian.org/debian trixie/main arm64 openssh-client arm64 1:10.0p1-7+deb13u4 [927 kB]
+Get:37 http://deb.debian.org/debian trixie/main arm64 perl-modules-5.40 all 5.40.1-6+deb13u1 [3014 kB]
+Get:38 http://deb.debian.org/debian trixie/main arm64 libgdbm6t64 arm64 1.24-2 [74.0 kB]
+Get:39 http://deb.debian.org/debian trixie/main arm64 libgdbm-compat4t64 arm64 1.24-2 [50.3 kB]
+Get:40 http://deb.debian.org/debian trixie/main arm64 libperl5.40 arm64 5.40.1-6+deb13u1 [4138 kB]
+Get:41 http://deb.debian.org/debian trixie/main arm64 perl arm64 5.40.1-6+deb13u1 [268 kB]
+Get:42 http://deb.debian.org/debian-security trixie-security/main arm64 libbrotli1 arm64 1.1.0-2+deb13u1 [294 kB]
+Get:43 http://deb.debian.org/debian trixie/main arm64 libunistring5 arm64 1.3-2 [453 kB]
+Get:44 http://deb.debian.org/debian trixie/main arm64 libidn2-0 arm64 2.3.8-2 [107 kB]
+Get:45 http://deb.debian.org/debian trixie/main arm64 libsasl2-modules-db arm64 2.1.28+dfsg1-9 [20.1 kB]
+Get:46 http://deb.debian.org/debian trixie/main arm64 libsasl2-2 arm64 2.1.28+dfsg1-9 [55.6 kB]
+Get:47 http://deb.debian.org/debian trixie/main arm64 libldap2 arm64 2.6.10+dfsg-1 [179 kB]
+Get:48 http://deb.debian.org/debian trixie/main arm64 libnghttp2-14 arm64 1.64.0-1.1+deb13u1 [71.6 kB]
+Get:49 http://deb.debian.org/debian trixie/main arm64 libnghttp3-9 arm64 1.8.0-1 [63.2 kB]
+Get:50 http://deb.debian.org/debian trixie/main arm64 libpsl5t64 arm64 0.21.2-1.1+b1 [57.1 kB]
+Get:51 http://deb.debian.org/debian trixie/main arm64 libffi8 arm64 3.4.8-2 [21.3 kB]
+Get:52 http://deb.debian.org/debian trixie/main arm64 libp11-kit0 arm64 0.25.5-3 [409 kB]
+Get:53 http://deb.debian.org/debian trixie/main arm64 libtasn1-6 arm64 4.20.0-2+deb13u1 [47.3 kB]
+Get:54 http://deb.debian.org/debian trixie/main arm64 libgnutls30t64 arm64 3.8.9-3+deb13u4 [1379 kB]
+Get:55 http://deb.debian.org/debian trixie/main arm64 librtmp1 arm64 2.4+20151223.gitfa8646d.1-2+b5 [56.8 kB]
+Get:56 http://deb.debian.org/debian trixie/main arm64 libssh2-1t64 arm64 1.11.1-1+deb13u2 [236 kB]
+Get:57 http://deb.debian.org/debian-security trixie-security/main arm64 libcurl4t64 arm64 8.14.1-2+deb13u7 [361 kB]
+Get:58 http://deb.debian.org/debian-security trixie-security/main arm64 curl arm64 8.14.1-2+deb13u7 [263 kB]
+Get:59 http://deb.debian.org/debian trixie/main arm64 libngtcp2-16 arm64 1.11.0-1+deb13u1 [121 kB]
+Get:60 http://deb.debian.org/debian trixie/main arm64 libngtcp2-crypto-gnutls8 arm64 1.11.0-1+deb13u1 [28.4 kB]
+Get:61 http://deb.debian.org/debian-security trixie-security/main arm64 libcurl3t64-gnutls arm64 8.14.1-2+deb13u7 [354 kB]
+Get:62 http://deb.debian.org/debian trixie/main arm64 liberror-perl all 0.17030-1 [26.9 kB]
+Get:63 http://deb.debian.org/debian trixie/main arm64 git-man all 1:2.47.3-0+deb13u1 [2205 kB]
+Get:64 http://deb.debian.org/debian trixie/main arm64 git arm64 1:2.47.3-0+deb13u1 [8666 kB]
+Get:65 http://deb.debian.org/debian-security trixie-security/main arm64 libevent-core-2.1-7t64 arm64 2.1.13-stable-1~deb13u1 [127 kB]
+Get:66 http://deb.debian.org/debian trixie/main arm64 libjemalloc2 arm64 5.3.0-3 [216 kB]
+Get:67 http://deb.debian.org/debian-security trixie-security/main arm64 linux-image-cloud-arm64 arm64 6.12.113-1 [1456 B]
+Get:68 http://deb.debian.org/debian trixie/main arm64 tmux arm64 3.5a-3 [455 kB]
+Preconfiguring packages ...
+Fetched 68.5 MB in 1s (67.9 MB/s)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+Preparing to unpack .../perl-base_5.40.1-6+deb13u1_arm64.deb ...
+Unpacking perl-base (5.40.1-6+deb13u1) over (5.40.1-6) ...
+Setting up perl-base (5.40.1-6+deb13u1) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+Preparing to unpack .../openssl-provider-legacy_3.5.7-1~deb13u3_arm64.deb ...
+Unpacking openssl-provider-legacy (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+Setting up openssl-provider-legacy (3.5.7-1~deb13u3) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+Preparing to unpack .../libssl3t64_3.5.7-1~deb13u3_arm64.deb ...
+Unpacking libssl3t64:arm64 (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+Setting up libssl3t64:arm64 (3.5.7-1~deb13u3) ...
+Selecting previously unselected package libsystemd-shared:arm64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+Preparing to unpack .../libsystemd-shared_257.13-1~deb13u1_arm64.deb ...
+Unpacking libsystemd-shared:arm64 (257.13-1~deb13u1) ...
+Selecting previously unselected package libapparmor1:arm64.
+Preparing to unpack .../libapparmor1_4.1.0-1_arm64.deb ...
+Unpacking libapparmor1:arm64 (4.1.0-1) ...
+Preparing to unpack .../libsystemd0_257.13-1~deb13u1_arm64.deb ...
+Unpacking libsystemd0:arm64 (257.13-1~deb13u1) over (257.9-1~deb13u1) ...
+Setting up libsystemd0:arm64 (257.13-1~deb13u1) ...
+Setting up libsystemd-shared:arm64 (257.13-1~deb13u1) ...
+Selecting previously unselected package systemd.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4947 files and directories currently installed.)
+Preparing to unpack .../00-systemd_257.13-1~deb13u1_arm64.deb ...
+Unpacking systemd (257.13-1~deb13u1) ...
+Selecting previously unselected package libexpat1:arm64.
+Preparing to unpack .../01-libexpat1_2.9.0-1~deb13u1_arm64.deb ...
+Unpacking libexpat1:arm64 (2.9.0-1~deb13u1) ...
+Selecting previously unselected package linux-base.
+Preparing to unpack .../02-linux-base_4.12.1_all.deb ...
+Unpacking linux-base (4.12.1) ...
+Selecting previously unselected package libkmod2:arm64.
+Preparing to unpack .../03-libkmod2_34.2-2_arm64.deb ...
+Unpacking libkmod2:arm64 (34.2-2) ...
+Selecting previously unselected package kmod.
+Preparing to unpack .../04-kmod_34.2-2_arm64.deb ...
+Unpacking kmod (34.2-2) ...
+Selecting previously unselected package cpio.
+Preparing to unpack .../05-cpio_2.15+dfsg-2_arm64.deb ...
+Unpacking cpio (2.15+dfsg-2) ...
+Selecting previously unselected package dracut-install.
+Preparing to unpack .../06-dracut-install_106-6_arm64.deb ...
+Unpacking dracut-install (106-6) ...
+Selecting previously unselected package initramfs-tools-bin.
+Preparing to unpack .../07-initramfs-tools-bin_0.148.4_arm64.deb ...
+Unpacking initramfs-tools-bin (0.148.4) ...
+Selecting previously unselected package libklibc:arm64.
+Preparing to unpack .../08-libklibc_2.0.14-1_arm64.deb ...
+Unpacking libklibc:arm64 (2.0.14-1) ...
+Selecting previously unselected package klibc-utils.
+Preparing to unpack .../09-klibc-utils_2.0.14-1_arm64.deb ...
+Unpacking klibc-utils (2.0.14-1) ...
+Selecting previously unselected package logsave.
+Preparing to unpack .../10-logsave_1.47.2-3+b12_arm64.deb ...
+Unpacking logsave (1.47.2-3+b12) ...
+Preparing to unpack .../11-libudev1_257.13-1~deb13u1_arm64.deb ...
+Unpacking libudev1:arm64 (257.13-1~deb13u1) over (257.9-1~deb13u1) ...
+Setting up libudev1:arm64 (257.13-1~deb13u1) ...
+Selecting previously unselected package udev.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6064 files and directories currently installed.)
+Preparing to unpack .../udev_257.13-1~deb13u1_arm64.deb ...
+Unpacking udev (257.13-1~deb13u1) ...
+Selecting previously unselected package initramfs-tools-core.
+Preparing to unpack .../initramfs-tools-core_0.148.4_all.deb ...
+Unpacking initramfs-tools-core (0.148.4) ...
+Selecting previously unselected package initramfs-tools.
+Preparing to unpack .../initramfs-tools_0.148.4_all.deb ...
+Unpacking initramfs-tools (0.148.4) ...
+Setting up linux-base (4.12.1) ...
+Selecting previously unselected package linux-image-6.12.113+deb13-cloud-arm64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6261 files and directories currently installed.)
+Preparing to unpack .../linux-image-6.12.113+deb13-cloud-arm64_6.12.113-1_arm64.deb ...
+Unpacking linux-image-6.12.113+deb13-cloud-arm64 (6.12.113-1) ...
+Selecting previously unselected package adduser.
+Preparing to unpack .../archives/adduser_3.152_all.deb ...
+Unpacking adduser (3.152) ...
+Setting up adduser (3.152) ...
+Selecting previously unselected package openssl.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 8005 files and directories currently installed.)
+Preparing to unpack .../00-openssl_3.5.7-1~deb13u3_arm64.deb ...
+Unpacking openssl (3.5.7-1~deb13u3) ...
+Selecting previously unselected package ca-certificates.
+Preparing to unpack .../01-ca-certificates_20250419+deb13u1_all.deb ...
+Unpacking ca-certificates (20250419+deb13u1) ...
+Selecting previously unselected package ncurses-term.
+Preparing to unpack .../02-ncurses-term_6.5+20250216-2_all.deb ...
+Unpacking ncurses-term (6.5+20250216-2) ...
+Selecting previously unselected package libedit2:arm64.
+Preparing to unpack .../03-libedit2_3.1-20250104-1_arm64.deb ...
+Unpacking libedit2:arm64 (3.1-20250104-1) ...
+Selecting previously unselected package libcbor0.10:arm64.
+Preparing to unpack .../04-libcbor0.10_0.10.2-2_arm64.deb ...
+Unpacking libcbor0.10:arm64 (0.10.2-2) ...
+Selecting previously unselected package libfido2-1:arm64.
+Preparing to unpack .../05-libfido2-1_1.15.0-1+b1_arm64.deb ...
+Unpacking libfido2-1:arm64 (1.15.0-1+b1) ...
+Selecting previously unselected package libkrb5support0:arm64.
+Preparing to unpack .../06-libkrb5support0_1.21.3-5+deb13u1_arm64.deb ...
+Unpacking libkrb5support0:arm64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libcom-err2:arm64.
+Preparing to unpack .../07-libcom-err2_1.47.2-3+b12_arm64.deb ...
+Unpacking libcom-err2:arm64 (1.47.2-3+b12) ...
+Selecting previously unselected package libk5crypto3:arm64.
+Preparing to unpack .../08-libk5crypto3_1.21.3-5+deb13u1_arm64.deb ...
+Unpacking libk5crypto3:arm64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libkeyutils1:arm64.
+Preparing to unpack .../09-libkeyutils1_1.6.3-6_arm64.deb ...
+Unpacking libkeyutils1:arm64 (1.6.3-6) ...
+Selecting previously unselected package libkrb5-3:arm64.
+Preparing to unpack .../10-libkrb5-3_1.21.3-5+deb13u1_arm64.deb ...
+Unpacking libkrb5-3:arm64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package libgssapi-krb5-2:arm64.
+Preparing to unpack .../11-libgssapi-krb5-2_1.21.3-5+deb13u1_arm64.deb ...
+Unpacking libgssapi-krb5-2:arm64 (1.21.3-5+deb13u1) ...
+Selecting previously unselected package openssh-client.
+Preparing to unpack .../12-openssh-client_1%3a10.0p1-7+deb13u4_arm64.deb ...
+Unpacking openssh-client (1:10.0p1-7+deb13u4) ...
+Selecting previously unselected package perl-modules-5.40.
+Preparing to unpack .../13-perl-modules-5.40_5.40.1-6+deb13u1_all.deb ...
+Unpacking perl-modules-5.40 (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libgdbm6t64:arm64.
+Preparing to unpack .../14-libgdbm6t64_1.24-2_arm64.deb ...
+Unpacking libgdbm6t64:arm64 (1.24-2) ...
+Selecting previously unselected package libgdbm-compat4t64:arm64.
+Preparing to unpack .../15-libgdbm-compat4t64_1.24-2_arm64.deb ...
+Unpacking libgdbm-compat4t64:arm64 (1.24-2) ...
+Selecting previously unselected package libperl5.40:arm64.
+Preparing to unpack .../16-libperl5.40_5.40.1-6+deb13u1_arm64.deb ...
+Unpacking libperl5.40:arm64 (5.40.1-6+deb13u1) ...
+Selecting previously unselected package perl.
+Preparing to unpack .../17-perl_5.40.1-6+deb13u1_arm64.deb ...
+Unpacking perl (5.40.1-6+deb13u1) ...
+Selecting previously unselected package libbrotli1:arm64.
+Preparing to unpack .../18-libbrotli1_1.1.0-2+deb13u1_arm64.deb ...
+Unpacking libbrotli1:arm64 (1.1.0-2+deb13u1) ...
+Selecting previously unselected package libunistring5:arm64.
+Preparing to unpack .../19-libunistring5_1.3-2_arm64.deb ...
+Unpacking libunistring5:arm64 (1.3-2) ...
+Selecting previously unselected package libidn2-0:arm64.
+Preparing to unpack .../20-libidn2-0_2.3.8-2_arm64.deb ...
+Unpacking libidn2-0:arm64 (2.3.8-2) ...
+Selecting previously unselected package libsasl2-modules-db:arm64.
+Preparing to unpack .../21-libsasl2-modules-db_2.1.28+dfsg1-9_arm64.deb ...
+Unpacking libsasl2-modules-db:arm64 (2.1.28+dfsg1-9) ...
+Selecting previously unselected package libsasl2-2:arm64.
+Preparing to unpack .../22-libsasl2-2_2.1.28+dfsg1-9_arm64.deb ...
+Unpacking libsasl2-2:arm64 (2.1.28+dfsg1-9) ...
+Selecting previously unselected package libldap2:arm64.
+Preparing to unpack .../23-libldap2_2.6.10+dfsg-1_arm64.deb ...
+Unpacking libldap2:arm64 (2.6.10+dfsg-1) ...
+Selecting previously unselected package libnghttp2-14:arm64.
+Preparing to unpack .../24-libnghttp2-14_1.64.0-1.1+deb13u1_arm64.deb ...
+Unpacking libnghttp2-14:arm64 (1.64.0-1.1+deb13u1) ...
+Selecting previously unselected package libnghttp3-9:arm64.
+Preparing to unpack .../25-libnghttp3-9_1.8.0-1_arm64.deb ...
+Unpacking libnghttp3-9:arm64 (1.8.0-1) ...
+Selecting previously unselected package libpsl5t64:arm64.
+Preparing to unpack .../26-libpsl5t64_0.21.2-1.1+b1_arm64.deb ...
+Unpacking libpsl5t64:arm64 (0.21.2-1.1+b1) ...
+Selecting previously unselected package libffi8:arm64.
+Preparing to unpack .../27-libffi8_3.4.8-2_arm64.deb ...
+Unpacking libffi8:arm64 (3.4.8-2) ...
+Selecting previously unselected package libp11-kit0:arm64.
+Preparing to unpack .../28-libp11-kit0_0.25.5-3_arm64.deb ...
+Unpacking libp11-kit0:arm64 (0.25.5-3) ...
+Selecting previously unselected package libtasn1-6:arm64.
+Preparing to unpack .../29-libtasn1-6_4.20.0-2+deb13u1_arm64.deb ...
+Unpacking libtasn1-6:arm64 (4.20.0-2+deb13u1) ...
+Selecting previously unselected package libgnutls30t64:arm64.
+Preparing to unpack .../30-libgnutls30t64_3.8.9-3+deb13u4_arm64.deb ...
+Unpacking libgnutls30t64:arm64 (3.8.9-3+deb13u4) ...
+Selecting previously unselected package librtmp1:arm64.
+Preparing to unpack .../31-librtmp1_2.4+20151223.gitfa8646d.1-2+b5_arm64.deb ...
+Unpacking librtmp1:arm64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Selecting previously unselected package libssh2-1t64:arm64.
+Preparing to unpack .../32-libssh2-1t64_1.11.1-1+deb13u2_arm64.deb ...
+Unpacking libssh2-1t64:arm64 (1.11.1-1+deb13u2) ...
+Selecting previously unselected package libcurl4t64:arm64.
+Preparing to unpack .../33-libcurl4t64_8.14.1-2+deb13u7_arm64.deb ...
+Unpacking libcurl4t64:arm64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package curl.
+Preparing to unpack .../34-curl_8.14.1-2+deb13u7_arm64.deb ...
+Unpacking curl (8.14.1-2+deb13u7) ...
+Selecting previously unselected package libngtcp2-16:arm64.
+Preparing to unpack .../35-libngtcp2-16_1.11.0-1+deb13u1_arm64.deb ...
+Unpacking libngtcp2-16:arm64 (1.11.0-1+deb13u1) ...
+Selecting previously unselected package libngtcp2-crypto-gnutls8:arm64.
+Preparing to unpack .../36-libngtcp2-crypto-gnutls8_1.11.0-1+deb13u1_arm64.deb ...
+Unpacking libngtcp2-crypto-gnutls8:arm64 (1.11.0-1+deb13u1) ...
+Selecting previously unselected package libcurl3t64-gnutls:arm64.
+Preparing to unpack .../37-libcurl3t64-gnutls_8.14.1-2+deb13u7_arm64.deb ...
+Unpacking libcurl3t64-gnutls:arm64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package liberror-perl.
+Preparing to unpack .../38-liberror-perl_0.17030-1_all.deb ...
+Unpacking liberror-perl (0.17030-1) ...
+Selecting previously unselected package git-man.
+Preparing to unpack .../39-git-man_1%3a2.47.3-0+deb13u1_all.deb ...
+Unpacking git-man (1:2.47.3-0+deb13u1) ...
+Selecting previously unselected package git.
+Preparing to unpack .../40-git_1%3a2.47.3-0+deb13u1_arm64.deb ...
+Unpacking git (1:2.47.3-0+deb13u1) ...
+Selecting previously unselected package libevent-core-2.1-7t64:arm64.
+Preparing to unpack .../41-libevent-core-2.1-7t64_2.1.13-stable-1~deb13u1_arm64.deb ...
+Unpacking libevent-core-2.1-7t64:arm64 (2.1.13-stable-1~deb13u1) ...
+Selecting previously unselected package libjemalloc2:arm64.
+Preparing to unpack .../42-libjemalloc2_5.3.0-3_arm64.deb ...
+Unpacking libjemalloc2:arm64 (5.3.0-3) ...
+Selecting previously unselected package linux-image-cloud-arm64.
+Preparing to unpack .../43-linux-image-cloud-arm64_6.12.113-1_arm64.deb ...
+Unpacking linux-image-cloud-arm64 (6.12.113-1) ...
+Selecting previously unselected package tmux.
+Preparing to unpack .../44-tmux_3.5a-3_arm64.deb ...
+Unpacking tmux (3.5a-3) ...
+Setting up libexpat1:arm64 (2.9.0-1~deb13u1) ...
+Setting up cpio (2.15+dfsg-2) ...
+update-alternatives: using /usr/bin/mt-gnu to provide /usr/bin/mt (mt) in auto mode
+update-alternatives: warning: skip creation of /usr/share/man/man1/mt.1.gz because associated file /usr/share/man/man1/mt-gnu.1.gz (of link group mt) doesn't exist
+Setting up libkeyutils1:arm64 (1.6.3-6) ...
+Setting up libapparmor1:arm64 (4.1.0-1) ...
+Setting up libgdbm6t64:arm64 (1.24-2) ...
+Setting up libgdbm-compat4t64:arm64 (1.24-2) ...
+Setting up libcbor0.10:arm64 (0.10.2-2) ...
+Setting up libbrotli1:arm64 (1.1.0-2+deb13u1) ...
+Setting up libedit2:arm64 (3.1-20250104-1) ...
+Setting up libnghttp2-14:arm64 (1.64.0-1.1+deb13u1) ...
+Setting up systemd (257.13-1~deb13u1) ...
+Created symlink '/etc/systemd/system/getty.target.wants/getty@tty1.service' → '/usr/lib/systemd/system/getty@.service'.
+Created symlink '/etc/systemd/system/multi-user.target.wants/remote-fs.target' → '/usr/lib/systemd/system/remote-fs.target'.
+Created symlink '/etc/systemd/system/sysinit.target.wants/systemd-pstore.service' → '/usr/lib/systemd/system/systemd-pstore.service'.
+Initializing machine ID from random generator.
+Creating group 'systemd-journal' with GID 999.
+Creating group 'systemd-network' with GID 998.
+Creating user 'systemd-network' (systemd Network Management) with UID 998 and GID 998.
+/usr/lib/tmpfiles.d/legacy.conf:14: Duplicate line for path "/run/lock", ignoring.
+Setting up libcom-err2:arm64 (1.47.2-3+b12) ...
+Setting up libjemalloc2:arm64 (5.3.0-3) ...
+Setting up libkrb5support0:arm64 (1.21.3-5+deb13u1) ...
+Setting up libsasl2-modules-db:arm64 (2.1.28+dfsg1-9) ...
+Setting up libklibc:arm64 (2.0.14-1) ...
+Setting up libunistring5:arm64 (1.3-2) ...
+Setting up libk5crypto3:arm64 (1.21.3-5+deb13u1) ...
+Setting up logsave (1.47.2-3+b12) ...
+Setting up libsasl2-2:arm64 (2.1.28+dfsg1-9) ...
+Setting up libnghttp3-9:arm64 (1.8.0-1) ...
+Setting up libffi8:arm64 (3.4.8-2) ...
+Setting up perl-modules-5.40 (5.40.1-6+deb13u1) ...
+Setting up libtasn1-6:arm64 (4.20.0-2+deb13u1) ...
+Setting up git-man (1:2.47.3-0+deb13u1) ...
+Setting up libngtcp2-16:arm64 (1.11.0-1+deb13u1) ...
+Setting up libkrb5-3:arm64 (1.21.3-5+deb13u1) ...
+Setting up libevent-core-2.1-7t64:arm64 (2.1.13-stable-1~deb13u1) ...
+Setting up libssh2-1t64:arm64 (1.11.1-1+deb13u2) ...
+Setting up libfido2-1:arm64 (1.15.0-1+b1) ...
+Setting up klibc-utils (2.0.14-1) ...
+No diversion 'diversion of /usr/share/initramfs-tools/hooks/klibc to /usr/share/initramfs-tools/hooks/klibc^i-t by klibc-utils', none removed.
+Setting up openssl (3.5.7-1~deb13u3) ...
+Setting up tmux (3.5a-3) ...
+Setting up libldap2:arm64 (2.6.10+dfsg-1) ...
+Setting up libkmod2:arm64 (34.2-2) ...
+Setting up initramfs-tools-bin (0.148.4) ...
+Setting up ncurses-term (6.5+20250216-2) ...
+Setting up libidn2-0:arm64 (2.3.8-2) ...
+Setting up kmod (34.2-2) ...
+Setting up libperl5.40:arm64 (5.40.1-6+deb13u1) ...
+Setting up ca-certificates (20250419+deb13u1) ...
+Updating certificates in /etc/ssl/certs...
+148 added, 0 removed; done.
+Setting up perl (5.40.1-6+deb13u1) ...
+Setting up libp11-kit0:arm64 (0.25.5-3) ...
+Setting up libgssapi-krb5-2:arm64 (1.21.3-5+deb13u1) ...
+Setting up udev (257.13-1~deb13u1) ...
+Creating group 'input' with GID 997.
+Creating group 'sgx' with GID 996.
+Creating group 'clock' with GID 995.
+Creating group 'kvm' with GID 994.
+Creating group 'render' with GID 993.
+Setting up dracut-install (106-6) ...
+Setting up initramfs-tools-core (0.148.4) ...
+Setting up libgnutls30t64:arm64 (3.8.9-3+deb13u4) ...
+Setting up initramfs-tools (0.148.4) ...
+update-initramfs: deferring update (trigger activated)
+Setting up openssh-client (1:10.0p1-7+deb13u4) ...
+Created symlink '/etc/systemd/user/sockets.target.wants/ssh-agent.socket' → '/usr/lib/systemd/user/ssh-agent.socket'.
+Setting up libpsl5t64:arm64 (0.21.2-1.1+b1) ...
+Setting up liberror-perl (0.17030-1) ...
+Setting up librtmp1:arm64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Setting up linux-image-6.12.113+deb13-cloud-arm64 (6.12.113-1) ...
+I: /vmlinuz.old is now a symlink to boot/vmlinuz-6.12.113+deb13-cloud-arm64
+I: /initrd.img.old is now a symlink to boot/initrd.img-6.12.113+deb13-cloud-arm64
+I: /vmlinuz is now a symlink to boot/vmlinuz-6.12.113+deb13-cloud-arm64
+I: /initrd.img is now a symlink to boot/initrd.img-6.12.113+deb13-cloud-arm64
+/etc/kernel/postinst.d/initramfs-tools:
+update-initramfs: Generating /boot/initrd.img-6.12.113+deb13-cloud-arm64
+W: No zstd in /usr/bin:/sbin:/bin, using gzip
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/hyperv/hv_netvsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/hv/hv_vmbus.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vmxnet3/vmxnet3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vxlan/vxlan.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ipv4/udp_tunnel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ipv6/ip6_udp_tunnel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/geneve.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/macsec.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/virtio_net.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/core/failover.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/net_failover.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vrf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/xen-netfront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hisi_sas/hisi_sas_main.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_common.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_sas.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libsas/libsas.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hisi_sas/hisi_sas_v3_hw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/mpi3mr/mpi3mr.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hv_storvsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_fc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/iscsi_tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_iscsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libiscsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libiscsi_tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/sd_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/sr_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/cdrom/cdrom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/virtio_scsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/xen-scsifront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/aoe/aoe.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/null_blk/null_blk.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/configfs/configfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/loop.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/nbd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/rbd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/libcrc32c.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ceph/libceph.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/ublk_drv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/virtio_blk.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/xen-blkfront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-fc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-fabrics.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-rdma.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/iw_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/rdma_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/target/nvme-loop.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/target/nvmet.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libahci.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_ceva.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libahci_platform.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_dwc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_platform.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_seattle.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ata_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ata_piix.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/bus/mhi/host/mhi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/bus/mhi/host/mhi_pci_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/a53-pll.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/apcs-msm8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-cbf-8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-cpu-8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-rpm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/mfd/qcom_rpm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm8150.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-msm8998.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm8150.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpass-gfm-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpassaudiocc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscorecc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscorecc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/mmcc-msm8998.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/tcsrcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/clk-hi655x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-idio-16.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-regmap.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-mb86s7x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-pci-idio-16.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-pcie-idio-24.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-syscon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-thunderx.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-xgene-sb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/hwspinlock/qcom_hwspinlock.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/input/serio/hyperv-keyboard.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/input/serio/serio_raw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/icc-osm-l3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc8180x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/mfd/hi655x-pmic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/amazon/ena/ena.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/apm/xgene/xgene-enet.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/libphy.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/fwnode_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/fixed_phy.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/of_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/apm/xgene-v2/xgene-enet-v2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/google/gve/gve.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hnae.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hns_dsaf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hns_enet_drv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclge-common.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclge.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/mdio_devres.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hnae3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclgevf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hns3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hip04_eth.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hisi_femac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hix5hd2_gmac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/idpf/idpf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/libeth/libeth.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/ixgbevf/ixgbevf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx4/mlx4_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx4/mlx4_en.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pci/controller/pci-hyperv-intf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlxfw/mlxfw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/microsoft/mana/mana.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/pensando/ionic/ionic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/acpi_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-cavium.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-hisi-femac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-mux-mmioreg.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-mux.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-thunder.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/aquantia/aquantia.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/crc-itu-t.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/mscc/mscc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/adin.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/amd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm-phy-lib.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm-phy-ptp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm54140.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm87xx.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/broadcom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/cicada.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/cortina.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/davicom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83640.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83822.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83848.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83867.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83869.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83tc811.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83td510.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/et1011c.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/icplus.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/lxt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/marvell.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/marvell10g.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/micrel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/microchip.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/microchip_t1.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/motorcomm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/national.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/qsemi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/realtek.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/rockchip.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/smsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/ste10Xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/teranetics.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/uPD60620.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/vitesse.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pci/controller/pci-hyperv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/cadence/phy-cadence-torrent.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/hisilicon/phy-hi6220-usb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-apq8064-sata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-edp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-eusb2-repeater.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-ipq806x-sata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-pcie2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-combo.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-pcie-msm8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-pcie.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-usb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-usbc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qusb2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-snps-eusb2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-snps-femto-v2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/phy-xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sc7280-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sc8280xp-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm6115-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/reset/reboot-mode.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/reset/syscon-reboot-mode.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/supply/gpio-charger.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/reset/reset-qcom-pdc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/rtc/rtc-mt6397.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/icc-bwmon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/llcc-qcom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/ocmem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/qcom_gsbi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/qcom_stats.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/smem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/rmtfs_mem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/socinfo.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/arm_smc_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/dw_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/gpio_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/pretimeout_panic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/qcom-wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/sbsa_gwdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/softdog.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/sp805_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/wdat_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/xen_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/btrfs/btrfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/raid6/raid6_pq.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/arch/arm64/lib/xor-neon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/crypto/xor.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/crypto/blake2b_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ipvlan/ipvlan.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/isofs/isofs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/netconsole.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/netfs/netfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/sunrpc/sunrpc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs_common/grace.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/lockd/lockd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs_common/nfs_acl.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv4.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/dns_resolver/dns_resolver.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/squashfs/squashfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/udf/udf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/virtio/virtio_mmio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/xfs/xfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/hw/mlx4/mlx4_ib.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_uverbs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_akkZtL/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/hw/mlx5/mlx5_ib.ko.xz: Operation not supported
+Setting up libngtcp2-crypto-gnutls8:arm64 (1.11.0-1+deb13u1) ...
+Setting up libcurl4t64:arm64 (8.14.1-2+deb13u7) ...
+Setting up libcurl3t64-gnutls:arm64 (8.14.1-2+deb13u7) ...
+Setting up linux-image-cloud-arm64 (6.12.113-1) ...
+Setting up git (1:2.47.3-0+deb13u1) ...
+Setting up curl (8.14.1-2+deb13u7) ...
+Processing triggers for debianutils (5.23.2) ...
+Processing triggers for libc-bin (2.41-12+deb13u2) ...
+Processing triggers for ca-certificates (20250419+deb13u1) ...
+Updating certificates in /etc/ssl/certs...
+0 added, 0 removed; done.
+Running hooks in /etc/ca-certificates/update.d...
+done.
+Processing triggers for initramfs-tools (0.148.4) ...
+update-initramfs: Generating /boot/initrd.img-6.12.113+deb13-cloud-arm64
+W: No zstd in /usr/bin:/sbin:/bin, using gzip
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/hyperv/hv_netvsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/hv/hv_vmbus.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vmxnet3/vmxnet3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vxlan/vxlan.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ipv4/udp_tunnel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ipv6/ip6_udp_tunnel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/geneve.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/macsec.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/virtio_net.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/core/failover.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/net_failover.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vrf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/xen-netfront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hisi_sas/hisi_sas_main.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_common.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_sas.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libsas/libsas.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hisi_sas/hisi_sas_v3_hw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/mpi3mr/mpi3mr.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hv_storvsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_fc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/iscsi_tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_iscsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libiscsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libiscsi_tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/sd_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/sr_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/cdrom/cdrom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/virtio_scsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/xen-scsifront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/aoe/aoe.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/null_blk/null_blk.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/configfs/configfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/loop.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/nbd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/rbd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/libcrc32c.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ceph/libceph.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/ublk_drv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/virtio_blk.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/xen-blkfront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-fc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-fabrics.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-rdma.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/iw_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/rdma_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/target/nvme-loop.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/target/nvmet.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libahci.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_ceva.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libahci_platform.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_dwc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_platform.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_seattle.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ata_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ata_piix.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/bus/mhi/host/mhi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/bus/mhi/host/mhi_pci_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/a53-pll.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/apcs-msm8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-cbf-8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-cpu-8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-rpm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/mfd/qcom_rpm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm8150.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-msm8998.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm8150.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpass-gfm-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpassaudiocc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscorecc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscorecc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/mmcc-msm8998.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/tcsrcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/clk-hi655x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-idio-16.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-regmap.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-mb86s7x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-pci-idio-16.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-pcie-idio-24.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-syscon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-thunderx.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-xgene-sb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/hwspinlock/qcom_hwspinlock.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/input/serio/hyperv-keyboard.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/input/serio/serio_raw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/icc-osm-l3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc8180x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/mfd/hi655x-pmic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/amazon/ena/ena.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/apm/xgene/xgene-enet.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/libphy.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/fwnode_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/fixed_phy.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/of_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/apm/xgene-v2/xgene-enet-v2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/google/gve/gve.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hnae.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hns_dsaf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hns_enet_drv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclge-common.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclge.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/mdio_devres.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hnae3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclgevf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hns3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hip04_eth.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hisi_femac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hix5hd2_gmac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/idpf/idpf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/libeth/libeth.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/ixgbevf/ixgbevf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx4/mlx4_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx4/mlx4_en.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pci/controller/pci-hyperv-intf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlxfw/mlxfw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/microsoft/mana/mana.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/pensando/ionic/ionic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/acpi_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-cavium.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-hisi-femac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-mux-mmioreg.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-mux.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-thunder.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/aquantia/aquantia.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/crc-itu-t.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/mscc/mscc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/adin.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/amd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm-phy-lib.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm-phy-ptp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm54140.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm87xx.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/broadcom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/cicada.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/cortina.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/davicom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83640.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83822.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83848.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83867.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83869.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83tc811.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83td510.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/et1011c.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/icplus.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/lxt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/marvell.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/marvell10g.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/micrel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/microchip.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/microchip_t1.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/motorcomm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/national.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/qsemi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/realtek.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/rockchip.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/smsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/ste10Xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/teranetics.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/uPD60620.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/vitesse.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pci/controller/pci-hyperv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/cadence/phy-cadence-torrent.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/hisilicon/phy-hi6220-usb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-apq8064-sata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-edp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-eusb2-repeater.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-ipq806x-sata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-pcie2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-combo.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-pcie-msm8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-pcie.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-usb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-usbc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qusb2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-snps-eusb2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-snps-femto-v2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/phy-xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sc7280-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sc8280xp-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm6115-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/reset/reboot-mode.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/reset/syscon-reboot-mode.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/supply/gpio-charger.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/reset/reset-qcom-pdc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/rtc/rtc-mt6397.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/icc-bwmon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/llcc-qcom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/ocmem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/qcom_gsbi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/qcom_stats.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/smem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/rmtfs_mem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/socinfo.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/arm_smc_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/dw_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/gpio_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/pretimeout_panic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/qcom-wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/sbsa_gwdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/softdog.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/sp805_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/wdat_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/xen_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/btrfs/btrfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/raid6/raid6_pq.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/arch/arm64/lib/xor-neon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/crypto/xor.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/crypto/blake2b_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ipvlan/ipvlan.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/isofs/isofs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/netconsole.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/netfs/netfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/sunrpc/sunrpc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs_common/grace.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/lockd/lockd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs_common/nfs_acl.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv4.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/dns_resolver/dns_resolver.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/squashfs/squashfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/udf/udf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/virtio/virtio_mmio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/xfs/xfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/hw/mlx4/mlx4_ib.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_uverbs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_tmABaI/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/hw/mlx5/mlx5_ib.ko.xz: Operation not supported
+--> de3a5182e765
+[3/3] STEP 4/17: RUN ssh -V
+OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+--> 70b533f68b05
+[3/3] STEP 5/17: RUN tmux -V
+tmux 3.5a
+--> 38c50da66667
+[3/3] STEP 6/17: RUN printf 'Include /run/proxenos/ssh_config\n' > /etc/ssh/ssh_config.d/proxenos.conf
+--> de3429b4e0ca
+[3/3] STEP 7/17: COPY --from=node /usr/local/bin/node /usr/local/bin/node
+--> 6140c43e05ad
+[3/3] STEP 8/17: COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+--> b7f79dae9494
+[3/3] STEP 9/17: RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+--> 1e7fd0737506
+[3/3] STEP 10/17: COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+--> 4b97ecaa451a
+[3/3] STEP 11/17: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+--> 98f22a6046bc
+[3/3] STEP 12/17: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)
+guest-trust-check: ok (node 24.22.1, bun 1.4.2)
+--> aaa4a59546be
+[3/3] STEP 13/17: COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+--> 5b4a0382bd75
+[3/3] STEP 14/17: RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+--> f03acbde93e7
+[3/3] STEP 15/17: RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoint
+--> eff38afe4d79
+[3/3] STEP 16/17: RUN mkdir -p /workspace /scratch /harness
+--> 21c30dbb181b
+[3/3] STEP 17/17: RUN printf '%s\n'         '#!/bin/sh'         '# Proxenos init trampoline: load vsock + virtiofs modules, make the'         '# run-dir mountpoint in the initramfs /run tmpfs, then exec PID 1.'         'modprobe -q vsock'         'modprobe -q vmw_vsock_virtio_transport'         'modprobe -q virtiofs'         'mkdir -p /run/proxenos'         'exec /sbin/proxenos-agent-entrypoint "$@"'     > /sbin/proxenos-init  && chmod 0755 /sbin/proxenos-init
+[3/3] COMMIT proxenos-macos-guest-rootfs-3352880
+--> bc5b3becd708
+Successfully tagged localhost/proxenos-macos-guest-rootfs-3352880:latest
+bc5b3becd7088864d6d88f41777d32165a4d962bb165d3dc5cdda76af3d2221c
+[1/4] STEP 1/1: FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+--> 9eda3a159920
+[2/4] STEP 1/1: FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+--> 90f0e10cdab2
+[3/4] STEP 1/17: FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+[3/4] STEP 2/17: ENV DEBIAN_FRONTEND=noninteractive
+--> Using cache 70caca976bac3055e3698e6352d8b49936a20309caddfd01d54dfd20346b5888
+--> 70caca976bac
+[3/4] STEP 3/17: RUN apt-get update  && apt-get install -y --no-install-recommends         linux-image-cloud-arm64         kmod         ca-certificates         curl         git         openssh-client         tmux         ncurses-term  && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)"       ge 20250419+deb13u1       || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; }  && rm -rf /var/lib/apt/lists/*
+--> Using cache de3a5182e76549b959aee68eba9c87fb4dbb39ed05af7dfb4f5625ad348c35ab
+--> de3a5182e765
+[3/4] STEP 4/17: RUN ssh -V
+--> Using cache 70b533f68b05daf81869cf84356ebe5ee7268815837c6c76fe0729c59ea40769
+--> 70b533f68b05
+[3/4] STEP 5/17: RUN tmux -V
+--> Using cache 38c50da666671e1374019af0877ac1938dfe2561675e30ba8270ab30ee5e6d7e
+--> 38c50da66667
+[3/4] STEP 6/17: RUN printf 'Include /run/proxenos/ssh_config\n' > /etc/ssh/ssh_config.d/proxenos.conf
+--> Using cache de3429b4e0ca3c371f1ad2ab128bfaf21778fc9674d3946a830436e37ed560b0
+--> de3429b4e0ca
+[3/4] STEP 7/17: COPY --from=node /usr/local/bin/node /usr/local/bin/node
+--> Using cache 6140c43e05add97e09365061d654acc064fa8ca54c8068c277a1725591382c61
+--> 6140c43e05ad
+[3/4] STEP 8/17: COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+--> Using cache b7f79dae9494a7af44e3a8e54c2768ddc5b18c87a3a8f3d5669d2fe29582bde0
+--> b7f79dae9494
+[3/4] STEP 9/17: RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+--> Using cache 1e7fd0737506a29156ff6d4541a9d102c179852f02387f6cc945ec0f2661eb8e
+--> 1e7fd0737506
+[3/4] STEP 10/17: COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+--> Using cache 4b97ecaa451a002922cdf8021c93cbc0dde63c521d1c876c48d964dc06148e2d
+--> 4b97ecaa451a
+[3/4] STEP 11/17: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+--> Using cache 98f22a6046bc7285c4f6b04af032457ec8f62f16204b8046649924b37e7071c0
+--> 98f22a6046bc
+[3/4] STEP 12/17: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+--> Using cache aaa4a59546be3beeb56c06de67cb1458a7be56bf88f2e8249d12339884843886
+--> aaa4a59546be
+[3/4] STEP 13/17: COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+--> Using cache 5b4a0382bd75727c5a68d241b018949f947d6bff3dd02d65bb602013864f9c4a
+--> 5b4a0382bd75
+[3/4] STEP 14/17: RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+--> Using cache f03acbde93e718c3ef37c96003ec5f9b31114b71651e0fa0274677d0957b871c
+--> f03acbde93e7
+[3/4] STEP 15/17: RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoint
+--> Using cache eff38afe4d79ab5600ca385f312edd25c3934db4d23df08ab16e0266c32f270b
+--> eff38afe4d79
+[3/4] STEP 16/17: RUN mkdir -p /workspace /scratch /harness
+--> Using cache 21c30dbb181bbf9a595ea283df21c6323c050483004bd2f6cfb4c02110db16b8
+--> 21c30dbb181b
+[3/4] STEP 17/17: RUN printf '%s\n'         '#!/bin/sh'         '# Proxenos init trampoline: load vsock + virtiofs modules, make the'         '# run-dir mountpoint in the initramfs /run tmpfs, then exec PID 1.'         'modprobe -q vsock'         'modprobe -q vmw_vsock_virtio_transport'         'modprobe -q virtiofs'         'mkdir -p /run/proxenos'         'exec /sbin/proxenos-agent-entrypoint "$@"'     > /sbin/proxenos-init  && chmod 0755 /sbin/proxenos-init
+--> Using cache bc5b3becd7088864d6d88f41777d32165a4d962bb165d3dc5cdda76af3d2221c
+--> bc5b3becd708
+[4/4] STEP 1/2: FROM bc5b3becd7088864d6d88f41777d32165a4d962bb165d3dc5cdda76af3d2221c AS builder
+[4/4] STEP 2/2: RUN apt-get update  && apt-get install -y --no-install-recommends         e2fsprogs  && rm -rf /var/lib/apt/lists/*
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:4 http://deb.debian.org/debian trixie/main arm64 Packages [9614 kB]
+Get:5 http://deb.debian.org/debian trixie-updates/main arm64 Packages [720 B]
+Get:6 http://deb.debian.org/debian-security trixie-security/main arm64 Packages [271 kB]
+Fetched 10.1 MB in 3s (3931 kB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libext2fs2t64 libss2
+Suggested packages:
+  gpart parted fuse2fs e2fsck-static libarchive13t64
+Recommended packages:
+  e2fsprogs-l10n
+The following NEW packages will be installed:
+  e2fsprogs libext2fs2t64 libss2
+0 upgraded, 3 newly installed, 0 to remove and 22 not upgraded.
+Need to get 799 kB of archives.
+After this operation, 2902 kB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main arm64 libext2fs2t64 arm64 1.47.2-3+b12 [205 kB]
+Get:2 http://deb.debian.org/debian trixie/main arm64 libss2 arm64 1.47.2-3+b12 [29.4 kB]
+Get:3 http://deb.debian.org/debian trixie/main arm64 e2fsprogs arm64 1.47.2-3+b12 [565 kB]
+Fetched 799 kB in 0s (7489 kB/s)
+Selecting previously unselected package libext2fs2t64:arm64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 15102 files and directories currently installed.)
+Preparing to unpack .../libext2fs2t64_1.47.2-3+b12_arm64.deb ...
+Adding 'diversion of /lib/aarch64-linux-gnu/libe2p.so.2 to /lib/aarch64-linux-gnu/libe2p.so.2.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/aarch64-linux-gnu/libe2p.so.2.3 to /lib/aarch64-linux-gnu/libe2p.so.2.3.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/aarch64-linux-gnu/libext2fs.so.2 to /lib/aarch64-linux-gnu/libext2fs.so.2.usr-is-merged by libext2fs2t64'
+Adding 'diversion of /lib/aarch64-linux-gnu/libext2fs.so.2.4 to /lib/aarch64-linux-gnu/libext2fs.so.2.4.usr-is-merged by libext2fs2t64'
+Unpacking libext2fs2t64:arm64 (1.47.2-3+b12) ...
+Selecting previously unselected package libss2:arm64.
+Preparing to unpack .../libss2_1.47.2-3+b12_arm64.deb ...
+Unpacking libss2:arm64 (1.47.2-3+b12) ...
+Setting up libext2fs2t64:arm64 (1.47.2-3+b12) ...
+Setting up libss2:arm64 (1.47.2-3+b12) ...
+Selecting previously unselected package e2fsprogs.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 15125 files and directories currently installed.)
+Preparing to unpack .../e2fsprogs_1.47.2-3+b12_arm64.deb ...
+Unpacking e2fsprogs (1.47.2-3+b12) ...
+Setting up e2fsprogs (1.47.2-3+b12) ...
+update-initramfs: deferring update (trigger activated)
+Created symlink '/etc/systemd/system/timers.target.wants/e2scrub_all.timer' → '/usr/lib/systemd/system/e2scrub_all.timer'.
+Created symlink '/etc/systemd/system/multi-user.target.wants/e2scrub_reap.service' → '/usr/lib/systemd/system/e2scrub_reap.service'.
+Processing triggers for libc-bin (2.41-12+deb13u2) ...
+Processing triggers for initramfs-tools (0.148.4) ...
+update-initramfs: Generating /boot/initrd.img-6.12.113+deb13-cloud-arm64
+W: No zstd in /usr/bin:/sbin:/bin, using gzip
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/geneve.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ipv4/udp_tunnel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ipv6/ip6_udp_tunnel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/hyperv/hv_netvsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/hv/hv_vmbus.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/macsec.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/virtio_net.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/core/failover.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/net_failover.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vmxnet3/vmxnet3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vrf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/vxlan/vxlan.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/xen-netfront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hisi_sas/hisi_sas_main.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_common.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_sas.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libsas/libsas.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hisi_sas/hisi_sas_v3_hw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/hv_storvsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_fc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/iscsi_tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/scsi_transport_iscsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libiscsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/libiscsi_tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/mpi3mr/mpi3mr.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/sd_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/sr_mod.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/cdrom/cdrom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/virtio_scsi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/scsi/xen-scsifront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/aoe/aoe.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/loop.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/nbd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/null_blk/null_blk.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/configfs/configfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/rbd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/libcrc32c.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/ceph/libceph.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/ublk_drv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/virtio_blk.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/block/xen-blkfront.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-fc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-fabrics.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-rdma.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/iw_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/rdma_cm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/host/nvme-tcp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/target/nvme-loop.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/nvme/target/nvmet.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libahci.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_ceva.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/libahci_platform.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_dwc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_platform.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_seattle.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ahci_xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ata_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/ata/ata_piix.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/bus/mhi/host/mhi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/bus/mhi/host/mhi_pci_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/clk-hi655x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/a53-pll.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/apcs-msm8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/camcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-cbf-8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-cpu-8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/clk-rpm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/mfd/qcom_rpm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/dispcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm8150.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gcc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-msm8998.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm8150.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/gpucc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpass-gfm-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpassaudiocc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscorecc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/lpasscorecc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/mmcc-msm8998.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/tcsrcc-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sc7280.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sdm845.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/clk/qcom/videocc-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-idio-16.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-regmap.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-mb86s7x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-pci-idio-16.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-pcie-idio-24.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-syscon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-thunderx.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/gpio/gpio-xgene-sb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/hwspinlock/qcom_hwspinlock.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/input/serio/hyperv-keyboard.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/input/serio/serio_raw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/icc-osm-l3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc7180.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc8180x.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/interconnect/qcom/qnoc-sc8280xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/mfd/hi655x-pmic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/amazon/ena/ena.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/apm/xgene/xgene-enet.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/libphy.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/fwnode_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/fixed_phy.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/of_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/apm/xgene-v2/xgene-enet-v2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/google/gve/gve.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hip04_eth.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hisi_femac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hix5hd2_gmac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hnae.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hns_dsaf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns/hns_enet_drv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclge-common.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclge.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/mdio_devres.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hnae3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hclgevf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns3/hns3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/hisilicon/hns_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/idpf/idpf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/libeth/libeth.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/intel/ixgbevf/ixgbevf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx4/mlx4_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx4/mlx4_en.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pci/controller/pci-hyperv-intf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/mellanox/mlxfw/mlxfw.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/microsoft/mana/mana.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ethernet/pensando/ionic/ionic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/acpi_mdio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-cavium.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-hisi-femac.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-mux-mmioreg.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-mux.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/mdio/mdio-thunder.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/adin.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/amd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/aquantia/aquantia.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/crc-itu-t.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm-phy-lib.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm-phy-ptp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm54140.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/bcm87xx.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/broadcom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/cicada.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/cortina.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/davicom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83640.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83822.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83848.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83867.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83869.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83tc811.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/dp83td510.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/et1011c.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/icplus.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/lxt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/marvell.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/marvell10g.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/micrel.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/microchip.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/microchip_t1.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/motorcomm.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/mscc/mscc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/national.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/qsemi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/realtek.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/rockchip.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/smsc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/ste10Xp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/teranetics.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/uPD60620.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/phy/vitesse.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pci/controller/pci-hyperv.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/cadence/phy-cadence-torrent.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/hisilicon/phy-hi6220-usb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/phy-xgene.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-apq8064-sata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-edp.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-eusb2-repeater.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-ipq806x-sata.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-pcie2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-combo.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-pcie-msm8996.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-pcie.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-usb.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qmp-usbc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-qusb2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-snps-eusb2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/phy/qualcomm/phy-qcom-snps-femto-v2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-qcm2290.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sc7280-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sc8280xp-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm6115-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm6115.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-sm8250.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/pinctrl/qcom/pinctrl-x1e80100.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/reset/reboot-mode.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/reset/syscon-reboot-mode.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/power/supply/gpio-charger.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/reset/reset-qcom-pdc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/rtc/rtc-mt6397.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/icc-bwmon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/llcc-qcom.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/ocmem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/qcom_gsbi.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/qcom_stats.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/smem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/rmtfs_mem.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/soc/qcom/socinfo.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/arm_smc_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/dw_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/gpio_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/pretimeout_panic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/qcom-wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/sbsa_gwdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/softdog.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/sp805_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/wdat_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/watchdog/xen_wdt.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/btrfs/btrfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/lib/raid6/raid6_pq.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/arch/arm64/lib/xor-neon.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/crypto/xor.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/crypto/blake2b_generic.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/ipvlan/ipvlan.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/isofs/isofs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/net/netconsole.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/netfs/netfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/sunrpc/sunrpc.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs_common/grace.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/lockd/lockd.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv2.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv3.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs_common/nfs_acl.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/nfs/nfsv4.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/net/dns_resolver/dns_resolver.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/squashfs/squashfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/udf/udf.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/virtio/virtio_mmio.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/fs/xfs/xfs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/hw/mlx4/mlx4_ib.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/core/ib_uverbs.ko.xz: Operation not supported
+dracut-install: Failed to copy xattr /var/tmp/mkinitramfs_84sclh/lib/modules/6.12.113+deb13-cloud-arm64/kernel/drivers/infiniband/hw/mlx5/mlx5_ib.ko.xz: Operation not supported
+[4/4] COMMIT proxenos-macos-guest-builder-3352880
+--> 498ae8c0a904
+Successfully tagged localhost/proxenos-macos-guest-builder-3352880:latest
+498ae8c0a904d813ee6796f74454227813e1a1e0b55ddc21d59ca8ef246cdf46
+build-macos-guest:   done (151s)
+build-macos-guest: [3/7] staging rootfs + kernel + initrd into Docker volume
+build-macos-guest:   vmlinuz=30M initrd=17M rootfs=506922KB (1s)
+build-macos-guest: [4/7] mkfs.ext4 -d (rootfs 506922KB + 64MB = 573440KB)
+build-macos-guest:   done (4s)
+build-macos-guest: [5/7] tar (in container, → volume)
+build-macos-guest:   done (1s)
+build-macos-guest: [6/7] docker cp tar (~196MB) → host
+build-macos-guest:   done (0s)
+build-macos-guest: [7/7] zstd -19 --long=27 -T0 (host)
+build-macos-guest:   done (24s)
+build-macos-guest: ok (  File: "~/fleet/emudhra-s2/out-68161e46/arm64-podman/proxenos-macos-guest.tar.zst"
+    ID: f4a4898e84e59b4b Namelen: 255     Type: btrfs
+Block size: 4096       Fundamental block size: 4096
+Blocks: Total: 487696384  Free: 54440752   Available: 53596928
+Inodes: Total: 0          Free: 0
+153799398 bytes, total 189s)

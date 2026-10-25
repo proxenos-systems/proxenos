@@ -1,0 +1,36 @@
+sandbox c5edfa2f-deaa-4ac0-9b82-03c15edcb5b3 kind native_macos_vm all_steps_ok True destroyed True
+== setup exit 0
+
+added 2 packages in 5s
+
+== step 1 exit=0 argv='uname -a; node --version; bun --version; command -v node bun'
+-- stdout
+Linux (none) 6.12.113+deb13-cloud-arm64 #1 SMP Debian 6.12.113-1 (2026-10-15) aarch64 GNU/Linux
+v24.22.1
+1.4.2
+/usr/local/bin/node
+
+-- stderr
+
+== step 2 exit=0 argv='dpkg-query -W -f "\\${Package} \\${Version}\\n" ca-certificates; grep -n "^!" /etc/ca-certificates.conf; grep -c "BEGIN CERTIFICATE" /etc/ssl/certs/ca-certificates.crt'
+-- stdout
+ca-certificates 20250419+deb13u1
+148
+
+-- stderr
+
+== step 3 exit=0 argv='sh /workspace/guest-trust-check.sh; echo "check exit=$?"'
+-- stdout
+guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)
+guest-trust-check: ok (node 24.22.1, bun 1.4.2)
+check exit=0
+
+-- stderr
+
+== step 4 exit=0 argv='sh /workspace/control-bun-exception-1.4.3.sh; echo "control exit=$?"'
+-- stdout
+control exit=1
+
+-- stderr
+guest-trust-check: FAIL bun 1.4.2 bundled roots: distrusted emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)
+

@@ -23,7 +23,7 @@
 # runs everywhere" property the platform relies on.
 
 # ---- Stage 0: Node.js LTS donor ----
-FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 
 # ---- Stage 0b: Bun donor ----
 FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
@@ -59,6 +59,9 @@ RUN apt-get update \
         tmux \
         ncurses-term \
         e2fsprogs \
+ && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
+      ge 20250419+deb13u1 \
+      || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
  && rm -rf /var/lib/apt/lists/*
 
 # Git's SSH transport must be runnable in the packaged rootfs.
@@ -86,6 +89,16 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 # Bun runtime from the donor stage — a single binary.
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+
+# eMudhra distrust (CVE-2026-111943): fail the build if the system store,
+# Node's bundled roots or Bun's still trust a distrusted root (except G3 in
+# Bun 1.4.2, owed/release-readiness/t7/25), or if Node is below 24.22.1.
+# The script is shared by all four guest images; build.sh stages it into the
+# build context. The apt step above refuses a ca-certificates older than
+# 20250419+deb13u1 (DSA-6572-1), which also keeps a host from replaying an
+# apt layer cached before the fix.
+COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
 
 # The static-pie x86_64-musl entrypoint, staged into the build context by
 # build.sh from target/x86_64-unknown-linux-musl/release/.
