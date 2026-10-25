@@ -352,9 +352,11 @@ pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> boo
 /// owned by the supervisor task, which must `wait()` it — see
 /// `super::fc_supervisor_task`).
 pub(super) struct ActiveVm {
-    /// The VMM's persisted identity handle — `pid` (== its process
-    /// group; spawned `process_group(0)`) plus the `/proc` start-time
-    /// reconcile checks. `destroy` never signals or observes by it.
+    /// The VMM's identity handle — `pid` (== its process group; spawned
+    /// `process_group(0)`) plus the `/proc` start-time — as persisted in
+    /// the row's `backend_handle`, which is the copy reconcile checks.
+    /// `destroy` reads only its pid, for log lines; it never signals or
+    /// observes by it.
     handle: FcHandle,
     /// A pidfd for the VMM, opened at spawn while proxd still owned the
     /// un-`wait()`ed child. `destroy` signals and observes death through

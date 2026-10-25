@@ -2766,6 +2766,8 @@ async fn live_boot_handshake_exec_and_mac_stack() {
     // Counts processes (`/proc/<pid>`), not threads, on the booted VM.
     let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
     let vmm = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    // Parsed from `/proc/<pid>/stat`, not `getpgid`: the scan reaches kernel
+    // threads, whose pgrp is 0, and rustix debug-asserts a positive pgid.
     let pgrp_of = |pid: i32| -> Option<i32> {
         let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
         let after_comm = &stat[stat.iter().rposition(|&b| b == b')')? + 1..];
