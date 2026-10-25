@@ -7,8 +7,8 @@
 > coordinating session spot-checked each slice's headline citations
 > against the tree. The audit record is input, not evidence. It is the
 > operator's own record, kept outside the repo in their
-> `proxenos-adr-audit` folder on mac-dev (a README and four group files,
-> read at `3ccd586d`), and no retention is set for it. Every ruling written
+> `proxenos-adr-audit` folder on mac-dev (a README and four group files),
+> and no retention is set for it. Every ruling written
 > here carries its own citation (path, ADR or sha), so that it can be
 > checked from the tree without the record. Every verdict below is a
 > HYPOTHESIS until the operator rules on it.
@@ -71,52 +71,65 @@ provisional: they assume the mesh formats freeze at `1.0.0`.
 ### Q-b — what ADR 0005's partial supersession leaves standing (ruled 2026-10-25)
 
 **Ruling (operator, 2026-10-25, paraphrased):** a partial supersession,
-written the way the tree already writes one. ADR 0005 stays Accepted, and
-the commitments that still hold keep their original text.
+written the way the tree already writes one. Ruling 0's ADR carries a
+"Supersedes (in part): ADR 0005" header naming the sequencing, the
+zero-hosted clause and the pricing. ADR 0005 stays `Status: Accepted`, its
+still-true commitments keep their original text, and it gets an Amend text
+note in its body saying what was superseded and by which ADR. ADR 0006's
+clause "the v1.0 / v2.0 split stands" is amended in S1. The tracker grammar
+is unchanged: its ADR Status set has no partial form
+([`tools/tracker/README.md`](../../../tools/tracker/README.md)).
 
 ADR 0005's commitments, checked against the tree at `9338d8f7`:
 
 1. The sequencing (single-machine `1.0`, mesh in `2.0`): replaced.
    byzantion and gortyn shipped in `0.x`.
-2. "No hosted services of any kind": no longer true. The relay, the
-   coordinator and the entitlement service run under ADR 0028.
+2. "No hosted services of any kind": no longer true. The relays and the
+   entitlement service run under ADR 0028, and the coordinator under ADRs
+   0010 and 0020.
 3. No accounts: holds. ADR 0028's voucher binds the mesh root, with no
    account.
 4. No telemetry: holds. A grep of `crates/`, `app/` and `ios/` for
    telemetry, analytics, Sentry, PostHog and Mixpanel finds only local
    logging (the app: "no log file, no plugin, no telemetry",
-   `app/src-tauri/Cargo.toml`).
-   No Accepted ADR other than 0005 states it. ADR 0035, a Draft, repeats it
-   for the organization tier.
+   `app/src-tauri/Cargo.toml`). No Accepted ADR other than 0005 states it.
+   ADR 0035, a Draft, repeats it for the organization tier.
 5. Distribution: the signed, notarized DMG holds (Gate BETA's BETA-4 and
    Gate RELEASE's REL-5 in [README.md](README.md)). No Mac App Store also
-   holds (`.claude/rules/app-distribution.md`). Sparkle was replaced by the
-   app core's own updater, and the Homebrew Cask never shipped.
+   holds (`.claude/rules/app-distribution.md`). The Homebrew Cask is
+   authored but unpublished: `packaging/homebrew/` is pending-public, and
+   the root `README.md` says it lands at the public-release gate. This
+   README has no Cask item. Sparkle was replaced by the app core's own
+   updater.
 6. Pricing (single-machine free, mesh paid): replaced by ADR 0028's
    amendment (a free platform, paid relays).
 7. The backend order and the launch-harness set: stale.
 8. The foundation/phase-4 pause: still the fact.
+9. The broker's budget enforcement: replaced by ADR 0006 decision 2 (the
+   broker is capability-gated, not budget-gated).
+10. "v1.0 ships quietly", with public marketing waiting for the mesh:
+    overtaken. The first public release ships the mesh; whether that
+    release is `1.0.0` is Ruling 0's question.
+11. The later hosted layer designed from a clean sheet, self-hostable per
+    Amendment 03: not checked here. S1 classifies it.
 
 ADR 0028 changed #2 and #6, but its header supersedes part of ADR 0004,
-not 0005. Ruling 0's ADR records all three replacements against 0005.
-ADR 0006 already supersedes part of 0005 too, and its header clause "the
-v1.0 / v2.0 split stands" contradicts Ruling 0 under any outcome, so S1
-amends that clause.
+not 0005. ADR 0006 already supersedes part of 0005 (#9 among it), and its
+clause "the v1.0 / v2.0 split stands" no longer describes the as-built
+sequencing (#1).
 
-The tracker's ADR Status set has no partial form
-([`tools/tracker/README.md`](../../../tools/tracker/README.md)), and this
-PRD does not add one. **Proposed wording** (the operator words the ADR
-text when S1 writes it):
+**Proposed wording** (the operator words the ADR text when S1 writes it):
 
 - Ruling 0's ADR header: `Supersedes (in part): ADR 0005 — the sequencing,
   the zero-hosted clause and the pricing`. The tree uses three spellings
   of this header: "(in part)" in 0004, 0005 and 0006, "(partially)" in
   0026 and 0028, and "(on acceptance)" in 0015. The proposal takes "(in
-  part)", the majority.
-- ADR 0005 stays `Status: Accepted` and gets an Amend text note in its
-  body. The note names what Ruling 0's ADR supersedes (#1, #2, #6), what
-  stands (#3, #4, and #5's DMG and no-App-Store parts), and what is stale
-  (#5's Sparkle and Cask, #7).
+  part)", the majority. The proposal would record against 0005 all three
+  replacements, including the two that ADR 0028 made.
+- ADR 0005's body note names what Ruling 0's ADR supersedes (#1, #2, #6),
+  what ADR 0006 already replaced (#9), what stands (#3, #4, #5's DMG and
+  no-App-Store parts, #8), what is pending (#5's Cask), and what is stale
+  or overtaken (#5's Sparkle, #7, #10), with #11 as S1 classifies it.
 - The partial supersessions the Thesis counts have no such note on the
   earlier ADR. Adding them belongs to the STALE-TEXT batch.
 
@@ -160,14 +173,15 @@ may be ruled before W3 if a window allows, and W3 never waits for them.
 
 The checked facts behind it:
 
-- No ruling can change how W3 runs. Signed succession, where an old root
-  or a second signer hands authority to the new root, exists nowhere in
-  the tree (no hit for "succession" in `crates/` or `ios/`), and
-  `future/0063`, the YubiKey recovery-signer track, is Open. W3 is a fresh
-  root with new seat UUIDs whatever is ruled.
+- No mechanism a ruling could select exists yet. Signed succession,
+  where an old root or a second signer hands authority to the new root,
+  exists nowhere in the tree (no hit for "succession" in `crates/` or `ios/`), and
+  `future/0063`, the YubiKey recovery-signer track, is Open. So W3 is a
+  fresh root with new seat UUIDs.
 - Not checked, because it needs design work: whether a later succession
   design needs something committed in a root's genesis epoch. If it does,
-  a root made at W3 without it takes one more W3-shaped re-root.
+  a root made at W3 without it takes one more re-root later, at the cost
+  the next paragraph gives for when it happens.
 
 Until a public release, a re-root is a routine cost: it moves the house
 fleet, and one during the testing ring may still be acceptable. After a
@@ -186,13 +200,13 @@ REVISIT order.
   becomes Accepted, stays Draft with its byzantion reason written into the
   header, or becomes Deprecated.
 - ADR 0038 — Proposed, though its decision ships in the code. It becomes
-  Accepted, or the operator rules against it and the shipped code is
-  reverted: the Linux container tier stops being opt-in. That revert also
-  reverses the text that already asserts the decision: CLAUDE.md's
-  Sandboxing bullets, `invariants.md` (lines 1108, 2484 and 2962 at
+  Accepted, or the operator rules another outcome. One such outcome
+  reverts the shipped code, so the Linux container tier stops being
+  opt-in. That revert would also reverse the text that already asserts the
+  decision: CLAUDE.md's checklist bullets (§Sandboxing and §Backends, pools
+  & recipes), `invariants.md` (lines 1108, 2484 and 2962 at
   `9338d8f7`), the byzantion/phase-8 as-built lines marked "Superseded in
-  part by release-readiness T7f", and `owed/release-readiness/t7/13`. It
-  would be recorded as a reversal, not left as drift.
+  part by release-readiness T7f", and `owed/release-readiness/t7/13`.
 - ADR 0034 — its body says "Status stays Draft" under an Accepted
   header. This one is an Amend text fix.
 
@@ -206,7 +220,8 @@ a process-group kill over a per-VM cgroup kill. The code matches the full
 text. Every Firecracker kill signals the process group
 (`crates/proxenos-sandbox/src/backend/firecracker.rs`, `killpg_sigkill`).
 Reconcile and `destroy` first check the start time recorded at spawn
-(`killpg_if_identity_matches`). The calls without that check hold the
+(reconcile through `killpg_if_identity_matches`, `destroy` through the same
+check before its own kill). The calls without that check hold the
 child before it is reaped, so its PID cannot have been recycled. No owed
 item is filed. The proposal is an Amend text that narrows the headline to
 the native-Linux reconcile and names Firecracker's identity-checked
