@@ -1077,7 +1077,9 @@ comes first: what `1.0.0` freezes. The pre-1.0 doc's §1 rule, its own
 list of frozen surfaces, and `docs/versioning.md` disagree on whether the
 mesh formats freeze at `1.0.0`. The operator then rules each REVISIT and
 STALE-TEXT ADR (Keep, Re-open or Amend text), ADR 0022's and ADR 0038's
-statuses, and each Declined fate in an open-`future/` pass. D1 is open:
+statuses, and each Declined fate in an open-`future/` pass. ADRs 0014 and
+0030 do not gate W3 (ruled 2026-10-25, the T11 PRD's Q-a): they may be
+ruled before it if a window allows, and W3 never waits. D1 is open:
 whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 
 ## T12 — store-release (Gate RELEASE)

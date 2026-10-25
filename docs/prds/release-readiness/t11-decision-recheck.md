@@ -1,6 +1,7 @@
 # PRD: release-readiness T11 — the decision re-check
 
-> **Status:** PLANNED (2026-10-21). Nothing ruled. Written by an Opus 5.5
+> **Status:** PLANNED (2026-10-21). Two rulings taken 2026-10-25 (Q-a and
+> Q-b, below); nothing else ruled. Written by an Opus 5.5
 > session from a read-only audit of the 31 Accepted ADRs: four Opus 5.5
 > slices, run while `main` moved from `3ccd586d` to `9338d8f7`. The
 > coordinating session spot-checked each slice's headline citations
@@ -62,10 +63,62 @@ The repo contradicts itself:
 
 So it is undecided whether the mesh-cert format, the grant records, the
 voucher format and `proxenos/inference/1` freeze at `1.0.0`. Ruling 0 settles
-that question in a new ADR that supersedes ADR 0005's sequencing. The same
+that question in a new ADR that supersedes ADR 0005 in part (Q-b). The same
 PR corrects `versioning.md`, the pre-1.0 doc's §1 list, and CLAUDE.md's
 versioning bullet. Until Ruling 0 lands, the reversibility marks below are
 provisional: they assume the mesh formats freeze at `1.0.0`.
+
+### Q-b — what ADR 0005's partial supersession leaves standing (ruled 2026-10-25)
+
+**Ruling (operator, 2026-10-25, paraphrased):** a partial supersession,
+written the way the tree already writes one. ADR 0005 stays Accepted, and
+the commitments that still hold keep their original text.
+
+ADR 0005's commitments, checked against the tree at `9338d8f7`:
+
+1. The sequencing (single-machine `1.0`, mesh in `2.0`): replaced.
+   byzantion and gortyn shipped in `0.x`.
+2. "No hosted services of any kind": no longer true. The relay, the
+   coordinator and the entitlement service run under ADR 0028.
+3. No accounts: holds. ADR 0028's voucher binds the mesh root, with no
+   account.
+4. No telemetry: holds. A grep of `crates/`, `app/` and `ios/` for
+   telemetry, analytics, Sentry, PostHog and Mixpanel finds only local
+   logging (the app: "no log file, no plugin, no telemetry",
+   `app/src-tauri/Cargo.toml`).
+   No Accepted ADR other than 0005 states it. ADR 0035, a Draft, repeats it
+   for the organization tier.
+5. Distribution: the signed, notarized DMG holds (Gate BETA's BETA-4 and
+   Gate RELEASE's REL-5 in [README.md](README.md)). No Mac App Store also
+   holds (`.claude/rules/app-distribution.md`). Sparkle was replaced by the
+   app core's own updater, and the Homebrew Cask never shipped.
+6. Pricing (single-machine free, mesh paid): replaced by ADR 0028's
+   amendment (a free platform, paid relays).
+7. The backend order and the launch-harness set: stale.
+8. The foundation/phase-4 pause: still the fact.
+
+ADR 0028 changed #2 and #6, but its header supersedes part of ADR 0004,
+not 0005. Ruling 0's ADR records all three replacements against 0005.
+ADR 0006 already supersedes part of 0005 too, and its header clause "the
+v1.0 / v2.0 split stands" contradicts Ruling 0 under any outcome, so S1
+amends that clause.
+
+The tracker's ADR Status set has no partial form
+([`tools/tracker/README.md`](../../../tools/tracker/README.md)), and this
+PRD does not add one. **Proposed wording** (the operator words the ADR
+text when S1 writes it):
+
+- Ruling 0's ADR header: `Supersedes (in part): ADR 0005 — the sequencing,
+  the zero-hosted clause and the pricing`. The tree uses three spellings
+  of this header: "(in part)" in 0004, 0005 and 0006, "(partially)" in
+  0026 and 0028, and "(on acceptance)" in 0015. The proposal takes "(in
+  part)", the majority.
+- ADR 0005 stays `Status: Accepted` and gets an Amend text note in its
+  body. The note names what Ruling 0's ADR supersedes (#1, #2, #6), what
+  stands (#3, #4, and #5's DMG and no-App-Store parts), and what is stale
+  (#5's Sparkle and Cask, #7).
+- The partial supersessions the Thesis counts have no such note on the
+  earlier ADR. Adding them belongs to the STALE-TEXT batch.
 
 ### The per-ADR rulings
 
@@ -86,18 +139,39 @@ in the order below. The `Ruling:` slots fill in as the operator rules.
 - ADR 0026 — the mount record audit fields. Ruling: —
 - ADR 0028 — the voucher format, the tier enum, and the issuer key's
   custody. Ruling: —
-- ADR 0030 — the frequency of identity resets. Tied to ADR 0014.
-  Ruling: —
+- ADR 0030 — the frequency of identity resets. Tied to ADR 0014; not a
+  W3 gate (Q-a). Ruling: —
 - ADR 0034 — how narrow an allowance is. Ruling: —
 
 **REVISIT, two-way:**
 
-- ADR 0005 — settled by Ruling 0. Ruling: —
+- ADR 0005 — settled by Ruling 0, as a partial supersession (Q-b).
+  Ruling: —
 - ADR 0012 — its addendum's revisit trigger fired on 2026-09-30.
   Ruling: —
-- ADR 0014 — re-root frequency and signed succession, before W3.
-  Ruling: —
+- ADR 0014 — re-root frequency and signed succession. Not a W3 gate
+  (Q-a). Ruling: —
 - ADR 0020 — `serve_coordinator` against free meshes. Ruling: —
+
+### Q-a — do ADRs 0014 and 0030 gate W3? (ruled 2026-10-25)
+
+**Ruling (operator, 2026-10-25, paraphrased):** no. ADRs 0014 and 0030
+may be ruled before W3 if a window allows, and W3 never waits for them.
+
+The checked facts behind it:
+
+- No ruling can change how W3 runs. Signed succession, where an old root
+  or a second signer hands authority to the new root, exists nowhere in
+  the tree (no hit for "succession" in `crates/` or `ios/`), and
+  `future/0063`, the YubiKey recovery-signer track, is Open. W3 is a fresh
+  root with new seat UUIDs whatever is ruled.
+- Not checked, because it needs design work: whether a later succession
+  design needs something committed in a root's genesis epoch. If it does,
+  a root made at W3 without it takes one more W3-shaped re-root.
+
+Until a public release, a re-root is a routine cost: it moves the house
+fleet, and one during the testing ring may still be acceptable. After a
+public release, a re-root re-pairs users' meshes and becomes a real cost.
 
 **STALE-TEXT:** 0001 · 0003 · 0004 · 0006 · 0007 · 0008 · 0009 · 0013 ·
 0015 · 0016 · 0017 · 0027 · 0029. Ruled as one batch. The expected fate
@@ -187,7 +261,7 @@ this file or a merged doc change, and the merge commit pins it.
 
 | Session | Commits | Why the cut is there |
 |---|---|---|
-| S1 | Ruling 0: the ADR, plus the versioning, pre-1.0 and CLAUDE.md corrections | Everything after it depends on what freezes |
+| S1 | Ruling 0: the ADR, plus the versioning, pre-1.0 and CLAUDE.md corrections, ADR 0005's note and ADR 0006's clause (Q-b) | Everything after it depends on what freezes |
 | Operator window | Rulings on the one-way REVISIT ADRs, then the two-way ones, then the STALE-TEXT batch, then the status rulings | The rulings are the operator's; sessions only propose |
 | S2 | Each Amend text as one commit per ADR; each Re-open as a Draft ADR or a hoisted item; the `Ruling:` slots filled in | Applies rulings that are already made |
 | S3 | The `future/` pass: proposals by subsystem, then the ruled fates | Independent of S1 and S2 |
