@@ -2571,6 +2571,91 @@ registered in `results/evidence-registry.json`.)*
     default pipe (`owed/release-readiness/t7/12`; one run on 2026-10-20
     reached mjolnir's seat, disclosed there and in the record).
 
+*Close texts (2026-10-25, release-readiness/EmudhraGuest — the referenced
+form, as T9's block above: the items below are indexed by
+`results/EmudhraGuest.jsonl`, registered in `results/evidence-registry.json`.
+The guest-image half of the eMudhra distrust (PR #718; the proxd half was
+#712). The ids are the record's own, one per VM leg of the operator's merge
+gate (2026-10-21: merge only after all three). Every leg ran on #718's
+CI-accepted head `68161e46` (CI run 39729848923); the record's rev adds only
+this block, the transcripts and `docs/build/base-image.md`'s baselines. The
+image inputs at that head, the same in all four guests: the Node donor
+`node:24-trixie-slim@sha256:43b9ba11…` (Node 24.22.1), `ca-certificates
+20250419+deb13u1` from trixie-security (DSA-6572-1) behind a `dpkg
+--compare-versions` floor in each apt step, and `assets/guest-trust-check.sh`
+in each shipped stage. The trust-store claim itself is CI's (the check runs in
+every image build) and is no item here. "Operator" marks the operator's ruling
+(a dated paraphrase; the verbatim record is private). Transcripts:
+`transcripts/EmudhraGuest/` (ANSI and CR stripped; home paths shortened).)*
+
+- **EG-1 — the rebuilt Linux guests boot, serve exec and run the harness
+  setup on Node 24.22.1 on the Firecracker and container tiers (odin)** On
+  odin (x86_64, rootless podman), from a `git archive 68161e46` export under
+  `fleet-lock`: the Firecracker guest built by
+  `assets/firecracker-guest/build.sh` (archive `a1b47ff5…`; vmlinux
+  `d3ecb779…`, the pin; VMM v1.16.1) passed the sandbox crate's Firecracker
+  live tier, 14 of 14 (CI's filter), and the base image built by `build.rs`
+  from the tree (`233968ed…`) passed the sandbox and daemon suites with the
+  live tiers required, 991 of 991, the daemon's Firecracker-tier tests on that
+  guest among them. The Firecracker build logged `guest-trust-check: ok (node
+  24.22.1, bun 1.4.2)` after the Bun exception line
+  (`owed/release-readiness/t7/25`); the base image's `build.rs` output was not
+  kept, and its build succeeding is all that shows its check passed.
+  In-guest, through a scratch proxd's `recipe launch --exec` on each tier
+  (`native_linux_vm`, `native_linux`): the seeded claude-code recipe's setup
+  (`npm install -g @anthropic-ai/claude-code` through egress) exited 0,
+  `node --version` printed `v24.22.1`, and the head's
+  `assets/guest-trust-check.sh`, re-run in the guest, exited 0. The full gate
+  (`tools/fleet/remote-gate`, with the live-sandbox, landlock and
+  seccomp-probe requirements) PASSED on odin at the head, and CI's `linux`
+  lane booted CI's own Firecracker guest of the head (`b0a1086b…`; 3504
+  passed, the Firecracker live tier 14 of 14). An instrument error, kept and
+  not evidence: the first container launch used a state dir long enough to
+  overrun `sun_path` (`owed/release-readiness/t7/07`, already filed) and was
+  re-run with a shorter one.
+- **EG-2 — the rebuilt Windows guest boots on HCS, serves exec and runs Node
+  24.22.1 (mjolnir)** The Windows guest built on odin by
+  `assets/windows-guest/build.sh` from the head's tree (archive `2714a8f1…`,
+  rootdisk.vhdx `1b88978e…`; bzImage `e224dcfb…`, the pin; the build logged
+  the check's `ok` line) ran on mjolnir (Windows build 26300) from a `git
+  archive 68161e46` source tree. The stock HCS live tests, unmodified, passed
+  8 of 8 (`cargo test -p proxenos-sandbox --test integration
+  native_windows_vm`): the boot with its read-only rootdisk and writable
+  scratch, the workspace and read-only shares, the share-semantics matrix (git
+  clone, npm install, a node-run `.bin`), the per-exec wall clock and the
+  caller stop. Node's version and the in-guest check come from an uncommitted
+  scratch probe (operator, 2026-10-25, rr-emudhra-s3-1 (a)): the same tree plus
+  one appended test fn in that file (`transcripts/EmudhraGuest/hcs/probe.diff`),
+  which printed `v24.22.1` and ran the head's check script, delivered
+  read-only in the workspace, to exit 0. No CI build of this guest exists for
+  the head: `guest-image-windows` runs only on a `main` dispatch.
+- **EG-3 — the rebuilt macOS guest boots on AVF, serves exec and runs the
+  harness setup on Node 24.22.1, in a native build and an emulated arm64 build
+  (mac-dev)** On mac-dev (macOS 27.0.1, Apple Silicon), under the mac-dev
+  lock, twice (operator, 2026-10-25, rr-emudhra-s4-1 (b): AVF on both
+  images): run 1 on the guest `build.rs` built natively with Docker 29.9.2
+  (`4717583c…`), run 2 on the arm64 guest built under qemu on x86_64 odin
+  (`04391acd…`), embedded through `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`.
+  Each run: `scripts/gate.sh avf` PASSED, and its filter re-run with the
+  output kept passed 51 of 51 (`live_macos_recipe_launch_provisions_sandbox`
+  read `in-guest node v24.22.1`); in-guest, through a scratch proxd's `recipe launch --exec`
+  (`native_macos_vm`), the seeded claude-code setup exited 0, Node v24.22.1
+  and Bun 1.4.2 ran, `ca-certificates` was `20250419+deb13u1` with a
+  148-certificate bundle, and the head's check exited 0; the same script with
+  the Bun exception moved to `1.4.3` exited 1 on G3 in Bun's roots, so the
+  in-guest check can go red. How Debian's package distrusts, measured in both
+  guests: `/etc/ca-certificates.conf` holds no `!` line, and the AAA and G3
+  roots are ABSENT from `/usr/share/ca-certificates/mozilla/` (emSign C1, C3
+  and G1 remain). Run 1's build-time check was a Docker cache replay of an
+  earlier build of the same script; run 2's ran uncached. Deviation (operator,
+  2026-10-25, rr-emudhra-s2-1 (a)): run 2's image was built with rootless
+  podman 5.8.9 through a `docker` shim and Fedora's qemu-user-static 10.2.2,
+  with `build.sh`, its command line and CI's inputs unchanged, not with CI's
+  Docker and setup-qemu. No CI build of this guest exists for the head
+  (`guest-image-macos` runs only on a `main` dispatch), so the shipped build,
+  Docker under qemu on ubuntu-latest, stays unmeasured until the next `main`
+  dispatch or release.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

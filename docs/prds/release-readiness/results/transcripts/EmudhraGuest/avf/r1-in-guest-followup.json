@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "376b8dba-1847-4f6a-8e52-f7b41036d51f",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "724dc504-bff9-4048-9e38-21ec6d234012",
+    "network_policy_capability_id": "d05ebe1b-09c8-4ade-b9fb-81927b6a5c8b",
+    "sandbox_id": "d79339a8-a825-47d8-8eca-b8140a98b234",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "cHJveGVub3M6IHRoZSBoYXJuZXNzIGlzIGFscmVhZHkgaW5zdGFsbGVkOyBza2lwcGluZyB0aGUgaW5zdGFsbAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5412
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ls -la /etc/ca-certificates.conf; wc -l < /etc/ca-certificates.conf; grep -n \"AAA\\|emSign\" /etc/ca-certificates.conf; echo \"--- mozilla dir:\"; ls /usr/share/ca-certificates/mozilla | grep -i \"AAA\\|emSign\"; echo \"--- /etc/ssl/certs links:\"; ls /etc/ssl/certs | grep -i \"AAA\\|emSign\"; echo \"--- bun:\"; command -v bun; ls -la $(command -v bun 2>/dev/null || echo /nonexistent)"
+      ],
+      "ended_ns": 1792912628288784000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792912628271137000,
+      "stderr_base64": "",
+      "stdout_base64": "LXJ3LXItLXItLSAxIHJvb3Qgcm9vdCA2MzQ5IEphbiAgMSAgMTk3MCAvZXRjL2NhLWNlcnRpZmljYXRlcy5jb25mCjE1OQoxNTU6bW96aWxsYS9lbVNpZ25fRUNDX1Jvb3RfQ0FfLV9DMy5jcnQKMTU2Om1vemlsbGEvZW1TaWduX1Jvb3RfQ0FfLV9DMS5jcnQKMTU3Om1vemlsbGEvZW1TaWduX1Jvb3RfQ0FfLV9HMS5jcnQKLS0tIG1vemlsbGEgZGlyOgplbVNpZ25fRUNDX1Jvb3RfQ0FfLV9DMy5jcnQKZW1TaWduX1Jvb3RfQ0FfLV9DMS5jcnQKZW1TaWduX1Jvb3RfQ0FfLV9HMS5jcnQKLS0tIC9ldGMvc3NsL2NlcnRzIGxpbmtzOgo1ODYwYWFhNi4wCmVtU2lnbl9FQ0NfUm9vdF9DQV8tX0MzLnBlbQplbVNpZ25fUm9vdF9DQV8tX0MxLnBlbQplbVNpZ25fUm9vdF9DQV8tX0cxLnBlbQotLS0gYnVuOgovdXNyL2xvY2FsL2Jpbi9idW4KLXJ3eHIteHIteCAxIHJvb3Qgcm9vdCA3OTQyMDg3MiBKYW4gIDEgIDE5NzAgL3Vzci9sb2NhbC9iaW4vYnVuCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 16
+    }
+  ]
+}

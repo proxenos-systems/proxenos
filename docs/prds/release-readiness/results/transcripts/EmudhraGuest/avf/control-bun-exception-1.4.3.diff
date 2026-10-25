@@ -1,0 +1,4 @@
+47c47
+< const BUN_G3_EXCEPTION = "1.4.3";
+---
+> const BUN_G3_EXCEPTION = "1.4.2";

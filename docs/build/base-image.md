@@ -324,6 +324,60 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# release-readiness eMudhra distrust (2026-10-25) — the guest images of PR
+# #718 at its CI-accepted head `68161e46`: the Node donor 24.22.1
+# (`43b9ba11…`), ca-certificates 20250419+deb13u1 from trixie-security, and
+# assets/guest-trust-check.sh in every shipped stage (a failing check fails
+# the build). The Firecracker, Windows and emulated macOS builds logged
+# `guest-trust-check: ok (node 24.22.1, bun 1.4.2)`; the native macOS build
+# replayed a cached check layer, and the Linux rootfs's build.rs output was not
+# kept. Each was booted by a live leg of record results/EmudhraGuest.jsonl
+# (release-readiness PRD).
+#
+#   * Firecracker guest (proxenos-firecracker-guest.tar.zst) — the CI artifact
+#     of the head (`guest-image-firecracker`, run 39729848923; the guest that
+#     run's `linux` lane booted for its live tier):
+#       b0a1086b320f62bb4e2d3b0133739b6f079dfe936336a295e7b0aa857ebca65f
+#     120,943,483 bytes. vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the pin,
+#     unchanged. An Odin build of the head (podman; the odin legs booted it)
+#     differs, cross-host as T9 measured: archive
+#       a1b47ff5a050ca748081a79beed71edfa22f0d1821011b00b3586f9c0b468d6b
+#     120,948,940 bytes; rootdisk.ext4
+#       2c52e33861c6797e68c9769f2a0478338d897aded1fe2b78c0a16e8d0c306433
+#
+#   * Windows HCS guest (proxenos-windows-guest.tar.zst) — built on x86_64
+#     Odin by a standalone build.sh run from the head's tree (podman; no CI
+#     build: guest-image-windows runs only on a `main` dispatch); booted on
+#     mjolnir:
+#       - rootdisk.raw (ext4)  sha256 = 365d24825915318a746c25838bc2d043a61186ab79ae36f500ac8abfea39904a
+#         the anchor; NOT shipped.
+#       - rootdisk.vhdx        sha256 = 1b88978ef3c6669dc909bef94524b1728efa584d55386d7c70cd49149d779f13
+#         452,984,832 bytes, PER-CAPTURE (qemu-img header GUIDs).
+#       - archive              sha256 = 2714a8f190e302d39f4f17d3db0eeb9722baf04301e482dbd930a383140f91c5
+#         119,043,584 bytes, per-capture.
+#     bzImage e224dcfb… = WINGUEST_BZIMAGE_SHA256, unchanged.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — built on x86_64 Odin by
+#     build.rs from the head's tree (podman; zstd -12, the dev default):
+#       233968edad662cb68c851ca55b585753fb41f0fe7ffdf1b0466152aeb8f0aced
+#     113,426,038 bytes, identical in both sandbox build dirs.
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — no CI build
+#     (guest-image-macos runs only on a `main` dispatch). Two builds of the
+#     head's inputs, both booted on mac-dev:
+#       - native arm64, Docker 29.9.2 on mac-dev (the build.rs OUT_DIR
+#         artifact; its trust-check layer a cache replay):
+#           4717583c3171afaf94094263b5ae5b5c6a518857ec57eaab069f18095ad0f5c4
+#         153,794,296 bytes.
+#       - arm64 under qemu on x86_64 Odin (CI's build.sh command line and
+#         inputs, but rootless podman 5.8.9 through a `docker` shim, not CI's
+#         Docker):
+#           04391acdd304fcb3f1406d40ba5bab1acde57a15443b13c18c965f36e74b58d0
+#         153,799,398 bytes.
+#     Host-CPU-specific like every macOS baseline; the shipped CI build (Docker
+#     under qemu on ubuntu-latest) is first made by the next `main` dispatch or
+#     release. The runtime net is the .hash sentinel.
+#
 # release-readiness/T9 (2026-10-18) — the reproducibility fix (`98cbc0cc`,
 # mkfs.ext4 -E no_copy_xattrs), captured from the PR #681 head `db2d4942`
 # (image inputs as at `98cbc0cc`; later commits touch docs and comments only).

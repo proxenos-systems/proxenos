@@ -1,0 +1,53 @@
+
+>> 2026-10-25T07:20:02Z FC guest image from the tree
+fc build 106s
+358:[3/3] STEP 11/17: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+360:[3/3] STEP 12/17: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+361:guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)
+362:guest-trust-check: ok (node 24.22.1, bun 1.4.2)
+409:[3/4] STEP 11/17: COPY guest-trust-check.sh /tmp/guest-trust-check.sh
+412:[3/4] STEP 12/17: RUN sh /tmp/guest-trust-check.sh && rm /tmp/guest-trust-check.sh
+Firecracker v1.16.1
+2fd0171309af7e24cf8dafc8a6f921c1434c49b5f9349bb996b7ed0a4deb8aa7  ~/fc-spike/bin/firecracker
+a1b47ff5a050ca748081a79beed71edfa22f0d1821011b00b3586f9c0b468d6b  ~/fleet/emudhra-s2/out-68161e46/fc/proxenos-firecracker-guest.tar.zst
+d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8  ~/fleet/emudhra-s2/out-68161e46/fc/unpacked/vmlinux
+2c52e33861c6797e68c9769f2a0478338d897aded1fe2b78c0a16e8d0c306433  ~/fleet/emudhra-s2/out-68161e46/fc/unpacked/rootdisk.ext4
+
+>> 2026-10-25T07:21:49Z sandbox crate: Firecracker live tier (CI filter)
+        PASS [   1.084s] ( 1/14) proxenos-sandbox::integration firecracker::live_boot_handshake_exec_and_mac_stack
+    2026-10-25T07:22:27.568695Z  INFO proxenos_sandbox::backend::firecracker: guest console: [    0.726140] EXT4-fs (vda): write access unavailable, skipping orphan cleanup sandbox_id=d319b023-49ac-4720-a00e-68a40171e63a
+        PASS [   0.015s] ( 2/14) proxenos-sandbox::integration firecracker::live_egress_git_clone_allow_and_deny
+    skipping live egress git-clone arms: set PROXENOS_LIVE_INTERNET_TESTS=1
+        PASS [   3.390s] ( 3/14) proxenos-sandbox::integration firecracker::live_fc_a_signalled_guest_keeps_its_unsynced_writes
+        PASS [   1.065s] ( 4/14) proxenos-sandbox::integration firecracker::live_fc_carries_a_non_ascii_env_literal
+        PASS [   3.122s] ( 5/14) proxenos-sandbox::integration firecracker::live_fc_exec_caller_stop
+        PASS [   3.224s] ( 6/14) proxenos-sandbox::integration firecracker::live_fc_harness_image_persists_unsynced_writes_across_a_destroy
+        PASS [  10.145s] ( 7/14) proxenos-sandbox::integration firecracker::live_fc_per_exec_wall_clock
+        PASS [   2.688s] ( 8/14) proxenos-sandbox::integration firecracker::live_fc_share_link_semantics_and_installers
+    2026-10-25T07:22:49.661326Z  INFO proxenos_sandbox::backend::firecracker: guest console: [    0.755405] EXT4-fs (vda): write access unavailable, skipping orphan cleanup sandbox_id=2ac9a612-09e7-4efb-903b-8e995bb1ad0a
+        PASS [   1.051s] ( 9/14) proxenos-sandbox::integration firecracker::live_fc_the_running_vmm_alone_holds_the_image_lock
+        PASS [   3.140s] (10/14) proxenos-sandbox::integration firecracker::live_fc_writable_bind_roundtrip
+    2026-10-25T07:22:53.328117Z  INFO proxenos_sandbox::backend::firecracker: guest console: [    0.702588] EXT4-fs (vda): write access unavailable, skipping orphan cleanup sandbox_id=5830444a-d0fd-43e7-9850-6a74c88845e9
+        PASS [   5.661s] (11/14) proxenos-sandbox::integration firecracker::live_guest_init_reaps_drops_caps_and_bounds_exec_pids
+        PASS [   1.068s] (12/14) proxenos-sandbox::integration firecracker::live_guest_without_pids_max_still_caps_exec_memory
+        PASS [   1.541s] (13/14) proxenos-sandbox::integration firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins
+        PASS [   1.324s] (14/14) proxenos-sandbox::integration firecracker::live_vm_oom_classified_memory_limit_exceeded
+     Summary [  38.526s] 14 tests run: 14 passed, 414 skipped
+fc-live-sandbox exit=0
+
+>> 2026-10-25T07:23:05Z sandbox + daemon suites, CI linux env (FC embedded, base image from the tree)
+     Summary [ 243.047s] 991 tests run: 991 passed, 1 skipped
+skipping/DEFERRED lines: 87
+      1 live_happy_path: in-guest bun 1.4.2
+      1 live_recipe_launch_provisions_sandbox: in-guest node v24.22.1
+suites exit=0
+-rw-r--r--. 1 dustin dustin 113426038 2026-10-25T00:24:12 target/debug/build/proxenos-sandbox-9cbbb50908933486/out/proxenos-base-image.tar.zst
+-rw-r--r--. 1 dustin dustin 113426038 2026-10-25T00:23:31 target/debug/build/proxenos-sandbox-af190957ce5b1fb0/out/proxenos-base-image.tar.zst
+233968edad662cb68c851ca55b585753fb41f0fe7ffdf1b0466152aeb8f0aced  target/debug/build/proxenos-sandbox-af190957ce5b1fb0/out/proxenos-base-image.tar.zst
+233968edad662cb68c851ca55b585753fb41f0fe7ffdf1b0466152aeb8f0aced  target/debug/build/proxenos-sandbox-9cbbb50908933486/out/proxenos-base-image.tar.zst
+
+>> 2026-10-25T07:28:43Z in-guest checks: scratch proxd (step 3 build), recipe launch --exec
+recipes: vm(seeded claude-code)=c1a0dec0-de00-4000-8000-000000000002 container=8692fb42-4ffc-45e6-bb64-3940fa35b031
+launch exits: fc=0 ct=1
+tail: option used in invalid context -- 5
+exit=1

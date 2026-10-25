@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "f97ac043-9fe4-4a74-89c9-123c72b9e2c3",
+    "kind": "native_linux",
+    "lifecycle_capability_id": "7b051967-d9f1-48b1-9f94-f942e697dfe4",
+    "network_policy_capability_id": "1de0cca0-20b0-4b4f-b99b-7ae36cb509c5",
+    "sandbox_id": "23e31ebd-2137-4d9f-beb9-12dc8b9b078c",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gaW5zdGFsbC1zY3JpcHRzIDEgcGFja2FnZSBoYXMgaW5zdGFsbCBzY3JpcHRzIG5vdCB5ZXQgY292ZXJlZCBieSBhbGxvd1NjcmlwdHM6Cm5wbSB3YXJuIGluc3RhbGwtc2NyaXB0cyAgIEBhbnRocm9waWMtYWkvY2xhdWRlLWNvZGVAMi4xLjMxMCAocG9zdGluc3RhbGw6IG5vZGUgaW5zdGFsbC5janMpCm5wbSB3YXJuIGluc3RhbGwtc2NyaXB0cwpucG0gd2FybiBpbnN0YWxsLXNjcmlwdHMgUnVuIGBucG0gaW5zdGFsbCAtZyAtLWFsbG93LXNjcmlwdHM9QGFudGhyb3BpYy1haS9jbGF1ZGUtY29kZWAgdG8gYWxsb3cgdGhlc2Ugc2NyaXB0cyBvbmNlLCBvciBgbnBtIGNvbmZpZyBzZXQgYWxsb3ctc2NyaXB0cz1AYW50aHJvcGljLWFpL2NsYXVkZS1jb2RlIC0tbG9jYXRpb249dXNlcmAgdG8gYWxsb3cgdGhlbSBmb3IgYWxsIGdsb2JhbCBpbnN0YWxscy4K",
+      "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gM3MK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 2857
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "PATH=/usr/local/bin:$PATH; export PATH; node --version; bun --version"
+      ],
+      "ended_ns": 1792913393757214109,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792913393753377027,
+      "stderr_base64": "",
+      "stdout_base64": "djI0LjIyLjEKMS40LjIK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 2
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "PATH=/usr/local/bin:$PATH; export PATH; #!/bin/sh\n# SPDX-License-Identifier: AGPL-3.0-only\n# Copyright 2026 Proxenos Systems PBC\n#\n# Build-time trust check, shared by every guest image: assets/base-image,\n# assets/macos-guest, assets/firecracker-guest and assets/windows-guest. Each\n# build.sh stages this file into its build context; each Containerfile runs it\n# in the shipped stage after the Node and Bun COPYs. A non-zero exit fails the\n# image build.\n#\n# Why: eight eMudhra intermediates had their private keys recovered in October\n# 2026 (CVE-2026-111943). Each chains to emSign Root TLS CA - G3 or emSign Root\n# CS CA - G3, which no Debian store carries, and each is cross-signed by Sectigo's AAA Certificate Services, so\n# in the system store the live path is AAA. Debian's ca-certificates\n# 20250419+deb13u1 distrusts AAA and emSign ECC Root CA - G3; Node 24.22.1\n# drops G3 from its bundled roots and refuses the eight intermediates by key.\n# This check fails a build that ships any of those trust paths again: a stale\n# cached apt layer, an older Node donor, or a Bun bump that still bundles G3.\n#\n# Every certificate is matched by the SHA-256 of its DER bytes, hashed here\n# in Node for all three lists (the system store, Node's bundled roots, Bun's\n# bundled roots as raw PEMs), so no runtime's fingerprint string format can\n# blind the match. An empty list fails too: a check that sees nothing passes\n# nothing. The slim userland has no openssl CLI, so node parses the PEMs.\nset -eu\n\nnode - <<'EOF'\nconst fs = require(\"fs\");\nconst path = require(\"path\");\nconst { X509Certificate, createHash } = require(\"crypto\");\nconst { execFileSync } = require(\"child_process\");\n\n// The distrust set: Debian's deb13u1 removals, measured 2026-10-21 from the\n// trixie 20250419 bundle (SHA-256 of the DER, lowercase hex).\nconst AAA = \"d7a7a0fb5d7e2731d771e9484ebcdef71d5f0c3e0a2948782bc83ee0ea699ef4\";\nconst G3 = \"86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b\";\nconst DISTRUSTED = {\n  [AAA]: \"AAA Certificate Services (mozilla/Comodo_AAA_Services_root.crt)\",\n  [G3]: \"emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)\",\n};\n// Per release line, the first Node with G3 out of its bundled roots and the\n// eight-intermediate key blocklist. Each line gets its own fixed release, so\n// a donor on a line with no floor here fails until its floor is added.\nconst NODE_FLOOR = { 24: [22, 1] };\n// Bun 1.4.2 still bundles G3 (owed/release-readiness/t7/25). The exception\n// names that exact version, so any Bun bump has to pass the check in full.\nconst BUN_G3_EXCEPTION = \"1.4.2\";\n\nconst failures = [];\n\nfunction pems(text) {\n  return text.match(/-----BEGIN CERTIFICATE-----[\\s\\S]+?-----END CERTIFICATE-----/g) || [];\n}\n\nfunction distrustedIn(list) {\n  return list\n    .map((p) => createHash(\"sha256\").update(new X509Certificate(p).raw).digest(\"hex\"))\n    .filter((h) => h in DISTRUSTED);\n}\n\n// The system store: the bundle and every file OpenSSL can load from the\n// directory (the .pem links and the hash links), followed to their targets.\nconst dir = \"/etc/ssl/certs\";\nlet systemCerts = 0;\nfor (const name of fs.readdirSync(dir)) {\n  const file = path.join(dir, name);\n  let text;\n  try {\n    if (!fs.statSync(file).isFile()) continue;\n    text = fs.readFileSync(file, \"utf8\");\n  } catch (err) {\n    failures.push(`${file}: unreadable (${err.code}); the check cannot see it`);\n    continue;\n  }\n  const list = pems(text);\n  systemCerts += list.length;\n  for (const h of distrustedIn(list)) {\n    failures.push(`${file}: distrusted ${DISTRUSTED[h]}`);\n  }\n}\nif (systemCerts === 0) {\n  failures.push(`${dir}: no certificates parsed; the check cannot see the system store`);\n}\n\nconst [major, minor, patch] = process.versions.node.split(\".\").map(Number);\nconst floor = NODE_FLOOR[major];\n// Written so that a version part that is not a number fails closed.\nif (!floor) {\n  failures.push(`node ${process.versions.node}: no floor for the ${major} line; add its first release with the eMudhra fix`);\n} else if (!(minor > floor[0] || (minor === floor[0] && patch >= floor[1]))) {\n  failures.push(`node ${process.versions.node} is below ${major}.${floor.join(\".\")}`);\n}\nconst nodeRoots = require(\"tls\").rootCertificates;\nif (nodeRoots.length === 0) {\n  failures.push(`node ${process.versions.node}: no bundled roots; the check cannot see them`);\n}\nfor (const h of distrustedIn(nodeRoots)) {\n  failures.push(`node ${process.versions.node} bundled roots: distrusted ${DISTRUSTED[h]}`);\n}\n\nconst bun = JSON.parse(\n  execFileSync(\"bun\", [\n    \"-e\",\n    'console.log(JSON.stringify({ version: Bun.version, pems: require(\"tls\").rootCertificates }))',\n  ]).toString(),\n);\nif (bun.pems.length === 0) {\n  failures.push(`bun ${bun.version}: no bundled roots; the check cannot see them`);\n}\nfor (const h of distrustedIn(bun.pems)) {\n  if (h === G3 && bun.version === BUN_G3_EXCEPTION) {\n    console.log(`guest-trust-check: bun ${bun.version} still bundles ${DISTRUSTED[h]} (owed/release-readiness/t7/25)`);\n    continue;\n  }\n  failures.push(`bun ${bun.version} bundled roots: distrusted ${DISTRUSTED[h]}`);\n}\n\nif (failures.length > 0) {\n  for (const f of failures) console.error(`guest-trust-check: FAIL ${f}`);\n  process.exit(1);\n}\nconsole.log(`guest-trust-check: ok (node ${process.versions.node}, bun ${bun.version})`);\nEOF"
+      ],
+      "ended_ns": 1792913393816964101,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792913393757233385,
+      "stderr_base64": "",
+      "stdout_base64": "Z3Vlc3QtdHJ1c3QtY2hlY2s6IGJ1biAxLjQuMiBzdGlsbCBidW5kbGVzIGVtU2lnbiBFQ0MgUm9vdCBDQSAtIEczIChtb3ppbGxhL2VtU2lnbl9FQ0NfUm9vdF9DQV8tX0czLmNydCkgKG93ZWQvcmVsZWFzZS1yZWFkaW5lc3MvdDcvMjUpCmd1ZXN0LXRydXN0LWNoZWNrOiBvayAobm9kZSAyNC4yMi4xLCBidW4gMS40LjIpCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 58
+    }
+  ]
+}

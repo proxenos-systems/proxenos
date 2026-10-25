@@ -1,0 +1,347 @@
+   Compiling proxenos-sandbox v0.29.0 (C:\Users\Public\proxenos-emudhra-s3\src\crates\proxenos-sandbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.77s
+     Running tests\integration\main.rs (C:\Users\Public\proxenos-emudhra-s3\target\debug\deps\integration-47121156857eb8cf.exe)
+
+running 1 test
+test native_windows_vm::live_hcs_s3_emudhra_trust_probe ... HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-emudhra-s3\probe
+2026-10-25T07:21:16.966910Z  INFO proxenos_hcs_helper::server: helper listening for VM-lifecycle requests allow_sid="S-1-5-21-720390108-2935705586-3133287330-1000"
+2026-10-25T07:21:17.522137Z  INFO proxenos_hcs_helper::server: helper created UVM (holding handle) vm_id=7ae0dd49-312d-4998-ab47-b78ac61fe16e sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f client_pid=Some(13580)
+2026-10-25T07:21:17.547967Z  INFO proxenos_hcs_helper::server: helper started UVM vm_id=7ae0dd49-312d-4998-ab47-b78ac61fe16e
+2026-10-25T07:21:17.548414Z  INFO proxenos_sandbox::backend::native_windows_vm: com0: serial console attached sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.663930Z  INFO proxenos::guest_console: [    0.000000] Linux version 6.6.87 (proxenos@proxenos-guest-build) (gcc (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP PREEMPT_DYNAMIC @0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.677260Z  INFO proxenos::guest_console: [    0.000000] Command line: console=ttyS0 proxenos.sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f proxenos.nonce=10177cadb4a17f85e999e0af68306b1aff15effc887f5f05bfa58ab8dac3f33b proxenos.transport=hvsock root=/dev/sda ro rootwait init=/sbin/proxenos-init proxenos.mount9p.0=564:proxenos_mount_0:/workspace:ro sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.679417Z  INFO proxenos::guest_console: [    0.000000] BIOS-provided physical RAM map: sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.682813Z  INFO proxenos::guest_console: [    0.000000] BIOS-e820: [mem 0x0000000000000000-0x000000000009ffff] usable sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.686298Z  INFO proxenos::guest_console: [    0.000000] BIOS-e820: [mem 0x00000000000e0000-0x00000000000e0fff] reserved sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.689867Z  INFO proxenos::guest_console: [    0.000000] BIOS-e820: [mem 0x0000000000100000-0x00000000001fffff] ACPI data sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.693268Z  INFO proxenos::guest_console: [    0.000000] BIOS-e820: [mem 0x0000000000200000-0x000000003fffffff] usable sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.695757Z  INFO proxenos::guest_console: [    0.000000] NX (Execute Disable) protection: active sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.697842Z  INFO proxenos::guest_console: [    0.000000] APIC: Static calls initialized sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.699789Z  INFO proxenos::guest_console: [    0.000000] DMI not present or invalid. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.702240Z  INFO proxenos::guest_console: [    0.000000] Hypervisor detected: Microsoft Hyper-V sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.706577Z  INFO proxenos::guest_console: [    0.000000] Hyper-V: privilege flags low 0xae7f, high 0x3b8030, hints 0x900c2c, misc 0xe0bed7b2 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.709036Z  INFO proxenos::guest_console: [    0.000000] Hyper-V: Host Build 10.0.26100.9711-9-0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.711065Z  INFO proxenos::guest_console: [    0.000000] Hyper-V: Nested features: 0x0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.713529Z  INFO proxenos::guest_console: [    0.000000] Hyper-V: LAPIC Timer Frequency: 0x30d40 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.716256Z  INFO proxenos::guest_console: [    0.000000] Hyper-V: Using hypercall for remote TLB flush sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.722159Z  INFO proxenos::guest_console: [    0.000000] clocksource: hyperv_clocksource_tsc_page: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.727942Z  INFO proxenos::guest_console: [    0.000000] clocksource: hyperv_clocksource_msr: mask: 0xffffffffffffffff max_cycles: 0x24e6a1710, max_idle_ns: 440795202120 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.730259Z  INFO proxenos::guest_console: [    0.000000] tsc: Detected 2994.174 MHz processor sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.732930Z  INFO proxenos::guest_console: [    0.000007] last_pfn = 0x40000 max_arch_pfn = 0x400000000 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.737017Z  INFO proxenos::guest_console: [    0.000025] MTRR map: 5 entries (4 fixed + 1 variable; max 20), built from 8 variable MTRRs sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.740397Z  INFO proxenos::guest_console: [    0.000027] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT   sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.742576Z  INFO proxenos::guest_console: [    0.002499] Using GB pages for direct mapping sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.745379Z  INFO proxenos::guest_console: [    0.002520] ACPI: Early table checksum verification disabled sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.748221Z  INFO proxenos::guest_console: [    0.002522] ACPI: RSDP 0x00000000000E0000 000024 (v02 VRTUAL) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.752430Z  INFO proxenos::guest_console: [    0.002525] ACPI: XSDT 0x0000000000100000 000044 (v01 VRTUAL MICROSFT 00000001 MSFT 00000001) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.756610Z  INFO proxenos::guest_console: [    0.002529] ACPI: FACP 0x0000000000101000 000114 (v06 VRTUAL MICROSFT 00000001 MSFT 00000001) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.760836Z  INFO proxenos::guest_console: [    0.002532] ACPI: DSDT 0x00000000001011B8 01E11C (v02 MSFTVM DSDT01   00000001 INTL 20230628) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.763144Z  INFO proxenos::guest_console: [    0.002533] ACPI: FACS 0x0000000000101114 000040 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.767361Z  INFO proxenos::guest_console: [    0.002534] ACPI: OEM0 0x0000000000101154 000064 (v01 VRTUAL MICROSFT 00000001 MSFT 00000001) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.771547Z  INFO proxenos::guest_console: [    0.002535] ACPI: SRAT 0x000000000011F2D4 0002C0 (v02 VRTUAL MICROSFT 00000001 MSFT 00000001) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.775752Z  INFO proxenos::guest_console: [    0.002536] ACPI: APIC 0x000000000011F594 000050 (v04 VRTUAL MICROSFT 00000001 MSFT 00000001) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.779045Z  INFO proxenos::guest_console: [    0.002537] ACPI: Reserving FACP table memory at [mem 0x101000-0x101113] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.782336Z  INFO proxenos::guest_console: [    0.002538] ACPI: Reserving DSDT table memory at [mem 0x1011b8-0x11f2d3] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.785647Z  INFO proxenos::guest_console: [    0.002538] ACPI: Reserving FACS table memory at [mem 0x101114-0x101153] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.788981Z  INFO proxenos::guest_console: [    0.002538] ACPI: Reserving OEM0 table memory at [mem 0x101154-0x1011b7] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.792258Z  INFO proxenos::guest_console: [    0.002538] ACPI: Reserving SRAT table memory at [mem 0x11f2d4-0x11f593] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.795559Z  INFO proxenos::guest_console: [    0.002539] ACPI: Reserving APIC table memory at [mem 0x11f594-0x11f5e3] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.797763Z  INFO proxenos::guest_console: [    0.002560] SRAT: PXM 0 -> APIC 0x00 -> Node 0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.800727Z  INFO proxenos::guest_console: [    0.002562] ACPI: SRAT: Node 0 PXM 0 [mem 0x00000000-0x3fffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.803706Z  INFO proxenos::guest_console: [    0.002563] ACPI: SRAT: Node 0 PXM 0 [mem 0x40000000-0xf7ffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.806783Z  INFO proxenos::guest_console: [    0.002563] ACPI: SRAT: Node 0 PXM 0 [mem 0x100000000-0xbffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.809912Z  INFO proxenos::guest_console: [    0.002564] ACPI: SRAT: Node 0 PXM 0 [mem 0x1000000000-0xfcffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.813139Z  INFO proxenos::guest_console: [    0.002564] ACPI: SRAT: Node 0 PXM 0 [mem 0x10000000000-0x1ffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.816379Z  INFO proxenos::guest_console: [    0.002564] ACPI: SRAT: Node 0 PXM 0 [mem 0x20000000000-0x3ffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.819607Z  INFO proxenos::guest_console: [    0.002565] ACPI: SRAT: Node 0 PXM 0 [mem 0x40000000000-0x7ffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.822840Z  INFO proxenos::guest_console: [    0.002565] ACPI: SRAT: Node 0 PXM 0 [mem 0x80000000000-0xfffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.826133Z  INFO proxenos::guest_console: [    0.002565] ACPI: SRAT: Node 0 PXM 0 [mem 0x100000000000-0x1fffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.829439Z  INFO proxenos::guest_console: [    0.002566] ACPI: SRAT: Node 0 PXM 0 [mem 0x200000000000-0x3fffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.832749Z  INFO proxenos::guest_console: [    0.002566] ACPI: SRAT: Node 0 PXM 0 [mem 0x400000000000-0x7fffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.836158Z  INFO proxenos::guest_console: [    0.002566] ACPI: SRAT: Node 0 PXM 0 [mem 0x800000000000-0xffffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.839561Z  INFO proxenos::guest_console: [    0.002566] ACPI: SRAT: Node 0 PXM 0 [mem 0x1000000000000-0x1ffffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.842942Z  INFO proxenos::guest_console: [    0.002567] ACPI: SRAT: Node 0 PXM 0 [mem 0x2000000000000-0x3ffffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.846327Z  INFO proxenos::guest_console: [    0.002567] ACPI: SRAT: Node 0 PXM 0 [mem 0x4000000000000-0x7ffffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.849717Z  INFO proxenos::guest_console: [    0.002567] ACPI: SRAT: Node 0 PXM 0 [mem 0x8000000000000-0xfffffffffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.852604Z  INFO proxenos::guest_console: [    0.002569] NODE_DATA(0) allocated [mem 0x3fffc000-0x3fffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.853889Z  INFO proxenos::guest_console: [    0.002680] Zone ranges: sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.856942Z  INFO proxenos::guest_console: [    0.002681]   DMA      [mem 0x0000000000001000-0x0000000000ffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.860000Z  INFO proxenos::guest_console: [    0.002683]   DMA32    [mem 0x0000000001000000-0x000000003fffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.861464Z  INFO proxenos::guest_console: [    0.002684]   Normal   empty sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.863601Z  INFO proxenos::guest_console: [    0.002685] Movable zone start for each node sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.865419Z  INFO proxenos::guest_console: [    0.002685] Early memory node ranges sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.868548Z  INFO proxenos::guest_console: [    0.002685]   node   0: [mem 0x0000000000001000-0x000000000009ffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.871675Z  INFO proxenos::guest_console: [    0.002686]   node   0: [mem 0x0000000000200000-0x000000003fffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.875148Z  INFO proxenos::guest_console: [    0.002687] Initmem setup node 0 [mem 0x0000000000001000-0x000000003fffffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.878060Z  INFO proxenos::guest_console: [    0.002690] On node 0, zone DMA: 1 pages in unavailable ranges sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.881026Z  INFO proxenos::guest_console: [    0.002699] On node 0, zone DMA: 352 pages in unavailable ranges sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.883030Z  INFO proxenos::guest_console: [    0.003995] ACPI: PM-Timer IO Port: 0x408 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.885871Z  INFO proxenos::guest_console: [    0.003999] ACPI: LAPIC_NMI (acpi_id[0x01] dfl dfl lint[0x1]) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.889266Z  INFO proxenos::guest_console: [    0.004365] IOAPIC[0]: apic_id 1, version 17, address 0xfec00000, GSI 0-23 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.892537Z  INFO proxenos::guest_console: [    0.004368] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.895717Z  INFO proxenos::guest_console: [    0.004371] ACPI: Using ACPI (MADT) for SMP configuration information sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.898170Z  INFO proxenos::guest_console: [    0.004373] smpboot: Allowing 1 CPUs, 0 hotplug CPUs sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.901974Z  INFO proxenos::guest_console: [    0.004377] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.905709Z  INFO proxenos::guest_console: [    0.004378] PM: hibernation: Registered nosave memory: [mem 0x000a0000-0x000dffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.909425Z  INFO proxenos::guest_console: [    0.004378] PM: hibernation: Registered nosave memory: [mem 0x000e0000-0x000e0fff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.913174Z  INFO proxenos::guest_console: [    0.004379] PM: hibernation: Registered nosave memory: [mem 0x000e1000-0x000fffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.916928Z  INFO proxenos::guest_console: [    0.004379] PM: hibernation: Registered nosave memory: [mem 0x00100000-0x001fffff] sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.919954Z  INFO proxenos::guest_console: [    0.004380] [mem 0x40000000-0xffffffff] available for PCI devices sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.922448Z  INFO proxenos::guest_console: [    0.004380] Booting paravirtualized kernel on Hyper-V sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.927549Z  INFO proxenos::guest_console: [    0.004382] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1910969940391419 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.931259Z  INFO proxenos::guest_console: [    0.007642] setup_percpu: NR_CPUS:64 nr_cpumask_bits:1 nr_cpu_ids:1 nr_node_ids:1 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.934617Z  INFO proxenos::guest_console: [    0.007821] percpu: Embedded 54 pages/cpu s183080 r8192 d29912 u2097152 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.948126Z  INFO proxenos::guest_console: [    0.007835] Kernel command line: console=ttyS0 proxenos.sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f proxenos.nonce=10177cadb4a17f85e999e0af68306b1aff15effc887f5f05bfa58ab8dac3f33b proxenos.transport=hvsock root=/dev/sda ro rootwait init=/sbin/proxenos-init proxenos.mount9p.0=564:proxenos_mount_0:/workspace:ro sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.949825Z  INFO proxenos::guest_console: [    0.007878] random: crng init done sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.953667Z  INFO proxenos::guest_console: [    0.007913] Dentry cache hash table entries: 131072 (order: 8, 1048576 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.957385Z  INFO proxenos::guest_console: [    0.007933] Inode-cache hash table entries: 65536 (order: 7, 524288 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.959389Z  INFO proxenos::guest_console: [    0.007954] Fallback order for Node 0: 0  sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.962730Z  INFO proxenos::guest_console: [    0.007956] Built 1 zonelists, mobility grouping on.  Total pages: 257541 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.964297Z  INFO proxenos::guest_console: [    0.007957] Policy zone: DMA32 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.967640Z  INFO proxenos::guest_console: [    0.007958] mem auto-init: stack:all(zero), heap alloc:off, heap free:off sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.969596Z  INFO proxenos::guest_console: [    0.007962] software IO TLB: area num 1. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.976328Z  INFO proxenos::guest_console: [    0.016390] Memory: 922788K/1047164K available (18432K kernel code, 2767K rwdata, 6620K rodata, 2680K init, 1304K bss, 124116K reserved, 0K cma-reserved) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.979575Z  INFO proxenos::guest_console: [    0.016414] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.981662Z  INFO proxenos::guest_console: [    0.017528] Dynamic Preempt: voluntary sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.984502Z  INFO proxenos::guest_console: [    0.017545] rcu: Preemptible hierarchical RCU implementation. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.986760Z  INFO proxenos::guest_console: [    0.017545] rcu: 	RCU event tracing is enabled. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.990024Z  INFO proxenos::guest_console: [    0.017546] rcu: 	RCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.992530Z  INFO proxenos::guest_console: [    0.017547] 	Trampoline variant of Tasks RCU enabled. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.996337Z  INFO proxenos::guest_console: [    0.017548] rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:17.999712Z  INFO proxenos::guest_console: [    0.017549] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.001414Z  INFO proxenos::guest_console: [    0.018957] Using NULL legacy PIC sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.004308Z  INFO proxenos::guest_console: [    0.018957] NR_IRQS: 4352, nr_irqs: 256, preallocated irqs: 0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.007756Z  INFO proxenos::guest_console: [    0.018981] rcu: srcu_init: Setting srcu_struct sizes based on contention. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.010003Z  INFO proxenos::guest_console: [    0.019616] Console: colour dummy device 80x25 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.012215Z  INFO proxenos::guest_console: [    0.019754] printk: console [ttyS0] enabled sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.014245Z  INFO proxenos::guest_console: [    0.375315] ACPI: Core revision 20230628 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.016851Z  INFO proxenos::guest_console: [    0.377376] Failed to register legacy timer interrupt sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.019355Z  INFO proxenos::guest_console: [    0.379922] APIC: Switch to symmetric I/O mode setup sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.022050Z  INFO proxenos::guest_console: [    0.382430] Hyper-V: enabling crash_kexec_post_notifiers sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.024140Z  INFO proxenos::guest_console: [    0.385174] Hyper-V: Using IPI hypercalls sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.026824Z  INFO proxenos::guest_console: [    0.387217] APIC: send_IPI() replaced with hv_send_ipi() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.029981Z  INFO proxenos::guest_console: [    0.389896] APIC: send_IPI_mask() replaced with hv_send_ipi_mask() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.034030Z  INFO proxenos::guest_console: [    0.393054] APIC: send_IPI_mask_allbutself() replaced with hv_send_ipi_mask_allbutself() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.037646Z  INFO proxenos::guest_console: [    0.397102] APIC: send_IPI_allbutself() replaced with hv_send_ipi_allbutself() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.040680Z  INFO proxenos::guest_console: [    0.400722] APIC: send_IPI_all() replaced with hv_send_ipi_all() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.043849Z  INFO proxenos::guest_console: [    0.403752] APIC: send_IPI_self() replaced with hv_send_ipi_self() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.046536Z  INFO proxenos::guest_console: [    0.406920] Hyper-V: Using enlightened APIC (xapic mode) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.049250Z  INFO proxenos::guest_console: [    0.406930] APIC: eoi() replaced with hv_apic_eoi_write() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.051827Z  INFO proxenos::guest_console: [    0.412344] APIC: read() replaced with hv_apic_read() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.054469Z  INFO proxenos::guest_console: [    0.414913] APIC: write() replaced with hv_apic_write() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.057448Z  INFO proxenos::guest_console: [    0.417542] APIC: icr_write() replaced with hv_apic_icr_write() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.060386Z  INFO proxenos::guest_console: [    0.420517] APIC: icr_read() replaced with hv_apic_icr_read() sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.065692Z  INFO proxenos::guest_console: [    0.423591] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x2b28c5cc9c8, max_idle_ns: 440795292905 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.070909Z  INFO proxenos::guest_console: [    0.428771] Calibrating delay loop (skipped), value calculated using timer frequency.. 5988.34 BogoMIPS (lpj=2994174) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.074217Z  INFO proxenos::guest_console: [    0.429765] x86/cpu: User Mode Instruction Prevention (UMIP) activated sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.077022Z  INFO proxenos::guest_console: [    0.429765] Last level iTLB entries: 4KB 64, 2MB 64, 4MB 32 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.080159Z  INFO proxenos::guest_console: [    0.429765] Last level dTLB entries: 4KB 128, 2MB 128, 4MB 64, 1GB 0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.084350Z  INFO proxenos::guest_console: [    0.429765] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.086607Z  INFO proxenos::guest_console: [    0.429765] Spectre V2 : Mitigation: Retpolines sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.090703Z  INFO proxenos::guest_console: [    0.429765] Spectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.094020Z  INFO proxenos::guest_console: [    0.429765] Spectre V2 : Spectre v2 / SpectreRSB : Filling RSB on VMEXIT sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.097465Z  INFO proxenos::guest_console: [    0.429765] Spectre V2 : Enabling Restricted Speculation for firmware calls sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.101611Z  INFO proxenos::guest_console: [    0.429765] Spectre V2 : mitigation: Enabling conditional Indirect Branch Prediction Barrier sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.105801Z  INFO proxenos::guest_console: [    0.429765] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.109954Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.113144Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.116302Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.119515Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.122722Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.126064Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.129848Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.132954Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.136052Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.139208Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.142301Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.145485Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.150214Z  INFO proxenos::guest_console: [    0.429765] x86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.175016Z  INFO proxenos::guest_console: [    0.429765] Freeing SMP alternatives memory: 48K sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.177317Z  INFO proxenos::guest_console: [    0.429765] pid_max: default: 32768 minimum: 301 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.180259Z  INFO proxenos::guest_console: [    0.429765] LSM: initializing lsm=capability,selinux,integrity sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.182004Z  INFO proxenos::guest_console: [    0.429765] SELinux:  Initializing. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.185703Z  INFO proxenos::guest_console: [    0.429765] Mount-cache hash table entries: 2048 (order: 2, 16384 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.189590Z  INFO proxenos::guest_console: [    0.429765] Mountpoint-cache hash table entries: 2048 (order: 2, 16384 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.194590Z  INFO proxenos::guest_console: [    0.429765] smpboot: CPU0: AMD RYZEN AI MAX+ 395 w/ Radeon 8060S (family: 0x1a, model: 0x70, stepping: 0x0) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.198994Z  INFO proxenos::guest_console: [    0.429849] RCU Tasks: Setting shift to 0 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=1. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.203570Z  INFO proxenos::guest_console: [    0.430790] Performance Events: PMU not available due to virtualization, using software events only. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.205714Z  INFO proxenos::guest_console: [    0.431785] signal: max sigframe size: 3376 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.208151Z  INFO proxenos::guest_console: [    0.432804] rcu: Hierarchical SRCU implementation. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.210738Z  INFO proxenos::guest_console: [    0.433768] rcu: 	Max phase no-delay instances is 400. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.213133Z  INFO proxenos::guest_console: [    0.434870] smp: Bringing up secondary CPUs ... sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.215213Z  INFO proxenos::guest_console: [    0.435781] smp: Brought up 1 node, 1 CPU sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.217412Z  INFO proxenos::guest_console: [    0.436772] smpboot: Max logical packages: 1 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.220709Z  INFO proxenos::guest_console: [    0.437771] smpboot: Total of 1 processors activated (5988.34 BogoMIPS) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.222542Z  INFO proxenos::guest_console: [    0.438922] devtmpfs: initialized sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.227553Z  INFO proxenos::guest_console: [    0.439918] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.230928Z  INFO proxenos::guest_console: [    0.440771] futex hash table entries: 256 (order: 2, 16384 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.233835Z  INFO proxenos::guest_console: [    0.442190] PM: RTC time: 00:21:17, date: 2026-10-25 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.236861Z  INFO proxenos::guest_console: [    0.442829] NET: Registered PF_NETLINK/PF_ROUTE protocol family sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.239611Z  INFO proxenos::guest_console: [    0.443816] audit: initializing netlink subsys (disabled) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.242671Z  INFO proxenos::guest_console: [    0.444837] thermal_sys: Registered thermal governor 'step_wise' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.245709Z  INFO proxenos::guest_console: [    0.444839] thermal_sys: Registered thermal governor 'user_space' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.249948Z  INFO proxenos::guest_console: [    0.445770] audit: type=2000 audit(1792887677.016:1): state=initialized audit_enabled=0 res=1 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.251952Z  INFO proxenos::guest_console: [    0.447789] cpuidle: using governor menu sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.254961Z  INFO proxenos::guest_console: [    0.448909] PCI: Fatal: No config space access function found sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.259381Z  INFO proxenos::guest_console: [    0.449848] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.263791Z  INFO proxenos::guest_console: [    0.451800] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.266997Z  INFO proxenos::guest_console: [    0.452768] HugeTLB: 28 KiB vmemmap can be freed for a 2.00 MiB page sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.271323Z  INFO proxenos::guest_console: [    0.456005] ACPI: Added _OSI(Module Device) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.274784Z  INFO proxenos::guest_console: [    0.458018] ACPI: Added _OSI(Processor Device) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.277111Z  INFO proxenos::guest_console: [    0.458768] ACPI: Added _OSI(3.0 _SCP Extensions) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.280909Z  INFO proxenos::guest_console: [    0.460883] ACPI: Added _OSI(Processor Aggregator Device) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.287719Z  INFO proxenos::guest_console: [    0.465444] ACPI: 1 ACPI AML tables successfully acquired and loaded sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.293798Z  INFO proxenos::guest_console: [    0.468972] ACPI: _OSC evaluation for CPUs failed, trying _PDC sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.295640Z  INFO proxenos::guest_console: [    0.469787] ACPI: Interpreter enabled sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.298652Z  INFO proxenos::guest_console: [    0.471907] ACPI: PM: (supports S0 S5) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.302138Z  INFO proxenos::guest_console: [    0.473795] ACPI: Using IOAPIC for interrupt routing sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.307669Z  INFO proxenos::guest_console: [    0.475828] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.310600Z  INFO proxenos::guest_console: [    0.476768] PCI: Using E820 reservations for host bridge windows sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.314298Z  INFO proxenos::guest_console: [    0.479055] ACPI: Enabled 1 GPEs in block 00 to 0F sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.318990Z  INFO proxenos::guest_console: [    0.482074] iommu: Default domain type: Translated sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.321946Z  INFO proxenos::guest_console: [    0.482768] iommu: DMA domain TLB invalidation policy: lazy mode sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.324874Z  INFO proxenos::guest_console: [    0.484819] SCSI subsystem initialized sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.327977Z  INFO proxenos::guest_console: [    0.486859] ACPI: bus type USB registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.331709Z  INFO proxenos::guest_console: [    0.488781] usbcore: registered new interface driver usbfs sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.335334Z  INFO proxenos::guest_console: [    0.490774] usbcore: registered new interface driver hub sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.338004Z  INFO proxenos::guest_console: [    0.491928] usbcore: registered new device driver usb sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.340464Z  INFO proxenos::guest_console: [    0.492780] pps_core: LinuxPPS API ver. 1 registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.344960Z  INFO proxenos::guest_console: [    0.493767] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it> sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.346917Z  INFO proxenos::guest_console: [    0.494772] PTP clock support registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.349699Z  INFO proxenos::guest_console: [    0.495912] hv_vmbus: Vmbus version:5.3 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.352761Z  INFO proxenos::guest_console: [    0.496792] Advanced Linux Sound Architecture Driver Initialized. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.354634Z  INFO proxenos::guest_console: [    0.497912] NetLabel: Initializing sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.356820Z  INFO proxenos::guest_console: [    0.498769] NetLabel:  domain hash size = 128 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.359689Z  INFO proxenos::guest_console: [    0.499767] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.362477Z  INFO proxenos::guest_console: [    0.500779] NetLabel:  unlabeled traffic allowed by default sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.364640Z  INFO proxenos::guest_console: [    0.501809] PCI: Using ACPI for IRQ routing sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.366792Z  INFO proxenos::guest_console: [    0.502768] PCI: System does not support PCI sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.368207Z  INFO proxenos::guest_console: [    0.503786] vgaarb: loaded sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.370976Z  INFO proxenos::guest_console: [    0.504813] clocksource: Switched to clocksource tsc-early sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.373198Z  INFO proxenos::guest_console: [    0.507739] VFS: Disk quotas dquot_6.6.0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.376651Z  INFO proxenos::guest_console: [    0.509733] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.378257Z  INFO proxenos::guest_console: [    0.513212] pnp: PnP ACPI init sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.380388Z  INFO proxenos::guest_console: [    0.514841] pnp: PnP ACPI: found 3 devices sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.389685Z  INFO proxenos::guest_console: [    0.521794] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.392186Z  INFO proxenos::guest_console: [    0.526225] NET: Registered PF_INET protocol family sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.395879Z  INFO proxenos::guest_console: [    0.528732] IP idents hash table entries: 16384 (order: 5, 131072 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.400138Z  INFO proxenos::guest_console: [    0.532526] tcp_listen_portaddr_hash hash table entries: 512 (order: 1, 8192 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.403984Z  INFO proxenos::guest_console: [    0.536660] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.407874Z  INFO proxenos::guest_console: [    0.540531] TCP established hash table entries: 8192 (order: 4, 65536 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.411454Z  INFO proxenos::guest_console: [    0.544398] TCP bind hash table entries: 8192 (order: 6, 262144 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.414626Z  INFO proxenos::guest_console: [    0.547985] TCP: Hash tables configured (established 8192 bind 8192) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.417934Z  INFO proxenos::guest_console: [    0.551167] UDP hash table entries: 512 (order: 2, 16384 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.421447Z  INFO proxenos::guest_console: [    0.554460] UDP-Lite hash table entries: 512 (order: 2, 16384 bytes, linear) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.424323Z  INFO proxenos::guest_console: [    0.557991] NET: Registered PF_UNIX/PF_LOCAL protocol family sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.427318Z  INFO proxenos::guest_console: [    0.560897] RPC: Registered named UNIX socket transport module. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.429680Z  INFO proxenos::guest_console: [    0.563841] RPC: Registered udp transport module. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.432042Z  INFO proxenos::guest_console: [    0.566207] RPC: Registered tcp transport module. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.434778Z  INFO proxenos::guest_console: [    0.568562] RPC: Registered tcp-with-tls transport module. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.438116Z  INFO proxenos::guest_console: [    0.571302] RPC: Registered tcp NFSv4.1 backchannel transport module. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.440326Z  INFO proxenos::guest_console: [    0.574820] PCI: CLS 0 bytes, default 64 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.443515Z  INFO proxenos::guest_console: [    0.576884] PCI-DMA: Using software bounce buffering for IO (SWIOTLB) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.447382Z  INFO proxenos::guest_console: [    0.580040] software IO TLB: mapped [mem 0x0000000038400000-0x000000003c400000] (64MB) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.452297Z  INFO proxenos::guest_console: [    0.583932] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x2b28c5cc9c8, max_idle_ns: 440795292905 ns sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.454844Z  INFO proxenos::guest_console: [    0.588830] clocksource: Switched to clocksource tsc sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.457255Z  INFO proxenos::guest_console: [    0.591548] Initialise system trusted keyrings sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.460472Z  INFO proxenos::guest_console: [    0.593835] workingset: timestamp_bits=56 max_order=18 bucket_order=0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.463056Z  INFO proxenos::guest_console: [    0.597094] NFS: Registering the id_resolver key type sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.465133Z  INFO proxenos::guest_console: [    0.599586] Key type id_resolver registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.467120Z  INFO proxenos::guest_console: [    0.601657] Key type id_legacy registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.470067Z  INFO proxenos::guest_console: [    0.603681] 9p: Installing v9fs 9p2000 file system support sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.475435Z  INFO proxenos::guest_console: [    0.609923] Key type asymmetric registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.477840Z  INFO proxenos::guest_console: [    0.611958] Asymmetric key parser 'x509' registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.481489Z  INFO proxenos::guest_console: [    0.614375] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 251) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.483734Z  INFO proxenos::guest_console: [    0.618016] io scheduler mq-deadline registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.485760Z  INFO proxenos::guest_console: [    0.620255] io scheduler kyber registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.488986Z  INFO proxenos::guest_console: [    0.622434] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.492943Z  INFO proxenos::guest_console: [    0.625900] 00:00: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.496927Z  INFO proxenos::guest_console: [    0.629873] 00:01: ttyS1 at I/O 0x2f8 (irq = 3, base_baud = 115200) is a 16550A sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.499154Z  INFO proxenos::guest_console: [    0.633600] Non-volatile memory driver v1.3 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.501222Z  INFO proxenos::guest_console: [    0.635679] Linux agpgart interface v0.103 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.503658Z  INFO proxenos::guest_console: [    0.637772] ACPI: bus type drm_connector registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.505602Z  INFO proxenos::guest_console: [    0.640548] loop: module loaded sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.508019Z  INFO proxenos::guest_console: [    0.642144] hv_vmbus: registering driver hv_storvsc sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.510521Z  INFO proxenos::guest_console: [    0.644711] e100: Intel(R) PRO/100 Network Driver sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.513230Z  INFO proxenos::guest_console: [    0.647044] e100: Copyright(c) 1999-2006 Intel Corporation sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.515656Z  INFO proxenos::guest_console: [    0.649761] e1000: Intel(R) PRO/1000 Network Driver sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.518572Z  INFO proxenos::guest_console: [    0.652182] e1000: Copyright (c) 1999-2006 Intel Corporation. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.521034Z  INFO proxenos::guest_console: [    0.655110] e1000e: Intel(R) PRO/1000 Network Driver sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.523952Z  INFO proxenos::guest_console: [    0.657561] e1000e: Copyright(c) 1999 - 2015 Intel Corporation. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.525807Z  INFO proxenos::guest_console: [    0.660487] sky2: driver version 1.30 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.527706Z  INFO proxenos::guest_console: [    0.662360] scsi host0: storvsc_host_t sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.531840Z  INFO proxenos::guest_console: [    0.664396] scsi 0:0:0:0: Direct-Access     Msft     Virtual Disk     1.0  PQ: 0 ANSI: 5 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.534590Z  INFO proxenos::guest_console: [    0.668365] usbcore: registered new interface driver usblp sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.537537Z  INFO proxenos::guest_console: [    0.671121] usbcore: registered new interface driver usb-storage sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.539894Z  INFO proxenos::guest_console: [    0.674097] i8042: PNP: No PS/2 controller found. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.542535Z  INFO proxenos::guest_console: [    0.676439] hv_vmbus: registering driver hyperv_keyboard sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.544890Z  INFO proxenos::guest_console: [    0.679111] rtc_cmos 00:02: RTC can wake from S4 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.549506Z  INFO proxenos::guest_console: [    0.683794] rtc_cmos 00:02: registered as rtc0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.552778Z  INFO proxenos::guest_console: [    0.686223] rtc_cmos 00:02: alarms up to one month, 114 bytes nvram sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.557004Z  INFO proxenos::guest_console: [    0.689399] device-mapper: ioctl: 4.48.0-ioctl (2023-03-01) initialised: dm-devel@redhat.com sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.559811Z  INFO proxenos::guest_console: [    0.693642] scsi 0:0:0:0: Attached scsi generic sg0 type 0 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.562407Z  INFO proxenos::guest_console: [    0.696394] hid: raw HID events driver (C) Jiri Kosina sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.566122Z  INFO proxenos::guest_console: [    0.699045] sd 0:0:0:0: [sda] 950272 512-byte logical blocks: (487 MB/464 MiB) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.568896Z  INFO proxenos::guest_console: [    0.702681] usbcore: registered new interface driver usbhid sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.570810Z  INFO proxenos::guest_console: [    0.705425] usbhid: USB HID core driver sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.573225Z  INFO proxenos::guest_console: [    0.707408] sd 0:0:0:0: [sda] Write Protect is on sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.577769Z  INFO proxenos::guest_console: [    0.709857] sd 0:0:0:0: [sda] Write cache: disabled, read cache: enabled, doesn't support DPO or FUA sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.580049Z  INFO proxenos::guest_console: [    0.714415] Initializing XFRM netlink socket sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.582600Z  INFO proxenos::guest_console: [    0.716638] NET: Registered PF_INET6 protocol family sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.584736Z  INFO proxenos::guest_console: [    0.719428] Segment Routing with IPv6 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.586688Z  INFO proxenos::guest_console: [    0.721271] In-situ OAM (IOAM) with IPv6 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.589610Z  INFO proxenos::guest_console: [    0.723241] sit: IPv6, IPv4 and MPLS over IPv4 tunneling driver sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.592261Z  INFO proxenos::guest_console: [    0.726236] NET: Registered PF_PACKET protocol family sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.594393Z  INFO proxenos::guest_console: [    0.728804] 9pnet: Installing 9P2000 support sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.596603Z  INFO proxenos::guest_console: [    0.730950] Key type dns_resolver registered sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.599109Z  INFO proxenos::guest_console: [    0.733180] NET: Registered PF_VSOCK protocol family sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.601380Z  INFO proxenos::guest_console: [    0.735632] hv_vmbus: registering driver hv_sock sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.603575Z  INFO proxenos::guest_console: [    0.737981] IPI shorthand broadcast: enabled sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.608257Z  INFO proxenos::guest_console: [    0.740878] sched_clock: Marking stable (331002461, 409197361)->(966751161, -226551339) sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.610364Z  INFO proxenos::guest_console: [    0.744852] registered taskstats version 1 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.612749Z  INFO proxenos::guest_console: [    0.746891] Loading compiled-in X.509 certificates sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.615263Z  INFO proxenos::guest_console: [    0.749734] PM:   Magic number: 14:722:355 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.617607Z  INFO proxenos::guest_console: [    0.751962] printk: console [netcon0] enabled sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.619849Z  INFO proxenos::guest_console: [    0.754136] netconsole: network logging started sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.623695Z  INFO proxenos::guest_console: [    0.756430] cfg80211: Loading compiled-in X.509 certificates for regulatory database sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.627110Z  INFO proxenos::guest_console: [    0.760316] kworker/u2:3 (46) used greatest stack depth: 14760 bytes left sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.630020Z  INFO proxenos::guest_console: [    0.763759] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.633639Z  INFO proxenos::guest_console: [    0.766646] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600' sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.637859Z  INFO proxenos::guest_console: [    0.770187] platform regulatory.0: Direct firmware load for regulatory.db failed with error -2 sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.639378Z  INFO proxenos::guest_console: [    0.774414] ALSA device list: sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.641763Z  INFO proxenos::guest_console: [    0.775927] cfg80211: failed to load regulatory.db sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.643483Z  INFO proxenos::guest_console: [    0.778313]   No soundcards found. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.647314Z  INFO proxenos::guest_console: [    0.782360] sd 0:0:0:0: [sda] Attached SCSI disk sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.751829Z  INFO proxenos::guest_console: [    0.886244] md: Waiting for all devices to be available before autodetect sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.753631Z  INFO proxenos::guest_console: [    0.888364] md: If you don't use raid, use raid=noautodetect sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.755016Z  INFO proxenos::guest_console: [    0.890181] md: Autodetecting RAID arrays. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.755947Z  INFO proxenos::guest_console: [    0.891562] md: autorun ... sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.757044Z  INFO proxenos::guest_console: [    0.892489] md: ... autorun DONE. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.774298Z  INFO proxenos::guest_console: [    0.908558] EXT4-fs (sda): write access unavailable, skipping orphan cleanup sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.777867Z  INFO proxenos::guest_console: [    0.910856] EXT4-fs (sda): mounted filesystem 00000000-0000-0000-0000-000000000000 ro with ordered data mode. Quota mode: none. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.779957Z  INFO proxenos::guest_console: [    0.914421] VFS: Mounted root (ext4 filesystem) readonly on device 8:0. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.781113Z  INFO proxenos::guest_console: [    0.916651] devtmpfs: mounted sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.783140Z  INFO proxenos::guest_console: [    0.917801] Freeing unused kernel image (initmem) memory: 2680K sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.784991Z  INFO proxenos::guest_console: [    0.919684] Write protecting the kernel read-only data: 26624k sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.787215Z  INFO proxenos::guest_console: [    0.921647] Freeing unused kernel image (rodata/data gap) memory: 1572K sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.811395Z  INFO proxenos::guest_console: [    0.945907] x86/mm: Checked W+X mappings: passed, no W+X pages found. sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.812967Z  INFO proxenos::guest_console: [    0.947941] Run /sbin/proxenos-init as init process sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.827228Z  INFO proxenos::guest_console: [    0.961826] mkdir (51) used greatest stack depth: 13464 bytes left sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.835751Z  INFO proxenos_sandbox::backend::control_host: control channel established backend="native_windows_vm" sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+2026-10-25T07:21:18.921900Z  INFO proxenos::guest_console: [    1.056422] node (58) used greatest stack depth: 13456 bytes left sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f
+S3-PROBE-NODE: exit=Some(0) out=v24.22.1 err=
+S3-PROBE-CHECK: exit=Some(0)
+--- stdout ---
+guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)
+guest-trust-check: ok (node 24.22.1, bun 1.4.2)
+
+--- stderr ---
+
+2026-10-25T07:21:19.120894Z  WARN proxenos_hcs_helper::server: HcsShutDownComputeSystem failed; terminating vm_id=7ae0dd49-312d-4998-ab47-b78ac61fe16e error=HCS HcsShutDownComputeSystem failed (hr=0x80070032): {"Error":-2147024846,"ErrorMessage":""}
+2026-10-25T07:21:19.121783Z  WARN proxenos_sandbox::backend::control_channel: control-channel owner: recv error sandbox_id=ff0a6500-a54b-4466-bb57-f798ace92d3f error=i/o error: An existing connection was forcibly closed by the remote host. (os error 10054)
+2026-10-25T07:21:19.152388Z  INFO proxenos_hcs_helper::server: helper shut down UVM vm_id=7ae0dd49-312d-4998-ab47-b78ac61fe16e
+2026-10-25T07:21:19.154637Z  INFO proxenos_hcs_helper::server: helper shutdown requested; exiting accept loop
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 2.22s
+
