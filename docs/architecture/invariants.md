@@ -89,9 +89,12 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
-  byzantion/5.4 — an inbound coord publish that installs is the seat's own
-  trust-state transition, the SAME kinds); payload growth is append-only
+  `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
+  joined at byzantion/5.4 — an inbound coord publish that installs is the
+  seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
+  release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
+  rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
+  per epoch); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -113,7 +116,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `off`, which is what puts a disarm on the tamper-evident chain rather
   than only in a rotating log; `grant.set_rejected`'s `reason` is
   append-only from birth (the nineteen `GrantError::reason()` strings +
-  `decode` + `rollback_refused`) and its two sequence fields are populated
+  `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
+  for a polled file that is there but was never read, gortyn/phase-8's
+  Astra round) and its two sequence fields are populated
   ONLY on `rollback_refused`, the one arm where the candidate is
   authenticated; `grant.set_installed` carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
@@ -121,7 +126,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
   statement to one row; a PARKED delivery (no snapshot binds this seat yet)
   emits nothing, and the poller's unchanged-bytes memo holds the chain to
-  one row per delivered artifact rather than one per tick;
+  one row per delivered artifact rather than one per tick (an unread file,
+  which has no bytes, to one row per refused file: the failure plus the
+  file's modification time and length);
   `source ∈ {file, coordinator, publish}` append-only, the
   `mesh.snapshot_*` vocabulary) → **57** (+3
   `grant.allowed`/`grant.denied`/`grant.set_aging`, gortyn/1.1 — the grant
@@ -200,9 +207,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
   repeats the lookup and the empty-table check under it, so two first
   connections cannot both become owner, and the same identity twice gets one
-  user. A refusal logs the stored and presented identities (WARN). Pinned by
-  `proxenos-identity`'s `two_first_connections_*` tests, which hold the write
-  lock so both first connections reach the decision together.
+  user. LocalSystem (`S-1-5-18`) is never created as the owner: on an empty
+  table its first connection is refused like a second identity's
+  (`AutoCreateRefused`, WARN), though the host pipe's DACL admits it
+  (gortyn/phase-8 review W4). A refusal logs the stored and presented
+  identities (WARN). Pinned by `proxenos-identity`'s `two_first_connections_*`
+  tests, which hold the write lock so both first connections reach the
+  decision together. The LocalSystem refusal is pinned by
+  `local_system_first_on_an_empty_store_never_becomes_owner` and
+  `local_system_racing_the_operator_never_becomes_owner`.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
@@ -238,6 +251,48 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   refactor that replaces a threaded `UserId`/`actor_user` with a hardcoded
   operator identity, or introduces a global "current user", is a structural
   violation. v1 has exactly one user; the structure does not assume it.
+- **Windows state-dir custody: nothing in the state directory is trusted
+  before it is judged** (gortyn/phase-8 review W44; Astra round A8-01,
+  A8-02, A8-05).
+  - The state directory must be owned by the daemon's account. Its DACL is
+    protected and grants exactly that account and `LocalSystem`, each by an
+    entry carrying `OI` and `CI` with `NO_PROPAGATE` clear.
+  - An existing directory out of custody is refused. Only an EMPTY one the
+    account, SYSTEM or Administrators could have made is adopted.
+  - `state.db`, its `-wal`, `-shm` and `-journal`, and `config.toml` are
+    judged by the file rule before SQLite or the config layer uses them.
+    Under the file rule, the owner is the account, SYSTEM or Administrators,
+    and allow entries name only the account and SYSTEM.
+  - `config.toml`, the mesh root, the snapshot, the grant set and
+    `ssh\host-pins` are judged on the handle they are read through. The four
+    mesh and ssh files' containing directory takes the file rule too, and
+    for an absent one so does its first existing ancestor; `config.toml`'s
+    directory is the state directory, which `Store::open` then judges by the
+    directory rule.
+  - Only NotFound is absent. A refusal at startup refuses startup. At a
+    later poll it keeps the last verified set and WARNs once per refused
+    file, and a refused grant set appends `grant.set_rejected` (reason
+    `custody_refused`); if that append fails, a later poll that still
+    refuses the file WARNs and appends it.
+  - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
+    tables), `file_acl` (the Windows readers), `proxenos-store`
+    `Store::open`, and their Windows rigs.
+- **A mesh snapshot or grant set that exists but cannot be read refuses
+  startup on every OS** (the Astra round's pre-check). Only an absent file
+  means "none yet". On Windows a sharing violation at boot is retried,
+  boundedly (~1 s), first. At a later poll such a grant set is not
+  installed: it WARNs and appends `grant.set_rejected` (reason
+  `read_failed`) once per refused file, and again only when the failure or
+  the file's version (modification time and length) changes from the last
+  reported, re-armed when the file reads or is absent again, except that a
+  Windows sharing or lock violation counts only when the file is still held
+  at the next poll. A row whose append fails is not counted: a later poll
+  that still finds the file unread WARNs and appends it.
+- **proxd's wait for its blocking jobs after the drain is bounded** by
+  `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
+  a normal return and on an unwind, and stays under launchd's 5 s grace. A
+  stalled blocking job never holds the exit that W14's fail-stop restart
+  depends on (Astra A8-04).
 
 ---
 
@@ -371,11 +426,12 @@ See also `docs/architecture/capabilities.md`,
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
   directory the client binary lives in — could rewrite them. That directory
-  also holds the approval helper on macOS (`proxenos-approval`,
-  gortyn/phase-6): the one host executable a sandbox can have proxd run on
-  demand, as the operator and outside every sandbox, by one signing request
-  on a human-in-loop key — so the warning names it beside the client binary
-  (the phase-6 security review's S1). The third hook
+  also holds the approval helpers (`proxenos-approval` on macOS,
+  gortyn/phase-6; `proxenos-factor` on Linux, gortyn/phase-7): the host
+  executables a sandbox can have proxd run on demand, as the operator and
+  outside every sandbox, by one signing request on a human-in-loop key — so
+  the warning names them beside the client binary (the phase-6 security
+  review's S1; the gortyn/phase-7 code security review's S15). The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,
@@ -1103,8 +1159,9 @@ See also `docs/architecture/sandboxing.md`,
   where a probed prerequisite for its mode is missing refuses `create` with
   `unavailable` naming the fix, before anything is allocated
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
-  failed create instead (`host_posture::apparmor_likely_cause`), and unprobed
-  causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
+  failed create instead (`host_posture::apparmor_likely_cause`) unless proxd runs
+  under the profile Proxenos ships (its label exactly `proxd (unconfined)`,
+  future/0278), and unprobed causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
   ADR 0038).** Without `allow_container = true` under `[sandbox]` in
   `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
   shared registry door, after the capability checks, naming the key, the file and
@@ -1373,11 +1430,7 @@ See also `docs/architecture/sandboxing.md`,
   attempts that issued nothing (nothing addressable) leave the reason to the
   destroy hint or `Graceful`. A `destroy()` between attempts owns the row as
   above and the supervisor's later observation is the silent loser: one
-  terminal writer throughout. Three residuals stay Open in `future/0118`: the
-  pidfd arm treats an `AsyncFd::readable` error as an exit without an
-  observation, and the Windows (`windows_uvm_supervisor_task.rs`) and macOS
-  (`vm_supervisor_task.rs`) wall-clock arms still finalize on an unconfirmed
-  stop. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
+  terminal writer throughout. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
   (kill failed, live init at the bound, nothing addressable, `/proc` unreadable),
   `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
   `destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row` and
@@ -1387,6 +1440,54 @@ See also `docs/architecture/sandboxing.md`,
   `the_wall_clock_grace_waits_only_after_a_sigterm`,
   `the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed`,
   `wall_clock_retry_backoff_table`, and the live `wall_clock_terminates`.
+  **The macOS (AVF) and Windows (HCS) supervisors follow the same rule**
+  (`future/0118`, ruled 2026-10-21). Each attempt takes the gate and rechecks the
+  claim. Only an observed stop closes the row: on AVF, `stop()` returning `Ok` (it
+  polled `Stopped`); on HCS, the helper's `shutdown_uvm` `Ok`, the reply
+  `destroy()` already treats as the observation. An unconfirmed attempt records
+  and releases NOTHING (the entry, the attribution, the pending maps, the egress
+  policy, and on HCS the harness image's lock and ACE). It logs one WARN, releases
+  the gate and retries on the shared `wall_clock_retry_backoff` (10 s, doubling to
+  a 300 s cap, without limit) until a stop is observed or `destroy()` claims. HCS
+  flushes the harness image before every attempt, outside the gate, and its
+  confirmed stop aborts the UVM's accept loops. On AVF a VM that entered `Paused`
+  is stopped the same way; while a stop is being enforced, `Paused` is not
+  terminal to the state poll. A close the AVF supervisor records follows one
+  precedence: the `Error` state (`BackendError("avf error state")`), then the
+  Paused reason if a Paused VM started the stop, then `WallClockExceeded` if any
+  attempt SENT the stop (a dispatched stop not seen `Stopped` in time; once sent,
+  always sent), else `Graceful`.
+  Accepted residuals:
+  - HCS: the observation is only as truthful as the helper. It replies `Ok` when
+    both HCS stop calls failed (`owed/release-readiness/t6/04`).
+  - HCS: a crashed helper's handle close only starts the teardown, so a retry's
+    "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
+    The window is about the retry delay plus the helper's restart; it is
+    unmeasured.
+  - HCS: a helper that accepts and never answers parks the supervisor, and any
+    `destroy()`, under the gate. There is no helper-call timeout (`future/0090`;
+    0118's timeout acceptance is descoped by the operator's ruling).
+  - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
+    reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
+    queue answers.
+  - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
+    without an observation. That error fires only when tokio's I/O driver shuts
+    down (daemon exit), whose row write needs the same runtime, and the next
+    start's reconcile orphans every Linux survivor.
+  Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
+  (refused, closed without a response, nothing listening),
+  `repeated_hcs_wall_clock_attempts_close_the_row_once`,
+  `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row`,
+  `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (an ordering
+  pin), `an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active`,
+  `repeated_avf_wall_clock_attempts_close_the_row_once`,
+  `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`,
+  `a_destroy_claim_between_avf_attempts_owns_the_row` (the destroy side pinned at
+  the gate: an unsigned test builds no AVF VM),
+  `a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason`,
+  `a_vm_paused_at_the_wall_clock_records_the_paused_reason`,
+  `wall_clock_retry_backoff_table` (now on every lane), and the live
+  `vm_wall_clock_exit_cancels_agent_listener`.
   The oom counter is sampled BEFORE the `ExitGate` mutex is awaited
   (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
   as its teardown takes, and the emptied cgroup
@@ -1625,9 +1726,11 @@ See also `docs/architecture/sandboxing.md`,
   nonce binds that claim against impersonation. The egress guest never names itself: it
   opens the per-VM listener and sends a raw `CONNECT host:port`, and the daemon
   attributes it from the listener's own captured `sandbox_id`. There is **no claim to
-  forge, so no nonce to verify.** Both backends' egress is **per-sandbox by
-  construction** (Linux: a per-sandbox bind-mounted socket + `SO_PEERCRED`; macOS: a
-  per-VM vsock listener), and egress carries no secrets (CONNECT-passthrough) and no
+  forge, so no nonce to verify.** Every backend's egress is **per-sandbox by
+  construction** (Linux container tier: the daemon's one shared `egress.sock`,
+  hard-linked into each sandbox's control directory and attributed per connection by a
+  `SO_PEERCRED` peer lookup; Firecracker, AVF and HCS: a per-VM listener), and egress
+  carries no secrets (CONNECT-passthrough) and no
   authority (it cannot issue control ops) — its security is the per-connection policy +
   capability re-check at the proxy, not channel authentication. **Add a handshake only
   if** egress lets the guest assert an identity/selector, OR egress becomes
@@ -1855,7 +1958,8 @@ See also `docs/architecture/sandboxing.md`,
   because the proxy cannot read the encrypted stream. `NetworkPolicy.mitm_enabled` (the
   reserved TLS-terminating mode, `NetworkPolicyProto.mitm_enabled = 3`) is **not
   implemented in v1.0** — leaving the flag unhandled would silently downgrade a deep-audit
-  request to plaintext passthrough, so `handle_sandbox_create` **refuses** any
+  request to plaintext passthrough, so `create_sandbox_in_process` (reached from the wire
+  create and from `recipe_launch`) **refuses** any
   `DnsAllowList` create whose policy sets `mitm_enabled = true` with `bad_request`
   ("mitm_enabled is reserved for a future release …"), *before* the backend-availability
   guard (host-independent; hermetically tested by `sandbox_e2e.rs::sandbox_management_through_ipc`
@@ -2959,7 +3063,8 @@ Capabilities above; this section covers the app + the distribution build.)
   enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
-  `steal_focus`) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
+  `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
+  unknown refuses startup, absent = native-first) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
   bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
   off Linux; an older proxd refuses a file that contains it, so a rollback removes it
   first). (This list read `http_listen …
@@ -2968,9 +3073,9 @@ Capabilities above; this section covers the app + the distribution build.)
   unknown-key file fails startup — so a top-level key written AFTER a table
   header lands inside that table and refuses.
   `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
-  forwards to and GRANTS NOTHING: unset ⇒ no door socket exists and a leftover
-  is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
-  without `[mesh]`, when it names THIS seat, and when the daemon's runtime
+  forwards to and GRANTS NOTHING: unset ⇒ no door exists (on Unix a leftover
+  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, without
+  `[mesh]`, when it names THIS seat, and, on Unix, when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
@@ -2982,7 +3087,23 @@ Capabilities above; this section covers the app + the distribution build.)
   not its ancestor chain: the contract assumes ancestors remain protected
   against replacement by other users, with sticky-bit protection where an
   ancestor permits group/other writes (`docs/future/0127`).
-  `proxenos-ssh enable --identity-agent` holds the door to the same standard
+  On Windows (gortyn/8.3) the door is the daemon pipe's `-agent` twin
+  (`proxenos_ipc::agent_door_pipe_name`, the ONE derivation), bound through
+  `Listener::bind_pipe` as the pipe's first instance, so its DACL is the host
+  pipe's (owner + `LocalSystem`). The derivation refuses a name Win32's open
+  would rewrite (a `/`, or a trailing dot or space), so startup, the bind and
+  `enable` name the same pipe. Startup refuses early, before the store opens,
+  when the twin's name is already listed, and the bind refuses a name still
+  held. Each accepted client meets `pipe_client_refusal` in order: proxd's own
+  process is refused whatever its identity (its anonymous upstream dial is the
+  configuration error the refusal names), then a client with no readable SID or
+  of another account — strict SID equality, `LocalSystem` refused, the Unix uid
+  rule. Session is not a boundary: pipe names are machine-global. An upstream
+  that names the door pipe, compared as `CreateFileW` opens it (through Win32's
+  path rewrite, ignoring case), refuses startup. A name another account takes
+  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
+  standard
   before it points ssh at it, judged from outside by `lstat` and never by a
   connect: the socket must exist and be a socket (a dangling `IdentityAgent`
   would hide the operator's own agent keys from every `.mesh` host), owned by
@@ -2996,7 +3117,13 @@ Capabilities above; this section covers the app + the distribution build.)
   (`is_private_dir_of`, `is_door_socket_of`), tabled arm by arm in
   `door_standard_predicates_table` (gortyn/4.6 review, F-73). A socket file a
   crashed daemon left behind passes,
-  since detecting it would mean connecting. The flag refuses on Windows. The
+  since detecting it would mean connecting. On Windows the flag checks the twin
+  by listing the pipe namespace, never by an open, and so establishes only that
+  a pipe of that name exists (PRD Q-2): the daemon's first-instance bind and
+  early refusal are the compensators. It takes the twin from the same
+  derivation, which refuses a name Win32's open would rewrite, and writes
+  `IdentityAgent "//./pipe/<name>"`, the one spelling OpenSSH for Windows 9.5p2
+  reads verbatim (measured, gortyn/8.3 M0). The
   config file is NOT on the app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
   construction. App UI preferences stay
@@ -3149,7 +3276,12 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   directories (a flat older install keeps `bin/firecracker-<sha>` behind an
   alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
-  daemon and the doctor). `/dev/kvm` stays the seat's.
+  daemon and the doctor). `/dev/kvm` stays the seat's. The AppImage also carries
+  the AppArmor profile template for proxd (`usr/share/proxenos/apparmor/proxd`,
+  future/0278); `deploy_unit` writes it, filled in with the stable proxd's own
+  resolved path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
+  outside [A-Za-z0-9/._+- ] gets none; a stale copy is removed). Nothing installs
+  it under /etc.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -3278,8 +3410,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
   `ShutdownUvm`), driven by the authenticated per-user broker over a SCOPED named
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
-  `LocalSystem`; the project's first named-pipe trust boundary). The helper protocol
-  is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
+  `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
+  for the service), so the daemon's `connect_pipe` owner check (W1) admits it; a
+  helper service under any account other than `LocalSystem` or the daemon's
+  own is refused; the project's first named-pipe trust boundary). The helper
+  protocol is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
   adds no `proxenos.ipc.v1` oneof tag.
 
 - **Every Windows host IPC pipe is scoped at construction; no production
@@ -3686,9 +3821,16 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
   recorded at v1.0/phase-12 M0). Every `unsafe` block in these crates carries a
   `// SAFETY:` comment naming the invariant it upholds; no other crate may
-  introduce `unsafe`. The list is enumerated identically in `README.md`
-  ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
-  changing it is an invariants amendment, never a quiet edit. The
+  introduce `unsafe`. A SECOND enumerated list names the C-interface shims
+  OUTSIDE the main workspace that link into a signed app — `ios/mesh-cert-ffi`
+  (already shipping: the pre-existing, previously unlisted exception this
+  amendment regularizes) and `macos/proxenos-factor-ffi` (gortyn/phase-7) —
+  under the same per-block `// SAFETY:` rule; a further shim is an amendment,
+  never a quiet addition. `proxenos-factor` and `proxenos-piv-attestation`
+  have no `unsafe` (amended at gortyn/7.4, ahead of the gortyn/phase-7
+  close; operator ruling 2026-10-13). Both lists are enumerated identically in `README.md`
+  ("How it's built") and the `CLAUDE.md` "Code conventions" checklist —
+  changing either is an invariants amendment, never a quiet edit. The
   `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
   four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is
   encapsulated by the `windows-service` crate, and its pipe-ACL `unsafe` lives in
@@ -4026,7 +4168,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Recorded revisit trigger: the first presentation-based verification flow (offline
   verification; `future/0038` depth-≥2 org flows) — re-openable as a snapshot
   `format_version` bump, old verifiers reject-unknown and fail CLOSED; ③
-  `not_before` (both validity bounds enforced); ④ **symmetric admission is
+  `not_before` (both validity bounds enforced). `verify_cert` refuses a member
+  cert whose `not_after` is more than 90 days plus a one-day clock-skew
+  allowance past the verifier's clock (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
+  `MEMBER_CERT_CLOCK_SKEW_SECS`; `RemainingLifeExceedsCeiling`, append-only). It
+  is a remaining-life bound, never a window (`not_before = 0` on every
+  Root-minted cert), its sum is checked (overflow passes), and it is the last
+  check; ④ **symmetric admission is
   structural** — `IrohTransport::bind`/`bind_local` REQUIRE the `AdmissionHook`
   (a hookless mesh endpoint is unrepresentable through the seam; a `compile_fail`
   doctest + the CI mesh `--doc` step keep the guard executed; an empty
@@ -4038,7 +4186,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   outer-signature / authority-mismatch / unknown-version / unverifiable-inner-
   revocation failure — the consumer keeps its installed set (installing empty on
   tamper would be a mesh-wide DoS lever) — while individually-invalid certs still
-  drop silently; rollback resistance is the CALLER's install-iff-greater check on
+  drop (WARN-logged, never a snapshot refusal); rollback resistance is the CALLER's install-iff-greater check on
   `.epoch()` (authorities publish from 1; `RevocationPayload.seq` is doc-deprecated,
   stamped = epoch); ⑥ **key provenance** is a mint-stamped u32 **closed enum**
   describing the custody class of the ISSUING key, self-attested by the signer
@@ -4348,7 +4496,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). **Mesh dispatch exists and is
+  (equal/lower refused, the set kept). Its ONE same-epoch exception is the
+  member-cert ceiling heal (release-readiness T8.3; inside the gate since T8
+  D2(b)): the gate's same-bytes re-evaluate. While the installed set holds a
+  cert dropped for the remaining-life ceiling and the clock would now admit
+  it, the gate re-verifies the SAME installed bytes. The mode takes no bytes
+  and commits only while the installed bytes are byte-identical to those it
+  verified, at the unchanged epoch. No new bytes, no epoch move; audited as
+  `snapshot_installed{source=reevaluate}`; a refused rebuild keeps the set and
+  is not retried. It heals a clock that was BEHIND the signer's; a cert
+  dropped as expired (a clock that was ahead) and every other drop stay
+  sticky until a newer epoch. The relay heals the same way (§the base
+  coordinator). **Mesh dispatch exists and is
   envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
   connections carry presence, and — on `proxenos/a2a/1` only —
   envelope-gated dispatch: every a2a operation presents a signed capability
@@ -4417,7 +4576,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `proxenos/agent/1` (**BOUND**, gortyn/4.1–4.2 — the ssh-agent-forwarding
   tenant; offered IFF a `MeshConfig` `agent_handler` is configured, the
   `ssh/1` fail-closed rule verbatim, and set only when `serve_agent` is
-  configured AND the seat is Unix with a resolvable upstream. FRAMED prost,
+  configured AND the seat has a resolvable upstream: a Unix socket, or on
+  Windows the OpenSSH agent's pipe (every platform since gortyn/8.2; the HCS
+  SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost,
   never 0-RTT; it publishes NO directory service string (unlike `presence`,
   `a2a`, `inference` and `coord`), because a seat that holds keys must not
   advertise that it does. The mesh crate carries the wire and stays
@@ -4501,7 +4662,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   per source — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
-  the chain never under-reports silently. Two of the three sources are
+  the chain never under-reports silently. The one exception is a refused
+  same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
+  T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
+  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
   `Publish` per stream) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
@@ -4668,7 +4832,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ORDINARY member (its own transport key + phone-signed cert; no root key, no
   other device's key) and serves the authority-keyed latest `SignedSnapshot`
   over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
-  and applies the caller-owned install-iff-greater — hygiene, not trust:
+  and applies the caller-owned install-iff-greater, with the seat's one
+  same-epoch exception, the same-bytes ceiling re-evaluate (release-readiness
+  T8 D2(b)): every sweep tick (single-mesh, and each hosted slot) re-verifies
+  the installed bytes once this box's clock admits a ceiling-dropped cert,
+  and pushes the unchanged epoch so coord connections re-check membership —
+  hygiene, not trust:
   consumers ALWAYS re-verify against their own pinned root under their own
   explicit policy (H9). Any member may publish (the artifact is
   self-authenticating). Push-on-change is a latency optimization, NEVER the
@@ -5431,7 +5600,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   including `off` — that is what puts a disarm on the tamper-evident chain
   rather than only in a rotating log. `grant.set_rejected`'s `reason` is
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
-  `rollback_refused`), and its two sequence fields are populated ONLY on
+  `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
+  and `read_failed`, for a polled file that is there but was never read, once
+  per refused file and never at boot, where the read refuses startup instead),
+  and its two sequence fields are populated ONLY on
   `rollback_refused`, the one arm where the candidate is authenticated —
   elsewhere copying a `seq` out of an unverified payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the
@@ -5521,7 +5693,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 - **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
   `human_in_loop` record is spendable at runtime only at the local agent door
   of the seat holding an enrolled, user-verified factor (Touch ID at that
-  seat), and only after every standing candidate. One sheet daemon-wide; asks
+  seat, or a YubiKey PIN + touch at that seat), and only after every
+  standing candidate. One sheet daemon-wide; asks
   FIFO within a sandbox and round-robin across sandboxes (one place per
   sandbox in the daemon-wide line, `SandboxLine`, and a per-sandbox backoff
   after asks that held the permit and ended without an approval, failures
@@ -5559,6 +5732,25 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   closes; launchd's grace for that drain is `ExitTimeOut` 50 in both plists
   (its default is 5 s, measured; `results/M6.5-real-fleet.md`). The tag-28
   revocation lag is the §Capabilities residual (S7, as corrected by SC-Q03).
+  **More than one factor (gortyn/phase-7).** The enrolled set may hold more
+  than one factor; selection is native-first by kind (`macos_secure_enclave`,
+  then `yubikey_piv`, then file-name order), `[approval].prefer_factor`
+  moving one kind to the front, and fallback happens ONLY before readiness,
+  under ONE deadline and ONE sheet permit, the row naming the factor that
+  answered `ready`. A factor's PIN never reaches proxd and never touches disk
+  (ADR 0034's custody consequence names the two crash-report exceptions and
+  the APDU-tracing one).
+  Helpers are resolved by kind beside proxd, never from `PATH`, the
+  environment or a flag; every factor is user-verified at ENDPOINT scope (a
+  YubiKey PIN + touch at the seat, Touch ID at the seat). Format 1 is
+  Mac-only and format 2 is every other kind, whose public key, slot, serial,
+  firmware and policy the daemon re-derives from its attestation on every
+  read and re-checks with the one two-arm refusal predicate and the decode's
+  policy refusal (`attestation_refused`, D1 / #7). The four factor value sets
+  gain values only: `factor_kind` `yubikey_piv`; `factor_policy`
+  `pin_touch`; `factor_failure` `token_absent`, `token_busy`,
+  `smartcard_unavailable`, `pin_required`, `pin_wrong`, `pin_blocked`; and the
+  enrollment refusals `bad_token`, `kind_data_mismatch`, `attestation_refused`.
 - **The `proxenos/agent/1` key-holding seat enforces by requester TYPE, not by
   posture, and resolves the requester per REQUEST from ONE snapshot**
   (gortyn/4.2, `proxenos-daemon/src/mesh_agent.rs`). The local agent door
@@ -5583,6 +5775,18 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   this; the live-handle readers are the local door's and must not be shared
   here. No wire field influences the resolution — the TLS-verified peer is the
   only input.
+  **The Windows upstream (gortyn/8.1, P8-7a).** `ssh_agent_socket` names a
+  Unix socket or a Windows named pipe. On Windows, after the open and before
+  the first frame, the dial reads the pipe object's OWNER through the client
+  handle and admits only `LocalSystem` or the daemon's own account SID; any
+  other owner, or an unreadable one, drops the handle unread and the request
+  answers `upstream_unavailable` (both fail closed, WARNed once per process
+  per arm). The owner names the server only because the agent's DACL denies
+  other accounts `FILE_CREATE_PIPE_INSTANCE` (gortyn/phase-8 review W25); the
+  own-SID admission's residual (a process of this account that creates the
+  pipe while the agent is stopped) is stated beside the check in
+  `proxenos_ipc`'s `pipe_server` module (W24, operator ruling 2026-10-16).
+  The `unsafe` lives in `proxenos-ipc`.
   **The two coverage reads are different lists, from the same snapshot.** The
   core's per-request pre-check reads the NAMED keys (prompt-marked included,
   `advisory = false`) so a prompt-only key reaches the verdict and is refused

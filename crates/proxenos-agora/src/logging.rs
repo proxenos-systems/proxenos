@@ -51,7 +51,8 @@ const DEFAULT_FILTER: &str = "info";
 /// - counts and epochs: `count`, `members`, `pruned`, `forgotten`, `epoch`,
 ///   `candidate`, `current`, `installed`, `floor`;
 /// - outcomes and reasons: `event`, `detail` (an access decision's reason),
-///   `reason`, `error`, `res`, `source` (`boot` or `publish`), `policy`;
+///   `reason`, `error`, `res`, `source` (`boot`, `publish` or
+///   `reevaluate`), `policy`;
 /// - agora's OWN identity and configuration: `coordinator_id` (its own
 ///   endpoint, on the two startup lines), `http`, `https`, `domain`,
 ///   `prod_acme`, `path`, `boot_snapshot`, `issuer_pub`, `issuer_key_id`.
@@ -337,6 +338,46 @@ mod tests {
         assert!(
             out.contains("coordinator_id=\"5e1f5e1f5e1f\""),
             "agora's own id prints: {out}"
+        );
+    }
+
+    /// The install gate's lines are parsing-stable: `source` prints bare
+    /// (`source=boot`), never Debug-quoted, whichever intake installed.
+    #[test]
+    fn the_install_line_prints_its_source_bare() {
+        use prost::Message;
+        use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, VerifierPolicy};
+
+        let root = MeshRoot::generate();
+        let cert = root
+            .mint(CertPayload {
+                endpoint_id: [1u8; 32].to_vec(),
+                device_uuid: "00000000-0000-4000-8000-0000000000e1".to_string(),
+                user_id: "u".to_string(),
+                role: "member".to_string(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: crate::boot::now_unix() + 30 * 86_400,
+                format_version: 0,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: 0,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+            })
+            .unwrap();
+        let snap = root.sign_snapshot(1, &[cert], &[]).unwrap().encode_to_vec();
+        let state = crate::store::AgoraState::new(
+            root.root_public_sec1(),
+            VerifierPolicy::AllowDevSoftware,
+            Arc::new(std::sync::RwLock::new(AuthorizedSet::default())),
+        );
+        let out = written(None, || {
+            state.install(&snap, crate::store::IngestSource::Boot);
+        });
+        assert!(
+            out.contains("snapshot_installed source=boot epoch=1 members=1\n"),
+            "{out:?}"
         );
     }
 

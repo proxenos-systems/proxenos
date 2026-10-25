@@ -23,6 +23,7 @@ self-test on the seat before pointing a collector at the fleet.**
 | `assemble-m24-record.mjs` | collection time — writes `M2.4.jsonl` + a digest from that derivation |
 | `validate-m24-evidence.mjs` | standing — re-derives and compares to the committed record, field by field |
 | `loopback-sshd-{linux,macos}.sh` | P2-16 — arm / verify / revert the loopback-only sshd flip, with a two-path dead-man ([runbook](../../docs/prds/gortyn/phase-2-loopback-sshd-runbook.md)) |
+| `loopback-sshd-windows.ps1` | gortyn/8.4 P8-25 — the Windows twin: one SYSTEM task with two triggers as the dead-man, `self-test` against fakes; UNEXECUTED on a box until P8-27 ([runbook §4b](../../docs/prds/gortyn/phase-2-loopback-sshd-runbook.md)) |
 
 ## Collection order
 

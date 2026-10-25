@@ -1,0 +1,347 @@
+# gortyn/8.1 -- the named-pipe upstream client, live on mjolnir (P8-7, P8-7a, P8-9, P8-10). Transcript.
+#
+# Seat: mjolnir (Windows 11 Pro build 26300.9550, x86_64-pc-windows-msvc); the agent service
+#   OpenSSH ssh-agent (LocalSystem, PID 6504 throughout); the phase-8 key
+#   SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs (gortyn/8.0, P8-2).
+# Driven from mac-dev over SSH (tools/fleet/win-pwsh). Remote WRITES were the operator's: the
+#   console `git fetch` into the 8.0 worktree C:\Users\Dustin\workspace\proxenos-g80 (the SSH session
+#   holds no GitHub credential), the `runas /user:proxenos-probe` foreign server at the console, and
+#   the probe script run as an operator `!` line (it checks the head out, builds the daemon's tests,
+#   runs the legs, and registers then unregisters the one-shot task proxenos-8.1-probe). The driver
+#   ran reads only.
+# The instrument: the env-gated Windows tests in crates/proxenos-daemon/src/agent/upstream_tests.rs --
+#   live_the_seats_agent_pipe_lists_and_signs_through_the_dial (the probe + per-level list/sign through
+#   proxd's own production dial) and live_a_pipe_another_account_serves_is_refused_before_a_byte (the
+#   foreign-owner leg) -- run with `cargo nextest run -p proxenos-daemon -E 'test(...)'
+#   --success-output immediate`. The operator scripts (m81-probe.ps1, m81-foreign-server.ps1) live in
+#   the builder's worktree; the on-box logs are left under %LOCALAPPDATA%\proxenos-8.1\ and
+#   C:\Users\Public\proxenos-8.1\.
+# Legs: A = the SSH session (Dustin, NETWORK logon, elevated, session 0); A2 = the foreign-owner
+#   refusal, run from leg A's session against a pipe proxenos-probe (S-1-5-21-...-1005) serves via
+#   runas; B = a one-shot task with the seat's principal (Dustin / Interactive / Limited, the seat's
+#   `conhost --headless` launch, session 1).
+# THREE runs, on three heads of PR #620; the RECORD is run 3 (a16a66bc, CI run 38488264858). Runs 1-2
+#   are kept because they produced the measurements the operator ruled on. Times UTC.
+
+## PRE -- the agent pipe's owner through a client handle (driver, read-only, 2026-10-13T19:44Z)
+
+svc state=Running start=Auto pid=6504 account=LocalSystem path=C:\WINDOWS\System32\OpenSSH\ssh-agent.exe
+agent proc name=ssh-agent.exe ownersid=S-1-5-18 session=0
+client-handle owner sid=S-1-5-18
+client-handle owner name=NT AUTHORITY\SYSTEM
+client-handle sddl(owner+dacl)=O:SYD:P(A;;0x12019b;;;AU)(A;;FA;;;SY)(A;;FA;;;BA)
+(Read from the elevated SSH session with .NET NamedPipeClientStream.GetAccessControl; it decided P8-7a's
+ choice of the owner read over GetNamedPipeServerProcessId. proxd's own read re-confirms it in every leg.)
+
+## RUN 1 -- head 72261c0e (UPSTREAM_PIPE_QOS = SECURITY_IDENTIFICATION), 2026-10-13T23:25Z
+
+(An earlier attempt at 23:21Z did not run the legs: the SSH session could not `git fetch` (no GitHub
+ credential) -- the operator fetched at the console thereafter. At 23:22:51Z a read-only Test-Path on the
+ foreign pipe by the driver connected to it and consumed the server's one instance (its log:
+ client_connected 23:22:51.59Z, 0 bytes); the server was restarted. Neither touched the agent pipe.)
+
+### leg A (SSH session)
+=== leg A: this session ===
+utc=2026-10-13T23:25:06.2711921Z
+whoami=mjolnir\dustin
+session_id=0
+elevated=True
+  group "NT AUTHORITY\NETWORK","Well-known group","S-1-5-2","Mandatory group, Enabled by default, Enabled group"
+  group "Mandatory Label\High Mandatory Level","Label","S-1-16-12288",""
+ssh-agent state=Running start=Auto pid=6504 account=LocalSystem
+head=72261c0eb61f5015dde228d31b4afbaebd12bb10
+        FAIL [   0.095s] (1/1) proxenos-daemon::bin/proxd 
+    2026-10-13T23:25:34.837575Z  INFO agent: upstream agent socket source="live probe (gortyn/8.1)" 
+    M8.1 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000 admitted=["S-1-5-18", 
+    M8.1 level=SECURITY_ANONYMOUS qos=0x00000 owner=S-1-5-18 listing_kind=12 keys=1 key_listed=true sign=reply_5
+    M8.1 level=SECURITY_IDENTIFICATION qos=0x10000 owner=S-1-5-18 listing_kind=12 keys=1 key_listed=true sign=reply_5
+    thread 'agent::upstream::tests::pipe::live_the_seats_agent_pipe_lists_and_signs_through_the_dial' (18116) panicked 
+    assertion `left == right` failed: SECURITY_IDENTIFICATION: the key must sign at the production level
+      left: "reply_5"
+     right: "signed"
+        FAIL [   0.095s] (1/1) proxenos-daemon::bin/proxd 
+nextest_exit=100 minutes=0.5
+=== leg A2: the foreign-owner refusal ===
+foreign-server.current: rid=20261013T232450Z server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+        PASS [   0.011s] (1/1) proxenos-daemon::bin/proxd 
+    M8.1 foreign kind=PermissionDenied error=the pipe's server S-1-5-21-720390108-2935705586-3133287330-1005 is not an 
+    M8.1 foreign owner=S-1-5-21-720390108-2935705586-3133287330-1005 
+foreign_nextest_exit=0
+utc=2026-10-13T23:24:50.0910375Z
+whoami=mjolnir\proxenos-probe
+session_id=1
+client_connected_utc=2026-10-13T23:25:36.1890222Z
+client_gone_utc=2026-10-13T23:25:36.1922220Z
+
+### leg A2 (foreign owner) -- server record
+utc=2026-10-13T23:24:50.0910375Z
+whoami=mjolnir\proxenos-probe
+server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+session_id=1
+pipe=\\.\pipe\proxenos-8.1-foreign created; owner=S-1-5-21-720390108-2935705586-3133287330-1005
+waiting for one client (15 min)...
+client_connected_utc=2026-10-13T23:25:36.1890222Z
+read_end=eof
+client_gone_utc=2026-10-13T23:25:36.1922220Z
+bytes_received=0
+
+### leg B (the seat's principal)
+=== leg B: one-shot task, the seat principal ===
+utc=2026-10-13T23:25:39.1445746Z
+whoami=mjolnir\dustin
+session_id=1
+elevated=False
+  group "NT AUTHORITY\INTERACTIVE","Well-known group","S-1-5-4","Mandatory group, Enabled by default, Enabled group"
+  group "Mandatory Label\Medium Mandatory Level","Label","S-1-16-8192",""
+ssh-agent state=Running start=Auto pid=6504 account=LocalSystem
+head=72261c0eb61f5015dde228d31b4afbaebd12bb10
+        PASS [   0.108s] (1/1) proxenos-daemon::bin/proxd 
+    2026-10-13T23:25:40.668040Z  INFO agent: upstream agent socket source="live probe (gortyn/8.1)" 
+    M8.1 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000 admitted=["S-1-5-18", 
+    M8.1 level=SECURITY_ANONYMOUS qos=0x00000 owner=S-1-5-18 listing_kind=12 keys=1 key_listed=true sign=signed
+    M8.1 level=SECURITY_IDENTIFICATION qos=0x10000 owner=S-1-5-18 listing_kind=12 keys=1 key_listed=true sign=signed
+    M8.1 level=SECURITY_IMPERSONATION qos=0x20000 owner=S-1-5-18 listing_kind=12 keys=1 key_listed=true sign=signed
+nextest_exit=0
+
+-> leg A's production assertion (IDENTIFICATION must sign) failed inside the per-level loop, so
+   IMPERSONATION was not measured. Operator rulings in session: lower UPSTREAM_PIPE_QOS to
+   SECURITY_ANONYMOUS (least privilege; the seat shape signs there); fix the test to measure every level
+   before judging; re-run.
+
+## RUN 2 -- head 4fcd3a68 (UPSTREAM_PIPE_QOS = SECURITY_ANONYMOUS), 2026-10-14T00:01Z
+
+### leg A (SSH session, measured mode)
+=== leg A: this session ===
+utc=2026-10-14T00:01:21.3314565Z
+whoami=mjolnir\dustin
+session_id=0
+elevated=True
+  group "NT AUTHORITY\NETWORK","Well-known group","S-1-5-2","Mandatory group, Enabled by default, Enabled group"
+  group "Mandatory Label\High Mandatory Level","Label","S-1-16-12288",""
+ssh-agent state=Running start=Auto pid=6504 account=LocalSystem
+head=4fcd3a687da65f5bb5e70abffead0e27405824c5
+        PASS [   0.101s] (1/1) proxenos-daemon::bin/proxd 
+    2026-10-14T00:01:37.198796Z  INFO agent: upstream agent socket source="live probe (gortyn/8.1)" 
+    M8.1 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000 admitted=["S-1-5-18", 
+    M8.1 mode sign_at_production=measured (network logon)
+    M8.1 level=SECURITY_ANONYMOUS qos=0x00000 owner=S-1-5-18 listing=12 keys=1 key_listed=true sign=reply_5
+    M8.1 level=SECURITY_IDENTIFICATION qos=0x10000 owner=S-1-5-18 listing=12 keys=1 key_listed=true sign=reply_5
+    M8.1 level=SECURITY_IMPERSONATION qos=0x20000 owner=S-1-5-18 listing=12 keys=1 key_listed=true sign=reply_5
+nextest_exit=0 minutes=0.3
+=== leg A2: the foreign-owner refusal ===
+foreign-server.current: rid=20261013T235949Z server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+        PASS [   0.011s] (1/1) proxenos-daemon::bin/proxd 
+    M8.1 foreign kind=PermissionDenied error=the pipe's server S-1-5-21-720390108-2935705586-3133287330-1005 is not an 
+    M8.1 foreign owner=S-1-5-21-720390108-2935705586-3133287330-1005 
+foreign_nextest_exit=0
+utc=2026-10-13T23:59:49.1781093Z
+whoami=mjolnir\proxenos-probe
+session_id=1
+client_connected_utc=2026-10-14T00:01:38.4978101Z
+client_gone_utc=2026-10-14T00:01:38.5134626Z
+
+### leg A2 -- server record
+utc=2026-10-13T23:59:49.1781093Z
+whoami=mjolnir\proxenos-probe
+server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+session_id=1
+pipe=\\.\pipe\proxenos-8.1-foreign created; owner=S-1-5-21-720390108-2935705586-3133287330-1005
+waiting for one client (15 min)...
+client_connected_utc=2026-10-14T00:01:38.4978101Z
+read_end=eof
+client_gone_utc=2026-10-14T00:01:38.5134626Z
+bytes_received=0
+
+### leg B
+=== leg B: one-shot task, the seat principal ===
+utc=2026-10-14T00:01:41.4535574Z
+whoami=mjolnir\dustin
+session_id=1
+elevated=False
+  group "NT AUTHORITY\INTERACTIVE","Well-known group","S-1-5-4","Mandatory group, Enabled by default, Enabled group"
+  group "Mandatory Label\Medium Mandatory Level","Label","S-1-16-8192",""
+ssh-agent state=Running start=Auto pid=6504 account=LocalSystem
+head=4fcd3a687da65f5bb5e70abffead0e27405824c5
+        PASS [   0.106s] (1/1) proxenos-daemon::bin/proxd 
+    2026-10-14T00:01:42.966165Z  INFO agent: upstream agent socket source="live probe (gortyn/8.1)" 
+    M8.1 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000 admitted=["S-1-5-18", 
+    M8.1 mode sign_at_production=required
+    M8.1 level=SECURITY_ANONYMOUS qos=0x00000 owner=S-1-5-18 listing=12 keys=1 key_listed=true sign=signed
+    M8.1 level=SECURITY_IDENTIFICATION qos=0x10000 owner=S-1-5-18 listing=12 keys=1 key_listed=true sign=signed
+    M8.1 level=SECURITY_IMPERSONATION qos=0x20000 owner=S-1-5-18 listing=12 keys=1 key_listed=true sign=signed
+nextest_exit=0
+
+-> a narrowed review of the qos commit followed (run 38487197347): a16a66bc folds SECURITY_SQOS_PRESENT
+   into the constant (bit-identical flags at CreateFileW: tokio ORs the bit itself), pins it at compile
+   time, and tightens the live test's network-logon waiver to an exact SID-column parse. The operator
+   chose to re-run on that head.
+
+## RUN 3 -- head a16a66bc, THE RECORD, 2026-10-14T00:27Z (CI run 38488264858, every lane green)
+
+### leg A + A2 (SSH session) -- full log
+=== leg A: this session ===
+utc=2026-10-14T00:27:12.7583776Z
+whoami=mjolnir\dustin
+session_id=0
+SSH_AUTH_SOCK=[]
+elevated=True
+  group "NT AUTHORITY\NETWORK","Well-known group","S-1-5-2","Mandatory group, Enabled by default, Enabled group"
+  group "Mandatory Label\High Mandatory Level","Label","S-1-16-12288",""
+ssh-agent state=Running start=Auto pid=6504 account=LocalSystem
+git : Previous HEAD position was 4fcd3a68 fix(ipc,daemon): the upstream pipe dial grants ANONYMOUS, the measured 
+minimum; the live probe measures every level (gortyn/8.1, P8-7, P8-10)
+At C:\Users\Dustin\win-pwsh-8436.ps1:43 char:3
++   git checkout --detach $Sha 2>&1
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Previous HEAD p...1, P8-7, P8-10):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+HEAD is now at a16a66bc fix(ipc,daemon): #620 narrowed review ΓÇö the qos constant means anonymous to every consumer 
+and is pinned; the live test parses its waiver exactly (gortyn/8.1)
+head=a16a66bc327e8f50f91af20443999b364676cefa
+cargo :    Compiling proxenos-ipc v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-ipc)
+At C:\Users\Dustin\win-pwsh-8436.ps1:52 char:3
++   cargo nextest run -p proxenos-daemon -E $filter --success-output im ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling pr...s\proxenos-ipc):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling proxenos-hcs-helper v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-hcs-helper)
+   Compiling proxenos-mesh v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-mesh)
+   Compiling proxenos-sandbox v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-sandbox)
+   Compiling proxenos-recipes v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-recipes)
+   Compiling proxenos-kernel v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-kernel)
+   Compiling proxenos-daemon v0.29.0 (C:\Users\Dustin\workspace\proxenos-g80\crates\proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.05s
+ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ Nextest run ID 06331ec7-a816-4ced-886f-62b181cd4ff4 with nextest profile: default
+    Starting 1 test across 2 binaries (215 tests skipped)
+        PASS [   0.094s] (1/1) proxenos-daemon::bin/proxd 
+agent::upstream::tests::pipe::live_the_seats_agent_pipe_lists_and_signs_through_the_dial
+  stdout ΓöÇΓöÇΓöÇ
+
+    running 1 test
+    2026-10-14T00:27:27.976644Z  INFO agent: upstream agent socket source="live probe (gortyn/8.1)" 
+path=\\.\pipe\openssh-ssh-agent probe="ok"
+    M8.1 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000 admitted=["S-1-5-18", 
+"S-1-5-21-720390108-2935705586-3133287330-1000"]
+    M8.1 mode sign_at_production=measured (network logon)
+    M8.1 level=SECURITY_ANONYMOUS qos=0x100000 owner=S-1-5-18 listing=reply_12 keys=1 key_listed=true sign=reply_5
+    M8.1 level=SECURITY_IDENTIFICATION qos=0x110000 owner=S-1-5-18 listing=reply_12 keys=1 key_listed=true sign=reply_5
+    M8.1 level=SECURITY_IMPERSONATION qos=0x120000 owner=S-1-5-18 listing=reply_12 keys=1 key_listed=true sign=reply_5
+    test agent::upstream::tests::pipe::live_the_seats_agent_pipe_lists_and_signs_through_the_dial ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 212 filtered out; finished in 0.08s
+
+
+ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+     Summary [   0.096s] 1 test run: 1 passed, 215 skipped
+nextest_exit=0 minutes=0.2
+=== leg A2: the foreign-owner refusal ===
+foreign-server.current: rid=20261014T002652Z server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+cargo :     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.51s
+At C:\Users\Dustin\win-pwsh-8436.ps1:70 char:5
++     cargo nextest run -p proxenos-daemon -E 'test(live_a_pipe_another ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `t...get(s) in 0.51s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ Nextest run ID da9a8537-d920-4a9b-9968-14f8687a539a with nextest profile: default
+    Starting 1 test across 2 binaries (215 tests skipped)
+        PASS [   0.012s] (1/1) proxenos-daemon::bin/proxd 
+agent::upstream::tests::pipe::live_a_pipe_another_account_serves_is_refused_before_a_byte
+  stdout ΓöÇΓöÇΓöÇ
+
+    running 1 test
+    M8.1 foreign kind=PermissionDenied error=the pipe's server S-1-5-21-720390108-2935705586-3133287330-1005 is not an 
+admitted upstream (LocalSystem or this daemon's account)
+    M8.1 foreign owner=S-1-5-21-720390108-2935705586-3133287330-1005 
+expected=S-1-5-21-720390108-2935705586-3133287330-1005 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000
+    test agent::upstream::tests::pipe::live_a_pipe_another_account_serves_is_refused_before_a_byte ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 212 filtered out; finished in 0.00s
+
+
+ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+     Summary [   0.013s] 1 test run: 1 passed, 215 skipped
+foreign_nextest_exit=0
+--- the server's own record (proxenos-probe) ---
+C:\Users\Public\proxenos-8.1\foreign-server-20261014T002652Z.txt
+utc=2026-10-14T00:26:52.1639568Z
+whoami=mjolnir\proxenos-probe
+server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+session_id=1
+pipe=\\.\pipe\proxenos-8.1-foreign created; owner=S-1-5-21-720390108-2935705586-3133287330-1005
+waiting for one client (15 min)...
+client_connected_utc=2026-10-14T00:27:29.3105816Z
+read_end=eof
+client_gone_utc=2026-10-14T00:27:29.3145880Z
+bytes_received=0
+
+### leg A2 -- server record (proxenos-probe)
+utc=2026-10-14T00:26:52.1639568Z
+whoami=mjolnir\proxenos-probe
+server_sid=S-1-5-21-720390108-2935705586-3133287330-1005
+session_id=1
+pipe=\\.\pipe\proxenos-8.1-foreign created; owner=S-1-5-21-720390108-2935705586-3133287330-1005
+waiting for one client (15 min)...
+client_connected_utc=2026-10-14T00:27:29.3105816Z
+read_end=eof
+client_gone_utc=2026-10-14T00:27:29.3145880Z
+bytes_received=0
+
+### leg B (the seat's principal) -- full log
+=== leg B: one-shot task, the seat principal ===
+utc=2026-10-14T00:27:32.2917399Z
+whoami=mjolnir\dustin
+session_id=1
+SSH_AUTH_SOCK=[]
+elevated=False
+  group "NT AUTHORITY\INTERACTIVE","Well-known group","S-1-5-4","Mandatory group, Enabled by default, Enabled group"
+  group "Mandatory Label\Medium Mandatory Level","Label","S-1-16-8192",""
+ssh-agent state=Running start=Auto pid=6504 account=LocalSystem
+head=a16a66bc327e8f50f91af20443999b364676cefa
+cargo :     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.49s
+At C:\Users\Dustin\AppData\Local\proxenos-8.1\legB-payload-20261014T002712Z.ps1:20 char:3
++   cargo nextest run -p proxenos-daemon -E 'test(live_the_seats_agent_ ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `t...get(s) in 0.49s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ Nextest run ID 7eb62af5-7a23-4811-be0b-e21b94643831 with nextest profile: default
+    Starting 1 test across 2 binaries (215 tests skipped)
+        PASS [   0.116s] (1/1) proxenos-daemon::bin/proxd 
+agent::upstream::tests::pipe::live_the_seats_agent_pipe_lists_and_signs_through_the_dial
+  stdout ΓöÇΓöÇΓöÇ
+
+    running 1 test
+    2026-10-14T00:27:33.826394Z  INFO agent: upstream agent socket source="live probe (gortyn/8.1)" 
+path=\\.\pipe\openssh-ssh-agent probe="ok"
+    M8.1 daemon_sid=S-1-5-21-720390108-2935705586-3133287330-1000 admitted=["S-1-5-18", 
+"S-1-5-21-720390108-2935705586-3133287330-1000"]
+    M8.1 mode sign_at_production=required
+    M8.1 level=SECURITY_ANONYMOUS qos=0x100000 owner=S-1-5-18 listing=reply_12 keys=1 key_listed=true sign=signed
+    M8.1 level=SECURITY_IDENTIFICATION qos=0x110000 owner=S-1-5-18 listing=reply_12 keys=1 key_listed=true sign=signed
+    M8.1 level=SECURITY_IMPERSONATION qos=0x120000 owner=S-1-5-18 listing=reply_12 keys=1 key_listed=true sign=signed
+    test agent::upstream::tests::pipe::live_the_seats_agent_pipe_lists_and_signs_through_the_dial ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 212 filtered out; finished in 0.10s
+
+
+ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+     Summary [   0.117s] 1 test run: 1 passed, 215 skipped
+nextest_exit=0
+
+## VERDICT (run 3)
+- The startup probe through proxd's dial: probe="ok", path rendered \\.\pipe\openssh-ssh-agent (P8-9).
+- The server check: the agent pipe's owner read by proxd's dial = S-1-5-18 at every level, both legs;
+  a pipe served by proxenos-probe (S-1-5-21-...-1005) refused as NotAdmitted naming exactly that SID,
+  before any byte (P8-7a). The server's 0-byte count is its own record, not the evidence.
+- Leg B (the seat's shape), signing REQUIRED at the production level: the phase-8 key LISTED and SIGNED
+  at SECURITY_ANONYMOUS (0x100000, production), IDENTIFICATION and IMPERSONATION (P8-7, P8-10).
+- Leg A (NETWORK logon, waiver verified from the token's S-1-5-2 row): LISTED at all three levels;
+  SSH_AGENT_FAILURE (reply 5) to a SIGN at all three, impersonation included. Open fact, cause not
+  known: gortyn/8.0's `ssh-keygen -Y sign` DID sign from such a session (M8.0 G2b). An SSH-launched
+  (network-logon) proxd is not a supported Windows seat (operator ruling, recorded in the PRD).

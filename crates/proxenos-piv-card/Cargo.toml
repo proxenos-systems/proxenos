@@ -1,0 +1,36 @@
+[package]
+name = "proxenos-piv-card"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# gortyn/phase-7 (7.2b): the PIV commands and the PC/SC transport, split out
+# of `proxenos-factor` (7.2a) so the Linux helper and the Mac helper's FFI
+# (`macos/proxenos-factor-ffi`) send the same APDUs through the same parsers.
+
+[dependencies]
+# `SLOT_9C` and the DER bound the chaining limit is sized from.
+proxenos-piv-attestation.workspace = true
+zeroize.workspace = true
+# The replay rig's vector reader, under the `rig` feature only.
+serde_json = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+# pcsc-lite on Linux; PCSC.framework on macOS (no entitlement: 7.0, G4).
+pcsc.workspace = true
+
+[features]
+# The replay rig (`rig`): the 7.0 recordings as scripted cards and a fake
+# clock. Enabled only from `proxenos-factor`'s [dev-dependencies]; resolver 3
+# keeps it out of every non-test build.
+rig = ["dep:serde_json"]
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -131,6 +131,22 @@ links here rather than carrying the detail inline.
   (a Plan9/virtio-fs host-share device for `Mount::Bind`). Trigger: production fleet
   density / a read-only-root posture requirement. Detail + steps:
   `docs/future/0037-windows-guest-vhdx-rootdisk-host-shares.md`.
+- **Windows binaries ship unsigned (no Authenticode) through initial
+  testing**, so Windows names their publisher "Unknown publisher". Observed at
+  gortyn/8.0 (2026-10-13, mjolnir, on the operator's login after the G4b
+  hibernate resume): a Windows Defender Firewall prompt asked to allow the
+  seat's `proxd.exe` (`C:\users\dustin\proxenos-seat\bin\proxd.exe`) on
+  private and public networks under "Unknown publisher"; the operator
+  cancelled it, and the firewall rules were verified unchanged (the seat's
+  Private inbound UDP allow plus the Public inbound TCP and UDP blocks) with
+  the mesh unaffected
+  (`docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt` §G4b).
+  Authenticode signing is planned shortly after launch, not during initial
+  testing: Microsoft's code-signing certificate is more involved and more
+  expensive to obtain. The existing scope note in
+  `docs/prds/v1.0/phase-12-windows-native-sandbox-prd.md` §Non-goals (L77–80:
+  the Tauri Windows app, "Authenticode/EV signing + MSIX/WiX packaging")
+  covers the app, not the daemon binary; this item is the daemon's.
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
@@ -364,7 +380,9 @@ links here rather than carrying the detail inline.
   strict off). Created `disabled` at 00:59Z and `active` at 01:00:39Z.
   Classic protection separately requires `windows`, `linux`, `macos` and
   `ci-gate` (app 15368, strict off; signatures on, approvals off), so `ci-gate`
-  stays required with the ruleset disabled. Rebase merging is off (merge
+  stays required with the ruleset disabled. The signatures requirement was
+  lifted for #619's merge alone, on 2026-10-23, and re-enabled right after it
+  ("Signed commits on every branch", below). Rebase merging is off (merge
   commits on, squash off, auto-merge off): a rebase or squash landing would
   make `changelog.mjs assemble` refuse its fragment.
   **How to merge**: `tools/fleet/enqueue.sh <pr> --head <approved sha>
@@ -491,6 +509,40 @@ links here rather than carrying the detail inline.
   together on purpose, and index ejections are counted over the next ~60
   merges (expected zero). The pair, the count and any ejected PR go in this
   record.
+- **Signed commits on every branch — ruleset `25714354`, ENABLED 2026-10-23
+  (owed t9/21)**: "all branches — signed commits", target `branch`, include
+  `~ALL` with no exclusions, enforcement `active`, no bypass actors, one rule
+  (`required_signatures`); created 10:13:54Z (GET, 2026-10-23). It exists
+  because a `git commit-tree` + `update-ref` rewrite on gortyn/phase-8 left
+  two unsigned commits, which reached `main` in #619's merge `c7acab73` and
+  stay in its history by decision. The audit note and the residual are
+  [`owed/release-readiness/t9/21`](prds/release-readiness/owed/t9/21-a-plumbing-rewrite-skips-commit-signing-and-the-commit-msg-hook.md).
+  Classic protection's `required_signatures` on `main` ("signatures on",
+  above) stays on as well. It was lifted for #619's merge alone, with the
+  operator's approval, and re-enabled right after it (GET `enabled: true`).
+  **The drill**, 2026-10-23, on a throwaway branch:
+  - A push of the existing tip `8fffbcc3`, whose history holds the two
+    unsigned commits, was ACCEPTED. So the rule checks the commits a push
+    adds, not their ancestry. An ancestry check would refuse every branch
+    cut from `main`, whose history holds 462 commits with no signature, the
+    pair included.
+  - A new unsigned commit (`git commit-tree` on `8fffbcc3`) was REJECTED:
+    "GH013 … Commits must have verified signatures. Found 1 violation".
+  - The branch was deleted.
+
+  There is no local pre-push check and no CI job: the ruleset refuses an
+  unsigned commit on every branch at push time, and the fix is to re-create
+  it signed and push again: `git commit --amend -S` for the newest commit;
+  an older one needs a rebase, and a rebase across a merge of `main` can
+  copy main's commits (owed t9/21; a local check was built and dropped).
+  **Rollback**: set its `enforcement` to `disabled`; never delete it, so its
+  id and config survive for the re-enable. `main` then still requires
+  signatures through classic protection; every other branch has no check.
+  **Owed**: the first merge-queue landing under the ruleset. None has
+  happened yet: #619 landed at 10:13:13Z, 41 s before the ruleset was
+  created. The queue's merge commits are GitHub-signed and verify `valid`
+  (`c7acab73` does). If one trips the rule anyway, set it `disabled` and
+  record that here.
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
@@ -803,19 +855,50 @@ links here rather than carrying the detail inline.
   and on failure a zero-authority **remediation probe** runs a conservative
   `cargo update` in the runner's throwaway checkout and answers "is the fix a
   plain lockfile update?" in the run summary — the Rust side gets no auto-PR
-  and no write token. The bun side DOES self-remediate (2026-08-09, after
-  verifying upstream can't): the lane's `frontend-autofix` job — mechanical
-  by design, fixed templates, no LLM — re-resolves just the vulnerable
-  packages inside the existing manifest ranges (bun has no usable
-  transitive-only update; the 2026-08-08 drill proved `bun update` rewrites
-  package.json), aborts on any package.json diff, validates in-run
-  (re-audit + svelte-check + build), and force-pushes ONE standing
-  branch/PR (`advisories/bun-autofix`) for human merge — via a short-lived
-  installation token from the org's `proxenos-autofix` GitHub App
-  (contents + pull-requests, this repo only; key custody = the Actions
-  secret alone, rotatable from the App page), which also means the autofix
-  PR triggers full PR CI (the Actions anti-recursion rule is
-  GITHUB_TOKEN-specific). Dependabot
+  and no write token. The bun side goes one step further but stays
+  REPORT-ONLY, with no write token anywhere in the lane (operator ruling
+  2026-10-21, reversing the 2026-08-09 self-remediation: bun ≥ 1.4's `bun
+  audit fix` makes the fix one narrow command, so a write credential in CI
+  no longer bought enough). Its `frontend-autofix` job — mechanical by
+  design, fixed templates, no LLM — runs `bun audit fix`, aborts on any
+  package.json diff, re-audits (it offers a fix on any strict reduction:
+  every advisory left was there before and at least one is gone, operator
+  ruling 2026-10-21, so one advisory that needs a person never holds back
+  the others; the remaining ones are listed as human-required). It runs
+  NO package code (operator ruling 2026-10-21, from #717's delta review):
+  every install passes `--ignore-scripts`, which on bun 1.4.2 runs no
+  dependency lifecycle script, trusted ones included (measured and pinned
+  in `scripts/advisories/autofix-table.sh`); `bun audit fix` runs none; and
+  svelte-check and the build run only in the PR that commits the lock.
+  Code running in a main-ref job could take the Actions runtime token and
+  save main-scope cache entries that other jobs, self-hosted ones
+  included, restore (`owed/release-readiness/t9/18` for jobs outside this
+  lane), so setup-bun's cache is off here too. A second job,
+  `frontend-autofix-verify`, re-checks the fix job's lockfile from its own
+  checkout: the advisory delta; the
+  closure guard (every change inside the advisory packages' own dependency
+  closure, no `@tauri-apps/*` entry — the npm side moves in lockstep with
+  the Rust `tauri` crates — and no key naming a different package than its
+  id); and the registry and package-age check below. It then publishes the
+  lockfile as the `bun-autofix-verified` artifact and logs its sha256 in
+  its own job log. A person takes it with
+  `scripts/advisories/fetch-verified-lock.sh <run-id>`, which trusts only
+  that job's conclusion and log, never the run summary (the fix job's npm
+  code can write there; #717's review), and commits it, signed, as a
+  normal PR. The checks verify scope, registry provenance and age, not
+  which in-range version or placement `bun audit fix` chose (bun's frozen
+  install enforces no ranges; `owed/release-readiness/t9/17`), so the
+  person reads the listed changes. The earlier designs failed twice: a
+  local `git commit` by the `proxenos-autofix` App was unsigned, so under
+  `main`'s required signatures its PRs could not merge (#339; #705, merged
+  only as a hand-cut signed copy, #706), and its drop-the-entries
+  re-resolve was never narrow — bun discards a lockfile with a dangling
+  reference and re-resolves the whole tree (#339: ~50 packages under
+  1.3.14; #706: 53 of 109 under 1.4.2, `@tauri-apps/api` 2.11 → 2.12
+  against the 2.11 crate, `lockfileVersion` 1 → 2). The lane no longer
+  uses the App; keeping or retiring it, and its secret, is the operator's.
+  `scripts/advisories/` carries the guard, the audit delta, the registry
+  and age check and their offline table. Dependabot
   (2026-08-08): alerts + security updates are toggled ON repo-wide and work
   END-TO-END for Cargo (full transitive graph; the five 2026-08-08 alerts
   fired and auto-resolved on the fix merge), but the bun entry in
@@ -863,6 +946,40 @@ links here rather than carrying the detail inline.
   silent carry** (the cut-gated twin of this item is
   `docs/prds/v1.0/pre-1.0-release-readiness.md` §2 item 7).
 
+  **Package age (operator ruling 2026-10-21): 3 days in every ecosystem.**
+  A resolve picks the newest release a range admits, so a hijacked release
+  can land in a lock within minutes of its publication; a minimum age gives
+  a hijack that long to be noticed first. bun: `app/bunfig.toml`
+  `minimumReleaseAge = 259200` gates every resolve, including the lane's
+  `bun audit fix`, which still applies the advisory's own fixed release.
+  The setting never rejects a lockfile, so the lane's verify job also
+  runs `scripts/advisories/bun-lock-age.ts` before offering it: every
+  entry the fix adds must be at least 3 days old by the registry's publish
+  time, except each fixed package's lowest safe release exactly, as the
+  job's own `bun audit fix --dry-run` plans it over the base lock (a run
+  asserts the dry-run wrote and installed nothing). It also holds every
+  changed entry's dependency lists and integrity to the registry's, and the
+  closure guard refuses an entry whose key names a different package than
+  its id: the guard grows the closure from the new lock's own lists, so a
+  forged list or a swapped key would otherwise pass (found by the PR's
+  adversarial read, operator ruling 2026-10-21). A
+  person's `bun.lock` change gets the setting only
+  (`owed/release-readiness/t9/15`).
+  Cargo: CI's `license` job runs `scripts/check-cargo-lock-age.sh` on every
+  PR. Any crates.io package the PR adds to a checked-in `Cargo.lock` must be
+  at least 3 days old by crates.io's `created_at`, or be listed as an
+  advisory's fixed release in `.github/cargo-lock-age-exceptions.txt`
+  (`name@version RUSTSEC-…|GHSA-…`). So a Dependabot or hand-made security
+  update younger than that needs one human-added line per new release.
+  Replayed on #712, the 10-21 eMudhra fix: three releases 43–56 h old were
+  refused until listed. The check fails closed on a missing crates.io
+  answer. Cargo's own `global-min-publish-age` waits for the 1.100
+  toolchain (`owed/release-readiness/t9/11`), and even then gates only a
+  local resolve. CI's cargo-deny installs are version-pinned.
+  GitHub Actions and the guest images are pinned by hash, with no age check
+  on a new pin (`owed/release-readiness/t9/12`). Dependabot's `cooldown` is
+  version-updates only, and those are off (`owed/release-readiness/t9/13`).
+
   **Re-disposition, 2026-10-12 (release-readiness T9), as built.** Measured
   with cargo-deny 0.19.8 against advisory-db `57dcc0f2`; root and `ee/`.
   `ee/` has no ignore list and no finding. Of the root's 21 masks, ten
@@ -893,6 +1010,10 @@ links here rather than carrying the detail inline.
   lane is disabled: its only alarm is the failure email a run sends, so its
   liveness is unchecked until the supply-chain gates are finalized
   (operator ruling 2026-10-12).
+  The operator disabled it again on 2026-10-21: its autofix job still held
+  the App write token, persisted by checkout, while it ran freshly resolved
+  npm code. Re-enabling it is the operator's, after the report-only
+  design above merges and its drill passes.
 
   | ID | Crate | How it enters (`cargo tree -i <crate> --all-features --target all -e normal,build`) | Lands in | Exposure, and the check behind it | Fix path | Revisit | Ruling |
   |---|---|---|---|---|---|---|---|

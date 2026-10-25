@@ -14,6 +14,7 @@
 //! an opt-in leg reports its skip explicitly so it cannot masquerade as data.
 
 use super::*;
+use tokio::net::UnixStream;
 
 /// How long each throughput leg runs. Long enough that the rate is not a
 /// scheduling artifact, short enough to sit inside one refusal window.

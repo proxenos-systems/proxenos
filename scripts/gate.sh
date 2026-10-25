@@ -10,7 +10,9 @@
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
 #                            x86_64-pc-windows-gnu, plus CI's rustdoc for the
 #                            host and that target (~30 s warm; see below)
-#   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
+#   scripts/gate.sh avf      the opt-in macOS AVF VM suite, under the mac-dev
+#                            lock on macOS (as is full/fast with
+#                            PROXENOS_LIVE_AVF_TESTS set; see below)
 #   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
 #                            checks (~6 s warm; ALSO run by the full tier)
 #
@@ -109,6 +111,32 @@ fi
 # `PROXENOS_LIVE_AVF_TESTS=1 scripts/gate.sh` — the whole gate with AVF on.) AVF needs
 # Apple Silicon + a non-empty embedded guest image; on other hosts the tests self-skip.
 # The avf-vms nextest group bounds the host-wide concurrent-VM count.
+#
+# On macOS the tier runs under the mac-dev lock (tools/fleet/fleet-lock.sh,
+# /tmp/proxenos-macdev.lock.d): on 2026-10-20 the pre-push hook ran this suite
+# beside an AVF cost measurement holding that lock, and 15 contaminated chunks
+# had to be re-run. The lock lives HERE, not in the hook, so a hand-run or a
+# builder's run waits too. The tier re-execs itself through the lock with an
+# argv marker (argv, so no inherited variable skips the lock);
+# a run already inside the lock (a `git push` wrapped in it, whose hook lands
+# here) passes straight through by fleet-lock's nesting rule. A held lock waits
+# FLEET_LOCK_WAIT (default 3600 s), then exits 75 with the suite not run;
+# FLEET_LOCK=0 bypasses. PROXENOS_AVF_LOCK_DIR exists for
+# scripts/gate-avf-lock-table.sh; it moves the lock, so a set one is said aloud.
+# The full or fast tier with PROXENOS_LIVE_AVF_TESTS set runs the same VMs, so it
+# takes the same lock, for its whole run. Set to ANY value, because that is what
+# the tests themselves check (`var_os(..).is_none()`): `=0` still runs the VMs.
+avf_on=0
+case "$tier" in
+  avf) avf_on=1 ;;
+  full|fast) [ -n "${PROXENOS_LIVE_AVF_TESTS+set}" ] && avf_on=1 ;;
+esac
+if [ "$avf_on" = 1 ] && [ "$(uname -s)" = Darwin ] && [ "${2:-}" != --under-lock ]; then
+  [ -z "${PROXENOS_AVF_LOCK_DIR:-}" ] \
+    || echo "gate.sh: WARNING — PROXENOS_AVF_LOCK_DIR=$PROXENOS_AVF_LOCK_DIR (a test knob) moves the lock: this run takes that one, not the mac-dev lock." >&2
+  exec tools/fleet/fleet-lock.sh --lock-dir "${PROXENOS_AVF_LOCK_DIR:-/tmp/proxenos-macdev.lock.d}" \
+    --name "gate.sh $tier ($PWD)" -- "$PWD/scripts/gate.sh" "$tier" --under-lock
+fi
 if [ "$tier" = avf ]; then
   command -v cargo-nextest >/dev/null 2>&1 || { echo "gate.sh avf needs cargo-nextest" >&2; exit 2; }
   export PROXENOS_LIVE_AVF_TESTS=1
@@ -237,6 +265,20 @@ if [ "$tier" = app ]; then
   echo "GATE: PASSED (app)"; exit 0
 fi
 
+# gortyn/7.2a: proxenos-factor, the Linux YubiKey helper, and (7.2b)
+# proxenos-piv-card, its PIV card crate, link pcsc-lite on Linux (pcsc-sys's
+# pkg-config probe, or the PCSC_LIB_DIR/PCSC_LIB_NAME hatch — README,
+# "Building from source"). A box that carries neither — the self-hosted CI
+# pool, whose nightly refresh runs this gate — sets PROXENOS_GATE_NO_PCSC=1:
+# the workspace steps exclude those two crates, and a named SKIP says so
+# (CI's hosted `factor-helper` job builds and tests them).
+# Never automatic: a box that should carry pcsc-lite fails loudly instead.
+workspace=(--workspace)
+if [ "${PROXENOS_GATE_NO_PCSC:-}" = 1 ]; then
+  workspace=(--workspace --exclude proxenos-factor --exclude proxenos-piv-card)
+  echo "SKIP  proxenos-factor, proxenos-piv-card: PROXENOS_GATE_NO_PCSC=1 (no pcsc-lite here; CI's factor-helper job covers them)"
+fi
+
 # Every checked-in Cargo.lock resolves `--locked`. FIRST, before any cargo
 # step that resolves: clippy and the spike check run without `--locked` and
 # would rewrite a stale root or iroh-mesh lock before this read it. The
@@ -244,7 +286,7 @@ fi
 # CI's builds of them rewrite a stale lock silently. ~1.2 s warm.
 run "lockfiles" scripts/check-lockfiles.sh
 run "fmt"    cargo fmt --all -- --check
-run "clippy" cargo clippy --workspace --all-targets -- -D warnings
+run "clippy" cargo clippy "${workspace[@]}" --all-targets -- -D warnings
 # The ceremony tools live in `spikes/iroh-mesh`, its own workspace, so nothing
 # above compiles them — and they path-depend on proxenos-ipc/-mesh. gortyn/4.1
 # changed `MeshStream` and the tools stayed broken for four milestones, found
@@ -259,16 +301,16 @@ if command -v cargo-nextest >/dev/null 2>&1; then
   # under nextest's concurrent `--list` enumeration (a multi-minute wedge
   # otherwise). No-op on every other host. See the script header for the why.
   scripts/warm-macos-test-binaries.sh default || true
-  run "test (nextest)" cargo nextest run --workspace
+  run "test (nextest)" cargo nextest run "${workspace[@]}"
   if [ "$tier" = full ]; then
-    run "doctests"     cargo test --doc --workspace
+    run "doctests"     cargo test --doc "${workspace[@]}"
   fi
 else
   echo "NOTE  cargo-nextest not found; using cargo test --workspace (doctests included)"
-  run "test"           cargo test --workspace
+  run "test"           cargo test "${workspace[@]}"
 fi
 if [ "$tier" = full ]; then
-  run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+  run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps "${workspace[@]}"
   app_desktop_gates
 fi
 

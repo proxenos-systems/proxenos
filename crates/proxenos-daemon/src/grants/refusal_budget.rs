@@ -69,18 +69,19 @@
 //! very next request (the naming gate runs per request, P4-15). Budgeting close
 //! rows would not close that path, so they are not budgeted.
 
-// The module is compiled on EVERY platform so its table tests run on every
-// lane, but its only production consumer — the `proxenos/agent/1` key-holding
-// seat — is `cfg(unix)` (PRD decision 13: a Windows seat never offers the
-// tenant). The constructors are therefore genuinely unreachable there, which
-// the Windows lane reports as dead code. The `AgentSocketSource` idiom, and
-// the reason is the same one: platform-neutral LOGIC belongs on every lane.
+// The module is compiled on EVERY build so its table tests run on every lane,
+// but its only production consumer — the `proxenos/agent/1` key-holding seat —
+// needs the mesh feature, so on the `--no-default-features` lane the
+// constructors are genuinely unreachable, which that lane reports as dead
+// code. (Until gortyn/8.2 Windows was such a lane too: gortyn/phase-4's PRD
+// decision 13 kept the seat Unix-only.) The `AgentSocketSource` idiom, and the
+// reason is the same one: platform-neutral LOGIC belongs on every lane.
 #![cfg_attr(
-    not(all(unix, feature = "mesh")),
+    not(feature = "mesh"),
     allow(
         dead_code,
-        reason = "the agent tenant is Unix-only (PRD decision 13) and needs the \
-                  mesh feature; the logic and its table tests belong on every lane"
+        reason = "the agent tenant needs the mesh feature; the logic and its \
+                  table tests belong on every lane"
     )
 )]
 

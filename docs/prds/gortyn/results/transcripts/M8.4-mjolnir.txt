@@ -1,0 +1,174 @@
+# gortyn/8.4 — the Windows TARGET on mjolnir: transcript of the attended run, 2026-10-15.
+#
+# Seat: mjolnir (Windows, x86_64-pc-windows-msvc), device 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2,
+#   task proxenos-seat (Interactive, at logon, Limited); the operator logged in at the console
+#   (session 1, no reboot since 2026-10-14T10:32Z). Dialer: mac-dev (thor), device
+#   47a22b92-ecae-4dfc-8e0b-028ea98c47c9. Driven from thor; every remote write was an operator `!`
+#   line, every arm/deadman at mjolnir's console; the builder's own commands were reads and dials.
+# Tree: gortyn/phase-8 at a290d7e6ce1f3f4171e7d2abafb23d1dbb27a422 (the #655 merge; #655's head
+#   6a2b6fe2, CI run 38712353309, every lane green). Bundle: Branch bundles run 38790278497 on
+#   gortyn/phase-8 (7/7 jobs), artifact proxd-windows-x86_64-a290d7e.tar.zst sha256
+#   68d1535ffe9d97c6ef94f0df8b44d604d2f6625d79b013f2d92ee9457175b6c8, manifest git_sha_full
+#   a290d7e6…, built 2026-10-15T19:28:58Z, version string 0.29.0 (the phase is open); SHA256SUMS
+#   verified on thor (7 files) and on the box before install.
+# Precondition: decision 11's signing (the coordinator's ceremony, 2026-10-15): epoch 30, grant
+#   seq 12, 8 records, records (a) ssh-signing-mjolnir-github-1 and (b)
+#   ssh-mjolnir-from-mac-dev-incl-sandboxes-1; (c) deferred to 8.5. Its own evidence is outside
+#   the repo (~/grant-evidence/8-ops/ceremony/: request-30.json b461cdf5…, snapshot-30.bin
+#   e4d95834…, grant-set-12.bin fe619aab…).
+# Rulings (dated paraphrases; the verbatim words are in the builder's private report):
+#   - 2026-10-15: option A, a phase-8 bundle becomes mjolnir's seat binary, no backup (the
+#     store's CRLF heal is one-way).
+#   - 2026-10-15: both dead-man triggers fire on throwaway generations BEFORE any real flip; the
+#     decisive `:22` probe runs inside R1; a timeout stops the card before the real flip.
+#   - 2026-10-15, after R1: mjolnir is NOT flipped (decision 9 as re-amended); it keeps LAN :22,
+#     key-only, beside the mesh path, listed expect=open; no address-scoped firewall rule.
+#   - 2026-10-15: thor's alias naming: plain `mjolnir` = LAN, `mjolnir-mesh` = the mesh.
+# Reductions: LAN addresses are named, never written; the full gate JSON is below as the tool
+#   printed it (names and classes only, by its own design).
+
+=== 1. The seat binary + serve_ssh (P8-24), operator `!` line, 2026-10-15T20:18:39Z ===
+m84-install.ps1 (staged with the bundle under C:\Users\dustin\m84\bundle):
+===== m84 install utc=2026-10-15T20:18:39.7097335Z whoami=mjolnir\dustin
+bundle verified: 7 files, a290d7e6
+seat stopped
+bin replaced; serve_ssh = true added under [mesh]
+ready=False after 120s            <- the script's own pattern missed the ANSI-coloured target; the log has the line
+proxd pid=21864 session=1 path=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+2026-10-15T20:18:45.657045Z  WARN proxenos_store: healed migration checksums that a CRLF checkout recorded (a Windows bundle built before line-ending-independent checksums); the SQL is identical, and every such bundle now refuses this store versions=[1, 2, 3, 4, 5, 6, 7]
+2026-10-15T20:18:46.472919Z  INFO mesh: mesh_started policy=Production epoch=29 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-10-15T20:18:46.473088Z  INFO proxd: ready state_dir=C:\Users\dustin\proxenos-seat\state socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-15T20:18:46.483141Z  INFO grants: grant_set_installed seq=11 issued_at=1791310522 records=7 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+Read back (builder, over LAN ssh): proxd.exe sha256 91bc89848ba3395edd8d217a2788293a32e527bf9c1ddeb5ce3127bbace304ae
+  = the bundle's SHA256SUMS line; config.toml [mesh] now leads `serve_ssh = true`, no
+  ssh_host_keys_dir; one runner (conhost → powershell run-seat.ps1 → cmd → proxd), session 1;
+  llama untouched. C:\ProgramData\ssh holds ssh_host_{ecdsa,ed25519,rsa}_key.pub.
+
+=== 2. The signing lands (decision 11), mjolnir's log ===
+2026-10-15T21:44:17.812877Z  INFO mesh: snapshot_installed epoch=30 members=5 source=coordinator
+2026-10-15T21:45:28.596159Z  INFO grants: grant_set_installed seq=12 issued_at=1792100581 records=8 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=1 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+(mac-dev, per the coordinator: 21:44:14.165958Z grant_set_installed seq=12 … records=8 … revoked=1 seat="47a22b92-…".)
+
+=== 3. The bridge proof (card step 2), from thor ===
+--- first try, 2026-10-15T21:53:01Z
+$ ssh -o BatchMode=yes 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2.mesh hostname
+proxenos-ssh: internal: ssh dial protocol fault: a2a protocol error: ssh acceptance carried no host keys (version-skew fail-closed; upgrade the target)
+Connection closed by UNKNOWN port 65535
+known-hosts before and after: empty (nothing pinned)
+mjolnir's log:
+2026-10-15T21:53:01.517338Z  WARN grants: ssh host public key unreadable; skipping path=C:\ProgramData\ssh\ssh_host_ecdsa_key.pub error=Access is denied. (os error 5)
+2026-10-15T21:53:01.517535Z  WARN grants: ssh host public key unreadable; skipping path=C:\ProgramData\ssh\ssh_host_ed25519_key.pub error=Access is denied. (os error 5)
+2026-10-15T21:53:01.517551Z  WARN grants: ssh host public key unreadable; skipping path=C:\ProgramData\ssh\ssh_host_rsa_key.pub error=Access is denied. (os error 5)
+2026-10-15T21:53:01.534806Z  INFO grants: ssh_stream_closed peer=7f48a6fe… peer_device_uuid=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 target_service=ssh bytes_up=0 bytes_down=33 duration_ms=17 path_kind=direct clean=false
+ACLs (read): C:\ProgramData\ssh = Authenticated Users ReadAndExecute, SYSTEM FullControl,
+  Administrators FullControl; each ssh_host_*_key.pub = SYSTEM FullControl, Administrators
+  FullControl only. The seat runs Limited → future/0271.
+--- the operator's line
+$ icacls C:\ProgramData\ssh\ssh_host_*_key.pub /grant "MJOLNIR\Dustin:(R)"
+processed file: C:\ProgramData\ssh\ssh_host_ecdsa_key.pub
+processed file: C:\ProgramData\ssh\ssh_host_ed25519_key.pub
+processed file: C:\ProgramData\ssh\ssh_host_rsa_key.pub
+Successfully processed 3 files; Failed processing 0 files
+--- retry, 2026-10-15T21:58:00Z
+$ ssh -o BatchMode=yes 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2.mesh hostname
+Mjolnir
+$ proxenos-ssh --state-dir ~/.proxenos/selfhost/state known-hosts 605462cd-….mesh   (fingerprints)
+256 SHA256:BYMbBAHPX39FtxAJYgHf3Z8qsBb3yBnG9gFpgUSwwig (ECDSA)
+256 SHA256:2Cycxxkwt5P9LQEDJ7iw6olIzkQJQk3StnmUhQ/4XsA (ED25519)
+3072 SHA256:1Eq3dbYE6eVHF8pxxyfn06u8c7oJ41/zmCS/p8f0wtQ (RSA)
+C:\ProgramData\ssh\ssh_host_*_key.pub, read over LAN ssh: the same three keys, byte for byte.
+mjolnir's log: 2026-10-15T21:58:01.012128Z ssh_stream_closed … peer_device_uuid=47a22b92-… target_service=ssh bytes_up=3122 bytes_down=2973 duration_ms=211 path_kind=direct clean=false
+  (`clean=false` on a session that worked: recorded, not chased here.)
+
+=== 4. thor's alias (card steps 3 / 3b), then the operator's naming ===
+21:59:28Z, `Host mjolnir` with the mesh ProxyCommand: `win-pwsh -c 'hostname; $env:SSH_CONNECTION'`
+  → Mjolnir / 127.0.0.1 … 127.0.0.1 22 (through the bridge).
+After the ruling not to flip: ~/.ssh/config restored from its pre-step-3 backup (the diff was that
+  one line), plus `Host mjolnir-mesh` (HostName 605462cd-….mesh; the *.mesh include supplies the
+  ProxyCommand). Measured: `ssh mjolnir` arrives from thor's LAN address at mjolnir's LAN :22;
+  `ssh mjolnir-mesh` arrives at 127.0.0.1:22; `win-pwsh -c hostname` → Mjolnir (LAN).
+
+=== 5. Status + self-test on the seat (card step 4), operator `!` line, ~22:00Z ===
+E581011ECBB7E74D6000AE288B3613F21427971338372C2D3FF962C2FC89C702
+generation:   (none)
+listen class: wildcard (port 22)
+rule:         enabled (OpenSSH-Server-In-TCP)
+ListenAddress lines: (none active)
+… 49 PASS lines …
+loopback-sshd-windows self-test: 49 checks, OK
+
+=== 6. R1 — a throwaway generation, the T+N trigger (P8-25's pin), at the console ===
+22:11:51Z baseline from thor: nc -z -G 3 mjolnir.idealsolenoid.com 22 → connected
+Console (operator): deadman -DeadmanMinutes 5; arm
+Generation log (C:\ProgramData\proxenos-loopback-sshd\gen-20261015T221256Z-374dafad\log.txt):
+2026-10-15T22:12:57.3333399Z READY generation 20261015T221256Z-374dafad: revert at 2026-10-15T15:17:56.6307105-07:00 and at startup (task \Proxenos\proxenos-loopback-deadman-20261015T221256Z-374dafad); before: listen=wildcard sha256=F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF
+2026-10-15T22:13:04.0738645Z ARMING 20261015T221256Z-374dafad: sshd_config written; restarting sshd
+2026-10-15T22:13:04.4422368Z ARMED 20261015T221256Z-374dafad: listen=loopback. Now: verify through the mesh, then the off-box gate
+2026-10-15T22:17:57.1882353Z callback for 20261015T221256Z-374dafad: rolling back
+2026-10-15T22:17:58.4907358Z REVERTED 20261015T221256Z-374dafad: listen=wildcard
+22:13:31Z while armed, from thor:
+  LAN :22 try 1 rc=1 3s      <- TIMEOUT, not a refusal (the decisive probe)
+  LAN :22 try 2 rc=1 3s
+  mesh path: Mjolnir / 127.0.0.1 60063 127.0.0.1 22
+  status: generation 20261015T221256Z-374dafad, ready True, armed True, decision (none),
+    dead-man exists=True enabled=True once=15:17:56 local boot=True, listen class loopback,
+    rule enabled, ListenAddress 127.0.0.1 | ListenAddress ::1; listeners [::1]:22, [127.0.0.1]:22
+22:19:30Z after T+N, over the mesh: generation (none), listen class wildcard, rule enabled,
+  sshd_config sha256 F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF (G5),
+  listeners [::]:22 and [0.0.0.0]:22, no proxenos-loopback-deadman task, decision file
+  `reverting`; LAN :22 from thor connects again.
+Not run: R2 (the startup trigger), and the real flip: stopped by the ruling above.
+
+=== 7. Why no flip: the no-refusal measurements, thor → mjolnir's LAN address (nc -z -G 3) ===
+(a) Stealth off in the policy store (operator `!`: HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile
+    DisableStealthMode = 1, read back 1; then `gpupdate /target:computer /force`):
+    :23 rc=1 3s; :2222 rc=1 3s — before and after gpupdate.
+(b) R1 armed (above): :22 rc=1 3s, twice. The inbox rule OpenSSH-Server-In-TCP is Allow, Inbound,
+    Private, TCP 22, program %SystemRoot%\system32\OpenSSH\sshd.exe (read).
+(c) A temporary port-only rule (operator `!`: New-NetFirewallRule m84-probe-23, Allow, Inbound,
+    TCP 23, Private; probe; removed): probe rc=1 3s.
+(d) Stealth off in the local store as well (operator `!`: …\FirewallPolicy\StandardProfile
+    DisableStealthMode = 1, read back 1; Set-NetFirewallProfile -Name Private
+    -LogMaxSizeKilobytes <its own value> to reload): no rule rc=1 3s; port-only rule rc=1 3s.
+Cleanup (operator `!`): the policy key HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall removed
+  (it held only (a)'s value; Test-Path False), the local-store DisableStealthMode removed (values
+  now DisableNotifications, EnableFirewall), gpupdate. No m84-* rule remains. Kept: the .pub
+  read grant (serve_ssh needs it); R1's state root and its tombstones.
+
+=== 8. The gate (P8-26 live), thor, the operator's fleet.env ===
+Seats: thor (local), odin (via=odin-dev), mjolnir (expect=open), saga (expect=open). Omitted,
+  and why: frigg and fulla, off the production mesh since 2026-09-30 and back on LAN :22
+  (operator, 2026-10-15). thor's name resolves to thor's own en0 address (checked first).
+===== gate run 1 utc=2026-10-15T22:41:40Z
+{"probe":"ssh-exposure","port":22,"mode":"gate","seats":[
+  {"name":"thor","os":"macos","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"odin","os":"linux","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"mjolnir","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"},
+  {"name":"saga","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"wildcard","expect":"open"}
+]}
+exit=0
+===== gate run 2 utc=2026-10-15T22:41:44Z
+(the same four rows)
+exit=0
+
+=== 9. Key-only, the premise of decision 9 as re-amended (read-only, after the ruling) ===
+Builder, over LAN ssh, sshd_config sha256 F5AD291C98E9CED405BF7721913B06E0E24A97B214AD1069318DA528B0C96EFF (G5):
+sshd_config:34: PubkeyAuthentication yes
+sshd_config:51: PasswordAuthentication no
+sshd_config:87: KbdInteractiveAuthentication no
+sshd_config:88: Match Group administrators      (its only body: AuthorizedKeysFile)
+The coordinator's read the same day: `sshd -T`, and `sshd -T -C user=dustin,…` for an
+  administrators-group user, both print passwordauthentication no, kbdinteractiveauthentication no,
+  permitemptypasswords no, with listeners 0.0.0.0:22 and [::]:22.
+
+=== 10. Cleanup on the seat (runbook §4b's last step) — DONE ===
+The operator's `!` line, 2026-10-15, after the narrowed review round:
+$ Remove-Item -Recurse -Force C:\Users\dustin\m83\state-20261015T054924Z, C:\Users\dustin\m84;
+  Get-ChildItem $env:TEMP -Directory -Filter "lsw-selftest-*" | Remove-Item -Recurse -Force
+C:\Users\dustin\m83\state-20261015T054924Z exists=False     (8.3's copy of the seat state; it held the mesh keys)
+C:\Users\dustin\m84 exists=False                            (the bundle staging + the self-test copies)
+lsw-selftest folders: 0                                     (was 1, an interrupted self-test run)
+Kept on purpose: the .pub read grant (serve_ssh needs it); the seat on the a290d7e6 build; R1's
+  state root and its tombstones (§7: cheap, and the script's own record). The rest of
+  C:\Users\dustin\m83 and C:\Users\Public\proxenos-8.3 are 8.3's scripts and binaries (no keys),
+  left to the operator.

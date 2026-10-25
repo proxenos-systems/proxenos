@@ -90,6 +90,14 @@ proxenos-kernel.workspace = true
 # dev-deps; both are already in the graph through proxenos-kernel, and both are
 # iroh-free, so the mesh-off dependency guard is unaffected.
 proxenos-grants.workspace = true
+# gortyn/7.1 (decision 18): the YubiKey PIV attestation decode the enrollment
+# read re-derives a format-2 file's fields from on every read. FLAGGED: it
+# brings RustCrypto's `x509-cert` and `flagset` (plus the build-time proc-macro
+# `der_derive`) into proxd's normal graph — three crates in the default `mesh`
+# build, which already links `der` 0.8 / `spki` 0.8 / `const-oid` 0.10 (via
+# iroh); six in the mesh-less `--no-default-features` build, which gains that
+# stack too.
+proxenos-piv-attestation.workspace = true
 proxenos-ssh-agent-broker.workspace = true
 zeroize.workspace = true
 proxenos-mesh-cert.workspace = true
@@ -156,6 +164,10 @@ proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }
 # gortyn/6.2: the door-order pin holds a container refusal notice's writer
 # (P6-9); the seam exists only behind this dev-only feature.
 proxenos-sandbox = { workspace = true, features = ["test-seams"] }
+# gortyn/8.2: the key-holding seat's suites stand a process-owned pipe in for
+# the operator's agent on the Windows lane; the helper exists only behind this
+# dev-only feature.
+proxenos-ipc = { workspace = true, features = ["test-seams"] }
 # byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
 # mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
 # fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership
@@ -172,7 +184,10 @@ sqlx.workspace = true
 time.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process"] }
+# `test-util` on top: the paused-clock tests (`agent::upstream`'s busy retry,
+# gortyn/8.1) — declared here rather than inherited from another crate's
+# dev-deps through feature unification. Dev-only: never in `cargo build`.
+tokio = { workspace = true, features = ["process", "test-util"] }
 # gortyn/1.1 Chunk D: the G3 live leg (src/grants/spike.rs, mesh feature)
 # binds a raw dialer endpoint beside the supervised seat. iroh only to mint
 # the dialer's SecretKey — TransportKey deliberately exposes no secret — and

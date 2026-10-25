@@ -49,4 +49,54 @@ pub enum IpcError {
     /// The peer closed the connection while a frame was being read.
     #[error("connection closed by peer")]
     PeerClosed,
+
+    /// A named pipe's server is an account `Connection::connect_pipe` does
+    /// not admit (Windows, gortyn/phase-8 review W1): the pipe's owner is
+    /// neither `LocalSystem` nor the caller's own account. Any local account
+    /// can create a pipe name while its real server is down, so the client
+    /// handle was dropped unread and nothing was sent.
+    #[error(
+        "refusing pipe {pipe}: it is served by {owner}, which is neither LocalSystem nor \
+         this account; another local account can hold a pipe name while its server is \
+         down, so nothing was sent"
+    )]
+    PipeServerNotAdmitted {
+        /// The pipe name that was opened.
+        pipe: String,
+        /// The SID string of the pipe object's owner, as read.
+        owner: String,
+    },
+
+    /// A name `Connection::connect_pipe` refuses to open (Windows,
+    /// gortyn/phase-8 code security review, W38): not a local pipe path
+    /// (`is_local_pipe_path`), or one whose name Win32's open rewrites
+    /// (`pipe_name_opens_as_written`: a `/` with its `.` / `..` segments, a
+    /// trailing dot or space). Opening it would reach a FILE — a drive path
+    /// such as the `\.\pipe\<name>` a tokenizer leaves of `\\.\pipe\<name>` —
+    /// or a pipe outside `pipe\`, a remote one included, never the local
+    /// daemon. Nothing was opened.
+    #[error(
+        "refusing pipe {pipe:?}: it is not a local pipe path whose name Windows opens as \
+         written (\\\\.\\pipe\\<name>, no '/', no trailing dot or space), so opening it \
+         could reach a file or a remote pipe, not a local daemon; nothing was opened"
+    )]
+    PipeNameNotLocal {
+        /// The name as given.
+        pipe: String,
+    },
+
+    /// A named pipe's server could not be verified (Windows, review W1): the
+    /// pipe's owner, or this process's own SID, could not be read. Fails
+    /// closed; nothing was sent.
+    #[error(
+        "refusing pipe {pipe}: cannot verify which account serves it, so nothing was sent: \
+         {source}"
+    )]
+    PipeServerUnverified {
+        /// The pipe name that was opened (or about to be).
+        pipe: String,
+        /// The underlying read failure.
+        #[source]
+        source: std::io::Error,
+    },
 }

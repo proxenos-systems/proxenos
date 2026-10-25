@@ -26,7 +26,8 @@ different `OsUserInfo.uid_or_sid` return
 identities; the dispatch door answers `unauthenticated`. Peer
 credentials keep most such peers out, but not all: a store whose owner
 was created under another uid (a restored state dir, `sudo proxd`),
-LocalSystem on the Windows pipe, and a pre-R39 Windows store whose
+LocalSystem on the Windows pipe (refused even on an empty table: it never
+becomes the owner), and a pre-R39 Windows store whose
 owner is keyed by the placeholder `"0"` (future/0132). The refusal is explicit and
 machine-readable so v2's multi-user runtime can wire a richer
 authentication policy without a schema change.

@@ -89,7 +89,10 @@ root as a genuine auto-fallback means the systemd/old-kernel constraints become
   `max_user_namespaces=0` (either mode), and for no Landlock, systemd not
   booted, no session bus, no `busctl` or `unprivileged_userns_clone=0`
   (rootless). The Ubuntu AppArmor restriction WARNs and labels a late failure
-  "likely cause" (`future/0278`, `future/0279`).
+  "likely cause" (`future/0278`, `future/0279`). Superseded in part by
+  release-readiness T7h, 2026-10-21: the relabel holds unless proxd's label is
+  exactly `proxd (unconfined)`, and the hint names the shipped profile, a
+  user's own `proxd` profile and the sysctl.
 - **Decision 4:** unchanged (no kernel floor).
 
 *As built (release-readiness T7e, 2026-10-18).* The rootless rootfs is a

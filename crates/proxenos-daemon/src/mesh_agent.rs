@@ -91,9 +91,9 @@ use proxenos_ssh_agent_broker::framing::encode_frame;
 use proxenos_ssh_agent_broker::identities::Coverage;
 use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
-use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
+use crate::agent::upstream::Upstream;
 use crate::agent::{
     CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row, stamp_connection,
 };
@@ -699,11 +699,12 @@ struct KeyHoldingSession {
     driver: Connection,
     /// This stream's OWN upstream agent connection, never pooled, closed with
     /// the stream. Lazily dialed: an idle client holds no upstream connection.
-    upstream: Option<UnixStream>,
+    upstream: Option<Upstream>,
     /// Held for as long as `upstream` is open, and dropped with the session.
     /// The slot is the CONNECTION's, not a request's: an idle stream keeps
-    /// its socket, so it must keep its slot.
-    upstream_permit: Option<UpstreamSlot>,
+    /// its socket, so it must keep its slot. Shared with the dial while it
+    /// opens (`round_trip`), so an open the dial abandons keeps it too.
+    upstream_permit: Option<Arc<UpstreamSlot>>,
     /// Counted over RECEIVED requests, from 0, for the cross-seat join.
     request_index: u64,
     tainted: bool,
@@ -734,7 +735,10 @@ impl KeyHoldingSession {
 }
 
 /// One upstream connection's claim: a permit of the daemon-wide bound, counted
-/// against its peer's share, both released when the stream's socket closes.
+/// against its peer's share, both released when the stream's socket closes —
+/// or, for an open the dial's timer abandoned, when that open RETURNS (Astra
+/// review A8-04): the slot is shared (`Arc`) with every attempt of the dial,
+/// so it is freed only when the last holder drops it.
 struct UpstreamSlot {
     _fleet: tokio::sync::OwnedSemaphorePermit,
     peer: Arc<std::sync::atomic::AtomicUsize>,
@@ -787,8 +791,8 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
 /// claimed before its verdict spends (F-18) — and is used instead of taking
 /// another.
 async fn round_trip(
-    upstream: &mut Option<UnixStream>,
-    permit: &mut Option<UpstreamSlot>,
+    upstream: &mut Option<Upstream>,
+    permit: &mut Option<Arc<UpstreamSlot>>,
     reserved: Option<UpstreamSlot>,
     inner: &Inner,
     peer: MeshId,
@@ -799,14 +803,18 @@ async fn round_trip(
         // whole life. The operator's agent has a finite descriptor budget and
         // the local door does not queue behind this semaphore, so the fleet's
         // share of it is bounded here or nowhere.
-        let slot = match reserved {
+        let slot = Arc::new(match reserved {
             Some(slot) => slot,
             None => inner
                 .take_upstream_slot(peer)
                 .ok_or(UpstreamError::Unavailable)?,
-        };
+        });
+        // A clone rides the dial (on Windows, into every blocking attempt): a
+        // dial that fails, times out or is dropped with this request releases
+        // only its own reference, and an open still running keeps the slot
+        // taken until it returns (Astra review A8-04).
         *upstream = Some(
-            UnixStream::connect(&inner.upstream)
+            crate::agent::upstream::dial(&inner.upstream, slot.clone())
                 .await
                 .map_err(|_| UpstreamError::Unavailable)?,
         );

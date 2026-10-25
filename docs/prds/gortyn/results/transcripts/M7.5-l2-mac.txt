@@ -1,0 +1,178 @@
+gortyn/7.5 — M7.5, leg L2 on mac-dev and the S7 G-item (docs/prds/gortyn/phase-7-yubikey-approval.md, decision 12, P7-24)
+Rendered from the run directory's raw files (each arm folder's bookmark, start, end,
+serials-before, launch.json and its decoded step.txt, chain.txt, warns.txt, NOTE,
+operator-notes.txt; the top-level PIN-tries reads, s7-*.txt and chain-l2-total.txt); every value
+below is copied from them. Start/end times are the rig's `date -u` around each launch; the
+in-guest times are the step's own `date -u` before and after its one ssh. All times UTC,
+2026-10-22.
+
+Host: mac-dev (macOS), the AVF tier (launch kind `native_macos_vm`), the operator present at the
+seat for every arm; each arm ran only on the operator's "ready" after an action card. Build:
+d519ce7b (gortyn/7.5-close, PR #722), installed from branch-bundles run 39846164156 via
+`selfhost update --from run:39846164156 --accept-unattested` — an UNATTESTED branch bundle,
+version string 0.29.0 (the seat setup: M7.5-seats.txt). Grant set seq 13 / epoch 31 installed
+(records=11).
+
+Grant: `touch-mac-dev-github-finite-2` (6 uses), key SHA256:GtSwEbzzFUo2hjCvwS15dvhIR5688s2frlTSWR6BIT8
+(proxenos-touch-finite-mac-dev-2026-10), held by Bitwarden as the upstream SSH agent.
+Factors enrolled:
+  Touch ID — macos_secure_enclave, fp sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149
+  the keyring YubiKey 31781758 — yubikey_piv, fp sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42
+    (enrolled 2026-10-22 ~21:23Z through `proxenos-approval enroll --kind yubikey_piv`; the same
+    fingerprint as 7.2b's E1)
+`[approval] prefer_factor = "yubikey_piv"` was set for plugged, unplugged, wrongpin and s7-*;
+removed for noprefer, then restored; removed for good at 21:48Z (Touch ID first, the operator's
+preference).
+
+Wrong-PIN arm, by the operator's ruling of 2026-10-22: one wrong PIN; macOS's CryptoTokenKit
+dialog re-asks in place (7.0 G9), so the arm Cancels → approval_declined; `pin_wrong` is
+unreachable on macOS from one entry.
+
+Recipe (register.txt): `touch-l2-mac`, id 8126d72d-6fb5-49a6-bfd0-2018253f3c53,
+kind_requested native_vm, agent_brokering true, agent_approval "prompt", network policy
+github.com ssh + github.com/registry.npmjs.org https 443, mounts /workspace + /harness.
+
+Rig (driven by the session on mac-dev; one sandbox per arm, ONE step, one userauth sign):
+  arm.sh   sha256 3df0ab4be0019ae3528ba02df3fc70b1ea54451cae619d027474a723191cab9f
+    Bookmarks mac-dev's audit chain (`chain.py last`), records `ykman list --serials` into
+    serials-before, launches one sandbox from touch-l2-mac through test-client `recipe launch`
+    with a scratch workspace host path (exec wall 120000 ms) whose one step runs `ssh -o
+    BatchMode=yes -o IdentitiesOnly=yes -i /workspace/k.pub -T git@github.com` between two
+    `date -u` lines, decodes the step into step.txt, reads every row after the bookmark into
+    chain.txt, and copies proxd log lines since the start matching token_absent / skipp /
+    approval WARNs into warns.txt. Records only. The hash is of the file as it stands after the
+    two rig misses below (the workspace path, the key at /workspace/k.pub).
+  chain.py sha256 da455e952c3dcec6fd1d960e78972cade46c7b70af6a7c31106fdcb960e0af93
+    Reads mac-dev's chain read-only through the local test-client query-audit: `last` finds the
+    chain's last sequence by binary search over --since with --limit 1; `<since>` pages every
+    row after it and prints every grant.* row for the L2 grant and every ssh-signing
+    grant.denied, with the payload keys grant_id, reason, counted, factor_kind, factor_policy,
+    factor_failure, approval_wait_ms, human_in_loop, factor_key_fp, and the grant's counted=true
+    total.
+  k.pub = key B's public half (ssh-keygen -lf: 256 SHA256:GtSwEbzzFUo2hjCvwS15dvhIR5688s2frlTSWR6BIT8).
+
+The `rc=` line: rc=1 on the authenticated arms and rc=255 on the refused ones; the stderr line is
+the authoritative ssh outcome.
+
+Spend: the grant's counted=true rows. chain-l2-total.txt reads last_sequence=1945609
+rows_read=4362 (its base bookmark is not in the file) and counts 4 (rows 1942912, 1943697,
+1944482, 1945565 — the four arms' rows below). The S7 runs' counts come from their own
+chain.txt; the range 1945610–1946496 between that total and s7-orphan-1's bookmark is in no
+read file.
+
+Rig attempts, no ask (not arms)
+  plugged-1 — start 21:28:53Z, end 21:28:54Z; bookmark 1941248; serials-before 31781758
+    launch.err: Error: daemon error: code=bad_request message=no host path supplied for a mount role the recipe uses
+                launch exit 1
+    NOTE: "launch refused before boot (no workspace host path); no ask raised"
+  plugged-2 — start 21:29:19Z, end 21:29:31Z; bookmark 1942016; serials-before 31781758;
+    sandbox b5cff5f4-bd4b-45a7-9d07-71971bbd9224 (native_macos_vm, destroyed)
+    in-guest 2026-10-22T21:29:30.307025046Z → 2026-10-22T21:29:30.674000338Z; step exit 0, wall_ms 384; rc=255
+    stderr: /bin/sh: 1: cannot create /tmp/k.pub: Read-only file system
+            Warning: Identity file /tmp/k.pub not accessible: No such file or directory.
+            git@github.com: Permission denied (publickey).
+    chain.txt: last_sequence=1942154 rows_read=138; no grant row; counted_true_for_grant= 0
+    NOTE: "no key file in the guest (/tmp read-only on AVF); ssh offered no identity; no ask raised"
+
+Arm 1 plugged-3 — 31781758 plugged in, prefer_factor = "yubikey_piv": PIN + touch
+  start 21:30:03Z, end 21:30:23Z; bookmark 1942784; serials-before 31781758
+  sandbox 4176b793-5194-4966-9d7a-ac5fc5c62a5c (native_macos_vm, destroyed)
+  in-guest 2026-10-22T21:30:09.187169336Z → 2026-10-22T21:30:23.518755217Z; step exit 0, wall_ms 14354; rc=1
+  stderr: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+  1942912 2026-10-22T21:30:19.98873Z grant.allowed {"approval_wait_ms": 10028, "counted": true, "factor_key_fp": "sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-mac-dev-github-finite-2", "human_in_loop": true}
+  spend 0 → 1 (chain.txt: last_sequence=1942939 rows_read=155; counted_true_for_grant= 1)
+  warns.txt: (empty)
+  operator-notes.txt: "2026-10-22T21:30:40Z operator: besides the YubiKey PIN + touch, Bitwarden (the upstream SSH agent holding key B) raised its own key-use approval notification; the operator approved it. That prompt is the agent's own, after proxd's verdict; not proxd's factor."
+
+Arm 2 unplugged-1 — 31781758 unplugged, prefer_factor = "yubikey_piv": falls to Touch ID
+  start 21:31:08Z, end 21:31:20Z; bookmark 1943552; serials-before (empty)
+  sandbox f8737039-a8ab-4b65-a31a-46ff33336ebe (native_macos_vm, destroyed)
+  in-guest 2026-10-22T21:31:15.131033461Z → 2026-10-22T21:31:20.791023880Z; step exit 0, wall_ms 5676; rc=1
+  stderr: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+  1943697 2026-10-22T21:31:20.51533Z grant.allowed {"approval_wait_ms": 4994, "counted": true, "factor_key_fp": "sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149", "factor_kind": "macos_secure_enclave", "factor_policy": "biometry_current_set", "grant_id": "touch-mac-dev-github-finite-2", "human_in_loop": true}
+  spend 1 → 2 (chain.txt: last_sequence=1943724 rows_read=172; counted_true_for_grant= 1)
+  warns.txt:
+    2026-10-22T21:31:09.537201Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=f8737039-a8ab-4b65-a31a-46ff33336ebe
+    2026-10-22T21:31:15.586484Z  WARN approval: an approval factor failed before ready; asking with the next enrolled factor if the deadline allows factor_kind="yubikey_piv" factor_fingerprint=sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42 factor_failure="token_absent"
+
+Arm 3 wrongpin-1 — 31781758 plugged in, prefer_factor = "yubikey_piv": one wrong PIN, then Cancel
+  PIN tries before (wrongpin-before.txt, 2026-10-22T21:33:40Z): PIN 3/3, PUK 3/3
+  start 21:33:42Z, end 21:33:59Z; bookmark 1944320; serials-before 31781758
+  sandbox a05d8820-c1a9-4fab-917e-967e2d861388 (native_macos_vm, destroyed)
+  in-guest 2026-10-22T21:33:47.107101210Z → 2026-10-22T21:33:58.808566716Z; step exit 0, wall_ms 11718; rc=255
+  stderr: sign_and_send_pubkey: signing failed for ED25519 "/workspace/k.pub" from agent: agent refused operation
+          git@github.com: Permission denied (publickey).
+  1944482 2026-10-22T21:33:58.935082Z grant.denied {"approval_wait_ms": 11217, "counted": true, "factor_failure": null, "factor_key_fp": "sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-mac-dev-github-finite-2", "human_in_loop": true, "reason": "approval_declined"}
+  spend 2 → 3 (chain.txt: last_sequence=1944509 rows_read=189; counted_true_for_grant= 1)
+  PIN tries after (wrongpin-after.txt, 2026-10-22T21:34:04Z): PIN 2/3, PUK 3/3 — down by exactly one
+  warns.txt: (empty)
+  operator-notes.txt: "2026-10-22T21:34:41Z operator (in session): one wrong PIN; the CryptoTokenKit dialog shook and re-asked in place; the operator pressed Cancel."
+
+Arm 4 noprefer-1 — 31781758 plugged in, prefer_factor removed: Touch ID, nothing tried on the token
+  start 21:36:20Z, end 21:36:31Z; bookmark 1945440; serials-before 31781758
+  sandbox 20cda63a-ce52-49e7-932c-e537c60f2a48 (native_macos_vm, destroyed)
+  in-guest 2026-10-22T21:36:27.115089586Z → 2026-10-22T21:36:31.214116879Z; step exit 0, wall_ms 4113; rc=1
+  stderr: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+  1945565 2026-10-22T21:36:30.775133Z grant.allowed {"approval_wait_ms": 3463, "counted": true, "factor_key_fp": "sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149", "factor_kind": "macos_secure_enclave", "factor_policy": "biometry_current_set", "grant_id": "touch-mac-dev-github-finite-2", "human_in_loop": true}
+  spend 3 → 4 (chain.txt: last_sequence=1945592 rows_read=152; counted_true_for_grant= 1)
+  PIN tries after (noprefer-after-tries.txt, 2026-10-22T21:36:36Z): PIN 2/3, PUK 3/3 (unchanged from wrongpin-1's after-read)
+  warns.txt (no approval WARN):
+    2026-10-22T21:36:21.382300Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=20cda63a-ce52-49e7-932c-e537c60f2a48
+
+Totals for the four arms (chain-l2-total.txt): last_sequence=1945609 rows_read=4362; rows
+1942912 / 1943697 / 1944482 / 1945565; counted_true_for_grant= 4 of the grant's 6 uses.
+
+S7 — the orphaned CryptoTokenKit dialog (security-review G-item, measured in 7.5 by the operator's
+choice 2026-10-22), prefer_factor = "yubikey_piv"; s7-orphan-1 then s7-next-1
+
+  PIN tries before (s7-tries-before.txt, 2026-10-22T21:40:55Z): PIN tries remaining:      2/3
+
+  S7-1 s7-orphan-1 — the ask's PIN dialog left past the deadline
+    start 21:40:57Z, end 21:41:33Z; bookmark 1946496; serials-before 31781758
+    sandbox 98145080-9722-441d-a782-b8342749d067 (native_macos_vm, destroyed)
+    in-guest 2026-10-22T21:41:03.075037377Z → 2026-10-22T21:41:33.556683433Z; step exit 0, wall_ms 30500; rc=255
+    stderr: sign_and_send_pubkey: signing failed for ED25519 "/workspace/k.pub" from agent: agent refused operation
+            git@github.com: Permission denied (publickey).
+    1946648 2026-10-22T21:41:33.618646Z grant.denied {"approval_wait_ms": 30001, "counted": true, "factor_failure": null, "factor_key_fp": "sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42", "factor_kind": "yubikey_piv", "factor_policy": "pin_touch", "grant_id": "touch-mac-dev-github-finite-2", "human_in_loop": true, "reason": "approval_timeout"}
+    spend: +1 in this read (chain.txt: last_sequence=1946675 rows_read=179; counted_true_for_grant= 1)
+    warns.txt: (empty)
+
+  s7-gap.txt: 2026-10-22T21:41:39.546215000Z
+
+  S7-2 s7-next-1 — the next ask while the orphaned dialog stood
+    start 21:41:40Z, end 21:44:42Z; bookmark 1947328; serials-before (empty)
+    ykman-killed-at: 2026-10-22T21:44:06Z
+    NOTE: "rig ykman list (pid 50622) blocked 2m18s+ while the orphaned dialog held the token; killed by the session
+           rig's after-read ykman (pid 54887) blocked 38s+ by the orphaned dialog; killed 2026-10-22T21:45:36Z"
+    (the rig's own ykman reads blocked while the orphaned dialog held the token; the session
+    killed those reads; the launch followed the first kill)
+    sandbox 908ebbdb-0065-4722-bdfd-4dabf3b9a9ac (native_macos_vm, destroyed)
+    in-guest 2026-10-22T21:44:12.135066252Z → 2026-10-22T21:44:42.590201933Z; step exit 0, wall_ms 30475; rc=255
+    stderr: sign_and_send_pubkey: signing failed for ED25519 "/workspace/k.pub" from agent: agent refused operation
+            git@github.com: Permission denied (publickey).
+    1947433 2026-10-22T21:44:42.554543Z grant.denied {"approval_wait_ms": 30001, "counted": false, "factor_failure": null, "factor_key_fp": null, "factor_kind": null, "factor_policy": null, "grant_id": null, "human_in_loop": true, "reason": "approval_timeout"}
+    spend: +0 in this read (chain.txt: last_sequence=1947460 rows_read=132; counted_true_for_grant= 0)
+    warns.txt (no approval WARN):
+      2026-10-22T21:44:06.569336Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=908ebbdb-0065-4722-bdfd-4dabf3b9a9ac
+    proxd-approval-log.txt: (empty)
+
+  PIN tries after (s7-tries-after.txt): "2026-10-22T21:44:48Z" and no tries line (the after-read
+  the NOTE names as blocked and killed at 21:45:36Z)
+
+  coreautha reads (pgrep; the files carry no time):
+    s7-coreautha-after-1.txt: 50537 tee s7-coreautha-after-1.txt
+                              60281 /System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha
+    s7-coreautha-after-2.txt: 54883 tee s7-coreautha-after-2.txt
+                              60281 /System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha
+
+  The orphaned dialog answered: the operator typed the correct PIN into it; PIN tries 2/3 → 3/3;
+  the touch produced an OTP keystroke string (no value recorded); no new grant row.
+    PIN tries (s7-tries-after-orphan-pin.txt, 2026-10-22T21:47:04Z): PIN 3/3, PUK 3/3
+    s7-orphan-1/operator-notes.txt:
+      "2026-10-22T21:47:09Z operator (in session): typed the correct PIN into the orphaned S7-1 dialog (its helper already killed). PIN tries 2/3 -> 3/3 (read 21:47:04Z). The touch then emitted a Yubico OTP keystroke string (the OTP slot), i.e. no PIV operation was waiting for a touch. No new grant.* row after seq 1947433 (read to 1947477). coreautha (pid 60281) still running (a system daemon)."
+      "2026-10-22T21:48:10Z operator: the orphaned dialog disappeared after the PIN + touch."
+
+prefer_factor removed for good at 21:48Z (Touch ID first, the operator's preference).
+
+Final spend for touch-mac-dev-github-finite-2 (chain read 2026-10-22T21:58:56Z, sequences 1941247..1951217, transcripts/M7.5/l2/chain-l2-final.txt):
+  counted true = 5 (the four L2 arms + S7-1); S7-2 counted false; 1 of 6 uses left.

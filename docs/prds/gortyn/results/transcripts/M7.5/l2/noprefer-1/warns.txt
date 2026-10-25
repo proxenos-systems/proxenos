@@ -1,0 +1,1 @@
+2026-10-22T21:36:21.382300Z  INFO proxenos_sandbox::backend::native_macos_vm: guest console: Warning: fsck not present, so skipping root file system sandbox_id=20cda63a-ce52-49e7-932c-e537c60f2a48

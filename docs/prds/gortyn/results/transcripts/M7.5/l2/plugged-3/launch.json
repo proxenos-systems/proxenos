@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "e6609d37-e656-4b2e-9d95-9090e562e6ba",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "11ec1d6b-8fa5-48ef-a9ec-ff3720fa692f",
+    "network_policy_capability_id": "fcc61277-5797-4f0d-95bd-8877bedf4dd0",
+    "sandbox_id": "4176b793-5194-4966-9d7a-ac5fc5c62a5c",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "cHJveGVub3M6IHRoZSBoYXJuZXNzIGlzIGFscmVhZHkgaW5zdGFsbGVkOyBza2lwcGluZyB0aGUgaW5zdGFsbAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5487
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "date -u +%FT%T.%NZ; ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /workspace/k.pub -T git@github.com; echo rc=$?; date -u +%FT%T.%NZ"
+      ],
+      "ended_ns": 1792704623843439000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792704609486162000,
+      "stderr_base64": "SGkgcHJveGVub3Mtc3lzdGVtcy9hZ2VudC1kb29yLXNjcmF0Y2ghIFlvdSd2ZSBzdWNjZXNzZnVsbHkgYXV0aGVudGljYXRlZCwgYnV0IEdpdEh1YiBkb2VzIG5vdCBwcm92aWRlIHNoZWxsIGFjY2Vzcy4K",
+      "stdout_base64": "MjAyNi0xMC0yMlQyMTozMDowOS4xODcxNjkzMzZaCnJjPTEKMjAyNi0xMC0yMlQyMTozMDoyMy41MTg3NTUyMTdaCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 14354
+    }
+  ]
+}

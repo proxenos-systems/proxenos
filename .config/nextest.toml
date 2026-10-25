@@ -25,10 +25,13 @@
 #
 # Plain `cargo test` (no nextest) stays correct independently: it runs binaries
 # one-at-a-time and each hazard test either holds the in-process guard or
-# declines to run. The one decliner is proxenos-ipc's `accept_resilience`: it
-# lowers the PROCESS's `RLIMIT_NOFILE`, which no in-process guard can make safe
-# for the sibling tests sharing that binary's threads, so it self-skips when
-# `NEXTEST` is unset rather than starving them.
+# declines to run. The decliners: proxenos-ipc's `accept_resilience` lowers the
+# PROCESS's `RLIMIT_NOFILE`, which no in-process guard can make safe for the
+# sibling tests sharing that binary's threads; proxenos-daemon's
+# hard-core-limit-0 warning tests (`approval::declines_outside_nextest`) lower
+# the process's hard core limit, which nothing unprivileged raises again, or
+# spend a once-per-process latch. Each self-skips when `NEXTEST` is unset
+# rather than starving or misleading its siblings.
 
 [test-groups]
 serial-sandboxes = { max-threads = 1 }

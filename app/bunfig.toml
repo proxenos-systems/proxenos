@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+
+[install]
+# Resolve only releases published at least 3 days ago (operator, 2026-10-02),
+# so a hijacked release has that long to be noticed before we can pick it up.
+# It gates resolution only — `bun install --frozen-lockfile` (CI, every lane)
+# installs what bun.lock already pins, whatever its age. `bun audit fix` (the
+# advisories lane's frontend-autofix) lets the advisory's fixed release itself
+# through and keeps the rest of the re-resolve gated (measured on bun 1.4.2).
+minimumReleaseAge = 259200

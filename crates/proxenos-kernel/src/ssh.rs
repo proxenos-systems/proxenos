@@ -404,7 +404,7 @@ impl SshPinStore {
         use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let text = match std::fs::read_to_string(&self.path) {
+        let text = match read_pin_text(&self.path) {
             Ok(text) => text,
             // No pin file is no pins: nothing to own the key.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -450,7 +450,7 @@ impl SshPinStore {
     }
 
     fn read_file(&self) -> Result<PinFile, PinError> {
-        match std::fs::read_to_string(&self.path) {
+        match read_pin_text(&self.path) {
             Ok(text) => parse_pin_file(&text).map_err(|line| PinError::Malformed {
                 path: self.path.clone(),
                 line,
@@ -615,12 +615,30 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
             .mode(0o600)
             .open(&tmp)?
     };
+    // Astra review A8-02: granting this daemon's account and SYSTEM, the
+    // posture `read_pin_text` admits. The owner-granting create would grant
+    // BUILTIN\Administrators when proxd runs elevated (the elevated token's
+    // default owner), which the read refuses.
     #[cfg(windows)]
-    let mut f = proxenos_ipc::create_owner_only_file(&tmp)?;
+    let mut f = proxenos_ipc::create_custody_file(&tmp)?;
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     drop(f);
     std::fs::rename(&tmp, path)
+}
+
+/// The pin file's text. On Windows the file, and `ssh\` holding it, are
+/// judged in custody on the handle the bytes come from (Astra review A8-02):
+/// a pin is what the `.mesh` host-key answer trusts, so a file another
+/// account could write is refused, an `io::Error` the callers report as
+/// [`PinError::Io`]. Absent is `NotFound` when `ssh\` is absent too or in
+/// custody; beside an `ssh\` another account could delete from, it refuses
+/// (a deleted pin file would read as no pins, and the next dial would pin
+/// whatever key it is served). Off Windows it is the plain read. Not UTF-8 is
+/// `InvalidData`, as `read_to_string` gave.
+fn read_pin_text(path: &Path) -> std::io::Result<String> {
+    let bytes = proxenos_ipc::read_trusted_file_and_dir(path)?;
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 #[cfg(test)]
@@ -633,10 +651,110 @@ mod pin_tests {
     const RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQPinKeyTwo";
     const ROTATED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRotatedKey";
 
+    /// A store over a fresh state directory. On Windows the directory is
+    /// taken into custody first (Astra review A8-02): the pin read refuses a
+    /// file, or an `ssh\`, granting anyone but this account and SYSTEM, and a
+    /// bare temporary directory carries the profile's entries (the CI lane's
+    /// grant `BUILTIN\Administrators`).
     fn store() -> (tempfile::TempDir, SshPinStore) {
         let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        proxenos_ipc::adopt_owner_only_dir(
+            dir.path(),
+            &proxenos_ipc::current_process_user_sid().unwrap(),
+        )
+        .unwrap();
         let store = SshPinStore::new(dir.path());
         (dir, store)
+    }
+
+    /// Astra review A8-02, on every lane: both pin reads go through
+    /// `read_pin_text`, which reads through the custody reader, and the
+    /// Windows write grants the account (`create_custody_file`), never the
+    /// owner; no plain read of the pin file remains.
+    #[test]
+    fn the_pin_file_is_read_in_custody_and_written_granting_the_account() {
+        let code: String = include_str!("ssh.rs")
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let production = code
+            .split_once(concat!("#[cfg(test)]\n", "mod pin_tests {\n"))
+            .expect("the test module")
+            .0;
+        assert_eq!(
+            production
+                .matches(concat!("match read_pin_text", "(&self.path) {"))
+                .count(),
+            2,
+            "device_for_hostkey and read_file"
+        );
+        assert!(!production.contains("read_to_string(&self.path)"));
+        assert!(!production.contains("fs::read(&self.path)"));
+        let helper = production
+            .split_once("fn read_pin_text(path: &Path) -> std::io::Result<String> {")
+            .expect("the helper")
+            .1
+            .split_once("\n}\n")
+            .unwrap()
+            .0;
+        assert!(
+            helper.contains(concat!(
+                "proxenos_ipc::read_trusted_file",
+                "_and_dir(path)?"
+            )),
+            "{helper}"
+        );
+        assert!(production.contains(concat!(
+            "let mut f = proxenos_ipc::create_custody",
+            "_file(&tmp)?;"
+        )));
+        assert!(!production.contains(concat!("create_owner_only", "_file(&tmp)")));
+    }
+
+    /// Astra review A8-02, the Windows glue: a pin proxd wrote reads back; the
+    /// same pin file granting another principal, or `ssh\` doing so, makes
+    /// the pin read an I/O error carrying the custody refusal, never "no pin".
+    #[cfg(windows)]
+    #[test]
+    fn a_pin_file_or_ssh_dir_granting_another_principal_refuses_the_read() {
+        fn icacls(path: &Path, args: &[&str]) {
+            let status = std::process::Command::new("icacls")
+                .arg(path)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("INSTRUMENT: icacls runs");
+            assert!(status.success(), "INSTRUMENT: icacls {args:?}");
+        }
+        let (_dir, store) = store();
+        assert_eq!(
+            store.pin_or_verify(SEAT, &served(&[ED])).unwrap(),
+            PinVerdict::Pinned
+        );
+        assert_eq!(
+            store.verify_only(SEAT, &served(&[ED])).unwrap(),
+            PinCheck::Verified,
+            "the written pin reads back in custody"
+        );
+        let ssh = store.path().parent().unwrap().to_path_buf();
+        for granted in [store.path().to_path_buf(), ssh] {
+            icacls(&granted, &["/grant", "*S-1-1-0:(W)"]);
+            match store.verify_only(SEAT, &served(&[ED])) {
+                Err(PinError::Io { source, .. }) => {
+                    let refusal = proxenos_ipc::custody_refusal(&source)
+                        .unwrap_or_else(|| panic!("not a custody refusal: {source}"));
+                    assert_eq!(refusal.path, granted);
+                }
+                other => panic!(
+                    "{}: expected a refused read, got {other:?}",
+                    granted.display()
+                ),
+            }
+            icacls(&granted, &["/remove:g", "*S-1-1-0"]);
+        }
     }
 
     fn served(keys: &[&str]) -> Vec<String> {

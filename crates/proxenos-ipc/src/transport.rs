@@ -991,7 +991,7 @@ mod tests {
 
     const ALPN: &[u8] = b"proxenos-mesh-test/0";
     const NOW: u64 = 1;
-    const NEVER_EXPIRES: u64 = u64::MAX;
+    const VALID_UNTIL: u64 = NOW + 30 * 86_400;
 
     fn random_secret() -> SecretKey {
         let mut seed = [0u8; 32];
@@ -1098,7 +1098,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: NEVER_EXPIRES,
+            not_after_unix: VALID_UNTIL,
             format_version: 0, // stamped by mint
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint

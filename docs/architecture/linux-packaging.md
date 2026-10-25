@@ -119,6 +119,31 @@ and already stable, so it is `ExecStart`'d in place and **never copied or
 overwritten** (`future/0028` defer-to-external). `launch_agent_status.proxd_path`
 reports the path the unit actually runs (the stable copy for a bundled proxd).
 
+**The launch-at-login toggle copies only on a first install** (#665, operator
+ruling 2026-10-15): with a `proxd` already at the stable path, `enable()`
+enables the installed set as it is — running or stopped — so an older
+AppImage can never downgrade it; and it never rewrites the files or unit file
+of a running unit. When it keeps an installed (or running) daemon it says so,
+neutrally — the kept daemon may be newer, equal or older, and only the offer
+compares: the status it returns carries the notice "Using the installed
+daemon at `<path>`; Refresh updates it when the app offers a newer one."
+(Settings renders it in a reserved two-line slot under the toggle, no-CLS.)
+Replacing an installed
+`proxd` is the refresh's alone (below). The strictly-newer rule is enforced
+twice — by the offer (`proxd_refresh_status`) and again inside the
+`proxd_refresh` command itself — and both compare the bundled
+`proxd --version` with the CONNECTED daemon's `daemon_version`, never the
+installed binary's (the command runs no installed binary). Known limit: a
+hand-run older daemon on the socket can make an older bundle look newer, and
+a refresh then installs that bundle over a newer installed set. Known limit
+(a recorded residual, operator ruling 2026-10-15): a STOPPED installed set
+that cannot start or connect has no in-app recovery — the toggle will not
+copy over it and Refresh is offered only to a connected daemon. The manual
+recovery: remove the installed `<state_dir>/bin/proxd`; the next toggle is
+then a first install and copies the bundled set. If that first install fails
+and its files cannot all be put back, the toggle returns the error naming
+them before `enable --now`, so it starts nothing.
+
 **The Firecracker VMM rides with the bundled copy (2026-10-01).** A release
 AppImage carries the pinned `firecracker` beside its `proxd`
 (`$APPDIR/usr/bin/firecracker`, plus its upstream license texts under
@@ -129,6 +154,47 @@ beside its own executable after env and config.toml (ADR 0023 decision 7, as
 built). So `deploy_unit` copies the VMM to `<state_dir>/bin/firecracker` the
 same way it copies `proxd`, and removes a stale one when the bundle carries
 none. An external `proxd` gets nothing copied beside it.
+
+**So does the YubiKey approval helper (gortyn/phase-7, P7-15).** The AppImage
+carries `proxenos-factor` beside its `proxd`
+(`$APPDIR/usr/bin/proxenos-factor`), added while repacking like the VMM and
+not linuxdeploy'd: it links the HOST's `libpcsclite.so.1`, the one that speaks
+the host's `pcscd`. proxd resolves a factor kind's helper beside its own
+executable and never from `PATH` (gortyn/phase-7's decision 3), so
+`deploy_unit` copies it to
+`<state_dir>/bin/proxenos-factor` with the VMM, by the same rule
+(`BUNDLED_SIBLINGS`), and removes a stale one when the bundle carries none.
+
+### The AppArmor profile (Ubuntu 24.04+)
+
+Under `kernel.apparmor_restrict_unprivileged_userns=1` an unprofiled proxd
+cannot use the user namespace a rootless container sandbox needs
+(`docs/future/0278`). The AppImage carries a profile template
+(`usr/share/proxenos/apparmor/proxd`, from `assets/apparmor/proxd`), and
+`deploy_unit` writes it to `<state_dir>/apparmor/proxd`, on a first install or a
+Refresh (when it installs the bundle's files), with the stable proxd's
+own resolved path filled in, but only for a path made of `[A-Za-z0-9/._+- ]`, since
+AppArmor reads `,`, `{`, `*` and others as globbing even inside quotes. Another
+path gets no file, and a stale one is removed; a failure here logs one warning
+and never stops the deploy. The user loads it once:
+
+```
+sudo install -m 0644 <state_dir>/apparmor/proxd /etc/apparmor.d/proxd
+sudo apparmor_parser -r /etc/apparmor.d/proxd
+```
+
+then restarts proxd. The file is writable by anything running as you: read it
+before loading it (one profile, `proxd`, with your stable proxd's path
+appended). It is narrower than the sysctl: it lifts the restriction for this
+proxd and the programs it starts, not for other users' processes; code running
+as you can still use it by replacing the binary at that path. On a host with more
+than one Proxenos user, add each further user's
+`@{proxd_paths}+="<their stable proxd>"` line to the installed
+`/etc/apparmor.d/proxd` instead of re-running the install line, which would
+replace the first user's profile. An installed `/etc` copy does not update when
+a later release changes the profile: re-run the two lines. An external proxd
+uses `assets/apparmor/proxd`, which covers `/usr{,/local}/bin/proxd`; another
+path is added by hand.
 
 ## The updater + the Linux daemon-refresh (decision 4)
 
@@ -147,8 +213,32 @@ lived in the bundle and updated atomically). The honest Linux realization:
   but the *running* user-service `proxd` is a separate copy. So on connect the
   app compares the running version (the session's `daemon_version`) to the
   resolved one (`proxd --version`) and **offers** to refresh — `proxd_refresh`
+  **stops** a running unit (any `ActiveState` but `inactive`/`failed`),
   **re-copies** the bundled `proxd` to the stable path, rewrites the unit, +
-  `systemctl --user restart`. A restart drops live sessions, so it is
+  `systemctl --user restart`. Each file it replaces is first moved aside to
+  a name nothing holds — `<name>.prev`, else `<name>.prev-N` — so an earlier
+  unfinished install's `.prev` (the older build's copy) is never renamed over;
+  a failed install puts the old set back from exactly those names and, if the
+  refresh stopped a running unit, starts the unit on it again (a unit that was
+  not running stays stopped). If the old set could not be put back (a rename
+  failed mid-install AND putting a file back failed), the unit is never
+  started and the error names each file that was not restored. The unit
+  stays ENABLED, so a later login, the toggle or Restart can start that
+  possibly mixed set — the gap the operator's recorded stopped-broken-install
+  residual covers (operator ruling 2026-10-15: no marker and no disable). The
+  same state follows a SINGLE fault that kills the install between the first
+  sibling's rename and proxd's (the app killed, a power loss). And a refresh
+  stops only the UNIT: a daemon run by hand from `<state_dir>/bin/proxd`
+  outside it keeps running beside the new siblings. And the one lock that
+  serializes refresh, the toggle and Restart is in-process: the app enforces
+  no single instance, so a second app instance can run a refresh beside the
+  first's. `future/0300` (one build per directory, one atomic switch) removes
+  all four by construction. The
+  recovery is by hand: make
+  `<state_dir>/bin` hold one build's `proxd`, `firecracker` and
+  `proxenos-factor` (each `NAME.prev*` is an older copy of `NAME`), or remove
+  `<state_dir>/bin/proxd` so the next toggle is a first install. A restart
+  drops live sessions, so it is
   operator-initiated (an offer, never automatic), and it **no-ops for an
   externally-managed `proxd`** (decision 3 — the app never overrides an
   operator-provided binary, and never copies over it).
@@ -252,7 +342,7 @@ the user's keyring.
 | Lingering | n/a | `loginctl enable-linger $USER` for a seat that must run without a login session (a user unit stops at logout) | cited: `tools/selfhost/README.md` |
 | User namespace | created, single-id map 0→0 | created, single-id map 0→the user; no `newuidmap`/subuid (a single mapping of one's own uid needs neither) | cited: `oci_spec.rs` `build_linux`, libcontainer `user_ns.rs` |
 | Userns sysctls | `user.max_user_namespaces=0` refuses create (root's containers get a user namespace too) | `user.max_user_namespaces=0` and `kernel.unprivileged_userns_clone=0` each refuse create | cited: `host_posture.rs`; re-probed at every create |
-| AppArmor userns restriction (Ubuntu 24.04+) | not affected | `kernel.apparmor_restrict_unprivileged_userns=1` blocks creates unless an AppArmor profile for `proxd` grants `userns`. WARNed, not refused (no sysctl shows a profile); a create that then fails inside libcontainer refuses `unavailable` with "likely cause" and both fixes | cited: `host_posture.rs` `apparmor_likely_cause`; unmeasured (no Ubuntu 24.04 fleet host); the packaged profile is `docs/future/0278`, a decisive probe `docs/future/0279` |
+| AppArmor userns restriction (Ubuntu 24.04+) | not affected | `kernel.apparmor_restrict_unprivileged_userns=1` blocks creates unless an AppArmor profile for `proxd` grants `userns`. The app writes one for the stable proxd to `<state_dir>/apparmor/proxd` (two sudo lines load it). WARNed at startup and relabelled after a failed create unless proxd's own label is exactly `proxd (unconfined)` | cited: `host_posture.rs` `apparmor_likely_cause`; measured: Ubuntu 26.04.1, AppArmor 5.0.2 (T7h): unprofiled the create fails (`userns_create` → `unprivileged_userns`, `sys_admin` DENIED), profiled it succeeds; Ubuntu 24.04 itself unmeasured; the decisive probe stays `docs/future/0279` |
 | Rootfs read-only | OCI `root.readonly` set; libcontainer remounts `/` with a bare `MS_RDONLY \| MS_REMOUNT \| MS_BIND`, inside the container's user namespace, so it may EPERM where the image's mount carries locked `nosuid`/`nodev`/atime flags. Landlock beneath it | a recursive bind of the rootfs onto `/` with `ro`, the LAST spec mount; libcontainer binds by `open_tree` + `mount_setattr`, which only adds the read-only flag, so it holds on a locked-flag source too. Landlock beneath it, still REQUIRED: the daemon sets `PROXENOS_LANDLOCK_REQUIRED=1` and the entrypoint exits 64 on a non-enforcing Landlock even with `/` read-only | cited: `oci_spec.rs` `build_root`, `rootfs_ro_mount`; libcontainer 0.6.0 `process/init/process.rs`, `rootfs/mount.rs` `mount_into_container`; entrypoint `linux.rs` (`refuses_unenforced_landlock`); measured rootless: odin, a `/tmp` tmpfs (`nosuid,nodev`) and a btrfs home (2026-10-17, `docs/future/0277`); root UNSUPPORTED this release (0248) |
 | Metadata writes on the shared base image | denied by the mount | denied by the mount (`EROFS`): `chmod`, `chown`, `utime`, xattrs, inode flags. Every container sandbox shares ONE base-image directory; libcontainer still creates missing mount points in it at create (`owed/release-readiness/t7/01`) | cited: `native_linux.rs` `a_sandbox_cannot_change_the_shared_rootfs`, `the_rootfs_refuses_xattr_and_inode_flag_writes`; measured: odin |
 | Landlock ABI | any (defence in depth) | any; the mount denies `truncate()` on the rootfs, so ABI 1–2 is no longer a caveat; none refuses create | cited: `host_posture.rs` |
@@ -263,7 +353,7 @@ the user's keyring.
 | IPC clients | root only: the listener refuses any peer whose uid is not the daemon's | the logged-in user only. A sandbox's processes run as that same uid, so the boundary against them is path reachability: the shared socket is never bind-mounted in (ADR 0007), and binds that reach the runtime dir WARN | cited: `proxenos-ipc` `listener.rs` (`verify_uid`) |
 | Daemon libraries | `libseccomp.so.2` must load; absent, `proxd` does not start | same | cited: workspace `Cargo.toml` |
 | `/dev/kvm` (micro-VM tier only) | readable/writable | the `kvm` group on distros shipping 0660; rootless micro-VMs also place their cgroups through `systemd --user` | cited: `firecracker.rs` `probe_kvm`, `fc_cgroup.rs`; `proxenos-doctor virtualization` |
-| proxd's own LSM confinement (SELinux/AppArmor) | unmeasured | unmeasured | 0248 names SELinux labels as a possible factor |
+| proxd's own LSM confinement (SELinux/AppArmor) | unmeasured | the shipped profile is `flags=(unconfined)` + `userns`: it confines nothing, and processes proxd starts inherit it (measured T7h: the container payload reads `proxd (unconfined)`; seccomp + the capability drop still refuse `unshare`/`mount` there); SELinux unmeasured (0248) | 0248 names SELinux labels as a possible factor; T7h |
 
 **The audit's answer to ADR 0008's question** ("nothing in the shipped shape
 needs root beyond the optional mount-RO layer"): nothing in the container tier
@@ -286,11 +376,11 @@ probed:
 - rootless: no Landlock, systemd not booted, no session bus, no `busctl` on
   PATH, or `unprivileged_userns_clone=0`.
 
-A rootless host on Landlock ABI 1–2, or under the AppArmor userns restriction,
-still runs, with the caveat WARNed once at startup. Under the AppArmor
-restriction, a create that then fails inside libcontainer is refused
-`unavailable` with a hedged "likely cause" and both fixes, and its detail goes
-to the log. The rows marked "not probed" still fail late, as `internal`.
+A rootless host on Landlock ABI 1–2, or under the AppArmor userns restriction
+without the shipped profile, still runs, with the caveat WARNed once at startup.
+Under the restriction without it, a create that then fails inside libcontainer
+is refused `unavailable` with a hedged "likely cause" and the fixes, and its
+detail goes to the log. The rows marked "not probed" still fail late, as `internal`.
 
 ### Root mode: UNSUPPORTED in this release
 
@@ -386,7 +476,8 @@ right vehicle for *this* app even on a Flatpak-first distro.
 ## Build + CI
 
 - **`scripts/build-app-appimage-linux.sh`** (the macOS-DMG-script mirror): build
-  `proxd` release, stage the triple-suffixed `externalBin` sidecar
+  `proxd` and `proxenos-factor` release (the helper links pcsc-lite, so the
+  build host needs `libpcsclite-dev`), stage the triple-suffixed `externalBin` sidecar
   (`binaries/proxd-x86_64-unknown-linux-gnu`, gitignored), `bun tauri build
   --features desktop --bundles appimage deb`. `externalBin` + the Linux
   `targets` are injected via `--config` (never the committed `tauri.conf.json`),

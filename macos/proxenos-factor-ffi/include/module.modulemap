@@ -1,0 +1,4 @@
+module ProxenosFactorFFI {
+    header "proxenos_factor_ffi.h"
+    export *
+}

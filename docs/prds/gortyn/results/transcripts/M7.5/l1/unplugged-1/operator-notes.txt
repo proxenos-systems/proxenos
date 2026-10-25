@@ -1,0 +1,1 @@
+2026-10-22T21:11:05Z operator: during arm 6 another YubiKey was briefly attached to odin, the keyring key 31781758; the operator unplugged it on noticing (ykman list printed "WARNING: Failed opening device" at 21:10Z). 39070350 was unplugged throughout the arm.

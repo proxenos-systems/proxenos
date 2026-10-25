@@ -587,13 +587,16 @@ message RouteDecidedPayload {
 // M1.3 deferral's named trigger). KERNEL-INITIATED (all-None actors) until
 // Requestor::FleetPeer threads attribution (byzantion/phase-3); payload
 // growth is append-only so requestor enrichment is additive. The `source`
-// discriminant set is append-only: "file" | "coordinator" | "publish"
-// ("publish" = byzantion/5.4's inbound coord publish).
+// discriminant set is append-only: "file" | "coordinator" | "publish" |
+// "reevaluate" ("publish" = byzantion/5.4's inbound coord publish;
+// "reevaluate" = release-readiness T8.3's ceiling heal, installed rows only:
+// the seat re-verified its OWN installed bytes at the same epoch once its
+// clock admitted a cert it had dropped for the member-cert ceiling).
 message MeshSnapshotInstalledPayload {
   uint64 epoch = 1;              // the installed snapshot epoch
   uint32 members = 2;            // authorized endpoints in the new set
   string authority_key_hex = 3;  // the pinned SEC1 anchor it verified against (hex)
-  string source = 4;             // file | coordinator | publish (append-only)
+  string source = 4;             // file | coordinator | publish | reevaluate (append-only)
 }
 
 // AUDITED: kind = "mesh.snapshot_rejected"
@@ -601,7 +604,10 @@ message MeshSnapshotInstalledPayload {
 // failure (fail closed, installed set kept) or the install-iff-greater
 // rollback door. `reason` is operational text ("decode: …", "verify: …",
 // "rollback_refused: …"); `source` is the append-only discriminant above.
-// Kernel-initiated, like mesh.snapshot_installed.
+// Kernel-initiated, like mesh.snapshot_installed. Release-readiness
+// T8 D2(b): a refused same-bytes ceiling re-evaluate writes one row with
+// `source = reevaluate` and the offer's "decode: …" / "verify: …" reason, at
+// most one per installed epoch (the gate's latch), outside the R27 budget.
 //
 // Field 3 (`suppressed`) is the M8/R27 emission bound's honesty clause: two
 // of the gate's sources are remote-driven and unbounded, so rows are rate-
@@ -611,15 +617,17 @@ message MeshSnapshotInstalledPayload {
 // byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator | publish (append-only)
+  string source = 2;             // file | coordinator | publish | reevaluate (append-only)
   uint32 suppressed = 3;
 }
 
 // AUDITED: kind = "mesh.peer_removed"
-// byzantion/2.1: a peer left the authorized set at an epoch advance
-// (revocation or omission — the frozen retirement mechanism). Emitted ONCE
-// per peer per epoch from the install-time set diff (old ∖ new), never per
-// torn-down connection (a peer may hold several). Kernel-initiated.
+// byzantion/2.1: a peer left the authorized set at an epoch advance, or
+// (release-readiness T8.3) at a same-epoch ceiling heal (revocation,
+// omission or expiry — the frozen retirement mechanism). Emitted ONCE
+// per departure: from the install-time set diff (old ∖ new), or from a
+// same-epoch ceiling heal's diff (a cert that expired since the install);
+// never per connection. Kernel-initiated.
 message MeshPeerRemovedPayload {
   string peer_endpoint_id = 1;   // the departed EndpointId (hex)
   uint64 epoch = 2;              // the epoch at which it departed
@@ -801,13 +809,24 @@ message GrantSetInstalledPayload {
 // signing_bytes_label_mismatch, seq_exceeds_max, zero_refresh_interval,
 // non_canonical_wire) plus "decode" (bytes that never reached a GrantError at
 // all) and "rollback_refused" (the decision-4 gate). Kernel-initiated.
+// gortyn/phase-8 Astra round (operator ruling 2026-10-16) appends two, for a
+// polled grant-set file that is there but was never read: "custody_refused"
+// (the Windows custody check refused it, or the directory holding it) and
+// "read_failed" (any other failed read; a Windows sharing or lock violation
+// only when the file is still held at the next poll, since one held poll is a
+// copy still writing). Both keep the installed set; the boot read refuses
+// startup on either instead, and writes no row.
 //
 // A PARKED delivery emits NOTHING and is not a rejection: a seat whose
 // membership snapshot has not installed cannot scope-verify any set, so it has
 // judged nothing — auditing it would put a row on every unenrolled seat's every
 // poll tick. One row per DISTINCT delivered artifact rather than per tick; the
 // poller's unchanged-bytes memo is what bounds it, so a steady bad file is
-// recorded once.
+// recorded once. The two unread-file reasons have no bytes to remember: they
+// are bounded per refused file instead, again only when the refusal or
+// failure, or the file's modification time and length, changes from the last
+// reported; re-armed by a read that lands or finds no file, so a file that
+// keeps failing and recovering rows once per recurrence (future/0313).
 message GrantSetRejectedPayload {
   string reason = 1;                    // the append-only refusal vocabulary above
   string source = 2;                    // file | coordinator | publish (append-only)
@@ -870,8 +889,8 @@ message GrantAllowedPayload {
   // (gortyn/6.4b's call D). One mapping each (`proxenos_grants::approval`:
   // `FactorKind`, `FactorPolicy`, `FactorRegistration`), append-only; "" = the
   // factor was not engaged.
-  string factor_kind = 8;           // macos_secure_enclave
-  string factor_policy = 9;         // biometry_current_set
+  string factor_kind = 8;           // macos_secure_enclave | yubikey_piv
+  string factor_policy = 9;         // biometry_current_set | pin_touch
   string factor_key_fp = 10;        // "sha256:" + 64 lowercase hex of the enrolled SEC1 public key
   string factor_registration = 11;  // seat_enrolled
   // Milliseconds from the ask's enqueue to its end. Explicit presence: a
@@ -946,7 +965,9 @@ message GrantDeniedPayload {
   // every other. One mapping, append-only, never `{:?}`
   // (`proxenos_grants::approval::FactorFailure::as_str`): session_locked,
   // biometry_unavailable, biometry_not_enrolled, biometry_locked_out,
-  // key_invalidated, not_matched, helper_unavailable, signature_invalid.
+  // key_invalidated, not_matched, helper_unavailable, signature_invalid, and
+  // gortyn/phase-7's token_absent, token_busy, smartcard_unavailable,
+  // pin_required, pin_wrong, pin_blocked.
   optional string factor_failure = 19;
 }
 

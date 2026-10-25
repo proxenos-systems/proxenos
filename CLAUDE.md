@@ -28,20 +28,20 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: none** — gortyn phases 1–6 CLOSED (`0.24.0`–`0.29.0`;
-`docs/prds/gortyn/`); phase-6 = Touch ID runtime approval on a local Mac
-(ADR 0034's screenless tier, Accepted 2026-10-07; verdict PASS, `M6.5.jsonl`).
+**Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
+`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity, the key-holding Windows
+seat (verdict MET with stated deviations, `M8.5.jsonl`; mjolnir keeps LAN `:22`).
 Release readiness (PR #519) is next.
-Fleet at epoch 30 / grant seq 12 / 5 members (the 2026-09-30 trim moved frigg
+Fleet at epoch 31 / grant seq 13 / 5 members (the 2026-09-30 trim moved frigg
 and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
 stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
-still answer on :22); enforcement `on` at mac-dev — STANDING — off elsewhere,
-so the certs-only re-mint before the certs lapse 2026-11-14 (owed by
-2026-11-07; the standing grants and K_U 2026-12-20) is load-bearing: under
+still answer on :22); enforcement `on` at mac-dev and odin-dev — STANDING — off
+elsewhere, so the certs-only re-mint before the certs lapse 2026-11-21 (owed by
+~2026-11-14; the standing grants and K_U 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **61**; workspace version **0.29.0** (the
-gortyn/phase-6 close). Closed phases:
+Registered audit kinds total **61**; workspace version **0.31.0** (the
+gortyn/phase-8 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
@@ -154,6 +154,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
   config write surface is KEY-SCOPED and enumerated: `http_listen` +
   `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
+- Windows state-dir custody: the state dir and store files (by name), and
+  `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
+  handle) are judged (owner + DACL) before use; only NotFound is absent.
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every
@@ -250,9 +253,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   probed prerequisite refuses create typed (`unavailable` + the fix), named in
   the startup posture line (WARN if degraded) — never a silent unconfined run.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
-  `destroy()` and the native-Linux (container) wall-clock arm close a row only
+  `destroy()` and the native-Linux, AVF and HCS wall-clock arms close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
-  destroy Errs, the arm retries); unaddressable destroy is `Orphaned`, never `Killed`.
+  destroy Errs, the arms retry); unaddressable destroy is `Orphaned`, never `Killed`.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
@@ -407,7 +410,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Flag new deps before adding. Already-registered `[workspace.dependencies]`
   entries are fine to wire in via `workspace = true`.
 - `unsafe` only in `proxenos-ipc`, `proxenos-sandbox`,
-  `proxenos-agent-entrypoint`, `proxenos-hcs`; each block has a `// SAFETY:`.
+  `proxenos-agent-entrypoint`, `proxenos-hcs`, and the two out-of-workspace
+  C-interface shims `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`; each
+  block has a `// SAFETY:`.
 - Every authored source file carries the SPDX + copyright header (CI `license`
   job).
 - `time` crate (not `chrono`); RFC 3339 `Z` via

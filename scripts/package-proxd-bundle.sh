@@ -106,6 +106,14 @@ if [[ "$OS" == "macos" ]]; then
     [[ " ${BINARIES[*]} " == *" proxenos-approval "* ]] \
         || die "a macos bundle must carry --binary proxenos-approval (scripts/build-approval-helper-macos.sh builds it)"
 fi
+# And a Linux bundle carries the YubiKey approval helper (gortyn/phase-7,
+# P7-15): proxd resolves it beside itself and never from PATH (decision 3), so
+# a seat installing a bundle without it would hold an enrolled YubiKey that
+# never asks, and learn so only at the first ask.
+if [[ "$OS" == "linux" ]]; then
+    [[ " ${BINARIES[*]} " == *" proxenos-factor "* ]] \
+        || die "a linux bundle must carry --binary proxenos-factor (cargo build --release -p proxenos-factor; it links pcsc-lite)"
+fi
 
 FROM="${FROM:-${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/release}"
 OUT="${OUT:-${REPO_ROOT}/dist}"

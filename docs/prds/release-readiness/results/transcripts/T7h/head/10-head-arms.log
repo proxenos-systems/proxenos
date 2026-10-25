@@ -1,0 +1,56 @@
+## head arms 2026-10-21T22:08:31Z sysctl=1 proxd=3a8e6ba5e03ce4bc
+19:abi <abi/4.0>,
+22:@{proxd_paths}=/{usr/,usr/local/}bin/proxd
+23:@{proxd_paths}+="/home/proxenos/.local/share/proxenos/bin/proxd"
+25:profile proxd @{proxd_paths} flags=(unconfined) {
+Mode: unconfined
+Attachment:	{/home/proxenos/.local/share/proxenos/bin/proxd,/{usr/,usr/local/}bin/proxd}
+### F-h: key off, unprofiled
+Running as unit: proxd-rr0278.service; invocation ID: c846135280b949b396a1e16ed1fe17be
+proxd pid=72676 label=unconfined exe=/home/proxenos/.local/share/proxenos/bin/proxd
+2026-10-21T22:08:33.736960Z  INFO proxenos_sandbox::backend::host_posture: native-Linux container tier: off unless enabled — the container tier is opt-in: set `allow_container = true` under `[sandbox]` in the daemon's `<state_dir>/config.toml` and restart proxd; `proxenos-doctor sandbox` reports this host's container prerequisites container_tier="off (opt-in)"
+launch-exit=0
+kind native_linux_vm all_steps_ok True
+6.6.87
+exec-ok
+### C1-h: key on, unprofiled (the app's profile file present, not loaded)
+Running as unit: proxd-rr0278.service; invocation ID: f94c0a368d324229afd4fe401baa22ce
+proxd pid=72729 label=unconfined exe=/home/proxenos/.local/share/proxenos/bin/proxd
+2026-10-21T22:08:38.838920Z  WARN proxenos_sandbox::backend::host_posture: native-Linux sandbox posture is degraded on this host container_tier="on" mode="rootless" guarantee="sandbox rootfs read-only by mount, with Landlock as defence in depth" residuals="kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user namespaces unless an AppArmor profile for proxd grants `userns`; if none does, sandbox creates fail. Fix: load the profile Proxenos writes beside proxd (`sudo install -m 0644 <state_dir>/apparmor/proxd /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`, then restart proxd), which lifts the restriction for proxd only; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which lifts it for every process." refusals=""
+launch-exit=1
+Error: daemon error: code=unavailable message=isolation tier unavailable: the container create failed inside libcontainer; likely cause: AppArmor's unprivileged-userns restriction is active on this host (kernel.apparmor_restrict_unprivileged_userns=1) and proxd does not run under the profile Proxenos ships. Fix: load the profile written for this proxd (`sudo install -m 0644 /home/proxenos/.local/share/proxenos/apparmor/proxd /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`), then restart proxd; it lifts the restriction for proxd only; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which lifts it for every process. The failure's detail is in proxd's log.
+audit: type=1400 audit(1792620519.813:203): apparmor="AUDIT" operation="userns_create" class="namespace" info="Userns create - transitioning profile" profile="unconfined" pid=72759 comm="youki:[1:INTER]" requested="userns_create" target="unprivileged_userns" execpath="/home/proxenos/.local/share/proxenos/bin/proxd"
+audit: type=1400 audit(1792620519.813:204): apparmor="DENIED" operation="capable" class="cap" profile="unprivileged_userns" pid=72759 comm="youki:[1:INTER]" capability=21  capname="sys_admin"
+(kernel apparmor DENIED/AUDIT lines above, last 30s)
+### load with the two lines the hint prints
+loaded
+### C2-h: key on, profile loaded
+Running as unit: proxd-rr0278.service; invocation ID: bea6b099b05746b08c4801180f5383ca
+proxd pid=72781 label=proxd (unconfined) exe=/home/proxenos/.local/share/proxenos/bin/proxd
+2026-10-21T22:08:40.052961Z  INFO proxenos_sandbox::backend::host_posture: native-Linux sandbox posture container_tier="on" mode="rootless" guarantee="sandbox rootfs read-only by mount, with Landlock as defence in depth"
+launch-exit=0
+kind native_linux all_steps_ok True
+proxd (unconfined)
+
+user:[4026532212]
+         0       1000          1
+5
+exec-ok
+audit: type=1400 audit(1792620519.813:203): apparmor="AUDIT" operation="userns_create" class="namespace" info="Userns create - transitioning profile" profile="unconfined" pid=72759 comm="youki:[1:INTER]" requested="userns_create" target="unprivileged_userns" execpath="/home/proxenos/.local/share/proxenos/bin/proxd"
+audit: type=1400 audit(1792620519.813:204): apparmor="DENIED" operation="capable" class="cap" profile="unprivileged_userns" pid=72759 comm="youki:[1:INTER]" capability=21  capname="sys_admin"
+(kernel apparmor DENIED/AUDIT lines above, last 30s)
+### F-under-profile: the micro-VM tier with proxd profiled
+launch-exit=0
+kind native_linux_vm all_steps_ok True
+exec-ok
+### C3: key on, profile loaded, base image gone (a libcontainer failure)
+launch-exit=1
+Error: daemon error: code=internal message=internal error
+### C3-pair: same failure unprofiled
+unloaded
+Running as unit: proxd-rr0278.service; invocation ID: 424484496d0b42d8afa287c3cec74488
+proxd pid=72904 label=unconfined exe=/home/proxenos/.local/share/proxenos/bin/proxd
+2026-10-21T22:08:48.521602Z  WARN proxenos_sandbox::backend::host_posture: native-Linux sandbox posture is degraded on this host container_tier="on" mode="rootless" guarantee="sandbox rootfs read-only by mount, with Landlock as defence in depth" residuals="kernel.apparmor_restrict_unprivileged_userns=1 blocks unprivileged user namespaces unless an AppArmor profile for proxd grants `userns`; if none does, sandbox creates fail. Fix: load the profile Proxenos writes beside proxd (`sudo install -m 0644 <state_dir>/apparmor/proxd /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`, then restart proxd), which lifts the restriction for proxd only; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which lifts it for every process." refusals=""
+launch-exit=1
+Error: daemon error: code=unavailable message=isolation tier unavailable: the container create failed inside libcontainer; likely cause: AppArmor's unprivileged-userns restriction is active on this host (kernel.apparmor_restrict_unprivileged_userns=1) and proxd does not run under the profile Proxenos ships. Fix: load the profile written for this proxd (`sudo install -m 0644 /home/proxenos/.local/share/proxenos/apparmor/proxd /etc/apparmor.d/proxd && sudo apparmor_parser -r /etc/apparmor.d/proxd`), then restart proxd; it lifts the restriction for proxd only; or sysctl kernel.apparmor_restrict_unprivileged_userns=0, which lifts it for every process. The failure's detail is in proxd's log.
+## end 2026-10-21T22:08:49Z sysctl=1; /etc/apparmor.d/proxd present? no

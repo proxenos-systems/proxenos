@@ -1,0 +1,94 @@
+{
+  "agent_approval": "prompt",
+  "agent_brokering": true,
+  "agent_forward_target": null,
+  "credential_handles": [],
+  "enabled": true,
+  "endpoint": {
+    "api_flavor": "anthropic",
+    "base_url": "proxenos://broker",
+    "model_override": "proxenos/default"
+  },
+  "entrypoint": [
+    "claude"
+  ],
+  "extra_env": [
+    {
+      "name": "HOME",
+      "value": "/harness"
+    },
+    {
+      "name": "TMPDIR",
+      "value": "/harness"
+    },
+    {
+      "name": "npm_config_prefix",
+      "value": "/harness/.npm-global"
+    },
+    {
+      "name": "PATH",
+      "value": "/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    }
+  ],
+  "id": "58827aec-c759-4cc7-8933-ada70b0cd377",
+  "kind_requested": "native_vm",
+  "lifetime": "session",
+  "limits": {
+    "cpu_millicores": 2000,
+    "memory_bytes": 4294967296,
+    "pids_max": 4096,
+    "wall_time_ms": 14400000,
+    "wasm_epoch_deadline_ms": null,
+    "wasm_fuel": null
+  },
+  "mounts": [
+    {
+      "guest_path": "/workspace",
+      "read_write": true,
+      "role": "workspace"
+    },
+    {
+      "guest_path": "/harness",
+      "read_write": true,
+      "role": "harness"
+    }
+  ],
+  "name": "touch-l1-odin",
+  "network_policy": {
+    "allow_http": false,
+    "allowed_destinations": [
+      {
+        "host": "registry.npmjs.org",
+        "ports": [
+          443
+        ],
+        "protocols": [
+          "https"
+        ]
+      },
+      {
+        "host": "github.com",
+        "ports": [
+          443
+        ],
+        "protocols": [
+          "https"
+        ]
+      },
+      {
+        "host": "github.com",
+        "ports": [],
+        "protocols": [
+          "ssh"
+        ]
+      }
+    ],
+    "mitm_enabled": false
+  },
+  "recipe_version": "1",
+  "setup_command": [
+    "sh",
+    "-c",
+    "if { latest=$(npm view --fetch-retries=0 --fetch-timeout=15000 @anthropic-ai/claude-code version 2>/dev/null || true); installed=$(claude --version 2>/dev/null | awk '{print $1}'); [ -n \"$installed\" ] && { [ -z \"$latest\" ] || [ \"$installed\" = \"$latest\" ]; }; }; then echo 'proxenos: the harness is already installed; skipping the install'; else npm install -g @anthropic-ai/claude-code; fi"
+  ]
+}

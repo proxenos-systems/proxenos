@@ -1,0 +1,36 @@
+# owed/release-readiness/t9/20 — `install-service` registers the HCS helper wherever its exe sits
+> **Status:** Owed
+> **Kind:** hardening
+> **Severity:** medium
+> **Owed-because:** later-phase
+> **Filed:** 2026-10-22 — gortyn/8.5, split from `t9/19` (the #733 review's question on `t9/05`'s Defender exclusions); filed by the release-readiness arbiter's ruling the same day
+
+## The gap
+
+`proxenos-hcs-helper install-service` registers a LocalSystem service whose ImagePath is the
+helper's own path, `std::env::current_exe()`, wherever the exe sits
+(`crates/proxenos-hcs-helper/src/service.rs:283`, `install_service`). Nothing checks the ACLs of
+that path or of any folder above it. If the exe, its folder or any ancestor grants a non-admin
+write, delete-child or ownership change, a non-admin can replace the exe, or rename its folder
+and plant a new one, and LocalSystem runs it at the next service start. mjolnir's install is one
+instance (`t9/19`).
+
+Who is in the state: any seat whose administrator runs `install-service` from a folder non-admins
+can modify, such as a download or a shared folder. That includes released seats with a standard
+user.
+
+Why medium: on a seat with a standard user this is a step from that user to SYSTEM, across a
+real security boundary. It is low only where every interactive user is already an administrator
+(UAC's split token is not a boundary).
+
+## Gate
+
+RELEASE (the public release), as for `t9/05`.
+
+## Candidate fixes (unverified), in order
+
+1. A fixed admin-only install root (ProgramData-class), with its ACL set at the root so that
+   nothing above the exe is user-modifiable; `install-service` copies the exe there and registers
+   that path. Correct by construction.
+2. As a guard, `install-service` refuses an exe whose folder or any ancestor grants a non-admin
+   write, delete-child or ownership change.

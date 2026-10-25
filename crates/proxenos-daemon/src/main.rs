@@ -8,7 +8,8 @@
 //! SIGTERM trigger a graceful shutdown: cancel the per-task
 //! cancellation token, drop the listener (which unlinks the socket
 //! and discovery file), drain in-flight handlers (with a 30 s
-//! timeout), then close the store pool to flush WAL.
+//! timeout), then close the store pool to flush WAL; the runtime then
+//! waits at most `RUNTIME_SHUTDOWN_BOUND` for its blocking jobs.
 
 // byzantion/3.2: the mesh-ingress halves — the kernel-wrapping A2aHandler
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
@@ -19,24 +20,26 @@ mod a2a;
 // Unconditional: the settings validate on every platform (review F12), and the
 // non-Mac stub answers "no factor" rather than being structurally absent.
 mod approval;
-// gortyn/3.2: the sandbox SSH-agent door. Compiled and constructed on every
-// Unix host (gortyn/3.3): the container backend has consumed it since 3.2,
-// the AVF and Firecracker backends take it from their deps at 3.3. Windows
-// has no agent transport (the HCS tier refuses the directive typed).
-#[cfg(unix)]
+// gortyn/3.2: the SSH-agent doors. Constructed on every Unix host (gortyn/3.3):
+// the container backend has consumed it since 3.2, the AVF and Firecracker
+// backends take it from their deps at 3.3. gortyn/8.1 (P8-6): COMPILED on every
+// platform — the upstream client, the one capability site, the row writer and
+// the forwarding door's driver; only the Unix listeners and the per-sandbox
+// door's ask-driving half are gated inside it. On Windows gortyn/8.2's serve
+// site and gortyn/8.3's host pipe door construct it (the broker, the doors and
+// the forwarding driver); the HCS SANDBOX tier still has no agent door (it
+// refuses the directive typed — the successor phase's).
 mod agent;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `cfg(unix)` for the
-// same reason the local door is — it drives the same upstream Unix agent
-// socket — which is also why a Windows seat never offers the tenant
-// (PRD decision 13) rather than offering it and refusing.
 mod cli;
 mod config;
-// Unix because a Windows seat never offers the tenant (PRD decision 13), AND
-// `feature = "mesh"` because the whole module — handler, session and tests —
-// speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
-// opt-out does not link. The Unix gate alone compiles on every developer's
-// machine and fails only on CI's no-mesh lane.
-#[cfg(all(unix, feature = "mesh"))]
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `feature = "mesh"`
+// because the whole module — handler, session and tests — speaks
+// `proxenos_mesh`'s seam types, which the `--no-default-features` opt-out does
+// not link. Every platform since gortyn/8.2 (P8-13): it was Unix-only while a
+// Windows seat could not reach its agent (gortyn/phase-4 decision 13); its one
+// upstream dial is 8.1's `agent::upstream`, a Unix socket or the OpenSSH
+// agent's pipe.
+#[cfg(feature = "mesh")]
 mod mesh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
@@ -82,7 +85,7 @@ use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
 use proxenos_credentials::{Broker, BrokerImpl, CredentialResolver};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 #[cfg(windows)]
-use proxenos_ipc::{Listener, default_pipe_name};
+use proxenos_ipc::Listener;
 #[cfg(unix)]
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
@@ -99,8 +102,78 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> anyhow::Result<()> {
+/// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
+/// so that its shutdown is bounded (Astra review A8-04). Every platform.
+fn main() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed building the Runtime");
+    run_then_shut_down(runtime, daemon_main())
+}
+
+/// How long the process waits at exit for the runtime's blocking jobs, once
+/// [`daemon_main`] has drained and closed the store (Astra review A8-04).
+/// It bounds only that post-drain wait: the drain (up to 30 s) and the store
+/// close come before it, so it does not bound the exit as a whole.
+///
+/// Dropping the runtime waits for them FOREVER (tokio's `Runtime`, §Shutdown:
+/// "The `Drop` implementation waits forever for this"), and an upstream open
+/// or owner read that `agent::upstream::open_checked`'s timer abandoned
+/// (gortyn/phase-8 review W52's residual) can stall for as long as the OS
+/// call does. One such job would hold proxd after "shutdown complete", so the
+/// fail-stop's non-zero exit (W14) and the seat wrapper's restart behind it
+/// would never come.
+///
+/// By the time this applies the drain has run, the store is closed, and the
+/// shutdown drops every task still pending, so nothing reads what a blocking
+/// job still running returns. Every blocking job `proxenos-daemon`'s own code
+/// starts is a read (the agent pipe's open and owner, the pin store, the
+/// enrollment, the sheet's `known_hosts`, the grant-set poll). The library
+/// crates proxd links do run blocking WRITES on the same pool — the
+/// keyring's put and delete, the container door's refusal-notice write,
+/// Firecracker's cgroup create, remove and sweep on Linux — but each is
+/// awaited by its caller, so one is still running here only if the drain's
+/// 30 s timeout aborted that caller, and it then gets at most this bound.
+/// The worst a cut one leaves is an orphaned keychain item (no worse than
+/// before: its aborted caller writes no metadata row either), a stray staged
+/// notice file, or an empty cgroup that the next start sweeps.
+///
+/// The bound is the dial's own, [`agent::upstream::UPSTREAM_DIAL_BOUND`]
+/// (2.025 s), the deadline W52 set on the blocking job known to stall: an
+/// open started at the last instant before the drain still gets its whole
+/// budget before it is left behind. It is under launchd's default 5 s exit
+/// grace (measured, `docs/prds/gortyn/results/M6.5-real-fleet.md`; pinned by
+/// `the_bound_is_under_launchds_default_exit_grace`).
+const RUNTIME_SHUTDOWN_BOUND: Duration = agent::upstream::UPSTREAM_DIAL_BOUND;
+
+/// Run `body` to completion on `runtime`, then shut the runtime down waiting
+/// at most [`RUNTIME_SHUTDOWN_BOUND`] for its blocking jobs; a job still
+/// running then is left to the process's exit. `body`'s output is returned
+/// unchanged, so `main`'s exit status is [`daemon_main`]'s: `Ok` exits 0, the
+/// fail-stop's `bail!` non-zero. A panic out of `body` stays a panic, and the
+/// shutdown is bounded on that path too ([`BoundedShutdown`]).
+fn run_then_shut_down<T>(runtime: tokio::runtime::Runtime, body: impl Future<Output = T>) -> T {
+    let shutdown = BoundedShutdown(Some(runtime));
+    let runtime = shutdown.0.as_ref().expect("held until the guard drops");
+    runtime.block_on(body)
+}
+
+/// Shuts its runtime down with [`RUNTIME_SHUTDOWN_BOUND`] when dropped: after
+/// `block_on` returns, and also while a panic out of `block_on` unwinds, where
+/// a plain `Runtime` drop would wait forever on a stuck blocking job — the
+/// A8-04 hang again (Astra review A8-04, the local pre-check).
+struct BoundedShutdown(Option<tokio::runtime::Runtime>);
+
+impl Drop for BoundedShutdown {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BOUND);
+        }
+    }
+}
+
+async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
     // over the file, a clap default does not (v1.0/8.6, `config`).
@@ -122,13 +195,13 @@ async fn main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
-    if launch
-        .ssh_agent_socket
-        .as_ref()
-        .is_some_and(|path| !path.is_absolute())
-    {
-        anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
-    }
+    // gortyn/8.1 (P8-11): an absolute socket path on Unix, a named pipe on
+    // Windows — refused here, before tracing, like the rest of the file layer.
+    config::refuse_agent_socket_if_unusable(
+        launch.ssh_agent_socket.as_deref(),
+        launch.ssh_agent_socket_source,
+        cfg!(target_os = "windows"),
+    )?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -153,35 +226,69 @@ async fn main() -> anyhow::Result<()> {
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
 
     // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
-    // a SECOND prerequisite (a resolvable upstream agent) and a platform the
-    // tenant does not exist on, and both refuse here — before the store opens,
-    // and before anything can bind an ALPN this seat could not serve.
+    // a SECOND prerequisite (a resolvable upstream agent), refused here —
+    // before the store opens, and before anything can bind an ALPN this seat
+    // could not serve. Windows refused too until gortyn/8.2 (P8-12).
     config::refuse_serve_agent_if_unsatisfiable(
         &mesh_file,
         launch.ssh_agent_socket.as_deref(),
         cfg!(target_os = "windows"),
     )?;
+    // gortyn/phase-8 review W3: and on a Windows NETWORK logon, where the
+    // OpenSSH agent lists keys but signs nothing — refused here, naming the
+    // cause, rather than spending every peer's uses on `upstream_refused`.
+    #[cfg(windows)]
+    config::refuse_serve_agent_on_network_logon(&mesh_file, || {
+        proxenos_ipc::current_token_has_enabled_group(proxenos_ipc::NETWORK_LOGON_SID)
+    })?;
 
     // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
     // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
-    // forwards to; it refuses here — before the store opens — on a platform
-    // without the door, on a non-canonical uuid, or without a [mesh] table.
+    // forwards to; it refuses here — before the store opens — on a
+    // non-canonical uuid or without a [mesh] table. Windows refused too until
+    // gortyn/8.3 (P8-19): its door is the daemon pipe's `-agent` twin.
     // Whether the seat is THIS seat cannot be judged yet: the local uuid exists
     // only after the boot snapshot installs inside `MeshSupervisor::start`, so
     // that check is the door's, not startup's.
     config::refuse_forward_seat_if_unsatisfiable(
         launch.ssh_agent_forward_seat.as_ref(),
         mesh_file.is_some(),
-        cfg!(target_os = "windows"),
     )?;
     // The daemon's listen path, computed ONCE, here: the host agent door is its
     // sibling, so the door's early refusal below and the listener's bind much
     // later must name the same path. On Windows the daemon listens on a named
-    // pipe — no uid, no on-disk socket path.
+    // pipe — no uid, no on-disk socket path — and the door is that pipe's
+    // `-agent` twin, from the same one name.
     #[cfg(unix)]
     let uid = rustix::process::getuid().as_raw();
     #[cfg(unix)]
     let socket_path = default_socket_path(uid);
+    #[cfg(windows)]
+    let pipe_name = proxenos_ipc::host_pipe_name().context("resolve the daemon's pipe name")?;
+    // gortyn/phase-8 review W30: the HOST pipe's held name refuses here,
+    // phrased, before the store opens and reconcile runs — not only at the
+    // bind ~1,200 lines on, as an unphrased "Access is denied". The twin's
+    // early check below is the model; the bind stays the authority.
+    #[cfg(windows)]
+    {
+        let pipe = std::path::Path::new(&pipe_name);
+        classify_host_pipe(pipe, proxenos_ipc::pipe_exists(pipe))?;
+    }
+    // gortyn/8.3 (P8-18, P8-19): the Windows door's early refusals, before the
+    // store opens — the Unix block's below, for a pipe. Its NAME derives from
+    // the pipe this daemon will serve; an upstream that names it refuses; and a
+    // twin another process already holds refuses here, not after reconcile
+    // (the listing opens no instance; the bind stays the authority).
+    #[cfg(windows)]
+    if launch.ssh_agent_forward_seat.is_some() {
+        let door = agent::host_door::door_pipe_beside(std::path::Path::new(&pipe_name))?;
+        config::refuse_upstream_if_door(
+            launch.ssh_agent_socket.as_deref(),
+            launch.ssh_agent_socket_source,
+            &door,
+        )?;
+        agent::host_door::classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door))?;
+    }
     #[cfg(unix)]
     if launch.ssh_agent_forward_seat.is_some() {
         // A path over `sun_path` would otherwise surface at bind time as a bare
@@ -224,23 +331,41 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/6.4c; the startup line states what the resolved posture does with
     // an ask, and records the helper and the factor for the operator.
     let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
-    // gortyn/6.4c: the helper the local agent door runs, resolved ONCE here —
-    // re-resolving later could follow a swapped selfhost `current` link to
-    // another build's helper (`approval::runner::resolve_helper_path`).
+    // gortyn/6.4c: the helpers the local agent door runs, by factor kind
+    // (gortyn/7.1), resolved ONCE here — re-resolving later could follow a
+    // swapped selfhost `current` link to another build's helpers
+    // (`approval::runner::resolve_helpers`).
     #[cfg(unix)]
-    let approval_helper = approval::runner::resolve_helper_path();
+    let approval_helpers = approval::runner::resolve_helpers();
     #[cfg(not(unix))]
-    let approval_helper: Option<std::path::PathBuf> = None;
-    approval::log_startup(
-        &approval_settings,
-        &state_dir,
-        approval_helper.as_deref(),
-        grant_settings.posture,
-    );
+    let approval_helpers = approval::Helpers::default();
 
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // owed/gortyn/phase-7/01: the factors directory, made in the state
+    // directory `Store::open` just made, so the startup line's read below
+    // already sees it on a fresh seat.
+    #[cfg(target_os = "linux")]
+    approval::enrollment::ensure_factors_dir(&state_dir);
+    approval::log_startup(
+        &approval_settings,
+        &state_dir,
+        &approval_helpers,
+        grant_settings.posture,
+    );
+
+    // Astra review A8-02 and the pre-check: a grant set that is there but
+    // cannot be read (on Windows, one out of custody) refuses startup HERE —
+    // once the store holds the state directory in custody, and before any
+    // task is spawned or any sandbox reconciled, so the refusal leaves nothing
+    // to drain. Absent is the poller's to retry. Mesh seats only, like the
+    // poller that reads it.
+    #[cfg(feature = "mesh")]
+    if mesh_file.is_some() {
+        grants::refuse_grant_set_out_of_custody(&grant_settings.set_path).await?;
+    }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to
@@ -743,8 +868,8 @@ async fn main() -> anyhow::Result<()> {
     // fault (a stale `SSH_AUTH_SOCK`, a macOS privacy denial that returns
     // with every re-signed build) would otherwise show up only as an
     // undetailed `upstream_unavailable` on the first sandbox sign, long
-    // after the operator has walked away from the restart.
-    #[cfg(unix)]
+    // after the operator has walked away from the restart. gortyn/8.1: on
+    // Windows too, through the same pipe dial the doors will use (P8-9).
     agent::report_upstream_probe(
         launch.ssh_agent_socket.as_deref(),
         launch.ssh_agent_socket_source.describe(),
@@ -753,16 +878,20 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/4.3: the forwarding door's view of the mesh, late-bound like
     // `kernel.ssh_dialer` — the doors are built here and the supervisor starts
     // far below. Until it lands (and forever, on a seat whose mesh never
-    // comes up) a forwarded request is refused `peer_unreachable`.
-    #[cfg(unix)]
+    // comes up) a forwarded request is refused `peer_unreachable`. Every
+    // platform since gortyn/8.3: the Windows host pipe door dials through it.
     let agent_forwarder = agent::forward::ForwarderSlot::default();
-    #[cfg(unix)]
+    // Every platform since gortyn/8.2: the serving handler (Windows too)
+    // counts its detached row writers here, and the shutdown drain below
+    // waits on them before the pool closes.
     let agent_work = tokio_util::task::TaskTracker::new();
     // gortyn/4.4: the HOST door serves through this same value, so it is built
     // concretely and then erased into the sink. `AgentDoors` gains no field for
     // it — the host door is an ASKER the caller supplies per connection, not a
     // second sink (P4-31: the three `AgentDoors` literals stay byte-unchanged).
-    #[cfg(unix)]
+    // Built on every platform since gortyn/8.3 (the Windows host pipe door);
+    // the sink it is erased into, and the broker's two approval fields, stay
+    // Unix-only with the per-sandbox local door they serve.
     let agent_doors = agent::forward::AgentDoors {
         broker: agent::AgentBroker {
             upstream: launch.ssh_agent_socket.clone(),
@@ -782,12 +911,14 @@ async fn main() -> anyhow::Result<()> {
             // factors, the effective timeout) and the sheet's sources: the
             // daemon's own records, and the operator's trust stores for a
             // destination's name (P6-24).
+            #[cfg(unix)]
             approvals: Arc::new(grants::signing::ask::Approvals::new(
                 &approval_settings,
-                approval_helper.clone(),
+                approval_helpers.clone(),
                 &state_dir,
                 rustix::process::geteuid().as_raw(),
             )),
+            #[cfg(unix)]
             sheets: Arc::new(approval::sheet::SheetSources::new(
                 proxenos_sandbox::SandboxStore::new(store.pool().clone()),
                 Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
@@ -803,8 +934,6 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent_doors.clone());
-    #[cfg(windows)]
-    let pipe_name = default_pipe_name();
 
     // Phase 4 / milestone 4.4a: native Linux sandbox backend.
     // Composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
@@ -1393,8 +1522,9 @@ async fn main() -> anyhow::Result<()> {
     let _ = kernel.container_opt_in.set(container_opt_in);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
-    // named-pipe name is well-known (`default_pipe_name()`), so there is no
-    // on-disk discovery artifact — clients connect by name.
+    // named-pipe name is well-known (`proxenos_ipc::host_pipe_name()`, the fixed
+    // default outside a test build), so there is no on-disk discovery artifact
+    // — clients connect by name.
     #[cfg(unix)]
     let listener = {
         let discovery_path = state_dir.join("socket-path");
@@ -1455,6 +1585,20 @@ async fn main() -> anyhow::Result<()> {
         && agent::host_door::verify_parent(runtime_dir, uid).is_ok()
     {
         config::clear_leftover_door_socket(&door);
+    }
+    // gortyn/phase-8 code security review, W37: the same moment on Windows,
+    // where a pipe leaves nothing to clear but its NAME is world-creatable —
+    // a twin listed while the key is unset is another process's, and a
+    // leftover `IdentityAgent` line hands it the owner's agent requests.
+    // WARN only (no door is configured); after the IPC bind, as on Unix, and
+    // named from the pipe this daemon actually bound.
+    #[cfg(windows)]
+    if launch.ssh_agent_forward_seat.is_none()
+        && let Some(door) = proxenos_ipc::agent_door_pipe_name(listener.socket_path())
+        && let Some(warning) =
+            agent::host_door::unset_door_pipe_warning(&door, proxenos_ipc::pipe_exists(&door))
+    {
+        tracing::warn!(target: "agent", pipe = %door.display(), "{warning}");
     }
 
     // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
@@ -1629,7 +1773,7 @@ async fn main() -> anyhow::Result<()> {
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
-            .unwrap_or_else(|| std::path::PathBuf::from("/etc/ssh"));
+            .unwrap_or_else(|| default_ssh_host_keys_dir(cfg!(windows)));
         let ssh_target_port = mesh_file
             .ssh_target_port
             .map(std::num::NonZeroU16::get)
@@ -1712,11 +1856,8 @@ async fn main() -> anyhow::Result<()> {
         // the grant posture: the tenant is inert by REFUSAL, not by absence,
         // and for a peer requester that refusal is enforced at every posture.
         //
-        // `cfg(unix)` because the handler drives the same upstream Unix agent
-        // socket the local door does; on Windows `serve_agent` has already
-        // refused startup, so this arm's absence is not a silent second
-        // behaviour.
-        #[cfg(all(unix, feature = "mesh"))]
+        // Windows too since gortyn/8.2 (P8-14): the handler dials the same
+        // upstream the local door names, a pipe there (8.1).
         if serve_agent {
             let upstream = launch
                 .ssh_agent_socket
@@ -1732,20 +1873,19 @@ async fn main() -> anyhow::Result<()> {
             )));
             mesh_agent::warn_live_requester_rows(&grant_plane);
         }
-        #[cfg(not(unix))]
-        let _ = serve_agent;
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
         // refresh task's inputs first. `relay_urls` is the bootstrap half of
         // the dormancy gate (contract resolution 1). The root it POSTs comes
         // from the started supervisor instead (R4b, below).
         let entitlement_inputs = (cfg.relay_urls.clone(), state_dir.join("mesh"));
-        // gortyn/1.1: the grant-set poller's inputs, captured for the same
+        // gortyn/1.1: the grant-set poller's cadence, captured for the same
         // reason — `start` consumes the config. `poll_interval` is ONE knob for
         // the snapshot and the grant set alike: a seat's two signed artifacts
         // arrive by the same courier and there is no reason for an operator to
-        // tune two cadences.
-        let grant_set_inputs = (cfg.root_pub_path.clone(), cfg.poll_interval);
+        // tune two cadences. Its root anchor is NOT captured: it is the
+        // supervisor's own (#676 round 1, below).
+        let grant_poll_interval = cfg.poll_interval;
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
@@ -1800,8 +1940,9 @@ async fn main() -> anyhow::Result<()> {
         let _ = kernel.ssh_dialer.set(ssh_dialer);
         // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
         // is on, like the ssh one and for its reason: a dialer-only seat is
-        // legal, and `serve_agent` gates only the SERVING side.
-        #[cfg(all(unix, feature = "mesh"))]
+        // legal, and `serve_agent` gates only the SERVING side. Every
+        // platform since gortyn/8.3 (the Windows host pipe door).
+        #[cfg(feature = "mesh")]
         let _ = agent_forwarder.set(std::sync::Arc::new(
             agent::mesh_forward::MeshAgentForwarder::new(supervisor.agent_client()),
         ));
@@ -1876,37 +2017,25 @@ async fn main() -> anyhow::Result<()> {
         // that honestly answers "nothing installed" instead of a task that
         // could only ever park. Install still runs in every ENFORCEMENT posture,
         // `off` included — posture is not the gate, enrollment is.
-        {
-            let (root_pub_path, poll_interval) = grant_set_inputs;
-            match std::fs::read(&root_pub_path) {
-                Ok(root_pub_sec1) => {
-                    tasks.spawn(grants::grant_set_file_task(
-                        grant_plane.clone(),
-                        audit.clone(),
-                        root_pub_sec1,
-                        grant_settings.set_path.clone(),
-                        poll_interval,
-                        // gortyn/1.1 Chunk D (ADR 0029 decision 4): the
-                        // install-triggered sweep — a strictly-newer install
-                        // wakes the supervisor's sweep so a revocation-by-
-                        // omission never waits out a poll tick.
-                        Some(supervisor.grant_sweep_client()),
-                        serve_agent,
-                        shutdown.clone(),
-                    ));
-                }
-                // Unreachable in practice — `start` above already hard-failed
-                // on an unreadable pinned root. Handled rather than unwrapped
-                // so a future reordering degrades to "no grant sets install"
-                // instead of a panic (the entitlement task's posture).
-                Err(e) => tracing::warn!(
-                    target: "grants",
-                    error = %e,
-                    path = %root_pub_path.display(),
-                    "pinned root unreadable; no grant set can be verified on this seat"
-                ),
-            }
-        }
+        //
+        // Its root anchor is the supervisor's own copy (#676 round 1): the bytes
+        // `start` read in custody, after the sharing retry, and anchored the
+        // install gate on, refusing startup had that read failed. ONE root: no
+        // second read that could disagree with it, or fail into a seat that
+        // runs with no poller and so denies every grant under `on`.
+        tasks.spawn(grants::grant_set_file_task(
+            grant_plane.clone(),
+            audit.clone(),
+            supervisor.root_pub_sec1(),
+            grant_settings.set_path.clone(),
+            grant_poll_interval,
+            // gortyn/1.1 Chunk D (ADR 0029 decision 4): the install-triggered
+            // sweep — a strictly-newer install wakes the supervisor's sweep so
+            // a revocation-by-omission never waits out a poll tick.
+            Some(supervisor.grant_sweep_client()),
+            serve_agent,
+            shutdown.clone(),
+        ));
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }
@@ -1960,6 +2089,48 @@ async fn main() -> anyhow::Result<()> {
             agent::host_door::run_door_accept_loop(socket, handle, reader, stop).await;
         });
     }
+    // gortyn/8.3 (P8-17, P8-18): the Windows door — the SAME block for a pipe,
+    // in the same order and for the same reasons: the local-seat check first,
+    // then the bind, then the accept loop in `tasks`, all before "ready". The
+    // door is the twin of the pipe this daemon actually bound, bound by the
+    // host pipe's own call (owner + `LocalSystem` DACL); a name another
+    // process holds refuses startup at the bind, as the early listing would
+    // have. A pipe has no file to clean up: the name goes with the listener.
+    #[cfg(windows)]
+    if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+        let door_pipe = agent::host_door::door_pipe_beside(listener.socket_path())?;
+        let door_listener = agent::host_door::bind_door_pipe(&door_pipe)?;
+        let identity = agent::host_door::DoorPipeIdentity::this_process()?;
+        let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+        let doors = agent_doors.clone();
+        let arm = door.clone();
+        let handle = agent::open_door(&shutdown, &agent_work, move |stream, stop| {
+            let doors = doors.clone();
+            let arm = arm.clone();
+            async move { doors.serve_host(&arm, stream, stop).await }
+        });
+        tracing::warn!(
+            target: "agent",
+            seat = %seat.device_uuid,
+            source = seat.source.describe(),
+            pipe = %door_pipe.display(),
+            "the host agent door is OPEN: every process of this account, in any \
+             session, can ask the named seat to sign, under the owner's \
+             capabilities, and its requests are indistinguishable from the \
+             operator's own"
+        );
+        // The loop ends only on `stop`; a panic ending it early would free
+        // the door's name while proxd keeps serving, so the guard shuts proxd
+        // down instead (gortyn/phase-8 review W14).
+        let stop = shutdown.clone();
+        let fail_stop = agent::host_door::DoorFailStop::arm(shutdown.clone());
+        tasks.spawn(async move {
+            let _fail_stop = fail_stop;
+            agent::host_door::run_door_pipe_accept_loop(door_listener, handle, identity, stop)
+                .await;
+        });
+    }
 
     tracing::info!(
         state_dir = %state_dir.display(),
@@ -1968,6 +2139,10 @@ async fn main() -> anyhow::Result<()> {
         "ready"
     );
 
+    // Set when a task cancelled `shutdown` itself (a fail-stop guard,
+    // `agent::host_door::DoorFailStop`), so proxd exits non-zero after the
+    // ordinary drain.
+    let mut fail_stopped = false;
     loop {
         tokio::select! {
             biased;
@@ -1986,6 +2161,12 @@ async fn main() -> anyhow::Result<()> {
                 }
             } => {
                 tracing::info!("shutdown signal received");
+                break;
+            }
+            // Nothing cancels `shutdown` before this loop ends except a
+            // fail-stop guard, which has logged its ERROR (review W14).
+            () = shutdown.cancelled() => {
+                fail_stopped = true;
                 break;
             }
             // Reap before accepting more work. With a biased select, placing
@@ -2040,15 +2221,18 @@ async fn main() -> anyhow::Result<()> {
     // a detached worker. Door tasks and the serving handler's lifetime guard
     // also count here, so a producer cannot spawn a writer after this drain.
     // Do not close the pool merely because the connection drain completed.
-    #[cfg(unix)]
-    {
-        agent_work.close();
-        agent_work.wait().await;
-    }
+    agent_work.close();
+    agent_work.wait().await;
     #[cfg(feature = "mesh")]
     ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;
     tracing::info!("shutdown complete");
+    if fail_stopped {
+        anyhow::bail!(
+            "proxd shut itself down: a task it must not serve without ended early (the \
+             ERROR above names it)"
+        );
+    }
     Ok(())
 }
 
@@ -2275,24 +2459,204 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `[mesh].ssh_host_keys_dir` when absent: where the platform's OpenSSH
+/// server keeps its host keys — `/etc/ssh`, and on Windows the inbox
+/// OpenSSH's `C:\ProgramData\ssh` (gortyn/8.4 P8-23). `windows` is
+/// `cfg!(windows)` at the one caller, a parameter so both arms are tabled
+/// on every lane.
+#[cfg(feature = "mesh")]
+fn default_ssh_host_keys_dir(windows: bool) -> std::path::PathBuf {
+    std::path::PathBuf::from(if windows {
+        "C:\\ProgramData\\ssh"
+    } else {
+        "/etc/ssh"
+    })
+}
+
 /// The operator's SSH trust stores every Unix backend derives a sandbox's
 /// `known_hosts` from (gortyn/3.2, ADR 0037 D3; the VM tiers at
 /// gortyn/3.3): OpenSSH's own defaults — the daemon user's
-/// `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`. No config key
-/// until one is asked for; `HOME` is the same resolution the kernel's
-/// `.ssh`-bind warn uses.
-#[cfg(unix)]
+/// `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`; on Windows
+/// (gortyn/8.4 P8-23) `%USERPROFILE%\.ssh\known_hosts` then
+/// `C:\ProgramData\ssh\ssh_known_hosts`. No config key until one is asked
+/// for; `HOME` is the same resolution the kernel's `.ssh`-bind warn uses.
+#[cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "no Windows reader yet: the HCS tier's client files and a \
+                  Windows approval sheet (the gortyn/phase-8 successor) consume it"
+    )
+)]
 fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    operator_known_hosts_sources_for(cfg!(windows), home)
+}
+
+/// [`operator_known_hosts_sources`] with the platform and the home value
+/// passed in. The Windows arm appends with explicit `\` rather than `join`
+/// so the table reads the same on every lane's separator.
+#[cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "no Windows reader yet: the HCS tier's client files and a \
+                  Windows approval sheet (the gortyn/phase-8 successor) consume it"
+    )
+)]
+fn operator_known_hosts_sources_for(
+    windows: bool,
+    home: Option<std::ffi::OsString>,
+) -> Vec<std::path::PathBuf> {
     let mut sources = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        sources.push(
-            std::path::PathBuf::from(home)
-                .join(".ssh")
-                .join("known_hosts"),
+    if windows {
+        if let Some(mut profile) = home.filter(|h| !h.is_empty()) {
+            // One separator: a profile value that already ends in one keeps
+            // it. Read on the encoded bytes, so a non-UTF-8 value is judged
+            // the same way (both separators are ASCII in either encoding).
+            let has_sep = matches!(profile.as_encoded_bytes().last(), Some(b'\\' | b'/'));
+            profile.push(if has_sep {
+                ".ssh\\known_hosts"
+            } else {
+                "\\.ssh\\known_hosts"
+            });
+            sources.push(std::path::PathBuf::from(profile));
+        }
+        sources.push(std::path::PathBuf::from(
+            "C:\\ProgramData\\ssh\\ssh_known_hosts",
+        ));
+    } else {
+        // An empty value is no home: joined, it would name a path relative
+        // to the daemon's working directory.
+        if let Some(home) = home.filter(|h| !h.is_empty()) {
+            sources.push(
+                std::path::PathBuf::from(home)
+                    .join(".ssh")
+                    .join("known_hosts"),
+            );
+        }
+        sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
+    }
+    sources
+}
+
+#[cfg(test)]
+mod windows_defaults_tests {
+    use std::path::PathBuf;
+
+    /// gortyn/8.4 P8-23: both arms of both defaults, on every lane.
+    #[test]
+    fn the_known_hosts_sources_per_platform_table() {
+        let rows: [(bool, Option<&str>, &[&str]); 8] = [
+            (
+                false,
+                Some("/home/op"),
+                &["/home/op/.ssh/known_hosts", "/etc/ssh/ssh_known_hosts"],
+            ),
+            (false, None, &["/etc/ssh/ssh_known_hosts"]),
+            (
+                true,
+                Some("C:\\Users\\op"),
+                &[
+                    "C:\\Users\\op\\.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
+            (true, None, &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
+            (false, Some(""), &["/etc/ssh/ssh_known_hosts"]),
+            (true, Some(""), &["C:\\ProgramData\\ssh\\ssh_known_hosts"]),
+            (
+                true,
+                Some("C:\\Users\\op\\"),
+                &[
+                    "C:\\Users\\op\\.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
+            (
+                true,
+                Some("C:\\Users\\op/"),
+                &[
+                    "C:\\Users\\op/.ssh\\known_hosts",
+                    "C:\\ProgramData\\ssh\\ssh_known_hosts",
+                ],
+            ),
+        ];
+        for (windows, home, want) in rows {
+            let got = super::operator_known_hosts_sources_for(windows, home.map(Into::into));
+            let want: Vec<PathBuf> = want.iter().map(PathBuf::from).collect();
+            assert_eq!(got, want, "windows={windows} home={home:?}");
+        }
+    }
+
+    /// A non-UTF-8 profile ending in a separator gets no second one: the check
+    /// reads bytes, not `to_str`. Built with Unix's byte constructor, the one
+    /// lane where an arbitrary non-UTF-8 value is constructible directly.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_profile_ending_in_a_separator_gets_no_second_one() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let profile = std::ffi::OsString::from_vec(b"C:\\Users\\op\xff\\".to_vec());
+        let got = super::operator_known_hosts_sources_for(true, Some(profile));
+        assert_eq!(
+            got[0].as_os_str().as_bytes(),
+            b"C:\\Users\\op\xff\\.ssh\\known_hosts"
         );
     }
-    sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
-    sources
+
+    #[cfg(feature = "mesh")]
+    #[test]
+    fn the_ssh_host_keys_dir_default_per_platform_table() {
+        for (windows, want) in [(false, "/etc/ssh"), (true, "C:\\ProgramData\\ssh")] {
+            assert_eq!(
+                super::default_ssh_host_keys_dir(windows),
+                PathBuf::from(want),
+                "windows={windows}"
+            );
+        }
+    }
+
+    /// `main` is not callable from a test: a scrape pins that the absent
+    /// `ssh_host_keys_dir` resolves through the build's OWN platform, the
+    /// one call site, so a constant `false` (or `true`) there is red on
+    /// every lane rather than only on the lane it breaks.
+    #[cfg(feature = "mesh")]
+    #[test]
+    fn the_host_keys_default_is_wired_with_this_builds_platform() {
+        let code = super::main_rs_code();
+        // Spelled in two halves so this test's own text is not a match; the
+        // definition and this module's `super::` table calls are not sites.
+        let call = concat!("default_ssh_host_keys_dir", "(");
+        let sites: Vec<&str> = code
+            .lines()
+            .filter(|l| {
+                l.contains(call)
+                    && !l.trim_start().starts_with("fn ")
+                    && !l.contains(concat!("super::", "default_ssh"))
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [concat!(
+                "            .unwrap_or_else(|| default_ssh_host_keys_dir",
+                "(cfg!(windows)));"
+            )],
+            "one call site, passing cfg!(windows)"
+        );
+    }
+
+    /// The wiring passes the build's own platform: this lane's answer is
+    /// its own arm (the Windows lane asserts the Windows pair).
+    #[test]
+    fn the_live_known_hosts_sources_are_this_platforms_arm() {
+        let got = super::operator_known_hosts_sources();
+        let tail = if cfg!(windows) {
+            "C:\\ProgramData\\ssh\\ssh_known_hosts"
+        } else {
+            "/etc/ssh/ssh_known_hosts"
+        };
+        assert_eq!(got.last(), Some(&PathBuf::from(tail)));
+    }
 }
 
 /// The host-key pin store as every Unix backend's per-seat `known_hosts`
@@ -2306,6 +2670,45 @@ fn seat_pin_lookup(
 ) -> proxenos_sandbox::SeatPinLookup {
     let pins = pins.clone();
     Arc::new(move |seat: &str| pins.pinned_keys(seat).map_err(|e| e.to_string()))
+}
+
+/// The early look at the daemon's HOST pipe name, before the store opens
+/// (gortyn/phase-8 code security review, W30) — `classify_door_pipe`'s
+/// (`agent::host_door`) twin, for the host pipe and for the same reason: the
+/// first-instance bind refuses a held name only after the store opened, the
+/// backend doctor ran and `reconcile_at_startup` orphaned every live sandbox,
+/// and its error ("failed to bind socket at …: Access is denied") reads as a
+/// permission fault, naming no other daemon. Under a seat task's restart loop
+/// that is a reconcile-and-die cycle.
+///
+/// A listed name REFUSES (a pipe lives only while a server handle is open: a
+/// listed name has a live holder — a proxd of this account still exiting, a
+/// second proxd, perhaps another user's, since the pipe name is not
+/// per-user, or another process). A listing that FAILED does not refuse: the
+/// bind is the authority and refuses a held name on its own. Pure over
+/// `proxenos_ipc::pipe_exists`'s answer, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn classify_host_pipe(pipe: &std::path::Path, listed: std::io::Result<bool>) -> anyhow::Result<()> {
+    match listed {
+        Ok(false) => Ok(()),
+        Ok(true) => anyhow::bail!(
+            "the daemon's pipe {} is already held: by a proxd of this account that has not \
+             finished exiting (if proxd was just restarted, start it again once the old one \
+             is gone), by another daemon — perhaps another user's proxd, since the pipe \
+             name is not per-user — or by another process holding the name. Refusing to \
+             start before the store opens.",
+            pipe.display()
+        ),
+        Err(error) => {
+            tracing::warn!(
+                pipe = %pipe.display(),
+                %error,
+                "could not list the pipe namespace to check the daemon's pipe name early; \
+                 the bind will still refuse a name another process holds"
+            );
+            Ok(())
+        }
+    }
 }
 
 /// `main.rs` with every `//` comment removed, for the source scrapes that pin
@@ -2356,6 +2759,22 @@ fn main_rs_code() -> String {
     code
 }
 
+/// Take a rig's seat directory into the daemon's custody on Windows (Astra
+/// review A8-02): the mesh root, snapshot and grant-set reads refuse a file,
+/// or a directory holding one, that grants anyone but this account and
+/// SYSTEM, and a bare temporary directory carries the profile's entries (the
+/// CI lane's grant `BUILTIN\Administrators`, review record §Corrections).
+/// Children that exist already take the new inheritable entries; ones written
+/// later inherit them. Nothing elsewhere. Mesh builds only, like every caller.
+#[cfg(all(test, feature = "mesh"))]
+pub(crate) fn custody_dir(dir: &std::path::Path) {
+    #[cfg(windows)]
+    proxenos_ipc::adopt_owner_only_dir(dir, &proxenos_ipc::current_process_user_sid().unwrap())
+        .unwrap();
+    #[cfg(not(windows))]
+    let _ = dir;
+}
+
 /// The scrape helper itself (gortyn/4.6 review round 2): comments go,
 /// code and string literals stay.
 #[cfg(test)]
@@ -2369,7 +2788,7 @@ mod main_rs_code_tests {
             "a comment line survived"
         );
         for kept in [
-            "async fn main() -> anyhow::Result<()> {",
+            "async fn daemon_main() -> anyhow::Result<()> {",
             "        \"ready\"",
             "fn main_rs_code_strips_comments_and_keeps_code() {",
         ] {
@@ -2378,6 +2797,410 @@ mod main_rs_code_tests {
         assert!(
             !code.contains(concat!("the macOS descriptor", " raise")),
             "a doc comment survived"
+        );
+    }
+
+    /// Astra review A8-02, the pre-check and #676 round 1, on every lane:
+    /// main checks the grant set's custody once, after the store opens and
+    /// BEFORE the first task is spawned (a refusal leaves nothing to drain),
+    /// gated on the mesh table. Main reads the pinned root NOWHERE: the
+    /// grant-set poller takes the supervisor's own copy
+    /// (`supervisor.root_pub_sec1()`), the bytes `start` read in custody and
+    /// refused startup on failing, so no second read can fail into a seat
+    /// that runs but denies every grant.
+    #[test]
+    fn main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller() {
+        let code = super::main_rs_code();
+        let at = |needle: &str, from: usize| {
+            code[from..]
+                .find(needle)
+                .map(|i| from + i)
+                .unwrap_or_else(|| panic!("main.rs lacks `{needle}` after byte {from}"))
+        };
+        let check_call = concat!(
+            "grants::refuse_grant_set_out_of_custody",
+            "(&grant_settings.set_path).await?;"
+        );
+        assert_eq!(code.matches(check_call).count(), 1, "checked once");
+        let opened = at("let store = Store::open(&state_dir)", 0);
+        let gated = at("if mesh_file.is_some() {", opened);
+        let check = at(check_call, gated);
+        assert!(opened < gated && gated < check, "after the store opens");
+        // Before anything that leaves work to drain or state changed: the
+        // first task, the first detached spawn, the first blocking spawn
+        // (none today), and the sandbox reconcile.
+        for (what, needle, required) in [
+            ("the first task", "tasks.spawn(", true),
+            ("the first detached spawn", "tokio::spawn(", true),
+            ("a blocking spawn", "spawn_blocking(", false),
+            ("the sandbox reconcile", ".reconcile_at_startup()", true),
+        ] {
+            match code[opened..].find(needle).map(|i| opened + i) {
+                Some(found) => assert!(check < found, "the check precedes {what}"),
+                None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
+            }
+        }
+        // One root, whatever a binding is called: the ONLY `root_pub` main's
+        // production code names is the supervisor's getter. A second read of
+        // the root written IN main.rs has to name it (`cfg.root_pub_path`, a
+        // `MeshConfig { root_pub_path, .. }` pattern, a main.rs helper reading
+        // `cfg.root_pub_path`) or spell its file name, and turns this red.
+        // Residual: the guard reads main.rs only. A helper defined in ANOTHER
+        // daemon module that reads the root (say `mesh::load_anchor(&cfg)`)
+        // is invisible to it; today the only other production code naming
+        // the root's path is `config.rs` (the field) and `mesh.rs`
+        // (`config_from_file`, which builds it), and neither reads it.
+        // Comments are already stripped; no log field names the root.
+        let production = code
+            .split_once(concat!("#[cfg(test)]\n", "fn main_rs_code()"))
+            .expect("main's production half")
+            .0;
+        // Every whitespace dropped, so a rustfmt wrap or chain split
+        // (`supervisor\n    .root_pub_sec1()`) reads the same as one line.
+        let bare: String = production.split_whitespace().collect();
+        let getter = concat!("supervisor.root_pub", "_sec1()");
+        assert_eq!(
+            bare.matches("root_pub").count(),
+            1,
+            "main names the root beyond `{getter}`: the poller must take the supervisor's"
+        );
+        assert_eq!(
+            bare.matches(getter).count(),
+            1,
+            "the one mention is the getter"
+        );
+        assert!(
+            !bare.contains(concat!("root-pub", ".sec1")),
+            "main spells the root's file name"
+        );
+        let task = bare
+            .split_once(concat!("tasks.spawn(grants::", "grant_set_file_task("))
+            .expect("the poller is spawned")
+            .1
+            .split_once("));")
+            .expect("the spawn is unclosed")
+            .0;
+        assert!(
+            task.contains("audit.clone(),supervisor.root_pub_sec1(),grant_settings.set_path"),
+            "the poller verifies against the supervisor's root: {task}"
+        );
+    }
+
+    /// Main drains the agent tracker before `Store::close`, UNGATED (moved
+    /// here from `agent/tests.rs`, a `cfg(unix)` module, by gortyn/8.2). The
+    /// async pins exercise the tracker, cancellation and SQLite persistence;
+    /// this pins the one wiring obligation: main runs that drain before the
+    /// store closes, in order, every statement at the shutdown segment's BASE
+    /// brace depth (so no block — `#[cfg(..)] { .. }`, `if cfg!(..) { .. }` —
+    /// holds the drain, even one that also holds the store close); the drain
+    /// and close statements with no attribute anywhere since the previous
+    /// statement ended (so a rustfmt-split `#[cfg(any(..))]` counts); and no
+    /// early exit or `cfg!` before the store closes (so
+    /// `if cfg!(windows) { return Ok(()); }` cannot skip both). The checks read
+    /// the segment with its string literals blanked, so a log message can
+    /// neither add a brace nor spell a banned word. Since 8.2 the serving
+    /// handler's detached row writers exist on Windows too, and a gated drain
+    /// would compile clean on every lane while a Windows seat closed the pool
+    /// under them. Runs on every default-feature lane (macOS, Linux, Windows);
+    /// the scrape reads the same source under any feature set.
+    #[test]
+    fn main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform() {
+        let code = super::main_rs_code();
+        // Split literals: this test lives in main.rs, so a whole anchor
+        // spelled here would be found in its own source.
+        let start = concat!("tracing::info!(", "\"shutdown requested\");");
+        let end = concat!("tracing::info!(", "\"shutdown complete\");");
+        assert_eq!(code.matches(start).count(), 1);
+        assert_eq!(code.matches(end).count(), 1);
+        let shutdown = code.split_once(start).unwrap().1.split_once(end).unwrap().0;
+        // String literals blanked: contents become spaces, quotes and line
+        // breaks stay; a char literal (`'x'`, `'\x'`, `'\u{..}'`) becomes
+        // `'_'`, so its quote opens no string and its brace counts no depth. A
+        // raw string is refused outright: this scan cannot read one. Spelled
+        // as escapes: a quote or backslash literal here would desynchronise
+        // `main_rs_code`'s own scan of this file.
+        const QUOTE: char = '\u{22}';
+        const BACKSLASH: char = '\u{5c}';
+        const APOSTROPHE: char = '\u{27}';
+        let chars = shutdown.chars().collect::<Vec<_>>();
+        let mut blanked = String::with_capacity(shutdown.len());
+        let (mut in_string, mut escaped, mut i) = (false, false, 0);
+        while i < chars.len() {
+            let c = chars[i];
+            i += 1;
+            if !in_string {
+                if c == APOSTROPHE {
+                    // `'\..'` runs to its closing apostrophe; `'x'` is three
+                    // chars; anything else is a lifetime and stays.
+                    let close = if chars.get(i) == Some(&BACKSLASH) {
+                        // Past the backslash and the char it escapes, so
+                        // `'\''` closes at its second apostrophe.
+                        chars.get(i + 2..).and_then(|rest| {
+                            rest.iter()
+                                .position(|&n| n == APOSTROPHE || n == '\n')
+                                .map(|o| o + 2)
+                        })
+                    } else if chars.get(i + 1) == Some(&APOSTROPHE) {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    if let Some(offset) = close.filter(|&o| chars[i + o] == APOSTROPHE) {
+                        blanked.push_str("'_'");
+                        i += offset + 1;
+                        continue;
+                    }
+                }
+                if c == QUOTE {
+                    // A raw-string opener — `r`/`br`, any `#`s, then this
+                    // quote, at an identifier boundary — is refused: this
+                    // scan cannot read a raw string's end.
+                    let mut j = i - 1;
+                    while j > 0 && chars[j - 1] == '#' {
+                        j -= 1;
+                    }
+                    if j > 0 && chars[j - 1] == 'r' {
+                        let mut k = j - 1;
+                        if k > 0 && chars[k - 1] == 'b' {
+                            k -= 1;
+                        }
+                        let boundary =
+                            k == 0 || !(chars[k - 1].is_alphanumeric() || chars[k - 1] == '_');
+                        assert!(
+                            !boundary,
+                            "a raw string in the shutdown segment: this pin cannot read it"
+                        );
+                    }
+                }
+                in_string = c == QUOTE;
+                blanked.push(c);
+            } else if c == '\n' {
+                // A `\` ending a line continues the string and escapes
+                // nothing on the next one (`main_rs_code`'s rule too).
+                escaped = false;
+                blanked.push(c);
+            } else if escaped {
+                escaped = false;
+                blanked.push(' ');
+            } else if c == BACKSLASH {
+                escaped = true;
+                blanked.push(' ');
+            } else if c == QUOTE {
+                in_string = false;
+                blanked.push(c);
+            } else {
+                blanked.push(' ');
+            }
+        }
+        let raw = shutdown.lines().map(str::trim).collect::<Vec<_>>();
+        let lines = blanked.lines().map(str::trim).collect::<Vec<_>>();
+        assert_eq!(raw.len(), lines.len());
+        let order = [
+            concat!("shutdown", ".cancel();"),
+            concat!("drop", "(kernel);"),
+            concat!("agent_work", ".close();"),
+            concat!("agent_work", ".wait().await;"),
+            concat!("store", ".close().await;"),
+        ];
+        let depth_at = |position: usize| -> i64 {
+            lines[..position]
+                .iter()
+                .flat_map(|line| line.chars())
+                .map(|c| match c {
+                    '{' => 1,
+                    '}' => -1,
+                    _ => 0,
+                })
+                .sum()
+        };
+        let mut previous = None;
+        let mut positions = Vec::new();
+        for statement in order {
+            assert_eq!(
+                lines.iter().filter(|line| **line == statement).count(),
+                1,
+                "{statement}"
+            );
+            let position = lines.iter().position(|line| *line == statement).unwrap();
+            assert!(
+                previous.is_none_or(|earlier| earlier < position),
+                "shutdown is reordered: {statement}"
+            );
+            previous = Some(position);
+            positions.push(position);
+        }
+        for &position in &positions {
+            assert_eq!(
+                depth_at(position),
+                0,
+                "a shutdown statement sits inside a block: {}",
+                lines[position]
+            );
+        }
+        // The lines since the previous statement ended: an attribute on the
+        // statement may span several of them.
+        for &position in &positions[2..] {
+            let attribute = lines[..position]
+                .iter()
+                .rev()
+                .take_while(|line| !line.ends_with([';', '{', '}']))
+                .find(|line| line.starts_with("#["));
+            assert!(
+                attribute.is_none(),
+                "{} carries an attribute: {attribute:?}",
+                lines[position]
+            );
+        }
+        // No path out of the segment before the store closes, and no gate
+        // but the one the flow-audit drain carries.
+        for (line, raw) in lines[..positions[4]].iter().zip(&raw) {
+            assert!(
+                !line.contains("return") && !line.contains("cfg!(") && !line.contains("?;"),
+                "an early exit or a cfg! before the store closes: {raw}"
+            );
+            assert!(
+                !line.starts_with("#[") || *raw == "#[cfg(feature = \"mesh\")]",
+                "a gate in the shutdown segment: {raw}"
+            );
+        }
+    }
+}
+
+/// Astra review A8-04: the process's exit is not held by a blocking job.
+#[cfg(test)]
+mod runtime_shutdown_tests {
+    use super::{RUNTIME_SHUTDOWN_BOUND, run_then_shut_down};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// launchd's default grace between SIGTERM and SIGKILL, measured: the
+    /// live dogfood service reports `exit timeout = 5`, and a TERM-ignoring
+    /// probe unloaded 5.044 s after a bootout
+    /// (`docs/prds/gortyn/results/M6.5-real-fleet.md`, "The default grace is
+    /// 5 s").
+    const LAUNCHD_DEFAULT_EXIT_GRACE: Duration = Duration::from_secs(5);
+
+    /// The post-drain wait alone stays under launchd's default grace: the
+    /// stuck-job test below accepts any wait up to three bounds, so it cannot
+    /// see a bound past it. Every lane.
+    #[test]
+    fn the_bound_is_under_launchds_default_exit_grace() {
+        assert!(
+            RUNTIME_SHUTDOWN_BOUND < LAUNCHD_DEFAULT_EXIT_GRACE,
+            "{RUNTIME_SHUTDOWN_BOUND:?} is not under launchd's {LAUNCHD_DEFAULT_EXIT_GRACE:?}"
+        );
+    }
+
+    /// A blocking job that never returns — an upstream open the dial's timer
+    /// abandoned — does not hold `main` past [`RUNTIME_SHUTDOWN_BOUND`]: the
+    /// shutdown gives it the whole bound, then returns the body's output
+    /// unchanged (`main`'s exit status). The run is on a plain thread watched
+    /// with a deadline, so a splice back to dropping the runtime (which waits
+    /// forever) turns this red at the deadline rather than hanging the run;
+    /// the job is released either way. Every lane.
+    #[test]
+    fn a_stuck_blocking_job_does_not_hold_the_exit_past_the_bound() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let (report, finished) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let started = Instant::now();
+            let output = run_then_shut_down(runtime, async move {
+                let (running, job_started) = tokio::sync::oneshot::channel();
+                // Detached, as an abandoned open's job is: nothing awaits it.
+                drop(tokio::task::spawn_blocking(move || {
+                    let _ = running.send(());
+                    let _ = stuck.recv();
+                }));
+                // RUNNING, not merely queued: a queued job is dropped at
+                // shutdown without being waited for.
+                job_started.await.expect("the blocking job starts");
+                "the body's output"
+            });
+            let _ = report.send((output, started.elapsed()));
+        });
+        let outcome = finished.recv_timeout(RUNTIME_SHUTDOWN_BOUND * 3);
+        let _ = release.send(());
+        runner.join().unwrap();
+        let (output, waited) =
+            outcome.expect("the runtime's shutdown waited on the stuck job past its bound");
+        assert_eq!(output, "the body's output");
+        assert!(
+            waited >= RUNTIME_SHUTDOWN_BOUND,
+            "the job is given the whole bound before it is left behind: {waited:?}"
+        );
+    }
+
+    /// The panic path (the local pre-check): a body that panics with a stuck
+    /// blocking job still unwinds within the bound, where a plain `Runtime`
+    /// drop during the unwind would wait forever; and the panic stays a panic
+    /// (caught here, so the test can judge it). Same watch as the test above:
+    /// a splice that drops the guard turns this red at the deadline. Every
+    /// lane.
+    #[test]
+    fn a_panic_with_a_stuck_blocking_job_still_unwinds_within_the_bound() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let (report, finished) = mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let started = Instant::now();
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_then_shut_down::<()>(runtime, async move {
+                    let (running, job_started) = tokio::sync::oneshot::channel();
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = running.send(());
+                        let _ = stuck.recv();
+                    }));
+                    job_started.await.expect("the blocking job starts");
+                    panic!("the daemon's body panics with a stuck blocking job");
+                })
+            }));
+            let _ = report.send((unwound.is_err(), started.elapsed()));
+        });
+        let outcome = finished.recv_timeout(RUNTIME_SHUTDOWN_BOUND * 3);
+        let _ = release.send(());
+        runner.join().unwrap();
+        let (panicked, waited) =
+            outcome.expect("the unwind waited on the stuck job past the bound");
+        assert!(panicked, "a panic out of the body stays a panic");
+        assert!(
+            waited < RUNTIME_SHUTDOWN_BOUND * 3,
+            "the unwind is bounded: {waited:?}"
+        );
+    }
+
+    /// The wiring: `main` builds the runtime by hand and ends in the bounded
+    /// run, its result `main`'s — no `#[tokio::main]`, whose runtime drop
+    /// waits forever, and no other `block_on` to bypass the bound. Every lane:
+    /// a scrape of `main.rs`'s code.
+    #[test]
+    fn main_runs_the_daemon_through_the_bounded_shutdown() {
+        let code = super::main_rs_code();
+        // Split literals: this test lives in main.rs, so a whole anchor
+        // spelled here would be found in its own source.
+        assert!(
+            !code.contains(concat!("#[tokio", "::main")),
+            "main is built by the attribute again"
+        );
+        let start = concat!("\nfn main()", " -> anyhow::Result<()> {\n");
+        assert_eq!(code.matches(start).count(), 1, "one synchronous main");
+        let body = code.split_once(start).unwrap().1;
+        let body = body.split_once("\n}\n").expect("main is unclosed").0;
+        assert_eq!(
+            body.lines().map(str::trim).next_back(),
+            Some(concat!("run_then_shut_down(", "runtime, daemon_main())")),
+            "main ends in the bounded run and returns its result: {body}"
+        );
+        assert_eq!(
+            code.matches(concat!(".block_on", "(")).count(),
+            1,
+            "the bounded run's block_on is the only one"
         );
     }
 }
@@ -2453,7 +3276,7 @@ mod nofile_tests {
     #[test]
     fn main_wipes_the_base_image_after_the_native_reconcile() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         // Up to main's closing brace, so this test's own literals don't count.
         let body = &body[..body.find("\n}\n").expect("the end of main")];
         let linux = body
@@ -2487,7 +3310,7 @@ mod nofile_tests {
     #[test]
     fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
         let main = super::main_rs_code();
-        let body = &main[main.find("async fn main()").expect("main")..];
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
         let raise = body
             .find("\n    raise_nofile_soft_limit_macos();")
             .expect("main must raise the macOS RLIMIT_NOFILE");
@@ -2500,6 +3323,78 @@ mod nofile_tests {
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
         assert!(raise < store && raise < bind);
+    }
+
+    /// owed/gortyn/phase-7/01: the factors directory is made after
+    /// `Store::open` (which makes the state directory it lives in; before it,
+    /// a fresh seat's mkdir fails and only WARNs) and before the approval
+    /// startup line (whose read then sees it), on Linux only.
+    #[test]
+    fn main_makes_the_factors_directory_after_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
+        let ensure = body
+            .find("\n    approval::enrollment::ensure_factors_dir(&state_dir);")
+            .expect("main must make the factors directory");
+        assert!(
+            body[..ensure].ends_with("#[cfg(target_os = \"linux\")]"),
+            "the call is gated to Linux"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let line = body
+            .find("approval::log_startup(")
+            .expect("main logs the approval startup line");
+        assert!(store < ensure && ensure < line);
+    }
+}
+
+/// gortyn/phase-8 review W30: the host pipe's early held-name refusal.
+#[cfg(test)]
+mod host_pipe_tests {
+    use std::path::Path;
+
+    /// The decision, every lane: an absent name proceeds; a held one refuses
+    /// naming the pipe and that another daemon (another user's) may hold it;
+    /// a failed listing proceeds (the bind decides).
+    #[test]
+    fn a_held_host_pipe_refuses_early_and_a_failed_listing_defers_to_the_bind() {
+        let pipe = Path::new("\\\\.\\pipe\\proxenos");
+        super::classify_host_pipe(pipe, Ok(false)).expect("an absent name binds");
+        let text = super::classify_host_pipe(pipe, Ok(true))
+            .expect_err("a held name must refuse")
+            .to_string();
+        for named in [
+            "\\\\.\\pipe\\proxenos",
+            "another daemon",
+            "another user's proxd",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+        super::classify_host_pipe(pipe, Err(std::io::Error::other("listing failed")))
+            .expect("a failed listing defers to the bind");
+    }
+
+    /// The call site: on Windows, with the listing of the daemon's own pipe
+    /// name, before the store opens and before the bind.
+    #[test]
+    fn main_checks_the_host_pipe_name_before_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
+        let call = body
+            .find("classify_host_pipe(pipe, proxenos_ipc::pipe_exists(pipe))?;")
+            .expect("main checks the host pipe name");
+        let pipe = body
+            .find("let pipe = std::path::Path::new(&pipe_name);")
+            .expect("the checked name is the daemon's pipe name");
+        let store = body.find("Store::open(").expect("main opens the store");
+        let bind = body
+            .find("Listener::bind_pipe(pipe_name)")
+            .expect("main binds the host pipe");
+        assert!(pipe < call && call < store && store < bind);
+        assert!(
+            body[..pipe].trim_end().ends_with("#[cfg(windows)]\n    {"),
+            "the check is the Windows arm's"
+        );
     }
 }
 

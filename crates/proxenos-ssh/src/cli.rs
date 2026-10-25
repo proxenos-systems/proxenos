@@ -27,8 +27,9 @@ pub struct Args {
     pub socket: Option<PathBuf>,
 
     /// Windows: the daemon named-pipe name. Defaults to
-    /// `proxenos_ipc::default_pipe_name()` (`\\.\pipe\proxenos`). Ignored
-    /// on Unix.
+    /// `proxenos_ipc::default_pipe_name()` (`\\.\pipe\proxenos`). A local
+    /// pipe path, or the `//./pipe/<name>` spelling the hooks `enable` writes
+    /// carry; anything else is refused. Ignored on Unix.
     #[arg(long, global = true)]
     pub pipe: Option<String>,
 
@@ -65,10 +66,11 @@ pub enum Command {
         /// seat's host agent door, for hosts named `*.mesh`: your own
         /// ssh-agent no longer serves those hosts, and only the keys the
         /// key-holding seat's grant covers are offered. Refuses unless the
-        /// door's socket exists (proxd running with `ssh_agent_forward_seat`
-        /// set); `enable` cannot check that the door is ARMED. Switching an
-        /// existing include between the two variants needs `--force`. Unix
-        /// only.
+        /// door exists (proxd running with `ssh_agent_forward_seat` set): a
+        /// socket beside proxd's IPC socket, or on Windows the `-agent` twin
+        /// of proxd's pipe, checked by name and never opened. `enable` cannot
+        /// check that the door is ARMED. Switching an existing include between
+        /// the two variants needs `--force`.
         #[arg(long)]
         identity_agent: bool,
     },

@@ -1,0 +1,27 @@
+# positive control (e30) on armed mac-dev — 2026-10-15T21:48:36Z — proxd proxd-106b22a — audit since 1472109
+recipe seq12-control-e30 = 64aaaa35-9cbd-44a6-a355-20adff557361
+launch exit=0
+## step: ssh-add -l; echo "ssh-add exit=$?"
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw (ED25519)
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+256 SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal (ED25519)
+ssh-add exit=0
+
+## step: ssh -T -o BatchMode=yes git@github.com; echo "ssh -T exit=$? (1 is GitHub normal no-shell exit)"
+ssh -T exit=255 (1 is GitHub normal no-shell exit)
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY" from agent: agent refused operation
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+
+## sandbox 5e3e26d2-f277-462c-9fd7-6eb097f4f4f0 kind native_macos_vm destroyed true
+## verdict rows since 1472109
+{"sequence":1472399,"timestamp":"2026-10-15T21:48:47.380364Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","user":"","sandbox_id":"5e3e26d2-f277-462c-9fd7-6eb097f4f4f0"}
+{"sequence":1472408,"timestamp":"2026-10-15T21:48:48.020036Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","user":"","sandbox_id":"5e3e26d2-f277-462c-9fd7-6eb097f4f4f0"}
+{"sequence":1472410,"timestamp":"2026-10-15T21:48:48.027706Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","user":"","sandbox_id":"5e3e26d2-f277-462c-9fd7-6eb097f4f4f0"}
+{"sequence":1472412,"timestamp":"2026-10-15T21:48:48.334416Z","event_kind":"grant.allowed","grant_id":"ssh-signing-mac-dev-github-2","outcome":null,"reason":null,"user":null,"sandbox_id":null}
+{"sequence":1472413,"timestamp":"2026-10-15T21:49:48.346251Z","event_kind":"agent.request","grant_id":"ssh-signing-mac-dev-github-2","outcome":"refused","reason":"upstream_failed","user":"git","sandbox_id":"5e3e26d2-f277-462c-9fd7-6eb097f4f4f0"}
+{"sequence":1472415,"timestamp":"2026-10-15T21:49:48.432402Z","event_kind":"grant.denied","grant_id":null,"outcome":null,"reason":"prompt_unavailable","user":null,"sandbox_id":null}
+{"sequence":1472416,"timestamp":"2026-10-15T21:49:48.432876Z","event_kind":"agent.request","grant_id":"","outcome":"refused","reason":"prompt_unavailable","user":"git","sandbox_id":"5e3e26d2-f277-462c-9fd7-6eb097f4f4f0"}
+## grant.denied + refused agent.request since 1472109 (expect 0)
+3
+recipe 64aaaa35-9cbd-44a6-a355-20adff557361 removed

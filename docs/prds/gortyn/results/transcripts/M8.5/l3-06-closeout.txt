@@ -1,0 +1,88 @@
+# gortyn/8.5 L3 step 6: the close-out (operator rulings 2026-10-22: mac-dev's serve_agent off; the two arm-2 keys removed;
+# mjolnir keeps serve_agent + ssh_agent_socket, the host door's capability pair revoked now, ssh_agent_forward_seat out at the
+# next seat update, the bundle-folder Defender exclusions dropped, the seat-bin ones kept).
+
+## 6a mac-dev: macdev-serve.sh off (the terminal's output)
+14,15d13
+< # gortyn/8.5 L3 only (operator ruling 2026-10-22): removed after L3.
+< serve_agent = true
+kickstarted 2026-10-22T23:29:50Z
+2026-10-22T23:29:50.191465Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-10-22T23:30:05.707898Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, event_kind, actor_user, actor_session, actor_task, actor_sandbox, payload, prev_hash, entry_hash FROM audit_entries WHERE sequence >= ? ORDER BY sequence ASC\n" rows_affected=0 rows_returned=1963348 elapsed=14.326542667s elapsed_secs=14.326542667 slow_threshold=1s
+2026-10-22T23:30:09.714918Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+2026-10-22T23:30:09.734302Z  INFO proxd: ready state_dir=/Users/dustin/.proxenos/selfhost/state socket=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501.sock version="0.29.0"
+2026-10-22T23:30:09.744351Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=13 age_secs=11880 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1795291929
+## off done 2026-10-22T23:32:42Z
+
+(the script's wait loop missed the ready line and ran its full 60 iterations; proxd was ready at 23:30:09Z, the line above)
+
+## 6b GitHub: gh repo deploy-key delete 167364506 -R proxenos-systems/agent-door-scratch (no output); read back: 0 keys titled gortyn-8.5
+
+## 6c odin: the restricted line removed (sed -i … /gortyn-8.5-L3-arm2 (remove after L3)/d); read back by key body: 0 matches; 4 lines left; mode 600 dustin
+
+## 6d mjolnir: l3-closeout.ps1 (its log, UTF-16 converted)
+===== l3 close-out utc=2026-10-22T23:41:20.8238673Z whoami=mjolnir\dustin
+--- revoke 38912243-ea04-4919-a3c1-9c13346956a6
+{
+  "cascade_count": 1
+}
+
+rc=0
+{
+  "grant_payload_base64": "6gEmCiQ0N2EyMmI5Mi1lY2FlLTRkZmMtOGUwYi0wMjhlYTk4YzQ3Yzk=",
+  "summary": {
+    "binding": "user",
+    "expires_at": null,
+    "grant_kind": "agent_forward",
+    "id": "38912243-ea04-4919-a3c1-9c13346956a6",
+    "issued_at": "2026-10-22T22:29:14.292919Z",
+    "label": "ssh-agent-forward:47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "parent_id": null,
+    "revoked": true
+  }
+}
+
+--- revoke 76b89dfb-a924-4ac3-9759-c1b388ed7d8a
+{
+  "cascade_count": 1
+}
+
+rc=0
+{
+  "grant_payload_base64": "4gEA",
+  "summary": {
+    "binding": "user",
+    "expires_at": null,
+    "grant_kind": "agent_brokering",
+    "id": "76b89dfb-a924-4ac3-9759-c1b388ed7d8a",
+    "issued_at": "2026-10-22T22:29:14.2935271Z",
+    "label": "ssh-agent-forward:47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "parent_id": null,
+    "revoked": true
+  }
+}
+
+--- Defender: remove the bundle-folder exclusions
+remove-bundle done 2026-10-22T23:41:21.6143106Z
+exclusion paths now:
+C:\Users\dustin\proxenos-seat\bin\proxenos-hcs-helper.exe
+C:\Users\dustin\proxenos-seat\bin\proxenos-ssh.exe
+C:\Users\Dustin\workspace\proxenos-g80\target
+C:\Users\Public\proxenos-rr-hcs
+
+done utc=2026-10-22T23:41:21.7005152Z
+
+## the door after the revoke (doorcheck.ps1: one stock ssh-add -l at \.\pipe\proxenos-agent)
+== utc 2026-10-22T23:41:33.2456026Z
+ssh-add.exe : error fetching identities: agent refused operation
+At C:\Users\Public\proxenos-8.5-L3\doorcheck.ps1:2 char:57
++ ... ate).ToUniversalTime().ToString('o'))"; & ssh-add.exe -l 2>&1; "ssh-a ...
++                                             ~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (error fetching ...fused operation:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ssh-add rc=1
+2026-10-22T23:41:33.261472Z  WARN agent: the host agent door is configured but NOT ARMED 
+
+## left in place on mjolnir: the seat on 8d58fade; C:\Users\Public\proxenos-8.5-L3 (bundle, scripts, bin-before-20261022T221540Z, config.toml.before-20261022T221540Z, home\, src\ + target\ from R5) on the operator's cleanup list.
+## the mjolnir token released to the coordinator 2026-10-22.

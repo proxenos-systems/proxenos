@@ -1,0 +1,9 @@
+sandbox 9639e746-2af7-46e9-a875-321fca42ad08 kind native_linux_vm destroyed True
+exit 0 wall_ms 3311
+stdout: 2026-10-22T21:06:42.376631723Z
+rc=255
+2026-10-22T21:06:45.675648298Z
+
+stderr: sign_and_send_pubkey: signing failed for ED25519 "/tmp/k.pub" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+

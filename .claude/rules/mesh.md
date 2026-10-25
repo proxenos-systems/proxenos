@@ -51,6 +51,11 @@ only cross-cutting rules.
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
   admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
   file-only, `verifier_policy` absent = Production.
+- The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
+  the last check) and DROPS a cert, never refuses a snapshot; seats and
+  relays heal a ceiling drop (a clock that was behind) inside the install
+  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`),
+  never re-verifying otherwise; an expired drop stays sticky.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.
@@ -70,7 +75,8 @@ only cross-cutting rules.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
+  a refused re-evaluate's row is bounded by its per-epoch latch instead).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
@@ -111,6 +117,8 @@ only cross-cutting rules.
 ### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
 - Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
   refuses startup.
+- An unreadable mesh snapshot or grant set refuses start on every OS (only
+  NotFound is absent).
 - Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
   strictly-newer install wakes the mesh sweep (the tick is the backstop); the
   seat names itself by SOLE binding (a tie resolves to none) and an unownable
@@ -122,8 +130,9 @@ only cross-cutting rules.
   triggers, one of which (an a2a grant-read op) fails open.
 - Runtime approval CONSUMES, never creates (gortyn/phase-6, ADR 0034): a
   `human_in_loop` record spends only at the local agent door of the seat with
-  the enrolled factor, after every standing candidate, one sheet daemon-wide;
-  its four reasons are local-only and the tenant never prompts.
+  the enrolled factor (Touch ID, or a YubiKey PIN + touch at that seat), after
+  every standing candidate, one sheet daemon-wide, fallback only before
+  readiness; its four reasons are local-only and the tenant never prompts.
 
 ### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
 - BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
@@ -155,16 +164,23 @@ only cross-cutting rules.
 
 **The HOST agent door (gortyn/4.4; full text: invariants.md's `agent.*` and
 launch-defaults config bullets).**
-- `ssh_agent_forward_seat` DECLARES a socket and grants nothing: authority is
-  the OWNER's live User-bound pair (tag 28 + `AgentForward{[seat]}`), checked
-  per REQUEST with no calling session, the only session-less check; nothing
-  mints; rows name the owner, an EMPTY `sandbox_id`, and send no slot.
-- The door is the IPC socket's SIBLING in the runtime directory (ONE
-  derivation); a runtime dir at/under the state dir, or not private, refuses
-  STARTUP early, so its reach never exceeds the IPC listener's; ancestors are
-  assumed protected (`docs/future/0127`).
-- `enable --identity-agent` holds the socket to the same standard (`lstat`,
-  never a connect); a bind exposing runtime still reaches the door after N12
+- `ssh_agent_forward_seat` DECLARES a door (a socket; on Windows a pipe) and
+  grants nothing: authority is the OWNER's live User-bound pair (tag 28 +
+  `AgentForward{[seat]}`), checked per REQUEST with no calling session, the
+  only session-less check; nothing mints; rows name the owner, an EMPTY
+  `sandbox_id`, and send no slot.
+- The door is the IPC listener's SIBLING (ONE derivation each). On Unix a
+  socket in the runtime directory: a runtime dir at/under the state dir, or not
+  private, refuses STARTUP early, so its reach never exceeds the IPC
+  listener's; ancestors are assumed protected (`docs/future/0127`). On Windows
+  the daemon pipe's `-agent` twin, bound through the host pipe's own call
+  (owner + `LocalSystem` DACL), admitting by `pipe_client_refusal`: proxd's own
+  process refused whatever its identity, then strict SID equality
+  (`LocalSystem` refused); session is not a boundary.
+- `enable --identity-agent` holds the socket to the same standard on Unix
+  (`lstat`, never a connect); on Windows only a pipe-namespace listing (never
+  an open, no owner check: PRD Q-2), refusing a name Win32 rewrites, written as
+  `//./pipe/<name>`. A bind exposing runtime still reaches the door after N12
   warns (`docs/future/0125`); a self-targeted seat refuses before the bind;
   close reason `door_closed`; the relay gate is the dialing seat's.
 
@@ -179,3 +195,13 @@ launch-defaults config bullets).**
 - Revocation on the fleet is an ATTRIBUTED close: the key holder's
   `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
   reason, asserted before the held upstream releases.
+
+**Windows seats in the tenant (gortyn/phase-8; full text: invariants.md's
+key-holding seat and launch-defaults config bullets; `results/M8.5-real-fleet.md`).**
+- A Windows seat dials AND serves `proxenos/agent/1`: the upstream is the
+  OpenSSH agent's pipe, admitted only when its OWNER is `LocalSystem` or the
+  daemon's own SID, else `upstream_unavailable` before any frame; the HCS
+  sandbox tier still has no agent door (refused typed).
+- Windows seats keep LAN `:22`, key-only, beside the mesh (decision 9 as
+  re-amended): the scanner gate exempts an `expect=open` seat's exposure only,
+  never an inconclusive leg.

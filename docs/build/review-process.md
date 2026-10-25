@@ -52,7 +52,8 @@ claim made in prose, a pin cited only as a suite (plan-template §Evidence).
 **The caps are soft, for a MAJOR only** (operator, 2026-10-09). Locally: two
 loops by default; a further round needs a named reason — a MAJOR, including
 one a fix introduced — and the operator's go-ahead. On the PR: the first
-pass plus ONE `delta`; a further `delta` needs a MAJOR from the last review
+pass plus ONE `delta` (TWO on a close, record or version-bump PR: operator,
+2026-10-23); a further `delta` needs a MAJOR from the last review
 (or one a fix introduced), written as the reason in the `/review` request
 comment. Never for minors or polish. Past the cap, the local pre-check
 replaces review. An "incomplete" run writes no `reviewed=` marker, so the

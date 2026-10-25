@@ -1,0 +1,83 @@
+## arm F 2026-10-21T21:22:08Z sysctl=1
+proxd pid=27908 label=unconfined exe=/home/proxenos/.local/share/proxenos/bin/proxd
+c1a0dec0-de00-4000-8000-000000000002 claude-code native_vm
+5049c0de-0000-4000-8000-000000000001 pi native_vm
+4f43c0de-0000-4000-8000-000000000001 opencode native_vm
+launch pi recipe 5049c0de-0000-4000-8000-000000000001 (default tier)
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "pi"
+    ],
+    "exec_capability_id": "28a08e6e-8e93-4ba8-a6a5-4f999d10f880",
+    "kind": "native_linux_vm",
+    "lifecycle_capability_id": "41be9658-f26c-4f7f-9e94-b53a58a90de8",
+    "network_policy_capability_id": "fa31b03d-98dc-4838-97a7-e13ad6ff5697",
+    "sandbox_id": "5855199b-b9cb-4fa2-bbc1-a66eb3452c3d",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIHdhcm4gZGVwcmVjYXRlZCBub2RlLWRvbWV4Y2VwdGlvbkAxLjAuMDogVXNlIHlvdXIgcGxhdGZvcm0ncyBuYXRpdmUgRE9NRXhjZXB0aW9uIGluc3RlYWQKbnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMi4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjIuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4yLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDE0MCBwYWNrYWdlcyBpbiA1cwoKMTggcGFja2FnZXMgYXJlIGxvb2tpbmcgZm9yIGZ1bmRpbmcKICBydW4gYG5wbSBmdW5kYCBmb3IgZGV0YWlscwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5545
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "uname -r; id; cat /proc/1/cgroup | head -2; mount | grep -E \" / | /harness \" ; echo exec-ok"
+      ],
+      "ended_ns": 1792617736002043739,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1792617735978120808,
+      "stderr_base64": "",
+      "stdout_base64": "Ni42Ljg3CnVpZD0wKHJvb3QpIGdpZD0wKHJvb3QpIGdyb3Vwcz0wKHJvb3QpCjA6Oi8KL2Rldi92ZGEgb24gLyB0eXBlIGV4dDQgKHJvLHJlbGF0aW1lKQovZGV2L3ZkYiBvbiAvaGFybmVzcyB0eXBlIGV4dDQgKHJ3LG5vc3VpZCxub2RldixyZWxhdGltZSxlcnJvcnM9cmVtb3VudC1ybyxjb21taXQ9MSkKZXhlYy1vawo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 19
+    }
+  ]
+}
+launch-exit=0
+2026-10-21T21:20:58.311961Z  INFO proxd: resolved node identity node=proxenos-apparmor
+2026-10-21T21:21:00.384643Z  INFO proxd: Firecracker guest image unpacked hash=51b30724f0c64823bc8f4edb31a325a3a51d4656b6e530cc4ab9ed3c4ac482f2
+Error: backend doctor probe failed; check that the keychain (macOS), Secret Service (Linux/WSL), or Credential Manager (Windows; needs a DPAPI-capable session, not a key-based SSH logon) is reachable, or set PROXENOS_SKIP_BACKEND_DOCTOR=1 if intentional
+    1: backend unavailable: DBus error: The name org.freedesktop.secrets was not provided by any .service files
+2026-10-21T21:21:13.791701Z  INFO proxd: resolved node identity node=proxenos-apparmor
+2026-10-21T21:21:13.846049Z  INFO proxd: Firecracker guest image up-to-date
+2026-10-21T21:21:13.852388Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-10-21T21:21:13.857210Z  INFO proxd: native sandbox backend reconcile complete probed=0 orphaned_terminated=0
+2026-10-21T21:21:15.957138Z  INFO proxenos_sandbox::backend::host_posture: native-Linux container tier: off unless enabled — the container tier is opt-in: set `allow_container = true` under `[sandbox]` in the daemon's `<state_dir>/config.toml` and restart proxd; `proxenos-doctor sandbox` reports this host's container prerequisites container_tier="off (opt-in)"
+2026-10-21T21:21:15.957172Z  INFO proxenos_sandbox::backend::fc_shares: raised RLIMIT_NOFILE for the 9p share plane soft_before=Some(1024) soft_after=262144 hard=Some(524288) budget=131136
+2026-10-21T21:21:15.959390Z  INFO proxd: firecracker (micro-VM) tier OFFERED; reconcile complete probed=0 orphaned_terminated=0
+2026-10-21T21:22:08.542061Z  INFO proxenos_sandbox::ssh_plumbing: sandbox ssh plumbing prepared (ssh_config stanza + derived known_hosts) sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d ordinary=0 pins=0 destinations=["registry.npmjs.org", "github.com"]
+2026-10-21T21:22:08.543749Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.543645898 [anonymous-instance:main] Running Firecracker v1.16.2 sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.543959Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.543871342 [anonymous-instance:main] Listening on API socket ("/home/proxenos/.local/share/proxenos/fc/5855199b-b9cb-4fa2-bbc1-a66eb3452c3d/api.sock"). sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.544140Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.544076341 [anonymous-instance:fc_api] API server started. sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.574700Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.574625002 [anonymous-instance:fc_api] The API server received a Put request on "/machine-config" with body "{\"mem_size_mib\":4096,\"vcpu_count\":2}". sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.574834Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.574727494 [anonymous-instance:fc_api] The request was executed successfully. Status code: 204 No Content. sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.575168Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.575109161 [anonymous-instance:fc_api] The API server received a Put request on "/boot-source" with body "{\"boot_args\":\"proxenos.sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d proxenos.nonce=d5c55f5216a9d96f51662823c2cc33c0eaf46139303249d88864f22046cfd920 proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init proxenos.pids_max=4096 proxenos.env.0=OPENAI_BASE_URL=http://127.0.0.1:52002/v1 proxenos.env.1=OPENAI_API_KEY=proxenos-keyless-local proxenos.env.2=OPENAI_MODEL=proxenos/default proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=NODE_USE_ENV_PROXY=1 proxenos.env.15=YARN_HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.16=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.env.17=PROXENOS_LANDLOCK_RO_PATHS=/ proxenos.env.18=PROXENOS_LANDLOCK_RW_PATHS=/workspace:/harness:/run/proxenos:/tmp proxenos.tmpfs.0=/workspace:1073741824 proxenos.disk.0=/dev/vdb:/harness:new:eca2e6c4-6251-4a6f-b773-0abc28f31731:d378826b-ba5f-40cf-a052-e8f59c676179 proxenos.tmpfs.1=/run/proxenos:16793600 proxenos.tmpfs.2=/tmp:2147483648\",\"kernel_image_path\":\"/home/proxenos/.local/share/proxenos/firecracker-guest/vmlinux\"}". sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.575330Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.575230209 [anonymous-instance:fc_api] The request was executed successfully. Status code: 204 No Content. sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+2026-10-21T21:22:08.575709Z  INFO proxenos_sandbox::backend::firecracker: guest console: 2026-10-21T21:22:08.575625013 [anonymous-instance:fc_api] The API server received a Put request on "/drives/rootfs" with body "{\"drive_id\":\"rootfs\",\"is_read_only\":true,\"is_root_device\":true,\"path_on_host\":\"/home/proxenos/.local/share/proxenos/firecracker-guest/rootdisk.ext4\"}". sandbox_id=5855199b-b9cb-4fa2-bbc1-a66eb3452c3d
+--- userns visible during F?
+lrwxrwxrwx 1 proxenos proxenos 0 Oct 21 21:22 /proc/27908/ns/user -> user:[4026531837]
+fc pid 28119 ns=user:[4026531837] label=unconfined
+init ns=user:[4026531837]
+denials-total=0
+On a Linux or Windows VM-floor (`virtualized`) recipe, `--workspace` is OPTIONAL (omit it for VM-private tmpfs scratch, supply it to share the directory in) and `--harness` is REFUSED: that role is always VM-private there (byzantion/9.5, 9.10). Everywhere else — the Linux container tier, macOS (either tier), Windows `container` — `--workspace` is required when the recipe declares it, and an omitted `--harness` uses the recipe's harness folder, which proxd creates on first launch and keeps: `~/.proxenos/recipes/<recipe id>/harness` (`%LOCALAPPDATA%\proxenos-recipes\<recipe id>\harness` on Windows), kept across edits of the recipe. One sandbox at a time uses it on this daemon; `--harness` with a folder outside that collection is the override. Any path inside the collection other than the recipe's own harness folder, or one CONTAINING the collection (such as `~` as the workspace), is refused.
+      --tier <TIER>
+          Isolation tier the registered recipe requests (byzantion/8.3). `virtualized` (the default, release-readiness T7f) requests the VM floor, the seeded defaults' posture: on Linux it requires the Firecracker micro-VM tier (the workspace is guest tmpfs scratch unless `--workspace` supplies a host path at launch, and the harness always is — byzantion/9.5, so an `--interactive` subscription login lasts one launch). `container` is the platform's default primitive — on Linux the youki container, which is opt-in (`[sandbox] allow_container` in the daemon's config.toml) and refused `unavailable` at launch without it. On macOS/Windows the platform sandbox is already a VM, so both values run the same VM there; on Windows `virtualized` makes the harness VM scratch (an `--interactive` login lasts one launch) while `container` binds the recipe's managed harness folder
+
+          Possible values:
+--
+          Broker the operator's SSH agent into this recipe's sandbox (every Unix tier since gortyn/3.3: container, Firecracker, AVF)
+
+      --agent-forward <DEVICE_UUID>
