@@ -11,7 +11,7 @@
 
 **[04](./04-the-fleet-gate-runs-a-cached-entrypoint.md)** the fleet gate's live suites run a cached image's entrypoint — Owed · limitation · cost.
 
-**[05](./05-the-per-exec-wall-time-is-not-enforced.md)** the per-exec wall time is not enforced — Owed · defect · medium · cost.
+**[05](./05-the-per-exec-wall-time-is-not-enforced.md)** the per-exec wall time is not enforced — Fixed · defect · medium · cost. Fixed: 437f1f5f (2026-10-20) — `ControlHost::exec_in`, the one exec site on every backend, races the exit frame against `ExecCommand.wall_time` (zero disables it); at the deadline it stops that exec with SIGTERM then SIGKILL, waiting up to `EXEC_STOP_GRACE` (5 s) after each, releases the caller with `TerminationReason::WallClockExceeded` and no exit code, and emits one `sandbox.exec_failed{reason: "wall_clock"}`; the entrypoint now signals a per-exec process group, and the sandbox-wide arm is `kill(-1)` plus the entrypoint; deviation: the T7g kickoff's `exec_id = 0` signal path was dropped for the per-exec stop (operator ruling, design A, 2026-10-19), and an undelivered request is a wall-clock report, not an error; pinned by the live arm `exec_wall_clock::assert_per_exec_wall_clock` on each tier, red with the host deadline spliced out (non-author verifiers, AVF and odin's container and Firecracker arms), measured at cad77539 on AVF, container, Firecracker and HCS (T7g, `results/T7g.jsonl`); residuals: owed release-readiness/t7/08 and t7/04.
 
 **[06](./06-the-micro-vm-tier-refuses-read-only-binds.md)** the micro-VM tier refuses read-only binds — Owed · limitation · later-phase.
 
