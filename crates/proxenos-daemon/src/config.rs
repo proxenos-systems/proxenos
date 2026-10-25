@@ -1509,10 +1509,10 @@ mod tests {
     #[test]
     fn beta_ring_seat_template_parses() {
         let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/beta");
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(
-            docs.join("seat-config.toml"),
+        let dir = state_dir();
+        std::fs::write(
             dir.path().join("config.toml"),
+            std::fs::read(docs.join("seat-config.toml")).unwrap(),
         )
         .unwrap();
         let mesh = load(dir.path())
