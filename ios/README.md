@@ -190,7 +190,7 @@ Paste its output into the commit body.
 
 The base ref is the script's **first argument**. A branch that lands in an
 integration branch passes that branch (`ios/tools/assert-bounded-egress.sh
-origin/release-readiness/beta`); an environment variable named `BASE_REF` is
+origin/release-readiness/beta-2`); an environment variable named `BASE_REF` is
 ignored, and the run silently compares against `main`.
 
 Any edit to checks 4 or 5 runs the harness too:

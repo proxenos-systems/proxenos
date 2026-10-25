@@ -557,7 +557,7 @@ pinned its issuer.
   fixture trees. Check 3 diffs the SIGNING_FILES against
   `git merge-base HEAD main` (`:200-211`); on a shallow checkout, or on a
   branch carrying 0130, it would read FAIL forever. Sub-PRs into
-  `release-readiness/beta` run the script with that branch as its base
+  `release-readiness/beta-2` run the script with that branch as its base
   (the base ref is the script's first argument, default `main`, `:34`).
   The beta → main merge carries ONE enumerated expected-FAIL list: 0130's
   constant. T3's reviewed copy is not on it: T3 lands on `main` first and
@@ -700,7 +700,7 @@ voucher expires. The clear stays for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
-`release-readiness/beta` head the record pins, taken after that branch
+`release-readiness/beta-2` head the record pins, taken after that branch
 merges `main` with T3 pass 1 in, so the phone signs 0130's 90-day certs and
 the membership line shows their `not_after` (the operator's ruling,
 2026-10-09; W3 waits for that merge); beside the old app if the ids differ.
@@ -1279,9 +1279,11 @@ neither is an artificial predecessor of W2. W3's cert deadline still applies.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
 stacked PRs), except three integration branches that take sub-PRs as MERGE
-commits: `release-readiness/beta` (R1–R6), `gortyn/phase-7` and
-`gortyn/phase-8`. The **dedicated coordinator** creates them from fetched
-`origin/main`, remote-ref first, and is their sole integration writer.
+commits: `release-readiness/beta-2` (R1–R6; it replaced
+`release-readiness/beta` on 2026-10-25 under the signed-commits ruleset,
+owed t9/22), `gortyn/phase-7` and `gortyn/phase-8`. The **dedicated
+coordinator** creates them from fetched `origin/main`, remote-ref first,
+and is their sole integration writer.
 Builders use separate worktrees/branches and READY sub-PRs. An empty base
 branch cannot open a PR: immediately after the first sub-PR produces a
 diff, the coordinator opens the integration PR DRAFT and obtains every

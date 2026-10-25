@@ -60,7 +60,7 @@ Expect `49.13.74.86`. **Undo:** delete the record.
 
 ### A2. Build the image on the host
 
-Build it from a pushed, CI-green `release-readiness/beta` head, and record the
+Build it from a pushed, CI-green `release-readiness/beta-2` head, and record the
 sha (`<sha>` below). The Dockerfile copies only the paths below, and `.dockerignore` allows
 only these.
 

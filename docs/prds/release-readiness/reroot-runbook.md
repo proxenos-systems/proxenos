@@ -72,7 +72,7 @@ execute before the sitting; check it live and record what you saw.
 | | **W2 — test mesh (rehearsal)** | **W3 — house** |
 |---|---|---|
 | Old root | the iPad's test root | the production phone root on the personal-team app, fingerprint `9ed016bec53df028` |
-| New root | a scratch root in the development-signed beta app on the iPad (README §W2 step 3) | the PBC production app on the house phone, built from the pinned `release-readiness/beta` head (§2) |
+| New root | a scratch root in the development-signed beta app on the iPad (README §W2 step 3) | the PBC production app on the house phone, built from the pinned `release-readiness/beta-2` head (§2) |
 | Seats | frigg (Linux), fulla (macOS), saga (Windows) — [`tools/fleet/test-mesh.md`](../../../tools/fleet/test-mesh.md) | mac-dev (macOS, selfhost), odin-dev (Linux, selfhost), mjolnir (Windows, task `proxenos-seat`) |
 | Non-daemon members | none | agora (fsn1's coordinator key), pub (`coord-publish`) |
 | Relay | the beta relay, named in the ceremony's relay set | fsn1 only — the installed ceiling (B4 §3). Name no other relay unless `dump_members`/tag 98 shows it live |
@@ -89,7 +89,7 @@ voucher check, §10) apply only once the beta relay is in its ceiling.
 
 - [ ] W2's **cutover-readiness PASS** is recorded (README §W2). [W2: W1 done,
       R1–R4 integrated and green on the beta branch.]
-- [ ] The PBC app build: a pushed, CI-green `release-readiness/beta` head,
+- [ ] The PBC app build: a pushed, CI-green `release-readiness/beta-2` head,
       taken after that branch merges `main` with T3 pass 1 in, so the phone
       signs 0130's 90-day certs and the membership line shows `not_after`.
       Record its SHA as `$PIN`. Install it beside the old app iff W1

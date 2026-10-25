@@ -51,7 +51,7 @@
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 #   The base ref is the FIRST ARGUMENT, never an environment variable: a
 #   sub-PR into an integration branch passes that branch (for example
-#   origin/release-readiness/beta), or check 3 compares against main.
+#   origin/release-readiness/beta-2), or check 3 compares against main.
 
 set -euo pipefail
 
