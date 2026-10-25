@@ -469,6 +469,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
             entry.timestamp,
             entry.sequence,
             agent_approval,
+            cap.expires_at,
         ))
     }
 

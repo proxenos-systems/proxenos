@@ -43,6 +43,7 @@ use time::OffsetDateTime;
 ///     checked_at: OffsetDateTime::UNIX_EPOCH,
 ///     audit_sequence: 0,
 ///     agent_approval: Some(AgentApproval::Prompt),
+///     expires_at: None,
 /// };
 /// ```
 #[derive(Debug, Clone)]
@@ -53,6 +54,8 @@ pub struct CapabilityCheckPass {
     /// The approval rung of the HELD grant this check judged, when it is a
     /// tag-28 `AgentBrokering` grant (gortyn/phase-6, O2).
     pub(crate) agent_approval: Option<AgentApproval>,
+    /// The judged row's expiry (owed/release-readiness/t13/04).
+    pub(crate) expires_at: Option<OffsetDateTime>,
 }
 
 impl CapabilityCheckPass {
@@ -87,6 +90,15 @@ impl CapabilityCheckPass {
         self.agent_approval
     }
 
+    /// The expiry of the capability row this check judged, `None` for one
+    /// that never expires (owed/release-readiness/t13/04). It authorizes
+    /// nothing: a holder that outlives the check (a live egress tunnel) learns
+    /// when its authority lapses from the same read that judged it, never
+    /// from a later `get()`.
+    pub fn expires_at(&self) -> Option<OffsetDateTime> {
+        self.expires_at
+    }
+
     /// Crate-internal constructor used by the engine after a successful
     /// check. Not exposed to consumers. (Allowed-dead-code in 2.1
     /// because the engine that calls it ships in milestone 2.4.)
@@ -96,12 +108,14 @@ impl CapabilityCheckPass {
         checked_at: OffsetDateTime,
         audit_sequence: u64,
         agent_approval: Option<AgentApproval>,
+        expires_at: Option<OffsetDateTime>,
     ) -> Self {
         Self {
             capability_id,
             checked_at,
             audit_sequence,
             agent_approval,
+            expires_at,
         }
     }
 }

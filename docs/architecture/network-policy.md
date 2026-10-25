@@ -185,8 +185,22 @@ Every connection runs the same sequence; the audit log records the whole arc:
      host key that does not verify (a mismatch, a pin removed since the
      pre-check, a store fault). The admitted seat stream is dropped before
      the splice.
+   - **The tunnel re-judges its authority for its whole life**
+     (`owed/release-readiness/t13/04`). The connection subscribes to the
+     capability engine's revocation generation before row 6. Once the
+     generation moves (any revocation in the daemon) or the wall clock
+     passes the earliest expiry of the capabilities rows 6 and 6a judged, it
+     runs rows 6 and 6a again through `check`. A refusal records
+     `capability.denied` (`revoked` / `expired` / ...) and ends the
+     connection as an unclean close. A pass changes nothing.
+   - A refusal that lands during the upstream open, before the `200`, answers
+     **`403 Forbidden` after the `allowed` row**, with an unclean zero-byte
+     close and no `network.connection_denied` row; the sandbox writes
+     nothing upstream. A refusal after the `200` cuts the live tunnel, its
+     close recording zero bytes (`owed/release-readiness/t13/13`).
 9. **`network.connection_closed`** — bytes uploaded/downloaded, duration, and a
-   `clean_close` flag, at teardown (including the 502 path).
+   `clean_close` flag, at teardown (including the 502 path, the post-`allowed`
+   403 and a cut).
 
 ## The policy type and its lattice
 

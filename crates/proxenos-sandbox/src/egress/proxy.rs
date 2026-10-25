@@ -218,7 +218,7 @@ pub(super) async fn serve<S>(
     // 6. Per-connection capability re-check (catches revoke/expiry/
     //    attenuation since sandbox-create — never cached, per Principle
     //    16).
-    if let Some(reason) = network_policy_refusal(
+    let policy_expiry = match network_policy_check(
         proxy,
         sandbox_id,
         &reg,
@@ -226,35 +226,39 @@ pub(super) async fn serve<S>(
     )
     .await
     {
-        warn_if_revoked(
-            proxy,
-            &reg,
-            sandbox_id,
-            RevokedGrant::NetworkPolicy,
-            reg.capability_id,
-            reason,
-        )
-        .await;
-        emit_denied(
-            proxy,
-            sandbox_id,
-            &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            reason,
-            started_wall,
-        )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+        Ok(expiry) => expiry,
+        Err(reason) => {
+            warn_if_revoked(
+                proxy,
+                &reg,
+                sandbox_id,
+                RevokedGrant::NetworkPolicy,
+                reg.capability_id,
+                reason,
+            )
+            .await;
+            emit_denied(
+                proxy,
+                sandbox_id,
+                &reg,
+                &target.host,
+                target.port,
+                protocol,
+                &event_id,
+                reason,
+                started_wall,
+            )
+            .await;
+            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+            return;
+        }
+    };
 
     // 6a. gortyn/5.3 P5-2b: a `.mesh` request re-checks the pre-issued
     //     `SshDial` too, for EXACTLY this seat — refused before step 7.
-    if let Some(seat) = &seat
-        && let Some(reason) = ssh_dial_refusal(
+    let dial_expiry = match &seat {
+        None => None,
+        Some(seat) => match ssh_dial_check(
             proxy,
             sandbox_id,
             &reg,
@@ -262,25 +266,30 @@ pub(super) async fn serve<S>(
             format!("egress CONNECT {seat}.mesh:22 (ssh dial)"),
         )
         .await
-    {
-        if let Some(dial) = reg.ssh_dial_capability_id {
-            warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason).await;
-        }
-        emit_denied(
-            proxy,
-            sandbox_id,
-            &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            reason,
-            started_wall,
-        )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+        {
+            Ok(expiry) => expiry,
+            Err(reason) => {
+                if let Some(dial) = reg.ssh_dial_capability_id {
+                    warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason)
+                        .await;
+                }
+                emit_denied(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    started_wall,
+                )
+                .await;
+                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+                return;
+            }
+        },
+    };
 
     // 6b–6e. gortyn/5.3 P5-2c, P5-7: the `.mesh` branch's LOCAL rungs — the
     //     seam unset, the seat's own device, an unpinned seat (or a pin-store
@@ -311,21 +320,10 @@ pub(super) async fn serve<S>(
         },
     };
 
-    let Some(expires_at) = tunnel_expiry(proxy, &reg, seat.is_some()).await else {
-        emit_denied(
-            proxy,
-            sandbox_id,
-            &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            "internal",
-            started_wall,
-        )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
+    // The earliest expiry among the rows 6 and 6a judged.
+    let expires_at = match (policy_expiry, dial_expiry) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
     };
     let judge = Rejudge {
         seat: seat.as_deref(),
@@ -625,10 +623,14 @@ struct TunnelRefusal {
 }
 
 /// The longest the expiry wait sleeps before it reads the wall clock again.
-/// `check` judges expiry by the wall clock, but tokio's timer does not advance
-/// while the host is suspended, so one sleep computed at admission could
-/// outlive a suspend by its whole length. A wake costs no read: only a wall
-/// clock past the expiry runs `check`.
+/// `check` judges expiry by the wall clock, but tokio's timer runs on
+/// `Instant`, which does not advance while the host is suspended on macOS
+/// (`CLOCK_UPTIME_RAW`) or Linux (`CLOCK_MONOTONIC`); the daemon's resume
+/// detector relies on that gap (`proxenos-daemon`'s `host_clock`). There, one
+/// sleep computed at admission could outlive a suspend by its whole length.
+/// Windows' `Instant` counts sleep (`docs/future/0154`), so there the slices
+/// are only redundant. A wake costs no read: only a wall clock past the expiry
+/// runs `check`.
 const EXPIRY_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Resolves only on a refusal: waits for a revocation or the expiry, then
@@ -679,8 +681,8 @@ async fn recheck(
     reg: &RegisteredPolicy,
     seat: Option<&str>,
 ) -> Option<TunnelRefusal> {
-    if let Some(reason) =
-        network_policy_refusal(proxy, sandbox_id, reg, "egress tunnel re-check".to_owned()).await
+    if let Err(reason) =
+        network_policy_check(proxy, sandbox_id, reg, "egress tunnel re-check".to_owned()).await
     {
         return Some(TunnelRefusal {
             grant: RevokedGrant::NetworkPolicy,
@@ -689,14 +691,15 @@ async fn recheck(
         });
     }
     let seat = seat?;
-    let reason = ssh_dial_refusal(
+    let reason = ssh_dial_check(
         proxy,
         sandbox_id,
         reg,
         seat,
         format!("egress tunnel re-check {seat}.mesh:22 (ssh dial)"),
     )
-    .await?;
+    .await
+    .err()?;
     // Row 6a refuses with no `SshDial` registered only before a splice, so
     // the id is present here.
     Some(TunnelRefusal {
@@ -704,26 +707,6 @@ async fn recheck(
         capability: reg.ssh_dial_capability_id.unwrap_or(reg.capability_id),
         reason,
     })
-}
-
-/// The earliest expiry among the capabilities a tunnel holds, read once at
-/// admission: `Some(None)` when none expires. `None` when a row cannot be
-/// read, which refuses the CONNECT (`internal`) rather than guessing.
-async fn tunnel_expiry(
-    proxy: &EgressProxy,
-    reg: &RegisteredPolicy,
-    mesh: bool,
-) -> Option<Option<OffsetDateTime>> {
-    let dial = reg.ssh_dial_capability_id.filter(|_| mesh);
-    let mut earliest: Option<OffsetDateTime> = None;
-    for id in std::iter::once(reg.capability_id).chain(dial) {
-        let cap = proxy.capabilities.get(id).await.ok().flatten()?;
-        earliest = match (earliest, cap.expires_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-    }
-    Some(earliest)
 }
 
 /// Row 5 for a `.mesh` host (gortyn/5.1 P5-2a; the Codex review's Q4): the
@@ -809,13 +792,14 @@ async fn warn_if_revoked(
 }
 
 /// Row 6: the registered `NetworkPolicy`, re-checked per CONNECT and on a
-/// live tunnel's re-judge. `None` admits; `Some(reason)` refuses.
-async fn network_policy_refusal(
+/// live tunnel's re-judge. `Ok` admits, with the judged row's expiry (the
+/// pass's, never a later read); `Err(reason)` refuses.
+async fn network_policy_check(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
     operation_summary: String,
-) -> Option<&'static str> {
+) -> Result<Option<OffsetDateTime>, &'static str> {
     let ctx = CheckContext {
         calling_task: None,
         calling_session: Some(reg.session),
@@ -830,13 +814,14 @@ async fn network_policy_refusal(
             ctx,
         )
         .await
-        .err()
-        .map(|e| denial_reason(&e))
+        .map(|pass| pass.expires_at())
+        .map_err(|e| denial_reason(&e))
 }
 
 /// Row 6a (gortyn/5.3 P5-2b): the registry-held `SshDial`, re-checked per
 /// CONNECT like the `NetworkPolicy` beside it, so a revocation refuses the
-/// next CONNECT. `None` admits; `Some(reason)` refuses.
+/// next CONNECT. `Ok` admits, with the judged row's expiry; `Err(reason)`
+/// refuses.
 ///
 /// The required value is EXACTLY `SshDial{[seat]}`, never empty: the empty
 /// set is the lattice bottom, which every `SshDial` covers, so an empty
@@ -846,15 +831,15 @@ async fn network_policy_refusal(
 /// registry, minted by `recipe_launch` for this sandbox's owner — never from
 /// the client. No id registered is the policy disagreeing with the
 /// capabilities: the policy declares a seat that nothing authorizes dialing.
-async fn ssh_dial_refusal(
+async fn ssh_dial_check(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
     seat: &str,
     operation_summary: String,
-) -> Option<&'static str> {
+) -> Result<Option<OffsetDateTime>, &'static str> {
     let Some(dial) = reg.ssh_dial_capability_id else {
-        return Some("policy_disagrees_with_capability");
+        return Err("policy_disagrees_with_capability");
     };
     let ctx = CheckContext {
         calling_task: None,
@@ -869,8 +854,8 @@ async fn ssh_dial_refusal(
         .capabilities
         .check(dial, &required, ctx)
         .await
-        .err()
-        .map(|e| denial_reason(&e))
+        .map(|pass| pass.expires_at())
+        .map_err(|e| denial_reason(&e))
 }
 
 /// Read the request head up to and including the terminating

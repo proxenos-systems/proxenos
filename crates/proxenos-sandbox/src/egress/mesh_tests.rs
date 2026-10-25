@@ -1248,6 +1248,7 @@ async fn a_live_tunnel_is_cut_when_its_network_policy_expires() {
 async fn a_revoke_during_the_dial_refuses_before_the_200() {
     let rig = rig(true).await;
     let a = arm(&rig, None).await;
+    let idle = free_inflight(&rig);
     let release = rig.seam.hold_dials();
     let (mut client, server) = tokio::io::duplex(64 * 1024);
     let permit = rig.proxy.try_acquire_connection().unwrap();
@@ -1292,8 +1293,20 @@ async fn a_revoke_during_the_dial_refuses_before_the_200() {
         .unwrap();
     assert_eq!(n, 0, "nothing reached the seat");
     assert_eq!(capability_denials(&rig, a.sandbox).await, ["revoked"]);
-    assert!(!closes(&rig, a.sandbox).await[0].clean_close);
+    // The post-`allowed` refusal's row set: allowed, then one unclean
+    // close, and no `network.connection_denied` (the decision was made).
+    assert_eq!(
+        rows(&rig, "network.connection_allowed", a.sandbox)
+            .await
+            .len(),
+        1
+    );
+    assert!(denial_reasons(&rig, a.sandbox).await.is_empty());
+    let closed = closes(&rig, a.sandbox).await;
+    assert_eq!(closed.len(), 1);
+    assert!(!closed[0].clean_close);
     assert_eq!(free_slots(&rig, a.sandbox).await, MESH_STREAM_LIMIT);
+    assert_eq!(free_inflight(&rig), idle, "the permit is back");
 }
 
 /// The cascade reaches a held DESCENDANT: revoking the parent of the
