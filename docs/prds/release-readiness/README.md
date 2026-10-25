@@ -1852,6 +1852,12 @@ registered in `results/evidence-registry.json`.)*
     `owed/release-readiness/t7/04`); a process that left its exec's group
     (`setsid`) is out of the per-exec stop's reach, though the sandbox-wide
     signal reaches it.
+  - **Status.** Moved to Fixed in `7bbb40a7` (#758), citing the #690 merge
+    `437f1f5f`, on the operator's ruling of 2026-10-25 (rr-t7-05-1). That
+    ruling sets the fate the record left to the close triage, and
+    supersedes the record's note "The owed item t7/05's Status stays Owed;
+    its fate is the close triage's"; `results/T7g.jsonl` itself is
+    unchanged.
 
 *Close texts (2026-10-20, release-readiness/T7f — the referenced form, as
 T9's block above: the item below is indexed by `results/T7f.jsonl`,
