@@ -1036,8 +1036,8 @@ S2's proposed fix.
     can become admissible later. The ratified remaining-life form and its
     approved qualification are in the [T8 PRD](../prds/release-readiness/t8-free-relay-tier.md)
     §D8; this older 31-day proposal does not govern that build.
-    (Since 2026-10-11 the signer mints 90-day certs, so a 31-day cap would
-    refuse every new cert.)
+    (A phone build carrying `future/0130`'s 2026-10-11 change mints 90-day
+    certs, so a 31-day cap would refuse every cert it signs.)
 
 **The residual risks**
 - **a. No cross-mesh isolation at the relay.**
@@ -1078,14 +1078,15 @@ S2's proposed fix.
   - Who keeps access: a removed device, an older cert of a current device, or
     a thief of a seat's transport key.
   - For how long: until that cert's `not_after`. The signer's default
-    lifetime is 90 days (30 before 2026-10-11; `defaultValiditySeconds`,
+    lifetime is 90 days from a phone build carrying `future/0130`'s
+    2026-10-11 change, 30 before it (`defaultValiditySeconds`,
     `ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`); the last
     ceremony (epoch 31, 2026-10-22) minted 30-day certs
     (`docs/prds/gortyn/results/M8-fleet-ops.md`). Since release-readiness
     T8.3 (2026-10-21), every verifier refuses a cert with more than 90 days
     plus one day of remaining life (`MEMBER_CERT_MAX_REMAINING_LIFE_SECS` +
-    `MEMBER_CERT_CLOCK_SKEW_SECS`, `crates/proxenos-mesh-cert/src/lib.rs`)
-    (`future/0130`; open finding #19).
+    `MEMBER_CERT_CLOCK_SKEW_SECS` in `crates/proxenos-mesh-cert/src/lib.rs`;
+    `future/0130`; open finding #19).
   - What they can do meanwhile: use the mesh's free allowance, and possibly
     get the mesh blocked.
   - Confidentiality stays at the seats.
