@@ -28,7 +28,8 @@
 //!   VMs — so `reconcile_at_startup` identity-checks each surviving
 //!   row's `fc_<pid>_<starttime>` handle (the PID-reuse guard) and
 //!   `killpg`s matching groups before the shared orphan body runs.
-//!   Kills are always group-scoped, never a raw `kill(pid)`.
+//!   Its kills are group-scoped, never a raw `kill(pid)`; `destroy`
+//!   signals the VMM through the pidfd it took at spawn.
 //! - **The supervisor owns the child** and gets a REAL exit signal
 //!   (`wait()`), racing the wall-clock — see
 //!   `super::fc_supervisor_task`.
@@ -61,7 +62,7 @@ use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use crate::backend::native_linux::DESTROY_KILL_BOUND;
-use crate::backend::supervisor_task::{read_proc_stat, wait_for_death};
+use crate::backend::supervisor_task::read_proc_stat;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
@@ -79,6 +80,7 @@ use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -301,10 +303,12 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
         .map(|stat| stat.starttime)
 }
 
-/// Send SIGKILL to a whole process group, preserving the syscall result. The ONLY kill
-/// primitive this backend uses — never a raw `kill(pid)` (the youki
-/// idiom, applied to the VMM process; ledger 8). Safe rustix wrapper,
-/// no `unsafe`.
+/// Send SIGKILL to a whole process group, preserving the syscall result. The
+/// kill primitive of every site that owns the un-`wait()`ed child (the
+/// wall-clock arm, the create rollbacks) and of reconcile — never a raw
+/// `kill(pid)` (the youki idiom, applied to the VMM process; ledger 8).
+/// `destroy` signals through the VMM's pidfd instead (R16). Safe rustix
+/// wrapper, no `unsafe`.
 pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
     let pid = rustix::process::Pid::from_raw(pgid).ok_or(rustix::io::Errno::INVAL)?;
     rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
@@ -316,9 +320,13 @@ pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
 /// Being process-GROUP-scoped is not on its own a PID-reuse guard: a
 /// recycled PID that has since become a group leader (a shell, a
 /// daemon, another VMM spawn) is signalled along with its whole group.
-/// Every kill in this backend therefore goes through the same
-/// identity check reconcile has always used — `/proc/<pid>/stat`
-/// field 22 equal to the value recorded at spawn.
+/// Reconcile, which has no child and no pidfd for a daemon-restart
+/// survivor, therefore checks `/proc/<pid>/stat` field 22 against the
+/// value recorded at spawn first. The check and the signal are two
+/// calls, so a PID reused between them is still signalled
+/// (`owed/release-readiness/t11/02`). `destroy` holds a pidfd instead
+/// and never comes here; the wall-clock arm and the create rollbacks
+/// own the un-`wait()`ed child, whose PID cannot be reused.
 pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> bool {
     if !handle.identity_matches() {
         tracing::warn!(
@@ -344,14 +352,18 @@ pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> boo
 /// owned by the supervisor task, which must `wait()` it — see
 /// `super::fc_supervisor_task`).
 pub(super) struct ActiveVm {
-    /// The VMM's identity handle — `pid` (== its process group;
-    /// spawned `process_group(0)`) plus the `/proc` start-time that
-    /// distinguishes it from a recycled PID. `destroy` signals through
-    /// [`killpg_if_identity_matches`], never the bare pid: the
-    /// supervisor owns the `Child` and `wait()`s it, so by the time
-    /// `destroy` runs the PID may already have been reaped and reused
-    /// (R16).
+    /// The VMM's persisted identity handle — `pid` (== its process
+    /// group; spawned `process_group(0)`) plus the `/proc` start-time
+    /// reconcile checks. `destroy` never signals or observes by it.
     handle: FcHandle,
+    /// A pidfd for the VMM, opened at spawn while proxd still owned the
+    /// un-`wait()`ed child. `destroy` signals and observes death through
+    /// it, never the bare pid: the supervisor owns the `Child` and reaps
+    /// it ungated, so by the time `destroy` runs the PID may already
+    /// have been reaped and reused (R16), while a pidfd names that one
+    /// process for its whole life. An `Arc` so `destroy` can use it after
+    /// releasing the map lock; the descriptor closes with the last clone.
+    pidfd: Arc<OwnedFd>,
     /// Allocated guest CID.
     cid: u32,
     /// Coordinates the wall-clock supervisor vs. `destroy()`.
@@ -1071,6 +1083,25 @@ impl FirecrackerBackend {
             starttime: read_proc_starttime(pid).unwrap_or_default(),
         };
         spawn_console_drainers(&mut child, sandbox_id);
+        // Open the pidfd now, while the child is ours and not yet
+        // `wait()`ed: its PID cannot have been reaped, so the pidfd names
+        // this VMM and no other process (R16). Without one `destroy` could
+        // not signal safely, so create fails rather than run unkillable.
+        let pidfd = match rustix::process::Pid::from_raw(pid)
+            .ok_or(rustix::io::Errno::SRCH)
+            .and_then(|pid| rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::NONBLOCK))
+        {
+            Ok(fd) => Arc::new(fd),
+            Err(error) => {
+                rollback(Some(pgid)).await;
+                let _ = child.wait().await;
+                let err =
+                    SandboxError::Backend(format!("pidfd_open for the firecracker VMM: {error}"));
+                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                    .await;
+                return Err(err);
+            }
+        };
 
         // byzantion/8.4 (PRD ledgers 9 + 14): place the VMM in its
         // per-sandbox cgroup BEFORE InstanceStart, so every guest
@@ -1387,6 +1418,7 @@ impl FirecrackerBackend {
             sandbox_id,
             ActiveVm {
                 handle,
+                pidfd,
                 cid,
                 gate,
                 supervisor,
@@ -1507,15 +1539,15 @@ impl FirecrackerBackend {
     }
 
     /// Destroy a Firecracker sandbox: the AVF sequence, with two
-    /// deliberate differences — the kill is `killpg(SIGKILL)` (an
-    /// external process group, not an in-process VM handle), and the
+    /// deliberate differences — the kill is a SIGKILL through the VMM's
+    /// pidfd (an external process, not an in-process VM handle), and the
     /// supervisor task is NOT aborted (it must survive to `wait()`
     /// the corpse so no zombie outlives the sequence).
     ///
     /// The row is closed only on an observation (future/0088), under
     /// the gate with the entry still present:
     ///
-    /// - the handle no longer identifies its process ⇒ the VMM is
+    /// - the pidfd refuses the signal with `ESRCH` ⇒ the VMM is
     ///   already reaped and the supervisor is heading for this gate
     ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
     ///   future/0087 loser shape: the supervisor writes the row from
@@ -1524,12 +1556,13 @@ impl FirecrackerBackend {
     ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
     ///   ACTIVE row for a sub-100 ms window; it converges without
     ///   operator action.
-    /// - a match ⇒ `killpg(SIGKILL)`, `destroy_signalled`, then
-    ///   `wait_for_death` (a zombie counts: the supervisor reaps):
-    ///   dead ⇒ claim + `Killed { 9 }`; alive at the bound ⇒ `Err`, no
-    ///   claim, entry intact — the retry is the ordinary call, and if
-    ///   the VMM dies later the supervisor records `Killed { 9 }` from
-    ///   the hint.
+    /// - otherwise ⇒ `destroy_signalled` if the signal was sent, then
+    ///   the pidfd's readability within `DESTROY_KILL_BOUND` (it fires
+    ///   on exit, so a zombie counts: the supervisor reaps): dead ⇒
+    ///   claim + `Killed { 9 }`; alive at the bound, or no observation
+    ///   ⇒ `Err`, no claim, entry intact — the retry is the ordinary
+    ///   call, and if the VMM dies later the supervisor records
+    ///   `Killed { 9 }` from the hint.
     /// - dead, claimed and released, but the terminal-row write fails ⇒
     ///   `Err` that says so; the row stays ACTIVE with no entry, a retried
     ///   destroy returns `Ok(())` without closing it, and the next start's
@@ -1598,7 +1631,7 @@ impl FirecrackerBackend {
             self.control.flush_harness_image(sandbox_id).await;
         }
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
-        let handle = {
+        let (pid, pidfd) = {
             let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
                 return Ok(false);
@@ -1606,29 +1639,45 @@ impl FirecrackerBackend {
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(false);
             }
-            if !current.handle.identity_matches_checked().map_err(|error| {
-                SandboxError::Backend(format!(
-                    "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM identity: {error}"
-                ))
-            })? {
+            (current.handle.pid, Arc::clone(&current.pidfd))
+        };
+
+        // Signal and observe through the pidfd, never the bare pid (R16):
+        // the supervisor reaps ungated, and once it has, the PID may name
+        // another process, while the pidfd still names only this VMM. It
+        // signals the process, not its group; the group is the VMM alone
+        // (no jailer, a single-process VMM; the live
+        // `live_boot_handshake_exec_and_mac_stack` counts it on a real VMM).
+        let kill = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::KILL);
+        match kill {
+            Ok(()) => gate.destroy_signalled.store(true, Ordering::Release),
+            Err(rustix::io::Errno::SRCH) => {
+                // A pidfd refuses a signal only once its process is
+                // reaped; a zombie still takes it (and is observed dead
+                // below).
                 tracing::info!(
                     sandbox_id = %sandbox_id,
-                    pid = current.handle.pid,
-                    "destroy: VMM already reaped (handle no longer identifies its process); \
+                    pid,
+                    "destroy: VMM already reaped (its pidfd refuses the signal); \
                      the supervisor records the exit"
                 );
                 return Ok(false);
             }
-            current.handle
-        };
-
-        // Identity held under the gate: signal the group (never the bare
-        // pid — R16), then OBSERVE before claiming anything.
-        let kill = killpg_sigkill(handle.pid);
-        if kill.is_ok() {
-            gate.destroy_signalled.store(true, Ordering::Release);
+            Err(_) => {}
         }
-        if !wait_for_death(handle.pid, DESTROY_KILL_BOUND).await.map_err(|error| {
+        // OBSERVE before claiming anything: a pidfd turns readable when its
+        // process exits, zombie or reaped. No observation is never death.
+        let observed =
+            match tokio::io::unix::AsyncFd::with_interest(pidfd, tokio::io::Interest::READABLE) {
+                Ok(watch) => match tokio::time::timeout(DESTROY_KILL_BOUND, watch.readable()).await
+                {
+                    Ok(Ok(_exited)) => Ok(true),
+                    Ok(Err(error)) => Err(error),
+                    Err(_elapsed) => Ok(false),
+                },
+                Err(error) => Err(error),
+            };
+        if !observed.map_err(|error| {
             SandboxError::Backend(format!(
                 "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM death: {error}"
             ))
@@ -1639,7 +1688,7 @@ impl FirecrackerBackend {
             };
             tracing::warn!(
                 sandbox_id = %sandbox_id,
-                pid = handle.pid,
+                pid,
                 %signal_detail,
                 "destroy: unconfirmed; the VMM is still alive at the bound — \
                  the sandbox stays ACTIVE with its entry intact; retry destroy"
@@ -1647,7 +1696,7 @@ impl FirecrackerBackend {
             return Err(SandboxError::Backend(format!(
                 "destroy unconfirmed for sandbox {sandbox_id}: {signal_detail}; VMM {} still \
                  alive after {}s",
-                handle.pid,
+                pid,
                 DESTROY_KILL_BOUND.as_secs()
             )));
         }
@@ -2127,9 +2176,30 @@ mod tests {
         pid: i32,
         gate: Arc<ExitGate>,
         dir: PathBuf,
+        /// The entry's descriptor, held weakly: dead once every clone has
+        /// dropped, i.e. the descriptor is closed.
+        pidfd: std::sync::Weak<OwnedFd>,
     }
 
     impl DestroyFixture {
+        /// Swap the entry's pidfd for `fd` (a reaped process's pidfd, or a
+        /// descriptor that is no pidfd at all).
+        async fn replace_pidfd(&mut self, fd: OwnedFd) {
+            let fd = Arc::new(fd);
+            self.pidfd = Arc::downgrade(&fd);
+            self.backend
+                .active_vms
+                .write()
+                .await
+                .get_mut(&self.id)
+                .unwrap()
+                .pidfd = fd;
+        }
+
+        fn pidfd_closed(&self) -> bool {
+            self.pidfd.strong_count() == 0
+        }
+
         async fn reason(&self) -> Option<TerminationReason> {
             self.backend
                 .store
@@ -2204,6 +2274,10 @@ mod tests {
             );
             assert!(!self.backend.active_vms.read().await.contains_key(&self.id));
             assert!(!self.dir.exists());
+            assert!(
+                self.pidfd_closed(),
+                "the supervisor's walk-back closes the pidfd"
+            );
         }
     }
 
@@ -2312,9 +2386,9 @@ mod tests {
         }
     }
 
-    /// A real child and real exit supervisor, with persisted lifecycle rows.
-    /// A non-group-leader child makes killpg(pid) fail with ESRCH while alive.
-    async fn destroy_fixture(group_leader: bool) -> DestroyFixture {
+    /// A real child (its own group leader, like the VMM) and real exit
+    /// supervisor, with persisted lifecycle rows and the child's pidfd.
+    async fn destroy_fixture() -> DestroyFixture {
         let BackendRig {
             backend,
             tmp,
@@ -2323,16 +2397,21 @@ mod tests {
             session,
         } = backend_rig().await;
         let mut command = tokio::process::Command::new("sleep");
-        command.arg("30").kill_on_drop(true);
-        if group_leader {
-            command.process_group(0);
-        }
+        command.arg("30").kill_on_drop(true).process_group(0);
         let child = command.spawn().unwrap();
         let pid = child.id().unwrap() as i32;
         let handle = FcHandle {
             pid,
             starttime: read_proc_starttime(pid).unwrap(),
         };
+        let pidfd = Arc::new(
+            rustix::process::pidfd_open(
+                rustix::process::Pid::from_raw(pid).unwrap(),
+                rustix::process::PidfdFlags::NONBLOCK,
+            )
+            .unwrap(),
+        );
+        let weak_pidfd = Arc::downgrade(&pidfd);
         let sandbox_id = SandboxId(Uuid::new_v4());
         use crate::spec::ResourceLimits;
 
@@ -2402,6 +2481,7 @@ mod tests {
             sandbox_id,
             ActiveVm {
                 handle,
+                pidfd,
                 cid: 42,
                 gate: gate.clone(),
                 supervisor,
@@ -2423,6 +2503,7 @@ mod tests {
             pid,
             gate,
             dir,
+            pidfd: weak_pidfd,
         }
     }
 
@@ -2571,11 +2652,16 @@ mod tests {
         check_placement_failure(false).await;
     }
 
+    /// A signal the kernel refuses, with the process alive at the bound: the
+    /// unconfirmed path. (The name predates the pidfd, which signals the
+    /// process, not the group.) A pipe's read end stands in for the pidfd:
+    /// `pidfd_send_signal` refuses it with `EBADF`, and with its write end
+    /// held it never turns readable, so destroy waits out the bound.
     #[tokio::test]
     async fn failed_group_kill_does_not_label_a_later_exit_as_destroyed() {
-        let mut fixture = destroy_fixture(false).await;
-        let pid = rustix::process::Pid::from_raw(fixture.pid).unwrap();
-        assert_ne!(rustix::process::getpgid(Some(pid)).unwrap(), pid);
+        let mut fixture = destroy_fixture().await;
+        let (read_end, _write_end) = rustix::pipe::pipe().unwrap();
+        fixture.replace_pidfd(read_end).await;
         let result = fixture
             .backend
             .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
@@ -2585,12 +2671,16 @@ mod tests {
             "{result:?}"
         );
         fixture.assert_active().await;
+        assert!(
+            !fixture.pidfd_closed(),
+            "an unconfirmed destroy keeps the descriptor for its retry"
+        );
         fixture.finish_with_external_sigkill().await;
     }
 
     #[tokio::test]
     async fn successful_group_kill_sets_the_hint_and_records_one_destroy() {
-        let mut fixture = destroy_fixture(true).await;
+        let mut fixture = destroy_fixture().await;
         fixture
             .backend
             .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
@@ -2611,6 +2701,110 @@ mod tests {
                 .await
                 .contains_key(&fixture.id)
         );
+        assert!(
+            fixture.pidfd_closed(),
+            "a confirmed destroy closes the pidfd"
+        );
+    }
+
+    /// owed/release-readiness/t11/01: destroy signals and observes death
+    /// through the pidfd, never the handle's pid. The handle names a live
+    /// decoy group leader with ITS start time — the shape a PID reused
+    /// after the old identity check and before its `killpg` had — while
+    /// the pidfd names the fixture's VMM stand-in.
+    ///
+    /// Discrimination: signalling `killpg(handle.pid)` kills the decoy and
+    /// leaves the stand-in alive (unconfirmed at the bound); observing
+    /// `wait_for_death(handle.pid)` sees the decoy alive (unconfirmed).
+    #[tokio::test]
+    async fn destroy_signals_and_observes_the_pidfd_not_a_recycled_pid() {
+        let mut fixture = destroy_fixture().await;
+        let mut decoy = std::process::Command::new("sleep");
+        std::os::unix::process::CommandExt::process_group(decoy.arg("30"), 0);
+        let mut decoy = decoy.spawn().unwrap();
+        let decoy_pid = decoy.id() as i32;
+        fixture
+            .backend
+            .active_vms
+            .write()
+            .await
+            .get_mut(&fixture.id)
+            .unwrap()
+            .handle = FcHandle {
+            pid: decoy_pid,
+            starttime: read_proc_starttime(decoy_pid).unwrap(),
+        };
+
+        let result = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await;
+        let decoy_alive = super::super::supervisor_task::pid_alive(decoy_pid).unwrap();
+        let _ = decoy.kill();
+        let _ = decoy.wait();
+        result.expect("the pidfd's process is killed and observed dead");
+        assert!(decoy_alive, "the process at the handle's pid was signalled");
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+        assert!(fixture.pidfd_closed());
+    }
+
+    /// The kernel behaviour destroy's `ESRCH` arm rests on: a pidfd takes a
+    /// signal while its process is a zombie and refuses it with `ESRCH`
+    /// once the process is reaped — it never reaches a process that reused
+    /// the PID.
+    #[test]
+    fn a_reaped_pidfd_refuses_the_signal_and_a_zombie_takes_it() {
+        use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id() as i32;
+        let pidfd = pidfd_open(Pid::from_raw(pid).unwrap(), PidfdFlags::NONBLOCK).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while read_proc_stat(pid)
+            .unwrap()
+            .is_some_and(|stat| stat.state != b'Z')
+        {
+            assert!(std::time::Instant::now() < deadline, "child never exited");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(pidfd_send_signal(&pidfd, Signal::KILL), Ok(()));
+        child.wait().unwrap();
+        assert_eq!(
+            pidfd_send_signal(&pidfd, Signal::KILL),
+            Err(rustix::io::Errno::SRCH)
+        );
+    }
+
+    /// A VMM the supervisor already reaped: its pidfd refuses the signal with
+    /// `ESRCH`, so destroy returns `Ok` WITHOUT claiming (the future/0087
+    /// loser shape) and signals nothing. The entry's pidfd is a really reaped
+    /// process's; the fixture's stand-in, never signalled, then exits and the
+    /// supervisor records it.
+    ///
+    /// Discrimination: with `ESRCH` taken as a failed signal, destroy observes
+    /// the reaped pidfd readable and claims the row as `Killed`.
+    #[tokio::test]
+    async fn destroy_of_a_reaped_vmm_leaves_the_row_to_the_supervisor() {
+        let mut fixture = destroy_fixture().await;
+        let mut reaped = std::process::Command::new("true").spawn().unwrap();
+        let reaped_pidfd = rustix::process::pidfd_open(
+            rustix::process::Pid::from_raw(reaped.id() as i32).unwrap(),
+            rustix::process::PidfdFlags::NONBLOCK,
+        )
+        .unwrap();
+        reaped.wait().unwrap();
+        fixture.replace_pidfd(reaped_pidfd).await;
+        fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await
+            .expect("an already-reaped VMM is the supervisor's to record");
+        fixture.assert_active().await;
+        assert!(super::super::supervisor_task::pid_alive(fixture.pid).unwrap());
+        fixture.finish_with_external_sigkill().await;
     }
 
     /// #607 delta D2 / future/0238, Firecracker: a terminal-row write that
@@ -2624,7 +2818,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_row_write_after_an_observed_vmm_death_says_so() {
         use tracing::instrument::WithSubscriber as _;
-        let mut fixture = destroy_fixture(true).await;
+        let mut fixture = destroy_fixture().await;
         crate::test_support::refuse_sandbox_row_updates(fixture.backend.store.pool_for_test())
             .await;
         let events = Arc::new(crate::test_support::SandboxEvents::for_target(
@@ -2671,25 +2865,28 @@ mod tests {
         assert!(fixture.terminal_events().await.is_empty());
     }
 
+    /// No observation is never death: a pidfd the reactor cannot watch
+    /// keeps the entry and the observer, and claims nothing. A regular file
+    /// stands in — epoll refuses it (`EPERM`), and `pidfd_send_signal`
+    /// refuses it too, so no hint is set.
+    ///
+    /// Discrimination: with the watch error taken as an exit, destroy claims
+    /// the row as `Killed`.
     #[tokio::test]
     async fn destroy_unavailable_vmm_identity_keeps_the_entry_and_observer() {
-        if std::env::var_os("NEXTEST").is_none() {
-            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
-            return;
-        }
-        let mut fixture = destroy_fixture(true).await;
-        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let mut fixture = destroy_fixture().await;
+        let file = std::fs::File::create(fixture.dir.join("not-a-pidfd")).unwrap();
+        fixture.replace_pidfd(file.into()).await;
         let result = fixture
             .backend
             .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
             .await;
-        drop(hogs);
-        drop(restore);
         assert!(
-            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("could not observe VMM identity")),
+            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("could not observe VMM death")),
             "{result:?}"
         );
         fixture.assert_active().await;
+        assert!(!fixture.pidfd_closed());
         fixture.finish_with_external_sigkill().await;
     }
 
@@ -2930,12 +3127,12 @@ mod tests {
         assert_eq!(read_proc_starttime(0), None);
     }
 
-    /// R16 (repo-correctness hardening): `destroy` signals the VMM's
-    /// process group through `killpg_if_identity_matches`, which
-    /// refuses a handle whose `/proc` start-time no longer matches.
-    /// The supervisor owns the `Child` and `wait()`s it, so by the
-    /// time `destroy` runs the PID may already have been reaped and
-    /// reused by an unrelated process-group leader.
+    /// R16 (repo-correctness hardening): reconcile signals a surviving
+    /// VMM's process group through `killpg_if_identity_matches`, which
+    /// refuses a handle whose `/proc` start-time no longer matches: by
+    /// then the PID may have been reaped and reused by an unrelated
+    /// process-group leader. (`destroy` used it too until
+    /// owed/release-readiness/t11/01 moved it to a pidfd.)
     ///
     /// Both arms are driven against a real child in its OWN process
     /// group, so the stale arm proves no signal was delivered (the

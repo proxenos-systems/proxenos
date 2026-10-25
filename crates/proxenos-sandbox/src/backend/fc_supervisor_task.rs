@@ -11,7 +11,7 @@
 //!    process this task owns, so `child.wait()` races the wall-clock
 //!    sleep directly — no 100 ms state poll. `wait()` also REAPS the
 //!    child, which is why the task (not `destroy()`) owns the
-//!    [`tokio::process::Child`]: `destroy()` signals via `killpg` and
+//!    [`tokio::process::Child`]: `destroy()` signals via its pidfd and
 //!    this task's `wait()` collects the corpse, so no zombie outlives
 //!    the sequence. The Child is spawned `kill_on_drop(false)` —
 //!    S5's orphan-survival premise (a VMM must outlive a crashed
@@ -274,7 +274,7 @@ async fn run(mut ctx: Context) {
                 // kernel cannot have reaped the PID, and it therefore cannot
                 // have been recycled. `destroy` has no such ownership — the
                 // supervisor may already have reaped the corpse — which is why
-                // it goes through `killpg_if_identity_matches`.
+                // it signals through the VMM's pidfd instead.
                 let _ = super::firecracker::killpg_sigkill(ctx.pgid);
             }
         }
@@ -284,7 +284,7 @@ async fn run(mut ctx: Context) {
         // runs in THIS daemon) has no bound, and the gate is what every
         // concurrent `destroy()` blocks on. The spontaneous-exit arm
         // already reaps ungated in the `select!` above, which is exactly
-        // the case `killpg_if_identity_matches` exists to make safe; this
+        // the case destroy's pidfd exists to make safe; this
         // makes the wall-clock arm match it rather than trading a bounded
         // race for an unbounded stall.
         let _ = ctx.child.wait().await;
