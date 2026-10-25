@@ -210,31 +210,32 @@ REVISIT order.
 - ADR 0034 — its body says "Status stays Draft" under an Accepted
   header. This one is an Amend text fix.
 
-**Found in passing (checked 2026-10-25; a wording gap, not a violation):**
-CLAUDE.md's checklist headline says "kills are ALWAYS cgroup-scoped AND the
-cgroup is identity-checked". Its full text in `invariants.md` writes that
-rule for the `native_linux` container reconcile, and writes Firecracker's
-reconcile separately: identity-checked `killpg`, then orphan. That is
-byzantion/phase-8 ledger 8 (`phase-8-firecracker-microvm.md`), which chose
-a process-group kill over a per-VM cgroup kill. The code matches the full
-text. Every Firecracker kill signals the process group
+**Found in passing (checked 2026-10-25; a wording gap, and a narrow window
+in the code):** CLAUDE.md's checklist headline says "kills are ALWAYS
+cgroup-scoped AND the cgroup is identity-checked". Its full text in
+`invariants.md` writes that rule for the `native_linux` container
+reconcile, and writes Firecracker's reconcile separately: identity-checked
+`killpg`, then orphan. That is byzantion/phase-8 ledger 8
+(`phase-8-firecracker-microvm.md`), which chose a process-group kill over a
+per-VM cgroup kill. Every Firecracker kill signals the process group
 (`crates/proxenos-sandbox/src/backend/firecracker.rs`, `killpg_sigkill`).
-Reconcile and `destroy` first check the start time recorded at spawn
-(reconcile through `killpg_if_identity_matches`, `destroy` through the same
-check before its own kill). The calls without that check hold the
-child before it is reaped, so its PID cannot have been recycled. No owed
-item is filed. The proposal is an Amend text that narrows the headline to
-the native-Linux reconcile and names Firecracker's identity-checked
-`killpg`. Two code comments overstate the check in the same way:
+The create-rollback and wall-clock kills hold the child before it is
+reaped, so its PID cannot have been recycled. `destroy` and reconcile check
+the start time recorded at spawn and then signal, as two separate steps.
+For `destroy`, the supervisor's spontaneous-exit arm can reap the child
+without the gate between them (`fc_supervisor_task.rs:222-223`, and its
+comment at :286). So a PID recycled in that window could be signalled.
+That is
+[`owed/release-readiness/t11/01`](owed/t11/01-firecracker-destroy-check-then-kill.md),
+which also covers reconcile. Two code comments claim more than this:
 `firecracker.rs:318-320` ("Every kill in this backend therefore goes
-through the same identity check") and `fc_supervisor_task.rs:273-277`
-(which says `destroy` goes through `killpg_if_identity_matches`). The real
-shape: `destroy` runs `identity_matches_checked` and then a bare
-`killpg_sigkill`, and the create-rollback and supervisor kills are
-unchecked because they hold the un-reaped child. Correcting both comments
-rides the same ruling as the headline. CLAUDE.md is normative, so the
-operator rules the wording.
-Ruling: —
+through the same identity check") and `firecracker.rs:1625` ("Identity
+held under the gate"). `fc_supervisor_task.rs:273-277` names the wrong
+function for `destroy`. The proposal is an Amend text that narrows the
+headline to the native-Linux reconcile and names Firecracker's
+identity-checked `killpg`. The comment corrections ride the same ruling,
+or the owed item's fix. CLAUDE.md is normative, so the operator rules the
+wording. Ruling: —
 
 Any deferral T11 itself turns up is an owed item under
 `docs/prds/release-readiness/owed/t11/`, never a new `future/`.

@@ -105,17 +105,21 @@ whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the 
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
 re-issues the standing grants. gortyn/phase-8's records for mjolnir did not
-wait for W3. They took dedicated signings on 2026-10-15 and 2026-10-22
-(epochs 30 and 31), and Q6b was re-ruled on 2026-10-21 to that shape
-(`docs/prds/gortyn/results/M8-fleet-ops.md`). Records (a) and (b) run to
-2026-12-20, so they are among the standing grants signing 2 re-issues.
-Records (c) and (d) lapse on 2026-10-29, before W3. The 2026-10-22 signing
-also carried gortyn/7.5's two YubiKey allowances. The reason the YubiKey
-allowance was to wait past W3 no longer holds: gortyn/phase-7's phone copy
-edit is on `main` (the allowance copy names no factor,
-`ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift`), so a W3 build from a beta
-branch that has merged `main` carries it. Whether signing 2 re-issues those
-allowances under the new root is open, for the operator. W3 must come before tester
+wait for W3. They took the dedicated signing Q6b names (§T6), on
+2026-10-15 and 2026-10-22 (epochs 30 and 31,
+`docs/prds/gortyn/results/M8-fleet-ops.md` §The records). Records (a) and
+(b) run to 2026-12-20, so they are among the standing grants signing 2
+re-issues. Records (c) and (d) lapse on 2026-10-29, before W3; (d) is the
+ssh-admission on odin-dev that (c)'s leg needs, which decision 11 did not
+list (the same record). The 2026-10-22 signing also carried gortyn/7.5's
+two YubiKey allowances. The reason the YubiKey allowance was to wait past
+W3 no longer holds. gortyn/phase-7's phone copy edit is in the tree: since
+gortyn/7.1 the allowance row says "by any factor enrolled there"
+(`ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:541-560`). So a W3 build
+from a beta branch that has merged `main` carries it. Signing 2 re-issues
+those allowances under the new root if they are still needed, and the
+re-root may overwrite the YubiKeys' PIV contents (operator, 2026-10-25).
+W3 must come before tester
 onboarding and any new house Touch ID enrollment. W2 may upload and install
 an **operator-only beta TestFlight build on a scratch root** to measure H2;
 that rehearsal does not open Gate BETA. The personal Developer ID stays
@@ -264,9 +268,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 - 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
   certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
-  D − 8: W3 starts no later than 2026-11-06). Those dates were computed from
-  the epoch-30 certs. The rule is D − 8, and §Dating gives the current
-  dates.
+  D − 8: W3 starts no later than 2026-11-06).
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -700,8 +702,8 @@ composes the genesis epoch (R4's new-root path) for every running member,
 **mjolnir included**; the phone approves after the words are checked at each
 seat. **Signing 2:** the first grant set under the new root, new grant ids: the
 re-issued standing grants (K_U, and gortyn/phase-8's records (a) and (b),
-first signed 2026-10-15); gortyn/7.5's YubiKey allowances only if the
-operator rules them in (§The re-root). Verify **both signed artifacts offline before installing either
+first signed 2026-10-15), and gortyn/7.5's YubiKey allowances if they are
+still needed (§The re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop with the service
 manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats;
