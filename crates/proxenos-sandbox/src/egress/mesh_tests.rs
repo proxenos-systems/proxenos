@@ -1229,7 +1229,10 @@ async fn a_revoke_elsewhere_leaves_a_live_tunnel_up() {
 async fn a_live_tunnel_is_cut_when_its_network_policy_expires() {
     let rig = rig(true).await;
     let port = echo_server().await;
-    let expires = OffsetDateTime::now_utc() + time::Duration::milliseconds(500);
+    // Long enough that arming and the CONNECT finish first on a slow runner
+    // (500 ms was not, on the Windows lane: the CONNECT itself was refused
+    // `expired`), short enough to stay inside `PATIENCE`.
+    let expires = OffsetDateTime::now_utc() + time::Duration::seconds(3);
     let a = arm_with(&rig, Some(port), &[SEAT], Some(expires)).await;
     let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
     assert!(status.contains("200"), "{status}");
