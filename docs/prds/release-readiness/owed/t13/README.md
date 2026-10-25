@@ -9,7 +9,7 @@
 
 **[03](./03-a-dead-clients-session-waits-on-its-in-flight-exec.md)** a dead client's session waits on its in-flight exec — Owed · defect · moderate · cost.
 
-**[04](./04-a-revoke-does-not-end-an-open-egress-tunnel.md)** a revoke does not end an open egress tunnel — Owed · defect · medium · cost.
+**[04](./04-a-revoke-does-not-end-an-open-egress-tunnel.md)** a revoke does not end an open egress tunnel — Fixed · defect · medium · cost. Fixed: 56818343, 99efad29 (2026-10-25) — every egress tunnel, TCP and `.mesh` on all four backends, now re-judges the authority it was admitted under for its whole life: the capability engine keeps a revocation generation (a `watch` counter) that both writers of `revoked_at` (`revoke`, `revoke_session_capabilities`) move after every store write, exposed as the new trait method `CapabilityEngine::revocations` (operator ruling, 2026-10-25); the proxy subscribes before the CONNECT's check, and on a move, or once the wall clock passes the earliest capability expiry, re-runs `check` on the `NetworkPolicy` and the seat's `SshDial`, cutting the tunnel on a refusal as an unclean `network.connection_closed` after the engine's `capability.denied` (`revoked` or `expired`) and the existing once-per-capability WARN, with no new kind, reason or field; deviations: the expiry arm is folded in (arbiter ruling); a move during the dial or connect is judged before the `200` (403); an expiry that cannot be read at admission refuses the CONNECT `internal`; the expiry wait sleeps in ≤ 1 s slices and re-reads the wall clock, because tokio's timer stops across a host suspend (assumed, not measured: an operator item); pinned by seven tests in `egress/mesh_tests.rs` (`a_live_tcp_tunnel_is_cut_when_its_network_policy_is_revoked`, `a_live_mesh_tunnel_is_cut_when_its_ssh_dial_is_revoked`, `a_session_close_cuts_tcp_and_mesh_tunnels`, `a_revoke_elsewhere_leaves_a_live_tunnel_up`, `a_live_tunnel_is_cut_when_its_network_policy_expires`, `a_revoke_during_the_dial_refuses_before_the_200`, `revoking_the_parent_of_the_held_capability_cuts_the_tunnel`) and `the_revocation_generation_moves_on_both_revoke_paths`, each red under a splice (the cut arm made `pending()`: 5 of 5; the bump a no-op: the 4 revoke-driven cuts and the engine test, with expiry green; the pre-200 re-check off: the dial test alone), the inflight permit and mesh slot asserted released on the cut; residuals: a cut tunnel records 0/0 bytes like the shutdown and copy-error closes (owed/release-readiness/t13/13); a cut closes the streams with FIN, not a reset, so bytes already handed to the kernel may still arrive; the subscribe-before-check order and constant-traffic fairness are argued, not tested; only the egress route is fixed: the host's tag-102 ssh door still checks once (owed/release-readiness/t13/14).
 
 **[05](./05-no-revisions-table-for-a-launched-recipes-values.md)** no revisions table for a launched recipe's values — Owed · deferred-feature · later-phase.
 
@@ -27,11 +27,11 @@
 
 **[12](./12-a-pre-move-ssh-connection-wedges-new-dials.md)** a pre-move ssh connection wedges new dials — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/13: unfiled -->
+**[13](./13-an-unclean-tunnel-close-records-zero-bytes.md)** an unclean tunnel close records zero bytes — Owed · defect · low · fix-optimization.
 
-<!-- owed/release-readiness/t13/14: unfiled -->
+**[14](./14-a-host-ssh-relay-outlives-a-revoke-from-another-session.md)** a host ssh relay outlives a revoke from another session — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/15: unfiled -->
+**[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/16: unfiled -->
 
