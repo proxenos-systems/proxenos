@@ -146,6 +146,16 @@ pub enum FirecrackerProbeError {
         /// The underlying spawn error.
         detail: String,
     },
+    /// The host cannot open or wait on a pidfd, which `destroy` signals and
+    /// observes the VMM through (owed/release-readiness/t11/01).
+    #[error(
+        "pidfd unavailable: {detail} (the micro-VM tier needs Linux 5.10 or later and a \
+         seccomp profile that allows pidfd_open and waitid)"
+    )]
+    Pidfd {
+        /// The failing call and its error.
+        detail: String,
+    },
     /// The binary runs but reports a version outside the pinned line.
     #[error(
         "firecracker version mismatch: `{path}` reports {found:?}, the pinned line is \
@@ -169,17 +179,18 @@ pub enum TierDecision {
     Absent(String),
 }
 
-/// The tier decision over the three startup checks. Pure, so every
+/// The tier decision over the four startup checks. Pure, so every
 /// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
-/// `/dev/kvm` opens read-write AND the pinned binary answers AND the
-/// embedded guest unpacked. Absence is never a silent container downgrade
-/// (ADR 0008: degraded hosts are observable).
+/// `/dev/kvm` opens read-write AND the pinned binary answers AND the host
+/// supports pidfds AND the embedded guest unpacked. Absence is never a
+/// silent container downgrade (ADR 0008: degraded hosts are observable).
 pub fn tier_decision(
     kvm: Result<(), FirecrackerProbeError>,
     binary: Result<(), FirecrackerProbeError>,
+    pidfd: Result<(), FirecrackerProbeError>,
     image_ready: bool,
 ) -> TierDecision {
-    let mut reasons: Vec<String> = [kvm.err(), binary.err()]
+    let mut reasons: Vec<String> = [kvm.err(), binary.err(), pidfd.err()]
         .into_iter()
         .flatten()
         .map(|e| e.to_string())
@@ -217,6 +228,30 @@ pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
         }
         Err(e) => Err(FirecrackerProbeError::Kvm {
             detail: e.to_string(),
+        }),
+    }
+}
+
+/// The host lets proxd open a non-blocking pidfd (`pidfd_open` with
+/// `PIDFD_NONBLOCK`, Linux 5.10, the flag spawn opens the VMM's with) and
+/// wait on one without reaping (`waitid(P_PIDFD)`, 5.4). `destroy` signals
+/// and observes the VMM only through its pidfd, so a host without them gets
+/// no tier, never VMs it cannot stop.
+pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
+    use rustix::process::{PidfdFlags, WaitId, WaitIdOptions, getpid, pidfd_open, waitid};
+    let pidfd =
+        pidfd_open(getpid(), PidfdFlags::NONBLOCK).map_err(|e| FirecrackerProbeError::Pidfd {
+            detail: format!("pidfd_open: {e}"),
+        })?;
+    // proxd is never its own child, so a kernel that knows `P_PIDFD`
+    // answers `ECHILD`; one that does not answers `EINVAL`.
+    match waitid(
+        WaitId::PidFd(std::os::fd::AsFd::as_fd(&pidfd)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    ) {
+        Ok(_) | Err(rustix::io::Errno::CHILD) => Ok(()),
+        Err(e) => Err(FirecrackerProbeError::Pidfd {
+            detail: format!("waitid(P_PIDFD): {e}"),
         }),
     }
 }
@@ -352,12 +387,11 @@ pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> boo
 /// owned by the supervisor task, which must `wait()` it — see
 /// `super::fc_supervisor_task`).
 pub(super) struct ActiveVm {
-    /// The VMM's identity handle — `pid` (== its process group; spawned
-    /// `process_group(0)`) plus the `/proc` start-time — as persisted in
-    /// the row's `backend_handle`, which is the copy reconcile checks.
-    /// `destroy` reads only its pid, for log lines; it never signals or
-    /// observes by it.
-    handle: FcHandle,
+    /// The VMM's PID (== its process group; spawned `process_group(0)`),
+    /// for log lines only: `destroy` never signals or observes by it.
+    /// Reconcile's identity check reads the row's persisted
+    /// `backend_handle`, never this entry.
+    pid: i32,
     /// A pidfd for the VMM, opened at spawn while proxd still owned the
     /// un-`wait()`ed child. `destroy` signals and observes death through
     /// it, never the bare pid: the supervisor owns the `Child` and reaps
@@ -1419,7 +1453,7 @@ impl FirecrackerBackend {
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
-                handle,
+                pid,
                 pidfd,
                 cid,
                 gate,
@@ -1549,6 +1583,10 @@ impl FirecrackerBackend {
     /// The row is closed only on an observation (future/0088), under
     /// the gate with the entry still present:
     ///
+    /// - a non-reaping `waitid` peek on the pidfd reports the VMM already
+    ///   exited (a zombie not yet reaped) or `ECHILD` (already reaped) ⇒
+    ///   `Ok` WITHOUT signalling or claiming: the supervisor classifies
+    ///   the real exit (the same loser shape as the `ESRCH` arm below).
     /// - the pidfd refuses the signal with `ESRCH` ⇒ the VMM is
     ///   already reaped and the supervisor is heading for this gate
     ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
@@ -1560,8 +1598,8 @@ impl FirecrackerBackend {
     ///   operator action.
     /// - otherwise ⇒ `destroy_signalled` if the signal was sent, then
     ///   the pidfd's readability within `DESTROY_KILL_BOUND` (it fires
-    ///   on exit, so a zombie counts: the supervisor reaps): dead ⇒
-    ///   claim + `Killed { 9 }`; alive at the bound, or no observation
+    ///   on exit, so a zombie made by this signal counts: the supervisor
+    ///   reaps): dead ⇒ claim + `Killed { 9 }`; alive at the bound, or no observation
     ///   ⇒ `Err`, no claim, entry intact — the retry is the ordinary
     ///   call, and if the VMM dies later the supervisor records
     ///   `Killed { 9 }` from the hint.
@@ -1598,9 +1636,9 @@ impl FirecrackerBackend {
 
     /// The gated close [`Self::destroy`] runs before its audit, shared with
     /// `create`'s rollback (future/0155). `Ok(true)` = this call observed the
-    /// VMM dead and closed the row; `Ok(false)` = no entry, or the VMM was
-    /// already reaped and the supervisor records the exit. `Err` is one of
-    /// two shapes:
+    /// VMM dead and closed the row; `Ok(false)` = no entry, or the VMM had
+    /// already exited (reaped or not) and the supervisor records the exit.
+    /// `Err` is one of two shapes:
     /// - **Unconfirmed** — nothing claimed or released, the entry and the
     ///   supervisor intact; a retry is the ordinary call;
     /// - **claimed, released, row write failed** — the row stays ACTIVE with
@@ -1641,7 +1679,7 @@ impl FirecrackerBackend {
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(false);
             }
-            (current.handle.pid, Arc::clone(&current.pidfd))
+            (current.pid, Arc::clone(&current.pidfd))
         };
 
         // Signal and observe through the pidfd, never the bare pid (R16):
@@ -1650,13 +1688,36 @@ impl FirecrackerBackend {
         // signals the process, not its group; the group is the VMM alone
         // (no jailer, a single-process VMM; the live
         // `live_boot_handshake_exec_and_mac_stack` counts it on a real VMM).
+        //
+        // A VMM that already exited on its own (a crash, a cgroup OOM kill)
+        // and is a zombie the supervisor has not reaped yet would still take
+        // the signal and read as dead, and destroy would record its own kill
+        // over the real exit. So first peek, without reaping: an exited or
+        // already-reaped VMM is the supervisor's to classify from its real
+        // status and OOM evidence. The peek only ever short-circuits on
+        // evidence of an exit; any other answer leaves the path below as is.
+        // An exit between the peek and the signal is still recorded as the
+        // kill (a residual of microseconds).
+        let peek = rustix::process::waitid(
+            rustix::process::WaitId::PidFd(std::os::fd::AsFd::as_fd(&*pidfd)),
+            rustix::process::WaitIdOptions::EXITED
+                | rustix::process::WaitIdOptions::NOHANG
+                | rustix::process::WaitIdOptions::NOWAIT,
+        );
+        if matches!(peek, Ok(Some(_)) | Err(rustix::io::Errno::CHILD)) {
+            tracing::info!(
+                sandbox_id = %sandbox_id,
+                pid,
+                "destroy: VMM already exited on its own; the supervisor records the exit"
+            );
+            return Ok(false);
+        }
         let kill = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::KILL);
         match kill {
             Ok(()) => gate.destroy_signalled.store(true, Ordering::Release),
             Err(rustix::io::Errno::SRCH) => {
                 // A pidfd refuses a signal only once its process is
-                // reaped; a zombie still takes it (and is observed dead
-                // below).
+                // reaped: here, reaped between the peek and the signal.
                 tracing::info!(
                     sandbox_id = %sandbox_id,
                     pid,
@@ -2088,25 +2149,31 @@ mod tests {
             path: PathBuf::from("/nonexistent/firecracker"),
             detail: "No such file or directory (os error 2)".into(),
         };
+        let pidfd_err = || FirecrackerProbeError::Pidfd {
+            detail: "pidfd_open: Function not implemented (os error 38)".into(),
+        };
         let kvm = kvm_err().to_string();
         let bin = bin_err().to_string();
+        let pidfd = pidfd_err().to_string();
         let img = EMPTY_GUEST_IMAGE_REASON;
         let absent = |s: String| TierDecision::Absent(s);
         // Literal expectations, row by row: the format is pinned here, not
         // re-derived from production code.
-        let rows: [(bool, bool, bool, TierDecision); 8] = [
-            (true, true, true, TierDecision::Offered),
-            (true, true, false, absent(img.to_string())),
-            (true, false, true, absent(bin.clone())),
+        let rows: [(bool, bool, bool, bool, TierDecision); 10] = [
+            (true, true, true, true, TierDecision::Offered),
+            (true, true, true, false, absent(img.to_string())),
+            (true, false, true, true, absent(bin.clone())),
             (
                 true,
                 false,
+                true,
                 false,
                 absent(format!("2 prerequisites missing: (1) {bin} | (2) {img}")),
             ),
-            (false, true, true, absent(kvm.clone())),
+            (false, true, true, true, absent(kvm.clone())),
             (
                 false,
+                true,
                 true,
                 false,
                 absent(format!("2 prerequisites missing: (1) {kvm} | (2) {img}")),
@@ -2115,24 +2182,37 @@ mod tests {
                 false,
                 false,
                 true,
+                true,
                 absent(format!("2 prerequisites missing: (1) {kvm} | (2) {bin}")),
             ),
             (
                 false,
                 false,
+                true,
                 false,
                 absent(format!(
                     "3 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {img}"
                 )),
             ),
+            (true, true, false, true, absent(pidfd.clone())),
+            (
+                false,
+                false,
+                false,
+                false,
+                absent(format!(
+                    "4 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {pidfd} | (4) {img}"
+                )),
+            ),
         ];
-        for (kvm_ok, bin_ok, image_ready, expected) in rows {
+        for (kvm_ok, bin_ok, pidfd_ok, image_ready, expected) in rows {
             let kvm_r = if kvm_ok { Ok(()) } else { Err(kvm_err()) };
             let bin_r = if bin_ok { Ok(()) } else { Err(bin_err()) };
+            let pidfd_r = if pidfd_ok { Ok(()) } else { Err(pidfd_err()) };
             assert_eq!(
-                tier_decision(kvm_r, bin_r, image_ready),
+                tier_decision(kvm_r, bin_r, pidfd_r, image_ready),
                 expected,
-                "kvm_ok={kvm_ok} bin_ok={bin_ok} image_ready={image_ready}"
+                "kvm_ok={kvm_ok} bin_ok={bin_ok} pidfd_ok={pidfd_ok} image_ready={image_ready}"
             );
         }
     }
@@ -2482,7 +2562,7 @@ mod tests {
         backend.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
-                handle,
+                pid,
                 pidfd,
                 cid: 42,
                 gate: gate.clone(),
@@ -2710,10 +2790,10 @@ mod tests {
     }
 
     /// owed/release-readiness/t11/01: destroy signals and observes death
-    /// through the pidfd, never the handle's pid. The handle names a live
-    /// decoy group leader with ITS start time — the shape a PID reused
-    /// after the old identity check and before its `killpg` had — while
-    /// the pidfd names the fixture's VMM stand-in.
+    /// through the pidfd, never the entry's pid. The entry's pid names a
+    /// live decoy group leader — the shape a PID reused after the old
+    /// identity check and before its `killpg` had — while the pidfd names
+    /// the fixture's VMM stand-in.
     ///
     /// Discrimination: signalling `killpg(handle.pid)` kills the decoy and
     /// leaves the stand-in alive (unconfirmed at the bound); observing
@@ -2732,10 +2812,7 @@ mod tests {
             .await
             .get_mut(&fixture.id)
             .unwrap()
-            .handle = FcHandle {
-            pid: decoy_pid,
-            starttime: read_proc_starttime(decoy_pid).unwrap(),
-        };
+            .pid = decoy_pid;
 
         let result = fixture
             .backend
@@ -2778,6 +2855,53 @@ mod tests {
             pidfd_send_signal(&pidfd, Signal::KILL),
             Err(rustix::io::Errno::SRCH)
         );
+    }
+
+    /// The probe passes on every host the Linux lanes run on (each kernel
+    /// is past 5.4), so a failing probe here means the probe is wrong, not
+    /// the host.
+    #[test]
+    fn probe_pidfd_passes_on_this_host() {
+        if let Err(e) = probe_pidfd() {
+            panic!("pidfd probe failed on a supported host: {e}");
+        }
+    }
+
+    /// owed/release-readiness/t11/01, #762 review: a VMM that exited on its
+    /// own and is still a zombie the supervisor has not reaped would take
+    /// the SIGKILL and read as dead. destroy must leave it to the
+    /// supervisor's real classification — no hint, no claim. The entry's
+    /// pidfd names a child the test holds exited but unreaped.
+    ///
+    /// Discrimination: without the non-reaping `waitid` peek, destroy
+    /// signals the zombie, sets the hint and claims the row as `Killed`.
+    #[tokio::test]
+    async fn destroy_of_an_exited_unreaped_vmm_leaves_the_row_to_the_supervisor() {
+        let mut fixture = destroy_fixture().await;
+        let mut exited = std::process::Command::new("true").spawn().unwrap();
+        let exited_pid = exited.id() as i32;
+        let exited_pidfd = rustix::process::pidfd_open(
+            rustix::process::Pid::from_raw(exited_pid).unwrap(),
+            rustix::process::PidfdFlags::NONBLOCK,
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while read_proc_stat(exited_pid)
+            .unwrap()
+            .is_some_and(|stat| stat.state != b'Z')
+        {
+            assert!(std::time::Instant::now() < deadline, "child never exited");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        fixture.replace_pidfd(exited_pidfd).await;
+        let result = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await;
+        exited.wait().unwrap();
+        result.expect("an exited VMM is the supervisor's to record");
+        fixture.assert_active().await;
+        fixture.finish_with_external_sigkill().await;
     }
 
     /// A VMM the supervisor already reaped: its pidfd refuses the signal with

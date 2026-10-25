@@ -35,6 +35,14 @@ low. It is the same window `destroy` had before t11/01.
 - The identity check runs only once per surviving row, at daemon start.
 - A mismatch, a dead PID or an unparseable handle goes straight to orphan,
   with no signal.
+- An unreadable `/proc/<pid>/stat` does the same. Reconcile calls
+  `FcHandle::identity_matches`, which folds the read error of
+  `identity_matches_checked` into "no match". So a survivor whose identity
+  could not be read is orphaned while it may still be running, rather than
+  being reported as unobserved. This is the fail-safe direction for the
+  signal, since no process is wrongly killed, but not for the VMM, which is
+  left running. Found by #762's review (the status comment's
+  `identity_matches_checked` finding).
 - byzantion/phase-8 ledger 8 and `invariants.md` §Sandboxing ("The
   Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan") describe the check and the signal as one guarantee. They are two
