@@ -18,12 +18,17 @@
 > cutover (§The beta ring and the cutover), the wave plan, and the hoisted
 > `future/` items (Appendix B). Phase-sized tracks get their own PRDs:
 > gortyn/phase-7 (YubiKey factor), gortyn/phase-8 (Windows fleet-SSH
-> parity), the free relay tier, and the desktop UX pass.
+> parity), the free relay tier, and the desktop UX pass. T11's decision
+> re-check also has its own PRD.
 > **Not in scope:** the `1.0.0` cut, which follows
 > [`docs/versioning.md`](../../versioning.md) and
 > [`v1.0/pre-1.0-release-readiness.md`](../v1.0/pre-1.0-release-readiness.md)
-> §1 (the first public release); the phone round-trip live factor channel
-> (operator ruling 2026-10-05: screenless factors only).
+> §1 (the first public release). §1's cut rule disagrees with its own
+> frozen-surface list and with `versioning.md` on whether the mesh formats
+> freeze at `1.0.0`, and T11's Ruling 0 settles that question
+> ([its PRD](t11-decision-recheck.md)). Also out of scope: the phone
+> round-trip live factor channel (operator ruling 2026-10-05: screenless
+> factors only).
 > **Related:** [`docs/release-engineering-followups.md`](../../release-engineering-followups.md)
 > (the pre-release blockers, item by item) ·
 > [`future/0057`](../../future/0057-entitlement-deployment-rings.md) (rings) ·
@@ -85,25 +90,38 @@ cutover is a **fleet re-root**:
 carries the certs re-mint at the current 30-day member-cert validity
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The gortyn/phase-8
 decision-11 signing on 2026-10-15 (epoch 30, grant seq 12) re-minted the certs
-again, so the next cert deadline is **D ≈ 2026-11-14** (`not_after`
-2026-11-14T21:43Z per that ceremony's output; the live value is read from
-`QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
-W3 starting no later than D − 8 ≈ 2026-11-06** (the go/no-go), a day before
-the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-07), so a
+again, and the shared gortyn/7.5 + gortyn/8.5 ceremony on 2026-10-22 (epoch
+31, grant seq 13) re-minted them once more, so the next cert deadline is
+**D ≈ 2026-11-21** (`not_after` 2026-11-21T20:12:09Z, read back at mac-dev
+and odin-dev after that ceremony, `docs/prds/gortyn/results/M8-fleet-ops.md`
+and its `transcripts/M8-ops/e31/post-checks-e31.txt`; the live value is read
+from `QueryMeshStatus`, IPC tag 98). The re-root is a **separate ceremony at
+W3 starting no later than D − 8 ≈ 2026-11-13** (the go/no-go), a day before
+the fleet's owed-by for the certs-only re-mint (D − 7 ≈ 2026-11-14), so a
 failed W3's rollback and the fallback re-mint still land inside that window
 (operator, 2026-10-18; §Rulings taken 2026-10-18), in two signings: a genesis
 epoch under the new root (a fresh phone signs epoch 1 and refuses any request
 whose installed epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
-re-issues the standing grants and — only if gortyn/8.0 has produced
-mjolnir's key before the manifest freeze (Q6b, §T6) — gortyn/phase-8's
-STANDING records for mjolnir (never an allowance; otherwise they take a
-dedicated signing after 8.2 + 8.4). The gortyn/phase-7 YubiKey allowance waits for a later grant
-signing: W3's phone build cannot carry gortyn/phase-7's copy edit, which
-reaches `main` in wave 4, after W3, and without it the phone's
-human-in-the-loop row reads "today: Touch ID at this seat", which would
-misdescribe a YubiKey seat to the approver. W3 must come before tester
+re-issues the standing grants. gortyn/phase-8's records for mjolnir did not
+wait for W3. They took dedicated signings, as Q6b allows. Q6b was ruled
+2026-10-12 with a dedicated-signing branch, then re-ruled 2026-10-21 so
+that phase-8's records take a dedicated small signing (both in §T6). The
+signings were on 2026-10-15 and 2026-10-22 (epochs 30 and 31,
+`docs/prds/gortyn/results/M8-fleet-ops.md` §The records). Records (a) and
+(b) run to 2026-12-20, so they are among the standing grants signing 2
+re-issues. Records (c) and (d) lapse on 2026-10-29, before W3; (d) is the
+ssh-admission on odin-dev that (c)'s leg needs, which decision 11 did not
+list (the same record). The 2026-10-22 signing also carried gortyn/7.5's
+two YubiKey allowances. The reason the YubiKey allowance was to wait past
+W3 no longer holds. gortyn/phase-7's phone copy edit is in the tree: since
+gortyn/7.1 the allowance row says "by any factor enrolled there"
+(`ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:541-560`). So a W3 build
+from a beta branch that has merged `main` carries it. Signing 2 re-issues
+those allowances under the new root if they are still needed, and the
+re-root may overwrite the YubiKeys' PIV contents (operator, 2026-10-25).
+W3 must come before tester
 onboarding and any new house Touch ID enrollment. W2 may upload and install
 an **operator-only beta TestFlight build on a scratch root** to measure H2;
 that rehearsal does not open Gate BETA. The personal Developer ID stays
@@ -202,7 +220,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
-| T11 | hygiene | this PRD | — | S | `future/` closures; ADR statuses |
+| T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
 | T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
 
@@ -253,6 +271,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - 2026-10-18 (operator): W3's latest date moves from D − 3 to D − 7, so the
   certs-only fallback re-mint lands inside its 2026-11-07 owed-by (go/no-go
   D − 8: W3 starts no later than 2026-11-06).
+  *(2026-10-25 note, not a ruling: these dates came from the epoch-30
+  certs. The rule is D − 8 / D − 7, and §Dating holds the current dates.)*
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -640,8 +660,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-06,
-the re-mint's owed-by is D − 7 ≈ 2026-11-07).**
+**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-13,
+the re-mint's owed-by is D − 7 ≈ 2026-11-14).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
 development-signed build of the production app under the PBC team. Install
@@ -685,10 +705,9 @@ New root; its words and hash recorded. AGENT on the production box:
 composes the genesis epoch (R4's new-root path) for every running member,
 **mjolnir included**; the phone approves after the words are checked at each
 seat. **Signing 2:** the first grant set under the new root, new grant ids: the
-re-issued standing grants (K_U) and, if gortyn/8.0 has mjolnir's key by
-the manifest freeze (§T6, Q6b), gortyn/phase-8's standing records;
-the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
-re-root). Verify **both signed artifacts offline before installing either
+re-issued standing grants (K_U, and gortyn/phase-8's records (a) and (b),
+first signed 2026-10-15), and gortyn/7.5's YubiKey allowances if they are
+still needed (§The re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop with the service
 manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats;
@@ -1062,13 +1081,26 @@ Integrity device recall for the free tier; a JNI or UniFFI binding of
 Compose twin of `ContentView`; a bounded-egress tripwire equivalent. Output:
 a decision note and a PRD skeleton.
 
-## T11 — hygiene
+## T11 — hygiene and the decision re-check
 
 `future/` items the inventory found already resolved or shelved are closed
 with evidence or left open with a reason (this PR's body lists the verdicts).
 Every hoisted item's `Blocking:` line names its gate or track (Appendix B).
 ADRs 0031, 0032, 0033, 0035 and 0036 stay Draft (commercial and
 organization tier; not gating).
+
+**The decision re-check (added 2026-10-21; [its PRD](t11-decision-recheck.md)).**
+Before the release freezes its surfaces, each Accepted ADR is re-read
+against the as-built tree. A read-only audit marked 13 REVISIT, 13
+STALE-TEXT and 5 HOLDS; those verdicts are hypotheses until ruled. Ruling 0
+comes first: what `1.0.0` freezes. The pre-1.0 doc's §1 rule, its own
+list of frozen surfaces, and `docs/versioning.md` disagree on whether the
+mesh formats freeze at `1.0.0`. The operator then rules each REVISIT and
+STALE-TEXT ADR (Keep, Re-open or Amend text), ADR 0022's and ADR 0038's
+statuses, and each Declined fate in an open-`future/` pass. ADRs 0014 and
+0030 do not gate W3 (ruled 2026-10-25, the T11 PRD's Q-a): they may be
+ruled before it if a window allows, and W3 never waits. D1 is open:
+whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 
 ## T12 — store-release (Gate RELEASE)
 
@@ -1287,7 +1319,7 @@ check. It can follow W3; that does not release the beta gate early.
 | **1** (dispatch by prerequisites) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9a action pins · F1 investigation | W1; wording and 0093 default-set rulings; reserve hardware/network windows |
 | **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 repro · F3 · T9b tooling · T9 advisories | reserved hardware/network windows; W2 |
 | **3** | gortyn/7.2a → gortyn/7.2b · gortyn/8.2 + gortyn/8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
+| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 · T9 daemon hygiene · T10 · T11 S1 (Ruling 0) → S2 (the rulings applied) · T11 S3 (the `future/` pass) · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed; the T11 ruling windows |
 | **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
