@@ -645,6 +645,11 @@ direction.**
   - an open question: a purchase rail for desktop-only users.
 - **It changes decision 11** ("avoid a $0.99 purchase unless strictly
   necessary") and decision 17, in the operator's words.
+- **Proposals, 2026-10-26 (NOT ruled):** unlock phone surfacing with this
+  purchase for an early period, and let a lapsed (unrefunded) yearly plan
+  keep BASIC access through this purchase's binding rules. Both are recorded
+  with their mechanics in [`future/0041`](../../future/0041-phone-app-packaging-and-third-party-surfacing.md)
+  §4 (P1, P2). Neither changes T8.12 until ruled.
 - **Rulings on this PRD's questions (2026-10-15, as recommended):**
   - **Q-a. Beta purchases END at release.** The sandbox exception switches
     off then. A trusted-tester ring (free managed access in return for
