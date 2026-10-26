@@ -38,6 +38,12 @@
 > hermetically pinned (no `ActiveVm` constructor, no hook into
 > `VZVirtualMachine.stop`). Q1 (a new variant) and Q3 (`Killed` = "executed")
 > rejected — `invariants.md` §Sandboxing. PR #331.
+> *Note (2026-10-26, `owed/release-readiness/t11/01`, PR #762):* Firecracker's
+> destroy no longer checks the handle's identity or uses `killpg` +
+> `wait_for_death`: it signals and observes the VMM through a pidfd taken at
+> spawn, and a VMM already exited (`ESRCH`, or the non-reaping `waitid` peek)
+> is the `Ok`-without-claiming loser shape. The three Firecracker pins cited
+> below were renamed to match (rename only).
 > **Independent review (2026-09-17):** unreadable or malformed `/proc` is
 > unavailable evidence, not death or an already-reaped Firecracker identity.
 > `comm` is parsed as bytes, so a non-UTF-8 process name remains observable.
@@ -49,9 +55,9 @@
 > `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
 > `destroy_unreadable_proc_keeps_the_sandbox_active`,
 > `unavailable_vmm_identity_is_not_a_reaped_process`,
-> `destroy_unavailable_vmm_identity_keeps_the_entry_and_observer`,
-> `failed_group_kill_does_not_label_a_later_exit_as_destroyed`, and
-> `successful_group_kill_sets_the_hint_and_records_one_destroy`.
+> `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`,
+> `a_refused_signal_does_not_label_a_later_exit_as_destroyed`, and
+> `a_delivered_signal_sets_the_hint_and_records_one_destroy`.
 > T15 and both T16 orderings now register an actual egress policy, pinning
 > retention on unconfirmed destroy and release on retry/supervisor cleanup.
 > Hand-spliced proofs on odin: read errors collapsed to absence; UTF-8 required

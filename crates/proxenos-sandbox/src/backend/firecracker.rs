@@ -236,7 +236,8 @@ pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
 /// `PIDFD_NONBLOCK`, Linux 5.10, the flag spawn opens the VMM's with) and
 /// wait on one without reaping (`waitid(P_PIDFD)`, 5.4). `destroy` signals
 /// and observes the VMM only through its pidfd, so a host without them gets
-/// no tier, never VMs it cannot stop.
+/// no tier. `pidfd_send_signal` itself is not probed
+/// (`owed/release-readiness/t11/04`).
 pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
     use rustix::process::{PidfdFlags, WaitId, WaitIdOptions, getpid, pidfd_open, waitid};
     let pidfd =
@@ -340,7 +341,8 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
 
 /// Send SIGKILL to a whole process group, preserving the syscall result. The
 /// kill primitive of every site that owns the un-`wait()`ed child (the
-/// wall-clock arm, the create rollbacks) and of reconcile — never a raw
+/// wall-clock arm, the create rollbacks before the sandbox is registered) and
+/// of reconcile — never a raw
 /// `kill(pid)` (the youki idiom, applied to the VMM process; ledger 8).
 /// `destroy` signals through the VMM's pidfd instead (R16). Safe rustix
 /// wrapper, no `unsafe`.
@@ -2735,12 +2737,11 @@ mod tests {
     }
 
     /// A signal the kernel refuses, with the process alive at the bound: the
-    /// unconfirmed path. (The name predates the pidfd, which signals the
-    /// process, not the group.) A pipe's read end stands in for the pidfd:
+    /// unconfirmed path. A pipe's read end stands in for the pidfd:
     /// `pidfd_send_signal` refuses it with `EBADF`, and with its write end
     /// held it never turns readable, so destroy waits out the bound.
     #[tokio::test]
-    async fn failed_group_kill_does_not_label_a_later_exit_as_destroyed() {
+    async fn a_refused_signal_does_not_label_a_later_exit_as_destroyed() {
         let mut fixture = destroy_fixture().await;
         let (read_end, _write_end) = rustix::pipe::pipe().unwrap();
         fixture.replace_pidfd(read_end).await;
@@ -2761,7 +2762,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn successful_group_kill_sets_the_hint_and_records_one_destroy() {
+    async fn a_delivered_signal_sets_the_hint_and_records_one_destroy() {
         let mut fixture = destroy_fixture().await;
         fixture
             .backend
@@ -2858,7 +2859,7 @@ mod tests {
     }
 
     /// The probe passes on every host the Linux lanes run on (each kernel
-    /// is past 5.4), so a failing probe here means the probe is wrong, not
+    /// is past 5.10), so a failing probe here means the probe is wrong, not
     /// the host.
     #[test]
     fn probe_pidfd_passes_on_this_host() {
@@ -2999,7 +3000,7 @@ mod tests {
     /// Discrimination: with the watch error taken as an exit, destroy claims
     /// the row as `Killed`.
     #[tokio::test]
-    async fn destroy_unavailable_vmm_identity_keeps_the_entry_and_observer() {
+    async fn destroy_unwatchable_pidfd_keeps_the_entry_and_observer() {
         let mut fixture = destroy_fixture().await;
         let file = std::fs::File::create(fixture.dir.join("not-a-pidfd")).unwrap();
         fixture.replace_pidfd(file.into()).await;

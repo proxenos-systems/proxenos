@@ -513,6 +513,11 @@ duplicated in lockstep). ZERO new `unsafe`; ZERO new audit kind (stays 51);
 ZERO new IPC tag/proto/migration/dep. Gates green on macOS AND Odin
 host-native (`tools/fleet/remote-gate`).
 
+*Note (2026-10-26, `owed/release-readiness/t11/01`, PR #762):* `destroy` now
+signals and observes the VMM through a pidfd taken at spawn rather than
+`killpg` + a bare-PID death poll; the supervisor still reaps. Reconcile keeps
+the identity-checked `killpg` (`owed/release-readiness/t11/02`).
+
 **byzantion/8.2 — the production guest image (leaf; parallelizes against
 8.1's tail).** *What lands where:* `assets/firecracker-guest/`
 (`build-kernel.sh` promoted from the spike + `build.sh` composing the

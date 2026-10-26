@@ -1382,10 +1382,12 @@ See also `docs/architecture/sandboxing.md`,
   `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
   `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
-  macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
-  the stop observation claims nothing and leaves the entry, the supervisor and
-  the row intact. For Firecracker, a failed signal still proceeds to the death
-  observation; only a successful signal sets the reason hint. Linux `/proc`
+  macOS `stop_vm_async`, Firecracker `pidfd_send_signal` + the pidfd's
+  readability): an error from the stop observation claims nothing and leaves
+  the entry, the supervisor and the row intact. For Firecracker, a failed
+  signal other than `ESRCH` (the already-reaped loser shape, which returns
+  without claiming) still proceeds to the death observation; only a successful
+  signal sets the reason hint. Linux `/proc`
   observations parse process names as bytes: non-UTF-8 `comm` is valid. Only
   ENOENT establishes absence; other read or parse failures are unavailable
   evidence, never death or a reaped VMM identity. The `Killed`-means-executed
@@ -1404,9 +1406,9 @@ See also `docs/architecture/sandboxing.md`,
   `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
   `destroy_unreadable_proc_keeps_the_sandbox_active`,
   `unavailable_vmm_identity_is_not_a_reaped_process`, and
-  `destroy_unavailable_vmm_identity_keeps_the_entry_and_observer`. Firecracker's
-  real-child tests `failed_group_kill_does_not_label_a_later_exit_as_destroyed`
-  and `successful_group_kill_sets_the_hint_and_records_one_destroy` distinguish
+  `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`. Firecracker's
+  real-child tests `a_refused_signal_does_not_label_a_later_exit_as_destroyed`
+  and `a_delivered_signal_sets_the_hint_and_records_one_destroy` distinguish
   failed from successful signalling. T15 and both T16 orderings register a real
   egress policy: an unconfirmed destroy retains it, while successful retry or
   supervisor cleanup releases it before an idempotent destroy can mask a leak.
@@ -1525,25 +1527,40 @@ See also `docs/architecture/sandboxing.md`,
     `an_ordinary_exit_removes_container_state_once_the_init_is_dead` and the
     live `an_ordinary_exit_leaves_no_container_state`). There is no reconcile
     sweep: state dirs left by earlier versions stay until removed by hand.
-  - Firecracker, the reap split: `destroy()` owns the identity-checked
-    process-group kill when it claims first and the row, while the supervisor
-    retains `Child` and therefore still performs `wait()`. If the wall-clock
-    arm signals first, it releases the gate before that wait; a concurrent
-    `destroy()` may conservatively signal the same still-identical group again
-    before reap. Destroy checks the handle starttime before signalling;
-    the gate does not promise exactly one signal. The `wait()` is deliberately
-    OUTSIDE the gate — it is unbounded (a
+  - Firecracker, the reap split: `destroy()` owns the kill when it claims first
+    and the row, while the supervisor retains `Child` and therefore still
+    performs `wait()`. `destroy()` signals and observes the VMM only through a
+    pidfd opened at spawn while proxd still owned the un-`wait()`ed child
+    (`owed/release-readiness/t11/01`), never by the bare PID: the supervisor
+    reaps ungated, and a pidfd keeps naming that one process after its PID is
+    reused. It signals the process, not its group — the group is the VMM alone
+    (no jailer; the live `live_boot_handshake_exec_and_mac_stack` asserts one
+    member), and a jailer is the trigger to revisit. If the wall-clock arm
+    signals first, it releases the gate before that wait; a concurrent
+    `destroy()` may conservatively signal the same still-unreaped VMM again
+    before reap; the gate does not promise exactly one signal. The `wait()` is
+    deliberately OUTSIDE the gate — it is unbounded (a
     VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
     backend, never returns) and the gate is what every concurrent `destroy()`
     blocks on. Cgroup removal is supervisor-owned and also outside the gate.
-    `destroy()` checks the handle's identity under the gate BEFORE claiming: a
-    mismatch means the VMM is already reaped and the supervisor is heading for
-    the gate with the real `ExitStatus`, so destroy returns `Ok` WITHOUT
-    claiming (the `future/0087` loser shape — the supervisor writes the row from
-    `classify_exit` and emits `sandbox.unexpected_termination`). Destroy may
-    then return while the supervisor is still in its ungated reap/cgroup
-    removal, so a `get_sandbox` can read an ACTIVE row for a sub-100 ms window;
-    the row converges without operator action.
+    A pidfd that refuses the signal with `ESRCH` means the VMM is already
+    reaped and the supervisor is heading for the gate with the real
+    `ExitStatus`, so destroy returns `Ok` WITHOUT claiming (the `future/0087`
+    loser shape — the supervisor writes the row from `classify_exit` and emits
+    `sandbox.unexpected_termination`). Before signalling, a non-reaping
+    `waitid(P_PIDFD)` peek hands a VMM that already exited on its own (reaped
+    or still a zombie) to the supervisor the same way, so its real status and
+    OOM evidence classify it; an exit between the peek and the signal is still
+    recorded as the kill. Death is the pidfd turning readable within
+    `DESTROY_KILL_BOUND`; a timeout or a watch error is unconfirmed (`Err`, the
+    row ACTIVE, the entry and its pidfd kept for the retry). On either loser
+    shape (`ESRCH` or the peek), destroy may return while the supervisor is
+    still in its ungated reap/cgroup removal, so a `get_sandbox` can read an
+    ACTIVE row for a sub-100 ms window; the row converges without operator
+    action. The tier probes for pidfd
+    support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
+    Linux 5.10, and a non-reaping `waitid(P_PIDFD)`); a host without it has no
+    micro-VM tier, named in the posture line.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -1614,8 +1631,12 @@ See also `docs/architecture/sandboxing.md`,
   `Orphaned` / `daemon_restart` via the shared `orphan_active_rows` body;
   identity-mismatch, dead PID, or an unparseable handle ⇒ straight to orphan,
   never a kill at a recycled PID (the youki idiom applied to the VMM process).
-  Every kill is group-scoped (`killpg`), never a raw `kill(pid)`. `destroy` uses
-  the same `killpg` primitive and leaves the reap to the supervisor's `wait()`.
+  Reconcile's kill is group-scoped (`killpg`), never a raw `kill(pid)`; its
+  identity check and its signal are two steps, so a PID reused between them is
+  still signalled — a narrow window, `owed/release-readiness/t11/02` (the
+  follow-on is the per-VM scope's identity-checked `cgroup.kill`). `destroy`
+  signals through the pidfd it took at spawn instead (the reap split) and
+  leaves the reap to the supervisor's `wait()`.
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
@@ -3690,13 +3711,18 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (the no-nonce data planes assume non-reusable attribution).
 
 - **The VMM is reaped, never leaked.** Every exit path (destroy, wall-clock,
-  OOM, daemon crash/restart) ends with the VMM process GROUP dead — scoped
-  `killpg` only, never a raw `kill(pid)`. The tier's reconcile DIVERGES from
-  the VM-twins' pure orphaning because the firecracker child SURVIVES daemon
-  death (spike S5): `reconcile_at_startup` identity-checks the persisted
-  `backend_handle` (`fc_<pid>_<starttime>`, starttime = `/proc/<pid>/stat`
-  field 22 — the PID-reuse guard) and `killpg`s a live survivor before
-  orphaning the row (reason `daemon_restart` — the alive-survivor branch).
+  OOM, daemon crash/restart) ends with the VMM dead — never a raw `kill(pid)`
+  at a possibly-recycled PID: the wall-clock arm, the create rollbacks before
+  the sandbox is registered, and reconcile kill the process GROUP (`killpg`);
+  `destroy`, and the `future/0155` rollback that runs its close, SIGKILL the
+  VMM through the pidfd taken at spawn (the group is the VMM alone,
+  live-guarded; a jailer re-opens it, `owed/release-readiness/t11/01`). The
+  tier's reconcile DIVERGES from the VM-twins' pure orphaning because the
+  firecracker child SURVIVES daemon death (spike S5): `reconcile_at_startup`
+  identity-checks the persisted `backend_handle` (`fc_<pid>_<starttime>`,
+  starttime = `/proc/<pid>/stat` field 22 — the PID-reuse guard) and `killpg`s
+  a live survivor before orphaning the row (reason `daemon_restart` — the
+  alive-survivor branch).
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
