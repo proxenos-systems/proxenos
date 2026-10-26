@@ -208,3 +208,79 @@ VpnService buys nothing without an overlay IP; skip it.
 (decide at Track C beta); synthetic-IP/DNS mapping (only on demonstrated
 client demand — it drags in a TCP stack AND triggers the token reopening
 condition above). This component is emphatically not Proxenos Root (§1).
+
+## 4. Proposals under consideration (2026-10-26, NOT ruled)
+
+The operator raised three linked proposals on 2026-10-26. They are recorded
+here as design input. None of them is ruled. The first would reopen the
+2026-10-01 "surfacing is free" decision (§3) and amend
+[ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md)'s
+"free platform, paid relays" amendment, so it goes through the plan step
+when Track B starts. Nothing here changes what ships at W1: surfacing is not
+built.
+
+**P1. Unlock surfacing with the BASIC purchase for an early period.** The
+loopback endpoint (§3) would unlock with the one-time BASIC relay purchase
+(T8.12) or the yearly plan. The stated intent is to make it free once the
+security audits are funded, and early buyers keep BASIC relay access after
+that.
+- For: surfacing is the most visibly useful phone feature, and it gives the
+  one-time purchase a clear early reason while the audit fund needs it.
+- Against: a paywall slows the spread the feature is meant to drive. A free
+  VPN to a home network (Tailscale and similar) is the comparison users make.
+  The relay may sell on its own: a personal VPS relay costs more than either
+  price.
+- **The gate is weak by construction.** The mesh inference protocol
+  (`proxenos/inference/1`, ADR 0017) is open, and a protocol can be
+  re-implemented. A third-party app could join a user's mesh with a member
+  cert from that user's Root, and serve its own loopback endpoint. It still
+  rides the user's root and relays, so relay revenue still flows. That fits
+  "paid relays", but it means a surfacing paywall can be routed around. Two
+  things raise the cost of that: the AGPL (ADR 0009: a third party shipping our
+  phone-core takes on its source obligations, which sit badly with App Store
+  distribution), and the mark (no one else
+  may call it Proxenos). Neither stops a clean-room client. Take this into
+  account when weighing P1's revenue.
+- Mechanics: a "free later" promise is worded as an intent, never a dated
+  commitment. Grandfathering is natural: early buyers already hold the
+  BASIC binding.
+
+**P2. The yearly plan keeps BASIC access after it lapses.** A yearly
+subscription that lapses without a refund would leave a BASIC entitlement
+behind, indefinitely.
+- StoreKit can't bundle a one-time purchase into a subscription, so this is
+  entitlementd's own record. Reuse the T8.12 binding: the subscription's
+  original transaction id becomes a BASIC binding with the same rebind,
+  cooldown, refund and block rules. Its root carry-over is T8.12's rebind,
+  so a re-root would not strand a "forever" grant.
+- A refund revokes it, as for the one-time purchase.
+- Check App Review guideline 3.1.2's current text before it's announced.
+  No rule against a lasting benefit is known, and 3.1.2(a) argues for not
+  taking away what users paid for.
+- Cost: every lapsed subscriber joins the BASIC lifetime obligation
+  (`t8-free-relay-tier.md`, the one-time purchase's sustainability bullet).
+
+**P3. Ship the early surfacing inside Root; release the separate Mesh app
+later** (for example, when surfacing becomes free). This reopens §1's lean,
+for a period.
+- For: the StoreKit purchase already lives in Root (ADR 0028 decision 5),
+  and StoreKit purchases are per app. Inside Root, P1's gate reads the
+  purchase locally. In a separate Mesh app, it needs a networked
+  entitlement check that tolerates being offline. It also means one app
+  review, one onboarding and one install.
+- Against, and what keeps it safe:
+  - The packet-tunnel extension is a SEPARATE process with its own bundle id,
+    so by default its keychain group is its own. It can't read the root key
+    unless it is given a shared keychain group, so it would not be given one.
+  - Root's bounded-egress invariant (ADR 0028 decision 5;
+    `ios/tools/assert-bounded-egress.sh`) holds for the app process only.
+    The extension needs its own stated scope, and that is a normative
+    wording change.
+  - Root's "small and auditable" argument (§1) then applies to the
+    containing app's code paths, not to the bundle.
+- Unbundling later is not a re-root: the root stays in Root. Users would
+  install Mesh, approve its VPN profile again, and paste the device token
+  into their chat clients again.
+- App Review: a VPN-capable app must come from an organization account (the
+  PBC qualifies) and follow the VPN guidelines (5.4). A "root custody" app
+  that is also a VPN may draw review questions. Plan the review notes.
