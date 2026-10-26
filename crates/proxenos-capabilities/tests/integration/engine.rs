@@ -632,7 +632,7 @@ async fn a_failed_revoked_append_still_moves_the_generation() {
             .revoked_at
             .is_some()
     );
-    observer.borrow_and_update();
+    assert_eq!(*observer.borrow_and_update(), 1, "one move");
 }
 
 // =============================================================================

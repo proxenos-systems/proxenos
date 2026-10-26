@@ -459,6 +459,7 @@ async fn upstream_failed<C>(
     C: AsyncWrite + Unpin,
 {
     let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    drop(client);
     emit_closed(
         proxy,
         sandbox_id,
@@ -517,6 +518,8 @@ async fn splice<C, U>(
             .await
             .is_err()
         {
+            drop(client);
+            drop(upstream);
             emit_closed(
                 proxy,
                 sandbox_id,
