@@ -37,7 +37,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirec
 use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -210,73 +210,86 @@ pub(super) async fn serve<S>(
         return;
     }
 
+    // Subscribed BEFORE step 6 (owed/release-readiness/t13/04): a revocation
+    // that commits before the check is refused by it, and one after this line
+    // marks the receiver, so the tunnel re-checks as soon as it is spliced.
+    let revocations = proxy.capabilities.revocations();
+
     // 6. Per-connection capability re-check (catches revoke/expiry/
     //    attenuation since sandbox-create — never cached, per Principle
     //    16).
-    let ctx = CheckContext {
-        calling_task: None,
-        calling_session: Some(reg.session),
-        calling_sandbox: Some(sandbox_id),
-        operation_summary: format!("egress CONNECT {}:{}", target.host, target.port),
-    };
-    if let Err(e) = proxy
-        .capabilities
-        .check(
-            reg.capability_id,
-            &CapabilityGrant::NetworkPolicy(reg.policy.clone()),
-            ctx,
-        )
-        .await
+    let policy_expiry = match network_policy_check(
+        proxy,
+        sandbox_id,
+        &reg,
+        format!("egress CONNECT {}:{}", target.host, target.port),
+    )
+    .await
     {
-        let reason = denial_reason(&e);
-        warn_if_revoked(
-            proxy,
-            &reg,
-            sandbox_id,
-            RevokedGrant::NetworkPolicy,
-            reg.capability_id,
-            reason,
-        )
-        .await;
-        emit_denied(
-            proxy,
-            sandbox_id,
-            &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            reason,
-            started_wall,
-        )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+        Ok(expiry) => expiry,
+        Err(reason) => {
+            warn_if_revoked(
+                proxy,
+                &reg,
+                sandbox_id,
+                RevokedGrant::NetworkPolicy,
+                reg.capability_id,
+                reason,
+            )
+            .await;
+            emit_denied(
+                proxy,
+                sandbox_id,
+                &reg,
+                &target.host,
+                target.port,
+                protocol,
+                &event_id,
+                reason,
+                started_wall,
+            )
+            .await;
+            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+            return;
+        }
+    };
 
     // 6a. gortyn/5.3 P5-2b: a `.mesh` request re-checks the pre-issued
     //     `SshDial` too, for EXACTLY this seat — refused before step 7.
-    if let Some(seat) = &seat
-        && let Some(reason) = ssh_dial_refusal(proxy, sandbox_id, &reg, seat).await
-    {
-        if let Some(dial) = reg.ssh_dial_capability_id {
-            warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason).await;
-        }
-        emit_denied(
+    let dial_expiry = match &seat {
+        None => None,
+        Some(seat) => match ssh_dial_check(
             proxy,
             sandbox_id,
             &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            reason,
-            started_wall,
+            seat,
+            format!("egress CONNECT {seat}.mesh:22 (ssh dial)"),
         )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+        .await
+        {
+            Ok(expiry) => expiry,
+            Err(reason) => {
+                if let Some(dial) = reg.ssh_dial_capability_id {
+                    warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason)
+                        .await;
+                }
+                emit_denied(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    started_wall,
+                )
+                .await;
+                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+                return;
+            }
+        },
+    };
 
     // 6b–6e. gortyn/5.3 P5-2c, P5-7: the `.mesh` branch's LOCAL rungs — the
     //     seam unset, the seat's own device, an unpinned seat (or a pin-store
@@ -305,6 +318,17 @@ pub(super) async fn serve<S>(
                 return;
             }
         },
+    };
+
+    // The earliest expiry among the rows 6 and 6a judged.
+    let expires_at = match (policy_expiry, dial_expiry) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let judge = Rejudge {
+        seat: seat.as_deref(),
+        revocations,
+        expires_at,
     };
 
     // 7. Allowed.
@@ -339,7 +363,7 @@ pub(super) async fn serve<S>(
                 Ok(upstream) => {
                     let stop = Some(&proxy.mesh_shutdown);
                     splice(
-                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, stop,
+                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, stop, judge,
                     )
                     .await;
                 }
@@ -357,7 +381,7 @@ pub(super) async fn serve<S>(
         None => match TcpStream::connect((target.host.as_str(), target.port)).await {
             Ok(upstream) => {
                 splice(
-                    proxy, sandbox_id, &reg, &event_id, client, upstream, started, None,
+                    proxy, sandbox_id, &reg, &event_id, client, upstream, started, None, judge,
                 )
                 .await;
             }
@@ -435,6 +459,7 @@ async fn upstream_failed<C>(
     C: AsyncWrite + Unpin,
 {
     let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    drop(client);
     emit_closed(
         proxy,
         sandbox_id,
@@ -454,6 +479,9 @@ async fn upstream_failed<C>(
 ///    dialed stream's guard forwards it as a QUIC FIN). `stop`, when given,
 ///    ends the tunnel early as an unclean close — the mesh branch passes the
 ///    proxy's `mesh_shutdown` so the dialed stream drops at daemon shutdown.
+///    `judge` ends it the same way once the authority it was admitted under
+///    is refused (owed/release-readiness/t13/04), the cut that the
+///    `MAX_INFLIGHT_EGRESS` permit and the mesh slot are released on.
 #[allow(clippy::too_many_arguments)]
 async fn splice<C, U>(
     proxy: &EgressProxy,
@@ -464,51 +492,89 @@ async fn splice<C, U>(
     mut upstream: U,
     started: Instant,
     stop: Option<&CancellationToken>,
+    mut judge: Rejudge<'_>,
 ) where
     C: AsyncRead + AsyncWrite + Unpin,
     U: AsyncRead + AsyncWrite + Unpin,
 {
-    if client
-        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-        .await
-        .is_err()
-    {
-        emit_closed(
-            proxy,
-            sandbox_id,
-            reg,
-            event_id,
-            0,
-            0,
-            started.elapsed(),
-            false,
-        )
-        .await;
-        return;
-    }
-
-    // `copy_bidirectional` returns (client→upstream, upstream→client):
-    // the first is bytes uploaded, the second bytes downloaded. On an
-    // I/O error mid-stream the counts are not recoverable from this
-    // primitive; we report a non-clean close with zeroed counters. A
-    // counting splice that survives errors is a later refinement.
-    let copied = match stop {
-        None => Some(copy_bidirectional(&mut client, &mut upstream).await),
-        Some(stop) => tokio::select! {
-            copied = copy_bidirectional(&mut client, &mut upstream) => Some(copied),
-            () = stop.cancelled() => None,
-        },
+    // A revocation or expiry that landed during the dial or connect is
+    // judged before the `200`, so the sandbox writes nothing under it.
+    let moved = judge.revocations.has_changed().unwrap_or(true)
+        || judge
+            .expires_at
+            .is_some_and(|at| at <= OffsetDateTime::now_utc());
+    let early = if moved {
+        judge.revocations.borrow_and_update();
+        recheck(proxy, sandbox_id, reg, judge.seat).await
+    } else {
+        None
     };
-    let (uploaded, downloaded, clean) = match copied {
-        Some(Ok((up, down))) => (up, down, true),
-        Some(Err(e)) => {
+    let ending = if let Some(refusal) = early {
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        Ending::Cut(refusal)
+    } else {
+        if client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .is_err()
+        {
+            drop(client);
+            drop(upstream);
+            emit_closed(
+                proxy,
+                sandbox_id,
+                reg,
+                event_id,
+                0,
+                0,
+                started.elapsed(),
+                false,
+            )
+            .await;
+            return;
+        }
+
+        // `copy_bidirectional` returns (client→upstream, upstream→client):
+        // the first is bytes uploaded, the second bytes downloaded. On an
+        // I/O error mid-stream the counts are not recoverable from this
+        // primitive, nor when the shutdown or the cut drops the copy; each
+        // reports a non-clean close with zeroed counters
+        // (owed/release-readiness/t13/13).
+        let shutdown = async {
+            match stop {
+                Some(stop) => stop.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            copied = copy_bidirectional(&mut client, &mut upstream) => Ending::Copied(copied),
+            () = shutdown => Ending::Shutdown,
+            refusal = tunnel_refusal(proxy, sandbox_id, reg, judge) => Ending::Cut(refusal),
+        }
+    };
+    // The physical end comes first: neither side waits on the audit writes
+    // below (a cut's FIN reaches the seat before its close row is written).
+    drop(client);
+    drop(upstream);
+    let (uploaded, downloaded, clean) = match &ending {
+        Ending::Copied(Ok((up, down))) => (*up, *down, true),
+        Ending::Copied(Err(e)) => {
             tracing::warn!(error = %e, "egress tunnel copy error");
             (0, 0, false)
         }
-        None => {
+        Ending::Shutdown => {
             tracing::info!(
                 sandbox_id = %sandbox_id.0,
                 "egress mesh tunnel ended at daemon shutdown"
+            );
+            (0, 0, false)
+        }
+        Ending::Cut(refusal) => {
+            tracing::info!(
+                sandbox_id = %sandbox_id.0,
+                capability_id = %refusal.capability.0,
+                reason = refusal.reason,
+                "egress tunnel cut: the authority it was admitted under was refused"
             );
             (0, 0, false)
         }
@@ -524,6 +590,141 @@ async fn splice<C, U>(
         clean,
     )
     .await;
+    if let Ending::Cut(refusal) = ending {
+        warn_if_revoked(
+            proxy,
+            reg,
+            sandbox_id,
+            refusal.grant,
+            refusal.capability,
+            refusal.reason,
+        )
+        .await;
+    }
+}
+
+/// How a splice ended.
+enum Ending {
+    Copied(std::io::Result<(u64, u64)>),
+    Shutdown,
+    Cut(TunnelRefusal),
+}
+
+/// What a live tunnel re-judges (owed/release-readiness/t13/04): the
+/// authority its CONNECT was admitted under, re-checked when the engine's
+/// revocation generation moves or the earliest of its capabilities' expiries
+/// passes.
+struct Rejudge<'a> {
+    /// The `.mesh` seat, whose `SshDial` is re-checked too; `None` for TCP.
+    seat: Option<&'a str>,
+    /// Subscribed before the CONNECT's own check.
+    revocations: watch::Receiver<u64>,
+    expires_at: Option<OffsetDateTime>,
+}
+
+/// The refusal that cut a live tunnel.
+struct TunnelRefusal {
+    grant: RevokedGrant,
+    capability: CapabilityId,
+    reason: &'static str,
+}
+
+/// The longest the expiry wait sleeps before it reads the wall clock again.
+/// `check` judges expiry by the wall clock, but tokio's timer runs on
+/// `Instant`, which does not advance while the host is suspended on macOS
+/// (`CLOCK_UPTIME_RAW`) or Linux (`CLOCK_MONOTONIC`); the daemon's resume
+/// detector relies on that gap (`proxenos-daemon`'s `host_clock`). There, one
+/// sleep computed at admission could outlive a suspend by its whole length.
+/// Windows' `Instant` counts sleep (`docs/future/0154`), so there the slices
+/// are only redundant. A wake costs no read: only a wall clock past the expiry
+/// runs `check`.
+const EXPIRY_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Resolves only on a refusal: waits for a revocation or the expiry, then
+/// [`recheck`]s. A pass waits again; nothing here can admit. A generation
+/// whose sender is gone cuts (`internal`): the proxy holds the engine, so
+/// that is unreachable, and fail-closed if it ever is not.
+async fn tunnel_refusal(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    mut judge: Rejudge<'_>,
+) -> TunnelRefusal {
+    // Set when the expiry woke the last pass and the re-check passed anyway
+    // (an engine whose clock disagrees by a tick, or a wall clock stepped
+    // back): the next expiry wait first sleeps one poll, so the disagreement
+    // costs one `check` per poll, never a hot loop.
+    let mut backoff = false;
+    loop {
+        let expiry = async {
+            if backoff {
+                tokio::time::sleep(EXPIRY_POLL).await;
+            }
+            match judge.expires_at {
+                Some(at) => loop {
+                    let left = at - OffsetDateTime::now_utc();
+                    if !left.is_positive() {
+                        break;
+                    }
+                    let left = std::time::Duration::try_from(left).unwrap_or(EXPIRY_POLL);
+                    tokio::time::sleep(left.min(EXPIRY_POLL)).await;
+                },
+                None => std::future::pending().await,
+            }
+        };
+        backoff = tokio::select! {
+            changed = judge.revocations.changed() => {
+                if changed.is_err() {
+                    return TunnelRefusal {
+                        grant: RevokedGrant::NetworkPolicy,
+                        capability: reg.capability_id,
+                        reason: "internal",
+                    };
+                }
+                false
+            }
+            () = expiry => true,
+        };
+        if let Some(refusal) = recheck(proxy, sandbox_id, reg, judge.seat).await {
+            return refusal;
+        }
+    }
+}
+
+/// Rows 6 and 6a again, through `check`, the one judge, with the CONNECT's
+/// binding; `None` passes.
+async fn recheck(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    seat: Option<&str>,
+) -> Option<TunnelRefusal> {
+    if let Err(reason) =
+        network_policy_check(proxy, sandbox_id, reg, "egress tunnel re-check".to_owned()).await
+    {
+        return Some(TunnelRefusal {
+            grant: RevokedGrant::NetworkPolicy,
+            capability: reg.capability_id,
+            reason,
+        });
+    }
+    let seat = seat?;
+    let reason = ssh_dial_check(
+        proxy,
+        sandbox_id,
+        reg,
+        seat,
+        format!("egress tunnel re-check {seat}.mesh:22 (ssh dial)"),
+    )
+    .await
+    .err()?;
+    // Row 6a refuses with no `SshDial` registered only before a splice, so
+    // the id is present here.
+    Some(TunnelRefusal {
+        grant: RevokedGrant::SshDial,
+        capability: reg.ssh_dial_capability_id.unwrap_or(reg.capability_id),
+        reason,
+    })
 }
 
 /// Row 5 for a `.mesh` host (gortyn/5.1 P5-2a; the Codex review's Q4): the
@@ -608,9 +809,37 @@ async fn warn_if_revoked(
     );
 }
 
+/// Row 6: the registered `NetworkPolicy`, re-checked per CONNECT and on a
+/// live tunnel's re-judge. `Ok` admits, with the judged row's expiry (the
+/// pass's, never a later read); `Err(reason)` refuses.
+async fn network_policy_check(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    operation_summary: String,
+) -> Result<Option<OffsetDateTime>, &'static str> {
+    let ctx = CheckContext {
+        calling_task: None,
+        calling_session: Some(reg.session),
+        calling_sandbox: Some(sandbox_id),
+        operation_summary,
+    };
+    proxy
+        .capabilities
+        .check(
+            reg.capability_id,
+            &CapabilityGrant::NetworkPolicy(reg.policy.clone()),
+            ctx,
+        )
+        .await
+        .map(|pass| pass.expires_at())
+        .map_err(|e| denial_reason(&e))
+}
+
 /// Row 6a (gortyn/5.3 P5-2b): the registry-held `SshDial`, re-checked per
 /// CONNECT like the `NetworkPolicy` beside it, so a revocation refuses the
-/// next CONNECT. `None` admits; `Some(reason)` refuses.
+/// next CONNECT. `Ok` admits, with the judged row's expiry; `Err(reason)`
+/// refuses.
 ///
 /// The required value is EXACTLY `SshDial{[seat]}`, never empty: the empty
 /// set is the lattice bottom, which every `SshDial` covers, so an empty
@@ -620,20 +849,21 @@ async fn warn_if_revoked(
 /// registry, minted by `recipe_launch` for this sandbox's owner — never from
 /// the client. No id registered is the policy disagreeing with the
 /// capabilities: the policy declares a seat that nothing authorizes dialing.
-async fn ssh_dial_refusal(
+async fn ssh_dial_check(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
     seat: &str,
-) -> Option<&'static str> {
+    operation_summary: String,
+) -> Result<Option<OffsetDateTime>, &'static str> {
     let Some(dial) = reg.ssh_dial_capability_id else {
-        return Some("policy_disagrees_with_capability");
+        return Err("policy_disagrees_with_capability");
     };
     let ctx = CheckContext {
         calling_task: None,
         calling_session: Some(reg.session),
         calling_sandbox: Some(sandbox_id),
-        operation_summary: format!("egress CONNECT {seat}.mesh:22 (ssh dial)"),
+        operation_summary,
     };
     let required = CapabilityGrant::SshDial {
         target_device_uuids: vec![seat.to_owned()],
@@ -642,8 +872,8 @@ async fn ssh_dial_refusal(
         .capabilities
         .check(dial, &required, ctx)
         .await
-        .err()
-        .map(|e| denial_reason(&e))
+        .map(|pass| pass.expires_at())
+        .map_err(|e| denial_reason(&e))
 }
 
 /// Read the request head up to and including the terminating
