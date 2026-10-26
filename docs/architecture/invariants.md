@@ -1537,8 +1537,9 @@ See also `docs/architecture/sandboxing.md`,
     (no jailer; the live `live_boot_handshake_exec_and_mac_stack` asserts one
     member), and a jailer is the trigger to revisit. If the wall-clock arm
     signals first, it releases the gate before that wait; a concurrent
-    `destroy()` may conservatively signal the same still-unreaped VMM again
-    before reap; the gate does not promise exactly one signal. The `wait()` is
+    `destroy()` signals the VMM again only if its peek finds it still running;
+    one that already exited is the supervisor's, recorded `WallClockExceeded`;
+    the gate does not promise exactly one signal. The `wait()` is
     deliberately OUTSIDE the gate — it is unbounded (a
     VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
     backend, never returns) and the gate is what every concurrent `destroy()`
@@ -1551,7 +1552,13 @@ See also `docs/architecture/sandboxing.md`,
     `waitid(P_PIDFD)` peek hands a VMM that already exited on its own (reaped
     or still a zombie) to the supervisor the same way, so its real status and
     OOM evidence classify it; an exit between the peek and the signal is still
-    recorded as the kill. Death is the pidfd turning readable within
+    recorded as the kill. A retry after an unconfirmed destroy whose SIGKILL
+    later kills the VMM finds it exited (or reaped) and returns without
+    claiming. The supervisor records `Killed { 9 }` from the hint but audits
+    `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the
+    destroy's capability and reason are not recorded
+    (`owed/release-readiness/t11/06`). Before #762 the reaped case was the
+    same. Death is the pidfd turning readable within
     `DESTROY_KILL_BOUND`; a timeout or a watch error is unconfirmed (`Err`, the
     row ACTIVE, the entry and its pidfd kept for the retry). On either loser
     shape (`ESRCH` or the peek), destroy may return while the supervisor is

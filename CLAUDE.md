@@ -259,7 +259,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; native-Linux
   kills are cgroup-scoped AND the cgroup is identity-checked (Firecracker:
   `.claude/rules/vm-backends.md`) — never a raw `kill(pid)`, nor a path merely
-  derived from a possibly-recycled PID. `SandboxControlHello.nonce` is never persisted.
+  derived from a possibly-recycled PID.
+- `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately

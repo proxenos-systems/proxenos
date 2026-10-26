@@ -264,8 +264,9 @@ async fn run(mut ctx: Context) {
         // belongs under this first gate acquisition, and it is one syscall
         // wide. A destroy that ALREADY claimed terminal ownership suppresses
         // this signal. If the supervisor signals first, then releases the gate
-        // to reap, destroy may conservatively signal the same still-unreaped
-        // VMM again; its pidfd keeps naming that one process, so that is safe.
+        // to reap, a destroy signals the VMM again only if its peek finds it
+        // still running (its pidfd keeps naming that one process, so that is
+        // safe); one that already exited is this task's to record.
         {
             let _kill_guard = ctx.gate.cleanup_in_progress.lock().await;
             if !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {

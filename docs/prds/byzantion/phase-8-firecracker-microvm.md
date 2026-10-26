@@ -428,6 +428,11 @@ proxd (rootless, per-user)                                    Linux seat
 7. **The VMM is reaped, never leaked.** Every exit path (destroy,
    wall-clock, OOM, daemon restart) ends with the VMM process group dead —
    scoped kills only, identity-checked at reconcile.
+   *Note (2026-10-26, `owed/release-readiness/t11/01`, PR #762):* `destroy`
+   now SIGKILLs the VMM process through its pidfd, not the group; the group
+   is the VMM alone (live-guarded), and a jailer re-opens it. The wall-clock
+   arm, reconcile and create's pre-registration rollback keep the group
+   `killpg`; create's post-registration rollback shares destroy's pidfd close.
 
 ## Implementation plan (milestones — each section is the executable spec)
 

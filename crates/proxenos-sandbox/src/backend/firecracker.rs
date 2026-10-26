@@ -236,8 +236,8 @@ pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
 /// `PIDFD_NONBLOCK`, Linux 5.10, the flag spawn opens the VMM's with) and
 /// wait on one without reaping (`waitid(P_PIDFD)`, 5.4). `destroy` signals
 /// and observes the VMM only through its pidfd, so a host without them gets
-/// no tier. `pidfd_send_signal` itself is not probed
-/// (`owed/release-readiness/t11/04`).
+/// no tier. Neither `pidfd_send_signal` nor the pidfd's readability is
+/// probed (`owed/release-readiness/t11/04`).
 pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
     use rustix::process::{PidfdFlags, WaitId, WaitIdOptions, getpid, pidfd_open, waitid};
     let pidfd =
@@ -1589,6 +1589,13 @@ impl FirecrackerBackend {
     ///   exited (a zombie not yet reaped) or `ECHILD` (already reaped) ⇒
     ///   `Ok` WITHOUT signalling or claiming: the supervisor classifies
     ///   the real exit (the same loser shape as the `ESRCH` arm below).
+    ///   A retry after an unconfirmed destroy whose SIGKILL later kills the
+    ///   VMM finds it exited (or reaped) and returns without claiming. The
+    ///   supervisor records `Killed { 9 }` from the hint but audits
+    ///   `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the
+    ///   destroy's capability and reason are not recorded
+    ///   (`owed/release-readiness/t11/06`). Before #762 the reaped case was
+    ///   the same.
     /// - the pidfd refuses the signal with `ESRCH` ⇒ the VMM is
     ///   already reaped and the supervisor is heading for this gate
     ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
@@ -1601,8 +1608,8 @@ impl FirecrackerBackend {
     /// - otherwise ⇒ `destroy_signalled` if the signal was sent, then
     ///   the pidfd's readability within `DESTROY_KILL_BOUND` (it fires
     ///   on exit, so a zombie made by this signal counts: the supervisor
-    ///   reaps): dead ⇒ claim + `Killed { 9 }`; alive at the bound, or no observation
-    ///   ⇒ `Err`, no claim, entry intact — the retry is the ordinary
+    ///   reaps): dead ⇒ claim + `Killed { 9 }`; alive at the bound, or no
+    ///   observation ⇒ `Err`, no claim, entry intact — the retry is the ordinary
     ///   call, and if the VMM dies later the supervisor records
     ///   `Killed { 9 }` from the hint.
     /// - dead, claimed and released, but the terminal-row write fails ⇒
@@ -2905,14 +2912,17 @@ mod tests {
         fixture.finish_with_external_sigkill().await;
     }
 
-    /// A VMM the supervisor already reaped: its pidfd refuses the signal with
-    /// `ESRCH`, so destroy returns `Ok` WITHOUT claiming (the future/0087
-    /// loser shape) and signals nothing. The entry's pidfd is a really reaped
-    /// process's; the fixture's stand-in, never signalled, then exits and the
-    /// supervisor records it.
+    /// A VMM the supervisor already reaped: destroy returns `Ok` WITHOUT
+    /// claiming (the future/0087 loser shape) and signals nothing. The peek
+    /// catches it first (`ECHILD`); the pidfd's `ESRCH` is the backstop for a
+    /// reap between the peek and the signal, which no test drives on its own.
+    /// The entry's pidfd is a really reaped process's; the fixture's
+    /// stand-in, never signalled, then exits and the supervisor records it.
     ///
-    /// Discrimination: with `ESRCH` taken as a failed signal, destroy observes
-    /// the reaped pidfd readable and claims the row as `Killed`.
+    /// Discrimination: with both reaped arms (the peek's `ECHILD` and
+    /// `ESRCH`) taken as a failed signal, destroy observes the reaped pidfd
+    /// readable and claims the row as `Killed`. Either arm alone is covered by
+    /// the other.
     #[tokio::test]
     async fn destroy_of_a_reaped_vmm_leaves_the_row_to_the_supervisor() {
         let mut fixture = destroy_fixture().await;
