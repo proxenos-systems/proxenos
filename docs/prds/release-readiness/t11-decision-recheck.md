@@ -235,7 +235,15 @@ function for `destroy`. The proposal is an Amend text that narrows the
 headline to the native-Linux reconcile and names Firecracker's
 check-then-`killpg` and its residual window (owed t11/01). The comment
 corrections ride the same ruling, or the owed item's fix. CLAUDE.md is
-normative, so the operator rules the wording. Ruling: —
+normative, so the operator rules the wording. Ruling (`owed-t11-01-1`,
+operator, 2026-10-25): destroy through a spawn-time pidfd only; reconcile
+unchanged, its window filed as `owed/release-readiness/t11/02`; the wording
+ruled as `rr-t11-01-5`. As built: `destroy`
+signals and observes through a spawn-time pidfd
+(`owed/release-readiness/t11/01`, PR #762); reconcile's check-then-`killpg`
+window is `owed/release-readiness/t11/02`; the CLAUDE.md headline is narrowed
+to native Linux, with Firecracker pointed at `.claude/rules/vm-backends.md`;
+the three code comments were corrected in the fix commit.
 
 Any deferral T11 itself turns up is an owed item under
 `docs/prds/release-readiness/owed/t11/`, never a new `future/`.

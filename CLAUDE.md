@@ -256,10 +256,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `destroy()` and the native-Linux, AVF and HCS wall-clock arms close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
   destroy Errs, the arms retry); unaddressable destroy is `Orphaned`, never `Killed`.
-- `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
-  ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
-  `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
-  `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
+- `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; native-Linux
+  kills are cgroup-scoped AND the cgroup is identity-checked (Firecracker:
+  `.claude/rules/vm-backends.md`) — never a raw `kill(pid)`, nor a path merely
+  derived from a possibly-recycled PID.
+- `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately

@@ -2759,6 +2759,37 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         handshake_elapsed.as_secs_f64()
     );
 
+    // owed/release-readiness/t11/01: `destroy` SIGKILLs the VMM through its
+    // pidfd, which signals one process, not its group. That equals the
+    // group kill it replaced only while the group is the VMM alone (no
+    // jailer, no fork) — the trigger to revisit the kill if this fails.
+    // Counts processes (`/proc/<pid>`), not threads, on the booted VM.
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let vmm = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    // Parsed from `/proc/<pid>/stat`, not `getpgid`: the scan reaches kernel
+    // threads, whose pgrp is 0, and rustix debug-asserts a positive pgid.
+    let pgrp_of = |pid: i32| -> Option<i32> {
+        let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let after_comm = &stat[stat.iter().rposition(|&b| b == b')')? + 1..];
+        // Fields after `comm`: state, ppid, pgrp.
+        std::str::from_utf8(after_comm)
+            .ok()?
+            .split_whitespace()
+            .nth(2)?
+            .parse()
+            .ok()
+    };
+    let group: Vec<i32> = std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|&pid| pgrp_of(pid) == Some(vmm.pid))
+        .collect();
+    assert_eq!(
+        group,
+        vec![vmm.pid],
+        "the VMM's process group must be the VMM alone"
+    );
+
     // (a) node --version — the DEFINITIVE clone3->ENOSYS proof. Node's libuv
     // threadpool calls pthread_create -> clone3; if the in-guest seccomp filter
     // returned EPERM (not ENOSYS) for clone3, glibc would NOT fall back to

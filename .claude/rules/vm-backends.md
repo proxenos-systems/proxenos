@@ -25,8 +25,11 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan; no `unsafe` but the one
-  `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
+  reconcile is identity-checked `killpg` then orphan (check-then-signal,
+  `owed/release-readiness/t11/02`); `destroy` signals and observes the VMM
+  only through the pidfd taken at spawn (a process, not its group — the group
+  is the VMM alone, live-guarded; a jailer re-opens it); no `unsafe` but the
+  one `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
   `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
   (2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
