@@ -349,7 +349,9 @@ async fn relay_directions(
         }
         // Local stdin EOF: the relay's end on Windows, deliberately not one
         // on Unix (module docs).
-        if cfg!(windows) {
+        // SPLICE (throwaway, never merged): the pre-fix behaviour on Windows,
+        // warning-free so clippy -D warnings still passes on the lane.
+        if cfg!(windows) && std::env::var_os("PROXENOS_PH8_04_SPLICE_NEVER_SET").is_some() {
             RelayEnd::LocalEof
         } else {
             std::future::pending::<RelayEnd>().await
