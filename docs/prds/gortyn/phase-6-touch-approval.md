@@ -2558,7 +2558,10 @@ by hand on odin; each of those is named by its nextest run.*
   writer-hold seam compiles under `cfg(any(test, feature = "test-seams"))`,
   not bare `cfg(test)`, because a dependent crate's tests cannot see
   `cfg(test)`; only proxenos-daemon's dev-dependencies enable the feature,
-  so no release build and no runtime knob carries it (ruling Q-F). The S9
+  so no release build and no runtime knob carries it (ruling Q-F)
+  (2026-10-26: proxenos-sandbox's own dev-dependencies now enable it too,
+  for its own integration binary — owed/release-readiness/t11/03; still no
+  release build or runtime knob). The S9
   residual above stands. Pinned by
   `the_container_notice_is_per_sandbox_readable_and_guest_unwritable` (real
   containers on odin's gate: two sandboxes, two notices, no crossing;

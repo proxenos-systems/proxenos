@@ -318,6 +318,11 @@ pub struct NativeLinuxBackend {
     /// Tests pin every fact so a hermetic create does not depend on the
     /// host it runs on; `None` in production.
     pinned_facts: Option<HostFacts>,
+    /// Makes `create`'s `pidfd_open` fail after the row is inserted
+    /// (owed/release-readiness/t11/03's rollback pin); never in a
+    /// production build.
+    #[cfg(any(test, feature = "test-seams"))]
+    fail_pidfd_open: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for NativeLinuxBackend {
@@ -366,7 +371,17 @@ impl NativeLinuxBackend {
             seat_pins: deps.seat_pins,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
+            #[cfg(any(test, feature = "test-seams"))]
+            fail_pidfd_open: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Test seam: every later `create` fails its `pidfd_open` once the
+    /// container is started and its row inserted.
+    #[cfg(any(test, feature = "test-seams"))]
+    #[doc(hidden)]
+    pub fn fail_pidfd_open_for_tests(&self) {
+        self.fail_pidfd_open.store(true, Ordering::Release);
     }
 
     /// The facts a create is judged on: the construction-time facts, with
@@ -843,10 +858,35 @@ impl NativeLinuxBackend {
         // `Pid::from_raw` returns `Option<Pid>` — `None` only for
         // pid 0 (reserved). Defense-in-depth handling, even though
         // libcontainer cannot return pid 0 from a successful start.
-        let pid_handle = Pid::from_raw(init_pid)
-            .ok_or_else(|| SandboxError::Backend("init pid is zero".into()))?;
-        let pidfd: OwnedFd = pidfd_open(pid_handle, PidfdFlags::NONBLOCK)
-            .map_err(|e| SandboxError::Backend(format!("pidfd_open: {e}")))?;
+        let opened = Pid::from_raw(init_pid)
+            .ok_or_else(|| SandboxError::Backend("init pid is zero".into()))
+            .and_then(|pid| {
+                #[cfg(any(test, feature = "test-seams"))]
+                if self.fail_pidfd_open.load(Ordering::Acquire) {
+                    return Err(SandboxError::Backend(format!(
+                        "pidfd_open: {}",
+                        rustix::io::Errno::NOSYS
+                    )));
+                }
+                pidfd_open(pid, PidfdFlags::NONBLOCK)
+                    .map_err(|e| SandboxError::Backend(format!("pidfd_open: {e}")))
+            });
+        let pidfd: OwnedFd = match opened {
+            Ok(fd) => fd,
+            Err(err) => {
+                if self
+                    .roll_back_unsupervised(sandbox_id, init_pid, Self::stop_container)
+                    .await
+                {
+                    return Err(err);
+                }
+                // The caller never learns this id; say what may be left.
+                return Err(SandboxError::Backend(format!(
+                    "{err}; sandbox {sandbox_id} may still be running; its row stays active \
+                     for proxd's next start to reconcile"
+                )));
+            }
+        };
         // Cgroup fs path for the supervisor's `memory.events` OOM read.
         // Derived from `/proc/<init_pid>/cgroup` rather than assumed,
         // because the rootless (systemd) path is nested under
@@ -1011,6 +1051,105 @@ impl NativeLinuxBackend {
         }
 
         Ok(record.sandbox)
+    }
+
+    /// owed/release-readiness/t11/03: `create`'s rollback once the
+    /// container runs and its row is ACTIVE but nothing supervises it yet (a
+    /// zero init pid or a failed `pidfd_open`). It closes the row ONLY on an
+    /// observed death (`Killed { 9 }`); there is no `active` entry or
+    /// supervisor yet, so nothing to gate against. Unconfirmed, Unaddressable
+    /// and a non-positive pid (nothing to observe: `/proc/0` reads as dead)
+    /// leave the row ACTIVE and every dir for the next start's reconcile. For
+    /// a positive pid that reconcile retries the stop: it kills through the
+    /// libcontainer state, or the identity-checked cgroup, when either is
+    /// readable by then, and otherwise orphans the row and kills nothing. A
+    /// row whose pid is 0 reads as `pid_dead` there and is only
+    /// `delete(true)`d. `Orphaned` is destroy's verdict, the operator's
+    /// handle; this path is nobody's request, so it follows the wall-clock arm
+    /// and keeps the row. No audit: there is no `sandbox.created` for a
+    /// terminal event to close (future/0155). Returns whether the row was
+    /// closed. `stop` is injectable as in [`Self::destroy_with_stop`];
+    /// production passes [`Self::stop_container`].
+    async fn roll_back_unsupervised<F, Fut>(
+        &self,
+        sandbox_id: SandboxId,
+        init_pid: i32,
+        stop: F,
+    ) -> bool
+    where
+        F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
+        Fut: std::future::Future<Output = StopEvidence>,
+    {
+        let dead = if init_pid <= 0 {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                init_pid,
+                "create: rollback has no init pid to stop or observe; the row stays ACTIVE \
+                 for the next start's reconcile"
+            );
+            false
+        } else {
+            let evidence = stop(init_pid, self.container_root(sandbox_id), sandbox_id).await;
+            match classify_destroy(init_pid, &evidence) {
+                DestroyOutcome::Dead => true,
+                DestroyOutcome::Unaddressable => {
+                    // INFO: the stop's WARN is the one WARN this outcome
+                    // carries, as in `close_with_stop`.
+                    tracing::info!(
+                        sandbox_id = %sandbox_id,
+                        init_pid,
+                        "create: rollback found nothing addressable; the row stays ACTIVE \
+                         for the next start's reconcile"
+                    );
+                    false
+                }
+                DestroyOutcome::Unconfirmed { detail } => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        init_pid,
+                        detail = %detail,
+                        "create: rollback is unconfirmed; the row stays ACTIVE for the next \
+                         start's reconcile"
+                    );
+                    false
+                }
+            }
+        };
+        // The listener drops on return, so no handshake can spend these.
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        if !dead {
+            return false;
+        }
+        let _ = std::fs::remove_dir_all(self.bundle_path(sandbox_id));
+        let _ = std::fs::remove_dir_all(self.container_root(sandbox_id));
+        let _ = std::fs::remove_dir_all(self.sandbox_socket_dir.join(sandbox_id.to_string()));
+        if let Err(e) = self
+            .store
+            .mark_sandbox_terminated(
+                sandbox_id,
+                OffsetDateTime::now_utc(),
+                TerminationReason::Killed { signal: 9 },
+            )
+            .await
+        {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "create: rollback stopped the container but the row write failed; the row \
+                 stays ACTIVE until the next start's reconcile"
+            );
+            return false;
+        }
+        true
     }
 
     /// Run the libcontainer create + start sequence. Returns the
@@ -2601,28 +2740,15 @@ mod tests {
         )
     }
 
-    /// The full host-side footprint a live sandbox owns: a `sandboxes`
-    /// row, an `ActiveSandbox` entry with two never-ending accept
-    /// tasks, a real control-socket directory, a pending nonce, a
-    /// pending credential, and a live control channel.
-    ///
-    /// `container_root` deliberately does NOT exist — the shape the
-    /// wall-clock supervisor arm leaves behind (`handle_wall_clock`
-    /// does `remove_dir_all(container_root)` before finalizing) and the
-    /// shape a crash mid-create leaves.
-    async fn register_live_sandbox(
+    /// The ACTIVE row a started native sandbox has (`backend_handle` "1").
+    async fn insert_test_row(
         backend: &Arc<NativeLinuxBackend>,
         sandbox_id: SandboxId,
         owner: UserId,
         session: SessionId,
         cap: CapabilityId,
-    ) -> (
-        Arc<std::sync::atomic::AtomicBool>,
-        Arc<std::sync::atomic::AtomicBool>,
-        PathBuf,
     ) {
         use crate::spec::ResourceLimits;
-        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 
         backend
             .store
@@ -2659,6 +2785,31 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    /// The full host-side footprint a live sandbox owns: a `sandboxes`
+    /// row, an `ActiveSandbox` entry with two never-ending accept
+    /// tasks, a real control-socket directory, a pending nonce, a
+    /// pending credential, and a live control channel.
+    ///
+    /// `container_root` deliberately does NOT exist — the shape the
+    /// wall-clock supervisor arm leaves behind (`handle_wall_clock`
+    /// does `remove_dir_all(container_root)` before finalizing) and the
+    /// shape a crash mid-create leaves.
+    async fn register_live_sandbox(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        cap: CapabilityId,
+    ) -> (
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+        PathBuf,
+    ) {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+
+        insert_test_row(backend, sandbox_id, owner, session, cap).await;
 
         let policy = NetworkPolicy::new(
             vec![
@@ -3393,6 +3544,132 @@ mod tests {
             kill: Some(Ok(())),
             init_dead: Ok(init_dead),
         }
+    }
+
+    /// Exactly what `create` holds when its pidfd arm runs: the ACTIVE row,
+    /// a pending nonce and credentials, and the bundle, container-root and
+    /// control dirs. No `active` entry, accept loops, egress registration or
+    /// attributed pid: those come after the arm.
+    async fn seed_unsupervised_create(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        cap: CapabilityId,
+    ) {
+        insert_test_row(backend, sandbox_id, owner, session, cap).await;
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [9u8; 32]);
+        backend.control.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                entries: vec![],
+                owning_task: None,
+            },
+        );
+        for dir in rollback_dirs(backend, sandbox_id) {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+    }
+
+    /// The bundle, container-root (libcontainer state) and control dirs.
+    fn rollback_dirs(backend: &Arc<NativeLinuxBackend>, sandbox_id: SandboxId) -> [PathBuf; 3] {
+        [
+            backend.bundle_path(sandbox_id),
+            backend.container_root(sandbox_id),
+            backend.sandbox_socket_dir.join(sandbox_id.to_string()),
+        ]
+    }
+
+    /// After any rollback: no host-side per-sandbox state (the pending nonce
+    /// and credentials included), every dir still on disk, the row ACTIVE,
+    /// and no terminal audit event.
+    async fn assert_rolled_back_for_reconcile(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+    ) {
+        use super::super::NativeSandboxBackend;
+        assert_eq!(
+            backend.teardown_snapshot(sandbox_id).await,
+            super::super::TeardownSnapshot {
+                egress_policy: Some(false),
+                ..Default::default()
+            }
+        );
+        for dir in rollback_dirs(backend, sandbox_id) {
+            assert!(dir.exists(), "{} is reconcile's to remove", dir.display());
+        }
+        assert_eq!(
+            row_reason(backend, sandbox_id).await,
+            None,
+            "the row stays ACTIVE"
+        );
+        assert!(terminal_event_kinds(backend).await.is_empty());
+    }
+
+    /// owed/release-readiness/t11/03: a rollback whose stop is unconfirmed
+    /// keeps the row ACTIVE and every dir — the libcontainer state is what
+    /// the next start's reconcile kills a still-running container through.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_keeps_the_row_and_the_state_for_reconcile() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_unsupervised_create(&backend, sandbox_id, user, session, cap).await;
+
+        let closed = backend
+            .roll_back_unsupervised(sandbox_id, 1, |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await;
+
+        assert!(!closed);
+        assert_rolled_back_for_reconcile(&backend, sandbox_id).await;
+    }
+
+    /// owed/release-readiness/t11/03 (#766 review): nothing addressable is
+    /// not a death, and this rollback is nobody's request — the row stays
+    /// ACTIVE (the wall-clock arm's reading), never destroy's `Orphaned`.
+    #[tokio::test]
+    async fn an_unaddressable_create_rollback_keeps_the_row_and_the_state_for_reconcile() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_unsupervised_create(&backend, sandbox_id, user, session, cap).await;
+
+        let closed = backend
+            .roll_back_unsupervised(sandbox_id, 1, |_, _, _| {
+                std::future::ready(StopEvidence {
+                    target: KillTarget::Unprovable,
+                    kill: None,
+                    init_dead: Ok(false),
+                })
+            })
+            .await;
+
+        assert!(!closed);
+        assert_rolled_back_for_reconcile(&backend, sandbox_id).await;
+    }
+
+    /// owed/release-readiness/t11/03 (#766 review): with no init pid there is
+    /// nothing to observe (`/proc/0` reads as dead), so the rollback never
+    /// stops and the row stays ACTIVE.
+    #[tokio::test]
+    async fn a_zero_pid_create_rollback_observes_nothing_and_keeps_the_row() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_unsupervised_create(&backend, sandbox_id, user, session, cap).await;
+
+        let closed = backend
+            .roll_back_unsupervised(sandbox_id, 0, |_, _, _| async {
+                panic!("a zero pid must not reach the stop")
+            })
+            .await;
+
+        assert!(!closed);
+        assert_rolled_back_for_reconcile(&backend, sandbox_id).await;
     }
 
     #[tokio::test]
