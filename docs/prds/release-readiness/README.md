@@ -505,11 +505,12 @@ pinned its issuer.
   registers an App ID on whichever team a device build uses. So **W1
   registers both App IDs on the PBC team before any R1 device build**, and
   R1 itself sets `DEVELOPMENT_TEAM` to the PBC team on the configurations it
-  touches. Until then the committed project names the personal team
-  (`9ZFZ9363G2`) with the production id and automatic signing, which
-  registers an explicit App ID only when a capability needs one (In-App
-  Purchase, App Groups, push, keychain sharing); otherwise it signs with the
-  team's wildcard profile. The house app's builds so far are wildcard-signed:
+  touches. Before R1 (`ef0b104e`) the committed project named the personal
+  team (`9ZFZ9363G2`) with automatic signing, which registers an explicit
+  App ID only when a capability needs one (In-App Purchase, App Groups, push,
+  keychain sharing); otherwise it signs with the team's wildcard profile. R1
+  replaced the team with the `__PBC_TEAM_ID__` placeholder. The house app's
+  builds so far are wildcard-signed:
   on 2026-10-11 thor's only provisioning profile was the personal team's
   `XC Wildcard` (`9ZFZ9363G2.*`). So add no such capability, and create
   nothing for either id on the personal team, before the project moves to
@@ -518,14 +519,16 @@ pinned its issuer.
   carries R1 (`ef0b104e`), head included, builds with the
   `__PBC_TEAM_ID__` placeholder team, which would not install over the
   personal-team app (`ios/README.md`, "Never install a build from this
-  layout…"); head also builds the new production id `systems.proxenos.Root`,
-  which a device build on the personal team would create there (H1). The
+  layout…"); head's production id is `systems.proxenos.Root`, and a device
+  build pointed at the personal team would create it there (H1), so never
+  point one there. The
   installed build's provisioning profile and signing certificate run to at
   least 2027-07-04 (read 2026-10-26 from mac-dev's surviving device builds of
   the house app; the M10.5.1 install's own product (2026-08-05,
   `docs/prds/byzantion/results/M10.5.1.jsonl`) is gone, and its profile is
   inferred to be the one in the 07-04 and 08-18 builds; assumes the
-  certificate is not revoked).
+  certificate is not revoked). If the house app stops launching before W4,
+  STOP and the operator re-rules.
   *(Rewritten 2026-10-26: until the App ID rename this bullet allowed a
   wildcard-signed rebuild of the house app.)*
 - **Coexistence through the re-root** holds only if the installed house app's
@@ -1160,8 +1163,8 @@ NOT PROVEN.
   production id; ruled out because it never did.
   *Superseded 2026-10-26 by the operator, on other grounds: the App ID is
   product-name-neutral, so new ids were adopted after all, spelled exactly
-  `systems.proxenos.Root` and `systems.proxenos.Root.beta` as committed, not
-  this entry's lowercase (§Rulings taken 2026-10-05, its dated note).*
+  `systems.proxenos.Root` and `systems.proxenos.Root.beta` as committed
+  (§Rulings taken 2026-10-05, its dated note).*
 - **The re-root dress rehearsal as a second proxd on odin-dev.** Lost: it
   would hijack the live seat (§W2 step 4). The iPad test mesh exists for this.
 - **FIDO2 for the YubiKey factor.** Lost: a verify-path change and a new
@@ -1250,7 +1253,7 @@ None of these can be settled from the tree. Each names where it is measured.
 
 | Id | Hypothesis | Measured at |
 |---|---|---|
-| H1 | The personal team holds an App ID for `systems.proxenos.Root` (or `.beta`). | Neither id was registered by hand; but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If the id is there, STOP: the production id is lost to the PBC team and the operator re-rules the bundle id. *(Rewritten 2026-10-26 for the new ids: this row named `systems.proxenos.ProxenosRoot`, which listed there is now harmless, Appendix A step 2.)* |
+| H1 | The personal team holds an App ID for `systems.proxenos.Root` (or `.beta`). | Neither id was registered by hand; but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If either id is there, STOP: that id is lost to the PBC team and the operator re-rules it. *(Rewritten 2026-10-26 for the new ids: this row named `systems.proxenos.ProxenosRoot`, which listed there is now harmless, Appendix A step 2.)* |
 | H2 | Development-signed and TestFlight-signed builds of one team and bundle id share keychain items. | W2 step 3 (W2b if deferred), beta app id; the production id gets the same check on a spare device before any TestFlight install over the house phone |
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
