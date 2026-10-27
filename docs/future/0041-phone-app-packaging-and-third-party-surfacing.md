@@ -5,10 +5,10 @@
 > **Severity:** low
 > **Blocking:** **Track Apple-team cutover + the beta ring (T1+T2)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06), for its §1
-> bundle-id question. The operator ruled 2026-10-05 to keep
-> `systems.proxenos.ProxenosRoot` with a separate `.beta` app record, so the
-> separate-app lean stands and §1 stays open. (Superseded 2026-10-26: the ids
-> are now `systems.proxenos.Root` and `systems.proxenos.Root.beta`.) Recorded at the byzantion/1.5
+> bundle-id question. The operator ruled 2026-10-05 for a separate `.beta`
+> app record (the ids are `systems.proxenos.Root` and
+> `systems.proxenos.Root.beta` since 2026-10-26), so the separate-app lean
+> stands and §1 stays open. Recorded at the byzantion/1.5
 > close: (1) one phone app or two — the "Proxenos Mesh" rename question; the
 > root tool's smallness/zero-dep auditability is its strongest security property
 > and staying separate is the reversible direction; (2) root-pub QR-DISPLAY as
