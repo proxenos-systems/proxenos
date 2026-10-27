@@ -524,11 +524,12 @@ pinned its issuer.
   fallback re-mint runs on the installed app and needs no rebuild (55c113b2;
   §Risks, "a same-root certs-only re-mint with the old app"). Do not rebuild
   the house app before W4: a build from head is `systems.proxenos.Root`, a
-  separate app without the old root, and a build at an earlier commit carries
-  the `__PBC_TEAM_ID__` placeholder team and would not install over the
-  personal-team app (`ios/README.md`, "Never install a build from this
-  layout…"). If the installed build's profile lapses before W4, STOP and the
-  operator re-rules.*
+  separate app without the old root, and a build from any tree that carries
+  R1 (`ef0b104e`) has the `__PBC_TEAM_ID__` placeholder team and would not
+  install over the personal-team app (`ios/README.md`, "Never install a
+  build from this layout…"). Trees without R1 (55c113b2's among them) still
+  name the personal team and the old id. If the installed build's profile
+  lapses before W4, STOP and the operator re-rules, weighing that.*
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
   id (Xcode ▸ Devices) and records it. The house app's builds carry
