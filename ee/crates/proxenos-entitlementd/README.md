@@ -352,13 +352,17 @@ Two riders worth knowing:
 
 The bundle id is committed per ring the same way *(AS-BUILT, R1; the 10.5b
 rehearsal's throwaway id was a local, uncommitted `PRODUCT_BUNDLE_IDENTIFIER`
-edit)*: Debug and Release carry `systems.proxenos.Root`, Beta carries
-`systems.proxenos.Root.beta`, and switching is choosing the scheme —
+edit)*: Debug and Release carry `systems.proxenos.ProxenosRoot`, Beta carries
+`systems.proxenos.ProxenosRoot.beta`, and switching is choosing the scheme —
 editing `PRODUCT_BUNDLE_IDENTIFIER` fails check 4. Because the bundle id is a
 different keychain access group (`$(AppIdentifierPrefix)$(CFBundleIdentifier)`),
 each ring's build also uses its own **Secure-Enclave root** — which is correct:
 a sandbox purchase binds a root that never touches the fleet root's billing
 state. The house mesh rides a `comp` row by design.
+*Note 2026-10-26 (operator ruling): the ids are now `systems.proxenos.Root`
+(Debug, Release) and `systems.proxenos.Root.beta` (Beta), the App ID being
+product-name-neutral; the compose files' `PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID`
+moved with them.*
 
 ### 1. Apple Developer Program membership
 
