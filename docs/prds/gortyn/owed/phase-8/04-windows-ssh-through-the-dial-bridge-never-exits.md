@@ -35,10 +35,10 @@ The session itself works. What hangs is the client's exit, so a script that runs
 ## As built (PR #767): the dial half only; the hang itself is NOT fixed
 
 Status stays **Follow-up**. #767 fixes only what happens AFTER ssh.exe is dead or stopped: the dial
-no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is
-alive. It is not reached by this change: a live ssh.exe holds the dial's stdin open, so no EOF
-arrives, and a script that runs a command over a `.mesh` alias from Windows still never returns
-until the cause is found. Setting this item's fate is the operator's.
+no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is alive.
+It is not reached by this change: a live ssh.exe holds the dial's stdin open, so no EOF arrives, and
+a script that runs a command over a `.mesh` alias from Windows still never returns until the deeper
+fix lands (the cause is localized below). Setting this item's fate is the operator's.
 
 Superseded: #767's round 1 (9d914c6e) made a Windows stdin read error a failure (exit 255) with its
 own pins. That split was reverted in 3d5f38c2 (ruling `rr-ph8-04-5`): Rust std reports only some
@@ -56,12 +56,23 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
   inherited and UNPINNED by this PR; only EOF is pinned (below).
 - **The deviation.** The fix is Windows-only (shape B, arbiter PROCEED `rr-ph8-04-2`, provisional
   until #767's review). Unix keeps future/0146's contract that the relay outlives stdin EOF. The
-  ssh.exe half is NOT settled. In L3, odin never logged ssh.exe's DISCONNECT, so ssh.exe stopped
-  before its own exit path, either (a) inside its client loop, or (b) with its last writes never
-  crossing the dial. Telling these apart needs one live full session. The read-only run on mjolnir
-  (2026-10-27 02:13–02:16Z, proxd PID 22104 unchanged) got through the bridge to odin's sshd, which
-  refused auth: mjolnir's key is not authorized on odin-dev, and the L3 door was revoked at the L3
-  close. That run waits for the operator's ruling (`rr-ph8-04-2` Q2).
+  hang itself is NOT fixed: see the measurement below.
+- **The ssh.exe half, measured (2026-10-27 05:25–05:33Z, operator ruling `rr-ph8-04-2` Q2 (ii);
+  transcript `../../results/transcripts/owed-8-04-q2-live-run.txt`).** Through the bridge from
+  mjolnir to odin-dev, with mjolnir's fleet key authorized on odin-dev for that run only, the hang
+  reproduced 4 of 4: the installed dial and #767's fixed dial, each with ssh.exe's stdin held open
+  and with `-n`. ssh.exe printed the output and was still alive with its dial at 30 s. Closing its
+  stdin and `-n` changed nothing; stopping the dial ended ssh.exe within ~70 ms. So it is not
+  ssh.exe's own stdin (L3's case (a) is ruled out). ssh.exe is blocked in its overlapped pipe I/O
+  with the dial while the dial is idle and ready. In the four runs it stalls writing its final
+  DISCONNECT into the dial (its `-vvv` ends at `send packet: type 1`, and the write error 232 is
+  logged only once the dial is gone). In a fifth run with a traced diagnostic dial (never committed)
+  it stalls reading: the dial wrote the server's 220-byte reply to ssh.exe's pipe and that write
+  completed, its own stdin read pending, but ssh.exe never logged receiving it. The candidate cause
+  is ASSUMED, not shown: the dial reads and writes Win32-OpenSSH's FILE_FLAG_OVERLAPPED pipe ends
+  through Rust std's synchronous stdio from two threads. The real fix is a new plan with a spike on
+  mjolnir first (proxenos-cf writes its kickoff). Admission (d) lapses 2026-10-29T20:07:27Z, so a
+  spike after that needs a new mjolnir→odin admission.
 - **The pin, proved to discriminate.** `crates/proxenos-ssh/tests/dial_exit.rs`
   `stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only`. It runs the real binary against
   a stub daemon that goes silent after the switch, then closes stdin.
