@@ -1059,15 +1059,17 @@ impl NativeLinuxBackend {
     /// observed death (`Killed { 9 }`); there is no `active` entry or
     /// supervisor yet, so nothing to gate against. Unconfirmed, Unaddressable
     /// and a non-positive pid (nothing to observe: `/proc/0` reads as dead)
-    /// leave the row ACTIVE and every dir, so the next start's reconcile
-    /// retries the stop: it kills through the libcontainer state, or the
-    /// identity-checked cgroup, when either is readable by then, and otherwise
-    /// orphans the row and kills nothing. `Orphaned` is destroy's verdict, the operator's handle; this path
-    /// is nobody's request, so it follows the wall-clock arm and keeps the row.
-    /// No audit: there is no `sandbox.created` for a terminal event to close
-    /// (future/0155). Returns whether the init was observed dead. `stop` is
-    /// injectable as in [`Self::destroy_with_stop`]; production passes
-    /// [`Self::stop_container`].
+    /// leave the row ACTIVE and every dir for the next start's reconcile. For
+    /// a positive pid that reconcile retries the stop: it kills through the
+    /// libcontainer state, or the identity-checked cgroup, when either is
+    /// readable by then, and otherwise orphans the row and kills nothing. A
+    /// row whose pid is 0 reads as `pid_dead` there and is only
+    /// `delete(true)`d. `Orphaned` is destroy's verdict, the operator's
+    /// handle; this path is nobody's request, so it follows the wall-clock arm
+    /// and keeps the row. No audit: there is no `sandbox.created` for a
+    /// terminal event to close (future/0155). Returns whether the row was
+    /// closed. `stop` is injectable as in [`Self::destroy_with_stop`];
+    /// production passes [`Self::stop_container`].
     async fn roll_back_unsupervised<F, Fut>(
         &self,
         sandbox_id: SandboxId,
@@ -1091,7 +1093,9 @@ impl NativeLinuxBackend {
             match classify_destroy(init_pid, &evidence) {
                 DestroyOutcome::Dead => true,
                 DestroyOutcome::Unaddressable => {
-                    tracing::warn!(
+                    // INFO: the stop's WARN is the one WARN this outcome
+                    // carries, as in `close_with_stop`.
+                    tracing::info!(
                         sandbox_id = %sandbox_id,
                         init_pid,
                         "create: rollback found nothing addressable; the row stays ACTIVE \
@@ -1143,6 +1147,7 @@ impl NativeLinuxBackend {
                 "create: rollback stopped the container but the row write failed; the row \
                  stays ACTIVE until the next start's reconcile"
             );
+            return false;
         }
         true
     }
@@ -3615,13 +3620,13 @@ mod tests {
         let sandbox_id = SandboxId(Uuid::new_v4());
         seed_unsupervised_create(&backend, sandbox_id, user, session, cap).await;
 
-        let dead = backend
+        let closed = backend
             .roll_back_unsupervised(sandbox_id, 1, |_, _, _| {
                 std::future::ready(container_kill_observed(false))
             })
             .await;
 
-        assert!(!dead);
+        assert!(!closed);
         assert_rolled_back_for_reconcile(&backend, sandbox_id).await;
     }
 
@@ -3634,7 +3639,7 @@ mod tests {
         let sandbox_id = SandboxId(Uuid::new_v4());
         seed_unsupervised_create(&backend, sandbox_id, user, session, cap).await;
 
-        let dead = backend
+        let closed = backend
             .roll_back_unsupervised(sandbox_id, 1, |_, _, _| {
                 std::future::ready(StopEvidence {
                     target: KillTarget::Unprovable,
@@ -3644,7 +3649,7 @@ mod tests {
             })
             .await;
 
-        assert!(!dead);
+        assert!(!closed);
         assert_rolled_back_for_reconcile(&backend, sandbox_id).await;
     }
 
@@ -3657,13 +3662,13 @@ mod tests {
         let sandbox_id = SandboxId(Uuid::new_v4());
         seed_unsupervised_create(&backend, sandbox_id, user, session, cap).await;
 
-        let dead = backend
+        let closed = backend
             .roll_back_unsupervised(sandbox_id, 0, |_, _, _| async {
                 panic!("a zero pid must not reach the stop")
             })
             .await;
 
-        assert!(!dead);
+        assert!(!closed);
         assert_rolled_back_for_reconcile(&backend, sandbox_id).await;
     }
 

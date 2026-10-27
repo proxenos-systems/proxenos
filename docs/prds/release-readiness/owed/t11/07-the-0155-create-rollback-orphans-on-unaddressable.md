@@ -12,10 +12,10 @@ observation-based … unaddressable destroy is `Orphaned`, never `Killed`".
 `Orphaned` is destroy's verdict: a destroy is the operator's handle on the
 sandbox. A path nobody asked for keeps the row ACTIVE on the same evidence.
 That is the wall-clock arm's reading, as stated in `close_with_stop`'s comment
-(`crates/proxenos-sandbox/src/backend/native_linux.rs:1387`, at #766's head).
+(`crates/proxenos-sandbox/src/backend/native_linux.rs`, the `DestroyOutcome::Unaddressable` arm of `close_with_stop`).
 
 `NativeLinuxBackend::create` runs a rollback when its `sandbox.created` append
-fails (future/0155, `native_linux.rs:1029-1038`). That rollback is
+fails (future/0155: the arm in `create` that follows the `sandbox.created` append and calls `close_with_stop(sandbox_id, Self::stop_container)`). That rollback is
 `close_with_stop`, destroy's own gated close. On `Unaddressable` it:
 - closes the row `Orphaned`;
 - tears down the host state;
