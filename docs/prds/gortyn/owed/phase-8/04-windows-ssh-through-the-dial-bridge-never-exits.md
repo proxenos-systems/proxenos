@@ -32,10 +32,13 @@ macOS dialer through the bridge exits normally (L3 arm (4) and 8.4's P8-24, both
 The session itself works. What hangs is the client's exit, so a script that runs a command over a
 `.mesh` alias from a Windows seat never returns, and the dial process outlives its parent.
 
-## As built (PR #767, 2026-10-27): the dial half
+## As built (PR #767, 2026-10-26): the dial half only; the hang itself is NOT fixed
 
-Status stays **Follow-up**: only the dial half shipped. Which side holds ssh.exe is still open, and
-setting this item's fate is the operator's.
+Status stays **Follow-up**. #767 fixes only what happens AFTER ssh.exe is dead or stopped: the dial
+no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is
+alive. It is not reached by this change: a live ssh.exe holds the dial's stdin open, so no EOF
+arrives, and a script that runs a command over a `.mesh` alias from Windows still never returns
+until the cause is found. Setting this item's fate is the operator's.
 
 - **What shipped.** On Windows, local stdin EOF ends `dial`'s relay with exit 0
   (`crates/proxenos-ssh/src/dial.rs`, `relay_directions`). The dial closes its daemon connection
@@ -60,4 +63,13 @@ setting this item's fate is the operator's.
     restores the pre-fix park. On the windows lane it FAILED, alone of 2943, on both tries at
     10.057 s: "on Windows, stdin EOF must end the dial with exit 0 within 10s: None" (run
     40439193320, job 121975205281).
-  - The test's Unix arm asserts the opposite: the dial still relays 2 s after EOF.
+  - That proof ran on 22f6457d's version of the test. #767's round 1 added a target banner that
+    must reach stdout before the EOF, and shortened the Unix hold. The EOF branch it splices is
+    unchanged.
+  - The test's Unix arm asserts the opposite: the dial still relays 500 ms after EOF.
+- **The stdin fault split (#767 round 1).** A stdin read FAULT is not EOF. On Windows it ends the
+  relay as a failure (exit 255, one stderr line). Pins:
+  - `dial.rs` `windows_relay_tests`: EOF is `LocalEof` and a fault is `Failed`, on the windows
+    lane.
+  - `pump_stdin_hands_on_a_read_fault_instead_of_closing_as_eof` and `pump_stdin_closes_at_eof`
+    pin the reading thread's half on every lane.

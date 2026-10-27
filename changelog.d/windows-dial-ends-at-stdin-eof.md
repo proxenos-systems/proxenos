@@ -1,6 +1,6 @@
 section: Fixed
 
-- **On Windows, `proxenos-ssh dial` now exits when ssh.exe closes its
-  input.** A dead or stopped ssh.exe no longer leaves the dial holding the
-  mesh stream and the target's session open. On Unix, the dial still keeps
-  relaying after end of input (OpenSSH ends it by signal).
+- **On Windows, `proxenos-ssh dial` no longer outlives a dead ssh.exe.** It
+  exits when its input closes. The reported hang, where ssh.exe itself never
+  exits, is not fixed yet; a piped Windows `dial` now loses replies sent after
+  its input ends.

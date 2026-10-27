@@ -254,7 +254,10 @@ On Windows (since 2026-10-26, owed/gortyn/phase-8/04) local stdin EOF
 ends the relay, exit 0. No signal reaches a ProxyCommand whose ssh.exe
 died, so EOF is the only notice the dial gets; Win32-OpenSSH closes the
 ProxyCommand's stdin only when ssh.exe is exiting or dead. A piped manual
-driver there loses whatever the target sends after its input ends.
+driver there loses whatever the target sends after its input ends, and
+the exit is still 0: on Windows exit 0 means the input ended, not that
+the reply is complete. A stdin read FAULT is not an end of input: it ends
+the relay with exit 255 and one stderr line.
 
 ## Daemon discovery
 

@@ -7,10 +7,11 @@
 //! target's sshd still waiting on the client.
 //!
 //! A stub daemon on each platform's IPC transport answers the three
-//! pre-switch RPCs and then never speaks. On Windows the dial must exit 0
-//! and close its daemon connection; on Unix it must keep relaying (the
-//! "not a netcat" contract, future/0146), so the same rig pins both arms of
-//! the platform split.
+//! pre-switch RPCs, sends one output chunk (which must reach the dial's
+//! stdout before its stdin closes), and then never speaks. On Windows the
+//! dial must then exit 0 and close its daemon connection; on Unix it must
+//! keep relaying (the "not a netcat" contract, future/0146), so the same rig
+//! pins both arms of the platform split.
 
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -22,13 +23,15 @@ const UUID: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 /// How long the dial may take to reach the relay, and on Windows to exit
 /// after stdin EOF.
 const BOUND: Duration = Duration::from_secs(10);
-/// Unix: how long the dial must still be relaying after stdin EOF. Shorter
-/// than `BOUND` to keep the gate fast; a dial that ended on EOF exits in
-/// milliseconds, well inside it.
-const UNIX_HOLD: Duration = Duration::from_secs(2);
+/// Unix: how long the dial must still be relaying after stdin EOF. Short to
+/// keep the gate fast: a dial that ended on EOF exits in milliseconds, well
+/// inside it.
+const UNIX_HOLD: Duration = Duration::from_millis(500);
+/// What the silent target says once, after the switch.
+const BANNER: &[u8] = b"SSH-2.0-stub\r\n";
 
-/// Answers OpenSession, IssueCapability and SshDial, reports the switch,
-/// then stays silent until the client hangs up and reports that.
+/// Answers OpenSession, IssueCapability and SshDial, sends `BANNER`, reports
+/// the switch, then stays silent until the client hangs up and reports that.
 async fn serve_silent_target(
     mut conn: Connection,
     switched: tokio::sync::oneshot::Sender<()>,
@@ -61,6 +64,11 @@ async fn serve_silent_target(
         .await
         .expect("answer a pre-switch request");
     }
+    conn.send(&proto::SshServerFrame {
+        body: Some(proto::ssh_server_frame::Body::OutputChunk(BANNER.to_vec())),
+    })
+    .await
+    .expect("send the banner");
     let _ = switched.send(());
     // The silent target: read (and drop) whatever the dial relays, never
     // answer, until the dial's side of the connection goes away.
@@ -139,6 +147,27 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
         );
     }
 
+    // The target's output reaches stdout while the session is live.
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let banner = tokio::time::timeout(
+        BOUND,
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read as _;
+            let mut got = vec![0u8; BANNER.len()];
+            stdout.read_exact(&mut got).map(|()| (got, stdout))
+        }),
+    )
+    .await;
+    let Ok(banner) = banner else {
+        // Killing the dial closes its stdout, which frees the parked reader;
+        // otherwise the runtime's drop would wait on it and hide this panic.
+        let _ = child.kill();
+        panic!("the banner never reached the dial's stdout within {BOUND:?}");
+    };
+    let banner = banner.unwrap();
+    let (got, mut stdout) = banner.expect("read the banner from the dial's stdout");
+    assert_eq!(got, BANNER);
+
     // The driver goes away: its end of the dial's stdin closes.
     drop(child.stdin.take());
 
@@ -148,6 +177,9 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
             let _ = child.kill();
         }
         let out = child.wait_with_output().expect("collect the dial's output");
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut stdout, &mut rest).expect("drain the dial's stdout");
+        assert!(rest.is_empty(), "nothing after the banner: {rest:?}");
         assert!(
             status.is_some_and(|s| s.success()),
             "on Windows, stdin EOF must end the dial with exit 0 within {BOUND:?}: {status:?}, \
@@ -171,6 +203,7 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
         );
         child.kill().expect("stop the held dial");
         let _ = child.wait();
+        drop(stdout);
         server.await.unwrap();
     }
 }

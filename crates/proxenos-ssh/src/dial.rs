@@ -18,8 +18,11 @@
 //! only notice this process gets: before, a dead ssh.exe left the dial
 //! holding the mesh stream and the target's session open. The one shipped
 //! driver there is Win32-OpenSSH, which closes the ProxyCommand's stdin
-//! only when ssh.exe is exiting or dead, so no byte it still wants is
-//! dropped.
+//! only when ssh.exe is exiting (after writing its DISCONNECT) or dead, so
+//! no byte it still wants is dropped; a piped manual driver does lose the
+//! target's later bytes, with exit 0 (README). A stdin read fault is not
+//! EOF: on Windows it ends the relay as a failure, on Unix it parks as EOF
+//! does.
 
 use std::future::Future;
 use std::io::Write as _;
@@ -253,22 +256,8 @@ fn daemon_error(e: proto::Error) -> anyhow::Error {
 /// read, so it ends the relay at once even when the target is silent) —
 /// and on Windows stdin EOF, which is NOT an end on Unix (module docs).
 async fn relay(conn: &mut Connection) -> i32 {
-    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDIN_QUEUE);
-    std::thread::spawn(move || {
-        use std::io::Read as _;
-        let mut stdin = std::io::stdin().lock();
-        let mut buf = vec![0u8; CHUNK_MAX];
-        loop {
-            match stdin.read(&mut buf) {
-                Ok(0) | Err(_) => return,
-                Ok(n) => {
-                    if stdin_tx.blocking_send(buf[..n].to_vec()).is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-    });
+    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<StdinRead>(STDIN_QUEUE);
+    std::thread::spawn(move || pump_stdin(std::io::stdin().lock(), &stdin_tx));
 
     let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
     let stdout_thread = std::thread::spawn(move || -> std::io::Result<()> {
@@ -314,6 +303,33 @@ async fn relay(conn: &mut Connection) -> i32 {
     }
 }
 
+/// One read from local stdin, as the reading thread hands it to the pump;
+/// the channel closing is EOF.
+type StdinRead = std::io::Result<Vec<u8>>;
+
+/// The stdin thread's loop, over any reader so the fault path is testable
+/// without a process. Returns at EOF (the channel then closes), after
+/// handing on a read fault, or when the pump is gone.
+fn pump_stdin(mut input: impl std::io::Read, tx: &tokio::sync::mpsc::Sender<StdinRead>) {
+    let mut buf = vec![0u8; CHUNK_MAX];
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => return,
+            // A read fault is passed on, not folded into EOF: on Windows EOF
+            // is a clean end, and a fault must not read as one.
+            Err(e) => {
+                let _ = tx.blocking_send(Err(e));
+                return;
+            }
+            Ok(n) => {
+                if tx.blocking_send(Ok(buf[..n].to_vec())).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 enum RelayEnd {
     Closed(proto::SshClosed),
     Failed(String),
@@ -334,12 +350,20 @@ fn output_chunk_bound_error(size: usize) -> Option<String> {
 /// cannot stop stdin frames from being sent in the other direction.
 async fn relay_directions(
     conn: &mut Connection,
-    mut stdin_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    mut stdin_rx: tokio::sync::mpsc::Receiver<StdinRead>,
     stdout_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
 ) -> RelayEnd {
     let (mut daemon_tx, mut daemon_rx) = conn.split();
     let upstream = async {
-        while let Some(chunk) = stdin_rx.recv().await {
+        while let Some(read) = stdin_rx.recv().await {
+            let chunk = match read {
+                Ok(chunk) => chunk,
+                // A stdin fault ends the relay as a failure on Windows,
+                // where EOF is a clean end; Unix parks on it as on EOF,
+                // as before (module docs).
+                Err(e) if cfg!(windows) => return RelayEnd::Failed(format!("stdin: {e}")),
+                Err(_) => break,
+            };
             let frame = proto::SshClientFrame {
                 body: Some(proto::ssh_client_frame::Body::StdinChunk(chunk)),
             };
@@ -485,7 +509,7 @@ mod relay_tests {
         .expect("the first output frame never filled the queue");
         // `a` queued ⇒ `b` decoded and its send parked (doc above): the
         // backpressure is established, no sleep needed.
-        stdin_tx.send(b"!".to_vec()).await.unwrap();
+        stdin_tx.send(Ok(b"!".to_vec())).await.unwrap();
         tokio::time::timeout(PATIENCE, stdin_seen_rx)
             .await
             .expect("stdout backpressure stopped stdin from reaching the daemon")
@@ -519,7 +543,7 @@ mod relay_tests {
         });
 
         let mut conn = Connection::connect(&socket).await.unwrap();
-        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<StdinRead>(1);
         drop(stdin_tx);
         let (stdout_tx, stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
         let relay =
@@ -565,7 +589,7 @@ mod relay_tests {
         });
 
         let mut conn = Connection::connect(&socket).await.unwrap();
-        let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<StdinRead>(1);
         let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
         let end = tokio::time::timeout(PATIENCE, relay_directions(&mut conn, stdin_rx, stdout_tx))
             .await
@@ -622,7 +646,7 @@ mod relay_tests {
         });
 
         let mut conn = Connection::connect(&socket).await.unwrap();
-        let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<StdinRead>(1);
         let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
         let relay =
             tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
@@ -646,6 +670,62 @@ mod relay_tests {
     }
 }
 
+/// Windows' upstream ends (owed/gortyn/phase-8/04): stdin EOF is a clean
+/// `LocalEof`; a stdin read fault is a `Failed` naming it, never the clean
+/// end. The daemon stays silent and connected, so only the upstream future
+/// can end the relay.
+#[cfg(all(test, windows))]
+mod windows_relay_tests {
+    use super::*;
+    use proxenos_ipc::Listener;
+    use std::time::Duration;
+
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    async fn relay_against_a_silent_daemon(tag: &str, last: Option<StdinRead>) -> RelayEnd {
+        let pipe = format!(r"\\.\pipe\proxenos-relay-{tag}-{}", std::process::id());
+        let listener = Listener::bind_pipe(pipe.clone()).unwrap();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (_, conn) = listener.accept().await.unwrap();
+            let _ = release_rx.await;
+            drop(conn);
+        });
+        let mut conn = Connection::connect_pipe(&pipe).await.unwrap();
+        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<StdinRead>(1);
+        if let Some(read) = last {
+            stdin_tx.send(read).await.unwrap();
+        }
+        drop(stdin_tx);
+        let (stdout_tx, _stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let end = tokio::time::timeout(PATIENCE, relay_directions(&mut conn, stdin_rx, stdout_tx))
+            .await
+            .expect("the upstream end must end the relay against a silent daemon");
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+        end
+    }
+
+    #[tokio::test]
+    async fn stdin_eof_is_a_clean_local_end() {
+        match relay_against_a_silent_daemon("eof", None).await {
+            RelayEnd::LocalEof => {}
+            RelayEnd::Failed(message) => panic!("EOF read as a failure: {message}"),
+            RelayEnd::Closed(_) => panic!("the silent daemon never sent a closed frame"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stdin_read_fault_is_a_failure_not_a_clean_end() {
+        let fault = std::io::Error::other("injected stdin fault");
+        match relay_against_a_silent_daemon("fault", Some(Err(fault))).await {
+            RelayEnd::Failed(message) => assert_eq!(message, "stdin: injected stdin fault"),
+            RelayEnd::LocalEof => panic!("a stdin fault read as a clean EOF"),
+            RelayEnd::Closed(_) => panic!("the silent daemon never sent a closed frame"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,6 +740,44 @@ mod tests {
         let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
         assert!(message.contains("65537 bytes"), "{message}");
         assert!(message.contains("maximum is 65536"), "{message}");
+    }
+
+    /// The thread half of the stdin fault split: a reader fault reaches the
+    /// pump as an `Err` after the bytes before it, never as a bare close
+    /// (which the pump reads as EOF, the clean end on Windows).
+    #[test]
+    fn pump_stdin_hands_on_a_read_fault_instead_of_closing_as_eof() {
+        struct FaultAfter(Option<Vec<u8>>);
+        impl std::io::Read for FaultAfter {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.0.take() {
+                    Some(bytes) => {
+                        buf[..bytes.len()].copy_from_slice(&bytes);
+                        Ok(bytes.len())
+                    }
+                    None => Err(std::io::Error::other("injected stdin fault")),
+                }
+            }
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<StdinRead>(4);
+        pump_stdin(FaultAfter(Some(b"ab".to_vec())), &tx);
+        drop(tx);
+        assert_eq!(rx.blocking_recv().unwrap().unwrap(), b"ab");
+        let fault = rx
+            .blocking_recv()
+            .expect("the fault must reach the pump, not a close");
+        assert_eq!(fault.unwrap_err().to_string(), "injected stdin fault");
+        assert!(rx.blocking_recv().is_none());
+    }
+
+    /// And EOF is a bare close, with nothing after the bytes.
+    #[test]
+    fn pump_stdin_closes_at_eof() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<StdinRead>(4);
+        pump_stdin(&b"ab"[..], &tx);
+        drop(tx);
+        assert_eq!(rx.blocking_recv().unwrap().unwrap(), b"ab");
+        assert!(rx.blocking_recv().is_none());
     }
 
     const UUID: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
