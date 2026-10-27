@@ -75,8 +75,8 @@ usage() { echo "usage: $0 <production|beta> [--build-number N] [--out DIR] [--pr
 ring="${1:-}"
 [ $# -gt 0 ] && shift
 case "$ring" in
-    production) SCHEME="ProxenosRoot"; CONFIG="Release"; BUNDLE_ID="systems.proxenos.ProxenosRoot" ;;
-    beta) SCHEME="ProxenosRoot Beta"; CONFIG="Beta"; BUNDLE_ID="systems.proxenos.ProxenosRoot.beta" ;;
+    production) SCHEME="ProxenosRoot"; CONFIG="Release"; BUNDLE_ID="systems.proxenos.Root" ;;
+    beta) SCHEME="ProxenosRoot Beta"; CONFIG="Beta"; BUNDLE_ID="systems.proxenos.Root.beta" ;;
     *) usage ;;
 esac
 

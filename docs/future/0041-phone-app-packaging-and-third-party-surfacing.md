@@ -5,9 +5,10 @@
 > **Severity:** low
 > **Blocking:** **Track Apple-team cutover + the beta ring (T1+T2)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06), for its §1
-> bundle-id question. The operator ruled 2026-10-05 to keep
-> `systems.proxenos.ProxenosRoot` with a separate `.beta` app record, so the
-> separate-app lean stands and §1 stays open. Recorded at the byzantion/1.5
+> bundle-id question. The operator ruled 2026-10-05 to keep the production
+> id with a separate `.beta` app record (the ids are `systems.proxenos.Root`
+> and `systems.proxenos.Root.beta` since 2026-10-26), so the separate-app
+> lean stands and §1 stays open. Recorded at the byzantion/1.5
 > close: (1) one phone app or two — the "Proxenos Mesh" rename question; the
 > root tool's smallness/zero-dep auditability is its strongest security property
 > and staying separate is the reversible direction; (2) root-pub QR-DISPLAY as
@@ -58,6 +59,11 @@ app's auditability is the only mitigation for what-you-see-is-what-you-sign.
 build setting; absorbing Root as a pane later is easy; un-merging a grown app
 is not). The bundle id `systems.proxenos.ProxenosRoot` anchors the keychain
 item and effectively cannot change without a re-root — display names can.
+*Note 2026-10-26:* the production App ID that anchors the keychain item is
+now `systems.proxenos.Root` (beta `systems.proxenos.Root.beta`), replacing
+`systems.proxenos.ProxenosRoot` before any id was registered with Apple. The
+house app keeps the old id until the release-readiness re-root (W3) mints a
+fresh root under the new one.
 **Triggers to decide:** the byzantion/phase-5 fleet UI, the Android app, or
 the coordinator-era phone ceremony UX — whichever first forces a phone-app
 strategy.

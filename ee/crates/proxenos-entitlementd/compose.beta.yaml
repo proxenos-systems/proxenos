@@ -60,7 +60,7 @@ services:
       # --- the App Store rail: Apple's SANDBOX, the beta app -------------
       # A sandbox transaction is refused by a production deployment and vice
       # versa, so this rail can never bind a real purchase.
-      PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID: "systems.proxenos.ProxenosRoot.beta"
+      PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID: "systems.proxenos.Root.beta"
       PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.beta.relay.yearly"
       PROXENOS_ENTITLEMENT_APPSTORE_ENV: "sandbox"
 

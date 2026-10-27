@@ -359,6 +359,10 @@ different keychain access group (`$(AppIdentifierPrefix)$(CFBundleIdentifier)`),
 each ring's build also uses its own **Secure-Enclave root** — which is correct:
 a sandbox purchase binds a root that never touches the fleet root's billing
 state. The house mesh rides a `comp` row by design.
+*Superseded 2026-10-26 (operator ruling): the committed ids are now
+`systems.proxenos.Root` (Debug, Release) and `systems.proxenos.Root.beta`
+(Beta), in the pbxproj, `compose.yaml`, `compose.beta.yaml` and check 4 of
+`ios/tools/assert-bounded-egress.sh`; the ids above are R1's as-built.*
 
 ### 1. Apple Developer Program membership
 

@@ -451,11 +451,11 @@ indirect_flags="$(printf '%s\n' "$pbx_scan" | sed -n 's/^INDIRECT //p')"
 base_configs="$(grep -n 'baseConfigurationReference' "$PBXPROJ" || true)"
 [ -z "$base_configs" ] \
   || reason4 "a baseConfigurationReference (an xcconfig the flag scan does not read): $(printf '%s' "$base_configs" | head -1)"
-[ -z "$app_beta" ] || [ "$(config_bid "$app_beta")" = "systems.proxenos.ProxenosRoot.beta" ] \
-  || reason4 "the Beta configuration's bundle id is '$(config_bid "$app_beta")', expected systems.proxenos.ProxenosRoot.beta"
+[ -z "$app_beta" ] || [ "$(config_bid "$app_beta")" = "systems.proxenos.Root.beta" ] \
+  || reason4 "the Beta configuration's bundle id is '$(config_bid "$app_beta")', expected systems.proxenos.Root.beta"
 for c in "$app_release" "$app_debug"; do
-  [ -z "$c" ] || [ "$(config_bid "$c")" = "systems.proxenos.ProxenosRoot" ] \
-    || reason4 "configuration $c's bundle id is '$(config_bid "$c")', expected systems.proxenos.ProxenosRoot"
+  [ -z "$c" ] || [ "$(config_bid "$c")" = "systems.proxenos.Root" ] \
+    || reason4 "configuration $c's bundle id is '$(config_bid "$c")', expected systems.proxenos.Root"
 done
 
 if [ -z "$why4" ]; then
