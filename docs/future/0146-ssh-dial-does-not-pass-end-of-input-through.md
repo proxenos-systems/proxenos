@@ -2,7 +2,9 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** Not blocking OpenSSH, which ends a `ProxyCommand` by signal at
+> **Blocking:** Unix only since 2026-10-26: on Windows `dial` ENDS at stdin
+> EOF (owed/gortyn/phase-8/04; no signal reaches a ProxyCommand whose ssh.exe
+> died). Not blocking OpenSSH, which ends a `ProxyCommand` by signal at
 > session end. It blocks every other driver: `dial` keeps relaying after its
 > stdin reaches EOF, because the `proxenos/ssh/1` wire has no half-close
 > frame, so `dial` is not a netcat — a piped client (`… | dial host`) never
@@ -21,8 +23,11 @@
 
 The module docs state it: the pump "KEEPS relaying after local stdin EOF: the
 wire has no half-close frame, and tearing down on EOF would discard the
-target's last bytes for a piped driver." The choice is right given the wire —
-closing on stdin EOF would truncate the reply. The gap is the wire.
+target's last bytes for a piped driver." On Unix the choice is right given
+the wire — closing on stdin EOF would truncate the reply. The gap is the wire.
+On Windows (2026-10-26, owed/gortyn/phase-8/04) stdin EOF ends the relay
+instead: no signal reaches a ProxyCommand whose ssh.exe died, and
+Win32-OpenSSH closes its ProxyCommand's stdin only at exit.
 
 ## The shape of a fix
 

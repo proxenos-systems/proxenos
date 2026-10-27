@@ -244,11 +244,17 @@ is what the operator sees when a dial is refused.
 
 ## Not a netcat
 
-`dial` keeps relaying after local stdin EOF: the wire has no half-close
-frame, so dropping on EOF would discard the target's last bytes. Under
-OpenSSH the ProxyCommand's lifetime is signal-terminated at session end,
-so nothing lingers; a manual `proxenos-ssh dial … < file` does not exit
-on its own.
+On Unix, `dial` keeps relaying after local stdin EOF: the wire has no
+half-close frame, so dropping on EOF would discard the target's last
+bytes. Under OpenSSH the ProxyCommand's lifetime is signal-terminated at
+session end, so nothing lingers; a manual `proxenos-ssh dial … < file`
+does not exit on its own (`docs/future/0146`).
+
+On Windows (since 2026-10-26, owed/gortyn/phase-8/04) local stdin EOF
+ends the relay, exit 0. No signal reaches a ProxyCommand whose ssh.exe
+died, so EOF is the only notice the dial gets; Win32-OpenSSH closes the
+ProxyCommand's stdin only when ssh.exe is exiting or dead. A piped manual
+driver there loses whatever the target sends after its input ends.
 
 ## Daemon discovery
 
