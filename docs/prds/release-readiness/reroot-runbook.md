@@ -130,7 +130,7 @@ never from memory.
 |---|---|---|---|
 | mac-dev | Thor console | selfhost launchd: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
 | odin-dev | Odin console | selfhost systemd --user: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
-| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`, then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`, and confirm none remains (gortyn/8.5's as-built stop, `../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`) / `Start-ScheduledTask -TaskName proxenos-seat` | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
+| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`, then end any surviving runner or `proxd.exe` (README §W3's `stop-m74.ps1` shape; as built at gortyn/8.5: `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`, then confirm none remains, `../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`) / `Start-ScheduledTask -TaskName proxenos-seat` | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
 | agora | fsn1 | `systemctl restart proxenos-agora` — §10 only | `/etc/proxenos-agora/` |
 | pub | Thor | none (`coord-publish` CLI) — §11 only | `~/m24-artifacts/` |
 
@@ -291,27 +291,35 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    ```sh
    "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
      --stage ~/reroot-evidence/manifest-stage <old grants.json>
-   jq '.records |= map(.grant_id |= . + "-r1")' ~/reroot-evidence/manifest-stage/1.staged \
-     > ~/reroot-evidence/grants-new.json
+   jq '.records |= map(select(.grant_id as $id | ["ssh-signing-mac-dev-odin-dev-from-mjolnir-1",
+         "ssh-odin-dev-from-mjolnir-1"] | index($id) | not) | .grant_id |= . + "-r1")' \
+     ~/reroot-evidence/manifest-stage/1.staged > ~/reroot-evidence/grants-new.json
    ```
+   The `select` list is the records being retired: W3's two are (c) and (d)
+   below; add any other you retire (W2: the test mesh's own).
    (Any id scheme works if every id is new: grant ids are never reused,
    gortyn/6.3 R2-Q08 — the ledger is keyed by id. W2 keeps the `test-`
    prefix.) Check no old uuid survives (`references.sh` on the result lists
    none) and that the records you meant to retire are omitted (revocation is
    by omission). Re-issue K_U's record under its new id with its window
    unchanged (`not_before_unix` / `expires_at_unix` are carried verbatim by
-   the jq above; 2026-12-20 for K_U). What seq 13 holds, and what W3 does
-   with it:
+   the jq above; 2026-12-20 for K_U). What seq 13 holds (11 records,
+   `grants-seq13.json`), and what W3 does with each:
+   - **The standing set** `ssh-odin-dev-from-mac-dev-incl-sandboxes-3`,
+     `offload-hosted-fallback-mac-dev-3`, `ssh-signing-mac-dev-github-2`
+     and `ssh-signing-mac-dev-odin-dev-1`, all to 2026-12-20, ride the
+     carry. Omit any of them that is no longer wanted, like any retired
+     record.
+   - **K_U** (`touch-mac-dev-github-unlimited-1`, a `human_in_loop`
+     allowance at mac-dev, to 2026-12-20) rides the carry and is NOT
+     omitted: README §The re-root re-issues it.
    - **gortyn/phase-8's standing records** (a)
      `ssh-signing-mjolnir-github-1` and (b)
      `ssh-mjolnir-from-mac-dev-incl-sandboxes-1` run to 2026-12-20, so they
      ride this carry like any standing grant (M8-fleet-ops.md §The records).
    - **(c) `ssh-signing-mac-dev-odin-dev-from-mjolnir-1` and (d)
-     `ssh-odin-dev-from-mjolnir-1`** lapse 2026-10-29, before W3: omit them
-     in the same `jq` that renames the ids, writing to `grants-new.json` as
-     above (never back onto `1.staged`): `jq '.records |= map(select(.grant_id
-     != "<c id>" and .grant_id != "<d id>") | .grant_id |= . + "-r1")'` (the
-     select is the shape `e30/compose-30.sh` dropped a record with).
+     `ssh-odin-dev-from-mjolnir-1`** lapse 2026-10-29, before W3: the
+     fenced `jq` above omits them.
    - **gortyn/7.5's YubiKey allowances** (`touch-odin-dev-github-finite-1`,
      `touch-mac-dev-github-finite-2`) are re-issued here if they are still
      needed when the manifest is drawn up; else omit them. Under its new id
@@ -379,17 +387,23 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    On mjolnir, `config.toml` may still carry gortyn/8.5 L3's top-level
    `ssh_agent_forward_seat` naming mac-dev's OLD uuid (it comes out at the
    seat's next update, `../gortyn/results/M8.5-real-fleet.md` §Close-out);
-   if it is there, the staged rewrite carries it to mac-dev's new uuid.
+   if it is there, delete that line from the staged copy of `config.toml`
+   before the switch rather than carry it: its host-door pair is revoked
+   and (c) is omitted, so it would only keep a dead door configured
+   ("configured but NOT ARMED"). The switch checks the staged TARGETS
+   against the kit, not the staged copies' contents
+   (`tools/reroot/seat-switch.sh`; `reroot-kit.ps1 -Mode Switch`, which
+   mjolnir runs, the same), so the edit is safe.
 2. **Stop with the service manager's verb** (§3's table). Never a bare
    kill of a selfhost seat: the `KeepAlive` agent relaunches mid-switch,
    boots the OLD cached voucher, and a later `selfhost start` answers
-   "already running". On mjolnir, end any surviving `proxd.exe` (§3's row)
-   after the task stop — a leftover holds the state lock and the old root in
-   memory. The kits never find, stop or kill a process: they refuse until
-   `<state>/daemon.lock` is free, which is the evidence the daemon is gone,
-   and then HOLD that lock until they exit, so a service manager that
-   relaunches proxd mid-switch or mid-restore finds it taken and cannot
-   boot on half-switched files.
+   "already running". On mjolnir, end any surviving runner or `proxd.exe`
+   (§3's row) after the task stop — a leftover holds the state lock and
+   the old root in memory. The kits never find, stop or kill a process:
+   they refuse until `<state>/daemon.lock` is free, which is the evidence
+   the daemon is gone, and then HOLD that lock until they exit, so a
+   service manager that relaunches proxd mid-switch or mid-restore finds
+   it taken and cannot boot on half-switched files.
 3. **Switch:**
    ```sh
    "$REPO/tools/reroot/seat-switch.sh" --state-dir <state> --kit <kit> \
@@ -429,9 +443,10 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
      wrong file), and `grant_set_installed` at seq 1. On a seat with
      `[mesh] serve_agent = true` (mjolnir keeps it while record (a) runs,
      M8.5-real-fleet.md §Close-out) the boot logs "serve_agent is set but NO
-     grant set is installed" before the first poll installs the set on
-     disk: misleading, not a failure (`future/0319`). The set is installed
-     iff the `grant_set_installed` line follows;
+     grant set is installed" at boot, although the set is already on disk:
+     the first poll tick loads it after the warning. Misleading, not a
+     failure (`future/0319`); the set is loaded iff the
+     `grant_set_installed` line follows;
    - `fleet status`: `installed_epoch: $E2`, `device_uuid` = its NEW uuid
      (the map's), `members[]` = the new uuids, `coordinator.served_epoch`
      = `$E2`, and fsn1 in `relays.effective[]` with `gated: false` and a
@@ -447,10 +462,24 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    <new uuid>`), revoke the old-uuid pair (`cap revoke`), and re-register
    recipes naming a seat (`recipe register`). Record each id. Mjolnir's
    host-door pair (`cap arm-agent-forward <mac-dev>`, gortyn/8.5 L3) was
-   revoked at L3's close (M8.5-real-fleet.md §Close-out): re-arm it under
-   mac-dev's new uuid only if it is wanted again.
+   revoked at L3's close (M8.5-real-fleet.md §Close-out) and is NOT
+   re-armed: with (c) omitted, no record lets mjolnir request a signature,
+   so no grant stands behind it (operator, 2026-10-26). A later dedicated
+   signing adds records if it is wanted again.
 7. **Touch ID** (Mac seats): re-enroll only if W2 step 7 read
    `key_invalidated`; the kit kept the old enrollment directory either way.
+   **YubiKey** (a seat with a `yubikey_piv` enrollment: odin-dev and
+   mac-dev today): nothing in this runbook touches a YubiKey, and its
+   enrollment binds the token's PIV 9c key, not the root, so it stands. If
+   the sitting does overwrite a YubiKey's PIV contents (permitted, §7 step
+   1), that seat's enrollment is dead: re-enroll with gortyn/phase-7's
+   decision 4 sequence (`../gortyn/phase-7-yubikey-approval.md`: `ykman
+   piv keys generate`, `ykman piv certificates generate`, then
+   `proxenos-factor enroll`, or `proxenos-approval enroll --kind
+   yubikey_piv …` on a Mac, each with `--replace`, since the old
+   `yubikey_piv-<serial>-9c.json` is still there), and, if an allowance was
+   re-issued for that seat, validate with one approved use of it before
+   leaving the seat.
 
 Keep existing local secrets (keys, the seat's credentials) on the seat:
 nothing above moves them.
@@ -460,10 +489,14 @@ nothing above moves them.
 As each seat's peers join the new root, and all before §10:
 
 - mesh SSH under the new aliases (`ssh <new uuid>.mesh`), the pins
-  verified (no re-pin prompt; `host-pins` names the new uuid). From
-  mjolnir, Windows `ssh.exe` through `proxenos-ssh dial` does not exit
-  after its session ends (`owed/gortyn/phase-8/04`): read the output, then
-  end the `proxenos-ssh.exe dial` process, which closes the remote session;
+  verified (no re-pin prompt; `host-pins` names the new uuid). Mjolnir is
+  checked as a TARGET only (record (b), dialed from mac-dev): W3 carries no
+  record letting mjolnir dial or request, since (c) and (d) are omitted, so
+  no mesh SSH is dialed from it (operator, 2026-10-26). If a later
+  dedicated signing adds such records, Windows `ssh.exe` through
+  `proxenos-ssh dial` there does not exit after its session ends
+  (`owed/gortyn/phase-8/04`): read the output, then end the
+  `proxenos-ssh.exe dial` process, which closes the remote session;
 - agent forwarding through the re-armed door (a `ssh-add -l` through it);
 - a standing-grant sandbox use on mac-dev under `on` (the B4 §10 a2a
   round trip's shape: `peer audit --device <new uuid>` echoes the new uuid);
