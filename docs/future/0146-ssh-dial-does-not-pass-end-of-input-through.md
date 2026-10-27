@@ -26,9 +26,9 @@ The module docs state it: the pump "KEEPS relaying after local stdin EOF: the
 wire has no half-close frame, and tearing down on EOF would discard the
 target's last bytes for a piped driver." On Unix the choice is right given
 the wire — closing on stdin EOF would truncate the reply. The gap is the wire.
-On Windows (2026-10-26, owed/gortyn/phase-8/04) stdin EOF ends the relay
-instead: no signal reaches a ProxyCommand whose ssh.exe died, and
-Win32-OpenSSH closes its ProxyCommand's stdin only at exit.
+On Windows (2026-10-26, owed/gortyn/phase-8/04) stdin EOF (or a stdin read
+error) ends the relay instead: no signal reaches a ProxyCommand whose ssh.exe
+died, and Win32-OpenSSH closes its ProxyCommand's stdin only at exit.
 
 ## The shape of a fix
 

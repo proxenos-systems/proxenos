@@ -40,13 +40,20 @@ alive. It is not reached by this change: a live ssh.exe holds the dial's stdin o
 arrives, and a script that runs a command over a `.mesh` alias from Windows still never returns
 until the cause is found. Setting this item's fate is the operator's.
 
-- **What shipped.** On Windows, local stdin EOF (or a stdin read error) ends `dial`'s relay with
-  exit 0 (`crates/proxenos-ssh/src/dial.rs`, `relay_directions`). The dial closes its daemon
-  connection on that EOF, so the mesh stream and the target's session no longer outlive a dead or
-  stopped ssh.exe. No signal reaches a Windows ProxyCommand, and Win32-OpenSSH closes the
-  ProxyCommand's stdin only on its way out, then `TerminateProcess`es it
-  (PowerShell/openssh-portable `latestw_all`: `ssh.c`, `ssh_packet_free` then
-  `ssh_kill_proxy_command`; `sshconnect.c:340-347`; `win32compat/signal_sigchld.c:178-195`).
+Superseded: #767's round 1 (9d914c6e) made a Windows stdin read error a failure (exit 255) with its
+own pins. That split was reverted in 3d5f38c2 (ruling `rr-ph8-04-5`): Rust std reports only some
+pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins went with it.
+
+- **What shipped.** On Windows, local stdin EOF ends `dial`'s relay with exit 0
+  (`crates/proxenos-ssh/src/dial.rs`, `relay_directions`). The dial closes its daemon connection on
+  that EOF, so the mesh stream and the target's session no longer outlive a dead or stopped ssh.exe.
+  No signal reaches a Windows ProxyCommand, and Win32-OpenSSH closes the ProxyCommand's stdin only
+  on its way out, then `TerminateProcess`es it (PowerShell/openssh-portable `latestw_all`: `ssh.c`,
+  `ssh_packet_free` then `ssh_kill_proxy_command`; `sshconnect.c:340-347`;
+  `win32compat/signal_sigchld.c:178-195`). A stdin READ ERROR ends it the same way. That half is not
+  new code: it is the stdin reader's `Ok(0) | Err(_) => return`, identical to 439f3d6e's
+  (2026-08-24; round 1 changed it, 3d5f38c2 restored it), now ending the relay on Windows. It is
+  inherited and UNPINNED by this PR; only EOF is pinned (below).
 - **The deviation.** The fix is Windows-only (shape B, arbiter PROCEED `rr-ph8-04-2`, provisional
   until #767's review). Unix keeps future/0146's contract that the relay outlives stdin EOF. The
   ssh.exe half is NOT settled. In L3, odin never logged ssh.exe's DISCONNECT, so ssh.exe stopped
@@ -65,8 +72,9 @@ until the cause is found. Setting this item's fate is the operator's.
     40439193320, job 121975205281).
   - That windows splice proved 22f6457d's version of the test. Since then the test has gained a
     precondition (a target banner must reach stdout before the EOF), which can only make it
-    stricter. The EOF branch the splice gated is byte-identical at this PR's head. The current
-    test's windows-lane pass is this PR's CI on its final head.
+    stricter. The EOF branch the splice gated is code-identical at this PR's head (only its
+    comment changed). The current test passed on the windows lane at 3d5f38c2 in 0.215 s (run
+    40442927033, job 121987384729; 2943 passed), and the code is unchanged since 3d5f38c2.
   - The test's Unix arm asserts the opposite: the dial still relays 500 ms after EOF. Splice,
     local, macOS: EOF forced to end the relay on every platform makes the Unix arm FAIL (the dial
     exited 0 at 0.255 s, inside the hold).

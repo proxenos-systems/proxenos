@@ -303,7 +303,8 @@ async fn relay(conn: &mut Connection) -> i32 {
 
     match end {
         RelayEnd::Closed(closed) if closed.reason == CLOSE_EOF => EXIT_OK,
-        // ssh closed its end: a finished driver, not a fault.
+        // The driver's input ended (EOF or a read error): a finished
+        // driver, not a fault (module docs).
         RelayEnd::LocalEof => EXIT_OK,
         RelayEnd::Closed(closed) => {
             eprintln!(
@@ -322,7 +323,8 @@ async fn relay(conn: &mut Connection) -> i32 {
 enum RelayEnd {
     Closed(proto::SshClosed),
     Failed(String),
-    /// Windows only: local stdin reached EOF (module docs).
+    /// Windows only: local stdin input ended, EOF or a read error alike
+    /// (module docs).
     LocalEof,
 }
 
