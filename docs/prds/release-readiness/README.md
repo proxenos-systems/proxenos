@@ -520,13 +520,15 @@ pinned its issuer.
   `systems.proxenos.Root`, so a device build from it on the personal team
   would create the new production id there (H1): create nothing for either
   new id on the personal team.*
-  *2026-10-26: a rebuild of the house app keeps the old id only from a
-  commit before the rename: build at `77116fb1`, beta-2's last commit with
-  `systems.proxenos.ProxenosRoot` (it carries 55c113b2's 90-day validity).
-  As of 2026-10-26 no fix the installed app needs has landed after it; if one
-  does, cherry-pick it onto a branch from `77116fb1` rather than building
-  head, which produces `systems.proxenos.Root`, a separate app without the
-  old root.*
+  *2026-10-26: the rebuild allowance above is withdrawn. The certs-only
+  fallback re-mint runs on the installed app and needs no rebuild (55c113b2;
+  §Risks, "a same-root certs-only re-mint with the old app"). Do not rebuild
+  the house app before W4: a build from head is `systems.proxenos.Root`, a
+  separate app without the old root, and a build at an earlier commit carries
+  the `__PBC_TEAM_ID__` placeholder team and would not install over the
+  personal-team app (`ios/README.md`, "Never install a build from this
+  layout…"). If the installed build's profile lapses before W4, STOP and the
+  operator re-rules.*
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
   id (Xcode ▸ Devices) and records it. The house app's builds carry
@@ -1248,7 +1250,7 @@ None of these can be settled from the tree. Each names where it is measured.
 
 | Id | Hypothesis | Measured at |
 |---|---|---|
-| H1 | The personal team holds an App ID for `systems.proxenos.ProxenosRoot`. | Ruled false by the operator (never registered by hand); but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If the id is there, STOP: the production id is lost to the PBC team and the bundle-id ruling is re-taken (the planning design's `systems.proxenos.root[.beta]` is the fallback). *2026-10-26: the production id is now `systems.proxenos.Root`; H1 reads for that id (and `.beta`), and the old house id `systems.proxenos.ProxenosRoot` listed on the personal team is harmless (Appendix A step 2).* |
+| H1 | The personal team holds an App ID for `systems.proxenos.ProxenosRoot`. | Ruled false by the operator (never registered by hand); but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If the id is there, STOP: the production id is lost to the PBC team and the bundle-id ruling is re-taken (the planning design's `systems.proxenos.root[.beta]` is the fallback). *2026-10-26: the production id is now `systems.proxenos.Root`; H1 reads for that id (and `.beta`), and the old house id `systems.proxenos.ProxenosRoot` listed on the personal team is harmless (Appendix A step 2). The named fallback no longer applies (it is the adopted id); on a STOP the operator re-rules the id.* |
 | H2 | Development-signed and TestFlight-signed builds of one team and bundle id share keychain items. | W2 step 3 (W2b if deferred), beta app id; the production id gets the same check on a spare device before any TestFlight install over the house phone |
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
