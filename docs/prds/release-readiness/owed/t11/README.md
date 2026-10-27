@@ -16,7 +16,7 @@
 
 **[06](./06-a-late-confirmed-destroy-is-not-audited-as-a-destroy.md)** a destroy whose kill lands after its bound is not audited as a destroy — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t11/07: unfiled -->
+**[07](./07-the-0155-create-rollback-orphans-on-unaddressable.md)** future/0155's create append-failure arm orphans on Unaddressable on a non-operator path — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t11/08: unfiled -->
 

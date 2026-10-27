@@ -2040,9 +2040,10 @@ async fn a_failed_pidfd_open_tears_the_container_down() {
         eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: no prebuilt rootfs");
         return;
     };
-    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
+    let (owner, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
     // A brokered env entry, so the create registers pending credentials.
-    let handle = issue_env_inject_handle(&harness, user_id, session_id).await;
+    // One user and session own the credential, the pass and the create.
+    let handle = issue_env_inject_handle(&harness, owner, session_id).await;
     let mut spec = fixture_spec();
     spec.env = vec![EnvEntry {
         name: "MY_SECRET".into(),
@@ -2051,7 +2052,6 @@ async fn a_failed_pidfd_open_tears_the_container_down() {
             operation: CredentialOperation::EnvInject("MY_SECRET".into()),
         },
     }];
-    let (owner, _session, pass) = issue_sandbox_lifecycle(&harness).await;
     harness.backend.fail_pidfd_open_for_tests();
 
     let result = harness
@@ -2070,6 +2070,13 @@ async fn a_failed_pidfd_open_tears_the_container_down() {
         .await
         .unwrap();
     let Some(record) = rows.first() else {
+        // Under the live-gate switch a create that never reached the seam is
+        // a failure, never a skip: the pin would stop guarding the arm.
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but create failed before the row \
+             existed, so the pidfd arm was never reached: {result:?}"
+        );
         eprintln!(
             "skipping a_failed_pidfd_open_tears_the_container_down: create failed before \
              the row existed (a kernel-feature mismatch here): {result:?}"
