@@ -31,3 +31,33 @@ macOS dialer through the bridge exits normally (L3 arm (4) and 8.4's P8-24, both
 
 The session itself works. What hangs is the client's exit, so a script that runs a command over a
 `.mesh` alias from a Windows seat never returns, and the dial process outlives its parent.
+
+## As built (PR #767, 2026-10-27): the dial half
+
+Status stays **Follow-up**: only the dial half shipped. Which side holds ssh.exe is still open, and
+setting this item's fate is the operator's.
+
+- **What shipped.** On Windows, local stdin EOF ends `dial`'s relay with exit 0
+  (`crates/proxenos-ssh/src/dial.rs`, `relay_directions`). The dial closes its daemon connection
+  on that EOF, so the mesh stream and the target's session no longer outlive a dead or stopped
+  ssh.exe. No signal reaches a Windows ProxyCommand, and Win32-OpenSSH closes the ProxyCommand's stdin
+  only on its way out, then `TerminateProcess`es it (PowerShell/openssh-portable `latestw_all`:
+  `ssh.c`, `ssh_packet_free` then `ssh_kill_proxy_command`; `sshconnect.c:340-347`;
+  `win32compat/signal_sigchld.c:178-195`).
+- **The deviation.** The fix is Windows-only (shape B, arbiter PROCEED `rr-ph8-04-2`, provisional
+  until #767's review). Unix keeps future/0146's contract that the relay outlives stdin EOF. The
+  ssh.exe half is NOT settled. In L3, odin never logged ssh.exe's DISCONNECT, so ssh.exe stopped
+  before its own exit path, either (a) inside its client loop, or (b) with its last writes never
+  crossing the dial. Telling these apart needs one live full session. The read-only run on mjolnir
+  (2026-10-27 02:13–02:16Z, proxd PID 22104 unchanged) got through the bridge to odin's sshd, which
+  refused auth: mjolnir's key is not authorized on odin-dev, and the L3 door was revoked at the L3
+  close. That run waits for the operator's ruling (`rr-ph8-04-2` Q2).
+- **The pin, proved to discriminate.** `crates/proxenos-ssh/tests/dial_exit.rs`
+  `stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only`. It runs the real binary against
+  a stub daemon that goes silent after the switch, then closes stdin.
+  - On #767's 22f6457d it passed on the windows lane in 0.188 s (run 40439007139, job 121974607125).
+  - The splice 3e042a56 (throwaway draft #768) gates the EOF end on an env var nothing sets, which
+    restores the pre-fix park. On the windows lane it FAILED, alone of 2943, on both tries at
+    10.057 s: "on Windows, stdin EOF must end the dial with exit 0 within 10s: None" (run
+    40439193320, job 121975205281).
+  - The test's Unix arm asserts the opposite: the dial still relays 2 s after EOF.
