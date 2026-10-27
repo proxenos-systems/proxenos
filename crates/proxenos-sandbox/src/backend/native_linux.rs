@@ -874,59 +874,8 @@ impl NativeLinuxBackend {
         let pidfd: OwnedFd = match opened {
             Ok(fd) => fd,
             Err(err) => {
-                // owed/release-readiness/t11/03: the container runs and its
-                // row is ACTIVE, but nothing supervises it yet. Stop it and
-                // close the row only on what the stop OBSERVED, as
-                // `close_with_stop` does; there is no `active` entry or
-                // supervisor here, so nothing to gate against. No audit:
-                // there is no `sandbox.created` for a terminal event to close
-                // (future/0155). Unconfirmed keeps the row ACTIVE and every
-                // dir for the next start's reconcile, which removes them,
-                // never a row closed on a container that may still run.
-                let evidence =
-                    Self::stop_container(init_pid, container_root.clone(), sandbox_id).await;
-                let terminal = match classify_destroy(init_pid, &evidence) {
-                    DestroyOutcome::Dead => Some(TerminationReason::Killed { signal: 9 }),
-                    DestroyOutcome::Unaddressable => Some(TerminationReason::Orphaned),
-                    DestroyOutcome::Unconfirmed { detail } => {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            init_pid,
-                            detail = %detail,
-                            "create: rollback after a failed pidfd_open is unconfirmed; the row \
-                             stays ACTIVE for the next start's reconcile"
-                        );
-                        None
-                    }
-                };
-                // The listener drops on return, so no handshake can spend these.
-                self.control
-                    .pending_nonces
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                self.control
-                    .pending_credentials
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                if let Some(terminal) = terminal {
-                    let _ = std::fs::remove_dir_all(&bundle_path);
-                    let _ = std::fs::remove_dir_all(&container_root);
-                    let _ = std::fs::remove_dir_all(&control_socket_dir);
-                    if let Err(e) = self
-                        .store
-                        .mark_sandbox_terminated(sandbox_id, OffsetDateTime::now_utc(), terminal)
-                        .await
-                    {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            error = %e,
-                            "create: rollback stopped the container but the row write failed; \
-                             the row stays ACTIVE until the next start's reconcile"
-                        );
-                    }
-                }
+                self.roll_back_unsupervised(sandbox_id, init_pid, Self::stop_container)
+                    .await;
                 return Err(err);
             }
         };
@@ -1094,6 +1043,68 @@ impl NativeLinuxBackend {
         }
 
         Ok(record.sandbox)
+    }
+
+    /// owed/release-readiness/t11/03: `create`'s rollback once the
+    /// container runs and its row is ACTIVE but nothing supervises it yet (a
+    /// zero init pid or a failed `pidfd_open`). Stop it and close the row
+    /// only on what the stop OBSERVED, as [`Self::close_with_stop`] does;
+    /// there is no `active` entry or supervisor yet, so nothing to gate
+    /// against. No audit: there is no `sandbox.created` for a terminal event
+    /// to close (future/0155). Unconfirmed keeps the row ACTIVE and every dir
+    /// for the next start's reconcile, which needs the libcontainer state to
+    /// kill a container that may still run. `stop` is injectable as in
+    /// [`Self::destroy_with_stop`]; production passes
+    /// [`Self::stop_container`].
+    async fn roll_back_unsupervised<F, Fut>(&self, sandbox_id: SandboxId, init_pid: i32, stop: F)
+    where
+        F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
+        Fut: std::future::Future<Output = StopEvidence>,
+    {
+        let evidence = stop(init_pid, self.container_root(sandbox_id), sandbox_id).await;
+        let terminal = match classify_destroy(init_pid, &evidence) {
+            DestroyOutcome::Dead => Some(TerminationReason::Killed { signal: 9 }),
+            DestroyOutcome::Unaddressable => Some(TerminationReason::Orphaned),
+            DestroyOutcome::Unconfirmed { detail } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    init_pid,
+                    detail = %detail,
+                    "create: rollback after a failed pidfd_open is unconfirmed; the row \
+                     stays ACTIVE for the next start's reconcile"
+                );
+                None
+            }
+        };
+        // The listener drops on return, so no handshake can spend these.
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        let Some(terminal) = terminal else {
+            return;
+        };
+        let _ = std::fs::remove_dir_all(self.bundle_path(sandbox_id));
+        let _ = std::fs::remove_dir_all(self.container_root(sandbox_id));
+        let _ = std::fs::remove_dir_all(self.sandbox_socket_dir.join(sandbox_id.to_string()));
+        if let Err(e) = self
+            .store
+            .mark_sandbox_terminated(sandbox_id, OffsetDateTime::now_utc(), terminal)
+            .await
+        {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "create: rollback stopped the container but the row write failed; the row \
+                 stays ACTIVE until the next start's reconcile"
+            );
+        }
     }
 
     /// Run the libcontainer create + start sequence. Returns the
@@ -3476,6 +3487,99 @@ mod tests {
             kill: Some(Ok(())),
             init_dead: Ok(init_dead),
         }
+    }
+
+    /// The pending nonce and credentials, and the three on-disk dirs (the
+    /// libcontainer state among them) for the t11/03 rollback pins.
+    async fn rollback_state(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+    ) -> (bool, bool, [bool; 3]) {
+        let nonce = backend
+            .control
+            .pending_nonces
+            .read()
+            .await
+            .contains_key(&sandbox_id);
+        let credentials = backend
+            .control
+            .pending_credentials
+            .read()
+            .await
+            .contains_key(&sandbox_id);
+        let dirs = [
+            backend.bundle_path(sandbox_id).exists(),
+            backend.container_root(sandbox_id).exists(),
+            backend
+                .sandbox_socket_dir
+                .join(sandbox_id.to_string())
+                .exists(),
+        ];
+        (nonce, credentials, dirs)
+    }
+
+    /// owed/release-readiness/t11/03: a rollback whose stop is unconfirmed
+    /// leaves the row ACTIVE and every dir — the libcontainer state is what
+    /// the next start's reconcile kills a still-running container through —
+    /// and drops only the pending nonce and credentials.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_keeps_the_row_and_the_state_for_reconcile() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        std::fs::create_dir_all(backend.bundle_path(sandbox_id)).unwrap();
+        std::fs::create_dir_all(backend.container_root(sandbox_id)).unwrap();
+        assert_eq!(
+            rollback_state(&backend, sandbox_id).await,
+            (true, true, [true; 3]),
+            "positive control"
+        );
+
+        backend
+            .roll_back_unsupervised(sandbox_id, 1, |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await;
+
+        assert_eq!(row_reason(&backend, sandbox_id).await, None);
+        assert_eq!(
+            rollback_state(&backend, sandbox_id).await,
+            (false, false, [true; 3]),
+            "(nonce, credentials, [bundle, container root, control dir])"
+        );
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+    }
+
+    /// owed/release-readiness/t11/03: a rollback with nothing addressable
+    /// closes the row `Orphaned` (never `Killed`) and releases everything.
+    #[tokio::test]
+    async fn an_unaddressable_create_rollback_orphans_the_row_and_releases_the_state() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        std::fs::create_dir_all(backend.bundle_path(sandbox_id)).unwrap();
+        std::fs::create_dir_all(backend.container_root(sandbox_id)).unwrap();
+
+        backend
+            .roll_back_unsupervised(sandbox_id, 1, |_, _, _| {
+                std::future::ready(StopEvidence {
+                    target: KillTarget::Unprovable,
+                    kill: None,
+                    init_dead: Ok(false),
+                })
+            })
+            .await;
+
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Orphaned)
+        );
+        assert_eq!(
+            rollback_state(&backend, sandbox_id).await,
+            (false, false, [false; 3]),
+            "(nonce, credentials, [bundle, container root, control dir])"
+        );
+        assert!(terminal_event_kinds(&backend).await.is_empty());
     }
 
     #[tokio::test]
