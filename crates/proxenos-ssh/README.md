@@ -223,7 +223,9 @@ What `enable` itself does and does not do:
 
 ## Exit codes and stderr
 
-- `0` — the target closed cleanly (`closed{eof}`); for `known-hosts`,
+- `0` — the target closed cleanly (`closed{eof}`); on Windows, also the
+  end of the driver's input, EOF or a stdin read error ("Not a netcat");
+  for `known-hosts`,
   also "no pin yet" (empty output is a state, never an error) and a plain
   token that is not ours (OpenSSH may ask for names this hook does not own;
   a non-zero exit would terminate the connection).
@@ -256,8 +258,8 @@ died, so EOF is the only notice the dial gets; Win32-OpenSSH closes the
 ProxyCommand's stdin only when ssh.exe is exiting or dead. A piped manual
 driver there loses whatever the target sends after its input ends, and
 the exit is still 0: on Windows exit 0 means the input ended, not that
-the reply is complete. A stdin read FAULT is not an end of input: it ends
-the relay with exit 255 and one stderr line.
+the reply is complete. Any end of the driver's input counts, EOF and a
+stdin read error alike.
 
 ## Daemon discovery
 

@@ -32,7 +32,7 @@ macOS dialer through the bridge exits normally (L3 arm (4) and 8.4's P8-24, both
 The session itself works. What hangs is the client's exit, so a script that runs a command over a
 `.mesh` alias from a Windows seat never returns, and the dial process outlives its parent.
 
-## As built (PR #767, 2026-10-26): the dial half only; the hang itself is NOT fixed
+## As built (PR #767): the dial half only; the hang itself is NOT fixed
 
 Status stays **Follow-up**. #767 fixes only what happens AFTER ssh.exe is dead or stopped: the dial
 no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is
@@ -40,13 +40,13 @@ alive. It is not reached by this change: a live ssh.exe holds the dial's stdin o
 arrives, and a script that runs a command over a `.mesh` alias from Windows still never returns
 until the cause is found. Setting this item's fate is the operator's.
 
-- **What shipped.** On Windows, local stdin EOF ends `dial`'s relay with exit 0
-  (`crates/proxenos-ssh/src/dial.rs`, `relay_directions`). The dial closes its daemon connection
-  on that EOF, so the mesh stream and the target's session no longer outlive a dead or stopped
-  ssh.exe. No signal reaches a Windows ProxyCommand, and Win32-OpenSSH closes the ProxyCommand's stdin
-  only on its way out, then `TerminateProcess`es it (PowerShell/openssh-portable `latestw_all`:
-  `ssh.c`, `ssh_packet_free` then `ssh_kill_proxy_command`; `sshconnect.c:340-347`;
-  `win32compat/signal_sigchld.c:178-195`).
+- **What shipped.** On Windows, local stdin EOF (or a stdin read error) ends `dial`'s relay with
+  exit 0 (`crates/proxenos-ssh/src/dial.rs`, `relay_directions`). The dial closes its daemon
+  connection on that EOF, so the mesh stream and the target's session no longer outlive a dead or
+  stopped ssh.exe. No signal reaches a Windows ProxyCommand, and Win32-OpenSSH closes the
+  ProxyCommand's stdin only on its way out, then `TerminateProcess`es it
+  (PowerShell/openssh-portable `latestw_all`: `ssh.c`, `ssh_packet_free` then
+  `ssh_kill_proxy_command`; `sshconnect.c:340-347`; `win32compat/signal_sigchld.c:178-195`).
 - **The deviation.** The fix is Windows-only (shape B, arbiter PROCEED `rr-ph8-04-2`, provisional
   until #767's review). Unix keeps future/0146's contract that the relay outlives stdin EOF. The
   ssh.exe half is NOT settled. In L3, odin never logged ssh.exe's DISCONNECT, so ssh.exe stopped
@@ -63,13 +63,10 @@ until the cause is found. Setting this item's fate is the operator's.
     restores the pre-fix park. On the windows lane it FAILED, alone of 2943, on both tries at
     10.057 s: "on Windows, stdin EOF must end the dial with exit 0 within 10s: None" (run
     40439193320, job 121975205281).
-  - That proof ran on 22f6457d's version of the test. #767's round 1 added a target banner that
-    must reach stdout before the EOF, and shortened the Unix hold. The EOF branch it splices is
-    unchanged.
-  - The test's Unix arm asserts the opposite: the dial still relays 500 ms after EOF.
-- **The stdin fault split (#767 round 1).** A stdin read FAULT is not EOF. On Windows it ends the
-  relay as a failure (exit 255, one stderr line). Pins:
-  - `dial.rs` `windows_relay_tests`: EOF is `LocalEof` and a fault is `Failed`, on the windows
-    lane.
-  - `pump_stdin_hands_on_a_read_fault_instead_of_closing_as_eof` and `pump_stdin_closes_at_eof`
-    pin the reading thread's half on every lane.
+  - That windows splice proved 22f6457d's version of the test. Since then the test has gained a
+    precondition (a target banner must reach stdout before the EOF), which can only make it
+    stricter. The EOF branch the splice gated is byte-identical at this PR's head. The current
+    test's windows-lane pass is this PR's CI on its final head.
+  - The test's Unix arm asserts the opposite: the dial still relays 500 ms after EOF. Splice,
+    local, macOS: EOF forced to end the relay on every platform makes the Unix arm FAIL (the dial
+    exited 0 at 0.255 s, inside the hold).

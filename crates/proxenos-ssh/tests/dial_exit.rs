@@ -177,15 +177,17 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
             let _ = child.kill();
         }
         let out = child.wait_with_output().expect("collect the dial's output");
-        let mut rest = Vec::new();
-        std::io::Read::read_to_end(&mut stdout, &mut rest).expect("drain the dial's stdout");
-        assert!(rest.is_empty(), "nothing after the banner: {rest:?}");
         assert!(
             status.is_some_and(|s| s.success()),
             "on Windows, stdin EOF must end the dial with exit 0 within {BOUND:?}: {status:?}, \
              stderr {:?}",
             String::from_utf8_lossy(&out.stderr)
         );
+        // Only after the dial's own exit: its stdout is then closed, so the
+        // drain cannot block.
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut stdout, &mut rest).expect("drain the dial's stdout");
+        assert!(rest.is_empty(), "nothing after the banner: {rest:?}");
         tokio::time::timeout(BOUND, hung_up_rx)
             .await
             .expect("the dial's exit must close its daemon connection")
