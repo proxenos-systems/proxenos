@@ -882,8 +882,8 @@ impl NativeLinuxBackend {
                 }
                 // The caller never learns this id; say what may be left.
                 return Err(SandboxError::Backend(format!(
-                    "{err}; sandbox {sandbox_id} may still be running until proxd's next \
-                     start reconciles it"
+                    "{err}; sandbox {sandbox_id} may still be running; its row stays active \
+                     for proxd's next start to reconcile"
                 )));
             }
         };
@@ -1059,9 +1059,10 @@ impl NativeLinuxBackend {
     /// observed death (`Killed { 9 }`); there is no `active` entry or
     /// supervisor yet, so nothing to gate against. Unconfirmed, Unaddressable
     /// and a non-positive pid (nothing to observe: `/proc/0` reads as dead)
-    /// leave the row ACTIVE and every dir for the next start's reconcile,
-    /// which needs the libcontainer state to kill a container that may still
-    /// run. `Orphaned` is destroy's verdict, the operator's handle; this path
+    /// leave the row ACTIVE and every dir, so the next start's reconcile
+    /// retries the stop: it kills through the libcontainer state, or the
+    /// identity-checked cgroup, when either is readable by then, and otherwise
+    /// orphans the row and kills nothing. `Orphaned` is destroy's verdict, the operator's handle; this path
     /// is nobody's request, so it follows the wall-clock arm and keeps the row.
     /// No audit: there is no `sandbox.created` for a terminal event to close
     /// (future/0155). Returns whether the init was observed dead. `stop` is

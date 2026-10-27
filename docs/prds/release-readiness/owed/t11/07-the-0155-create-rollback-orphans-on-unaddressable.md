@@ -40,6 +40,10 @@ so it is reconsidered here, not patched in passing.
     on a container that started moments earlier, AND the cgroup identity
     check refuses.
 - The sandbox is confined throughout. No run becomes unconfined.
+- Keeping the row ACTIVE (the candidate fix below) buys a retry, not a
+  kill: the next start's reconcile kills through the libcontainer state, or
+  the identity-checked cgroup, only when either is readable by then;
+  otherwise it orphans the row `backend_unreachable` and kills nothing.
 - The supervisor is already spawned in this arm. Whether it still observes
   the init's exit after `teardown` has removed the entry is not checked here.
 
