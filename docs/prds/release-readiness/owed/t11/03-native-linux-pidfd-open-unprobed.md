@@ -5,6 +5,13 @@
 > **Owed-because:** later-phase
 > **Filed:** 2026-10-25 — PR #762's `/review high opus` (run 40226937176, F5), out of that PR's scope; arbiter ruling rr-t11-01-3; number claimed by proxenos-cf
 
+
+## The rollback half (shipped; the item stays Owed)
+
+Operator ruling 2026-10-26 (option (b)) split this item: the rollback ships on its own, the probe/posture half stays owed here.
+
+- **Shipped:** e9107c4c (2026-10-26) — after the row is inserted, a zero init pid or a failed `pidfd_open` no longer returns through `?`: `create` stops the container with destroy's production stop (`stop_container`: libcontainer's cgroup-scoped `kill(all=true)`, the bounded death watch, `delete` only once the init is observed dead) and closes the row on what `classify_destroy` observed — `Killed { 9 }` on a dead init, `Orphaned` when nothing was addressable, and on an unconfirmed stop the row stays ACTIVE with every dir for the next start's reconcile (WARN); the pending nonce and credentials are dropped in every case, the three dirs only with a closed row, and no audit entry is written (no `sandbox.created` exists to close, the future/0155 rollback's precedent; arbiter ruling rr-t11-03-1); deviation: the seam is `cfg(any(test, feature = "test-seams"))`, not `cfg(test)` alone, lit for the crate's own integration binary by the workspace's first self dev-dependency, because the live suite links the library without `cfg(test)`; residual: the `insert_sandbox` error arm still kills without observing, so a kill that silently fails there leaves a container with no row, which reconcile cannot find (left untouched by ruling rr-t11-03-1); pinned by the live `a_failed_pidfd_open_tears_the_container_down` (row `Killed { 9 }`, init dead, the three dirs gone, `assert_torn_down`, no `sandbox.*` entry), proved to discriminate on odin by splice S1 (the arm back to `opened?`): red at the row assertion, `left: None`, `right: Some(Killed { signal: 9 })`.
+- **Still owed:** the posture-line reason and the typed refusal: no startup probe checks `pidfd_open`, so a host without it is offered the container tier and every create starts a container, then fails with the untyped `SandboxError::Backend("pidfd_open: …")` (now rolled back).
 ## The gap
 
 The rule this touches is CLAUDE.md §Sandboxing: "A host missing a probed
@@ -28,14 +35,15 @@ absent with a named reason.
 
 ## Bounds
 
-- The create returns an error, but the container is already running:
-  `pidfd_open` follows `start_container` (:710) and `insert_sandbox` (:800)
-  and returns through `?` with no rollback, so the sandbox stays up, confined
-  but untracked (an ACTIVE row, no supervisor, no wall-clock, no attribution;
-  the pending nonce and credentials are not dropped) until the next start's
-  reconcile kills it. It is not an unconfined run.
-- The gap is the missing posture-line reason, the untyped error and the
-  missing rollback.
+- Before the rollback half shipped (above): the create returned an error,
+  but the container was already running: `pidfd_open` follows
+  `start_container` (:710) and `insert_sandbox` (:800) and returned through
+  `?` with no rollback, so the sandbox stayed up, confined but untracked (an
+  ACTIVE row, no supervisor, no wall-clock, no attribution; the pending nonce
+  and credentials not dropped) until the next start's reconcile killed it. It
+  was not an unconfined run.
+- The gap is the missing posture-line reason and the untyped error; the
+  missing rollback has shipped (above).
 - The container tier is off unless opted in (ADR 0038).
 - Rootless is the shipped mode (ADR 0008). ADR 0008's kernel discussion
   starts at Linux 5.19 (`docs/decisions/0008-rootless-by-default.md:62`).
@@ -45,7 +53,7 @@ absent with a named reason.
 
 ## Candidate fixes
 
-- Roll back on the failure as the `insert_sandbox` error arm does (kill and
+- (Shipped, above.) Roll back on the failure as the `insert_sandbox` error arm does (kill and
   delete the container, drop the pending nonce and credentials) and record the
   row's end, alongside either fix below.
 - Reuse `probe_pidfd`'s shape in native Linux's startup probe set: a
