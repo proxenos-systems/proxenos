@@ -1202,7 +1202,7 @@ links here rather than carrying the detail inline.
      which is behind this same gate.
 
   When the swap happens it also discharges neighbours cheaply: the real bundle
-  id is already what the tree commits (`systems.proxenos.ProxenosRoot`), so the
+  id is already what the tree commits (`systems.proxenos.Root`), so the
   local uncommitted `defaultBaseURL` / bundle-id edits stop existing; and the
   new App Store Connect key retires `GGX4Z26KZB`, which is most of the "rotate
   the ASC API key at go-public" item above. One convenience the fix creates for

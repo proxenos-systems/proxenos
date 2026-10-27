@@ -28,8 +28,8 @@ runtime-settable entitlement origin is a phishing primitive
 
 | Configuration | Bundle id | Ring | Shared scheme |
 |---|---|---|---|
-| Debug, Release | `systems.proxenos.ProxenosRoot` | production | `ProxenosRoot` (tests and run: Debug; archive: Release) |
-| Beta (a copy of Release) | `systems.proxenos.ProxenosRoot.beta` | beta | `ProxenosRoot Beta` (run, profile, archive: Beta) |
+| Debug, Release | `systems.proxenos.Root` | production | `ProxenosRoot` (tests and run: Debug; archive: Release) |
+| Beta (a copy of Release) | `systems.proxenos.Root.beta` | beta | `ProxenosRoot Beta` (run, profile, archive: Beta) |
 
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in

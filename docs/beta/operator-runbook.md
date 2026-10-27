@@ -15,7 +15,7 @@ ring's pieces:
 | Issuer key | `/srv/proxenos-beta/issuer.key` on the entitlement host | new, beta only |
 | entitlementd | `proxenos-entitlement-1`, compose project `entitlementd-beta` | `https://entitlement.beta.proxenos.systems` |
 | Relay | agora-beta on its own public IP (Part B) | `fsn1.relay.beta.proxenos.systems` |
-| App | Proxenos Root Beta, `systems.proxenos.ProxenosRoot.beta` | sandbox product `systems.proxenos.beta.relay.yearly` |
+| App | Proxenos Root Beta, `systems.proxenos.Root.beta` | sandbox product `systems.proxenos.beta.relay.yearly` |
 
 The release-readiness PRD's §Rings and its data inventory and custody tables
 are the contract. This runbook must match them.
@@ -134,7 +134,7 @@ Expect all of these:
 - `/healthz` answers `ok`;
 - `entitlementd serving listen=0.0.0.0:8650 issuer_pub=04…` shows the BETA
   public key from A3, and `trust_forwarded_for=true`;
-- `app store rail enabled bundle_id=systems.proxenos.ProxenosRoot.beta
+- `app store rail enabled bundle_id=systems.proxenos.Root.beta
   products=[systems.proxenos.beta.relay.yearly] environment=Sandbox`;
 - no `asc_key_rejected` line. The ASC probe runs in the background, so
   check again after a minute.

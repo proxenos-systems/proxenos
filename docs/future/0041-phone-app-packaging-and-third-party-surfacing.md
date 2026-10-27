@@ -58,6 +58,11 @@ app's auditability is the only mitigation for what-you-see-is-what-you-sign.
 build setting; absorbing Root as a pane later is easy; un-merging a grown app
 is not). The bundle id `systems.proxenos.ProxenosRoot` anchors the keychain
 item and effectively cannot change without a re-root — display names can.
+*Note 2026-10-26:* the production App ID that anchors the keychain item is
+now `systems.proxenos.Root` (beta `systems.proxenos.Root.beta`), replacing
+`systems.proxenos.ProxenosRoot` before any id was registered with Apple. The
+house app keeps the old id until the release-readiness re-root (W3) mints a
+fresh root under the new one.
 **Triggers to decide:** the byzantion/phase-5 fleet UI, the Android app, or
 the coordinator-era phone ceremony UX — whichever first forces a phone-app
 strategy.

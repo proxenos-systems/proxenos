@@ -235,6 +235,10 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   add `systems.proxenos.ProxenosRoot.beta`. The production id was never
   registered on the personal team; the subscription rehearsals ran under a
   throwaway `TestingPleaseIgnore`-style id.
+  *Superseded 2026-10-26 by the operator: the App ID is
+  product-name-neutral, so production is `systems.proxenos.Root` and beta
+  `systems.proxenos.Root.beta`. Neither id had been registered when this
+  changed (W1 had not run).*
 - **The free relay tier gates the public release.**
 - **YubiKeys:** the operator has several 5-series keys. PIN entry should be
   an OS prompt that is consistent and can raise a notification (§T5).
@@ -494,6 +498,9 @@ pinned its issuer.
 
 - **Bundle ids:** `systems.proxenos.ProxenosRoot` (production) and
   `systems.proxenos.ProxenosRoot.beta`; test targets follow.
+  *Superseded 2026-10-26 (the ruling above): `systems.proxenos.Root` and
+  `systems.proxenos.Root.beta`; the test targets are
+  `systems.proxenos.RootTests` and `systems.proxenos.RootUITests`.*
 - **App IDs never move between teams,** and Xcode's automatic signing
   registers an App ID on whichever team a device build uses. So **W1
   registers both App IDs on the PBC team before any R1 device build**, and
@@ -510,9 +517,12 @@ pinned its issuer.
   allowed (the old-app fallback may need one); W1 step 2 is the check.
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
-  id (Xcode ▸ Devices) and records it. If it is
-  `systems.proxenos.ProxenosRoot`, the old app is deleted before the new one
-  installs, and that is treated as one-way (H3).
+  id (Xcode ▸ Devices) and records it. The house app's builds carry
+  `systems.proxenos.ProxenosRoot`, which differs from the production id
+  `systems.proxenos.Root` (2026-10-26), so the old and new apps install side
+  by side. Only if W1 finds an installed app already on
+  `systems.proxenos.Root` is the old app deleted before the new one installs,
+  and that is treated as one-way (H3).
 - **Product ids are unique per account and never reusable.** The licensing
   S1 ruling set the relay subscription at $9.99 a year and retired the
   monthly plan, so only the yearly ids are claimed: production
@@ -2839,12 +2849,14 @@ every image build) and is no item here. "Operator" marks the operator's ruling
    `T_PBC` in the R1, R3 and R4 kickoffs.
 2. Xcode ▸ Devices: read the installed house app's bundle id; record it.
    Then the PERSONAL team's Certificates, Identifiers & Profiles ▸
-   Identifiers: if `systems.proxenos.ProxenosRoot` (or the `.beta` id) is
+   Identifiers: if `systems.proxenos.Root` (or the `.beta` id) is
    listed, STOP before step 4 — an App ID never moves between teams, so the
-   bundle-id ruling must be re-taken (H1).
+   bundle-id ruling must be re-taken (H1). The old house id
+   `systems.proxenos.ProxenosRoot` being listed there is harmless: the
+   production id no longer uses it (2026-10-26).
 3. ⚠ Paid Applications agreement, tax and banking (Account Holder).
-4. ⚠ Identifiers: register `systems.proxenos.ProxenosRoot` and
-   `systems.proxenos.ProxenosRoot.beta` as explicit App IDs on the PBC team,
+4. ⚠ Identifiers: register `systems.proxenos.Root` and
+   `systems.proxenos.Root.beta` as explicit App IDs on the PBC team,
    with In-App Purchase. **Before any R1 device build.**
 5. ⚠ App Store Connect: app records "Proxenos Root" and "Proxenos Root
    Beta"; a subscription group in each; the products

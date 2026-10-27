@@ -352,8 +352,8 @@ Two riders worth knowing:
 
 The bundle id is committed per ring the same way *(AS-BUILT, R1; the 10.5b
 rehearsal's throwaway id was a local, uncommitted `PRODUCT_BUNDLE_IDENTIFIER`
-edit)*: Debug and Release carry `systems.proxenos.ProxenosRoot`, Beta carries
-`systems.proxenos.ProxenosRoot.beta`, and switching is choosing the scheme —
+edit)*: Debug and Release carry `systems.proxenos.Root`, Beta carries
+`systems.proxenos.Root.beta`, and switching is choosing the scheme —
 editing `PRODUCT_BUNDLE_IDENTIFIER` fails check 4. Because the bundle id is a
 different keychain access group (`$(AppIdentifierPrefix)$(CFBundleIdentifier)`),
 each ring's build also uses its own **Secure-Enclave root** — which is correct:

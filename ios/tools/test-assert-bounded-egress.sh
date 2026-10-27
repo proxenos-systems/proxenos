@@ -116,7 +116,7 @@ m2() { edit "$EC" '/static let defaultBaseURL = URL\(string: "https:\/\/entitlem
 m3() { edit "$EC" '/static let defaultBaseURL = URL\(string: "https:\/\/entitlement\.proxenos\.systems"\)/ { held = $0; next } { print } /^#endif/ && held != "" { print held; held = "" }'; }
 m4() { edit "$EC" '/^#if PROXENOS_RING_BETA/ { print "#if DEBUG"; print "    static let debugBaseURL = URL(string: \"https://entitlement.dev.proxenos.systems\")!"; print "#endif" } { print }'; }
 m5() { edit "$PBX" '{ print } index($0, "'"$APP_RELEASE_ID"' /* Release */ = {") { want = 1 } want && /buildSettings = \{/ { print "\t\t\t\tSWIFT_ACTIVE_COMPILATION_CONDITIONS = PROXENOS_RING_BETA;"; want = 0 }'; }
-m6() { edit "$PBX" '{ sub(/PRODUCT_BUNDLE_IDENTIFIER = systems\.proxenos\.ProxenosRoot\.beta;/, "PRODUCT_BUNDLE_IDENTIFIER = systems.proxenos.ProxenosRoot;"); print }'; }
+m6() { edit "$PBX" '{ sub(/PRODUCT_BUNDLE_IDENTIFIER = systems\.proxenos\.Root\.beta;/, "PRODUCT_BUNDLE_IDENTIFIER = systems.proxenos.Root;"); print }'; }
 m7() { edit "$EC" '{ gsub(/entitlement\.beta\.proxenos\.systems/, "@BETA@"); gsub(/entitlement\.proxenos\.systems/, "entitlement.beta.proxenos.systems"); gsub(/@BETA@/, "entitlement.proxenos.systems"); print }'; }
 m8() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let ringName = Bundle.main.object(forInfoDictionaryKey: \"ProxenosRing\") as? String" }'; }
 m9() { edit "$SUB" '{ sub(/"systems\.proxenos\.relay\.yearly"/, "\"systems.proxenos.beta.relay.yearly\""); print }'; }
@@ -153,7 +153,7 @@ m22() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_$(R
 m23() { add_setting "$APP_RELEASE_ID" 'baseConfigurationReference = AAAAAAAAAAAAAAAAAAAAAAAA;'; }
 m24() { edit "$PBX" '/^[ \t]*'"$APP_BETA_ID"' \/\* Beta \*\/,$/ { next } { print }'; }
 m25() {
-  edit "$PBX" 'index($0, id " /* Debug */ = {") { want = 1 } want && /PRODUCT_BUNDLE_IDENTIFIER = / { sub(/systems\.proxenos\.ProxenosRoot;/, "systems.proxenos.ProxenosRoot.beta;"); want = 0 } { print }' \
+  edit "$PBX" 'index($0, id " /* Debug */ = {") { want = 1 } want && /PRODUCT_BUNDLE_IDENTIFIER = / { sub(/systems\.proxenos\.Root;/, "systems.proxenos.Root.beta;"); want = 0 } { print }' \
     -v id="$APP_DEBUG_ID"
 }
 m26() { edit "$SV" '{ print } /^import / && !done { print "private let betaProduct = \"systems.proxenos.beta.relay.yearly\""; done = 1 }'; }
