@@ -954,34 +954,16 @@ async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
     let _ = child.wait();
 }
 
-/// 4.4d: replaces the no-op `credential_injection_smoke` from
-/// 4.4c-1. Walks the full broker enrollment + handle issuance +
-/// sandbox creation path with `EnvValue::Credential` and verifies
-/// the create() call completes (or skips gracefully on
-/// kernel-feature mismatch).
-///
-/// Does NOT verify the H.3 create-time invariant (credential bytes
-/// never reach the OCI spec / cmdline) — that is enforced
-/// deterministically by the `split_env` unit tests in
-/// `src/backend/native_linux.rs`. This test stays focused on the
-/// happy-path shape of the `EnvValue::Credential` resolution flow.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn credential_injection_writes_env() {
-    let _serial = serial_guard().await;
+/// Enrolls a credential and issues a session handle that may inject it as
+/// `MY_SECRET`, so a create registers pending credentials.
+async fn issue_env_inject_handle(
+    harness: &Harness,
+    user_id: UserId,
+    session_id: SessionId,
+) -> proxenos_types::HandleId {
     use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CredentialOperation};
     use proxenos_credentials::{Broker, CredentialKind, Secret};
-    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
     use std::time::Duration as StdDuration;
-
-    if let Some(reason) = should_skip() {
-        eprintln!("skipping credential_injection_writes_env: {reason}");
-        return;
-    }
-    let Some(harness) = build_harness().await else {
-        eprintln!("skipping credential_injection_writes_env: no rootfs");
-        return;
-    };
-    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
 
     // Mint a CredentialManage capability so the broker's enroll()
     // check passes.
@@ -1061,7 +1043,7 @@ async fn credential_injection_writes_env() {
         .await
         .unwrap();
 
-    let handle = harness
+    harness
         .broker
         .issue_handle(
             use_pass,
@@ -1074,13 +1056,44 @@ async fn credential_injection_writes_env() {
             session_id,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id
+}
+
+/// 4.4d: replaces the no-op `credential_injection_smoke` from
+/// 4.4c-1. Walks the full broker enrollment + handle issuance +
+/// sandbox creation path with `EnvValue::Credential` and verifies
+/// the create() call completes (or skips gracefully on
+/// kernel-feature mismatch).
+///
+/// Does NOT verify the H.3 create-time invariant (credential bytes
+/// never reach the OCI spec / cmdline) — that is enforced
+/// deterministically by the `split_env` unit tests in
+/// `src/backend/native_linux.rs`. This test stays focused on the
+/// happy-path shape of the `EnvValue::Credential` resolution flow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn credential_injection_writes_env() {
+    let _serial = serial_guard().await;
+    use proxenos_capabilities::CredentialOperation;
+    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
+
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping credential_injection_writes_env: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping credential_injection_writes_env: no rootfs");
+        return;
+    };
+    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let handle = issue_env_inject_handle(&harness, user_id, session_id).await;
 
     let mut spec = fixture_spec();
     spec.env = vec![EnvEntry {
         name: "MY_SECRET".into(),
         value: EnvValue::Credential {
-            handle_id: handle.id,
+            handle_id: handle,
             operation: CredentialOperation::EnvInject("MY_SECRET".into()),
         },
     }];
@@ -1978,6 +1991,118 @@ async fn a_failed_created_append_tears_the_container_down() {
         let path = harness.state_dir.join(dir).join(id.to_string());
         assert!(!path.exists(), "{} must be removed", path.display());
     }
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, id).await;
+    for kind in [
+        "sandbox.created",
+        "sandbox.destroyed",
+        "sandbox.unexpected_termination",
+    ] {
+        let entries = harness
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: Some(kind.into()),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap();
+        assert!(entries.is_empty(), "no {kind} for a rolled-back create");
+    }
+}
+
+/// owed/release-readiness/t11/03, live: a create whose `pidfd_open` fails
+/// AFTER the container is running and its row inserted tears the container
+/// down. Pre-fix the `?` returned with the container running unsupervised,
+/// the row ACTIVE, the pending nonce and credentials held and the three dirs
+/// on disk, until the next start's reconcile.
+///
+/// The rollback stops the container and closes the row on the stop's
+/// observation (`Killed { 9 }`), with no audit entry: the caller gets `Err`
+/// and never learns the id.
+///
+/// Discrimination: with the rollback removed from the pidfd arm (back to `?`),
+/// the row reads ACTIVE and the init is alive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_pidfd_open_tears_the_container_down() {
+    use proxenos_capabilities::CredentialOperation;
+    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
+
+    let _serial = serial_guard().await;
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: no prebuilt rootfs");
+        return;
+    };
+    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
+    // A brokered env entry, so the create registers pending credentials.
+    let handle = issue_env_inject_handle(&harness, user_id, session_id).await;
+    let mut spec = fixture_spec();
+    spec.env = vec![EnvEntry {
+        name: "MY_SECRET".into(),
+        value: EnvValue::Credential {
+            handle_id: handle,
+            operation: CredentialOperation::EnvInject("MY_SECRET".into()),
+        },
+    }];
+    let (owner, _session, pass) = issue_sandbox_lifecycle(&harness).await;
+    harness.backend.fail_pidfd_open_for_tests();
+
+    let result = harness
+        .backend
+        .create(
+            pass,
+            spec,
+            owner,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await;
+    let rows = SandboxStore::new(harness.pool.clone())
+        .list_sandboxes(owner, true)
+        .await
+        .unwrap();
+    let Some(record) = rows.first() else {
+        eprintln!(
+            "skipping a_failed_pidfd_open_tears_the_container_down: create failed before \
+             the row existed (a kernel-feature mismatch here): {result:?}"
+        );
+        return;
+    };
+    let pid: i32 = record
+        .backend_handle
+        .as_deref()
+        .and_then(|h| h.parse().ok())
+        .expect("the row carries the init pid");
+    // A red run must not leave a parked container behind on the gate box.
+    let _reaper = KillOnDrop(pid);
+    let err = result.expect_err("the pidfd_open was failed");
+    assert!(err.to_string().contains("pidfd_open"), "{err}");
+    let id = record.sandbox.id;
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(proxenos_sandbox::sandbox::TerminationReason::Killed { signal: 9 }),
+        "the rollback closes the row on its observation"
+    );
+    assert!(!proc_alive(pid), "the init must be dead");
+    for dir in [
+        harness.state_dir.join("sandbox-state").join(id.to_string()),
+        harness.state_dir.join("sandboxes").join(id.to_string()),
+        harness
+            .state_dir
+            .join("sandbox-sockets")
+            .join(id.to_string()),
+    ] {
+        assert!(!dir.exists(), "{} must be removed", dir.display());
+    }
+    // The pending nonce and credentials, among the rest.
     crate::lifecycle_parity::assert_torn_down(&*harness.backend, id).await;
     for kind in [
         "sandbox.created",

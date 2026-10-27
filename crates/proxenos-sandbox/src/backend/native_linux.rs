@@ -318,6 +318,11 @@ pub struct NativeLinuxBackend {
     /// Tests pin every fact so a hermetic create does not depend on the
     /// host it runs on; `None` in production.
     pinned_facts: Option<HostFacts>,
+    /// Makes `create`'s `pidfd_open` fail after the row is inserted
+    /// (owed/release-readiness/t11/03's rollback pin); never in a
+    /// production build.
+    #[cfg(any(test, feature = "test-seams"))]
+    fail_pidfd_open: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for NativeLinuxBackend {
@@ -366,7 +371,17 @@ impl NativeLinuxBackend {
             seat_pins: deps.seat_pins,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
+            #[cfg(any(test, feature = "test-seams"))]
+            fail_pidfd_open: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Test seam: every later `create` fails its `pidfd_open` once the
+    /// container is started and its row inserted.
+    #[cfg(any(test, feature = "test-seams"))]
+    #[doc(hidden)]
+    pub fn fail_pidfd_open_for_tests(&self) {
+        self.fail_pidfd_open.store(true, Ordering::Release);
     }
 
     /// The facts a create is judged on: the construction-time facts, with
@@ -843,10 +858,78 @@ impl NativeLinuxBackend {
         // `Pid::from_raw` returns `Option<Pid>` — `None` only for
         // pid 0 (reserved). Defense-in-depth handling, even though
         // libcontainer cannot return pid 0 from a successful start.
-        let pid_handle = Pid::from_raw(init_pid)
-            .ok_or_else(|| SandboxError::Backend("init pid is zero".into()))?;
-        let pidfd: OwnedFd = pidfd_open(pid_handle, PidfdFlags::NONBLOCK)
-            .map_err(|e| SandboxError::Backend(format!("pidfd_open: {e}")))?;
+        let opened = Pid::from_raw(init_pid)
+            .ok_or_else(|| SandboxError::Backend("init pid is zero".into()))
+            .and_then(|pid| {
+                #[cfg(any(test, feature = "test-seams"))]
+                if self.fail_pidfd_open.load(Ordering::Acquire) {
+                    return Err(SandboxError::Backend(format!(
+                        "pidfd_open: {}",
+                        rustix::io::Errno::NOSYS
+                    )));
+                }
+                pidfd_open(pid, PidfdFlags::NONBLOCK)
+                    .map_err(|e| SandboxError::Backend(format!("pidfd_open: {e}")))
+            });
+        let pidfd: OwnedFd = match opened {
+            Ok(fd) => fd,
+            Err(err) => {
+                // owed/release-readiness/t11/03: the container runs and its
+                // row is ACTIVE, but nothing supervises it yet. Stop it and
+                // close the row only on what the stop OBSERVED, as
+                // `close_with_stop` does; there is no `active` entry or
+                // supervisor here, so nothing to gate against. No audit:
+                // there is no `sandbox.created` for a terminal event to close
+                // (future/0155). Unconfirmed keeps the row ACTIVE and every
+                // dir for the next start's reconcile, which removes them,
+                // never a row closed on a container that may still run.
+                let evidence =
+                    Self::stop_container(init_pid, container_root.clone(), sandbox_id).await;
+                let terminal = match classify_destroy(init_pid, &evidence) {
+                    DestroyOutcome::Dead => Some(TerminationReason::Killed { signal: 9 }),
+                    DestroyOutcome::Unaddressable => Some(TerminationReason::Orphaned),
+                    DestroyOutcome::Unconfirmed { detail } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            init_pid,
+                            detail = %detail,
+                            "create: rollback after a failed pidfd_open is unconfirmed; the row \
+                             stays ACTIVE for the next start's reconcile"
+                        );
+                        None
+                    }
+                };
+                // The listener drops on return, so no handshake can spend these.
+                self.control
+                    .pending_nonces
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                self.control
+                    .pending_credentials
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                if let Some(terminal) = terminal {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    let _ = std::fs::remove_dir_all(&control_socket_dir);
+                    if let Err(e) = self
+                        .store
+                        .mark_sandbox_terminated(sandbox_id, OffsetDateTime::now_utc(), terminal)
+                        .await
+                    {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            error = %e,
+                            "create: rollback stopped the container but the row write failed; \
+                             the row stays ACTIVE until the next start's reconcile"
+                        );
+                    }
+                }
+                return Err(err);
+            }
+        };
         // Cgroup fs path for the supervisor's `memory.events` OOM read.
         // Derived from `/proc/<init_pid>/cgroup` rather than assumed,
         // because the rootless (systemd) path is nested under

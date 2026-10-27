@@ -6167,6 +6167,7 @@ dependencies = [
  "proxenos-identity",
  "proxenos-ipc",
  "proxenos-proto",
+ "proxenos-sandbox",
  "proxenos-store",
  "proxenos-types",
  "rustix 1.1.4",
