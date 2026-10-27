@@ -1469,6 +1469,10 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     - the target's pump maps read-EOF to a loopback write shutdown.
   - ssh does not need them anyway. `future/0146` stays a limitation of the
     host-side `dial` for non-ssh drivers.
+    *(2026-10-26, owed/gortyn/phase-8/04: the contract is now split by
+    platform. On Windows `dial` ends at stdin EOF (or a stdin read error), so
+    a piped driver there is truncated rather than hung; on Unix it is
+    unchanged.)*
   - *Pin:* a remote close ends the guest tunnel and a guest close ends the
     mesh stream, each observed through the fake dialer, with P5-4's byte-count
     caveat asserted rather than hidden.
