@@ -33,7 +33,7 @@
 
 **[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/16: unfiled -->
+**[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t13/17: unfiled -->
 
