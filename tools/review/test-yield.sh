@@ -7,7 +7,7 @@
 # certified whole-PR run with inline and listed counts, a certified `delta`,
 # a `delta` that fell back to the whole PR (and one whose prose only quotes
 # the notice, which did not), an incomplete run, a run that did
-# not complete, and report.py's early "did not complete" that carries no
+# not complete, a withheld run, and report.py's early "did not complete" that carries no
 # model or effort), read across two pages; what is not a run is left out (the
 # `/review help` reply, a human quoting a status line, a bot comment that is
 # not a status); marked threads are counted per run (replied, resolved), a
@@ -105,6 +105,7 @@ comment shapes 1 2 "$B" 2026-10-09T08:00:00Z "**Claude review incomplete** for \
 comment shapes 1 2 "$B" 2026-10-09T09:00:00Z "**Claude review did not complete** for \`fffffff\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/15)"
 comment shapes 1 2 "$B" 2026-10-09T10:00:00Z "**Claude review did not complete** for \`1234567\` · [run]($U/16)\n\nThe Report step failed."
 comment shapes 1 2 "$B" 2026-10-09T11:00:00Z "**Claude review** of \`2345678\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/17)\n\nCoverage certified.\n\nThe prose quotes yield.sh: \`delta\` had no certified review on this PR to start from, so this reviewed the whole PR."
+comment shapes 1 2 "$B" 2026-10-09T12:00:00Z "**Claude review withheld** for \`3456789\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/18)\n\nThe session's final message holds the review's OAuth token or a string shaped like a credential."
 thread shapes 1 11/1 2 true
 thread shapes 1 11/2 2 false
 thread shapes 1 11/3 1 false
@@ -120,7 +121,9 @@ row shapes 0 '1' \
   '| #1 | 15 | 2026-10-09 09:00Z | whole PR | `fffffff` | claude-opus-5-5 | medium | did not complete | 0 | 0 | - | - | - |' \
   '| #1 | 16 | 2026-10-09 10:00Z | - | `1234567` | - | - | did not complete | - | - | - | - | - |' \
   '| #1 | 17 | 2026-10-09 11:00Z | whole PR | `2345678` | claude-opus-5-5 | medium | certified | 0 | 0 | - | - | - |' \
-  '| #1 | 7 | 4 | 1 | 2 |' \
+  '| #1 | 18 | 2026-10-09 12:00Z | whole PR | `3456789` | claude-opus-5-5 | medium | withheld | 0 | 0 | - | - | - |' \
+  '| PR | rounds | certified | incomplete | did not complete | withheld |' \
+  '| #1 | 8 | 4 | 1 | 2 | 1 |' \
   '!| 99 |' '!| 98 |' '!| 97 |'
 
 # --- two PRs, one with no runs -----------------------------------------------
@@ -128,7 +131,7 @@ scenario two-prs
 comment two-prs 3 1 "$B" 2026-10-09T05:00:00Z "**Claude review** of \`aaaaaaa\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 1 inline finding(s) · [run]($U/21)"
 row two-prs 0 '3 2' \
   '| #3 | 21 | 2026-10-09 05:00Z | whole PR | `aaaaaaa` | claude-opus-5-5 | medium | certified | 1 | 0 | - | - | - |' \
-  '| #3 | 1 | 1 | 0 | 0 |' '| #2 | 0 | 0 | 0 | 0 |' '!| #2 | 2'
+  '| #3 | 1 | 1 | 0 | 0 | 0 |' '| #2 | 0 | 0 | 0 | 0 | 0 |' '!| #2 | 2'
 
 # --- failed reads and usage --------------------------------------------------
 scenario comments-fail
