@@ -35,8 +35,7 @@
 # CLAUDE.md and its other ROOT config paths from main before Claude starts; the
 # "Pin the agent instructions" step deletes every CLAUDE.md, CLAUDE.local.md,
 # AGENTS.md and .claude/ the PR supplies at any depth and puts back main's
-# root AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ itself, because an
-# instruction file's `@path` imports load at
+# root AGENTS.md, because an instruction file's `@path` imports load at
 # startup, outside the Read scope and past the `.git/` deny; and the
 # job gives Claude nothing that EXECUTES a file the PR supplies, nothing that
 # WRITES a file, and nothing that READS outside the workspace — file tools
@@ -358,18 +357,21 @@ jobs:
       #
       # It deletes every one the PR supplies, outside .git/ (a symlink named
       # like one is unlinked, never followed), then puts back the default
-      # branch's root AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ from
-      # one depth-1 fetch of its tip, so the session's instructions do not
-      # hinge on how the action restores (the probe checks this step, not the
-      # action). `git archive | tar -x` writes main's files with main's own
-      # attributes and leaves the index alone; the job token rides in a
-      # header passed through the environment, never argv or .git/config. A
-      # failed fetch fails the step: no review runs without its instructions.
+      # branch's root AGENTS.md, which the action never touches, from a
+      # depth-1 fetch of the branch's tip (`git archive | tar -x`: main's own
+      # attributes, the index left alone; the job token in a header passed
+      # through the environment, never argv or .git/config). A failed fetch
+      # fails the step. The root CLAUDE.md, CLAUDE.local.md and .claude/ the
+      # session loads are the action's: after this step it deletes each of
+      # its SENSITIVE_PATHS and checks it out from the base branch, whether
+      # or not the path exists (restore-config.ts at the pin; P5 of the probe
+      # fails if a pin bump changes that), so restoring them here would be
+      # overwritten.
       #
       # It must run before the action, which first copies the working tree's
       # versions of its root paths into `.claude-pr/` "for review agents",
-      # where a CLAUDE.md is a nested instruction file again: run first, the
-      # copy holds main's files, never the PR's. The review loses nothing: it
+      # where a CLAUDE.md is a nested instruction file again: run first, there
+      # is none of the PR's left to copy. The review loses nothing: it
       # reads the PR's versions of these files from the pinned diff, which the
       # writer below takes from commits, never the working tree, so neither
       # the diffs nor the coverage certification move. probe-permissions.py
@@ -388,17 +390,14 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
-            git fetch -q --depth=1 --no-tags --no-recurse-submodules "${SERVER_URL}/${REPO}.git" "$DEFAULT_BRANCH"
-          keep=()
-          for p in AGENTS.md CLAUDE.md CLAUDE.local.md .claude; do
-            if [ -n "$(git ls-tree --name-only FETCH_HEAD -- "$p")" ]; then
-              keep+=("$p")
-            fi
-          done
-          if [ "${#keep[@]}" -gt 0 ]; then
-            git archive --format=tar FETCH_HEAD -- "${keep[@]}" | tar -xf -
+            git fetch -q --depth=1 --no-tags --no-recurse-submodules "${SERVER_URL}/${REPO}.git" "refs/heads/${DEFAULT_BRANCH}"
+          listed=$(git ls-tree --name-only FETCH_HEAD -- AGENTS.md)
+          if [ -n "$listed" ]; then
+            git archive --format=tar FETCH_HEAD -- AGENTS.md | tar -xf -
+            echo "AGENTS.md pinned to ${DEFAULT_BRANCH}'s."
+          else
+            echo "${DEFAULT_BRANCH} has no AGENTS.md; none is left."
           fi
-          echo "Pinned to ${DEFAULT_BRANCH}: ${keep[*]:-(none)}"
 
       # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (below) needs bubblewrap, and the
       # CLI refuses to start without it. The action installs it only when

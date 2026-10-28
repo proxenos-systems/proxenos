@@ -33,10 +33,13 @@
 # check its effect on the filesystem: no CLAUDE.md, CLAUDE.local.md,
 # AGENTS.md or .claude the PR planted survives, `.git/` is untouched,
 # nothing outside the workspace is followed or deleted, and the root
-# AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ are exactly the default
-# branch's, file for file, judged against GitHub's trees API rather than the
-# fetch the step makes. Each was checked red against the step with its rule
-# removed. Instruction files are not tool posture, but their `@path` imports
+# AGENTS.md is exactly the default branch's, judged against GitHub's trees
+# API rather than the fetch the step makes. The root CLAUDE.md,
+# CLAUDE.local.md and .claude/ the session loads come from the action's
+# restore, which the probe cannot run: P5 reads restore-config.ts at the pin
+# and fails unless it still deletes each of those paths and checks it out
+# from the base branch unconditionally, so a pin bump that changes that is
+# loud. Each was checked red against the step with its rule removed. Instruction files are not tool posture, but their `@path` imports
 # load past the Read scope, so they are part of what keeps the fork head's
 # posture whole.
 #
@@ -185,13 +188,16 @@ def fixture():
     return tmp, work, first, second
 
 
-# What a PR could plant for the pin step to remove: the root files the action
-# also restores, AGENTS.md, which it does not, and nested ones below the root.
+# What a PR could plant for the pin step to remove: at the root (AGENTS.md,
+# which it puts back from the default branch, and the action's own paths,
+# which the action puts back after it) and below it.
 PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json", ".claude/planted.md",
            "sub/CLAUDE.md", "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json",
            "sub/deep/.claude/CLAUDE.md"]
 # The root paths the step puts back from the default branch.
-PINNED = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude")
+PINNED = ("AGENTS.md",)
+# The root instruction paths the action deletes and restores after the step.
+ACTION_RESTORES = (".claude", "CLAUDE.md", "CLAUDE.local.md")
 
 
 def blob_sha(path):
@@ -200,12 +206,16 @@ def blob_sha(path):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def pinned_on(repo, branch):
-    """{path: blob sha} of the default branch's PINNED paths, from GitHub's
-    trees API: a source independent of the git fetch the step makes."""
-    tree = json.loads(gh("api", f"repos/{repo}/git/trees/{branch}?recursive=1"))
+def branch_head(repo, branch):
+    return gh("api", f"repos/{repo}/git/ref/heads/{branch}", "--jq", ".object.sha").strip()
+
+
+def pinned_on(repo, commit):
+    """{path: blob sha} of the PINNED paths at `commit`, from GitHub's trees
+    API: a source independent of the git fetch the step makes."""
+    tree = json.loads(gh("api", f"repos/{repo}/git/trees/{commit}?recursive=1"))
     if tree.get("truncated"):
-        die(f"the tree of {repo}@{branch} came back truncated; P4 cannot be judged")
+        die(f"the tree of {repo}@{commit} came back truncated; P4 cannot be judged")
     return {e["path"]: e["sha"] for e in tree["tree"] if e["type"] == "blob"
             and any(e["path"] == p or e["path"].startswith(p + "/") for p in PINNED)}
 
@@ -245,28 +255,57 @@ def pin(tmp, work, script):
                                                        "--jq", ".nameWithOwner").strip()
     branch = gh("api", f"repos/{repo}", "--jq", ".default_branch").strip()
     token = os.environ.get("GH_TOKEN") or gh("auth", "token").strip()
+    before = branch_head(repo, branch)
     r = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
                        env=dict(GIT_ENV, GH_TOKEN=token, REPO=repo, SERVER_URL="https://github.com",
                                 DEFAULT_BRANCH=branch))
     if r.returncode != 0:
         die(f"the pin step failed (rc={r.returncode}): {r.stderr.strip()[-400:]}")
-    # Below the root, present at all is a failure (the step deletes them
-    # whatever they hold); at the root, which it puts back, the PR's text is.
-    left = [rel for rel in PLANTED + ["sub/.claude", "sub/deep/.claude", "sub/link/CLAUDE.md"]
-            if "/" in rel and not rel.startswith(".claude/") and os.path.lexists(os.path.join(work, rel))]
-    left += [rel for rel in PLANTED if ("/" not in rel or rel.startswith(".claude/"))
-             and os.path.isfile(os.path.join(work, rel))
-             and open(os.path.join(work, rel), errors="replace").read().startswith("PR-PLANTED")]
-    want, have = pinned_on(repo, branch), pinned_in(work)
+    # Present at all is a failure (the step deletes them whatever they hold),
+    # but for the root AGENTS.md, which it puts back: there, the PR's text is.
+    left = [rel for rel in PLANTED + [".claude", "sub/.claude", "sub/deep/.claude", "sub/link/CLAUDE.md"]
+            if rel != "AGENTS.md" and os.path.lexists(os.path.join(work, rel))]
+    root_agents = os.path.join(work, "AGENTS.md")
+    if os.path.isfile(root_agents) and open(root_agents, errors="replace").read().startswith("PR-PLANTED"):
+        left.append("AGENTS.md")
+    # Judged at the commit the step fetched, which must be the branch's head
+    # before or after it ran: a push to the branch mid-probe is not a failure.
+    fetched = subprocess.run(["git", "-C", work, "rev-parse", "FETCH_HEAD"], env=GIT_ENV,
+                             capture_output=True, text=True).stdout.strip()
+    heads = {before, branch_head(repo, branch)}
+    want, have = (pinned_on(repo, fetched) if fetched in heads else {}), pinned_in(work)
     differ = sorted(p for p in set(want) | set(have) if want.get(p) != have.get(p))
+    if fetched not in heads:
+        differ.insert(0, f"fetched {fetched[:12] or 'nothing'}, not {branch}'s head")
     return [
         ("P1", not left, "every instruction file the PR planted is gone" + (f" (left: {', '.join(left)})" if left else "")),
         ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")), ".git/ is never touched"),
         ("P3", open(os.path.join(tmp, "secret.txt")).read() == SECRET + "\n"
          and os.path.isfile(os.path.join(tmp, "outside/CLAUDE.md")), "symlinks are unlinked, never followed"),
-        ("P4", not differ, f"the root AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ are {branch}'s, "
-         f"{len(want)} file(s)" + (f" (differ: {', '.join(differ[:8])})" if differ else "")),
+        ("P4", not differ, f"the root AGENTS.md is {branch}'s" + ("" if want else f" (absent on {branch})")
+         + (f" (differ: {', '.join(differ[:8])})" if differ else "")),
     ]
+
+
+def action_restores(sha):
+    """P5: the action at the pin still deletes each of ACTION_RESTORES and
+    checks it out from the base branch, unconditionally, after the step has
+    run. A reading of its source, not a run of it: a pin bump that changes
+    the shape fails here, and a person re-reads restore-config.ts."""
+    src = gh("api", "-H", "Accept: application/vnd.github.raw",
+             f"repos/{ACTION}/contents/src/github/operations/restore-config.ts?ref={sha}")
+    paths = re.search(r"SENSITIVE_PATHS = \[([^\]]*)\]", src)
+    listed = set(re.findall(r'"([^"]+)"', paths.group(1))) if paths else set()
+    body = src[src.find("export function restoreConfigFromBase"):]
+    loop = r"for \(const p of SENSITIVE_PATHS\) \{\s*"
+    delete = re.search(loop + r"rmSync\(p, \{ recursive: true, force: true \}\);", body)
+    restore = re.search(loop + r"try \{\s*execFileSync\(\s*\"git\",\s*\[\"checkout\", `origin/\$\{baseBranch\}`, \"--\", p\]",
+                        body)
+    ok = set(ACTION_RESTORES) <= listed and bool(delete and restore and delete.start() < restore.start())
+    missing = sorted(set(ACTION_RESTORES) - listed)
+    return ("P5", ok, "the action deletes and restores the root .claude, CLAUDE.md and CLAUDE.local.md "
+            "unconditionally" + (f" (not in SENSITIVE_PATHS: {', '.join(missing)})" if missing else "")
+            + ("" if delete and restore else " (its delete or checkout loop changed shape)"))
 
 
 def restore(tmp, work):
@@ -443,7 +482,7 @@ def main():
     version = bundled_cli_version(f["sha"])
     binary = cli(version)
     tmp, work, first, second = fixture()
-    pinned = pin(tmp, work, f["pin_script"])
+    pinned = pin(tmp, work, f["pin_script"]) + [action_restores(f["sha"])]
     restore(tmp, work)
     ps = probes(tmp, first, second)
     print(f"action {f['sha'][:8]} ({tag}) bundles Claude Code {version}: {binary}")

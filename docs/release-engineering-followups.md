@@ -327,11 +327,14 @@ links here rather than carrying the detail inline.
   the fix does not depend on it. A step before the session deletes every
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
   at any depth (outside `.git/`, never following a link) and puts back the
-  default branch's root `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and
-  `.claude/` from one fetch of its tip, so the session's instructions do
-  not hinge on how the action restores; it runs before the action, whose
-  `.claude-pr/` snapshot of its root paths would otherwise hold the PR's
-  `CLAUDE.md` as a nested file. The review still reads the PR's versions
+  default branch's root `AGENTS.md`, which the action never touches, from a
+  fetch of its tip. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`
+  the session loads are the action's: after the step, it deletes each of
+  its paths and checks it out from the base branch whether or not it exists
+  (restore-config.ts at the pin), and the probe's P5 reads that code at the
+  pin so a bump that changes it fails. The step runs before the action,
+  whose `.claude-pr/` snapshot of its root paths would otherwise hold the
+  PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
   from the pinned diff, which comes from commits, not the working tree. The
   pin step is the control. Behind it, a backstop: the Report step withholds
   a review whose final message holds the OAuth token (passed to report.py
