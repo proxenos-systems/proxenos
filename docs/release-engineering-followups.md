@@ -188,8 +188,10 @@ links here rather than carrying the detail inline.
   (3) **Commercial-license finalization** — counsel/sales finalize
   `COMMERCIAL-LICENSE.md` terms (the contact was filled with
   dustin@proxenos.systems at `0.16.1`); nothing sells until the
-  CLA is in force. (4) **SECURITY.md activation** — fill `<SECURITY_CONTACT>`;
-  enable GitHub private vulnerability reporting. (5) **Trademark + domains** — file
+  CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
+  security@proxenos.systems on 2026-10-28 (the address the company
+  website's security.txt publishes); enable GitHub private vulnerability
+  reporting. (5) **Trademark + domains** — file
   the "Proxenos" mark (clearance search first, software/computing class) and reserve
   domains + variants. (6) **Dependency-license clean pass** — `cargo deny check
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder

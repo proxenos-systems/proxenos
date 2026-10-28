@@ -1066,11 +1066,11 @@ Batches; each one builder session unless marked:
   `compose.yaml`; the iroh-mesh spike has a scoped `cargo check` step in
   `ci.yml`; the Linux unit is already `--user`; `future/0037` is Resolved.
 - **Operator-only:** the GitHub variables, runners and rulesets; CLA
-  finalization and arming; `<SECURITY_CONTACT>` and private vulnerability
-  reporting; trademark and domains; the patent filed-status line;
-  OpenTimestamps on release tags; the Software Heritage request; the home
-  re-number; the production relay configs (untracked today — consider
-  tracking templates).
+  finalization and arming; private vulnerability reporting (the
+  SECURITY.md contact was filled 2026-10-28); trademark and domains; the
+  patent filed-status line; OpenTimestamps on release tags; the Software
+  Heritage request; the home re-number; the production relay configs
+  (untracked today — consider tracking templates).
 
 ## T10 — Android (not gating)
 
@@ -1158,9 +1158,12 @@ NOT PROVEN.
   cannot start by D − 8, a same-root certs-only re-mint with the old app
   keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
   enrollment awaits Apple's approval; the D-U-N-S number is held and the
-  company website, a prerequisite, launches that week. The coordinator
-  records the latest W1 date that still leaves W2 done and W3 started by
-  D − 8 and, once it passes, schedules the re-mint instead of waiting.
+  company website, a prerequisite, launches that week. Status 2026-10-28:
+  the website is live at https://www.proxenos.systems; the enrollment
+  waits until Apple's D-U-N-S Look-up shows the company's new address. The
+  coordinator records the latest W1 date that still leaves W2 done and W3
+  started by D − 8 and, once it passes, schedules the re-mint instead of
+  waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
