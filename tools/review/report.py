@@ -20,7 +20,10 @@
 #
 # WHAT IT DOES, in order:
 #   1. reads the session's record (the CLI's execution file): the final
-#      message, the model that ran, the permission denials;
+#      message, the model that ran, the permission denials; a final message
+#      that holds the review's OAuth token or anything shaped like a GitHub or
+#      Anthropic credential is WITHHELD — nothing of it is posted, inline or
+#      in the status comment, which says so, and the exit is 1 (section 3b);
 #   2. certifies coverage BY PROVENANCE — every file `git diff --name-only
 #      <base>..<sha>` lists (computed by the workflow, never by the session)
 #      was read through one of two channels:
@@ -77,7 +80,9 @@
 #      certified.
 #
 # Exit: 0 certified; 1 anything else (the status comment says which).
-# Posting needs `gh` authenticated with the job token (GH_TOKEN).
+# Posting needs `gh` authenticated with the job token (GH_TOKEN); the
+# credential check reads the OAuth token from REVIEW_OAUTH_TOKEN and drops it
+# from the environment before any gh call.
 import argparse
 import json
 import os
@@ -547,15 +552,66 @@ def defang_comment_openers(s):
     return s.replace("<!--", "&lt;!--")
 
 
-def sanitize(s):
+def unwrap(s):
+    """The sanitizer's steps before redaction: the text with hidden comments,
+    invisible characters, markdown titles and hidden attributes gone and
+    entities decoded."""
     s = strip_html_comments(s)
     s = strip_invisible_characters(s)
     s = strip_markdown_image_alt_text(s)
     s = strip_markdown_link_titles(s)
     s = strip_hidden_attributes(s)
-    s = normalize_html_entities(s)
-    s = redact_github_tokens(s)
+    return normalize_html_entities(s)
+
+
+def sanitize(s):
+    s = redact_github_tokens(unwrap(s))
     return defang_comment_openers(redact_secrets(s))
+
+
+# ---------------------------------------------------------------------------
+# 3b. A credential in the final message withholds the review
+#
+# The session's context can hold more than the workspace: an instruction
+# file's `@path` imports load at startup, outside the Read scope and past the
+# `.git/` deny. The workflow's "Pin the agent instructions" step removes every
+# instruction file the PR supplies; this is the backstop behind it. An
+# injection that reached a secret would ask for it in the final message, which
+# this step posts, so a final message holding the review's OAuth token (the
+# workflow passes it as REVIEW_OAUTH_TOKEN, for this comparison only) or
+# anything shaped like a GitHub or Anthropic credential posts nothing but a
+# "withheld" status, and the step fails. Redaction alone is not enough: the
+# sanitizer needs 36 characters after `ghp_` and 20 after `sk-ant-`, so a cut
+# token passes it. Checked as written, after the sanitizer's unwrapping (a
+# comment, an invisible character or an entity splitting the token), and in
+# every string a ```json block decodes to (`\u0073k-ant-…`). A review that
+# only quotes a credential-shaped string from the diff is withheld too (this
+# repository's credential code and tests name `sk-ant-` prefixes): the status
+# says so, and the run log holds the text while the repository is private.
+
+CREDENTIAL = re.compile(r"gh[opsur]_[A-Za-z0-9]{20,}|github_pat_|sk-ant-")
+
+
+def json_strings(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, list):
+        for x in v:
+            yield from json_strings(x)
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield k
+            yield from json_strings(x)
+
+
+def holds_credential(result, token=""):
+    texts = [result]
+    for m in JSON_BLOCK.finditer(result):
+        try:
+            texts += json_strings(json.loads(m.group(1)))
+        except ValueError:
+            continue
+    return any((token and token in v) or CREDENTIAL.search(v) for t in texts for v in (t, unwrap(t)))
 
 
 # ---------------------------------------------------------------------------
@@ -660,9 +716,17 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 # 6. The status comment
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
-                  prose, findings, conclusion, uncreditable=frozenset()):
+                  prose, findings, conclusion, uncreditable=frozenset(), withheld=False):
     out = []
-    if ok:
+    if withheld:
+        out += [f"**Claude review withheld** for {what}", "",
+                "The session's final message holds the review's OAuth token or a string shaped like a credential "
+                "(`gh*_…`, `github_pat_`, `sk-ant-`), so none of it was posted: no findings, no summary, no "
+                "coverage certificate. That is what a prompt injection that worked looks like. Before another "
+                "`/review`, read the PR's instruction files by hand (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` "
+                "and `.claude/`, at any depth) and the run. A review that only quoted a credential-shaped string "
+                "from the diff is withheld too."]
+    elif ok:
         out += [f"**Claude review** of {what}", "",
                 f"Coverage certified: the session read the diff of all {total} changed file(s)."]
         # Read by the next `/review delta` on this PR; an explicit `<sha>..`
@@ -718,6 +782,8 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
 
 def main(argv=None, run=None):
     run = run or gh  # resolved at call time so a test can inject a fake
+    # Popped, not read: no gh call this script makes inherits it.
+    token = os.environ.pop("REVIEW_OAUTH_TOKEN", "")
     ap = argparse.ArgumentParser(description=__doc__)
     for name in ("exec-file", "expected", "diff", "repo", "pr", "sha", "base", "kind", "model", "effort",
                  "conclusion", "run-url", "run-id", "status-out"):
@@ -773,9 +839,10 @@ def main(argv=None, run=None):
         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
-    ok = concluded and not unseen
+    withheld = holds_credential(result, token)
+    ok = concluded and not unseen and not withheld
 
-    findings, prose = extract_findings(result)
+    findings, prose = ([], "") if withheld else extract_findings(result)
     try:
         # newline="": a lone CR inside an added line stays in its line, as
         # parse_hunks counts lines (universal newlines would add one).
@@ -807,7 +874,7 @@ def main(argv=None, run=None):
     status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
                            unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
-                           uncreditable=uncreditable)
+                           uncreditable=uncreditable, withheld=withheld)
     if a.status_out:
         with open(a.status_out, "w", encoding="utf-8") as f:
             f.write(status)
@@ -818,6 +885,9 @@ def main(argv=None, run=None):
             return 1
     else:
         print(status)
+    if withheld:
+        print("::error::Review withheld: its final message holds the OAuth token or a credential-shaped string.")
+        return 1
     if not ok:
         print(f"::error::Review not certified (conclusion='{a.conclusion}'; changed files {total}, unread: {len(unseen)}).")
         return 1

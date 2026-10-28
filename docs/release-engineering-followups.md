@@ -314,10 +314,32 @@ links here rather than carrying the detail inline.
   write to `$GITHUB_ENV` is code execution in later steps) and `blame
   --contents` (an arbitrary read), which the CLI's own vetting refuses when
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
-  `/proc/self/environ`, the OAuth token included. Part of the guarantee is
+  `/proc/self/environ`, the OAuth token included; and never let the PR's
+  instruction files reach the session. The action restores only its ROOT
+  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and a
+  few more), but Claude Code also loads nested `CLAUDE.md`,
+  `CLAUDE.local.md` and `.claude/` as memory, `AGENTS.md` is left as the PR
+  wrote it, and an instruction file's `@path` imports load at startup,
+  outside the Read scope and past the `.git/` deny — `@.git/config` (the
+  remote URL carries the job token) or `@/proc/self/environ` (the OAuth
+  token), with a request to echo it into the posted final message. Whether
+  headless mode follows an import from outside the project is unverified;
+  the fix does not depend on it. A step before the session deletes every
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
+  at any depth (outside `.git/`, never following a link) and puts back the
+  default branch's root `AGENTS.md`; the review still reads the PR's
+  versions from the pinned diff, which comes from commits, not the working
+  tree. The backstop: the Report step withholds a review whose final
+  message holds the OAuth token (passed to that step only, for the
+  comparison) or a `gh[opsur]_…`, `github_pat_` or `sk-ant-` shape — no
+  findings posted, a "withheld" status, the step red. Its cost: a review
+  that merely quotes such a string from the diff (this repository's
+  credential code and tests name `sk-ant-` prefixes) is withheld too. Part
+  of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
-  exact CLI version (about a cent on Haiku), and ci.yml's `review-probe` lane
+  exact CLI version (about a cent on Haiku), runs the workflow's own pin step
+  on a planted fixture first, and ci.yml's `review-probe` lane
   runs it on every PR that touches the review workflow, `tools/review/`, or
   the `.claude/` settings and skills and `.mcp.json` the action restores into
   a review — so a pin bump cannot land unprobed. Against the allow-list #533

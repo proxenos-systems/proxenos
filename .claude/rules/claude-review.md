@@ -27,6 +27,17 @@ metrics): `docs/build/review-process.md`.
   workflow, `tools/review/`, `.claude/settings.json`, `.claude/skills` or
   `.mcp.json`. No `Skill` tool: a project skill's `allowed-tools` would widen
   the session.
+- Instruction files are pinned to the default branch's: the action restores
+  only root config paths, and an instruction file's `@path` imports load at
+  startup past the Read scope (`.git/config`, `/proc/self/environ`), so a
+  step before the session deletes every `CLAUDE.md`, `CLAUDE.local.md`,
+  `AGENTS.md` and `.claude` the PR supplies at any depth (outside `.git/`,
+  links never followed) and puts back the default branch's root `AGENTS.md`;
+  the probe runs that step on a planted fixture (P1–P4). The backstop:
+  `report.py` withholds a review whose final message holds the OAuth token
+  (`REVIEW_OAUTH_TOKEN`, the Report step only) or a `gh[opsur]_…`,
+  `github_pat_` or `sk-ant-` shape — no findings posted, a "withheld"
+  status, exit 1.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read

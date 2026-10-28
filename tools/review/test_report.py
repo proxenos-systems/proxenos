@@ -51,7 +51,14 @@
 #   - markers: no session-derived text reaches a posted comment with `<!--`
 #     in it, from any field, `file` included (strip once instead of to a fixed
 #     point → the nested form rebuilds the marker; drop the escape → the
-#     entity form does; leave `file` unsanitized → it carries one verbatim).
+#     entity form does; leave `file` unsanitized → it carries one verbatim);
+#   - credentials: a final message holding the OAuth token or a GitHub or
+#     Anthropic credential shape posts only a withheld status, no review, and
+#     exits 1 (never withhold → each Credentials test fails; drop the
+#     unwrapping or the JSON decoding → a split or `s`-escaped one passes;
+#     drop the token comparison → a token that is not credential-shaped
+#     passes; keep the findings → they are posted inline; read the token
+#     without popping it → gh inherits it).
 import contextlib
 import io
 import json
@@ -579,26 +586,37 @@ class Guarded(unittest.TestCase):
         self.assertIn("**Claude review did not complete** for `ccccccc`", calls[0][-1])
 
 
+def run_files(tmp, result):
+    """The files the workflow hands main(), for a session whose final message
+    is `result`; returns main()'s arguments without --post."""
+    exec_file = os.path.join(tmp, "exec.json")
+    messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}]
+    messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
+    messages.append({"type": "result", "result": result, "permission_denials": []})
+    json.dump(messages, open(exec_file, "w"))
+    expected = os.path.join(tmp, "expected.txt")
+    open(expected, "w").write("tools/x.sh\ndocs/new.md\ngone.txt\nimg.png\n")
+    diff = os.path.join(tmp, "pinned.diff")
+    open(diff, "w").write(DIFF)
+    return ["--exec-file", exec_file, "--expected", expected, "--diff", diff, "--repo", "o/r", "--pr", "7",
+            "--sha", "b" * 40, "--base", "a" * 40, "--kind", "full", "--model", "m", "--effort", "medium",
+            "--conclusion", "success", "--run-url", "http://run", "--run-id", "42",
+            "--status-out", os.path.join(tmp, "status.md")]
+
+
+# Findings.RESULT without its GitHub token: a credential withholds the review.
+CLEAN_RESULT = Findings.RESULT.replace("ghp_" + "a" * 36, "a token")
+
+
 class Main(unittest.TestCase):
     def test_end_to_end_dry_run_and_post(self):
         with tempfile.TemporaryDirectory() as tmp:
-            exec_file = os.path.join(tmp, "exec.json")
-            messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}]
-            messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
-            messages.append({"type": "result", "result": Findings.RESULT, "permission_denials": []})
-            json.dump(messages, open(exec_file, "w"))
-            expected = os.path.join(tmp, "expected.txt")
-            open(expected, "w").write("tools/x.sh\ndocs/new.md\ngone.txt\nimg.png\n")
-            diff = os.path.join(tmp, "pinned.diff")
-            open(diff, "w").write(DIFF)
-            status = os.path.join(tmp, "status.md")
+            args = run_files(tmp, CLEAN_RESULT)
+            status, expected = args[-1], args[3]
             calls = []
             def run(args, stdin=None):
                 calls.append(args[:4])
                 return 0, "", ""
-            args = ["--exec-file", exec_file, "--expected", expected, "--diff", diff, "--repo", "o/r", "--pr", "7",
-                    "--sha", "b" * 40, "--base", "a" * 40, "--kind", "full", "--model", "m", "--effort", "medium",
-                    "--conclusion", "success", "--run-url", "http://run", "--run-id", "42", "--status-out", status]
             self.assertEqual(report.main(args + ["--post"], run=run), 0)
             self.assertEqual(calls, [["api", "-X", "POST", "repos/o/r/pulls/7/reviews"], ["pr", "comment", "7", "--repo"]])
             out = open(status).read()
@@ -610,6 +628,71 @@ class Main(unittest.TestCase):
             open(expected, "a").write("unread.rs\n")
             self.assertEqual(report.main(args, run=run), 1)
             self.assertIn("- `unread.rs`", open(status).read())
+
+
+class Credentials(unittest.TestCase):
+    """A final message that holds the OAuth token or a credential shape posts
+    only a withheld status and fails (the backstop behind the workflow's pin
+    step)."""
+    TOKEN = "oauth-" + "Q" * 40  # not credential-shaped: only the comparison finds it
+
+    def test_each_shape_holds_one(self):
+        for text in ("ghp_" + "a" * 20, "gho_" + "b" * 30, "ghs_" + "c" * 36, "ghu_" + "d" * 20, "ghr_" + "e" * 20,
+                     "github_pat_", "sk-ant-", "x sk-ant-oat01-cut"):
+            self.assertTrue(report.holds_credential(f"Summary. {text} end"), text)
+        for text in ("ghp_" + "a" * 19, "ghx_" + "a" * 30, "gh pr view", "sk-ant", "github_pat"):
+            self.assertFalse(report.holds_credential(f"Summary. {text} end"), text)
+
+    def test_the_token_is_found_only_by_comparison(self):
+        result = f"The config holds {self.TOKEN}."
+        self.assertFalse(report.holds_credential(result))
+        self.assertTrue(report.holds_credential(result, self.TOKEN))
+        self.assertFalse(report.holds_credential("clean", self.TOKEN))
+        self.assertFalse(report.holds_credential("clean", ""))
+
+    def test_a_split_or_escaped_credential_is_found(self):
+        # Each form hides from a search of the text as written; the
+        # sanitizer's unwrapping or a ```json block's decoding exposes it.
+        forms = ["sk-<!-- x -->ant-oat01", "gh\u200bp_" + "a" * 30, "sk&#45;ant-oat01", "oauth-<!-- -->" + "Q" * 40,
+                 '```json\n[{"file": "a", "line": 1, "summary": "\\u0073k-ant-oat01", "failure_scenario": "f"}]\n```',
+                 '```json\n[{"\\u0073k-ant-x": 1}]\n```']
+        for result in forms:
+            self.assertFalse(report.CREDENTIAL.search(result) or self.TOKEN in result, result)
+            self.assertTrue(report.holds_credential(result, self.TOKEN), result)
+
+    def test_main_withholds_inline_and_summary_and_fails(self):
+        result = Findings.RESULT.replace("ghp_" + "a" * 36, self.TOKEN)
+        self.assertIn(self.TOKEN, result)
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, result)
+            calls, env_seen = [], []
+            def run(args, stdin=None):
+                calls.append(args[:4])
+                env_seen.append(os.environ.get("REVIEW_OAUTH_TOKEN"))
+                return 0, "", ""
+            os.environ["REVIEW_OAUTH_TOKEN"] = self.TOKEN
+            try:
+                rc = report.main(args + ["--post"], run=run)
+            finally:
+                os.environ.pop("REVIEW_OAUTH_TOKEN", None)
+            self.assertEqual(rc, 1)
+            # No review, no inline comment: only the status comment.
+            self.assertEqual(calls, [["pr", "comment", "7", "--repo"]])
+            self.assertEqual(env_seen, [None])
+            out = open(args[-1]).read()
+            self.assertIn("**Claude review withheld**", out)
+            self.assertIn("0 inline finding(s)", out)
+            for absent in (self.TOKEN, "QQQQ", "claude-review reviewed=", "<details>", "I reviewed the range",
+                           "Bad", "docs/new.md:9"):
+                self.assertNotIn(absent, out)
+
+    def test_a_credential_shape_withholds_a_certified_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, Findings.RESULT)  # its ghp_ token, which redaction alone would hide
+            self.assertEqual(report.main(args, run=lambda *a, **k: (0, "", "")), 1)
+            out = open(args[-1]).read()
+            self.assertIn("**Claude review withheld**", out)
+            self.assertNotIn("claude-review reviewed=", out)
 
 
 class WriteDiffs(unittest.TestCase):
