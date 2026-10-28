@@ -67,7 +67,8 @@
 #     rendered view strips every `*`, `` ` `` and `~` and a second view every
 #     `_` too, over-stripping on purpose until a GFM renderer (pair runs by
 #     hand → `**s*k***-ant-` passes; no `_` view → `sk-_ant_-` passes; only
-#     the `_` view → a `*`-split `github_pat_` passes), so a glob that reads as
+#     the `_` view → a `*`-split `github_pat_` passes; no `_`-collapsed view →
+#     `_ghp_\\_…` passes), so a glob that reads as
 #     a shape is withheld (pinned as the accepted false withhold).
 import contextlib
 import io
@@ -731,6 +732,9 @@ class Credentials(unittest.TestCase):
                  "**gh*s***_" + "a" * 30, "sk-_ant_-oat01-cut",
                  # A github_pat_ token split by `*`: only the view that keeps `_` sees it.
                  "git*hub*_pat_11ABCDEFGH",
+                 # Emphasis on the prefix, split at the token's own `_`.
+                 "_ghp_\\_" + "A" * 36, "_github_\\_pat_11ABCDEFGH", "_github_<i></i>_pat_11ABCDEFGH",
+                 "_ghs_&#95;" + "a" * 30,
                  # A fragment of the token, its prefix cut, or spaced out.
                  "Q" * 30, " ".join("Q" * 30)]
         for result in forms:

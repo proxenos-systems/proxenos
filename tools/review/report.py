@@ -657,8 +657,10 @@ def holds_credential(result, *tokens):
         r = rendered(u)
         # The `_`-stripped view catches `_` emphasis splitting a shape
         # (`sk-_ant_-…` shows `sk-ant-…`); the `*`-only view keeps a
-        # `github_pat_` token that `*` also split.
-        for v in (t, u, r, r.replace("_", "")):
+        # `github_pat_` token that `*` also split; the `_`-collapsed view
+        # catches emphasis on a prefix split at the token's own `_`
+        # (`_ghp_\_…` shows `ghp_…`, which the `*`-only view reads `ghp__`).
+        for v in (t, u, r, r.replace("_", ""), re.sub(r"_+", "_", r)):
             if CREDENTIAL.search(v):
                 return True
             squashed = alnum(v)
