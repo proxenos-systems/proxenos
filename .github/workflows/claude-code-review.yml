@@ -358,11 +358,14 @@ jobs:
       # It deletes every one the PR supplies, outside .git/ (a symlink named
       # like one is unlinked, never followed), then puts back the default
       # branch's root AGENTS.md, which the action never touches, from a
-      # depth-1 fetch of the branch's tip (`git archive | tar -x`: main's own
-      # attributes, the index left alone; the job token in a header passed
-      # through the environment, never argv or .git/config). A failed fetch
-      # fails the step. The root CLAUDE.md, CLAUDE.local.md and .claude/ the
-      # session loads are the action's: after this step it deletes each of
+      # depth-1 fetch of the branch's tip (the job token in a header passed
+      # through the environment, never argv or .git/config). It writes the
+      # blob itself (`git cat-file`: no attributes, so no export-ignore or
+      # export-subst, the index left alone), and a symlink is resolved inside
+      # main's tree, never written as a link the PR's working tree would
+      # answer; one pointing outside it fails the step, as a failed fetch
+      # does. The root CLAUDE.md, CLAUDE.local.md and .claude/ the session
+      # loads are the action's: after this step it deletes each of
       # its SENSITIVE_PATHS and checks it out from the base branch, whether
       # or not the path exists (restore-config.ts at the pin; P5 of the probe
       # fails if a pin bump changes that), so restoring them here would be
@@ -391,13 +394,18 @@ jobs:
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
             git fetch -q --depth=1 --no-tags --no-recurse-submodules "${SERVER_URL}/${REPO}.git" "refs/heads/${DEFAULT_BRANCH}"
-          listed=$(git ls-tree --name-only FETCH_HEAD -- AGENTS.md)
-          if [ -n "$listed" ]; then
-            git archive --format=tar FETCH_HEAD -- AGENTS.md | tar -xf -
-            echo "AGENTS.md pinned to ${DEFAULT_BRANCH}'s."
-          else
-            echo "${DEFAULT_BRANCH} has no AGENTS.md; none is left."
-          fi
+          read -r obj kind _ < <(echo "FETCH_HEAD:AGENTS.md" \
+            | git cat-file --batch-check='%(objectname) %(objecttype)' --follow-symlinks) || true
+          case "${kind:-}" in
+            blob)
+              git cat-file blob "$obj" > AGENTS.md
+              echo "AGENTS.md pinned to ${DEFAULT_BRANCH}'s." ;;
+            missing)
+              echo "${DEFAULT_BRANCH} has no AGENTS.md; none is left." ;;
+            *)
+              echo "::error::${DEFAULT_BRANCH}'s AGENTS.md is not a file inside its tree (${obj:-?} ${kind:-?})."
+              exit 1 ;;
+          esac
 
       # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (below) needs bubblewrap, and the
       # CLI refuses to start without it. The action installs it only when

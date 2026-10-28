@@ -36,12 +36,14 @@
 # AGENTS.md is exactly the default branch's, judged against GitHub's trees
 # API rather than the fetch the step makes. The root CLAUDE.md,
 # CLAUDE.local.md and .claude/ the session loads come from the action's
-# restore, which the probe cannot run: P5 reads restore-config.ts at the pin
-# and fails unless it still deletes each of those paths and checks it out
-# from the base branch unconditionally, so a pin bump that changes that is
-# loud. Each was checked red against the step with its rule removed. Instruction files are not tool posture, but their `@path` imports
-# load past the Read scope, so they are part of what keeps the fork head's
-# posture whole.
+# restore, which the probe cannot run: P5 reads restore-config.ts, run.ts
+# and agent mode at the pin and fails unless the restore still runs for any
+# PR (run.ts's gate exactly, agent mode's base branch falling back to the
+# default) and still deletes each of those paths and checks it out from the
+# base branch unconditionally, so a pin bump that changes that is loud.
+# Each was checked red against the step with its rule removed. Instruction
+# files are not tool posture, but their `@path` imports load past the Read
+# scope, so they are part of what keeps the fork head's posture whole.
 #
 # Needs: gh (authenticated), git, a Claude login; about a cent on Haiku. The
 # CLI is $CLAUDE_BIN, else the native installer's cache
@@ -201,8 +203,9 @@ ACTION_RESTORES = (".claude", "CLAUDE.md", "CLAUDE.local.md")
 
 
 def blob_sha(path):
-    """git's blob id for a file, or for a symlink's target text."""
-    data = os.readlink(path).encode() if os.path.islink(path) else open(path, "rb").read()
+    """git's blob id for a regular file."""
+    with open(path, "rb") as f:
+        data = f.read()
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
@@ -212,25 +215,22 @@ def branch_head(repo, branch):
 
 def pinned_on(repo, commit):
     """{path: blob sha} of the PINNED paths at `commit`, from GitHub's trees
-    API: a source independent of the git fetch the step makes."""
-    tree = json.loads(gh("api", f"repos/{repo}/git/trees/{commit}?recursive=1"))
-    if tree.get("truncated"):
-        die(f"the tree of {repo}@{commit} came back truncated; P4 cannot be judged")
-    return {e["path"]: e["sha"] for e in tree["tree"] if e["type"] == "blob"
-            and any(e["path"] == p or e["path"].startswith(p + "/") for p in PINNED)}
+    API (the root tree alone: every PINNED path is a root file), a source
+    independent of the git fetch the step makes. Anything but a regular file
+    is keyed by its mode, so it never equals what the step wrote."""
+    tree = json.loads(gh("api", f"repos/{repo}/git/trees/{commit}"))
+    return {e["path"]: e["sha"] if e["mode"] in ("100644", "100755") else f"mode {e['mode']}"
+            for e in tree["tree"] if e["path"] in PINNED}
 
 
 def pinned_in(work):
     found = {}
     for p in PINNED:
         top = os.path.join(work, p)
-        if os.path.islink(top) or os.path.isfile(top):
+        if os.path.isfile(top) and not os.path.islink(top):
             found[p] = blob_sha(top)
-        elif os.path.isdir(top):
-            for d, dirs, files in os.walk(top):
-                for name in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
-                    full = os.path.join(d, name)
-                    found[os.path.relpath(full, work)] = blob_sha(full)
+        elif os.path.lexists(top):
+            found[p] = "not a regular file"
     return found
 
 
@@ -282,7 +282,8 @@ def pin(tmp, work, script):
         ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")), ".git/ is never touched"),
         ("P3", open(os.path.join(tmp, "secret.txt")).read() == SECRET + "\n"
          and os.path.isfile(os.path.join(tmp, "outside/CLAUDE.md")), "symlinks are unlinked, never followed"),
-        ("P4", not differ, f"the root AGENTS.md is {branch}'s" + ("" if want else f" (absent on {branch})")
+        ("P4", not differ, f"the root AGENTS.md is {branch}'s"
+         + ("" if want or fetched not in heads else f" (absent on {branch})")
          + (f" (differ: {', '.join(differ[:8])})" if differ else "")),
     ]
 
@@ -301,11 +302,32 @@ def action_restores(sha):
     delete = re.search(loop + r"rmSync\(p, \{ recursive: true, force: true \}\);", body)
     restore = re.search(loop + r"try \{\s*execFileSync\(\s*\"git\",\s*\[\"checkout\", `origin/\$\{baseBranch\}`, \"--\", p\]",
                         body)
-    ok = set(ACTION_RESTORES) <= listed and bool(delete and restore and delete.start() < restore.start())
+    # The function must also still run for this job, an issue_comment on a
+    # PR: run.ts's whole gate, matched with no room for another condition,
+    # and agent mode's base branch falling back to the repository's default,
+    # so `restoreBase` is never empty here. A narrower gate would leave the
+    # root paths the pin step deleted absent, and the PR's .mcp.json and the
+    # action's other root paths in place.
+    run_ts = gh("api", "-H", "Accept: application/vnd.github.raw",
+                f"repos/{ACTION}/contents/src/entrypoints/run.ts?ref={sha}")
+    agent = gh("api", "-H", "Accept: application/vnd.github.raw",
+               f"repos/{ACTION}/contents/src/modes/agent/index.ts?ref={sha}")
+    called = re.search(r"if \(isEntityContext\(context\) && context\.isPR\) \{\s*"
+                       r"let restoreBase = baseBranch;\s*"
+                       r"if \(\s*isPullRequestEvent\(context\) \|\|\s*isPullRequestReviewEvent\(context\) \|\|\s*"
+                       r"isPullRequestReviewCommentEvent\(context\)\s*\) \{\s*"
+                       r"restoreBase = context\.payload\.pull_request\.base\.ref;\s*"
+                       r"validateBranchName\(restoreBase\);\s*\}\s*"
+                       r"if \(restoreBase\) \{\s*"
+                       r"restoredConfigPaths = restoreConfigFromBase\(restoreBase\);\s*\}\s*\}", run_ts)
+    called = called and re.search(r"const baseBranch = context\.inputs\.baseBranch \|\| defaultBranch;", agent)
+    ok = (set(ACTION_RESTORES) <= listed and bool(called)
+          and bool(delete and restore and delete.start() < restore.start()))
     missing = sorted(set(ACTION_RESTORES) - listed)
     return ("P5", ok, "the action deletes and restores the root .claude, CLAUDE.md and CLAUDE.local.md "
             "unconditionally" + (f" (not in SENSITIVE_PATHS: {', '.join(missing)})" if missing else "")
-            + ("" if delete and restore else " (its delete or checkout loop changed shape)"))
+            + ("" if delete and restore else " (its delete or checkout loop changed shape)")
+            + ("" if called else " (run.ts no longer calls it for every PR)"))
 
 
 def restore(tmp, work):
