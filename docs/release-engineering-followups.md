@@ -327,18 +327,21 @@ links here rather than carrying the detail inline.
   the fix does not depend on it. A step before the session deletes every
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
   at any depth (outside `.git/`, never following a link) and puts back the
-  default branch's root `AGENTS.md`; the review still reads the PR's
-  versions from the pinned diff, which comes from commits, not the working
-  tree. The pin step is the control. Behind it, a backstop: the Report
-  step withholds a review whose final message holds the OAuth token
-  (passed to report.py only, for the comparison) or the job token, written
-  out or as any 24 of either's letters and digits in a row, or a
-  `gh[opsur]_…`, `github_pat_` or
-  `sk-ant-` shape — no findings posted, a "withheld" status, the step red.
-  A token chunked shorter than that or encoded passes it. Its cost: a review
-  that merely quotes such a string from the diff (this repository's
-  credential code and tests name `sk-ant-` prefixes) is withheld too. Part
-  of the guarantee is
+  default branch's root `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and
+  `.claude/` from one fetch of its tip, so the session's instructions do
+  not hinge on how the action restores; it runs before the action, whose
+  `.claude-pr/` snapshot of its root paths would otherwise hold the PR's
+  `CLAUDE.md` as a nested file. The review still reads the PR's versions
+  from the pinned diff, which comes from commits, not the working tree. The
+  pin step is the control. Behind it, a backstop: the Report step withholds
+  a review whose final message holds the OAuth token (passed to report.py
+  only, for the comparison) or the job token as any 24 of its letters and
+  digits in a row, or a `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape
+  with a body after the prefix — no findings posted, a "withheld" status,
+  the step red. A token chunked shorter than that or encoded passes it.
+  Its cost: a review that quotes a fixture token from the diff (this
+  repository's credential tests carry `sk-ant-api03-…` ones) is withheld
+  too; one that only names a prefix is not. Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
   exact CLI version (about a cent on Haiku), runs the workflow's own pin step
@@ -364,9 +367,14 @@ links here rather than carrying the detail inline.
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
   **Diagnosing a failed review**: the status comment says "incomplete" (the
-  session concluded but never read some files' diffs — it names them) or
-  "did not complete", links the run, and carries the session's final
-  message when there is one; the Claude step's log has any error. A `max` or
+  session concluded but never read some files' diffs — it names them),
+  "did not complete", or "withheld" (the final message held the OAuth or
+  job token or a credential shape, so nothing of it was posted: read the
+  PR's instruction files at every depth and the run by hand before another
+  `/review`, since this is what an injection that worked looks like, and a
+  quoted fixture token is the benign case), links the run, and carries the
+  session's final message when there is one (never when withheld); the
+  Claude step's log has any error. A `max` or
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
   log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.

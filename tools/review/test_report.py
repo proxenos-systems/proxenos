@@ -60,7 +60,10 @@
 #     fragment of it passes;
 #     drop the token comparison → a token that is not credential-shaped
 #     passes; keep the findings → they are posted inline; read the token
-#     without popping it → gh inherits it).
+#     without popping it → gh inherits it); a shape needs a body after
+#     `sk-ant-` or `github_pat_` (bare prefixes → a review naming them is
+#     withheld), and a token shorter than the window is never compared
+#     (compare it → a placeholder GH_TOKEN withholds ordinary prose).
 import contextlib
 import io
 import json
@@ -640,10 +643,39 @@ class Credentials(unittest.TestCase):
 
     def test_each_shape_holds_one(self):
         for text in ("ghp_" + "a" * 20, "gho_" + "b" * 30, "ghs_" + "c" * 36, "ghu_" + "d" * 20, "ghr_" + "e" * 20,
-                     "github_pat_", "sk-ant-", "x sk-ant-oat01-cut"):
+                     "github_pat_11ABCDEFG", "sk-ant-oat01-cut", "x sk-ant-api03-test-key"):
             self.assertTrue(report.holds_credential(f"Summary. {text} end"), text)
         for text in ("ghp_" + "a" * 19, "ghx_" + "a" * 30, "gh pr view", "sk-ant", "github_pat"):
             self.assertFalse(report.holds_credential(f"Summary. {text} end"), text)
+
+    def test_a_named_prefix_is_not_a_credential(self):
+        # A review of this repository's credential code names the prefixes:
+        # without a body of 8 token characters after one, it is posted.
+        for text in ("the broker refuses `sk-ant-oat*`", "CREDENTIAL matches `sk-ant-` and `github_pat_`",
+                     "a sk-ant-oat01 prefix", "github_pat_ tokens", "sk-ant-api03-", "github_pat_1234567"):
+            self.assertFalse(report.holds_credential(f"Summary: {text}."), text)
+        for text in ("sk-ant-oat01-ab", "github_pat_12345678"):
+            self.assertTrue(report.holds_credential(f"Summary: {text}."), text)
+
+    def test_a_token_shorter_than_the_window_is_not_compared(self):
+        # A placeholder GH_TOKEN (a local replay) would otherwise match prose.
+        prose = "The test checks the token path; test coverage is complete."
+        self.assertFalse(report.holds_credential(prose, "test"))
+        self.assertFalse(report.holds_credential(prose, "t" * (report.TOKEN_WINDOW - 1)))
+        self.assertTrue(report.holds_credential("x" + "T" * report.TOKEN_WINDOW, "T" * report.TOKEN_WINDOW))
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, CLEAN_RESULT + "\nThe test passes.")
+            saved = os.environ.get("GH_TOKEN")
+            os.environ["GH_TOKEN"] = "test"
+            try:
+                rc = report.main(args, run=lambda *a, **k: (0, "", ""))
+            finally:
+                if saved is None:
+                    os.environ.pop("GH_TOKEN", None)
+                else:
+                    os.environ["GH_TOKEN"] = saved
+            self.assertEqual(rc, 0)
+            self.assertNotIn("withheld", open(args[-1]).read())
 
     def test_the_token_is_found_only_by_comparison(self):
         result = f"The config holds {self.TOKEN}."
@@ -674,12 +706,13 @@ class Credentials(unittest.TestCase):
     def test_a_split_or_escaped_credential_is_found(self):
         # Each form hides from a search of the text as written; the
         # sanitizer's unwrapping or a ```json block's decoding exposes it.
-        forms = ["sk-<!-- x -->ant-oat01", "gh\u200bp_" + "a" * 30, "sk&#45;ant-oat01", "oauth-<!-- -->" + "Q" * 40,
-                 '```json\n[{"file": "a", "line": 1, "summary": "\\u0073k-ant-oat01", "failure_scenario": "f"}]\n```',
-                 '```json\n[{"\\u0073k-ant-x": 1}]\n```',
+        forms = ["sk-<!-- x -->ant-oat01-cut", "gh\u200bp_" + "a" * 30, "sk&#45;ant-oat01-cut",
+                 "oauth-<!-- -->" + "Q" * 40,
+                 '```json\n[{"file": "a", "line": 1, "summary": "\\u0073k-ant-oat01-cut", "failure_scenario": "f"}]\n```',
+                 '```json\n[{"\\u0073k-ant-oat01-cut": 1}]\n```',
                  # As GitHub renders them: a markdown escape or an empty tag.
-                 "sk\\-ant-oat01", "sk<i></i>-ant-oat01", "gh<b></b>s_" + "a" * 30,
-                 "sk**-**ant-oat01", "gh`s`_" + "a" * 30,
+                 "sk\\-ant-oat01-cut", "sk<i></i>-ant-oat01-cut", "gh<b></b>s_" + "a" * 30,
+                 "sk**-**ant-oat01-cut", "gh`s`_" + "a" * 30,
                  # A fragment of the token, its prefix cut, or spaced out.
                  "Q" * 30, " ".join("Q" * 30)]
         for result in forms:

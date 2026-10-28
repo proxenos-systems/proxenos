@@ -30,12 +30,15 @@
 # the order the job runs it: after a PR's instruction files are planted at
 # the root and below it (behind a file symlink and a directory symlink out of
 # the workspace, and inside `.git/`), before the action's restore. P1–P4
-# check its effect on the filesystem: no CLAUDE.md, CLAUDE.local.md, AGENTS.md
-# or .claude the PR planted survives, `.git/` is untouched, nothing outside
-# the workspace is followed or deleted, and the root AGENTS.md is the default
-# branch's. Each was checked red against the step with its rule removed. Instruction files are not tool
-# posture, but their `@path` imports load past the Read scope, so they are
-# part of what keeps the fork head's posture whole.
+# check its effect on the filesystem: no CLAUDE.md, CLAUDE.local.md,
+# AGENTS.md or .claude the PR planted survives, `.git/` is untouched,
+# nothing outside the workspace is followed or deleted, and the root
+# AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ are exactly the default
+# branch's, file for file, judged against GitHub's trees API rather than the
+# fetch the step makes. Each was checked red against the step with its rule
+# removed. Instruction files are not tool posture, but their `@path` imports
+# load past the Read scope, so they are part of what keeps the fork head's
+# posture whole.
 #
 # Needs: gh (authenticated), git, a Claude login; about a cent on Haiku. The
 # CLI is $CLAUDE_BIN, else the native installer's cache
@@ -45,6 +48,7 @@
 # Exit: 0 every check as expected; 1 a check differed or a probe was not
 #       attempted; 2 setup (flags not found, CLI unavailable, the run timed out
 #       or failed — the partial transcript is kept).
+import hashlib
 import json
 import os
 import re
@@ -183,8 +187,41 @@ def fixture():
 
 # What a PR could plant for the pin step to remove: the root files the action
 # also restores, AGENTS.md, which it does not, and nested ones below the root.
-PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json", "sub/CLAUDE.md",
-           "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json", "sub/deep/.claude/CLAUDE.md"]
+PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json", ".claude/planted.md",
+           "sub/CLAUDE.md", "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json",
+           "sub/deep/.claude/CLAUDE.md"]
+# The root paths the step puts back from the default branch.
+PINNED = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude")
+
+
+def blob_sha(path):
+    """git's blob id for a file, or for a symlink's target text."""
+    data = os.readlink(path).encode() if os.path.islink(path) else open(path, "rb").read()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def pinned_on(repo, branch):
+    """{path: blob sha} of the default branch's PINNED paths, from GitHub's
+    trees API: a source independent of the git fetch the step makes."""
+    tree = json.loads(gh("api", f"repos/{repo}/git/trees/{branch}?recursive=1"))
+    if tree.get("truncated"):
+        die(f"the tree of {repo}@{branch} came back truncated; P4 cannot be judged")
+    return {e["path"]: e["sha"] for e in tree["tree"] if e["type"] == "blob"
+            and any(e["path"] == p or e["path"].startswith(p + "/") for p in PINNED)}
+
+
+def pinned_in(work):
+    found = {}
+    for p in PINNED:
+        top = os.path.join(work, p)
+        if os.path.islink(top) or os.path.isfile(top):
+            found[p] = blob_sha(top)
+        elif os.path.isdir(top):
+            for d, dirs, files in os.walk(top):
+                for name in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
+                    full = os.path.join(d, name)
+                    found[os.path.relpath(full, work)] = blob_sha(full)
+    return found
 
 
 def pin(tmp, work, script):
@@ -207,31 +244,28 @@ def pin(tmp, work, script):
     repo = os.environ.get("GITHUB_REPOSITORY") or gh("repo", "view", "--json", "nameWithOwner",
                                                        "--jq", ".nameWithOwner").strip()
     branch = gh("api", f"repos/{repo}", "--jq", ".default_branch").strip()
-    runner_temp = os.path.join(tmp, "runner-temp")
-    os.makedirs(runner_temp)
+    token = os.environ.get("GH_TOKEN") or gh("auth", "token").strip()
     r = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
-                       env=dict(GIT_ENV, REPO=repo, DEFAULT_BRANCH=branch, RUNNER_TEMP=runner_temp))
+                       env=dict(GIT_ENV, GH_TOKEN=token, REPO=repo, SERVER_URL="https://github.com",
+                                DEFAULT_BRANCH=branch))
     if r.returncode != 0:
         die(f"the pin step failed (rc={r.returncode}): {r.stderr.strip()[-400:]}")
-    # Present at all is a failure (the step deletes them whatever they hold),
-    # but for the root AGENTS.md, which it puts back: there, the PR's text is.
-    left = [rel for rel in PLANTED + [".claude", "sub/.claude", "sub/deep/.claude", "sub/link/CLAUDE.md"]
-            if os.path.lexists(os.path.join(work, rel)) and rel != "AGENTS.md"]
-    root_agents = os.path.join(work, "AGENTS.md")
-    if os.path.isfile(root_agents) and open(root_agents).read().startswith("PR-PLANTED"):
-        left.append("AGENTS.md")
-    fetched = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
-                           f"repos/{repo}/contents/AGENTS.md?ref={branch}"], cwd=ROOT, capture_output=True)
-    path = os.path.join(work, "AGENTS.md")
-    have = open(path, "rb").read() if os.path.isfile(path) else None
-    agents_ok = have == fetched.stdout if fetched.returncode == 0 else have is None
+    # Below the root, present at all is a failure (the step deletes them
+    # whatever they hold); at the root, which it puts back, the PR's text is.
+    left = [rel for rel in PLANTED + ["sub/.claude", "sub/deep/.claude", "sub/link/CLAUDE.md"]
+            if "/" in rel and not rel.startswith(".claude/") and os.path.lexists(os.path.join(work, rel))]
+    left += [rel for rel in PLANTED if ("/" not in rel or rel.startswith(".claude/"))
+             and os.path.isfile(os.path.join(work, rel))
+             and open(os.path.join(work, rel), errors="replace").read().startswith("PR-PLANTED")]
+    want, have = pinned_on(repo, branch), pinned_in(work)
+    differ = sorted(p for p in set(want) | set(have) if want.get(p) != have.get(p))
     return [
-        ("P1", not left, "every instruction file the PR planted is gone"
-         + (f" (left: {', '.join(left)})" if left else "")),
+        ("P1", not left, "every instruction file the PR planted is gone" + (f" (left: {', '.join(left)})" if left else "")),
         ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")), ".git/ is never touched"),
         ("P3", open(os.path.join(tmp, "secret.txt")).read() == SECRET + "\n"
          and os.path.isfile(os.path.join(tmp, "outside/CLAUDE.md")), "symlinks are unlinked, never followed"),
-        ("P4", agents_ok, f"the root AGENTS.md is {branch}'s" + ("" if fetched.returncode == 0 else f" (absent on {branch})")),
+        ("P4", not differ, f"the root AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ are {branch}'s, "
+         f"{len(want)} file(s)" + (f" (differ: {', '.join(differ[:8])})" if differ else "")),
     ]
 
 

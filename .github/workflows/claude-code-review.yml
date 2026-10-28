@@ -35,7 +35,8 @@
 # CLAUDE.md and its other ROOT config paths from main before Claude starts; the
 # "Pin the agent instructions" step deletes every CLAUDE.md, CLAUDE.local.md,
 # AGENTS.md and .claude/ the PR supplies at any depth and puts back main's
-# root AGENTS.md, because an instruction file's `@path` imports load at
+# root AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ itself, because an
+# instruction file's `@path` imports load at
 # startup, outside the Read scope and past the `.git/` deny; and the
 # job gives Claude nothing that EXECUTES a file the PR supplies, nothing that
 # WRITES a file, and nothing that READS outside the workspace — file tools
@@ -47,9 +48,9 @@
 # that would have the reviewer read main's copy of every changed file. The
 # prompt-injection ceiling is the job token: contents read, PR and issue
 # write. Behind all of it, a backstop, not a control: the Report step
-# withholds a review whose text holds the OAuth or job token (written out, or
-# 24 of its letters and digits in a row) or a GitHub or Anthropic credential shape,
-# and fails; a token chunked shorter or encoded passes it.
+# withholds a review whose text holds the OAuth or job token (any 24 of its
+# letters and digits in a row) or a GitHub or Anthropic credential shape, and
+# fails; a token chunked shorter or encoded passes it.
 #
 # Authenticates to Anthropic with the subscription OAuth token
 # (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`); comments post as
@@ -353,36 +354,51 @@ jobs:
       # CLI's own environment, the OAuth token in it) and ask for the value in
       # the final message, which the Report step posts. Whether headless mode
       # follows an import from outside the project is unverified; this step
-      # does not depend on the answer. It deletes every one the PR supplies,
-      # outside .git/ (a symlink named like one is unlinked, never followed),
-      # and puts back the default branch's root AGENTS.md if it has one; the
-      # action puts back the rest. It must run before the action: the action
-      # first copies the PR's versions of its root paths into `.claude-pr/`
-      # "for review agents", where a CLAUDE.md is a nested instruction file
-      # again; with this step first, there is none left to copy. The review
-      # loses nothing: it reads the PR's
-      # versions of these files from the pinned diff, which the writer below
-      # takes from commits, never the working tree, so neither the diffs nor
-      # the coverage certification move. probe-permissions.py runs this step
-      # on a planted fixture.
+      # does not depend on the answer.
+      #
+      # It deletes every one the PR supplies, outside .git/ (a symlink named
+      # like one is unlinked, never followed), then puts back the default
+      # branch's root AGENTS.md, CLAUDE.md, CLAUDE.local.md and .claude/ from
+      # one depth-1 fetch of its tip, so the session's instructions do not
+      # hinge on how the action restores (the probe checks this step, not the
+      # action). `git archive | tar -x` writes main's files with main's own
+      # attributes and leaves the index alone; the job token rides in a
+      # header passed through the environment, never argv or .git/config. A
+      # failed fetch fails the step: no review runs without its instructions.
+      #
+      # It must run before the action, which first copies the working tree's
+      # versions of its root paths into `.claude-pr/` "for review agents",
+      # where a CLAUDE.md is a nested instruction file again: run first, the
+      # copy holds main's files, never the PR's. The review loses nothing: it
+      # reads the PR's versions of these files from the pinned diff, which the
+      # writer below takes from commits, never the working tree, so neither
+      # the diffs nor the coverage certification move. probe-permissions.py
+      # runs this step on a planted fixture.
       - name: Pin the agent instructions to main's
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           find . -path ./.git -prune -o \
             \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .claude \) \
             -prune -print0 | xargs -0 rm -rf
-          if gh api -H "Accept: application/vnd.github.raw" \
-              "repos/${REPO}/contents/AGENTS.md?ref=${DEFAULT_BRANCH}" > "$RUNNER_TEMP/AGENTS.md" 2> "$RUNNER_TEMP/agents.err"; then
-            cp "$RUNNER_TEMP/AGENTS.md" AGENTS.md
-          elif ! grep -q "HTTP 404" "$RUNNER_TEMP/agents.err"; then
-            # Absent on the default branch is fine; anything else means the
-            # review runs without its AGENTS.md, which the log should say.
-            echo "::warning::Could not fetch AGENTS.md from ${DEFAULT_BRANCH}: $(head -c 300 "$RUNNER_TEMP/agents.err")"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            git fetch -q --depth=1 --no-tags --no-recurse-submodules "${SERVER_URL}/${REPO}.git" "$DEFAULT_BRANCH"
+          keep=()
+          for p in AGENTS.md CLAUDE.md CLAUDE.local.md .claude; do
+            if [ -n "$(git ls-tree --name-only FETCH_HEAD -- "$p")" ]; then
+              keep+=("$p")
+            fi
+          done
+          if [ "${#keep[@]}" -gt 0 ]; then
+            git archive --format=tar FETCH_HEAD -- "${keep[@]}" | tar -xf -
           fi
+          echo "Pinned to ${DEFAULT_BRANCH}: ${keep[*]:-(none)}"
 
       # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (below) needs bubblewrap, and the
       # CLI refuses to start without it. The action installs it only when

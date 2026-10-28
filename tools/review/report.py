@@ -575,30 +575,33 @@ def sanitize(s):
 # The session's context can hold more than the workspace: an instruction
 # file's `@path` imports load at startup, outside the Read scope and past the
 # `.git/` deny. The workflow's "Pin the agent instructions" step removes every
-# instruction file the PR supplies; this is the backstop behind it. An
-# injection that reached a secret would ask for it in the final message, which
-# this step posts, so a final message holding the review's OAuth token (the
-# workflow passes it as REVIEW_OAUTH_TOKEN, for this comparison only) or
+# instruction file the PR supplies; that is the control, and this is only the
+# backstop behind it. An injection that reached a secret would ask for it in
+# the final message, which this step posts, so a final message holding the
+# review's OAuth token (the workflow passes it as REVIEW_OAUTH_TOKEN, for this
+# comparison only), the job token (GH_TOKEN, the one in .git/config) or
 # anything shaped like a GitHub or Anthropic credential posts nothing but a
 # "withheld" status, and the step fails. Redaction alone is not enough: the
 # sanitizer needs 36 characters after `ghp_` and 20 after `sk-ant-`, so a cut
-# token passes it. Checked as written, after the sanitizer's unwrapping (a
-# comment, an invisible character or an entity splitting the token), and in
-# every string a ```json block decodes to (`\u0073k-ant-…`), and as GitHub
-# renders it (a markdown backslash escape, an empty HTML tag or an emphasis
-# or code-span mark splitting it: `sk\-ant-`, `sk<i></i>-ant-`, `sk**-**ant-`).
-# The OAuth token and the job token (GH_TOKEN, the one in .git/config) are
-# each matched by any 24 letters and digits of it in a row, punctuation and
-# whitespace dropped, so a fragment of one (its `sk-ant-oat01-` or `ghs_`
-# prefix cut, or spaced) is found too;
-# one chunked shorter than that, or encoded, is not: the pin step is the
-# control, this only the backstop.
-# A review that
-# only quotes a credential-shaped string from the diff is withheld too (this
-# repository's credential code and tests name `sk-ant-` prefixes): the status
-# says so, and the run log holds the text while the repository is private.
+# token passes it.
+#
+# Checked as written; after the sanitizer's unwrapping (a comment, an
+# invisible character or an entity splitting the token); in every string a
+# ```json block decodes to (`\u0073k-ant-…`); and as GitHub renders it (a
+# markdown backslash escape, an empty HTML tag, or an emphasis or code-span
+# mark splitting it: `sk\-ant-`, `sk<i></i>-ant-`, `sk**-**ant-`). Each token
+# is matched by any 24 of its letters and digits in a row, punctuation and
+# whitespace dropped, so a fragment (its `sk-ant-oat01-` or `ghs_` prefix cut,
+# or spaced) is found too; a token shorter than that is not compared at all
+# (a placeholder like `GH_TOKEN=test` would match ordinary prose), and one
+# chunked shorter or encoded passes. A shape needs a body after its prefix
+# (`sk-ant-` and `github_pat_` with 8 or more token characters), so a review
+# that names a prefix, as reviews of this repository's credential code do,
+# is posted; one that quotes a fixture token from the diff is withheld: the
+# status says so, and the run log holds the text while the repository is
+# private.
 
-CREDENTIAL = re.compile(r"gh[opsur]_[A-Za-z0-9]{20,}|github_pat_|sk-ant-")
+CREDENTIAL = re.compile(r"gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{8,}|sk-ant-[A-Za-z0-9_-]{8,}")
 
 
 def json_strings(v):
@@ -638,8 +641,8 @@ def holds_credential(result, *tokens):
     pieces = set()
     for token in tokens:
         body = alnum(token or "")
-        if body:
-            pieces |= {body[i:i + TOKEN_WINDOW] for i in range(max(len(body) - TOKEN_WINDOW, 0) + 1)}
+        if len(body) >= TOKEN_WINDOW:
+            pieces |= {body[i:i + TOKEN_WINDOW] for i in range(len(body) - TOKEN_WINDOW + 1)}
     for t in texts:
         u = unwrap(t)
         for v in (t, u, rendered(u)):
@@ -758,7 +761,7 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
     if withheld:
         out += [f"**Claude review withheld** for {what}", "",
                 "The session's final message holds the review's OAuth or job token or a string shaped like a credential "
-                "(`gh*_…`, `github_pat_`, `sk-ant-`), so none of it was posted: no findings, no summary, no "
+                "(`gh*_…`, `github_pat_…`, `sk-ant-…`), so none of it was posted: no findings, no summary, no "
                 "coverage certificate. That is what a prompt injection that worked looks like. Before another "
                 "`/review`, read the PR's instruction files by hand (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` "
                 "and `.claude/`, at any depth) and the run. A review that only quoted a credential-shaped string "
