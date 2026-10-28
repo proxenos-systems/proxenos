@@ -45,7 +45,10 @@ metrics): `docs/build/review-process.md`.
   job token as any 24 of its letters and digits in a row, or a
   `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape with a body (a named
   prefix passes) — no findings posted, a "withheld" status, exit 1. A token
-  chunked shorter or encoded passes it.
+  chunked shorter or encoded passes it. Markdown is over-stripped on
+  purpose (every `*`, `` ` ``, `~`; `_` in a second view), so a glob that
+  then reads as a shape (`` `sk-ant-oat*`-prefixed ``) is withheld:
+  accepted (operator, 2026-10-28) until a GFM-parser follow-up.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read

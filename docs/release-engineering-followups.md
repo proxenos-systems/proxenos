@@ -347,7 +347,13 @@ links here rather than carrying the detail inline.
   the step red. A token chunked shorter than that or encoded passes it.
   Its cost: a review that quotes a fixture token from the diff (this
   repository's credential tests carry `sk-ant-api03-…` ones) is withheld
-  too; one that only names a prefix is not. Part of the guarantee is
+  too; one that only names a prefix is not, unless a glob makes it read as
+  a shape once markdown is stripped: the check strips every `*`, `` ` ``
+  and `~` (and `_`, in a second view) rather than pair them, because
+  pairing by hand let `**s*k***-ant-…`, which GitHub shows whole, through.
+  `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
+  accepted (operator, 2026-10-28) until a follow-up renders with a real GFM
+  parser. Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
   exact CLI version (about a cent on Haiku), runs the workflow's own pin step

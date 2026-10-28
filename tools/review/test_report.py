@@ -63,9 +63,12 @@
 #     without popping it → gh inherits it); a shape needs a body after
 #     `sk-ant-` or `github_pat_` (bare prefixes → a review naming them is
 #     withheld), and a token shorter than the window is never compared
-#     (compare it → a placeholder GH_TOKEN withholds ordinary prose); only
-#     `*` runs that pair as CommonMark emphasis are dropped (drop every `*`
-#     → `sk-ant-oat*-prefixed` is withheld; pair none → `s*k*-ant-` passes).
+#     (compare it → a placeholder GH_TOKEN withholds ordinary prose); the
+#     rendered view strips every `*`, `` ` `` and `~` and a second view every
+#     `_` too, over-stripping on purpose until a GFM renderer (pair runs by
+#     hand → `**s*k***-ant-` passes; no `_` view → `sk-_ant_-` passes; only
+#     the `_` view → a `*`-split `github_pat_` passes), so a glob that reads as
+#     a shape is withheld (pinned as the accepted false withhold).
 import contextlib
 import io
 import json
@@ -660,17 +663,20 @@ class Credentials(unittest.TestCase):
         for text in ("sk-ant-oat01-ab", "github_pat_12345678"):
             self.assertTrue(report.holds_credential(f"Summary: {text}."), text)
 
-    def test_a_glob_suffix_is_not_a_credential(self):
-        # A `*` that does not pair as emphasis shows as written, so a prefix
-        # named with a glob stays a prefix (stripping every `*` made
-        # `sk-ant-oat*-prefixed` read as `sk-ant-oat-prefixed`).
+    def test_a_glob_suffix_is_withheld_until_a_gfm_renderer(self):
+        # rendered() strips every `*` on purpose (operator, 2026-10-28): a
+        # glob that then reads as a shape is withheld. This pins the accepted
+        # false withhold; the follow-up that renders with a real GFM parser
+        # turns these into posts.
         for text in ("`sk-ant-oat*`-prefixed tokens", "sk-ant-oat*-prefixed and sk-ant-api*-prefixed",
-                     "refuses `sk-ant-oat*` and `sk-ant-api*` alike", "a `github_pat_*`-shaped token",
-                     "sk-ant-oat*_style", "`sk-ant-api03-*` keys"):
+                     "sk-ant-oat*_style"):
+            self.assertTrue(report.holds_credential(f"Summary: {text}."), text)
+        # A glob that leaves no 8-character body is still posted.
+        for text in ("refuses `sk-ant-oat*` and `sk-ant-api*` alike", "a `github_pat_*`-shaped token",
+                     "`sk-ant-api03-*` keys"):
             self.assertFalse(report.holds_credential(f"Summary: {text}."), text)
-        self.assertEqual(report.rendered("s*k*-ant-oat01-cut"), "sk-ant-oat01-cut")
-        self.assertEqual(report.rendered("sk-ant-oat*-prefixed"), "sk-ant-oat*-prefixed")
-        self.assertEqual(report.rendered("**s*k*-ant-oat01-cut**"), "sk-ant-oat01-cut")
+        self.assertEqual(report.rendered("sk-ant-oat*-prefixed"), "sk-ant-oat-prefixed")
+        self.assertEqual(report.rendered("**s*k***-ant-oat01-cut"), "sk-ant-oat01-cut")
         self.assertEqual(report.rendered("github_pat_x_y"), "github_pat_x_y")
 
     def test_a_token_shorter_than_the_window_is_not_compared(self):
@@ -719,8 +725,12 @@ class Credentials(unittest.TestCase):
                  # As GitHub renders them: a markdown escape or an empty tag.
                  "sk\\-ant-oat01-cut", "sk<i></i>-ant-oat01-cut", "gh<b></b>s_" + "a" * 30,
                  "s*k*-ant-oat01-cut", "sk-*ant*-oat01-cut", "gh`s`_" + "a" * 30,
-                 # Emphasis nested in emphasis, and `_` emphasis.
-                 "**s*k*-ant-oat01-cut**", "sk-_ant_-oat01-cut",
+                 # Emphasis nested in emphasis, with unequal runs, and `_`
+                 # emphasis (which GitHub shows as one token).
+                 "**s*k*-ant-oat01-cut**", "**s*k***-ant-oat01-cut", "***s*k**-ant-oat01-cut",
+                 "**gh*s***_" + "a" * 30, "sk-_ant_-oat01-cut",
+                 # A github_pat_ token split by `*`: only the view that keeps `_` sees it.
+                 "git*hub*_pat_11ABCDEFGH",
                  # A fragment of the token, its prefix cut, or spaced out.
                  "Q" * 30, " ".join("Q" * 30)]
         for result in forms:
