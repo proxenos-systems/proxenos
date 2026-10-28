@@ -114,6 +114,8 @@ def step_script(text, name):
                 if raw.strip() and len(raw) - len(raw.lstrip()) <= indent:
                     break
                 body.append(raw)
+            if not any(b.strip() for b in body):
+                die(f"step {name!r} in {WORKFLOW} has an empty `run: |` block")
             pad = min(len(b) - len(b.lstrip()) for b in body if b.strip())
             return "\n".join(b[pad:] for b in body).strip() + "\n"
     die(f"step {name!r} in {WORKFLOW} has no `run: |` block")

@@ -55,7 +55,9 @@
 #   - credentials: a final message holding the OAuth token or a GitHub or
 #     Anthropic credential shape posts only a withheld status, no review, and
 #     exits 1 (never withhold → each Credentials test fails; drop the
-#     unwrapping or the JSON decoding → a split or `s`-escaped one passes;
+#     unwrapping, the JSON decoding or the rendering → a split, `\u0073`-escaped
+#     or markdown-escaped one passes; match the whole token only → a
+#     fragment of it passes;
 #     drop the token comparison → a token that is not credential-shaped
 #     passes; keep the findings → they are posted inline; read the token
 #     without popping it → gh inherits it).
@@ -655,7 +657,11 @@ class Credentials(unittest.TestCase):
         # sanitizer's unwrapping or a ```json block's decoding exposes it.
         forms = ["sk-<!-- x -->ant-oat01", "gh\u200bp_" + "a" * 30, "sk&#45;ant-oat01", "oauth-<!-- -->" + "Q" * 40,
                  '```json\n[{"file": "a", "line": 1, "summary": "\\u0073k-ant-oat01", "failure_scenario": "f"}]\n```',
-                 '```json\n[{"\\u0073k-ant-x": 1}]\n```']
+                 '```json\n[{"\\u0073k-ant-x": 1}]\n```',
+                 # As GitHub renders them: a markdown escape or an empty tag.
+                 "sk\\-ant-oat01", "sk<i></i>-ant-oat01", "gh<b></b>s_" + "a" * 30,
+                 # A fragment of the token, its prefix cut, or spaced out.
+                 "Q" * 30, " ".join("Q" * 30)]
         for result in forms:
             self.assertFalse(report.CREDENTIAL.search(result) or self.TOKEN in result, result)
             self.assertTrue(report.holds_credential(result, self.TOKEN), result)

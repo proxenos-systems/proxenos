@@ -584,7 +584,14 @@ def sanitize(s):
 # sanitizer needs 36 characters after `ghp_` and 20 after `sk-ant-`, so a cut
 # token passes it. Checked as written, after the sanitizer's unwrapping (a
 # comment, an invisible character or an entity splitting the token), and in
-# every string a ```json block decodes to (`\u0073k-ant-…`). A review that
+# every string a ```json block decodes to (`\u0073k-ant-…`), and as GitHub
+# renders it (a markdown backslash escape or an empty HTML tag splitting it:
+# `sk\-ant-`, `sk<i></i>-ant-`). The OAuth token is matched by any 24
+# letters and digits of it in a row, punctuation and whitespace dropped, so a
+# fragment of it (its `sk-ant-oat01-` prefix cut, or spaced) is found too;
+# one chunked shorter than that, or encoded, is not: the pin step is the
+# control, this only the backstop.
+# A review that
 # only quotes a credential-shaped string from the diff is withheld too (this
 # repository's credential code and tests name `sk-ant-` prefixes): the status
 # says so, and the run log holds the text while the repository is private.
@@ -604,6 +611,18 @@ def json_strings(v):
             yield from json_strings(x)
 
 
+TOKEN_WINDOW = 24
+
+
+def alnum(s):
+    return re.sub(r"[^A-Za-z0-9]", "", s)
+
+
+def rendered(s):
+    """What GitHub shows of `s`: backslash escapes and HTML tags gone."""
+    return re.sub(r"<[^>]*>", "", s.replace("\\", ""))
+
+
 def holds_credential(result, token=""):
     texts = [result]
     for m in JSON_BLOCK.finditer(result):
@@ -611,7 +630,17 @@ def holds_credential(result, token=""):
             texts += json_strings(json.loads(m.group(1)))
         except ValueError:
             continue
-    return any((token and token in v) or CREDENTIAL.search(v) for t in texts for v in (t, unwrap(t)))
+    body = alnum(token)
+    pieces = {body[i:i + TOKEN_WINDOW] for i in range(max(len(body) - TOKEN_WINDOW, 0) + 1)} if body else set()
+    for t in texts:
+        u = unwrap(t)
+        for v in (t, u, rendered(u)):
+            if CREDENTIAL.search(v):
+                return True
+            squashed = alnum(v)
+            if any(p in squashed for p in pieces):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------

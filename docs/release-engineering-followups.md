@@ -329,10 +329,12 @@ links here rather than carrying the detail inline.
   at any depth (outside `.git/`, never following a link) and puts back the
   default branch's root `AGENTS.md`; the review still reads the PR's
   versions from the pinned diff, which comes from commits, not the working
-  tree. The backstop: the Report step withholds a review whose final
-  message holds the OAuth token (passed to that step only, for the
-  comparison) or a `gh[opsur]_…`, `github_pat_` or `sk-ant-` shape — no
-  findings posted, a "withheld" status, the step red. Its cost: a review
+  tree. The pin step is the control. Behind it, a backstop: the Report
+  step withholds a review whose final message holds the OAuth token
+  (passed to that step only, for the comparison), written out or as any 24
+  of its letters and digits in a row, or a `gh[opsur]_…`, `github_pat_` or
+  `sk-ant-` shape — no findings posted, a "withheld" status, the step red.
+  A token chunked shorter than that or encoded passes it. Its cost: a review
   that merely quotes such a string from the diff (this repository's
   credential code and tests name `sk-ant-` prefixes) is withheld too. Part
   of the guarantee is

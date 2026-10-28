@@ -46,8 +46,10 @@
 # security.md recommends checking the head out into a subdirectory instead;
 # that would have the reviewer read main's copy of every changed file. The
 # prompt-injection ceiling is the job token: contents read, PR and issue
-# write. Behind all of it, the Report step withholds a review whose text holds
-# the OAuth token or anything shaped like a credential, and fails.
+# write. Behind all of it, a backstop, not a control: the Report step
+# withholds a review whose text holds the OAuth token (written out, or 24 of
+# its letters and digits in a row) or a GitHub or Anthropic credential shape,
+# and fails; a token chunked shorter or encoded passes it.
 #
 # Authenticates to Anthropic with the subscription OAuth token
 # (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`); comments post as
@@ -374,8 +376,12 @@ jobs:
             \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .claude \) \
             -prune -print0 | xargs -0 rm -rf
           if gh api -H "Accept: application/vnd.github.raw" \
-              "repos/${REPO}/contents/AGENTS.md?ref=${DEFAULT_BRANCH}" > "$RUNNER_TEMP/AGENTS.md" 2>/dev/null; then
+              "repos/${REPO}/contents/AGENTS.md?ref=${DEFAULT_BRANCH}" > "$RUNNER_TEMP/AGENTS.md" 2> "$RUNNER_TEMP/agents.err"; then
             cp "$RUNNER_TEMP/AGENTS.md" AGENTS.md
+          elif ! grep -q "HTTP 404" "$RUNNER_TEMP/agents.err"; then
+            # Absent on the default branch is fine; anything else means the
+            # review runs without its AGENTS.md, which the log should say.
+            echo "::warning::Could not fetch AGENTS.md from ${DEFAULT_BRANCH}: $(head -c 300 "$RUNNER_TEMP/agents.err")"
           fi
 
       # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (below) needs bubblewrap, and the

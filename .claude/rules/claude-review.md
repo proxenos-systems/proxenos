@@ -33,11 +33,12 @@ metrics): `docs/build/review-process.md`.
   step before the session deletes every `CLAUDE.md`, `CLAUDE.local.md`,
   `AGENTS.md` and `.claude` the PR supplies at any depth (outside `.git/`,
   links never followed) and puts back the default branch's root `AGENTS.md`;
-  the probe runs that step on a planted fixture (P1–P4). The backstop:
-  `report.py` withholds a review whose final message holds the OAuth token
-  (`REVIEW_OAUTH_TOKEN`, the Report step only) or a `gh[opsur]_…`,
-  `github_pat_` or `sk-ant-` shape — no findings posted, a "withheld"
-  status, exit 1.
+  the probe runs that step on a planted fixture (P1–P4). The pin step is
+  the control; `report.py` is a backstop that withholds a review whose final
+  message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, the Report step only)
+  written out or as any 24 of its letters and digits in a row, or a
+  `gh[opsur]_…`, `github_pat_` or `sk-ant-` shape — no findings posted, a
+  "withheld" status, exit 1. A token chunked shorter or encoded passes it.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read
