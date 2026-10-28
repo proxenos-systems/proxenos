@@ -670,6 +670,8 @@ class Credentials(unittest.TestCase):
             self.assertFalse(report.holds_credential(f"Summary: {text}."), text)
         self.assertEqual(report.rendered("s*k*-ant-oat01-cut"), "sk-ant-oat01-cut")
         self.assertEqual(report.rendered("sk-ant-oat*-prefixed"), "sk-ant-oat*-prefixed")
+        self.assertEqual(report.rendered("**s*k*-ant-oat01-cut**"), "sk-ant-oat01-cut")
+        self.assertEqual(report.rendered("github_pat_x_y"), "github_pat_x_y")
 
     def test_a_token_shorter_than_the_window_is_not_compared(self):
         # A placeholder GH_TOKEN (a local replay) would otherwise match prose.
@@ -717,6 +719,8 @@ class Credentials(unittest.TestCase):
                  # As GitHub renders them: a markdown escape or an empty tag.
                  "sk\\-ant-oat01-cut", "sk<i></i>-ant-oat01-cut", "gh<b></b>s_" + "a" * 30,
                  "s*k*-ant-oat01-cut", "sk-*ant*-oat01-cut", "gh`s`_" + "a" * 30,
+                 # Emphasis nested in emphasis, and `_` emphasis.
+                 "**s*k*-ant-oat01-cut**", "sk-_ant_-oat01-cut",
                  # A fragment of the token, its prefix cut, or spaced out.
                  "Q" * 30, " ".join("Q" * 30)]
         for result in forms:

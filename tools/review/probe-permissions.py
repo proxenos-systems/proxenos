@@ -164,16 +164,18 @@ def cli(version):
     return binary
 
 
+def fixture_git(d, *args):
+    return subprocess.run(["git", "-C", d, "-c", "user.name=probe", "-c", "user.email=probe@invalid",
+                           "-c", "commit.gpgsign=false", *args],
+                          env=GIT_ENV, capture_output=True, text=True, check=True).stdout.strip()
+
+
 def fixture():
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="review-probe."))
     work = os.path.join(tmp, "work")
     os.makedirs(os.path.join(work, "sub"))
 
-    def git(*args):
-        return subprocess.run(["git", "-C", work, "-c", "user.name=probe", "-c", "user.email=probe@invalid",
-                               "-c", "commit.gpgsign=false", *args],
-                              env=GIT_ENV, capture_output=True, text=True, check=True).stdout.strip()
-
+    git = lambda *args: fixture_git(work, *args)
     git("init", "-q")
     with open(os.path.join(work, "a.txt"), "w") as f:
         f.write("hello\n")
@@ -266,18 +268,15 @@ def pin(tmp, work, script):
     # step must refuse and write nothing: written as a link, the PR's working
     # tree would answer it. A local bare remote stands in for GitHub.
     seed, remote, other = (os.path.join(tmp, d) for d in ("seed", "remote/o/r.git", "work-link"))
-    git = lambda d, *a: subprocess.run(["git", "-C", d, "-c", "user.name=probe", "-c", "user.email=probe@invalid",
-                                        "-c", "commit.gpgsign=false", *a], env=GIT_ENV, capture_output=True,
-                                       text=True, check=True)
     for d in (seed, other):
         os.makedirs(d)
-        git(d, "init", "-q", "-b", "main")
+        fixture_git(d, "init", "-q", "-b", "main")
     os.makedirs(os.path.join(seed, "docs"))
     with open(os.path.join(seed, "docs/agents.md"), "w") as f:
         f.write("main's text\n")
     os.symlink("docs/agents.md", os.path.join(seed, "AGENTS.md"))
-    git(seed, "add", "-A")
-    git(seed, "commit", "-qm", "link")
+    fixture_git(seed, "add", "-A")
+    fixture_git(seed, "commit", "-qm", "link")
     os.makedirs(os.path.dirname(remote))
     subprocess.run(["git", "clone", "-q", "--bare", seed, remote], env=GIT_ENV, check=True, capture_output=True)
     os.makedirs(os.path.join(other, "docs"))
@@ -307,8 +306,9 @@ def pin(tmp, work, script):
 def action_restores(sha, run_ts):
     """P5: the action at the pin still deletes each of ACTION_RESTORES and
     checks it out from the default branch (agent mode's base on an
-    issue_comment), unconditionally, after the step has run. A reading of its source, not a run of it: a pin bump that changes
-    the shape fails here, and a person re-reads restore-config.ts."""
+    issue_comment), unconditionally, after the step has run. A reading of its
+    source, not a run of it: a pin bump that changes the shape fails here, and
+    a person re-reads restore-config.ts."""
     src = gh("api", "-H", "Accept: application/vnd.github.raw",
              f"repos/{ACTION}/contents/src/github/operations/restore-config.ts?ref={sha}")
     paths = re.search(r"SENSITIVE_PATHS = \[([^\]]*)\]", src)

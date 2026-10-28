@@ -625,30 +625,31 @@ def alnum(s):
 
 def rendered(s):
     """What GitHub shows of `s`: backslash escapes, HTML tags, code-span and
-    strikethrough marks gone, and `*` emphasis marks gone where they pair up
-    as CommonMark pairs them (an opener is left-flanking, a closer
-    right-flanking): `s*k*-ant-` shows `sk-ant-`, while a glob's lone `*`
-    (`sk-ant-oat*-prefixed`) and an unpaired run (`sk**-**ant-`, which GitHub
-    shows as written) stay."""
+    strikethrough marks gone, and `*` and `_` emphasis marks gone where they
+    pair up as CommonMark pairs them (an opener left-flanking, a closer
+    right-flanking, `_` never inside a word, the nearest open run of the same
+    mark and length taken, so emphasis nests): `s*k*-ant-` and `sk-_ant_-`
+    show `sk-ant-`, while a glob's lone `*` (`sk-ant-oat*-prefixed`) and an
+    unpaired run (`sk**-**ant-`, which GitHub shows as written) stay."""
     s = re.sub(r"<[^>]*>", "", s.replace("\\", ""))
-    punct = lambda c: not (c.isalnum() or c == "_" or c.isspace())
+    punct = lambda c: not (c.isalnum() or c.isspace())
     runs = []
-    for m in re.finditer(r"\*+", s):
+    for m in re.finditer(r"\*+|_+", s):
         before = s[m.start() - 1] if m.start() else " "
         after = s[m.end()] if m.end() < len(s) else " "
-        opens = not after.isspace() and (not punct(after) or before.isspace() or punct(before))
-        closes = not before.isspace() and (not punct(before) or after.isspace() or punct(after))
-        runs.append((m.start(), m.end(), opens, closes))
-    gone, i = set(), 0
-    while i < len(runs):
-        start, end, opens, _ = runs[i]
-        j = next((j for j in range(i + 1, len(runs)) if runs[j][3] and runs[j][1] - runs[j][0] == end - start),
-                 None) if opens else None
-        if j is None:
-            i += 1
-            continue
-        gone |= {i, j}
-        i = j + 1
+        left = not after.isspace() and (not punct(after) or before.isspace() or punct(before))
+        right = not before.isspace() and (not punct(before) or after.isspace() or punct(after))
+        if m.group()[0] == "_":
+            left, right = left and (not right or punct(before)), right and (not left or punct(after))
+        runs.append((m.start(), m.end(), m.group(), left, right))
+    gone, stack = set(), []
+    for k, (_, _, mark, opens, closes) in enumerate(runs):
+        at = next((n for n in range(len(stack) - 1, -1, -1) if runs[stack[n]][2] == mark), None) if closes else None
+        if at is not None:
+            gone |= {stack[at], k}
+            del stack[at:]
+        elif opens:
+            stack.append(k)
     out, at = [], 0
     for k in sorted(gone):
         out.append(s[at:runs[k][0]])
