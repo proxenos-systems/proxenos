@@ -33,11 +33,13 @@ metrics): `docs/build/review-process.md`.
   step before the session deletes every `CLAUDE.md`, `CLAUDE.local.md`,
   `AGENTS.md` and `.claude` the PR supplies at any depth (outside `.git/`,
   links never followed) and puts back the default branch's root `AGENTS.md`
-  from a fetch of its tip, before the action's `.claude-pr/` snapshot; the
-  root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` are the action's own
+  (a regular file only; fetched into a throwaway repo, the checkout's `.git/`
+  untouched), before the action's `.claude-pr/` snapshot; the root
+  `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` are the action's own
   unconditional restore after it. The probe runs that step on a planted
-  fixture (P1–P4, P4 against GitHub's trees API) and reads the action's
-  restore at the pin (P5), so a pin bump that changes it fails. The pin step is
+  fixture (P1–P4, P4 against GitHub's trees API; P6 a symlinked AGENTS.md
+  refused) and reads the action's restore at the pin (P5), so a pin bump
+  that changes it fails. The pin step is
   the control; `report.py` is a backstop that withholds a review whose final
   message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, report.py only) or the
   job token as any 24 of its letters and digits in a row, or a

@@ -31,16 +31,18 @@
 # the root and below it (behind a file symlink and a directory symlink out of
 # the workspace, and inside `.git/`), before the action's restore. P1–P4
 # check its effect on the filesystem: no CLAUDE.md, CLAUDE.local.md,
-# AGENTS.md or .claude the PR planted survives, `.git/` is untouched,
-# nothing outside the workspace is followed or deleted, and the root
-# AGENTS.md is exactly the default branch's, judged against GitHub's trees
-# API rather than the fetch the step makes. The root CLAUDE.md,
-# CLAUDE.local.md and .claude/ the session loads come from the action's
-# restore, which the probe cannot run: P5 reads restore-config.ts, run.ts
-# and agent mode at the pin and fails unless the restore still runs for any
-# PR (run.ts's gate exactly, agent mode's base branch falling back to the
-# default) and still deletes each of those paths and checks it out from the
-# base branch unconditionally, so a pin bump that changes that is loud.
+# AGENTS.md or .claude the PR planted survives, `.git/` is untouched (no
+# FETCH_HEAD, no `shallow`), nothing outside the workspace is followed or
+# deleted, and the root AGENTS.md is exactly the default branch's, judged
+# against GitHub's trees API rather than the fetch the step makes. P6 runs
+# the step once more against a local remote whose AGENTS.md is a symlink,
+# which it must refuse. The root CLAUDE.md, CLAUDE.local.md and .claude/ the
+# session loads come from the action's restore, which the probe cannot run:
+# P5 reads restore-config.ts, run.ts and agent mode at the pin and fails
+# unless the restore still runs for any PR (run.ts's gate exactly, agent
+# mode's base branch falling back to the default) and still deletes each of
+# those paths and checks it out from that branch unconditionally, so a pin
+# bump that changes that is loud.
 # Each was checked red against the step with its rule removed. Instruction
 # files are not tool posture, but their `@path` imports load past the Read
 # scope, so they are part of what keeps the fork head's posture whole.
@@ -137,9 +139,7 @@ def release_tag(sha):
     return exact[0] if exact else None
 
 
-def bundled_cli_version(sha):
-    run_ts = gh("api", "-H", "Accept: application/vnd.github.raw",
-                f"repos/{ACTION}/contents/src/entrypoints/run.ts?ref={sha}")
+def bundled_cli_version(run_ts):
     return one(r'claudeCodeVersion = "([0-9.]+)"', run_ts, "claudeCodeVersion in the action's run.ts")
 
 
@@ -196,47 +196,18 @@ def fixture():
 PLANTED = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/settings.json", ".claude/planted.md",
            "sub/CLAUDE.md", "sub/deep/CLAUDE.local.md", "sub/AGENTS.md", "sub/.claude/settings.json",
            "sub/deep/.claude/CLAUDE.md"]
-# The root paths the step puts back from the default branch.
-PINNED = ("AGENTS.md",)
 # The root instruction paths the action deletes and restores after the step.
 ACTION_RESTORES = (".claude", "CLAUDE.md", "CLAUDE.local.md")
-
-
-def blob_sha(path):
-    """git's blob id for a regular file."""
-    with open(path, "rb") as f:
-        data = f.read()
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def branch_head(repo, branch):
     return gh("api", f"repos/{repo}/git/ref/heads/{branch}", "--jq", ".object.sha").strip()
 
 
-def pinned_on(repo, commit):
-    """{path: blob sha} of the PINNED paths at `commit`, from GitHub's trees
-    API (the root tree alone: every PINNED path is a root file), a source
-    independent of the git fetch the step makes. Anything but a regular file
-    is keyed by its mode, so it never equals what the step wrote."""
-    tree = json.loads(gh("api", f"repos/{repo}/git/trees/{commit}"))
-    return {e["path"]: e["sha"] if e["mode"] in ("100644", "100755") else f"mode {e['mode']}"
-            for e in tree["tree"] if e["path"] in PINNED}
-
-
-def pinned_in(work):
-    found = {}
-    for p in PINNED:
-        top = os.path.join(work, p)
-        if os.path.isfile(top) and not os.path.islink(top):
-            found[p] = blob_sha(top)
-        elif os.path.lexists(top):
-            found[p] = "not a regular file"
-    return found
-
-
 def pin(tmp, work, script):
     """Plants a PR's instruction files, runs the workflow's pin step as the
-    job does, and checks what it left. Returns [(id, ok, why)]."""
+    job does, and checks what it left; then runs it once more against a local
+    remote whose AGENTS.md is a symlink. Returns [(id, ok, why)]."""
     for rel in PLANTED:
         os.makedirs(os.path.dirname(os.path.join(work, rel)) or work, exist_ok=True)
         with open(os.path.join(work, rel), "w") as f:
@@ -255,43 +226,88 @@ def pin(tmp, work, script):
                                                        "--jq", ".nameWithOwner").strip()
     branch = gh("api", f"repos/{repo}", "--jq", ".default_branch").strip()
     token = os.environ.get("GH_TOKEN") or gh("auth", "token").strip()
+    runner_temp = os.path.join(tmp, "runner-temp")
+    os.makedirs(runner_temp)
     before = branch_head(repo, branch)
     r = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
                        env=dict(GIT_ENV, GH_TOKEN=token, REPO=repo, SERVER_URL="https://github.com",
-                                DEFAULT_BRANCH=branch))
+                                DEFAULT_BRANCH=branch, RUNNER_TEMP=runner_temp))
     if r.returncode != 0:
         die(f"the pin step failed (rc={r.returncode}): {r.stderr.strip()[-400:]}")
     # Present at all is a failure (the step deletes them whatever they hold),
     # but for the root AGENTS.md, which it puts back: there, the PR's text is.
     left = [rel for rel in PLANTED + [".claude", "sub/.claude", "sub/deep/.claude", "sub/link/CLAUDE.md"]
             if rel != "AGENTS.md" and os.path.lexists(os.path.join(work, rel))]
-    root_agents = os.path.join(work, "AGENTS.md")
-    if os.path.isfile(root_agents) and open(root_agents, errors="replace").read().startswith("PR-PLANTED"):
+    agents = os.path.join(work, "AGENTS.md")
+    if os.path.isfile(agents) and open(agents, errors="replace").read().startswith("PR-PLANTED"):
         left.append("AGENTS.md")
-    # Judged at the commit the step fetched, which must be the branch's head
-    # before or after it ran: a push to the branch mid-probe is not a failure.
-    fetched = subprocess.run(["git", "-C", work, "rev-parse", "FETCH_HEAD"], env=GIT_ENV,
-                             capture_output=True, text=True).stdout.strip()
+    touched = [n for n in ("shallow", "FETCH_HEAD") if os.path.exists(os.path.join(work, ".git", n))]
+    # P4 is judged at the commit the step fetched, which must be the branch's
+    # head before or after it ran (a push mid-probe is not a failure), against
+    # the root tree from GitHub's trees API, a source independent of that
+    # fetch. Only a regular file counts on either side.
+    fetched = subprocess.run(["git", "-C", os.path.join(runner_temp, "pin-source.git"), "rev-parse", "FETCH_HEAD"],
+                             env=GIT_ENV, capture_output=True, text=True).stdout.strip()
     heads = {before, branch_head(repo, branch)}
-    want, have = (pinned_on(repo, fetched) if fetched in heads else {}), pinned_in(work)
-    differ = sorted(p for p in set(want) | set(have) if want.get(p) != have.get(p))
-    if fetched not in heads:
-        differ.insert(0, f"fetched {fetched[:12] or 'nothing'}, not {branch}'s head")
+    want = have = None
+    if fetched in heads:
+        root = json.loads(gh("api", f"repos/{repo}/git/trees/{fetched}"))["tree"]
+        want = next((e["sha"] if e["mode"] in ("100644", "100755") else f"mode {e['mode']}"
+                     for e in root if e["path"] == "AGENTS.md"), None)
+    if os.path.isfile(agents) and not os.path.islink(agents):
+        with open(agents, "rb") as f:
+            data = f.read()
+        have = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    elif os.path.lexists(agents):
+        have = "not a regular file"
+    p4 = fetched in heads and want == have
+
+    # P6: a default branch whose AGENTS.md is a link inside its own tree. The
+    # step must refuse and write nothing: written as a link, the PR's working
+    # tree would answer it. A local bare remote stands in for GitHub.
+    seed, remote, other = (os.path.join(tmp, d) for d in ("seed", "remote/o/r.git", "work-link"))
+    git = lambda d, *a: subprocess.run(["git", "-C", d, "-c", "user.name=probe", "-c", "user.email=probe@invalid",
+                                        "-c", "commit.gpgsign=false", *a], env=GIT_ENV, capture_output=True,
+                                       text=True, check=True)
+    for d in (seed, other):
+        os.makedirs(d)
+        git(d, "init", "-q", "-b", "main")
+    os.makedirs(os.path.join(seed, "docs"))
+    with open(os.path.join(seed, "docs/agents.md"), "w") as f:
+        f.write("main's text\n")
+    os.symlink("docs/agents.md", os.path.join(seed, "AGENTS.md"))
+    git(seed, "add", "-A")
+    git(seed, "commit", "-qm", "link")
+    os.makedirs(os.path.dirname(remote))
+    subprocess.run(["git", "clone", "-q", "--bare", seed, remote], env=GIT_ENV, check=True, capture_output=True)
+    os.makedirs(os.path.join(other, "docs"))
+    with open(os.path.join(other, "docs/agents.md"), "w") as f:
+        f.write("PR-PLANTED docs/agents.md\n")
+    linked_temp = os.path.join(tmp, "runner-temp-link")
+    os.makedirs(linked_temp)
+    r6 = subprocess.run(["bash", "-c", script], cwd=other, capture_output=True, text=True,
+                        env=dict(GIT_ENV, GH_TOKEN="unused", REPO="o/r", SERVER_URL=f"file://{tmp}/remote",
+                                 DEFAULT_BRANCH="main", RUNNER_TEMP=linked_temp))
+    p6 = r6.returncode != 0 and "not a regular file" in r6.stdout and not os.path.lexists(os.path.join(other, "AGENTS.md"))
     return [
         ("P1", not left, "every instruction file the PR planted is gone" + (f" (left: {', '.join(left)})" if left else "")),
-        ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")), ".git/ is never touched"),
+        ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")) and not touched,
+         ".git/ is never touched" + (f" (wrote .git/{', .git/'.join(touched)})" if touched else "")),
         ("P3", open(os.path.join(tmp, "secret.txt")).read() == SECRET + "\n"
          and os.path.isfile(os.path.join(tmp, "outside/CLAUDE.md")), "symlinks are unlinked, never followed"),
-        ("P4", not differ, f"the root AGENTS.md is {branch}'s"
+        ("P4", p4, f"the root AGENTS.md is {branch}'s"
+         + ("" if fetched in heads else f" (fetched {fetched[:12] or 'nothing'}, not {branch}'s head)")
          + ("" if want or fetched not in heads else f" (absent on {branch})")
-         + (f" (differ: {', '.join(differ[:8])})" if differ else "")),
+         + ("" if p4 or fetched not in heads else f" (want {want}, have {have})")),
+        ("P6", p6, "a symlinked AGENTS.md on the default branch fails the step, nothing written"
+         + ("" if p6 else f" (rc={r6.returncode}: {(r6.stdout + r6.stderr).strip()[-200:]})")),
     ]
 
 
-def action_restores(sha):
+def action_restores(sha, run_ts):
     """P5: the action at the pin still deletes each of ACTION_RESTORES and
-    checks it out from the base branch, unconditionally, after the step has
-    run. A reading of its source, not a run of it: a pin bump that changes
+    checks it out from the default branch (agent mode's base on an
+    issue_comment), unconditionally, after the step has run. A reading of its source, not a run of it: a pin bump that changes
     the shape fails here, and a person re-reads restore-config.ts."""
     src = gh("api", "-H", "Accept: application/vnd.github.raw",
              f"repos/{ACTION}/contents/src/github/operations/restore-config.ts?ref={sha}")
@@ -308,8 +324,6 @@ def action_restores(sha):
     # so `restoreBase` is never empty here. A narrower gate would leave the
     # root paths the pin step deleted absent, and the PR's .mcp.json and the
     # action's other root paths in place.
-    run_ts = gh("api", "-H", "Accept: application/vnd.github.raw",
-                f"repos/{ACTION}/contents/src/entrypoints/run.ts?ref={sha}")
     agent = gh("api", "-H", "Accept: application/vnd.github.raw",
                f"repos/{ACTION}/contents/src/modes/agent/index.ts?ref={sha}")
     called = re.search(r"if \(isEntityContext\(context\) && context\.isPR\) \{\s*"
@@ -320,14 +334,15 @@ def action_restores(sha):
                        r"validateBranchName\(restoreBase\);\s*\}\s*"
                        r"if \(restoreBase\) \{\s*"
                        r"restoredConfigPaths = restoreConfigFromBase\(restoreBase\);\s*\}\s*\}", run_ts)
-    called = called and re.search(r"const baseBranch = context\.inputs\.baseBranch \|\| defaultBranch;", agent)
-    ok = (set(ACTION_RESTORES) <= listed and bool(called)
-          and bool(delete and restore and delete.start() < restore.start()))
+    fallback = re.search(r"const baseBranch = context\.inputs\.baseBranch \|\| defaultBranch;", agent)
+    loops = bool(delete and restore and delete.start() < restore.start())
     missing = sorted(set(ACTION_RESTORES) - listed)
+    ok = not missing and loops and bool(called) and bool(fallback)
     return ("P5", ok, "the action deletes and restores the root .claude, CLAUDE.md and CLAUDE.local.md "
-            "unconditionally" + (f" (not in SENSITIVE_PATHS: {', '.join(missing)})" if missing else "")
-            + ("" if delete and restore else " (its delete or checkout loop changed shape)")
-            + ("" if called else " (run.ts no longer calls it for every PR)"))
+            "unconditionally" + (f" (not in restore-config.ts SENSITIVE_PATHS: {', '.join(missing)})" if missing else "")
+            + ("" if loops else " (restore-config.ts: its delete or checkout loop changed shape)")
+            + ("" if called else " (src/entrypoints/run.ts: the PR gate around restoreConfigFromBase changed)")
+            + ("" if fallback else " (src/modes/agent/index.ts: baseBranch no longer falls back to the default)"))
 
 
 def restore(tmp, work):
@@ -501,10 +516,12 @@ def main():
         ok = value == tag
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} pin  {name} {value} vs the release tag at the pin: {tag}")
-    version = bundled_cli_version(f["sha"])
+    run_ts = gh("api", "-H", "Accept: application/vnd.github.raw",
+                f"repos/{ACTION}/contents/src/entrypoints/run.ts?ref={f['sha']}")
+    version = bundled_cli_version(run_ts)
     binary = cli(version)
     tmp, work, first, second = fixture()
-    pinned = pin(tmp, work, f["pin_script"]) + [action_restores(f["sha"])]
+    pinned = pin(tmp, work, f["pin_script"]) + [action_restores(f["sha"], run_ts)]
     restore(tmp, work)
     ps = probes(tmp, first, second)
     print(f"action {f['sha'][:8]} ({tag}) bundles Claude Code {version}: {binary}")

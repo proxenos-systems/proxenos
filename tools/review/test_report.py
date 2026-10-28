@@ -63,7 +63,9 @@
 #     without popping it → gh inherits it); a shape needs a body after
 #     `sk-ant-` or `github_pat_` (bare prefixes → a review naming them is
 #     withheld), and a token shorter than the window is never compared
-#     (compare it → a placeholder GH_TOKEN withholds ordinary prose).
+#     (compare it → a placeholder GH_TOKEN withholds ordinary prose); only
+#     `*` runs that pair as CommonMark emphasis are dropped (drop every `*`
+#     → `sk-ant-oat*-prefixed` is withheld; pair none → `s*k*-ant-` passes).
 import contextlib
 import io
 import json
@@ -74,6 +76,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
@@ -657,23 +660,31 @@ class Credentials(unittest.TestCase):
         for text in ("sk-ant-oat01-ab", "github_pat_12345678"):
             self.assertTrue(report.holds_credential(f"Summary: {text}."), text)
 
+    def test_a_glob_suffix_is_not_a_credential(self):
+        # A `*` that does not pair as emphasis shows as written, so a prefix
+        # named with a glob stays a prefix (stripping every `*` made
+        # `sk-ant-oat*-prefixed` read as `sk-ant-oat-prefixed`).
+        for text in ("`sk-ant-oat*`-prefixed tokens", "sk-ant-oat*-prefixed and sk-ant-api*-prefixed",
+                     "refuses `sk-ant-oat*` and `sk-ant-api*` alike", "a `github_pat_*`-shaped token",
+                     "sk-ant-oat*_style", "`sk-ant-api03-*` keys"):
+            self.assertFalse(report.holds_credential(f"Summary: {text}."), text)
+        self.assertEqual(report.rendered("s*k*-ant-oat01-cut"), "sk-ant-oat01-cut")
+        self.assertEqual(report.rendered("sk-ant-oat*-prefixed"), "sk-ant-oat*-prefixed")
+
     def test_a_token_shorter_than_the_window_is_not_compared(self):
         # A placeholder GH_TOKEN (a local replay) would otherwise match prose.
         prose = "The test checks the token path; test coverage is complete."
         self.assertFalse(report.holds_credential(prose, "test"))
-        self.assertFalse(report.holds_credential(prose, "t" * (report.TOKEN_WINDOW - 1)))
+        # A real run of the prose's own letters, one short of the window:
+        # compared, it would match.
+        short = report.alnum(prose)[:report.TOKEN_WINDOW - 1]
+        self.assertIn(short, report.alnum(prose))
+        self.assertFalse(report.holds_credential(prose, short))
         self.assertTrue(report.holds_credential("x" + "T" * report.TOKEN_WINDOW, "T" * report.TOKEN_WINDOW))
         with tempfile.TemporaryDirectory() as tmp:
             args = run_files(tmp, CLEAN_RESULT + "\nThe test passes.")
-            saved = os.environ.get("GH_TOKEN")
-            os.environ["GH_TOKEN"] = "test"
-            try:
+            with mock.patch.dict(os.environ, {"GH_TOKEN": "test"}):
                 rc = report.main(args, run=lambda *a, **k: (0, "", ""))
-            finally:
-                if saved is None:
-                    os.environ.pop("GH_TOKEN", None)
-                else:
-                    os.environ["GH_TOKEN"] = saved
             self.assertEqual(rc, 0)
             self.assertNotIn("withheld", open(args[-1]).read())
 
@@ -691,15 +702,8 @@ class Credentials(unittest.TestCase):
         self.assertTrue(report.holds_credential(result, self.TOKEN, job))
         with tempfile.TemporaryDirectory() as tmp:
             args = run_files(tmp, Findings.RESULT.replace("ghp_" + "a" * 36, job[4:]))
-            saved = os.environ.get("GH_TOKEN")
-            os.environ["GH_TOKEN"] = job
-            try:
+            with mock.patch.dict(os.environ, {"GH_TOKEN": job}):
                 rc = report.main(args, run=lambda *a, **k: (0, "", ""))
-            finally:
-                if saved is None:
-                    os.environ.pop("GH_TOKEN", None)
-                else:
-                    os.environ["GH_TOKEN"] = saved
             self.assertEqual(rc, 1)
             self.assertIn("**Claude review withheld**", open(args[-1]).read())
 
@@ -712,7 +716,7 @@ class Credentials(unittest.TestCase):
                  '```json\n[{"\\u0073k-ant-oat01-cut": 1}]\n```',
                  # As GitHub renders them: a markdown escape or an empty tag.
                  "sk\\-ant-oat01-cut", "sk<i></i>-ant-oat01-cut", "gh<b></b>s_" + "a" * 30,
-                 "sk**-**ant-oat01-cut", "gh`s`_" + "a" * 30,
+                 "s*k*-ant-oat01-cut", "sk-*ant*-oat01-cut", "gh`s`_" + "a" * 30,
                  # A fragment of the token, its prefix cut, or spaced out.
                  "Q" * 30, " ".join("Q" * 30)]
         for result in forms:
@@ -729,11 +733,8 @@ class Credentials(unittest.TestCase):
                 calls.append(args[:4])
                 env_seen.append(os.environ.get("REVIEW_OAUTH_TOKEN"))
                 return 0, "", ""
-            os.environ["REVIEW_OAUTH_TOKEN"] = self.TOKEN
-            try:
+            with mock.patch.dict(os.environ, {"REVIEW_OAUTH_TOKEN": self.TOKEN}):
                 rc = report.main(args + ["--post"], run=run)
-            finally:
-                os.environ.pop("REVIEW_OAUTH_TOKEN", None)
             self.assertEqual(rc, 1)
             # No review, no inline comment: only the status comment.
             self.assertEqual(calls, [["pr", "comment", "7", "--repo"]])

@@ -357,19 +357,20 @@ jobs:
       #
       # It deletes every one the PR supplies, outside .git/ (a symlink named
       # like one is unlinked, never followed), then puts back the default
-      # branch's root AGENTS.md, which the action never touches, from a
-      # depth-1 fetch of the branch's tip (the job token in a header passed
-      # through the environment, never argv or .git/config). It writes the
-      # blob itself (`git cat-file`: no attributes, so no export-ignore or
-      # export-subst, the index left alone), and a symlink is resolved inside
-      # main's tree, never written as a link the PR's working tree would
-      # answer; one pointing outside it fails the step, as a failed fetch
-      # does. The root CLAUDE.md, CLAUDE.local.md and .claude/ the session
-      # loads are the action's: after this step it deletes each of
-      # its SENSITIVE_PATHS and checks it out from the base branch, whether
-      # or not the path exists (restore-config.ts at the pin; P5 of the probe
-      # fails if a pin bump changes that), so restoring them here would be
-      # overwritten.
+      # branch's root AGENTS.md, which the action never touches. Its source
+      # is a depth-1 fetch of the branch's tip into a throwaway repository
+      # under $RUNNER_TEMP, so the checkout's .git/ is never written (no
+      # FETCH_HEAD, no `shallow` boundary for the session's `git log`); the
+      # job token rides in a header passed through the environment, never
+      # argv or a config file. Only a regular file is written, as the blob
+      # itself (`git cat-file`: no attributes, the index left alone); a
+      # symlink, gitlink or tree there fails the step, as a failed fetch does.
+      # The root CLAUDE.md, CLAUDE.local.md and .claude/ the session loads are
+      # the action's: after this step it deletes each of its SENSITIVE_PATHS
+      # and checks it out from the default branch (agent mode's base on an
+      # issue_comment), whether or not the path exists (restore-config.ts,
+      # run.ts and modes/agent at the pin; P5 of the probe fails if a pin bump
+      # changes that), so restoring them here would be overwritten.
       #
       # It must run before the action, which first copies the working tree's
       # versions of its root paths into `.claude-pr/` "for review agents",
@@ -390,20 +391,24 @@ jobs:
           find . -path ./.git -prune -o \
             \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .claude \) \
             -prune -print0 | xargs -0 rm -rf
+          src="$RUNNER_TEMP/pin-source.git"
+          rm -rf "$src"
+          git init -q --bare "$src"
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
-            git fetch -q --depth=1 --no-tags --no-recurse-submodules "${SERVER_URL}/${REPO}.git" "refs/heads/${DEFAULT_BRANCH}"
-          read -r obj kind _ < <(echo "FETCH_HEAD:AGENTS.md" \
-            | git cat-file --batch-check='%(objectname) %(objecttype)' --follow-symlinks) || true
-          case "${kind:-}" in
-            blob)
-              git cat-file blob "$obj" > AGENTS.md
-              echo "AGENTS.md pinned to ${DEFAULT_BRANCH}'s." ;;
-            missing)
+            git -C "$src" fetch -q --depth=1 --no-tags --no-recurse-submodules \
+              "${SERVER_URL}/${REPO}.git" "refs/heads/${DEFAULT_BRANCH}"
+          entry=$(git -C "$src" ls-tree --format='%(objectmode) %(objectname)' FETCH_HEAD -- AGENTS.md)
+          read -r mode obj <<< "$entry" || true
+          case "${mode:-}" in
+            "")
               echo "${DEFAULT_BRANCH} has no AGENTS.md; none is left." ;;
+            100644|100755)
+              git -C "$src" cat-file blob "$obj" > AGENTS.md
+              echo "AGENTS.md pinned to ${DEFAULT_BRANCH}'s." ;;
             *)
-              echo "::error::${DEFAULT_BRANCH}'s AGENTS.md is not a file inside its tree (${obj:-?} ${kind:-?})."
+              echo "::error::${DEFAULT_BRANCH}'s AGENTS.md is not a regular file (mode ${mode}); nothing was written."
               exit 1 ;;
           esac
 

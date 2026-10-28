@@ -328,11 +328,14 @@ links here rather than carrying the detail inline.
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
   at any depth (outside `.git/`, never following a link) and puts back the
   default branch's root `AGENTS.md`, which the action never touches, from a
-  fetch of its tip. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`
-  the session loads are the action's: after the step, it deletes each of
-  its paths and checks it out from the base branch whether or not it exists
-  (restore-config.ts at the pin), and the probe's P5 reads that code at the
-  pin so a bump that changes it fails. The step runs before the action,
+  fetch of its tip into a throwaway repository (the checkout's `.git/` is
+  never written), and only as a regular file: a symlink there fails the
+  step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  loads are the action's: after the step, it deletes each of its paths and
+  checks it out from the default branch (agent mode's base on an
+  `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
+  modes/agent at the pin), and the probe's P5 reads that code at the pin so
+  a bump that changes it fails. The step runs before the action,
   whose `.claude-pr/` snapshot of its root paths would otherwise hold the
   PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
   from the pinned diff, which comes from commits, not the working tree. The

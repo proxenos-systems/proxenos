@@ -589,7 +589,7 @@ def sanitize(s):
 # invisible character or an entity splitting the token); in every string a
 # ```json block decodes to (`\u0073k-ant-…`); and as GitHub renders it (a
 # markdown backslash escape, an empty HTML tag, or an emphasis or code-span
-# mark splitting it: `sk\-ant-`, `sk<i></i>-ant-`, `sk**-**ant-`). Each token
+# mark splitting it: `sk\-ant-`, `sk<i></i>-ant-`, `s*k*-ant-`). Each token
 # is matched by any 24 of its letters and digits in a row, punctuation and
 # whitespace dropped, so a fragment (its `sk-ant-oat01-` or `ghs_` prefix cut,
 # or spaced) is found too; a token shorter than that is not compared at all
@@ -624,9 +624,36 @@ def alnum(s):
 
 
 def rendered(s):
-    """What GitHub shows of `s`: backslash escapes, HTML tags and the markdown
-    emphasis and code-span marks that can split a token (`sk**-**ant-`) gone."""
-    return re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
+    """What GitHub shows of `s`: backslash escapes, HTML tags, code-span and
+    strikethrough marks gone, and `*` emphasis marks gone where they pair up
+    as CommonMark pairs them (an opener is left-flanking, a closer
+    right-flanking): `s*k*-ant-` shows `sk-ant-`, while a glob's lone `*`
+    (`sk-ant-oat*-prefixed`) and an unpaired run (`sk**-**ant-`, which GitHub
+    shows as written) stay."""
+    s = re.sub(r"<[^>]*>", "", s.replace("\\", ""))
+    punct = lambda c: not (c.isalnum() or c == "_" or c.isspace())
+    runs = []
+    for m in re.finditer(r"\*+", s):
+        before = s[m.start() - 1] if m.start() else " "
+        after = s[m.end()] if m.end() < len(s) else " "
+        opens = not after.isspace() and (not punct(after) or before.isspace() or punct(before))
+        closes = not before.isspace() and (not punct(before) or after.isspace() or punct(after))
+        runs.append((m.start(), m.end(), opens, closes))
+    gone, i = set(), 0
+    while i < len(runs):
+        start, end, opens, _ = runs[i]
+        j = next((j for j in range(i + 1, len(runs)) if runs[j][3] and runs[j][1] - runs[j][0] == end - start),
+                 None) if opens else None
+        if j is None:
+            i += 1
+            continue
+        gone |= {i, j}
+        i = j + 1
+    out, at = [], 0
+    for k in sorted(gone):
+        out.append(s[at:runs[k][0]])
+        at = runs[k][1]
+    return re.sub(r"[`~]", "", "".join(out) + s[at:])
 
 
 def holds_credential(result, *tokens):
