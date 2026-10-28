@@ -331,8 +331,9 @@ links here rather than carrying the detail inline.
   versions from the pinned diff, which comes from commits, not the working
   tree. The pin step is the control. Behind it, a backstop: the Report
   step withholds a review whose final message holds the OAuth token
-  (passed to that step only, for the comparison), written out or as any 24
-  of its letters and digits in a row, or a `gh[opsur]_…`, `github_pat_` or
+  (passed to report.py only, for the comparison) or the job token, written
+  out or as any 24 of either's letters and digits in a row, or a
+  `gh[opsur]_…`, `github_pat_` or
   `sk-ant-` shape — no findings posted, a "withheld" status, the step red.
   A token chunked shorter than that or encoded passes it. Its cost: a review
   that merely quotes such a string from the diff (this repository's

@@ -47,8 +47,8 @@
 # that would have the reviewer read main's copy of every changed file. The
 # prompt-injection ceiling is the job token: contents read, PR and issue
 # write. Behind all of it, a backstop, not a control: the Report step
-# withholds a review whose text holds the OAuth token (written out, or 24 of
-# its letters and digits in a row) or a GitHub or Anthropic credential shape,
+# withholds a review whose text holds the OAuth or job token (written out, or
+# 24 of its letters and digits in a row) or a GitHub or Anthropic credential shape,
 # and fails; a token chunked shorter or encoded passes it.
 #
 # Authenticates to Anthropic with the subscription OAuth token
@@ -548,11 +548,14 @@ jobs:
           EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          # Only so report.py can withhold a review whose text holds it; the
-          # script drops it from its environment before running gh.
+          # Only so report.py can withhold a review whose text holds it: the
+          # shell unsets it at once and hands it to report.py alone, which
+          # drops it from its environment before running gh.
           REVIEW_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -uo pipefail
+          oauth_token="${REVIEW_OAUTH_TOKEN:-}"
+          unset REVIEW_OAUTH_TOKEN
           # The changed files and the pinned diff, computed here, never by the session.
           # Both without the PR's .gitattributes (the empty tree as the attribute
           # source, the writer's flags, so the list pairs renames as the writer
@@ -574,7 +577,7 @@ jobs:
             echo "::error::Could not fetch tools/review/report.py from ${DEFAULT_BRANCH}."
             exit 1
           fi
-          python3 -I "$RUNNER_TEMP/report.py" --post \
+          REVIEW_OAUTH_TOKEN="$oauth_token" python3 -I "$RUNNER_TEMP/report.py" --post \
             --exec-file "$EXEC_FILE" --expected "$RUNNER_TEMP/expected.txt" --diff "$RUNNER_TEMP/pinned.diff" \
             --status-out "$RUNNER_TEMP/status.md" \
             --repo "$REPO" --pr "$PR" --sha "$SHA" --base "$BASE" --kind "$KIND" --fallback "${FALLBACK:-0}" \

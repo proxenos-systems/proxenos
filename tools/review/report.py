@@ -585,10 +585,12 @@ def sanitize(s):
 # token passes it. Checked as written, after the sanitizer's unwrapping (a
 # comment, an invisible character or an entity splitting the token), and in
 # every string a ```json block decodes to (`\u0073k-ant-…`), and as GitHub
-# renders it (a markdown backslash escape or an empty HTML tag splitting it:
-# `sk\-ant-`, `sk<i></i>-ant-`). The OAuth token is matched by any 24
-# letters and digits of it in a row, punctuation and whitespace dropped, so a
-# fragment of it (its `sk-ant-oat01-` prefix cut, or spaced) is found too;
+# renders it (a markdown backslash escape, an empty HTML tag or an emphasis
+# or code-span mark splitting it: `sk\-ant-`, `sk<i></i>-ant-`, `sk**-**ant-`).
+# The OAuth token and the job token (GH_TOKEN, the one in .git/config) are
+# each matched by any 24 letters and digits of it in a row, punctuation and
+# whitespace dropped, so a fragment of one (its `sk-ant-oat01-` or `ghs_`
+# prefix cut, or spaced) is found too;
 # one chunked shorter than that, or encoded, is not: the pin step is the
 # control, this only the backstop.
 # A review that
@@ -619,19 +621,25 @@ def alnum(s):
 
 
 def rendered(s):
-    """What GitHub shows of `s`: backslash escapes and HTML tags gone."""
-    return re.sub(r"<[^>]*>", "", s.replace("\\", ""))
+    """What GitHub shows of `s`: backslash escapes, HTML tags and the markdown
+    emphasis and code-span marks that can split a token (`sk**-**ant-`) gone."""
+    return re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
 
 
-def holds_credential(result, token=""):
+def holds_credential(result, *tokens):
+    """True when `result` holds a credential shape or a TOKEN_WINDOW-long run
+    of any of `tokens`' letters and digits (the OAuth token, the job token)."""
     texts = [result]
     for m in JSON_BLOCK.finditer(result):
         try:
             texts += json_strings(json.loads(m.group(1)))
         except ValueError:
             continue
-    body = alnum(token)
-    pieces = {body[i:i + TOKEN_WINDOW] for i in range(max(len(body) - TOKEN_WINDOW, 0) + 1)} if body else set()
+    pieces = set()
+    for token in tokens:
+        body = alnum(token or "")
+        if body:
+            pieces |= {body[i:i + TOKEN_WINDOW] for i in range(max(len(body) - TOKEN_WINDOW, 0) + 1)}
     for t in texts:
         u = unwrap(t)
         for v in (t, u, rendered(u)):
@@ -749,7 +757,7 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
     out = []
     if withheld:
         out += [f"**Claude review withheld** for {what}", "",
-                "The session's final message holds the review's OAuth token or a string shaped like a credential "
+                "The session's final message holds the review's OAuth or job token or a string shaped like a credential "
                 "(`gh*_…`, `github_pat_`, `sk-ant-`), so none of it was posted: no findings, no summary, no "
                 "coverage certificate. That is what a prompt injection that worked looks like. Before another "
                 "`/review`, read the PR's instruction files by hand (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` "
@@ -868,7 +876,9 @@ def main(argv=None, run=None):
         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
-    withheld = holds_credential(result, token)
+    # The job token too: it is the one in .git/config, and an injection can
+    # ask for it without its `ghs_` prefix, which the shape check needs.
+    withheld = holds_credential(result, token, os.environ.get("GH_TOKEN", ""))
     ok = concluded and not unseen and not withheld
 
     findings, prose = ([], "") if withheld else extract_findings(result)

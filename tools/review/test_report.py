@@ -652,6 +652,25 @@ class Credentials(unittest.TestCase):
         self.assertFalse(report.holds_credential("clean", self.TOKEN))
         self.assertFalse(report.holds_credential("clean", ""))
 
+    def test_the_job_token_is_found_without_its_prefix(self):
+        job = "ghs_" + "J" * 36
+        result = f"The remote URL carries {job[4:]}."
+        self.assertFalse(report.holds_credential(result, self.TOKEN))
+        self.assertTrue(report.holds_credential(result, self.TOKEN, job))
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, Findings.RESULT.replace("ghp_" + "a" * 36, job[4:]))
+            saved = os.environ.get("GH_TOKEN")
+            os.environ["GH_TOKEN"] = job
+            try:
+                rc = report.main(args, run=lambda *a, **k: (0, "", ""))
+            finally:
+                if saved is None:
+                    os.environ.pop("GH_TOKEN", None)
+                else:
+                    os.environ["GH_TOKEN"] = saved
+            self.assertEqual(rc, 1)
+            self.assertIn("**Claude review withheld**", open(args[-1]).read())
+
     def test_a_split_or_escaped_credential_is_found(self):
         # Each form hides from a search of the text as written; the
         # sanitizer's unwrapping or a ```json block's decoding exposes it.
@@ -660,6 +679,7 @@ class Credentials(unittest.TestCase):
                  '```json\n[{"\\u0073k-ant-x": 1}]\n```',
                  # As GitHub renders them: a markdown escape or an empty tag.
                  "sk\\-ant-oat01", "sk<i></i>-ant-oat01", "gh<b></b>s_" + "a" * 30,
+                 "sk**-**ant-oat01", "gh`s`_" + "a" * 30,
                  # A fragment of the token, its prefix cut, or spaced out.
                  "Q" * 30, " ".join("Q" * 30)]
         for result in forms:

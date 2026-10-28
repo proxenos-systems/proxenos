@@ -36,7 +36,8 @@ metrics): `docs/build/review-process.md`.
   the probe runs that step on a planted fixture (P1–P4). The pin step is
   the control; `report.py` is a backstop that withholds a review whose final
   message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, the Report step only)
-  written out or as any 24 of its letters and digits in a row, or a
+  or the job token, written out or as any 24 of either's letters and digits
+  in a row, or a
   `gh[opsur]_…`, `github_pat_` or `sk-ant-` shape — no findings posted, a
   "withheld" status, exit 1. A token chunked shorter or encoded passes it.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
