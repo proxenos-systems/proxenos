@@ -4239,14 +4239,16 @@ impl SupervisorCore {
                 .as_ref()
                 .is_some_and(|failed| Arc::ptr_eq(failed, &canonical))
             {
-                // An `open_stream` error is direct evidence that THIS cached
-                // Arc is dying. Remove it now so registering the fallback
-                // candidate cannot leave two canonical entries until its
-                // watcher event arrives. Close is idempotent at the transport
-                // and makes the deterministic stub posture supervised too.
+                // A cached exchange that failed or never answered within
+                // its bound (`ssh::dial`'s cached arm) is direct evidence
+                // that THIS cached Arc is dying. Remove it now so registering
+                // the fallback candidate cannot leave two canonical entries
+                // until its watcher event arrives. Close is idempotent at the
+                // transport and makes the deterministic stub posture
+                // supervised too.
                 self.terminate(
                     key,
-                    Input::TransportError("ssh cached open_stream failed".into()),
+                    Input::TransportError("ssh cached connection did not answer".into()),
                     Some((CLOSE_SHUTDOWN, b"ssh-cache-stale")),
                 );
             } else {

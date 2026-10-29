@@ -622,6 +622,20 @@ where
 /// constant is module-private by the same reasoning.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Bound on the WHOLE exchange over a reused cached connection: the stream
+/// open, the open-frame write and the decision read. After a network move a
+/// cached connection whose paths died can still open a stream locally (QUIC
+/// needs no round trip for that), and then nothing ever answers; without
+/// this bound every dial waited out `FIRST_FRAME_TIMEOUT`, after the
+/// client's own give-up, until QUIC's idle timeout closed the connection
+/// (owed/release-readiness/t13/12). Expiry is a cache miss: the leg falls
+/// through to a fresh dial, which keeps `FIRST_FRAME_TIMEOUT`.
+///
+/// The value is pending the operator's ruling (rr-t13-12-2): shorter
+/// recovers sooner, but a fall-through closes the cached connection and so
+/// cuts any other ssh session riding a connection that was merely slow.
+const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The dial leg's success payload: the RAW admitted stream (raw from byte 0
 /// past the decision frame — proxd never terminates SSH, the caller pumps),
 /// the target's pin material, and the connection's open-time path read (the
@@ -668,19 +682,21 @@ pub(crate) async fn dial(
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<SshDialReply>,
 ) {
-    // The cached path: a live registry conn to the peer. An `open_stream`
-    // failure means the connection is dying under us — treat it as a cache
-    // miss and fall through to a fresh dial IN THE SAME request. Carry the
-    // exact failed Arc into registration: if it is STILL canonical the loop
-    // removes it before installing the candidate; if another dial already
-    // replaced it, this leg must join that newer winner instead.
+    // The cached path: a live registry conn to the peer. A connection that
+    // cannot carry the exchange to a decoded decision within
+    // `CACHED_ANSWER_TIMEOUT` is dying (or dead after a network move) under
+    // us — treat it as a cache miss and fall through to a fresh dial IN THE
+    // SAME request. A decoded decision, a refusal included, is final. Carry
+    // the exact failed Arc into registration: if it is STILL canonical the
+    // loop removes it before installing the candidate; if another dial
+    // already replaced it, this leg must join that newer winner instead.
     let stale = if let Some(conn) = cached {
-        match conn.open_stream().await {
-            Ok(stream) => {
-                let _ = reply.send(handshake(&*conn, stream, &target_service, true).await);
+        match cached_exchange(&*conn, &target_service).await {
+            Some((stream, decision)) => {
+                let _ = reply.send(decide(&*conn, stream, decision, true));
                 return;
             }
-            Err(_) => Some(conn),
+            None => Some(conn),
         }
     } else {
         None
@@ -809,18 +825,10 @@ pub(crate) async fn open_registered_stream(
     }
 }
 
-/// The dialer's half of the one-frame handshake, shared by the cached and
-/// fresh paths: write [`SshOpenFrame`], read [`SshDecision`], and only a
-/// non-empty acceptance yields a stream. Every refusal outcome leaves the
-/// CONNECTION standing (the serving side's own doctrine — teardown authority
-/// is the sweep's, and no splice has begun):
-///
-/// - `Refused` carries the target's append-only reason VERBATIM
-///   (future/0096) — the 2.2 door relays it unedited.
-/// - `Accepted` with EMPTY `host_keys` is the version-skew fail-closed
-///   refusal (gortyn/2.1 P2-4, dialer half): an old-binary target that
-///   predates field 1 admits without pin material, and splicing anyway would
-///   hand the 2.2 client an unpinnable session.
+/// The dialer's half of the one-frame handshake on a FRESH connection:
+/// write [`SshOpenFrame`], read [`SshDecision`] under
+/// `FIRST_FRAME_TIMEOUT`, then [`decide`]. The cached path runs the same
+/// exchange under its own bound ([`cached_exchange`]).
 async fn handshake(
     conn: &dyn MeshConn,
     mut stream: Box<dyn MeshStream>,
@@ -839,6 +847,58 @@ async fn handshake(
             Ok(Err(e)) => return Err(A2aCallError::Unreachable(e.to_string())),
             Err(_) => return Err(A2aCallError::Unreachable("ssh decision timed out".into())),
         };
+    decide(conn, stream, decision, reused)
+}
+
+/// The cached path's exchange under ONE deadline ([`CACHED_ANSWER_TIMEOUT`]):
+/// open, write [`SshOpenFrame`], read [`SshDecision`]. `None` is a cache
+/// miss; a stream that was opened and abandoned is RESET first, so the
+/// target ends its half instead of holding an admission for a dialer that
+/// has gone.
+async fn cached_exchange(
+    conn: &dyn MeshConn,
+    target_service: &str,
+) -> Option<(Box<dyn MeshStream>, SshDecision)> {
+    let deadline = tokio::time::Instant::now() + CACHED_ANSWER_TIMEOUT;
+    let mut stream = tokio::time::timeout_at(deadline, conn.open_stream())
+        .await
+        .ok()?
+        .ok()?;
+    let open = SshOpenFrame {
+        target_service: target_service.to_owned(),
+    };
+    let exchanged = tokio::time::timeout_at(deadline, async {
+        write_frame(&mut *stream, &open).await?;
+        read_frame::<_, SshDecision>(&mut *stream).await
+    })
+    .await;
+    match exchanged {
+        Ok(Ok(decision)) => Some((stream, decision)),
+        Ok(Err(_)) | Err(_) => {
+            stream.reset();
+            None
+        }
+    }
+}
+
+/// Map a decoded [`SshDecision`] to the leg's reply — shared by both paths,
+/// so a cached decision is exactly as final as a fresh one. Only a
+/// non-empty acceptance yields a stream. Every refusal outcome leaves the
+/// CONNECTION standing (the serving side's own doctrine — teardown authority
+/// is the sweep's, and no splice has begun):
+///
+/// - `Refused` carries the target's append-only reason VERBATIM
+///   (future/0096) — the 2.2 door relays it unedited.
+/// - `Accepted` with EMPTY `host_keys` is the version-skew fail-closed
+///   refusal (gortyn/2.1 P2-4, dialer half): an old-binary target that
+///   predates field 1 admits without pin material, and splicing anyway would
+///   hand the 2.2 client an unpinnable session.
+fn decide(
+    conn: &dyn MeshConn,
+    stream: Box<dyn MeshStream>,
+    decision: SshDecision,
+    reused: bool,
+) -> SshDialReply {
     match decision.body {
         None => Err(A2aCallError::Protocol("empty ssh decision".into())),
         Some(ssh_decision::Body::Refused(r)) => Err(A2aCallError::Refused(r.reason)),
@@ -2122,6 +2182,107 @@ mod dial_tests {
     /// a real iroh pair.
     #[tokio::test]
     async fn a_dead_cached_conn_falls_through_to_a_fresh_dial_in_the_same_request() {
+        // The dead cached conn: no seeded streams, `open_stream` errs.
+        let (dead, dead_closes) = DialerConn::new(vec![]);
+        fall_through_from(dead).await;
+        assert!(
+            dead_closes.lock().unwrap().is_empty(),
+            "the dying cached conn is never closed by the leg — the \
+             watcher owns its removal"
+        );
+    }
+
+    /// owed/release-readiness/t13/12: a cached conn that OPENS a stream but
+    /// never answers (a connection whose paths died in a network move) is a
+    /// cache miss in the same request too — at `CACHED_ANSWER_TIMEOUT`, not
+    /// `FIRST_FRAME_TIMEOUT` — and the abandoned stream is reset.
+    #[tokio::test]
+    async fn a_cached_conn_that_opens_but_never_answers_falls_through_in_the_same_request() {
+        let (silent_far_end, ours) = tokio::io::duplex(64 * 1024);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let (silent, silent_closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let started = std::time::Instant::now();
+        fall_through_from(silent).await;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= CACHED_ANSWER_TIMEOUT && elapsed < FIRST_FRAME_TIMEOUT,
+            "the fall-through fires at the cached bound, got {elapsed:?}"
+        );
+        assert!(
+            reset.load(Ordering::SeqCst),
+            "the abandoned cached stream is reset"
+        );
+        assert!(
+            silent_closes.lock().unwrap().is_empty(),
+            "the leg never closes the cached conn itself — the loop does"
+        );
+        drop(silent_far_end);
+    }
+
+    /// The cached arm's bound and its two non-answers, on paused time: a
+    /// far end that stays silent is abandoned at EXACTLY
+    /// `CACHED_ANSWER_TIMEOUT`, one that ends the stream at once falls
+    /// through at once, and both answer with the FRESH dial's error (the
+    /// inert transport's `mesh dial` failure), never the cached decision
+    /// timeout — a leg that kept today's 30 s wait would say "timed out".
+    #[tokio::test(start_paused = true)]
+    async fn a_cached_conn_without_a_decision_is_abandoned_at_the_cached_bound() {
+        for (case, far_end_stays, expected) in [
+            ("silent", true, CACHED_ANSWER_TIMEOUT),
+            ("eof", false, Duration::ZERO),
+        ] {
+            let (far_end, ours) = tokio::io::duplex(64 * 1024);
+            let ours = PlainMeshStream::new(ours);
+            let reset = ours.reset_observer();
+            let (conn, _closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+            let held = if far_end_stays {
+                Some(far_end)
+            } else {
+                drop(far_end);
+                None
+            };
+            let (loop_tx, _loop_rx) = mpsc::channel(8);
+            let (reply, rx) = oneshot::channel();
+            let started = tokio::time::Instant::now();
+            let leg = tokio::spawn(dial(
+                inert_transport().await,
+                [7u8; 32],
+                None,
+                vec![],
+                Some(conn),
+                "ssh".into(),
+                loop_tx,
+                reply,
+            ));
+            let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
+                .await
+                .expect("the leg answers")
+                .unwrap();
+            assert_eq!(
+                started.elapsed(),
+                expected,
+                "{case}: the fall-through's moment"
+            );
+            assert!(
+                matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+                "{case}: the leg must fall through to a fresh dial, got {:?}",
+                answer.map(|_| ())
+            );
+            assert!(
+                reset.load(Ordering::SeqCst),
+                "{case}: the abandoned stream is reset"
+            );
+            drop(held);
+            leg.abort();
+        }
+    }
+
+    /// Drive the dial leg from `cached` over a real iroh pair whose target
+    /// serves one acceptance and echoes 4 bytes; assert the registration
+    /// carries `cached` as exact stale evidence and the fresh dial completes
+    /// end to end in the SAME request.
+    async fn fall_through_from(cached: Arc<DialerConn>) {
         let root = MeshRoot::generate();
         let sk_dialer = random_secret();
         let sk_target = random_secret();
@@ -2172,9 +2333,7 @@ mod dial_tests {
             let _ = stream.read(&mut fin).await;
         });
 
-        // The dead cached conn: no seeded streams, `open_stream` errs.
-        let (dead, dead_closes) = DialerConn::new(vec![]);
-        let dead_for_assert: Arc<dyn MeshConn> = dead.clone();
+        let cached_for_assert: Arc<dyn MeshConn> = cached.clone();
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
         let dial_task = tokio::spawn(dial(
@@ -2185,7 +2344,7 @@ mod dial_tests {
             id_target,
             None,
             hints,
-            Some(dead),
+            Some(cached),
             "ssh".into(),
             loop_tx,
             reply,
@@ -2207,7 +2366,7 @@ mod dial_tests {
                 assert!(
                     stale
                         .as_ref()
-                        .is_some_and(|stale| Arc::ptr_eq(stale, &dead_for_assert)),
+                        .is_some_and(|stale| Arc::ptr_eq(stale, &cached_for_assert)),
                     "the failed cached Arc is carried as exact replacement evidence"
                 );
                 assert!(registered.send(Some(conn)).is_ok());
@@ -2223,11 +2382,6 @@ mod dial_tests {
             .await
             .unwrap()
             .expect("the fresh dial succeeds in the SAME request");
-        assert!(
-            dead_closes.lock().unwrap().is_empty(),
-            "the dying cached conn is never closed by the leg — the \
-             watcher owns its removal"
-        );
 
         assert_eq!(dialed.host_keys, vec![HOST_KEY.to_string()]);
         assert!(
