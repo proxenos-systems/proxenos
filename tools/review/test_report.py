@@ -699,6 +699,20 @@ class Credentials(unittest.TestCase):
                      "\n\n[1]: a\n\n".join(chunks)):
             self.assertTrue(report.holds_credential(f"Summary: {form}", token), form)
 
+    def test_decoding_or_hidden_characters_never_reshape_link_syntax(self):
+        # The link step reads the text as written, before any decoding or
+        # invisible-character strip: a named `&rpar;` in a destination is not
+        # a parenthesis to GitHub, and a line that starts with an entity or an
+        # invisible mark before `[a]:` is a paragraph it shows, not a
+        # definition (the pre-check of 9d6d6b27's reordering).
+        for form in ("[sk-ant-oat](x&rpar;y)[01-cutcutcut](a)", "[sk-ant-oat](x&lpar;y)[01-cutcutcut](a)",
+                     "\n\n&lsqb;a]: [sk-ant-oat](a)[01-cutcutcut](a)",
+                     "\n\n&ZeroWidthSpace;[a]: [sk-ant-oat](a)[01-cutcutcut](a)",
+                     "\n\n\ufe0f[a]: [sk-ant-oat](a)[01-cutcutcut](a)",
+                     "\n\n\u034f[a]: [sk-ant-oat](a)[01-cutcutcut](a)"):
+            self.assertTrue(report.holds_credential(f"Summary:{form}"), repr(form))
+        self.assertTrue(report.holds_credential("Summary: ghp_AAAAAAAAAAAA[](x&rpar;y)BBBBBBBBBBBB"))
+
     def test_link_syntax_github_shows_is_still_read(self):
         # The links=False view: an undefined `][label]`, a `](…)` with no
         # `[` and a definition-shaped line inside a paragraph are shown.
