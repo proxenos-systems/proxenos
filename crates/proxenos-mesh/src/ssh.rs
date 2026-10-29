@@ -787,8 +787,13 @@ pub(crate) async fn open_registered_stream(
             ));
         };
 
+        // Bounded: a connection whose peer grants no stream credit would
+        // otherwise park the caller here with no deadline at all (the agent
+        // leg's F-56 bound, on this leg).
         let opened = tokio::select! {
-            opened = selected.open_stream() => opened,
+            opened = tokio::time::timeout(FIRST_FRAME_TIMEOUT, selected.open_stream()) => {
+                opened.unwrap_or_else(|_| Err(proxenos_ipc::MeshError::Stream("ssh stream open timed out".into())))
+            }
             _ = loop_tx.closed() => {
                 // `selected` is registry-owned and shutdown closes it there;
                 // this unused candidate is not, so this leg must close it.
@@ -1969,6 +1974,61 @@ mod dial_tests {
             closes.lock().unwrap().is_empty(),
             "the registered connection is watcher-owned; the leg never closes it"
         );
+    }
+
+    /// A `MeshConn` whose `open_stream` never completes: a peer that grants
+    /// no stream credit.
+    struct WedgedConn;
+
+    #[async_trait::async_trait]
+    impl MeshConn for WedgedConn {
+        fn peer_id(&self) -> MeshId {
+            [9u8; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            SSH_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, _code: u32, _reason: &[u8]) {}
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// The agent leg's F-56 twin: a registered candidate whose
+    /// `open_stream` never completes ends the leg `Unreachable` at the
+    /// first-frame deadline rather than parking the caller forever.
+    #[tokio::test(start_paused = true)]
+    async fn a_wedged_stream_open_on_a_registered_ssh_candidate_times_out() {
+        let candidate: Arc<dyn MeshConn> = Arc::new(WedgedConn);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let open = {
+            let candidate = candidate.clone();
+            tokio::spawn(async move { open_registered_stream(candidate, None, &loop_tx).await })
+        };
+        let Some(Event::SshOutbound { registered, .. }) = loop_rx.recv().await else {
+            panic!("expected SshOutbound");
+        };
+        let started = tokio::time::Instant::now();
+        assert!(registered.send(Some(candidate)).is_ok());
+        let outcome = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, open)
+            .await
+            .expect("no deadline fired on the wedged open")
+            .unwrap();
+        assert!(
+            matches!(&outcome, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+            "got {:?}",
+            outcome.map(|_| ())
+        );
+        assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
     }
 
     /// Supervisor shutdown can win with `SshOutbound` still queued. Closing
