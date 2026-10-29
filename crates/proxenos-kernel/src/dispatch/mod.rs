@@ -371,9 +371,21 @@ pub async fn handle_connection(
     //    door's does; the revoke then seals the session, so a launch still
     //    running mints nothing live for it (owed/release-readiness/t13/11).
     //    Their completions no-op.
-    kernel
-        .jobs
-        .drop_session(session_id, job_stop_cause(shutdown.is_cancelled()));
+    //    The job's stop cause: a shutdown under way is `DaemonShutdown`
+    //    whatever the close reason (the loop's own shutdown arm, or an
+    //    attach or ssh relay a shutdown ended), as the sync door's stop
+    //    names it. Every other close is `ClientDisconnected`: for an async
+    //    job it means its session ended from the client's side, including a
+    //    session ended by a frame during a DIFFERENT, sync exec (that exec's
+    //    own row says `request_during_exec`). The teardown chooses once: a
+    //    client gone just before a shutdown began is labelled
+    //    `DaemonShutdown`. Both are existing reasons and carry no authority.
+    let job_stop = if shutdown.is_cancelled() {
+        ExecStopCause::DaemonShutdown
+    } else {
+        ExecStopCause::ClientDisconnected
+    };
+    kernel.jobs.drop_session(session_id, job_stop);
 
     // 8. Revoke any session-bound capabilities before closing the
     //    session, so the audit log reflects the right ordering
@@ -478,25 +490,6 @@ async fn run_session(
     }
 
     run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
-}
-
-/// The cause a running async job's stop carries at session close. A shutdown
-/// under way is `DaemonShutdown` whatever the close reason (the loop's own
-/// shutdown arm, or an attach or ssh relay a shutdown ended), as the sync
-/// door's stop names it. Every other close is `ClientDisconnected`: for an
-/// async job it means "its session ended from the client's side", including
-/// a session ended by a frame during a DIFFERENT, sync exec (that exec's own
-/// row says `request_during_exec`; this job's did not see the frame). The
-/// teardown chooses once: a client gone just before a shutdown began is
-/// labelled `DaemonShutdown`, where the sync door's first-cause-wins stop
-/// would say `ClientDisconnected`. Both are existing reasons and the label
-/// carries no authority.
-fn job_stop_cause(shutting_down: bool) -> ExecStopCause {
-    if shutting_down {
-        ExecStopCause::DaemonShutdown
-    } else {
-        ExecStopCause::ClientDisconnected
-    }
 }
 
 /// After a sync door stopped its exec ([`await_watching_client`]): a gone
@@ -904,7 +897,7 @@ mod os_identity_tests {
 
 #[cfg(test)]
 mod end_after_exec_tests {
-    use super::{end_after_exec, job_stop_cause};
+    use super::end_after_exec;
     use proxenos_sandbox::ExecStopCause;
 
     /// The session close reasons a stopped sync exec writes are
@@ -925,15 +918,5 @@ mod end_after_exec_tests {
             assert_eq!(end.is_some(), want.is_some(), "{cause:?}");
             assert_eq!(reason, want.unwrap_or("unset"), "{cause:?}");
         }
-    }
-
-    /// owed/release-readiness/t13/11: a running async job is stopped with
-    /// `DaemonShutdown` whenever a shutdown is under way (relay closes
-    /// included), else `ClientDisconnected`, whatever the close reason (a
-    /// frame during a different, sync exec included).
-    #[test]
-    fn job_stop_causes_are_the_pinned_table() {
-        assert_eq!(job_stop_cause(true), ExecStopCause::DaemonShutdown);
-        assert_eq!(job_stop_cause(false), ExecStopCause::ClientDisconnected);
     }
 }

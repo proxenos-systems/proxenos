@@ -33,6 +33,7 @@
 use crate::engine::{open_engine, seed_user_session};
 use proxenos_capabilities::engine::{CapabilityEngine, CapabilityEngineImpl};
 use proxenos_capabilities::{CapabilityBinding, CapabilityGrant};
+use proxenos_store::Store;
 use proxenos_types::{SessionId, UserId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -132,38 +133,46 @@ async fn phase(
     (during, other, close_times)
 }
 
+/// Mint `n` session-bound grants into `session`: the grants its close will
+/// revoke.
+async fn hold_grants(engine: &CapabilityEngineImpl, user: UserId, session: SessionId, n: usize) {
+    for _ in 0..n {
+        engine
+            .issue(
+                CapabilityGrant::SystemMetadata,
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "measure.held".into(),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+/// `MINTERS` fresh sessions to mint from.
+async fn minting_sessions(store: &Store) -> Vec<SessionId> {
+    let mut v = Vec::new();
+    for _ in 0..MINTERS {
+        v.push(seed_user_session(store.pool()).await.1);
+    }
+    v
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "a measurement; run by hand (module doc)"]
 async fn seal_lock_costs() {
     let (_tmp, store, engine) = open_engine().await;
     let engine = Arc::new(engine);
     let (user, _) = seed_user_session(store.pool()).await;
-    let sessions = || async {
-        let mut v = Vec::new();
-        for _ in 0..MINTERS {
-            v.push(seed_user_session(store.pool()).await.1);
-        }
-        v
-    };
     let alone = vec![seed_user_session(store.pool()).await.1];
-    let control = sessions().await;
-    let loaded = sessions().await;
+    let control = minting_sessions(&store).await;
+    let loaded = minting_sessions(&store).await;
     let mut closing_sessions = Vec::new();
     for _ in 0..CLOSES {
         let (_, s) = seed_user_session(store.pool()).await;
-        for _ in 0..GRANTS_PER_CLOSE {
-            engine
-                .issue(
-                    CapabilityGrant::SystemMetadata,
-                    CapabilityBinding::Session(s),
-                    user,
-                    s,
-                    None,
-                    "measure.held".into(),
-                )
-                .await
-                .unwrap();
-        }
+        hold_grants(&engine, user, s, GRANTS_PER_CLOSE).await;
         closing_sessions.push(s);
     }
 
@@ -198,23 +207,8 @@ async fn seal_lock_costs_of_a_large_close() {
         let (_tmp, store, engine) = open_engine().await;
         let engine = Arc::new(engine);
         let (user, big) = seed_user_session(store.pool()).await;
-        for _ in 0..grants {
-            engine
-                .issue(
-                    CapabilityGrant::SystemMetadata,
-                    CapabilityBinding::Session(big),
-                    user,
-                    big,
-                    None,
-                    "measure.held".into(),
-                )
-                .await
-                .unwrap();
-        }
-        let mut minting = Vec::new();
-        for _ in 0..MINTERS {
-            minting.push(seed_user_session(store.pool()).await.1);
-        }
+        hold_grants(&engine, user, big, grants).await;
+        let minting = minting_sessions(&store).await;
         let (during, _, close_times) = phase(engine.clone(), user, minting, vec![big]).await;
         eprintln!(
             "seal_lock_costs_of_a_large_close: one close of {grants} grants, {MINTERS} minters"

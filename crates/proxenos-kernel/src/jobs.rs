@@ -230,10 +230,9 @@ impl JobRegistry {
     }
 
     /// Drop every job of `session` (called at session close, before the
-    /// session's revoke). A running job's stop fires with `cause` (the
-    /// teardown's `job_stop_cause`: `DaemonShutdown` under a shutdown, else
-    /// `ClientDisconnected`); the task finishes on its own and its eventual
-    /// [`Self::complete`] no-ops.
+    /// session's revoke). A running job's stop fires with `cause`, the one
+    /// the teardown chose for the close; the task finishes on its own and its
+    /// eventual [`Self::complete`] no-ops.
     pub fn drop_session(&self, session: SessionId, cause: ExecStopCause) {
         let dropped = self
             .inner

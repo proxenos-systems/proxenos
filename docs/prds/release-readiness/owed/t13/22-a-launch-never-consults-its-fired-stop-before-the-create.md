@@ -4,14 +4,15 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
-> **Filed:** 2026-10-29 — #778's `/review high fable` (a summary-listed finding, recipe_launch.rs:610); the operator ruled it not changed in #778, file owed (rr-t13-11-16 R5); number confirmed by proxenos-cf
+> **Filed:** 2026-10-29 — #778's `/review high fable` (a summary-listed finding, at `recipe_launch_until`'s create); the operator ruled it not changed in #778, file owed (rr-t13-11-16 R5); number confirmed by proxenos-cf
 
 ## The gap
 
 `recipe_launch_until` (`crates/proxenos-kernel/src/recipe_launch.rs`) takes
 the caller's `ExecStop`, but consults it only in the setup command's ready
-wait and exec (`recipe_launch.rs:711` and the `exec_in_until` it calls),
-never before the pre-issues or before `create_sandbox_in_process`. An async
+wait (the `NotFound` arms of its poll loop and their `stop.stopped()`
+select) and in the `exec_in_until` call that loop makes, never before the
+pre-issues or before `create_sandbox_in_process`. An async
 launch whose session closes while it is still in its filesystem steps
 (`prepare_managed_harness`, the collection check) has its stop fired at
 teardown step 8a; if it then mints in the gap before the seal lands
