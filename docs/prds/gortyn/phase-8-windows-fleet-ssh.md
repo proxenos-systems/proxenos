@@ -1162,12 +1162,15 @@ findings); the record `results/M8.3.jsonl`, the transcript
   exits after its session ends; the session itself works
   ([`owed/phase-8/04`](owed/phase-8/04-windows-ssh-through-the-dial-bridge-never-exits.md),
   a Follow-up by operator ruling 2026-10-22).)*
-  *(2026-10-29, owed/gortyn/phase-8/04: a spike traced this hang to
-  Win32-OpenSSH's own client, not to this include or the dial. ssh.exe
-  hangs with no dial and no ProxyCommand, against a real OpenSSH sshd too,
-  when its stdout is a pipe and the output is short; with stdout a file
-  the same command through the dial exits 0. Large outputs stall even to a
-  file, and Win32-OpenSSH 10.4p1 behaves the same. The item is promoted to
+  *(2026-10-29, owed/gortyn/phase-8/04: a spike found the hang in
+  Win32-OpenSSH's own client. ssh.exe hangs with no dial and no
+  ProxyCommand, against a real OpenSSH sshd too, when its stdout is a pipe
+  and the output is short; a part for the dial on the ProxyCommand path is
+  not excluded. With stdout a file, a short command through the dial exited
+  0 against a loopback test target (the mesh path of this arm was not
+  re-run, and its stdout shape was not recorded). Outputs of 256 KiB and
+  more stall even to a file, and Win32-OpenSSH 10.4p1 behaves the same.
+  The item is promoted to
   [`future/0322`](../../future/0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md)
   (operator rulings, 2026-10-29).)*
 
@@ -1505,9 +1508,10 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
     with requester mjolnir and signed; odin-dev admitted mjolnir by (d); the
     command's output arrived. Deviation: the Windows `ssh.exe` never exited
     after the session (`owed/phase-8/04`, a Follow-up by operator ruling
-    2026-10-22). *(2026-10-29: traced to Win32-OpenSSH's client, not the
-    dial; promoted to [`future/0322`](../../future/0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md); see P8-20's
-    note.)*
+    2026-10-22). *(2026-10-29: found in Win32-OpenSSH's client, with a
+    dial part on this path not excluded; promoted to
+    [`future/0322`](../../future/0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md);
+    see P8-20's note.)*
   - (4) `ssh <mjolnir uuid>.mesh` from mac-dev answered `Mjolnir`; the gate
     `--expect-loopback` exited 0 twice, mjolnir `wildcard` with external
     `open` and `expect=open`, thor and odin `closed`/`loopback`. Its first
@@ -1569,11 +1573,16 @@ fleet and the close; PR #733 into `gortyn/phase-8`; evidence
   `future/0316`–`0319`; `owed/phase-8/06` (two untraced one-off readings
   of the exposure gate's on-node leg, from the #733 review) is promoted to
   `future/0320`. `release-readiness/owed/t9/05` gains L3's Defender
-  detection. *(2026-10-29, operator rulings: `owed/phase-8/04`'s follow-up
-  is cut; the item is promoted to [`future/0322`](../../future/0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md), which
-  carries the upstream Win32-OpenSSH report details. See P8-20's note.)* Rollback note: mjolnir's seat now refuses the `0.29.0` bundle
+  detection. Rollback note: mjolnir's seat now refuses the `0.29.0` bundle
   (the store's one-way CRLF heal), and its `ssh_agent_forward_seat` line
   comes out at the seat's next update (operator ruling, 2026-10-22).
+
+  *(2026-10-29, operator rulings: `owed/phase-8/04`'s follow-up is cut and
+  the item is promoted to
+  [`future/0322`](../../future/0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md),
+  which carries the upstream Win32-OpenSSH report details. This drops the fix and the
+  windows-lane test the close triage promised for it: P8-20's stated
+  deviation stands, tracked by the future. See P8-20's note.)*
 
 ## Evidence plan
 

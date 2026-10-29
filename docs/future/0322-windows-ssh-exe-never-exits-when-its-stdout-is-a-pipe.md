@@ -3,14 +3,15 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking. A Windows script that runs a short command over a `.mesh` alias (or
-> any host) hangs when ssh.exe's stdout is a pipe, and large outputs stall even to a file. The
-> defect is in Win32-OpenSSH's client, not in proxenos; stdout to a file is a partial workaround.
+> **Blocking:** Not blocking. Observed: a Windows script that runs a short (11-byte) command over a
+> `.mesh` alias, or straight to an sshd, hangs when ssh.exe's stdout is a pipe, and outputs of
+> 256 KiB and more stall even to a file. The hang happens without proxenos (no dial, no
+> ProxyCommand); a part for the dial on the ProxyCommand path is not excluded, and the envelope is
+> incomplete (see the bounds). Stdout to a file avoided it for short outputs in the runs measured.
 > **Origin:** owed/gortyn/phase-8/04
 
-*(Moved here from owed/gortyn/phase-8/04 on 2026-10-29, when the operator cut its follow-up. The
-As-built below describes that item's status as it stood then: "Status stays Follow-up" and "the
-close triage's" refer to the owed item.)*
+*(Moved here from owed/gortyn/phase-8/04 on 2026-10-29, when the operator cut its follow-up and
+promoted it; the As-built's status sentences are marked with the state that replaced them.)*
 
 ## The gap
 
@@ -19,7 +20,7 @@ wrote (`ProxyCommand "…\proxenos-ssh.exe" dial -- "%h"`), against
 `dustin@<odin-dev uuid>.mesh 'hostname; date -u +%FT%TZ'`. The session worked: odin-dev admitted it,
 the signature was made at mac-dev, and the command's output arrived. Then `ssh.exe` never exited.
 
-Measured (`results/transcripts/M8.5/l3-04-arm3.txt`), 2026-10-22, the seat on `8d58fade`:
+Measured (`../prds/gortyn/results/transcripts/M8.5/l3-04-arm3.txt`), 2026-10-22, the seat on `8d58fade`:
 
 - At 22:31:31Z, two minutes after the output, `ssh.exe` and its child `proxenos-ssh.exe dial` were
   both running. On odin-dev the session's `sshd-session` was open, with no child process: the command
@@ -43,16 +44,16 @@ sessions and the sizes between were not measured, and one piped 64 KiB run exite
 
 ## As built (PR #767): the dial half only; the hang itself is NOT fixed
 
-Status stays **Follow-up**. #767 fixes only what happens AFTER ssh.exe is dead or stopped: the dial
+The owed item stayed **Follow-up** at #767 (promoted here 2026-10-29). #767 fixes only what happens AFTER ssh.exe is dead or stopped: the dial
 no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is alive.
 It is not reached by this change: a live ssh.exe holds the dial's stdin open, so no EOF arrives, and
 a script that runs a short command over a `.mesh` alias from Windows still hangs when ssh.exe's
 stdout is a pipe, and a large output stalls even to a file. The 2026-10-29 spike (below) found that trigger in Win32-OpenSSH's client itself:
 it hangs with no dial and no ProxyCommand, against a real OpenSSH sshd too. None of the relay I/O
-shapes it tried made ssh.exe exit 0; ending the dial frees it, with exit 255. Setting this item's
-fate is the operator's. **Next (ruling `rr-ph8-04-spike-3`):** an upstream Win32-OpenSSH report with
-the spike's repro, due now that the newer client is measured. It waits for the operator's go and
-the filing account. The fate, and with it this header's Follow-up text, stays the close triage's.
+shapes it tried made ssh.exe exit 0; ending the dial frees it, with exit 255. The operator
+set the fate on 2026-10-29: promoted here. **Next (ruling `rr-ph8-04-spike-3`):** the upstream
+Win32-OpenSSH report ("Upstream report" below), due now that the newer client is measured. It waits
+for the operator's go and the filing account.
 
 Superseded: #767's round 1 (9d914c6e) made a Windows stdin read error a failure (exit 255) with its
 own pins. That split was reverted in 3d5f38c2 (ruling `rr-ph8-04-5`): Rust std reports only some
