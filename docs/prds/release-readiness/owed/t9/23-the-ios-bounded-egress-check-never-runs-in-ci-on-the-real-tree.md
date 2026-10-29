@@ -59,7 +59,8 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
 ## Close text (for the close triage; Status stays Owed until the operator sets the fate)
 
 > 1c1eb84c, 49d11d24, 0993c52e, 828062a4, #775 (2026-10-29) — CI's `agent-hooks` job now runs
-> `ios/tools/assert-bounded-egress.sh` on the real tree, ahead of its mutation harness. It has
+> `ios/tools/assert-bounded-egress.sh` on the real tree, as its last step (unless the run is
+> cancelled, so no earlier failure skips it). It has
 > full history and runs against the event's own base: a pull request's `HEAD^1`, a queue entry's
 > `base_sha`, a push's before-sha. An unresolvable base FAILS, never skips. Check 3 passes a
 > signing-file change only as an exact (base blob, new blob) pair listed in the script's
@@ -71,10 +72,13 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
 > - the pull-request base is `HEAD^1`, not the kickoff's `github.base_ref` (exact even after the base
 >   moves);
 > - the entry cites 924c3c3c, not 55c113b2 (beta-2's blob first exists there);
-> - the step was moved ahead of the harness after splice run 1 skipped it.
+> - the step's place changed twice: ahead of the harness after splice run 1 skipped it behind the
+>   harness, then to the job's last step with `if: ${{ !cancelled() }}` after #775's delta review
+>   found that as the first step its failure skipped every later self-test.
 >
 > Pins proved to discriminate:
-> - splice PR #776 (head 4efa77da, run 40945425022, job 123699567063): the step FAILs check 1
+> - splice PR #776 (head 4efa77da, run 40945425022, job 123699567063; the step then ran ahead of
+>   the harness): the step FAILs check 1
 >   (`Probe.swift`) and check 3 (`RootSigner.swift`, vs HEAD^1 828062a4);
 > - its twin, #775 at 828062a4 (run 40945416135, job 123699479502): all six checks PASS;
 > - the harness's check-3 cases P4 and M38–M44 plus an M0 for check 3. Local splices showed M40,

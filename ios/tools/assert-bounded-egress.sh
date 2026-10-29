@@ -37,7 +37,8 @@
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
-# CI's `agent-hooks` job runs the harness above, on fixture repos, and then
+# CI's `agent-hooks` job runs the harness above, on fixture repos, and, as its
+# last step (unless the run is cancelled, so no earlier failure skips it),
 # this script on the real tree against the event's own base (a pull request's
 # base tip, a queue entry's base, a push's before-sha when preflight runs the
 # lanes on a main push; a full-history checkout, owed/release-readiness/t9/23).
