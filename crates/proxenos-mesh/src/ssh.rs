@@ -693,11 +693,13 @@ pub(crate) async fn dial(
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<SshDialReply>,
 ) {
-    // The cached path: a live registry conn to the peer. A connection that
-    // cannot carry the exchange to a decoded decision within
-    // `CACHED_ANSWER_TIMEOUT` is dying (or dead after a network move) under
-    // us — treat it as a cache miss and fall through to a fresh dial IN THE
-    // SAME request. A decoded decision, a refusal included, is final. Carry
+    // The cached path: a live registry conn to the peer. A connection whose
+    // stream open fails, or that stays SILENT through
+    // `CACHED_ANSWER_TIMEOUT` (nothing received from its peer), is dying (or
+    // dead after a network move) under us — treat it as a cache miss and
+    // fall through to a fresh dial IN THE SAME request. One that was heard
+    // is never a miss (`cached_exchange`). A decoded decision, a refusal
+    // included, is final. Carry
     // the exact failed Arc into registration: if it is STILL canonical the
     // loop removes it before installing the candidate; if another dial
     // already replaced it, this leg must join that newer winner instead.
@@ -736,7 +738,7 @@ pub(crate) async fn dial(
     // stream below.
     match open_registered_stream(conn, stale, &loop_tx).await {
         Ok((registered_conn, stream)) => {
-            let _ = reply.send(handshake(&*registered_conn, stream, &target_service, false).await);
+            let _ = reply.send(handshake(&*registered_conn, stream, &target_service).await);
         }
         Err(e) => {
             let _ = reply.send(Err(e));
@@ -849,7 +851,6 @@ async fn handshake(
     conn: &dyn MeshConn,
     mut stream: Box<dyn MeshStream>,
     target_service: &str,
-    reused: bool,
 ) -> SshDialReply {
     let open = SshOpenFrame {
         target_service: target_service.to_owned(),
@@ -863,15 +864,17 @@ async fn handshake(
             Ok(Err(e)) => return Err(A2aCallError::Unreachable(e.to_string())),
             Err(_) => return Err(A2aCallError::Unreachable("ssh decision timed out".into())),
         };
-    decide(conn, stream, decision, reused)
+    decide(conn, stream, decision, false)
 }
 
 /// The cached path's exchange: open, write [`SshOpenFrame`], read
-/// [`SshDecision`], each step under [`wait_heard`]. `None` is a cache miss
-/// (an error, or silence at [`CACHED_ANSWER_TIMEOUT`]); `Some` is the
-/// caller's answer — a decision, or a connection that heard from its peer
-/// yet never answered by `FIRST_FRAME_TIMEOUT`, which is NOT a stale
-/// connection and so is never cut. A stream that was opened and abandoned is
+/// [`SshDecision`], each step under [`wait_heard`]. `None` is a cache miss:
+/// the open failed, or the connection received nothing from its peer —
+/// silence at [`CACHED_ANSWER_TIMEOUT`], or an exchange error while still
+/// silent. `Some` is the caller's answer — a decision, or the failure of a
+/// connection that HAS heard from its peer (an exchange error, or no answer
+/// by `FIRST_FRAME_TIMEOUT`), which is NOT a stale connection and so is
+/// never cut. A stream that was opened and abandoned is
 /// RESET first, so the target ends its half instead of holding an admission
 /// for a dialer that has gone.
 ///
@@ -905,6 +908,14 @@ async fn cached_exchange(
     .await;
     match exchanged {
         Waited::Done(Ok(decision)) => Some(decide(conn, stream, decision, true)),
+        // A stream error from a connection that has heard from its peer is
+        // that STREAM's failure (a malformed frame, a reset), not evidence
+        // the connection is dead: answer it, as the fresh path does, rather
+        // than fall through and close every session riding the connection.
+        Waited::Done(Err(e)) if conn.rx_datagrams() != heard.this => {
+            stream.reset();
+            Some(Err(A2aCallError::Unreachable(e.to_string())))
+        }
         Waited::Done(Err(_)) | Waited::Silent => {
             stream.reset();
             None
@@ -2090,8 +2101,11 @@ mod dial_tests {
     }
 
     /// A `MeshConn` whose `open_stream` never completes: a peer that grants
-    /// no stream credit.
-    struct WedgedConn;
+    /// no stream credit. `rx` is what `rx_datagrams` reports.
+    #[derive(Default)]
+    struct WedgedConn {
+        rx: std::sync::atomic::AtomicU64,
+    }
 
     #[async_trait::async_trait]
     impl MeshConn for WedgedConn {
@@ -2103,6 +2117,9 @@ mod dial_tests {
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            self.rx.load(Ordering::SeqCst)
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             std::future::pending().await
@@ -2121,7 +2138,7 @@ mod dial_tests {
     /// first-frame deadline rather than parking the caller forever.
     #[tokio::test(start_paused = true)]
     async fn a_wedged_stream_open_on_a_registered_ssh_candidate_times_out() {
-        let candidate: Arc<dyn MeshConn> = Arc::new(WedgedConn);
+        let candidate: Arc<dyn MeshConn> = Arc::new(WedgedConn::default());
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let open = {
             let candidate = candidate.clone();
@@ -2142,6 +2159,110 @@ mod dial_tests {
             outcome.map(|_| ())
         );
         assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+    }
+
+    /// A CACHED conn whose stream open never completes is bounded like
+    /// the rest of the cached exchange: silent, it falls through at exactly
+    /// `CACHED_ANSWER_TIMEOUT` (the inert transport's `mesh dial` error);
+    /// heard, it ends at `FIRST_FRAME_TIMEOUT` with "ssh stream open timed
+    /// out" and no fall-through.
+    #[tokio::test(start_paused = true)]
+    async fn a_cached_conn_whose_open_never_completes_is_bounded() {
+        for (case, heard, expected, message) in [
+            ("silent", false, CACHED_ANSWER_TIMEOUT, "mesh dial"),
+            (
+                "heard",
+                true,
+                FIRST_FRAME_TIMEOUT,
+                "ssh stream open timed out",
+            ),
+        ] {
+            let conn = Arc::new(WedgedConn::default());
+            if heard {
+                let conn = conn.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    conn.rx.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+            let (loop_tx, mut loop_rx) = mpsc::channel(8);
+            let (reply, rx) = oneshot::channel();
+            let started = tokio::time::Instant::now();
+            let leg = tokio::spawn(dial(
+                inert_transport().await,
+                [7u8; 32],
+                None,
+                vec![],
+                Some(conn),
+                vec![],
+                "ssh".into(),
+                loop_tx,
+                reply,
+            ));
+            let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
+                .await
+                .expect("the leg answers")
+                .unwrap();
+            assert_eq!(started.elapsed(), expected, "{case}: the moment");
+            assert!(
+                matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with(message)),
+                "{case}: got {:?}",
+                answer.map(|_| ())
+            );
+            assert!(loop_rx.try_recv().is_err(), "{case}: nothing registered");
+            leg.abort();
+        }
+    }
+
+    /// An exchange ERROR on a cached conn that has heard from its peer is
+    /// that stream's failure, answered as-is — never a fall-through that
+    /// would close the connection and every session riding it. (Silent, the
+    /// same error falls through: `a_cached_conn_without_a_decision_…`'s eof
+    /// case.)
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_error_on_a_heard_cached_conn_is_answered_not_a_fall_through() {
+        let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let heard = conn.clone();
+        // The far end: heard at once, then a garbage length prefix.
+        let served = tokio::spawn(async move {
+            let _: SshOpenFrame = read_frame(&mut theirs).await.unwrap();
+            heard.rx.fetch_add(1, Ordering::SeqCst);
+            theirs.write_all(&[0xff; 8]).await.unwrap();
+            theirs
+        });
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let leg = tokio::spawn(dial(
+            inert_transport().await,
+            [7u8; 32],
+            None,
+            vec![],
+            Some(conn),
+            vec![],
+            "ssh".into(),
+            loop_tx,
+            reply,
+        ));
+        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, rx)
+            .await
+            .expect("the leg answers")
+            .unwrap();
+        assert!(
+            matches!(&answer, Err(A2aCallError::Unreachable(m)) if !m.starts_with("mesh dial")),
+            "a heard conn's stream error is answered, got {:?}",
+            answer.map(|_| ())
+        );
+        assert!(reset.load(Ordering::SeqCst), "the failed stream is reset");
+        assert!(
+            loop_rx.try_recv().is_err(),
+            "no SshOutbound: no fall-through"
+        );
+        assert!(closes.lock().unwrap().is_empty());
+        let _theirs = served.await.unwrap();
+        leg.await.unwrap();
     }
 
     /// Supervisor shutdown can win with `SshOutbound` still queued. Closing
@@ -2644,7 +2765,8 @@ mod dial_tests {
 
         // Register-before-first-use: the leg parks until the loop confirms
         // that register + insert-then-current-set validation completed.
-        match tokio::time::timeout(PATIENCE, loop_rx.recv())
+        // A silent cached conn first waits out the cached bound.
+        match tokio::time::timeout(CACHED_ANSWER_TIMEOUT + PATIENCE, loop_rx.recv())
             .await
             .expect("the registration request arrives within the bound")
         {

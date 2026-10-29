@@ -1271,6 +1271,14 @@ mod tests {
         let metrics = conn.path();
         assert_eq!(metrics.path_kind, PathKind::Direct);
         assert!(metrics.relay_url.is_none());
+        // The handshake's packets from A were received: the liveness count
+        // the ssh dial leg decides on is live, not the trait's default 0
+        // (owed/release-readiness/t13/12; the relayed and dead-path halves
+        // are pinned on raw iroh in proxenos-agora's `relay_liveness`).
+        assert!(
+            conn.rx_datagrams() > 0,
+            "IrohConn::rx_datagrams must count the peer's datagrams"
+        );
 
         let cause = tokio::time::timeout(d, conn.closed()).await.unwrap();
         assert_eq!(
