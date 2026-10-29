@@ -371,7 +371,9 @@ pub async fn handle_connection(
     //    door's does; the revoke then seals the session, so a launch still
     //    running mints nothing live for it (owed/release-readiness/t13/11).
     //    Their completions no-op.
-    kernel.jobs.drop_session(session_id);
+    kernel
+        .jobs
+        .drop_session(session_id, job_stop_cause(close_reason));
 
     // 8. Revoke any session-bound capabilities before closing the
     //    session, so the audit log reflects the right ordering
@@ -469,6 +471,19 @@ async fn run_session(
     }
 
     run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
+}
+
+/// The cause a running async job's stop carries at session close: the one
+/// the sync door's stop carries in the same state. A shutdown is
+/// `DaemonShutdown`; every other close (the client gone, or ending the
+/// session itself) is the client's, `ClientDisconnected`. A request during
+/// an exec is a sync-door violation an async job never meets.
+fn job_stop_cause(close_reason: &str) -> ExecStopCause {
+    if close_reason == "daemon_shutdown" {
+        ExecStopCause::DaemonShutdown
+    } else {
+        ExecStopCause::ClientDisconnected
+    }
 }
 
 /// After a sync door stopped its exec ([`await_watching_client`]): a gone
@@ -876,7 +891,7 @@ mod os_identity_tests {
 
 #[cfg(test)]
 mod end_after_exec_tests {
-    use super::end_after_exec;
+    use super::{CLOSE_REASON_SETUP_FAILED, end_after_exec, job_stop_cause};
     use proxenos_sandbox::ExecStopCause;
 
     /// The session close reasons a stopped sync exec writes are
@@ -896,6 +911,23 @@ mod end_after_exec_tests {
             let end = end_after_exec(cause, &mut reason);
             assert_eq!(end.is_some(), want.is_some(), "{cause:?}");
             assert_eq!(reason, want.unwrap_or("unset"), "{cause:?}");
+        }
+    }
+
+    /// owed/release-readiness/t13/11: a running async job is stopped with the
+    /// cause the sync door's stop would carry for the same close, so its
+    /// `sandbox.exec_failed` row agrees with `session.closed`.
+    #[test]
+    fn job_stop_causes_are_the_pinned_table() {
+        for (close_reason, want) in [
+            ("daemon_shutdown", ExecStopCause::DaemonShutdown),
+            ("client_disconnect", ExecStopCause::ClientDisconnected),
+            ("client_requested", ExecStopCause::ClientDisconnected),
+            ("attach_closed", ExecStopCause::ClientDisconnected),
+            ("ssh_closed", ExecStopCause::ClientDisconnected),
+            (CLOSE_REASON_SETUP_FAILED, ExecStopCause::ClientDisconnected),
+        ] {
+            assert_eq!(job_stop_cause(close_reason), want, "{close_reason}");
         }
     }
 }

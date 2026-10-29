@@ -230,11 +230,10 @@ impl JobRegistry {
     }
 
     /// Drop every job of `session` (called at session close, before the
-    /// session's revoke). A running job's stop fires with
-    /// [`ExecStopCause::ClientDisconnected`], as the sync door's does when
-    /// its client goes; the task finishes on its own and its eventual
-    /// [`Self::complete`] no-ops.
-    pub fn drop_session(&self, session: SessionId) {
+    /// session's revoke). A running job's stop fires with `cause`, the one
+    /// the sync door's stop would carry for the same close; the task
+    /// finishes on its own and its eventual [`Self::complete`] no-ops.
+    pub fn drop_session(&self, session: SessionId, cause: ExecStopCause) {
         let dropped = self
             .inner
             .lock()
@@ -246,7 +245,7 @@ impl JobRegistry {
             .flat_map(|jobs| jobs.rows.into_values())
             .filter_map(|row| row.stop)
         {
-            stop.stop(ExecStopCause::ClientDisconnected);
+            stop.stop(cause);
         }
     }
 }
@@ -369,7 +368,7 @@ mod tests {
         let reg = JobRegistry::new();
         let s = session();
         let id = reg.submit(s, "recipe_launch", None).unwrap();
-        reg.drop_session(s);
+        reg.drop_session(s, ExecStopCause::ClientDisconnected);
         assert!(reg.get(s, id).is_none());
         // The detached task's completion lands nowhere — and must not
         // resurrect the session's table.
@@ -398,7 +397,7 @@ mod tests {
         reg.submit(other, "recipe_launch", Some(elsewhere.clone()))
             .unwrap();
 
-        reg.drop_session(s);
+        reg.drop_session(s, ExecStopCause::ClientDisconnected);
         assert!(running.is_stopped());
         assert_eq!(running.stopped().await, ExecStopCause::ClientDisconnected);
         assert!(!finished.is_stopped(), "a finished job is left alone");

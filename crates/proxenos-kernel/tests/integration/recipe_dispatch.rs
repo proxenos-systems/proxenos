@@ -1092,3 +1092,48 @@ async fn an_async_launch_setup_command_stops_when_its_client_is_gone() {
     assert_eq!(live_session_caps(pool).await, 0);
     h.shutdown().await;
 }
+
+/// owed/release-readiness/t13/11, a shutdown: the async job's setup command is
+/// stopped with `DaemonShutdown`, the cause the sync door's stop carries,
+/// not as if its client had gone.
+#[tokio::test]
+async fn an_async_launch_setup_command_stops_with_daemon_shutdown_on_shutdown() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "shutdown-async-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    let hold = crate::recipe_launch::ExecHold::default();
+    fake.hold_next_exec(hold.clone());
+    conn.send(&submit_launch_frame(4, &cap, &recipe_id))
+        .await
+        .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the setup command started");
+
+    h.shutdown.cancel();
+    tokio::time::timeout(wait, hold.stopped.notified())
+        .await
+        .expect("the setup command's stop fired");
+    assert_eq!(
+        *hold.cause.lock().unwrap(),
+        Some(proxenos_sandbox::ExecStopCause::DaemonShutdown)
+    );
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    assert_eq!(
+        session_closed(pool).await.as_deref(),
+        Some("daemon_shutdown")
+    );
+    hold.release.notify_one();
+    drop(conn);
+    h.shutdown().await;
+}
