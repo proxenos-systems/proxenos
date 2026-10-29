@@ -4364,9 +4364,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.
-  Enforced by `ios/tools/assert-bounded-egress.sh` — **runbook-invoked, not
-  CI-covered** (CI's `ios` lane runs the app's tests, not this script; its
-  output belongs in the commit body of any `ios/` change). The subscribe-bind message is assembled
+  Enforced by `ios/tools/assert-bounded-egress.sh`, run on the real tree in
+  CI's `agent-hooks` job against the change's own base (a pull request's base
+  tip, a queue entry's base, a push's before-sha); a change to a signing path
+  passes only as an exact, commit-cited transition listed in the script
+  (`APPROVED_CHANGES`). The subscribe-bind message is assembled
   in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
   bounded exception to the stamping discipline above, admissible because the
   artifact is a challenge-response — nothing stamped, nothing persisted, no

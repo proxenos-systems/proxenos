@@ -15,14 +15,14 @@ five checks:
 4. one immutable entitlement origin per ring;
 5. product ids pinned per ring.
 
-No CI lane runs it on the real tree. CI's `agent-hooks` job runs only its mutation harness,
-`ios/tools/test-assert-bounded-egress.sh`, which exercises checks 4 and 5 on fixture repos. The
-script's own HONEST LIMIT paragraph gives the reason: check 3 needs a merge base, and a shallow
-checkout has none. `docs/architecture/invariants.md` states the same, "runbook-invoked, not
-CI-covered".
+Before this item's fix, no CI lane ran it on the real tree. CI's `agent-hooks` job ran only
+its mutation harness, `ios/tools/test-assert-bounded-egress.sh`, which exercised checks 4 and 5
+on fixture repos. The script's own HONEST LIMIT paragraph gave the reason: check 3 needs a
+merge base, and a shallow checkout has none. `docs/architecture/invariants.md` said the same,
+"runbook-invoked, not CI-covered".
 
-So a change to `ios/` that widens the app's egress fails nothing on the pull request: a second
-networked file, an ATS exception, a second origin, or an edit to a ceremony/signing file. It is
+So a change to `ios/` that widened the app's egress failed nothing on the pull request: a second
+networked file, an ATS exception, a second origin, or an edit to a ceremony/signing file. It was
 caught only if the author runs the script by hand and pastes its output into the commit body. The
 operator's 2026-10-26 ruling covers the W1–W3 phone builds by hand and owes this CI run.
 
@@ -51,9 +51,7 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
   It needs full history for the merge base, and has no path filter, since the run takes seconds.
   It reaches main's required `ci-gate` through `agent-hooks`. This is the shape the t9/23 builder
   was ruled to build (rr-t9-23-1, arbiter PROCEED, 2026-10-29).
-- **The beta → main merge's one expected check-3 FAIL** needs an answer before that PR can pass:
-  - an allow-list of exact, commit-cited signing-file transitions in the script;
-  - an exemption for that one PR;
-  - or an operator-applied label.
-
-  The operator rules (rr-t9-23-2).
+- **The beta → main merge's one expected check-3 FAIL** needed an answer before that PR could
+  pass. The options were an allow-list of exact, commit-cited signing-file transitions in the
+  script, an exemption for that one PR, or an operator-applied label. The operator ruled the
+  allow-list (rr-t9-23-2, 2026-10-29), and with it the invariants.md wording (rr-t9-23-3).

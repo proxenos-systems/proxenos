@@ -36,9 +36,10 @@ The trigger above fired: the re-root (release-readiness W3) and the
 cutover's attended windows make the phone + composer absence long, so the
 constant moved to 90 days in its own commit on `release-readiness/beta`,
 per the table below. It reaches `main` with the beta branch, as check 3's
-one enumerated expected FAIL (`ios/tools/assert-bounded-egress.sh`). A
-phone signs 90-day certs only from a build carrying the change, so the
-old-app fallback still mints 30. Nothing else moved: no verifier ceiling,
+one enumerated expected FAIL (`ios/tools/assert-bounded-egress.sh`), which
+the script's one `APPROVED_CHANGES` entry now passes
+(owed/release-readiness/t9/23). A phone signs 90-day certs only from a build
+carrying the change, so the old-app fallback still mints 30. Nothing else moved: no verifier ceiling,
 no composer flag, no approval-screen date (`future/0131`; T3 pass 1 adds
 the `not_after` line). This item stays **Open** until a 90-day ceremony is
 observed — the W2 test-mesh rehearsal — and the "What the ADR inherits"
@@ -63,7 +64,9 @@ if a deciding fact changes:
 - **Changing it is cheap when wanted.** `assert-bounded-egress.sh`'s
   byte-unchanged list is a merge-base tripwire proving a change that CLAIMS
   not to touch the signing paths did not — not a freeze; a deliberate
-  one-line edit is legitimate, its diff goes in the commit body, and nothing
+  one-line edit is legitimate, its diff goes in the commit body (and, since
+  owed/release-readiness/t9/23 runs the check in CI, its exact transition
+  goes in the script's `APPROVED_CHANGES`), and nothing
   on the wire or in the committed vectors moves. The cost is that there is no
   iOS CI lane: build, deploy to the device, and confirm the baseline line
   still reads the current epoch and member count. (Since 2026-10-08 CI's
