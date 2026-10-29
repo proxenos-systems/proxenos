@@ -770,16 +770,7 @@ impl NativeLinuxBackend {
                     let _ = std::fs::remove_dir_all(&bundle_path);
                     let _ = std::fs::remove_dir_all(&container_root);
                     let _ = std::fs::remove_dir_all(&control_socket_dir);
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
+                    self.forfeit_pending_handshake(sandbox_id).await;
                     return Err(err);
                 }
             };
@@ -826,16 +817,7 @@ impl NativeLinuxBackend {
             let _ = std::fs::remove_dir_all(&bundle_path);
             let _ = std::fs::remove_dir_all(&container_root);
             let _ = std::fs::remove_dir_all(&control_socket_dir);
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
+            self.forfeit_pending_handshake(sandbox_id).await;
             return Err(insert_err);
         }
 
@@ -1026,31 +1008,70 @@ impl NativeLinuxBackend {
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
         if let Err(e) = self.audit.append(event).await {
-            // future/0155: the caller never learns this id, so a sandbox left
-            // running here is unlisted to it. Unregister the egress entry
-            // first (a sandbox nobody holds must not keep its network), then
-            // `destroy()`'s own gated close. No terminal event is appended:
-            // the store just refused one, and there is no `sandbox.created`
-            // for it to close.
-            if let Some(egress) = &self.egress {
-                egress.unregister_sandbox_policy(sandbox_id).await;
-            }
-            if let Err(close) = self.close_with_stop(sandbox_id, Self::stop_container).await {
-                // Two shapes reach here: an Unconfirmed stop (nothing claimed:
-                // the sandbox stays ACTIVE for its supervisor and wall clock)
-                // or a row write that failed after the stop was observed (the
-                // sandbox is stopped; its row stays ACTIVE until reconcile).
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %close,
-                    "create: the sandbox.created append failed and the rollback did not close \
-                     the row; egress is unregistered (future/0155)"
-                );
-            }
-            return Err(SandboxError::Backend(format!("audit append: {e}")));
+            return Err(self
+                .roll_back_failed_append(sandbox_id, e, Self::stop_container)
+                .await);
         }
 
         Ok(record.sandbox)
+    }
+
+    /// future/0155: `create`'s rollback when its `sandbox.created` append
+    /// fails, after the active entry and supervisor exist. The caller never
+    /// learns this id, so a sandbox left running here is unlisted to it.
+    /// First, before any stop: unregister the egress entry (a sandbox nobody
+    /// holds must not keep its network) and forfeit the pending handshake,
+    /// so no hello from here on completes and no `CredentialEnv` is sent
+    /// (#773 review). A hello that took the nonce first keeps its channel,
+    /// and is sent its `CredentialEnv` only if it took the credentials first.
+    /// Then `destroy()`'s own gated close, as a [`CloseFor::CreateRollback`]:
+    /// an Unaddressable or Unconfirmed stop claims nothing and leaves the
+    /// sandbox ACTIVE with its entry for its supervisor and wall clock
+    /// (owed/release-readiness/t11/07). No terminal event is appended: the
+    /// store just refused one, and there is no `sandbox.created` for it to
+    /// close. Returns the error `create` returns. `stop` is injectable as in
+    /// [`Self::destroy_with_stop`]; production passes [`Self::stop_container`].
+    async fn roll_back_failed_append<F, Fut>(
+        &self,
+        sandbox_id: SandboxId,
+        audit_err: impl std::fmt::Display,
+        stop: F,
+    ) -> SandboxError
+    where
+        F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
+        Fut: std::future::Future<Output = StopEvidence>,
+    {
+        // Released here, ahead of the stop, on purpose: the close and its
+        // teardown release both again on some exits, and both are idempotent.
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let Err(close) = self
+            .close_with_stop(sandbox_id, CloseFor::CreateRollback, stop)
+            .await
+        else {
+            return SandboxError::Backend(format!("audit append: {audit_err}"));
+        };
+        // Two shapes reach here: an Unconfirmed or Unaddressable stop
+        // (nothing claimed: the sandbox stays ACTIVE with its entry, for its
+        // supervisor, its wall clock and destroy) or a row write that failed
+        // after the stop was observed (the sandbox is stopped; its row stays
+        // ACTIVE until reconcile).
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %close,
+            "create: the sandbox.created append failed and the rollback did not close \
+             the row; egress is unregistered (future/0155)"
+        );
+        // The caller never learns this id; say what may be left.
+        if self.active.read().await.contains_key(&sandbox_id) {
+            return SandboxError::Backend(format!(
+                "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
+                 stays active for its supervisor and wall clock"
+            ));
+        }
+        SandboxError::Backend(format!("audit append: {audit_err}"))
     }
 
     /// owed/release-readiness/t11/03: `create`'s rollback once the
@@ -1116,16 +1137,7 @@ impl NativeLinuxBackend {
             }
         };
         // The listener drops on return, so no handshake can spend these.
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         if !dead {
             return false;
         }
@@ -1150,6 +1162,24 @@ impl NativeLinuxBackend {
             return false;
         }
         true
+    }
+
+    /// Drop a sandbox's pending handshake nonce and credentials on a failed
+    /// create: no hello from then on completes and no `CredentialEnv` is sent
+    /// (#773 review). A hello that took the nonce first keeps its channel, and
+    /// is sent its `CredentialEnv` only if it took the credentials first. The
+    /// container tier holds only these two of the control host's pending maps.
+    async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// Run the libcontainer create + start sequence. Returns the
@@ -1303,7 +1333,10 @@ impl NativeLinuxBackend {
         F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
         Fut: std::future::Future<Output = StopEvidence>,
     {
-        if !self.close_with_stop(sandbox_id, stop).await? {
+        if !self
+            .close_with_stop(sandbox_id, CloseFor::Destroy, stop)
+            .await?
+        {
             return Ok(());
         }
 
@@ -1331,14 +1364,16 @@ impl NativeLinuxBackend {
     /// host-side state and write the terminal reason. `Ok(true)` = this call
     /// closed the row; `Ok(false)` = there was no entry (the supervisor or an
     /// earlier call closed it). `Err` is one of two shapes:
-    /// - **Unconfirmed** — nothing claimed or released, the row ACTIVE with
-    ///   its entry; a retry is the ordinary call;
+    /// - **Unconfirmed**, or **Unaddressable for a [`CloseFor::CreateRollback`]**
+    ///   — nothing claimed or released, the row ACTIVE with its entry; for a
+    ///   destroy, a retry is the ordinary call;
     /// - **claimed, released, row write failed** — the row stays ACTIVE with
     ///   NO entry, so a retry reads "no entry" and cannot close it; the next
     ///   start's reconcile does (future/0238).
     async fn close_with_stop<F, Fut>(
         &self,
         sandbox_id: SandboxId,
+        closer: CloseFor,
         stop: F,
     ) -> Result<bool, SandboxError>
     where
@@ -1389,7 +1424,7 @@ impl NativeLinuxBackend {
         }
         let terminal = match classify_destroy(init_pid, &evidence) {
             DestroyOutcome::Dead => TerminationReason::Killed { signal: 9 },
-            DestroyOutcome::Unaddressable => {
+            DestroyOutcome::Unaddressable if closer == CloseFor::Destroy => {
                 // The wall-clock arm reads the same evidence and keeps the row
                 // ACTIVE; a destroy is the operator's handle, and orphans it.
                 // INFO: the stop's WARN is the one WARN this outcome carries.
@@ -1399,6 +1434,23 @@ impl NativeLinuxBackend {
                     "destroy: nothing addressable; orphaning the row"
                 );
                 TerminationReason::Orphaned
+            }
+            DestroyOutcome::Unaddressable => {
+                // owed/release-readiness/t11/07: a rollback is nobody's
+                // request, so it reads nothing addressable as the wall-clock
+                // arm does and claims nothing (ruling rr-t11-03-5). INFO: the
+                // stop's WARN is the one WARN inside this close;
+                // `roll_back_failed_append` adds its own on the `Err`.
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    init_pid,
+                    "create: rollback found nothing addressable; the sandbox stays ACTIVE with \
+                     its entry"
+                );
+                return Err(SandboxError::Backend(format!(
+                    "create rollback found nothing addressable for sandbox {sandbox_id}; no kill \
+                     issued"
+                )));
             }
             DestroyOutcome::Unconfirmed { detail } => {
                 tracing::warn!(
@@ -1968,6 +2020,17 @@ pub(super) struct StopEvidence {
     /// `wait_for_death(init_pid, DESTROY_KILL_BOUND)` — the init was
     /// dead (or a zombie) within the bound, still alive, or unreadable.
     pub(super) init_dead: Result<bool, String>,
+}
+
+/// Who runs [`NativeLinuxBackend::close_with_stop`]. Only a destroy, the
+/// operator's handle, closes an Unaddressable sandbox `Orphaned`; `create`'s
+/// future/0155 rollback is nobody's request and keeps the row ACTIVE with its
+/// entry, as the wall-clock arm does (owed/release-readiness/t11/07, ruling
+/// rr-t11-03-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseFor {
+    Destroy,
+    CreateRollback,
 }
 
 /// The lifecycle ruling (future/0088, D2): what `destroy()` may record.
@@ -4809,7 +4872,7 @@ mod tests {
         .await;
 
         let closed = backend
-            .close_with_stop(sandbox_id, |_, _, _| {
+            .close_with_stop(sandbox_id, CloseFor::CreateRollback, |_, _, _| {
                 std::future::ready(container_kill_observed(true))
             })
             .await
@@ -4821,6 +4884,201 @@ mod tests {
         assert_eq!(
             terminal_event_kinds(&backend).await,
             vec!["sandbox.unexpected_termination".to_string()]
+        );
+    }
+
+    /// Nothing addressable: no libcontainer state, and the pid's cgroup is
+    /// not proved to be this sandbox's, so no kill was issued.
+    fn unaddressable() -> StopEvidence {
+        StopEvidence {
+            target: KillTarget::Unprovable,
+            kill: None,
+            init_dead: Ok(false),
+        }
+    }
+
+    /// Run `create`'s future/0155 rollback on a registered sandbox (with its
+    /// bundle and container-root dirs on disk) over `evidence`, recording
+    /// whether the pending nonce and credentials were still there when the
+    /// stop ran (`None`: the stop never ran).
+    async fn roll_back_failed_append_over(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        evidence: StopEvidence,
+    ) -> (SandboxError, Option<(bool, bool)>) {
+        for dir in [
+            backend.bundle_path(sandbox_id),
+            backend.container_root(sandbox_id),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let pending_at_stop = Arc::new(std::sync::Mutex::new(None));
+        let seen = Arc::clone(&pending_at_stop);
+        let nonces = Arc::clone(&backend.control.pending_nonces);
+        let credentials = Arc::clone(&backend.control.pending_credentials);
+        let err = backend
+            .roll_back_failed_append(sandbox_id, "refused", move |_, _, id| async move {
+                let pending = (
+                    nonces.read().await.contains_key(&id),
+                    credentials.read().await.contains_key(&id),
+                );
+                *seen.lock().unwrap() = Some(pending);
+                evidence
+            })
+            .await;
+        let pending = *pending_at_stop.lock().unwrap();
+        (err, pending)
+    }
+
+    /// owed/release-readiness/t11/07 + #773 review: a rollback that observes
+    /// no death claims nothing. The ACTIVE entry stays (the supervisor, the
+    /// wall clock and destroy still reach the sandbox; the entry is the
+    /// difference from t11/08's entry-less row), the row stays ACTIVE and both
+    /// dirs stay; egress is unregistered and the pending handshake forfeited
+    /// BEFORE the stop; no terminal event; the caller is told the sandbox may
+    /// still be running.
+    async fn assert_kept_for_its_supervisor(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        err: &SandboxError,
+        pending_at_stop: Option<(bool, bool)>,
+    ) {
+        assert!(
+            err.to_string().contains(&format!(
+                "audit append: refused; sandbox {sandbox_id} may still be running"
+            )),
+            "{err}"
+        );
+        assert_eq!(
+            pending_at_stop,
+            Some((false, false)),
+            "the stop must run with the nonce and credentials already forfeited"
+        );
+        assert!(
+            backend.active.read().await.contains_key(&sandbox_id),
+            "the entry stays for the supervisor, the wall clock and destroy"
+        );
+        assert_eq!(row_reason(backend, sandbox_id).await, None, "row ACTIVE");
+        for dir in [
+            backend.bundle_path(sandbox_id),
+            backend.container_root(sandbox_id),
+        ] {
+            assert!(dir.exists(), "{} was removed", dir.display());
+        }
+        assert!(
+            !backend
+                .egress
+                .as_ref()
+                .expect("fixture wires an egress proxy")
+                .is_registered(sandbox_id)
+                .await,
+            "a sandbox nobody holds keeps no network"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending nonce was kept"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending credentials were kept"
+        );
+        assert!(terminal_event_kinds(backend).await.is_empty());
+    }
+
+    /// owed/release-readiness/t11/07: nothing addressable is not a death, and
+    /// this rollback is nobody's request — it keeps the sandbox for its
+    /// supervisor (the wall-clock arm's reading), never destroy's `Orphaned`.
+    #[tokio::test]
+    async fn an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        let (err, pending_at_stop) =
+            roll_back_failed_append_over(&backend, sandbox_id, unaddressable()).await;
+
+        assert_kept_for_its_supervisor(&backend, sandbox_id, &err, pending_at_stop).await;
+    }
+
+    /// future/0155 + #773 review: an Unconfirmed rollback stop keeps the
+    /// sandbox the same way, its pending handshake forfeited before the stop.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_keeps_the_sandbox_for_its_supervisor() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        let (err, pending_at_stop) =
+            roll_back_failed_append_over(&backend, sandbox_id, container_kill_observed(false))
+                .await;
+
+        assert_kept_for_its_supervisor(&backend, sandbox_id, &err, pending_at_stop).await;
+    }
+
+    /// future/0155: an observed death closes the row `Killed { 9 }` with no
+    /// terminal event, and the caller reads the bare audit error.
+    #[tokio::test]
+    async fn an_observed_create_rollback_closes_the_row_and_says_only_the_audit_error() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        let (err, _) =
+            roll_back_failed_append_over(&backend, sandbox_id, container_kill_observed(true)).await;
+
+        assert_eq!(err.to_string(), "backend error: audit append: refused");
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert!(!backend.active.read().await.contains_key(&sandbox_id));
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+    }
+
+    /// owed/release-readiness/t11/07: the same evidence through an operator
+    /// destroy still orphans — the row `Orphaned`, the entry and both dirs
+    /// gone, `sandbox.destroyed` appended (destroy is byte-unchanged).
+    #[tokio::test]
+    async fn an_unaddressable_destroy_still_orphans_beside_the_rollback() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let dirs = [
+            backend.bundle_path(sandbox_id),
+            backend.container_root(sandbox_id),
+        ];
+        for dir in &dirs {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        backend
+            .destroy_with_stop(pass, sandbox_id, "op".into(), |_, _, _| {
+                std::future::ready(unaddressable())
+            })
+            .await
+            .expect("an unaddressable destroy orphans and returns Ok");
+
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Orphaned)
+        );
+        assert!(!backend.active.read().await.contains_key(&sandbox_id));
+        for dir in &dirs {
+            assert!(!dir.exists(), "{} was kept", dir.display());
+        }
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.destroyed".to_string()]
         );
     }
 

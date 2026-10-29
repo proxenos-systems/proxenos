@@ -49,12 +49,16 @@ Each backend's gated close moved out of `destroy()` into one private method
 (`NativeLinuxBackend::close_with_stop`, `FirecrackerBackend::close_vm`);
 `destroy()` calls it and then appends `sandbox.destroyed` as before.
 `create`'s append-error arm unregisters the egress entry, runs that close with
-the production stop (Dead ⇒ `Killed { 9 }`, Unaddressable ⇒ `Orphaned`,
+the production stop (Dead ⇒ `Killed { 9 }`; Unaddressable, an outcome only
+native Linux has ⇒ since 2026-10-29 the row stays ACTIVE with its entry,
+`owed/release-readiness/t11/07`, and `Orphaned` before;
 Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id; a row write
 that fails after the stop was observed leaves the sandbox stopped, its pid
 and state released, and the row ACTIVE until the next start's reconcile
 orphans it, with the same WARN), appends no
-audit event itself, and returns the original audit error, so `recipe_launch` still
+audit event itself, and returns the original audit error (on native Linux since
+2026-10-29, with a suffix naming the sandbox while its entry survives,
+t11/07), so `recipe_launch` still
 revokes its pre-issues. Firecracker keeps its identity check before claiming
 and its reap outside the gate. Ruling P3 (arbiter, operator `away`) is listed
 for the operator's veto. The operator ruled on 2026-10-12 that a rollback
@@ -64,6 +68,16 @@ append (the supervisor wins the gate; the close reads no entry), and an
 Unconfirmed rollback whose sandbox the supervisor later observes die (or
 Firecracker's "VMM already reaped" arm). Each appends
 `sandbox.unexpected_termination` for a sandbox with no `sandbox.created`.
+Since 2026-10-29 (`owed/release-readiness/t11/07`) a native-Linux
+Unaddressable rollback is a third: its kept entry is closed later by the
+supervisor or the wall-clock arm (`sandbox.unexpected_termination`) or by an
+operator destroy (`sandbox.destroyed`), again with no `sandbox.created`.
+On native Linux the arm's body is `roll_back_failed_append` (2026-10-29, #773):
+before the stop it unregisters the egress entry and forfeits the pending
+handshake (nonce and credentials), so a hello after that cannot complete; a
+hello that took the nonce earlier keeps its channel
+(`owed/release-readiness/t11/10`). The AVF and HCS arms still owed here
+should forfeit the same way, before their stop.
 
 Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 (hermetic fake VMM: `Err`, VMM dead and reaped, row closed,
