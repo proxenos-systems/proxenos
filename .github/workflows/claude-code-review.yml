@@ -361,10 +361,11 @@ jobs:
       # is a depth-1 fetch of the branch's tip into a throwaway repository
       # under $RUNNER_TEMP, so it adds no `shallow` boundary at the default
       # branch's tip (the checkout's own depth is unchanged) and writes
-      # nothing under the checkout's .git/; the job token rides in a header passed through the environment, never
-      # argv or a config file. Only a regular file is written, as the blob
-      # itself (`git cat-file`: no attributes, the index left alone); a
-      # symlink, gitlink or tree there fails the step, as a failed fetch does.
+      # nothing under the checkout's .git/; the job token rides in a header
+      # passed through the environment, never argv or a config file. Only a
+      # regular file is written, as the blob itself (`git cat-file`: no
+      # attributes, the index left alone); a symlink, gitlink or tree there
+      # fails the step, as a failed fetch does.
       # The root CLAUDE.md, CLAUDE.local.md and .claude/ the session loads are
       # the action's: after this step it deletes each of its SENSITIVE_PATHS
       # and checks it out from the default branch (agent mode's base on an

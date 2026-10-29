@@ -351,11 +351,12 @@ links here rather than carrying the detail inline.
   a shape once markdown is stripped: the check strips every `*`, `` ` ``
   and `~`, every link destination, reference label, definition line and
   bracket (adjacent links show as one run), decodes named entities and
-  drops invisible format characters (Unicode Cf and U+034F), then reads
-  that text as is, with every `_` removed (`sk-_ant_-…`), and with each
-  `_` run collapsed (`_ghp_\_…` shows `ghp_…`). It strips rather than
-  pairs, because pairing by hand let `**s*k***-ant-…`, which GitHub shows
-  whole, through.
+  drops invisible format characters (Unicode Cf, U+034F and the variation
+  selectors), then reads that text as is, and again with the link syntax
+  kept (an undefined label or a stray `](…)` is shown), each with every
+  `_` removed (`sk-_ant_-…`) and with each `_` run collapsed (`_ghp_\_…`
+  shows `ghp_…`). It strips rather than pairs, because pairing by hand let
+  `**s*k***-ant-…`, which GitHub shows whole, through.
   `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
   accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
   own renderer. Part of the guarantee is

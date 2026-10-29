@@ -628,20 +628,26 @@ def alnum(s):
 
 # A link's destination, a reference label and a definition line are not
 # shown: GitHub shows only the link text, so adjacent links read as one run.
-LINK_DEST = re.compile(r"\]\([^)]*\)|\]\[[^\]]*\]")
+# A destination may hold balanced parentheses, one level deep: `](a(b))`.
+LINK_DEST = re.compile(r"\]\((?:[^()]|\([^()]*\))*\)|\]\[[^\]]*\]")
 LINK_DEF = re.compile(r"(?m)^ {0,3}\[[^\]]+\]:.*$")
-# U+034F (combining grapheme joiner) is Mn, not Cf, but shows nothing either.
-INVISIBLE_EXTRA = {"\u034f"}
+# U+034F (combining grapheme joiner) and the variation selectors are Mn, not
+# Cf, but show nothing either.
+INVISIBLE_EXTRA = ({"\u034f", "\u180b", "\u180c", "\u180d", "\u180f"}
+                   | {chr(c) for c in range(0xFE00, 0xFE10)} | {chr(c) for c in range(0xE0100, 0xE01F0)})
 
 
-def rendered(s):
+def rendered(s, links=True):
     """An over-approximation of what GitHub shows of `s`: backslash escapes
     and HTML tags gone; every `*`, `` ` `` and `~` gone, paired as emphasis
     or not; link destinations, reference labels, definition lines and every
     `[` and `]` gone; then entities decoded, named ones included
     (`&ZeroWidthSpace;`), and every invisible format character (Unicode Cf,
-    and U+034F) gone. Only the check reads this text, never a post, so
-    decoding here cannot undo the sanitizer's `<!--` escape.
+    U+034F and the variation selectors) gone. With `links` false the link
+    syntax is kept: a `][label]` with no definition, a `](…)` with no `[`
+    and a definition-shaped line inside a paragraph are shown, so
+    holds_credential reads both views. Only the check reads this text, never
+    a post, so decoding here cannot undo the sanitizer's `<!--` escape.
 
     It over-strips on purpose: a glob's lone `*` goes too, so a review that
     writes `` `sk-ant-oat*`-prefixed `` reads as the shape
@@ -652,7 +658,8 @@ def rendered(s):
     more views (holds_credential), never here: `github_pat_` needs its own
     underscores."""
     s = re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
-    s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
+    if links:
+        s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
     return "".join(c for c in html.unescape(s) if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
 
 
@@ -672,13 +679,14 @@ def holds_credential(result, *tokens):
             pieces |= {body[i:i + TOKEN_WINDOW] for i in range(len(body) - TOKEN_WINDOW + 1)}
     for t in texts:
         u = unwrap(t)
-        r = rendered(u)
         # The `_`-stripped view catches `_` emphasis splitting a shape
         # (`sk-_ant_-…` shows `sk-ant-…`); the `*`-only view keeps a
         # `github_pat_` token that `*` also split; the `_`-collapsed view
         # catches emphasis on a prefix split at the token's own `_`
         # (`_ghp_\_…` shows `ghp_…`, which the `*`-only view reads `ghp__`).
-        views = (t, u, r, r.replace("_", ""), re.sub(r"_+", "_", r))
+        views = [t, u]
+        for r in (rendered(u), rendered(u, links=False)):
+            views += [r, r.replace("_", ""), re.sub(r"_+", "_", r)]
         if any(CREDENTIAL.search(v) for v in views):
             return True
         # The window reads letters and digits only, so the `_` views add

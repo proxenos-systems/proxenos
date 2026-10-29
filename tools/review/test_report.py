@@ -694,10 +694,17 @@ class Credentials(unittest.TestCase):
             self.assertTrue(all(len(report.alnum(c)) < report.TOKEN_WINDOW for c in chunks))
             self.assertTrue(report.holds_credential(f"Summary: {form}", token), form)
 
+    def test_link_syntax_github_shows_is_still_read(self):
+        # An undefined `][label]`, a `](…)` with no `[`, a definition-shaped
+        # line inside a paragraph and a destination with nested parentheses.
+        for form in ("[x][s*k*-ant-oat01-cutcutcut]", "](s*k*-ant-oat01-cutcutcut)",
+                     "para\n[a]: s*k*-ant-oat01-cutcutcut", "[sk-ant-oat](a(b))[01-cutcutcut](a)"):
+            self.assertTrue(report.holds_credential(f"Summary: {form}"), form)
+
     def test_an_invisible_character_or_named_entity_split_is_withheld(self):
         # GitHub shows nothing for these, so the token reads whole.
         for mark in ("&ZeroWidthSpace;", "&zwj;", "&shy;", "&lrm;", "\u200e", "\u200f", "\u2060", "\u2061",
-                     "\u2062", "\u2063", "\u2064", "\u034f", "\u061c", "\u180e"):
+                     "\u2062", "\u2063", "\u2064", "\u034f", "\u061c", "\u180e", "\ufe0f", "\U000e0100"):
             for form in (f"sk-ant-oat01{mark}-cutcut", f"gh{mark}p_" + "a" * 36):
                 self.assertTrue(report.holds_credential(f"Summary: {form}."), repr(form))
         token = self.TOKEN

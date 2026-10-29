@@ -270,7 +270,7 @@ def pin(tmp, work, script):
     # inside its own tree (written as a link, the PR's working tree would
     # answer it), a directory, or a gitlink. The step must refuse each and
     # write nothing. A local bare remote stands in for GitHub.
-    refused = {}
+    accepted = {}
     for kind in ("symlink", "tree", "gitlink"):
         seed, remote, other = (os.path.join(tmp, f"{d}-{kind}") for d in ("seed", "remote", "work"))
         for d in (seed, other):
@@ -301,8 +301,8 @@ def pin(tmp, work, script):
                             env=dict(GIT_ENV, GH_TOKEN="unused", REPO="o/r", SERVER_URL=f"file://{remote}",
                                      DEFAULT_BRANCH="main", RUNNER_TEMP=temp))
         if r6.returncode == 0 or "not a regular file" not in r6.stdout or os.path.lexists(os.path.join(other, "AGENTS.md")):
-            refused[kind] = f"rc={r6.returncode}: {(r6.stdout + r6.stderr).strip()[-160:]}"
-    p6 = not refused
+            accepted[kind] = f"rc={r6.returncode}: {(r6.stdout + r6.stderr).strip()[-160:]}"
+    p6 = not accepted
     return [
         ("P1", not left, "every instruction file the PR planted is gone" + (f" (left: {', '.join(left)})" if left else "")),
         ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")) and not touched,
@@ -314,7 +314,7 @@ def pin(tmp, work, script):
          + ("" if want or fetched not in heads else f" (absent on {branch})")
          + ("" if p4 or fetched not in heads else f" (want {want}, have {have})")),
         ("P6", p6, "an AGENTS.md on the default branch that is a symlink, tree or gitlink fails the step, "
-         "nothing written" + "".join(f" ({k} accepted, {v})" for k, v in refused.items())),
+         "nothing written" + "".join(f" ({k} accepted, {v})" for k, v in accepted.items())),
     ]
 
 
