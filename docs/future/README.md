@@ -675,7 +675,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0321: unfiled -->
 
-<!-- future/0322: unfiled -->
+**[0322](./0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md)** a Windows `ssh.exe` (Win32-OpenSSH) never exits after its session ends when its stdout is a pipe; first seen through `proxenos-ssh dial` — Open · defect · moderate. Not blocking. A Windows script that runs a short command over a `.mesh` alias (or any host) hangs when ssh.exe's stdout is a pipe, and large outputs stall even to a file. The defect is in Win32-OpenSSH's client, not in proxenos; stdout to a file is a partial workaround.
 
 <!-- future/0323: unfiled -->
 
