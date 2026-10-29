@@ -316,10 +316,99 @@ links here rather than carrying the detail inline.
   write to `$GITHUB_ENV` is code execution in later steps) and `blame
   --contents` (an arbitrary read), which the CLI's own vetting refuses when
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
-  `/proc/self/environ`, the OAuth token included. Part of the guarantee is
+  `/proc/self/environ`, the OAuth token included; and never let the PR's
+  instruction files reach the session. The action restores only its ROOT
+  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and a
+  few more), but Claude Code also loads nested `CLAUDE.md`,
+  `CLAUDE.local.md` and `.claude/` as memory, `AGENTS.md` is left as the PR
+  wrote it, and an instruction file's `@path` imports load at startup,
+  outside the Read scope and past the `.git/` deny — `@.git/config` (the
+  remote URL carries the job token) or `@/proc/self/environ` (the OAuth
+  token), with a request to echo it into the posted final message. Whether
+  headless mode follows an import from outside the project is unverified;
+  the fix does not depend on it. A step before the session deletes every
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
+  at any depth (outside `.git/`, never following a link) and puts back the
+  default branch's root `AGENTS.md`, which the action never touches, from a
+  fetch of its tip into a throwaway repository (the checkout's `.git/` is
+  never written), and only as a regular file: a symlink, a tree or a
+  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  loads are the action's: after the step, it deletes each of its paths and
+  checks it out from the default branch (agent mode's base on an
+  `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
+  modes/agent at the pin), and the probe's P5 reads that code at the pin so
+  a bump that changes it fails. The step runs before the action,
+  whose `.claude-pr/` snapshot of its root paths would otherwise hold the
+  PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
+  from the pinned diff, which comes from commits, not the working tree. The
+  pin step is the control. Behind it, a backstop: the Report step withholds
+  a review whose final message holds the OAuth token (passed to report.py
+  only, for the comparison) or the job token as any 24 of its letters and
+  digits in a row, or a `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape
+  with a body after the prefix — no findings posted, a "withheld" status,
+  the step red. A token chunked shorter than that or encoded passes it.
+  Its cost: a review that quotes a fixture token from the diff (this
+  repository's credential tests carry `sk-ant-api03-…` ones) is withheld
+  too; one that only names a prefix is not, unless a glob makes it read as
+  a shape once markdown is stripped: the check strips every `*`, `` ` ``
+  and `~`, every link destination, reference label, definition line and
+  bracket (adjacent links show as one run), decodes named entities and
+  drops invisible format characters (Unicode Cf, U+034F and the variation
+  selectors), then reads that text as is, and again with the link syntax
+  kept (an undefined label or a stray `](…)` is shown), each with every
+  `_` removed (`sk-_ant_-…`) and with each `_` run collapsed (`_ghp_\_…`
+  shows `ghp_…`). It strips rather than pairs, because pairing by hand let
+  `**s*k***-ant-…`, which GitHub shows whole, through.
+  `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
+  accepted (operator, 2026-10-28). Three known gaps, recorded by the
+  maintainer's ruling on #770 (2026-10-28); each regex fix tried in that
+  round regressed other inputs, so the check is frozen at d2e1bcb8 and each
+  gap is pinned by a test that asserts the posted behaviour by name
+  (`test_known_residual_…`):
+  (1) a real link inside a span that is not a link
+  (`[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, or the same inside
+  `][…]`) is posted, though GitHub shows the inner links' text as one run;
+  (2) a destination with parentheses nested two or more deep
+  (`[sk-ant-oat](a(b(c)))[01-cutcutcut](a)`) is not stripped, so adjacent
+  links that GitHub joins are posted; (3) an image's `!` survives the
+  stripped view, so a shape split by an image (`sk-ant-oat01![](a)-cut…`)
+  is posted, though a known token split that way is still caught by the
+  24-character window.
+  **What the output check is, and is not** (operator, 2026-10-29): a
+  backstop for accidental leaks — a credential posted verbatim or naively
+  split, and the OAuth and job tokens as any 24 of their letters and digits
+  in a row. It does not stop deliberate exfiltration: a session holding a
+  token can base64 it, spell it out or spread it over several comments, and
+  no output filter, however faithfully it models the page, catches that.
+  The boundary is access control: the `--allowedTools` list and its scoped
+  Read/Grep/Glob; the `Read(./.git/**)` deny and the `git config`/`remote`/
+  `ls-remote`/`var` denies; `persist-credentials: false`; the job's minimal
+  permissions; hooks disabled; the instruction-file pin step; a Report step
+  that runs only the default branch's `report.py`, deterministically; and
+  `probe-permissions.py` on every action-pin bump. Findings 1–3 above and
+  the `` `sk-ant-oat*` `` false withhold stay as accepted limits of the
+  backstop. **A GitHub-renderer check was built and shelved** on 2026-10-29:
+  it rendered every postable body through `POST /markdown` and read the
+  visible text, with an element allow-list. Each pre-check round found a
+  new display class it misread (titles, `<ruby>`/`<rp>`/`<rt>`,
+  bidirectional reordering, `<details>` ordering), and even a perfect
+  renderer cannot stop encoding, so it bought little against the threat it
+  was for. It is kept, unpushed, on the local branch `ci/review-gfm-api` at
+  `8fdaee12`. **Planned: split the review job in two.** A model job whose
+  token is read-only (`contents: read`, `pull-requests: read`), and a
+  deterministic posting job that alone holds `pull-requests: write` and
+  runs `report.py` on the first job's uploaded record; then a token the
+  model somehow obtains can post or change nothing. To verify first: how
+  claude-code-action's `github_token` input and its credential handling
+  (the origin-URL token, `gh` in the session) behave with a read-only
+  token; what the session still needs (`gh pr diff`/`gh pr view` read
+  only); how the record crosses jobs (an artifact, read as data); and how
+  `probe-permissions.py` adapts to two jobs' permissions.
+  Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
-  exact CLI version (about a cent on Haiku), and ci.yml's `review-probe` lane
+  exact CLI version (about a cent on Haiku), runs the workflow's own pin step
+  on a planted fixture first, and ci.yml's `review-probe` lane
   runs it on every PR that touches the review workflow, `tools/review/`, or
   the `.claude/` settings and skills and `.mcp.json` the action restores into
   a review — so a pin bump cannot land unprobed. Against the allow-list #533
@@ -341,9 +430,14 @@ links here rather than carrying the detail inline.
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
   **Diagnosing a failed review**: the status comment says "incomplete" (the
-  session concluded but never read some files' diffs — it names them) or
-  "did not complete", links the run, and carries the session's final
-  message when there is one; the Claude step's log has any error. A `max` or
+  session concluded but never read some files' diffs — it names them),
+  "did not complete", or "withheld" (the final message held the OAuth or
+  job token or a credential shape, so nothing of it was posted: read the
+  PR's instruction files at every depth and the run by hand before another
+  `/review`, since this is what an injection that worked looks like, and a
+  quoted fixture token is the benign case), links the run, and carries the
+  session's final message when there is one (never when withheld); the
+  Claude step's log has any error. A `max` or
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
   log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
