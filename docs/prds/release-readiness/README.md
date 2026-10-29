@@ -580,7 +580,10 @@ pinned its issuer.
   edit to the check is proven to still fail on an injected violation, exit
   codes both directions in the commit body.
 - **A cheap Linux CI lane** runs ONLY checks 4 and 5 and the harness, on
-  fixture trees. Check 3 diffs the SIGNING_FILES against
+  fixture trees. (As built, 2026-10-29, owed/release-readiness/t9/23: CI's
+  `agent-hooks` job also runs the whole script on the real tree against the
+  event's own base, and the one expected FAIL passes through the script's
+  `APPROVED_CHANGES`.) Check 3 diffs the SIGNING_FILES against
   `git merge-base HEAD main` (`:200-211`); on a shallow checkout, or on a
   branch carrying 0130, it would read FAIL forever. Sub-PRs into
   `release-readiness/beta-2` run the script with that branch as its base
@@ -1224,7 +1227,10 @@ NOT PROVEN.
   variant; the real-money arm at T12.
 - **The integration branch reads permanently red on check 3.** Bound: the CI
   lane runs only checks 4 and 5 on fixtures; sub-PRs pass their base
-  explicitly; one enumerated expected-FAIL list at the merge to main.
+  explicitly; one enumerated expected-FAIL list at the merge to main. (As
+  built, 2026-10-29, owed/release-readiness/t9/23: the real-tree CI run
+  compares each change against its own base, and the list is the script's
+  `APPROVED_CHANGES`.)
 - **A Team-ID change invalidates the Touch ID enrollment.** The gortyn/6.0
   spike measured one domain-state hash across ad-hoc and Developer ID
   signings of the bare helper, but the DMG ↔ selfhost direction read

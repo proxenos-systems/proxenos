@@ -92,6 +92,8 @@ SIGNING_FILES=(
 # that new blob at that path;
 # any other byte still FAILs, and a listed pair whose base blob is gone simply
 # never matches again. Adding an entry is reviewed like editing SIGNING_FILES.
+# A deletion cannot be listed (there is no new blob to hold): removing a
+# signing file means editing SIGNING_FILES, reviewed the same way.
 # A ruled edit lands as two commits: the edit, then its entry (a commit cannot
 # cite itself). It needs one entry per base it is compared against: the
 # sub-PR's base, and later main's blob if that differs at the beta -> main
@@ -260,7 +262,9 @@ else
     to="none"
     [ ! -f "$f" ] || to="$(git hash-object "$f")"
     held_by=""
-    for entry in "${APPROVED_CHANGES[@]}"; do
+    # The ${…+…} form: macOS's /bin/bash 3.2 calls an empty array unbound
+    # under set -u.
+    for entry in ${APPROVED_CHANGES[@]+"${APPROVED_CHANGES[@]}"}; do
       read -r a_path a_from a_to a_commit a_extra <<<"$entry"
       [ "$a_path" = "$f" ] && [ "$a_from" = "$from" ] && [ "$a_to" = "$to" ] && [ -z "$a_extra" ] \
         && [[ $a_commit =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$a_commit^{commit}" 2>/dev/null \

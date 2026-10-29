@@ -2958,8 +2958,8 @@ jobs:
     # And ios/tools/test-assert-bounded-egress.sh: the phone's egress tripwire
     # prints the same PASS whether or not its ring checks can still fire
     # (audit finding P23), so their mutation harness runs here, on fixture
-    # repos. The tripwire itself runs on the real tree, before that harness,
-    # against the event's own base (owed/release-readiness/t9/23): its check 3
+    # repos. The tripwire itself runs on the real tree, as the job's first
+    # step, against the event's own base (owed/release-readiness/t9/23): its check 3
     # diffs the signing files against a merge base, which is why the checkout
     # below carries full history, and passes a changed one only as an exact
     # transition listed in the script's APPROVED_CHANGES. (On a main push,
@@ -2971,6 +2971,40 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0 # the real-tree bounded-egress run needs a merge base
+      - name: bounded-egress on the real tree (ios/tools/assert-bounded-egress.sh, against the event's base)
+        # The base per event is scripts/ci-change-filter.sh's table: a pull
+        # request's merge checkout diffs against its first parent (the base
+        # tip it was merged onto, exact even after the base branch moves); a
+        # queue entry against merge_group.base_sha; a push against the
+        # before-sha. Unlike that filter, a base this step cannot resolve
+        # FAILS: a skipped tripwire is the silent pass this step removes.
+        # It is the job's FIRST step, so no unrelated failing step can skip
+        # it. Behind the harness it was skipped in the #776 splice run: the
+        # harness's fixtures copy the working tree, so a real-tree violation
+        # of checks 1, 2, 4 or 5 fails the harness too. (Check 3 passes there,
+        # since each fixture is its own base.)
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request)
+              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] \
+                || { echo "::error::HEAD is not the pull request's 2-parent merge checkout"; exit 1; }
+              base="$(git rev-parse HEAD^1)" ;;
+            merge_group) base="$BASE_SHA" ;;
+            push) base="$BEFORE" ;;
+            *) echo "::error::no bounded-egress base for event $EVENT"; exit 1 ;;
+          esac
+          case "$base" in
+            '' | 0000000000000000000000000000000000000000)
+              echo "::error::no bounded-egress base for $EVENT"; exit 1 ;;
+          esac
+          git rev-parse -q --verify "$base^{commit}" >/dev/null \
+            || git fetch -q --no-tags origin "$base"
+          bash ios/tools/assert-bounded-egress.sh "$base"
       - name: prose-grep-warn self-test
         run: python3 .claude/hooks/prose-grep-warn.py --test
       - name: git-destructive-guard self-test
@@ -3021,38 +3055,6 @@ jobs:
         run: python3 -I scripts/check-action-pins.py --test
       - name: action pins (every uses under .github/ is SHA-pinned)
         run: python3 -I scripts/check-action-pins.py
-      - name: bounded-egress on the real tree (ios/tools/assert-bounded-egress.sh, against the event's base)
-        # The base per event is scripts/ci-change-filter.sh's table: a pull
-        # request's merge checkout diffs against its first parent (the base
-        # tip it was merged onto, exact even after the base branch moves); a
-        # queue entry against merge_group.base_sha; a push against the
-        # before-sha. Unlike that filter, a base this step cannot resolve
-        # FAILS: a skipped tripwire is the silent pass this step removes.
-        # It runs BEFORE the harness: the harness's fixtures copy the working
-        # tree, so a real-tree violation fails the harness too, and if this
-        # step ran second it would be skipped behind it (the #776 splice run).
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-          case "$EVENT" in
-            pull_request)
-              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] \
-                || { echo "::error::HEAD is not the pull request's 2-parent merge checkout"; exit 1; }
-              base="$(git rev-parse HEAD^1)" ;;
-            merge_group) base="$BASE_SHA" ;;
-            push) base="$BEFORE" ;;
-            *) echo "::error::no bounded-egress base for event $EVENT"; exit 1 ;;
-          esac
-          case "$base" in
-            '' | 0000000000000000000000000000000000000000)
-              echo "::error::no bounded-egress base for $EVENT"; exit 1 ;;
-          esac
-          git rev-parse -q --verify "$base^{commit}" >/dev/null \
-            || git fetch -q --no-tags origin "$base"
-          bash ios/tools/assert-bounded-egress.sh "$base"
       - name: bounded-egress mutation harness (ios/tools/test-assert-bounded-egress.sh)
         run: bash ios/tools/test-assert-bounded-egress.sh
       - name: private-address check self-test (scripts/check-private-addresses.py)

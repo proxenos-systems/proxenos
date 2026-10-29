@@ -364,7 +364,9 @@ entry and its expiry, never automatic.
   recorded in `T8.8a.jsonl`; B8's local bounded-egress assertion and its
   discriminating splice are clause 3, recorded in `T8.8b.jsonl`.
   `assert-bounded-egress.sh` is runbook-invoked, not run by iOS CI
-  (`invariants.md`, Root's egress rule). Each session collects on its OWN
+  (`invariants.md`, Root's egress rule). (As built, 2026-10-29,
+  owed/release-readiness/t9/23: CI's `agent-hooks` job now runs it on the real
+  tree; B8's local run stays that session's own clause-3 evidence.) Each session collects on its OWN
   CI-accepted head and registers its own close block, so neither inherits
   proof from the other's earlier or independently built tree.
 - **The plumbing** (`tools/evidence/README.md` is the contract). The
