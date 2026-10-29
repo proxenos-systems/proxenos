@@ -23,10 +23,11 @@ So a guest whose create was reported failed can still complete its
 handshake. It is then sent its `CredentialEnv` and `SshClientFiles` frames,
 and the channel is exposed to `exec_in`.
 
-#773 closed the same shape on native Linux. There, both of
-`close_with_stop`'s no-claim exits for a create rollback (Unconfirmed and
-Unaddressable) drop the pending nonce and credentials, the two maps the
-container tier uses. That mirrors `roll_back_unsupervised`.
+#773 closed the same shape on native Linux. Its future/0155 rollback
+(`roll_back_failed_append`) drops the pending nonce and credentials, the two
+maps the container tier uses, BEFORE the stop. Dropping them after the stop
+would leave the stop's ≤5 s observation window open to a hello (#773's
+delta review).
 
 ## Bounds
 
@@ -44,7 +45,7 @@ container tier uses. That mirrors `roll_back_unsupervised`.
 
 ## Candidate fixes
 
-- In `create`'s future/0155 arm, or in `close_vm` for that caller, drop the
-  VM's four pending maps on the Unconfirmed exit. That is native Linux's
-  shape, extended to the two VM-only maps.
+- In `create`'s future/0155 arm, drop the VM's four pending maps before
+  `close_vm` runs. That is native Linux's shape, extended to the two VM-only
+  maps.
 - Or record the residual in future/0155's as-built.
