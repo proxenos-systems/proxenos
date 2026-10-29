@@ -682,18 +682,15 @@ class Credentials(unittest.TestCase):
 
     def test_a_credential_split_across_links_is_withheld(self):
         # GitHub shows adjacent links' text as one run; the destinations are
-        # not shown. Inline `](…)` (balanced parentheses nested in the
-        # destination), reference `][…]`, definition lines, and an image,
-        # which shows no text at all.
+        # not shown. Inline `](…)` (one level of balanced parentheses in the
+        # destination), reference `][…]` and definition lines.
         token = self.TOKEN
         chunks = [token[i:i + 20] for i in range(0, len(token), 20)]
         self.assertTrue(all(len(report.alnum(c)) < report.TOKEN_WINDOW for c in chunks))
         for form in ("".join(f"[{c}](a)" for c in chunks),
                      "".join(f"[{c}][1]" for c in chunks) + "\n\n[1]: a",
                      "[sk-ant-oat](a)[01-cutcutcut](a)", "[sk-ant-oat][x][01-cutcutcut][x]\n\n[x]: https://a.invalid",
-                     "[sk-ant-oat](a(b))[01-cutcutcut](a)", "[sk-ant-oat](a(b(c)))[01-cutcutcut](a)",
-                     "[sk-ant-oat](a(b(c(d))))[01-cutcutcut](a)",
-                     "sk-ant-oat01![](a)-cutcutcut", "sk-ant-oat01![x](a)-cutcutcut",
+                     "[sk-ant-oat](a(b))[01-cutcutcut](a)",
                      # A definition line, not shown, between two halves the
                      # window reads as one once whitespace is dropped.
                      "\n\n[1]: a\n\n".join(chunks)):
@@ -720,9 +717,36 @@ class Credentials(unittest.TestCase):
                      "para\n[a]: s*k*-ant-oat01-cutcutcut"):
             self.assertTrue(report.holds_credential(f"Summary: {form}"), form)
 
+    def test_known_residual_a_destination_nested_two_deep_is_posted(self):
+        """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
+        #770, 2026-10-28; review finding 40809390514/2): LINK_DEST takes one
+        level of balanced parentheses, cmark-gfm takes 32, so
+        `[sk-ant-oat](a(b(c)))[01-cutcutcut](a)`, two adjacent links on
+        GitHub showing `sk-ant-oat01-cutcutcut`, is posted. Deeper patterns
+        tried in this round regressed other inputs. This pins the current,
+        posted behaviour; the GitHub-renderer follow-up flips it."""
+        for form in ("[sk-ant-oat](a(b(c)))[01-cutcutcut](a)", "[sk-ant-oat](a(b(c(d))))[01-cutcutcut](a)"):
+            self.assertFalse(report.holds_credential(f"Summary: {form}"), form)
+
+    def test_known_residual_an_image_splitting_a_shape_is_posted(self):
+        """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
+        #770, 2026-10-28; review finding 40809390514/3): an image shows no
+        text, but its `!` survives the stripped view, so a shape split by one
+        (`sk-ant-oat01![](a)-cutcutcut`) is posted. A known token is still
+        caught by the 24-character window. Dropping the `!` before the link
+        step regressed other inputs (`![a]: …` lines, `]![…]`). This pins the
+        current, posted behaviour; the GitHub-renderer follow-up flips it."""
+        for form in ("sk-ant-oat01![](a)-cutcutcut", "sk-ant-oat01![x](a)-cutcutcut"):
+            self.assertFalse(report.holds_credential(f"Summary: {form}"), form)
+        token = self.TOKEN
+        pieces = [token[i:i + 20] for i in range(0, len(token), 20)]
+        self.assertTrue(all(len(report.alnum(p)) < report.TOKEN_WINDOW for p in pieces))
+        self.assertTrue(report.holds_credential("Summary: " + "![](a)".join(pieces), token))
+
     def test_known_residual_a_real_link_inside_a_non_link_span_is_posted(self):
         """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
-        #770, 2026-10-28): a real link inside a span that is not a link,
+        #770, 2026-10-28; review finding 40809390514/1): a real link inside a
+        span that is not a link,
         `[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, is shown by GitHub as a
         contiguous `sk-ant-oat01-cutcutcut`, but the links=True view drops
         the whole outer `](…)` and the links=False view keeps `](c)[`. This

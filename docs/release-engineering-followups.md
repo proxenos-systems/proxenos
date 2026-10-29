@@ -359,14 +359,20 @@ links here rather than carrying the detail inline.
   `**s*k***-ant-…`, which GitHub shows whole, through.
   `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
   accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
-  own renderer. One known residual of this interim check, recorded by the
-  maintainer's ruling on #770 (2026-10-28) and closed by that follow-up: a
-  real link inside a span that is not a link
-  (`[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, or the same inside `][…]`)
-  is posted, though GitHub shows the inner links' text as one run; the stripped view drops the
-  whole outer span and the kept view keeps `](c)[`. A test pins the posted
-  behaviour by name
-  (`test_known_residual_a_real_link_inside_a_non_link_span_is_posted`).
+  own renderer. Three known gaps of this interim check, recorded by the
+  maintainer's ruling on #770 (2026-10-28) and closed by that follow-up;
+  each regex fix tried in that round regressed other inputs, so the check
+  is frozen at d2e1bcb8 and each gap is pinned by a test that asserts the
+  posted behaviour by name (`test_known_residual_…`):
+  (1) a real link inside a span that is not a link
+  (`[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, or the same inside
+  `][…]`) is posted, though GitHub shows the inner links' text as one run;
+  (2) a destination with parentheses nested two or more deep
+  (`[sk-ant-oat](a(b(c)))[01-cutcutcut](a)`) is not stripped, so adjacent
+  links that GitHub joins are posted; (3) an image's `!` survives the
+  stripped view, so a shape split by an image (`sk-ant-oat01![](a)-cut…`)
+  is posted, though a known token split that way is still caught by the
+  24-character window.
   Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that

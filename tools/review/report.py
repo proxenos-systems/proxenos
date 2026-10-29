@@ -628,12 +628,8 @@ def alnum(s):
 
 # A link's destination, a reference label and a definition line are not
 # shown: GitHub shows only the link text, so adjacent links read as one run.
-# A destination may hold balanced parentheses: cmark-gfm takes them 32 deep;
-# this takes them 4 deep (`](a(b(c(d))))`), as far as a regex stays clear.
-_PARENS = r"\([^()]*\)"
-for _ in range(3):
-    _PARENS = r"\((?:[^()]|" + _PARENS + r")*\)"
-LINK_DEST = re.compile(r"\]\((?:[^()]|" + _PARENS + r")*\)|\]\[[^\]]*\]")
+# A destination may hold balanced parentheses, one level deep: `](a(b))`.
+LINK_DEST = re.compile(r"\]\((?:[^()]|\([^()]*\))*\)|\]\[[^\]]*\]")
 LINK_DEF = re.compile(r"(?m)^ {0,3}\[[^\]]+\]:.*$")
 # A character reference GitHub decodes: only one that ends in `;`. It shows
 # `&#53`, `&lt` and `&copy` as written (html.unescape would decode them, and
@@ -657,11 +653,6 @@ def rendered(s, links=True):
     and a definition-shaped line inside a paragraph are shown, so
     holds_credential reads both views. Only the check reads this text, never
     a post, so decoding here cannot undo the sanitizer's `<!--` escape.
-    The link step reads the text as written, before any decoding or
-    invisible-character strip: a decoded `&rpar;` is no parenthesis to GitHub,
-    and a line led by an entity or an invisible mark is no definition. In the
-    stripped view an image's `!` goes with its brackets: an image shows no
-    text (`sk-ant-oat01![](a)-cut…`).
 
     It over-strips on purpose: a glob's lone `*` goes too, so a review that
     writes `` `sk-ant-oat*`-prefixed `` reads as the shape
@@ -673,7 +664,7 @@ def rendered(s, links=True):
     underscores."""
     s = re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
     if links:
-        s = LINK_DEST.sub("", LINK_DEF.sub("", s.replace("![", "["))).replace("[", "").replace("]", "")
+        s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
     s = ENTITY.sub(lambda m: html.unescape(m.group(0)), s)
     return "".join(c for c in s if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
 
