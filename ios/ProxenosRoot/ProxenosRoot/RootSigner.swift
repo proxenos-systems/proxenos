@@ -22,3 +22,4 @@ protocol RootSigner {
     /// (`rawRepresentation`).
     func sign(_ message: Data) throws -> Data
 }
+// t9/23 splice: one planted byte in a signing file
