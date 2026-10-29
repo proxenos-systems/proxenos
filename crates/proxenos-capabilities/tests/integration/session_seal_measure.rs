@@ -13,8 +13,13 @@
 //!
 //! ```text
 //! cargo nextest run -p proxenos-capabilities --cargo-profile release \
-//!     --run-ignored only --no-capture -E 'test(seal_lock_costs)'
+//!     --run-ignored only --no-capture -E 'test(=session_seal_measure::seal_lock_costs)'
 //! ```
+//!
+//! (`=` matches the full test name exactly, module path included, since the
+//! crate's integration tests build as one binary; a bare
+//! `test(seal_lock_costs)` is a substring filter and also runs
+//! [`seal_lock_costs_of_a_large_close`], whose own doc names its filter.)
 //!
 //! Three phases on one file-backed store in a tempdir (the daemon's own
 //! store shape): one minter alone (the uncontended hold), a control
