@@ -290,13 +290,13 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    `transcripts/M8-ops/e31/grants-seq13.json` beside it), rewritten onto the
    new uuids and given new ids:
    ```sh
-   STAGE=~/reroot-evidence/manifest-stage-$(date -u +%Y%m%dT%H%M%SZ)
-   rm -f ~/reroot-evidence/grants-new.json ~/reroot-evidence/grants-new.json.tmp
-   "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
-     --stage "$STAGE" <old grants.json> \
+   rm -f ~/reroot-evidence/grants-new.json ~/reroot-evidence/grants-new.json.tmp \
+   && rm -rf ~/reroot-evidence/manifest-stage \
+   && "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
+     --stage ~/reroot-evidence/manifest-stage <old grants.json> \
    && jq --argjson retire "$RETIRE" '.records |= map(select(.grant_id as $id
          | $retire | index($id) | not) | .grant_id |= . + "-r1")' \
-     "$STAGE/1.staged" > ~/reroot-evidence/grants-new.json.tmp \
+     ~/reroot-evidence/manifest-stage/1.staged > ~/reroot-evidence/grants-new.json.tmp \
    && mv ~/reroot-evidence/grants-new.json.tmp ~/reroot-evidence/grants-new.json
    ```
    `RETIRE` is the JSON list of the grant ids being retired, set per
@@ -304,12 +304,14 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    `RETIRE='["ssh-signing-mac-dev-odin-dev-from-mjolnir-1","ssh-odin-dev-from-mjolnir-1"]'`
    ((c) and (d), below, plus any other you retire). W2: the test mesh's
    own, or `'[]'`. An unset or empty `RETIRE` makes `jq` fail ("invalid
-   JSON text passed to --argjson"). Each run stages into its own new
-   directory (`$STAGE`), and `jq` reads that one, so a stage directory left
-   by W2 or an earlier run is never read. Because of the `rm -f` first, a
-   failure leaves no `grants-new.json`, not even one from W2 or an earlier
-   run (checked 2026-10-29 in a scratch dir with both left over, bash and
-   zsh, jq 1.7.1).
+   JSON text passed to --argjson"). The chain first removes any
+   `grants-new.json` and the `manifest-stage` directory left by W2 or an
+   earlier run, so `references.sh` always stages afresh and `jq` reads only
+   what it just wrote; re-running the whole chain, from shell history too,
+   starts clean. A failure anywhere leaves no `grants-new.json`. (Checked
+   2026-10-29 by running this block as written, `~` included, under bash
+   and zsh with jq 1.7.1: with W2's stage directory and manifest left over,
+   with `RETIRE` unset, then re-run.)
    (Any id scheme works if every id is new: grant ids are never reused,
    gortyn/6.3 R2-Q08 — the ledger is keyed by id. W2 keeps the `test-`
    prefix.) Check no old uuid survives (`references.sh` on the result lists
@@ -490,9 +492,10 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    the overwrite is its §Generate the key (the key, then its self-signed
    holder certificate), and each seat's re-enroll is its §Enroll at each
    seat with `--replace` added, the Mac's attestation files exported again
-   from the regenerated key. A §13 rollback restores the
-   old enrollment, which no longer matches an overwritten key
-   (`key_invalidated`).
+   from the regenerated key, into each seat's `<state_dir>/approval/factors`
+   (the house YubiKey seats are selfhost, so that runbook's paths apply). A
+   §13 rollback restores the old enrollment, which no longer matches an
+   overwritten key (`key_invalidated`).
 
 Keep existing local secrets (keys, the seat's credentials) on the seat:
 nothing above moves them.
@@ -528,7 +531,8 @@ with a digest file written on the Mac, check them against it on fsn1, then
 install both in one restart:
 
 ```sh
-printf '%s  /root/reroot-new/root-pub.sec1\n%s  /root/reroot-new/snapshot-%s.bin\n' \
+ssh root@<fsn1> 'mkdir -p -m 0700 /root/reroot-new' \
+&& printf '%s  /root/reroot-new/root-pub.sec1\n%s  /root/reroot-new/snapshot-%s.bin\n' \
   "$(shasum -a 256 <new root-pub.sec1> | cut -d' ' -f1)" \
   "$(shasum -a 256 ~/reroot-evidence/snapshot-$E2.bin | cut -d' ' -f1)" "$E2" \
   > ~/reroot-evidence/fsn1-sha256.txt \
@@ -543,13 +547,15 @@ printf '%s  /root/reroot-new/root-pub.sec1\n%s  /root/reroot-new/snapshot-%s.bin
 EXPECT `boot-seeded slot loaded (hosted) members=N epoch=$E2
 policy=Production`, the relay and coordinator up, and every new-root seat
 re-admitted as a member of the boot slot (rehearsed, §15 step 10). The
-digest check runs before the first `install`, so a wrong, partial or missing
-file stops the chain before anything on fsn1 is overwritten. `--strict`
-matters: without it a line with an empty digest (an unreadable file on the
-Mac) is skipped with a warning and the check still exits 0. Checked
-2026-10-29 in a scratch dir with macOS's `sha256sum`; GNU's on fsn1 is
-assumed to behave the same until its first run on a relay, W2's (§15). There is no exit back to the old root (§13): recovery
-goes forward on the new root (operator, 2026-10-29).
+chain stops at its first failure. A mistyped or unreadable file on the Mac
+stops it at `scp`, before fsn1 is touched. On fsn1, `sha256sum -c --strict`
+runs before the first `install`, so a wrong or partial file, or a malformed
+digest line, stops it before anything is overwritten. (Checked 2026-10-29 by
+running this block as written under bash and zsh, with `ssh`, `scp`,
+`install` and `systemctl` as local stand-ins and macOS's `sha256sum`; GNU's
+on fsn1 is assumed to behave the same until its first run on a relay, W2's,
+§15.) There is no exit back to the old root (§13): recovery goes forward on
+the new root (operator, 2026-10-29).
 
 ## 11. Validation (B4 §10) and the phone backup
 
