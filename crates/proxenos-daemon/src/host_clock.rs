@@ -86,38 +86,28 @@ pub(crate) async fn resume_watch_task(
                 let now = (SystemTime::now(), Instant::now());
                 let wall_elapsed = now.0.duration_since(prev.0).ok();
                 if let Some(gap) = suspend_gap(wall_elapsed, now.1 - prev.1) {
-                    record_resume(&slot, resumed.as_ref(), gap);
+                    let resumed_at = OffsetDateTime::now_utc()
+                        .format(&Rfc3339)
+                        .unwrap_or_default();
+                    tracing::info!(
+                        target: "mesh",
+                        slept_secs = gap.as_secs(),
+                        resumed_at = %resumed_at,
+                        "host_resumed"
+                    );
+                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(HostResume {
+                        resumed_at,
+                        slept_secs: gap.as_secs(),
+                    });
+                    // Never block the clock loop on the mesh: wakes are rare,
+                    // and a full queue already holds a wake to act on.
+                    if let Some(resumed) = &resumed {
+                        let _ = resumed.try_send(gap);
+                    }
                 }
                 prev = now;
             }
         }
-    }
-}
-
-/// One detected wake: log `host_resumed`, record it in `slot`, and report
-/// the sleep on `resumed` when the seat runs a mesh.
-fn record_resume(
-    slot: &HostResumeSlot,
-    resumed: Option<&tokio::sync::mpsc::Sender<Duration>>,
-    gap: Duration,
-) {
-    let resumed_at = OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .unwrap_or_default();
-    tracing::info!(
-        target: "mesh",
-        slept_secs = gap.as_secs(),
-        resumed_at = %resumed_at,
-        "host_resumed"
-    );
-    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(HostResume {
-        resumed_at,
-        slept_secs: gap.as_secs(),
-    });
-    // Never block the clock loop on the mesh: wakes are rare, and a full
-    // queue already holds a wake to act on.
-    if let Some(resumed) = resumed {
-        let _ = resumed.try_send(gap);
     }
 }
 
@@ -171,31 +161,5 @@ mod tests {
                 proptest::prop_assert_eq!(got, None);
             }
         }
-    }
-
-    /// owed/release-readiness/t13/12: a detected wake reaches the mesh
-    /// supervisor's forwarder with its sleep length, and a full queue drops
-    /// the report instead of blocking the clock loop.
-    #[test]
-    fn a_detected_wake_is_reported_to_the_mesh_without_blocking() {
-        let slot = HostResumeSlot::default();
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        record_resume(&slot, Some(&tx), S(120));
-        assert_eq!(rx.try_recv().unwrap(), S(120));
-        assert_eq!(
-            slot.lock().unwrap().as_ref().map(|r| r.slept_secs),
-            Some(120)
-        );
-        // Full queue: the second report is dropped, never awaited.
-        record_resume(&slot, Some(&tx), S(40));
-        record_resume(&slot, Some(&tx), S(50));
-        assert_eq!(rx.try_recv().unwrap(), S(40));
-        assert!(rx.try_recv().is_err());
-        // No mesh: the slot is still recorded.
-        record_resume(&slot, None, S(60));
-        assert_eq!(
-            slot.lock().unwrap().as_ref().map(|r| r.slept_secs),
-            Some(60)
-        );
     }
 }

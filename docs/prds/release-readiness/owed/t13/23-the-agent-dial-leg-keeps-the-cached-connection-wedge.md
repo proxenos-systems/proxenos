@@ -1,37 +1,41 @@
-# owed/release-readiness/t13/23 — the agent dial leg keeps the cached-connection wedge
+# owed/release-readiness/t13/23 — the agent dial leg keeps the awake-move cached-connection wedge
 
 > **Status:** Owed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
-> **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's review round 1, a summary-only finding at `crates/proxenos-mesh/src/agent.rs` `dial`; the number assigned by the release-readiness coordinator)
+> **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's review round 1, a summary-only finding at `crates/proxenos-mesh/src/agent.rs` `dial`; the number assigned by the release-readiness coordinator). Narrowed the same day to the awake half: the post-sleep half landed in #779 by the operator's ruling of 2026-10-30 (rr-t13-12-16).
 
 ## The gap
 
-owed/release-readiness/t13/12 fixed the `proxenos/ssh/1` dial leg. After a network move, a
-cached connection whose paths died can still open a stream locally, because QUIC needs no round
-trip for that, and then nothing answers. The ssh leg now falls through to a fresh dial once the
-cached exchange has heard nothing from its peer through `ssh::CACHED_ANSWER_TIMEOUT` (10 s;
-`MeshConn::rx_datagrams`).
+owed/release-readiness/t13/12 fixed the `proxenos/ssh/1` dial leg in two ways:
+- **After a host sleep longer than the QUIC idle timeout,** the mesh supervisor retires the cached
+  outbound connections (`retire_dial_caches_after_sleep`).
+- **While the host is awake,** the leg falls through to a fresh dial once the cached exchange has
+  heard nothing from its peer through `ssh::CACHED_ANSWER_TIMEOUT` (10 s; `MeshConn::rx_datagrams`).
 
-The `proxenos/agent/1` dial leg (`agent.rs` `dial`) reuses its cached connection the same way,
-and it bounds only the stream open (gortyn/4.6 F-56). On a dead path the open succeeds, and
-`handshake` waits the full `FIRST_FRAME_TIMEOUT` (30 s) for a decision that never comes. Every
-forwarded ssh-agent request to that peer fails until QUIC's idle timeout closes the old
-connection: about 2 min in t13/12's A6.
+The agent half of the first already landed: the supervisor retires the cached `proxenos/agent/1`
+connection too, with an `agent-cache-stale` close.
+
+**This item is the second, the awake case.** The agent dial leg (`agent.rs` `dial`) bounds only
+the cached stream open (gortyn/4.6 F-56). After an awake network move, a cached connection whose
+paths died can still open a stream locally, and `handshake` then waits the full
+`FIRST_FRAME_TIMEOUT` (30 s) for a decision that never comes.
 
 ## Bounds
 
-- A seat that moves networks while it holds a cached agent connection: a laptop forwarding its
-  ssh agent to a key-holding seat.
-- It lasts until QUIC's idle timeout. Nothing has to restart.
-- The inference leg has no cached arm and is not affected.
+- **An awake network move only,** while a cached agent connection is held. A sleep past 30 s is
+  covered.
+- **It lasts until the connection's paths recover or QUIC's idle timeout closes it.** t13/12's
+  awake hotspot arm saw paths recover in seconds; the long wedge needed a sleep.
+- **The inference leg has no cached arm** and is not affected.
 
 ## Candidate fixes
 
 - **Apply t13/12's silence test to the agent leg's cached exchange,** with the same reset,
-  fall-through and "a heard connection is never cut" rules. Ideally it would be one cached-exchange
-  helper that both legs share; the agent leg's frames and refusal handling differ, so a shared
-  helper is a design step, not a copy.
-- **Whatever t13/12's repro arm 2 learns about the signal goes with it:** for example, whether
-  path-probe datagrams read as "heard" in the wedge (#779's open finding at `ssh.rs` `wait_heard`).
+  fall-through and "a heard connection is never cut" rules. Ideally it would be one helper that
+  both legs share; the agent leg's frames and refusal handling differ, so that is a design step,
+  not a copy.
+- **Carry t13/12's caveats over:** the silence test can be defeated when a dead path still
+  receives datagrams (#779 :976, seen after a sleep), and the 10 s bound can cut a live connection
+  on a throttled relay (owed t13/20).

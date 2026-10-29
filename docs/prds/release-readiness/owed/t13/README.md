@@ -47,9 +47,9 @@
 
 <!-- owed/release-readiness/t13/22: unfiled -->
 
-**[23](./23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md)** the agent dial leg keeps the cached-connection wedge — Owed · defect · moderate · later-phase.
+**[23](./23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md)** the agent dial leg keeps the awake-move cached-connection wedge — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/24: unfiled -->
+**[24](./24-a-fragmented-sleep-never-retires-the-ssh-cache.md)** a sleep fragmented by dark wakes never retires the ssh cache — Owed · limitation · second-opinion.
 
 <!-- owed/release-readiness/t13/25: unfiled -->
 

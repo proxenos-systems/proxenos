@@ -8,18 +8,18 @@
 > number stands. Four things sit outside it. (a) The cap is per SANDBOX:
 > 25 or more declaring sandboxes on one dialing seat can together exhaust
 > one target's ~100 concurrent QUIC streams per connection. (b) A dead seat
-> holds a slot for up to ~30 s, until QUIC's idle timeout ends the
-> connection (noq's default `max_idle_timeout`, which iroh 1.2 does not
-> override; corrected 2026-10-29 from ~60 s, #779). (c) The dial loop's enqueue has no timeout, so a stalled loop
+> holds a slot for the dial's bounded phases: ~60 s at the gortyn/phase-5
+> close (two 30 s phases); since 2026-10-29 (#779) a dead seat's dial ends at
+> `FIRST_FRAME_TIMEOUT` (30 s), after up to `CACHED_ANSWER_TIMEOUT` (10 s)
+> first when a silent cached connection is tried. (c) The dial loop's enqueue has no timeout, so a stalled loop
 > holds the caller and its slot; the dial's `open_stream` is bounded since
 > 2026-10-29 (#779: `FIRST_FRAME_TIMEOUT` on a registered candidate, and on
 > a cached connection the t13/12 silence bound). (d) There
 > is no per-target cap below the QUIC stream limit.
 > **Trigger:** a dialing seat running 25 or more declaring sandboxes, a slot
 > observed held against a stalled target, or a change to the iroh/noq
-> transport defaults (~100 streams were re-checked at `7d72e465`, after
-> iroh 1.2; the idle timeout, cited there as ~60 s, is 30 s: noq-proto 1.3.0
-> `config/transport.rs:558-559`, iroh's `endpoint/quic.rs:150-158`).
+> transport defaults (~100 streams and ~60 s were re-checked at `7d72e465`,
+> after iroh 1.2).
 > **Related:** `docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md` (P5-7, §Deferred),
 > `docs/prds/gortyn/results/M5.4-real-fleet.md` (the cap, measured),
 > [future/0122](0122-agent-forwarding-stream-cap-is-per-door-not-per-seat.md).

@@ -631,8 +631,9 @@ pub(crate) enum Event {
     GrantSetInstalled,
     /// The host woke from a sleep of `slept` (proxd's one suspend detector,
     /// through [`HostResumeClient`]). Past [`QUIC_MAX_IDLE`] every peer has
-    /// discarded its end of our connections, so the cached outbound ssh
-    /// connections are dead by construction (owed/release-readiness/t13/12).
+    /// discarded its end of our connections, so the cached outbound ssh and
+    /// agent connections are dead by construction
+    /// (owed/release-readiness/t13/12).
     HostResumed { slept: Duration },
     /// An allowed signature's key, reported by a serving agent stream
     /// BEFORE the upstream is contacted (gortyn/4.1 — `AgentKeySink`).
@@ -827,7 +828,8 @@ impl GrantSweepClient {
 
 /// The daemon's host-resume handle (owed/release-readiness/t13/12): proxd's
 /// suspend detector (`host_clock` in proxenos-daemon) reports each wake, and
-/// the loop retires the cached outbound ssh connections a long sleep killed.
+/// the loop retires the cached outbound ssh and agent connections a long
+/// sleep killed.
 #[derive(Clone)]
 pub struct HostResumeClient {
     pub(crate) tx: mpsc::Sender<Event>,
@@ -840,12 +842,12 @@ impl HostResumeClient {
     }
 }
 
-/// The QUIC idle timeout every mesh connection runs with: iroh 1.2's
+/// The QUIC idle timeout every mesh connection runs with: the vendored iroh's
 /// `QuicTransportConfigBuilder::new` starts from noq's `TransportConfig`
-/// default and overrides only the keepalive and per-PATH idle settings
-/// (`third_party/iroh/src/endpoint/quic.rs:150-158`), and that default is
-/// `max_idle_timeout: Some(VarInt(30_000))` (noq-proto 1.3.0
-/// `config/transport.rs:558-559`, RFC 9308 §3.2). A peer that hears nothing
+/// default and does not set `max_idle_timeout` (its per-PATH idle timeout is
+/// a different knob), and that default is `max_idle_timeout:
+/// Some(VarInt(30_000))` (noq-proto 1.3.0 `TransportConfig::default`, RFC
+/// 9308 §3.2). Re-check both at every iroh/noq re-vendor. A peer that hears nothing
 /// from us for this long discards the connection, so after a host sleep past
 /// it our end of every connection is a corpse that may still look open.
 pub(crate) const QUIC_MAX_IDLE: Duration = Duration::from_secs(30);
@@ -3274,7 +3276,7 @@ impl SupervisorCore {
                 }
                 let _ = reply.send(disposition);
             }
-            Event::HostResumed { slept } => self.retire_ssh_cache_after_sleep(slept),
+            Event::HostResumed { slept } => self.retire_dial_caches_after_sleep(slept),
             Event::GrantSetInstalled => {
                 // The grant plane's install-triggered sweep (gortyn/1.1 Chunk
                 // D): the daemon fires this AFTER `install_if_greater`
@@ -4260,7 +4262,7 @@ impl SupervisorCore {
     /// (owed/release-readiness/t13/12; that replacement closes the connection
     /// and every session riding it); pointer identity prevents a late failure
     /// from tearing down a newer winner. A host sleep past [`QUIC_MAX_IDLE`]
-    /// retires the entry before any dial (`retire_ssh_cache_after_sleep`).
+    /// retires the entry before any dial (`retire_dial_caches_after_sleep`).
     fn live_dialed_ssh(&self, peer: MeshId) -> Option<(ConnKey, Arc<dyn MeshConn>)> {
         let entry = self
             .registry
@@ -4271,47 +4273,56 @@ impl SupervisorCore {
     }
 
     /// After a host sleep past [`QUIC_MAX_IDLE`], terminate every cached
-    /// outbound ssh connection through the same stale path a failed cached
-    /// exchange takes (`ssh-cache-stale`), so the next dial is cold instead of
-    /// wedging on a connection the peer already discarded — after a real
-    /// sleep the dead connection can still receive datagrams, which defeats
-    /// the dial leg's silence test (the repro's arm 2, 2026-10-29). At the
-    /// wake rather than at the next dial: the same cut, one place, and a
-    /// long-lived caller is not left on the corpse until its next dial. The
-    /// sessions riding the connection are cut; they were already wedged.
-    /// A sleep at or under the bound may have left the connection alive, so
-    /// it is left to the dial leg's silence test.
-    fn retire_ssh_cache_after_sleep(&mut self, slept: Duration) {
+    /// outbound connection a dial leg reuses — ssh and agent — through the
+    /// same stale path a failed cached exchange takes (`ssh-cache-stale` /
+    /// `agent-cache-stale`), so the next dial is cold instead of wedging on a
+    /// connection the peer already discarded: after a real sleep the dead
+    /// connection can still receive datagrams, which defeats the ssh leg's
+    /// silence test (the repro's arm 2, 2026-10-29). At the wake rather than
+    /// at the next dial: the same cut, one place, and a long-lived caller is
+    /// not left on the corpse until its next dial. The sessions riding the
+    /// connection are cut; they were already wedged. A sleep at or under the
+    /// bound may have left the connection alive, so it is left to the dial
+    /// legs. Inbound and inference entries are no dial cache, and our own
+    /// idle timer ends them about 30 s after the wake.
+    fn retire_dial_caches_after_sleep(&mut self, slept: Duration) {
         if slept <= QUIC_MAX_IDLE {
             return;
         }
-        let keys: Vec<ConnKey> = self
+        let retired: Vec<(ConnKey, &'static [u8])> = self
             .registry
             .iter()
             .flat_map(|(peer, conns)| {
-                conns
-                    .iter()
-                    .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
-                    .map(|c| ConnKey {
-                        peer: *peer,
-                        id: c.id,
-                    })
+                conns.iter().filter_map(|c| {
+                    let close: &'static [u8] = match (c.kind, c.direction) {
+                        (ConnKind::Ssh, Direction::WeDialed) => b"ssh-cache-stale",
+                        (ConnKind::Agent, Direction::WeDialed) => b"agent-cache-stale",
+                        _ => return None,
+                    };
+                    Some((
+                        ConnKey {
+                            peer: *peer,
+                            id: c.id,
+                        },
+                        close,
+                    ))
+                })
             })
             .collect();
-        if keys.is_empty() {
+        if retired.is_empty() {
             return;
         }
         tracing::info!(
             target: "mesh",
             slept_secs = slept.as_secs(),
-            closed = keys.len(),
-            "host slept past the QUIC idle timeout; cached ssh connections retired"
+            closed = retired.len(),
+            "host slept past the QUIC idle timeout; cached ssh and agent connections retired"
         );
-        for key in keys {
+        for (key, close) in retired {
             self.terminate(
                 key,
                 Input::TransportError("host slept past the QUIC idle timeout".into()),
-                Some((CLOSE_SHUTDOWN, b"ssh-cache-stale")),
+                Some((CLOSE_SHUTDOWN, close)),
             );
         }
     }
@@ -13666,16 +13677,15 @@ mod tests {
         );
     }
 
-    /// owed/release-readiness/t13/12 (D2, rr-t13-12-11): a host sleep past
-    /// `QUIC_MAX_IDLE` retires EXACTLY the cached outbound ssh connections,
-    /// through the stale path (`ssh-cache-stale`), so the next dial is cold.
-    /// A sleep at or under the bound (30 s exactly: the inequality is strict)
-    /// retires nothing — the connection may be alive, and the dial leg's
-    /// silence test covers it. An inbound ssh connection, an outbound
-    /// inference connection and an outbound agent connection are never
-    /// touched at any length.
+    /// owed/release-readiness/t13/12 (D2, rr-t13-12-11; the agent half by the
+    /// operator's ruling of 2026-10-30, rr-t13-12-16): a host sleep past
+    /// `QUIC_MAX_IDLE` retires EXACTLY the cached outbound ssh and agent
+    /// connections, each through its own stale close, so the next dial is
+    /// cold. A sleep at or under the bound (30 s exactly: the inequality is
+    /// strict) retires nothing. An inbound ssh connection and an outbound
+    /// inference connection are never touched at any length.
     #[tokio::test]
-    async fn a_host_sleep_past_the_quic_idle_timeout_retires_only_the_cached_ssh_conns() {
+    async fn a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches() {
         for (case, slept, retired) in [
             ("10 s", Duration::from_secs(10), false),
             ("30 s exactly", QUIC_MAX_IDLE, false),
@@ -13736,21 +13746,24 @@ mod tests {
                 retired,
                 "{case}: the cached ssh conn is retired iff the sleep passed the bound"
             );
-            let expected: CloseRecord = if retired {
-                vec![(CLOSE_SHUTDOWN, b"ssh-cache-stale".to_vec())]
-            } else {
-                Vec::new()
-            };
             assert_eq!(
-                cached.closes.lock().unwrap().as_slice(),
-                expected.as_slice(),
-                "{case}"
+                core.live_dialed_agent(id_d).is_none(),
+                retired,
+                "{case}: the cached agent conn is retired iff the sleep passed the bound"
             );
-            for (name, other) in [
-                ("inbound ssh", &inbound_ssh),
-                ("inference", &inference),
-                ("agent", &agent),
-            ] {
+            for (conn, close) in [(&cached, "ssh-cache-stale"), (&agent, "agent-cache-stale")] {
+                let expected: CloseRecord = if retired {
+                    vec![(CLOSE_SHUTDOWN, close.as_bytes().to_vec())]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(
+                    conn.closes.lock().unwrap().as_slice(),
+                    expected.as_slice(),
+                    "{case}"
+                );
+            }
+            for (name, other) in [("inbound ssh", &inbound_ssh), ("inference", &inference)] {
                 assert!(
                     other.closes.lock().unwrap().is_empty(),
                     "{case}: the {name} conn is never touched"
