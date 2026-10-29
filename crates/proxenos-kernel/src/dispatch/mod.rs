@@ -366,9 +366,11 @@ pub async fn handle_connection(
     .await;
 
     // 8a. Drop the session's async jobs (v1.0/8.2): visibility is
-    //    session-scoped, so nothing can read them after this; running
-    //    tasks detach (their products are session-bound and cascade
-    //    with the session anyway) and their completions no-op.
+    //    session-scoped, so nothing can read them after this. A running
+    //    launch's stop fires here, before the revoke below, as the sync
+    //    door's does; the revoke then seals the session, so a launch still
+    //    running mints nothing live for it (owed/release-readiness/t13/11).
+    //    Their completions no-op.
     kernel.jobs.drop_session(session_id);
 
     // 8. Revoke any session-bound capabilities before closing the
