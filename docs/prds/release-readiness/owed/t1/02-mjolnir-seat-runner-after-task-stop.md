@@ -30,13 +30,14 @@ install's script (`m84-install.ps1`) is not in the tree, so whether its stop
 also ended the runner is unknown. `../../../gortyn/results/M8.5-real-fleet.md`
 (:179) states that an `l3-install.ps1` ABORT after its stop leaves the seat
 down until `l3-rollback.ps1` runs, but no ABORT fired, so that is unobserved.
-A surviving runner would also correct that M8.5 statement (the operator's
-call, with the measurement).
+This item closes with that M8.5 statement confirmed or corrected: a
+surviving runner makes it wrong, and the correction to gortyn/phase-8's
+record is the operator's, made with the measurement.
 
-Bounds: mjolnir only. Needed before W3, measured ahead of W2. W2 does not
-exercise mjolnir's stop: its Windows seat, saga, stops with its own
-`stop-seat.ps1` (`tools/fleet/test-mesh.md`), and its runner, the same
-shape, is not measured either.
+Bounds: mjolnir only. Measured before W2, as the T1+T2 row says; W3's
+mjolnir stop depends on it. W2 does not exercise mjolnir's stop: its Windows
+seat, saga, stops with its own `stop-seat.ps1` (`tools/fleet/test-mesh.md`),
+and its runner, the same shape, is not measured either.
 
 ## The measurement
 
