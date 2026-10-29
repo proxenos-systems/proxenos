@@ -22,7 +22,7 @@
 
 **[09](./09-firecracker-0155-unconfirmed-rollback-keeps-the-pending-handshake.md)** Firecracker's future/0155 Unconfirmed create rollback keeps the sandbox's pending handshake — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t11/10: unfiled -->
+**[10](./10-a-sandbox-handshake-can-complete-before-its-create-succeeds.md)** a sandbox's handshake can complete before its create returns success — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t11/11: unfiled -->
 
@@ -43,5 +43,25 @@
 <!-- owed/release-readiness/t11/19: unfiled -->
 
 <!-- owed/release-readiness/t11/20: unfiled -->
+
+<!-- owed/release-readiness/t11/21: unfiled -->
+
+<!-- owed/release-readiness/t11/22: unfiled -->
+
+<!-- owed/release-readiness/t11/23: unfiled -->
+
+<!-- owed/release-readiness/t11/24: unfiled -->
+
+<!-- owed/release-readiness/t11/25: unfiled -->
+
+<!-- owed/release-readiness/t11/26: unfiled -->
+
+<!-- owed/release-readiness/t11/27: unfiled -->
+
+<!-- owed/release-readiness/t11/28: unfiled -->
+
+<!-- owed/release-readiness/t11/29: unfiled -->
+
+<!-- owed/release-readiness/t11/30: unfiled -->
 
 <!-- tracker:index:end -->

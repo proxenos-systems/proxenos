@@ -72,6 +72,12 @@ Since 2026-10-29 (`owed/release-readiness/t11/07`) a native-Linux
 Unaddressable rollback is a third: its kept entry is closed later by the
 supervisor or the wall-clock arm (`sandbox.unexpected_termination`) or by an
 operator destroy (`sandbox.destroyed`), again with no `sandbox.created`.
+On native Linux the arm's body is `roll_back_failed_append` (2026-10-29, #773):
+before the stop it unregisters the egress entry and forfeits the pending
+handshake (nonce and credentials), so a hello after that cannot complete; a
+hello that took the nonce earlier keeps its channel
+(`owed/release-readiness/t11/10`). The AVF and HCS arms still owed here
+should forfeit the same way, before their stop.
 
 Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 (hermetic fake VMM: `Err`, VMM dead and reaped, row closed,

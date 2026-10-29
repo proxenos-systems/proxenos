@@ -1041,6 +1041,8 @@ impl NativeLinuxBackend {
         F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
         Fut: std::future::Future<Output = StopEvidence>,
     {
+        // Released here, ahead of the stop, on purpose: the close and its
+        // teardown release both again on some exits, and both are idempotent.
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
@@ -4897,28 +4899,35 @@ mod tests {
 
     /// Run `create`'s future/0155 rollback on a registered sandbox (with its
     /// bundle and container-root dirs on disk) over `evidence`, recording
-    /// whether the pending nonce was still there when the stop ran.
+    /// whether the pending nonce and credentials were still there when the
+    /// stop ran (`None`: the stop never ran).
     async fn roll_back_failed_append_over(
         backend: &Arc<NativeLinuxBackend>,
         sandbox_id: SandboxId,
         evidence: StopEvidence,
-    ) -> (SandboxError, bool) {
+    ) -> (SandboxError, Option<(bool, bool)>) {
         for dir in [
             backend.bundle_path(sandbox_id),
             backend.container_root(sandbox_id),
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        let nonce_at_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen = Arc::clone(&nonce_at_stop);
-        let control = Arc::clone(&backend.control.pending_nonces);
+        let pending_at_stop = Arc::new(std::sync::Mutex::new(None));
+        let seen = Arc::clone(&pending_at_stop);
+        let nonces = Arc::clone(&backend.control.pending_nonces);
+        let credentials = Arc::clone(&backend.control.pending_credentials);
         let err = backend
             .roll_back_failed_append(sandbox_id, "refused", move |_, _, id| async move {
-                seen.store(control.read().await.contains_key(&id), Ordering::Release);
+                let pending = (
+                    nonces.read().await.contains_key(&id),
+                    credentials.read().await.contains_key(&id),
+                );
+                *seen.lock().unwrap() = Some(pending);
                 evidence
             })
             .await;
-        (err, nonce_at_stop.load(Ordering::Acquire))
+        let pending = *pending_at_stop.lock().unwrap();
+        (err, pending)
     }
 
     /// owed/release-readiness/t11/07 + #773 review: a rollback that observes
@@ -4932,7 +4941,7 @@ mod tests {
         backend: &Arc<NativeLinuxBackend>,
         sandbox_id: SandboxId,
         err: &SandboxError,
-        nonce_at_stop: bool,
+        pending_at_stop: Option<(bool, bool)>,
     ) {
         assert!(
             err.to_string().contains(&format!(
@@ -4940,7 +4949,11 @@ mod tests {
             )),
             "{err}"
         );
-        assert!(!nonce_at_stop, "the handshake was forfeited after the stop");
+        assert_eq!(
+            pending_at_stop,
+            Some((false, false)),
+            "the stop must run with the nonce and credentials already forfeited"
+        );
         assert!(
             backend.active.read().await.contains_key(&sandbox_id),
             "the entry stays for the supervisor, the wall clock and destroy"
@@ -4991,10 +5004,10 @@ mod tests {
         let sandbox_id = SandboxId(Uuid::new_v4());
         let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
 
-        let (err, nonce_at_stop) =
+        let (err, pending_at_stop) =
             roll_back_failed_append_over(&backend, sandbox_id, unaddressable()).await;
 
-        assert_kept_for_its_supervisor(&backend, sandbox_id, &err, nonce_at_stop).await;
+        assert_kept_for_its_supervisor(&backend, sandbox_id, &err, pending_at_stop).await;
     }
 
     /// future/0155 + #773 review: an Unconfirmed rollback stop keeps the
@@ -5005,11 +5018,11 @@ mod tests {
         let sandbox_id = SandboxId(Uuid::new_v4());
         let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
 
-        let (err, nonce_at_stop) =
+        let (err, pending_at_stop) =
             roll_back_failed_append_over(&backend, sandbox_id, container_kill_observed(false))
                 .await;
 
-        assert_kept_for_its_supervisor(&backend, sandbox_id, &err, nonce_at_stop).await;
+        assert_kept_for_its_supervisor(&backend, sandbox_id, &err, pending_at_stop).await;
     }
 
     /// future/0155: an observed death closes the row `Killed { 9 }` with no
