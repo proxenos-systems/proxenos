@@ -847,7 +847,12 @@ impl HostResumeClient {
 /// default and does not set `max_idle_timeout` (its per-PATH idle timeout is
 /// a different knob), and that default is `max_idle_timeout:
 /// Some(VarInt(30_000))` (noq-proto 1.3.0 `TransportConfig::default`, RFC
-/// 9308 §3.2). Re-check both at every iroh/noq re-vendor. A peer that hears nothing
+/// 9308 §3.2); `quic_max_idle_is_the_vendored_transport_default` fails if a
+/// re-vendor moves it. The per-PATH idle timeouts are shorter for direct
+/// paths (iroh's `PATH_MAX_IDLE_TIMEOUT`, 15 s; relay paths 30 s), and
+/// abandoning a connection's last path closes it, so a connection with no
+/// relay path can die after a sleep of 15-30 s, under this bound
+/// (owed/release-readiness/t13/24). A peer that hears nothing
 /// from us for this long discards the connection, so after a host sleep past
 /// it our end of every connection is a corpse that may still look open.
 pub(crate) const QUIC_MAX_IDLE: Duration = Duration::from_secs(30);
@@ -4284,7 +4289,12 @@ impl SupervisorCore {
     /// connection are cut; they were already wedged. A sleep at or under the
     /// bound may have left the connection alive, so it is left to the dial
     /// legs. Inbound and inference entries are no dial cache, and our own
-    /// idle timer ends them about 30 s after the wake.
+    /// idle timer ends them about 30 s after the wake. A dial that reached the
+    /// corpse before this ran (the event lags the wake by up to
+    /// `RESUME_WATCH_PERIOD` plus the queue) is not stranded: the terminate
+    /// closes the connection under it, and the ssh leg's closed-connection
+    /// arm falls through to a fresh dial
+    /// (`a_cached_conn_the_peer_closed_falls_through_although_heard`).
     fn retire_dial_caches_after_sleep(&mut self, slept: Duration) {
         if slept <= QUIC_MAX_IDLE {
             return;
@@ -13677,13 +13687,28 @@ mod tests {
         );
     }
 
+    /// `QUIC_MAX_IDLE` mirrors the vendored transport's connection idle
+    /// timeout; a re-vendor that moves it (or an iroh that starts setting it)
+    /// must move the constant too, or the after-sleep retirement cuts live
+    /// connections (a longer timeout) or misses dead ones (a shorter one).
+    /// The endpoints bind with iroh's default transport config.
+    #[test]
+    fn quic_max_idle_is_the_vendored_transport_default() {
+        let config = format!("{:?}", iroh::endpoint::QuicTransportConfig::default());
+        let expected = format!("max_idle_timeout: Some({})", QUIC_MAX_IDLE.as_millis());
+        assert!(
+            config.contains(&expected),
+            "the vendored default idle timeout moved: expected `{expected}` in {config}"
+        );
+    }
+
     /// owed/release-readiness/t13/12 (D2, rr-t13-12-11; the agent half by the
-    /// operator's ruling of 2026-10-30, rr-t13-12-16): a host sleep past
+    /// operator's ruling of 2026-10-29, rr-t13-12-16): a host sleep past
     /// `QUIC_MAX_IDLE` retires EXACTLY the cached outbound ssh and agent
     /// connections, each through its own stale close, so the next dial is
     /// cold. A sleep at or under the bound (30 s exactly: the inequality is
-    /// strict) retires nothing. An inbound ssh connection and an outbound
-    /// inference connection are never touched at any length.
+    /// strict) retires nothing. Inbound ssh and agent connections and an
+    /// outbound inference connection are never touched at any length.
     #[tokio::test]
     async fn a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches() {
         for (case, slept, retired) in [
@@ -13729,15 +13754,18 @@ mod tests {
                 admit: false,
                 retain: true,
             }));
+            core.agent_handler = Some(StubAgent::retaining(&[]));
 
             let cached = SeededConn::new(id_d, vec![]);
             let inbound_ssh = SeededConn::new(id_d, vec![]);
             let inference = SeededConn::with_alpn(id_d, INFERENCE_ALPN, vec![]);
             let agent = SeededConn::with_alpn(id_d, AGENT_ALPN, vec![]);
+            let inbound_agent = SeededConn::with_alpn(id_d, AGENT_ALPN, vec![]);
             assert!(core.register(Arc::new(cached.clone()), Direction::WeDialed));
             assert!(core.register(Arc::new(inbound_ssh.clone()), Direction::TheyDialed));
             assert!(core.register(Arc::new(inference.clone()), Direction::WeDialed));
             assert!(core.register(Arc::new(agent.clone()), Direction::WeDialed));
+            assert!(core.register(Arc::new(inbound_agent.clone()), Direction::TheyDialed));
 
             core.on_event(Event::HostResumed { slept });
 
@@ -13763,7 +13791,11 @@ mod tests {
                     "{case}"
                 );
             }
-            for (name, other) in [("inbound ssh", &inbound_ssh), ("inference", &inference)] {
+            for (name, other) in [
+                ("inbound ssh", &inbound_ssh),
+                ("inbound agent", &inbound_agent),
+                ("inference", &inference),
+            ] {
                 assert!(
                     other.closes.lock().unwrap().is_empty(),
                     "{case}: the {name} conn is never touched"

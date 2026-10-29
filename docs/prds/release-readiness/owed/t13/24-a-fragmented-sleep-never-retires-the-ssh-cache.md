@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** second-opinion
-> **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's `/review` high round on the D2 commit, finding at `crates/proxenos-mesh/src/supervisor.rs` `retire_ssh_cache_after_sleep`; filed as a measurement item by arbiter ruling rr-t13-12-16; the number assigned by the release-readiness coordinator)
+> **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's `/review` high round on the D2 commit, finding at `crates/proxenos-mesh/src/supervisor.rs` `retire_dial_caches_after_sleep`, named `retire_ssh_cache_after_sleep` when reviewed; filed as a measurement item by arbiter ruling rr-t13-12-16; the number assigned by the release-readiness coordinator)
 
 ## The gap
 
@@ -37,6 +37,21 @@ So no wedge was produced. The likely reasons:
 
 The captures and `pmset` excerpts are in the t13-12 builder's worktree (`pmset-arm3-3b.log`,
 `pmset-arm3c.log`).
+
+## A second sub-bound shape: a connection with no relay path
+
+The delta round on the same PR (finding at `supervisor.rs` `QUIC_MAX_IDLE`) found a second way a
+sleep under 30 s can leave a corpse. The vendored iroh abandons an idle DIRECT path after 15 s
+(`PATH_MAX_IDLE_TIMEOUT`; relay paths 30 s, `RELAY_PATH_MAX_IDLE_TIMEOUT`), and abandoning a
+connection's last path closes it (`QuicTransportConfigBuilder::default_path_max_idle_timeout`'s
+doc).
+
+So a cached connection with no relay path dies on the peer's side after a 15-30 s sleep, under
+the single-gap bound.
+
+**Not observed:** arm 3b's one detected gap of 17 s left a connection that was reused warm in
+0.28 s afterwards. Every mesh seat configures a relay, so cached connections normally carry a relay
+path. Whether a cached ssh or agent connection is ever direct-only is the measurement.
 
 ## Bounds
 

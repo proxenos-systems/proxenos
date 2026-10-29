@@ -9,9 +9,13 @@
 > 25 or more declaring sandboxes on one dialing seat can together exhaust
 > one target's ~100 concurrent QUIC streams per connection. (b) A dead seat
 > holds a slot for the dial's bounded phases: ~60 s at the gortyn/phase-5
-> close (two 30 s phases); since 2026-10-29 (#779) a dead seat's dial ends at
-> `FIRST_FRAME_TIMEOUT` (30 s), after up to `CACHED_ANSWER_TIMEOUT` (10 s)
-> first when a silent cached connection is tried. (c) The dial loop's enqueue has no timeout, so a stalled loop
+> close (two 30 s phases, a third unbounded). Since 2026-10-29 (#779) every
+> phase is bounded at `FIRST_FRAME_TIMEOUT` (30 s): a seat that never
+> answers the transport dial frees it at ~30 s, but a target that completes
+> the handshake and then stalls holds it through the dial, the stream open
+> (the bound #779 added) and the decision read, ~90 s at worst — plus up to
+> `CACHED_ANSWER_TIMEOUT` (10 s) first when a silent cached connection is
+> tried. (c) The dial loop's enqueue has no timeout, so a stalled loop
 > holds the caller and its slot; the dial's `open_stream` is bounded since
 > 2026-10-29 (#779: `FIRST_FRAME_TIMEOUT` on a registered candidate, and on
 > a cached connection the t13/12 silence bound). (d) There

@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
-> **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's review round 1, a summary-only finding at `crates/proxenos-mesh/src/agent.rs` `dial`; the number assigned by the release-readiness coordinator). Narrowed the same day to the awake half: the post-sleep half landed in #779 by the operator's ruling of 2026-10-30 (rr-t13-12-16).
+> **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's review round 1, a summary-only finding at `crates/proxenos-mesh/src/agent.rs` `dial`; the number assigned by the release-readiness coordinator). Narrowed the same day to the awake half: the post-sleep half landed in #779 by the operator's ruling of 2026-10-29 (rr-t13-12-16).
 
 ## The gap
 
