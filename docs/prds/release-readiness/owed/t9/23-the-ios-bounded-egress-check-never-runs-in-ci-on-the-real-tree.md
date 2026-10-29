@@ -58,10 +58,10 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
 
 ## Close text (for the close triage; Status stays Owed until the operator sets the fate)
 
-> 1c1eb84c, 49d11d24, 0993c52e, 828062a4, #775 (2026-10-29) — CI's `agent-hooks` job now runs
-> `ios/tools/assert-bounded-egress.sh` on the real tree, as its last step (unless the run is
-> cancelled, so no earlier failure skips it). It has
-> full history and runs against the event's own base: a pull request's `HEAD^1`, a queue entry's
+> 1c1eb84c, 49d11d24, 0993c52e, 828062a4, a937961b, 288ea4d4, #775 (2026-10-29/30) — CI's
+> `agent-hooks` job now runs `ios/tools/assert-bounded-egress.sh` on the real tree, as its last
+> step (unless the run is cancelled, so no earlier failure skips it). It has full history and runs
+> against the event's own base: a pull request's `HEAD^1`, a queue entry's
 > `base_sha`, a push's before-sha. An unresolvable base FAILS, never skips. Check 3 passes a
 > signing-file change only as an exact (base blob, new blob) pair listed in the script's
 > `APPROVED_CHANGES`, cited to a 40-hex commit holding the new blob. The one entry is
@@ -77,12 +77,17 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
 >   found that as the first step its failure skipped every later self-test.
 >
 > Pins proved to discriminate:
-> - splice PR #776 (head 4efa77da, run 40945425022, job 123699567063; the step then ran ahead of
->   the harness): the step FAILs check 1
->   (`Probe.swift`) and check 3 (`RootSigner.swift`, vs HEAD^1 828062a4);
-> - its twin, #775 at 828062a4 (run 40945416135, job 123699479502): all six checks PASS;
-> - the harness's check-3 cases P4 and M38–M44 plus an M0 for check 3. Local splices showed M40,
->   M41 and M43 each discriminate.
+> - splice PR #776 run 3 (head 9e08b8ff, run 40958112292, job 123743615936), under the final
+>   order:
+>   the harness FAILs first and the private-address steps are skipped, but the real-tree step
+>   still runs and FAILs check 1 (`Probe.swift`) and check 3 (`RootSigner.swift`, vs HEAD^1
+>   288ea4d4);
+> - its twin, #775 at 288ea4d4 (run 40958106166, job 123743612170): the harness passes, then the
+>   real-tree step prints all six PASS lines vs 3f5b5f53;
+> - #776 run 2 (run 40945425022, job 123699567063) proved the same two FAILs under the earlier
+>   order, and run 1 (run 40941924214) recorded the skip that moved the step;
+> - the harness's check-3 cases P4 and M38–M46 plus an M0 for check 3 (9 targeted cases). Local
+>   splices showed M40, M41, M43, M45 and M46 each discriminate, and M42 fails for check 3 alone.
 >
 > The two-commit procedure for future ruled edits is ruled (rr-t9-23-4); its ruleset alternative is
 > owed as t9/24.
