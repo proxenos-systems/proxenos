@@ -178,7 +178,8 @@ m37() { edit "$EC" '{ sub(/\{ completionHandler\(nil\) \}/, "{ completionHandler
 # Check 3. ce_approved commits a one-line CeremonyEngine.swift edit on a side
 # branch (so `main` stays the base) and lists that exact transition, held by
 # that commit, as the fixture script's only approved change; the fields
-# default to the honest entry and $1-$3 override from, to and the commit.
+# default to the honest entry and $1-$3 override from, to and the commit; $4
+# overrides the listed path and $5 appends a fifth field.
 ce_approved() {
   local from to commit
   # Chained: `set -e` does not reach a function called from a `||` list.
@@ -189,18 +190,28 @@ ce_approved() {
     && from="${1:-$(git rev-parse "main:$CE")}" \
     && to="${2:-$(git rev-parse "HEAD:$CE")}" \
     && commit="${3:-$(git rev-parse HEAD)}" || return 1
+  local path="${4:-$CE}" extra="${5:+ $5}"
   edit ios/tools/assert-bounded-egress.sh '
     /^APPROVED_CHANGES=\($/ { print; print "  \"" entry "\""; skip = 1; next }
     skip && /^\)$/ { skip = 0 }
-    !skip { print }' -v entry="$CE $from $to $commit"
+    !skip { print }' -v entry="$path $from $to $commit$extra"
 }
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
 m41() { ce_approved "" "" "$(git rev-parse main)"; }
-m42() { rm "$APP/GrantDiff.swift"; }
+# Committed on a side branch, so the tracked-file count check 1's walk
+# compares against drops with it and only check 3 sees the deletion.
+m42() {
+  git checkout -q -b deleted \
+    && git rm -q "$APP/GrantDiff.swift" \
+    && git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
+         -c core.hooksPath=/dev/null commit -q -m "delete a signing file"
+}
 m43() { ce_approved && edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
 m44() { ce_approved "" "" HEAD; }
+m45() { ce_approved "" "" "" "" "trailing-token"; }
+m46() { ce_approved "" "" "" "$APP/RootSigner.swift"; }
 p4() { ce_approved; }
 
 p1() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /// Never read from Bundle.main, UserDefaults or ProcessInfo: the ring is compiled in." }'; }
@@ -261,6 +272,8 @@ CASES=(
   "M42|m42|$FAIL3|GrantDiff.swift|a deleted signing file"
   "M43|m43|$FAIL3|RootSigner.swift|an approved transition beside an unlisted edit"
   "M44|m44|$FAIL3|CeremonyEngine.swift|an approved transition cited by a ref, not a commit id"
+  "M45|m45|$FAIL3|CeremonyEngine.swift|an approved transition with a fifth field"
+  "M46|m46|$FAIL3|CeremonyEngine.swift|an approved transition listed under another signing file's path"
 )
 
 misses=0

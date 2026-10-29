@@ -579,12 +579,15 @@ pinned its issuer.
   read · M9 a beta product id in the `#else` arm. This is the P23 rule: an
   edit to the check is proven to still fail on an injected violation, exit
   codes both directions in the commit body.
-- **A cheap Linux CI lane** runs ONLY checks 4 and 5 and the harness, on
-  fixture trees. Check 3 diffs the SIGNING_FILES against
-  `git merge-base HEAD main` (`:200-211`); on a shallow checkout, or on a
-  branch carrying 0130, it would read FAIL forever. Sub-PRs into
+- **A cheap Linux CI lane** was planned to run only checks 4 and 5 and the
+  harness, on fixture trees, because check 3 diffs the SIGNING_FILES against
+  `git merge-base HEAD main` and would read FAIL forever on a shallow
+  checkout or on a branch carrying 0130. As built (2026-10-29,
+  owed/release-readiness/t9/23), CI's `agent-hooks` job runs the whole script
+  on the real tree, against the event's own base with full history. The one
+  expected FAIL passes through the script's `APPROVED_CHANGES`. Sub-PRs into
   `release-readiness/beta-2` run the script with that branch as its base
-  (the base ref is the script's first argument, default `main`, `:34`).
+  (the base ref is the script's first argument, default `main`).
   The beta → main merge carries ONE enumerated expected-FAIL list: 0130's
   constant. T3's reviewed copy is not on it: T3 lands on `main` first and
   reaches the beta branch through its merge of `main` (§W3), so it sits in
@@ -1222,9 +1225,11 @@ NOT PROVEN.
   and a move to TestFlight is a planned root switch.
 - **H5 is false** (the sandbox cannot refund). Bound: BETA-3's recorded
   variant; the real-money arm at T12.
-- **The integration branch reads permanently red on check 3.** Bound: the CI
-  lane runs only checks 4 and 5 on fixtures; sub-PRs pass their base
-  explicitly; one enumerated expected-FAIL list at the merge to main.
+- **The integration branch reads permanently red on check 3.** Bound, as
+  built (2026-10-29, owed/release-readiness/t9/23): the real-tree CI run
+  compares each change against its own base, sub-PRs pass their base
+  explicitly, and the one enumerated expected FAIL at the merge to main is
+  the script's `APPROVED_CHANGES` entry.
 - **A Team-ID change invalidates the Touch ID enrollment.** The gortyn/6.0
   spike measured one domain-state hash across ad-hoc and Developer ID
   signings of the bare helper, but the DMG ↔ selfhost direction read

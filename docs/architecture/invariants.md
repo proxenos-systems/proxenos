@@ -4358,8 +4358,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
     the check looks.)
   - **The ceremony and signing paths stay byte-unchanged**, proven by diff
-    rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
-    `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
+    rather than asserted, apart from an exact, commit-cited transition listed
+    in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
+    `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
     `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless
@@ -4368,13 +4369,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   CI's `agent-hooks` job against the change's own base (a pull request's base
   tip, a queue entry's base, a push's before-sha); a change to a signing path
   passes only as an exact, commit-cited transition listed in the script
-  (`APPROVED_CHANGES`). The subscribe-bind message is assembled
+  (`APPROVED_CHANGES`) (CI runs the PR's own copy of the script, so an edit to
+  the script itself is guarded by review; a GitHub-side guard is
+  owed/release-readiness/t9/24). The subscribe-bind message is assembled
   in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
   bounded exception to the stamping discipline above, admissible because the
   artifact is a challenge-response — nothing stamped, nothing persisted, no
   validity window beyond the nonce's — and because routing it through the
   shim would require rebuilding the signing XCFramework, which is exactly
-  the diff the third rule keeps empty. The committed
+  the diff the third rule keeps empty unless an exact transition is
+  approved. The committed
   `subscribe-bind-*` vectors are what keep the two implementations honest;
   ARTIFACT assembly (certs, snapshots) stays FFI-only, without exception.
   The entitlement service's `/v1/*` shapes are now a **cross-boundary

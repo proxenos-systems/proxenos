@@ -55,3 +55,34 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
   pass. The options were an allow-list of exact, commit-cited signing-file transitions in the
   script, an exemption for that one PR, or an operator-applied label. The operator ruled the
   allow-list (rr-t9-23-2, 2026-10-29), and with it the invariants.md wording (rr-t9-23-3).
+
+## Close text (for the close triage; Status stays Owed until the operator sets the fate)
+
+> 1c1eb84c, 49d11d24, 0993c52e, 828062a4, #775 (2026-10-29) — CI's `agent-hooks` job now runs
+> `ios/tools/assert-bounded-egress.sh` on the real tree, as its last step (unless the run is
+> cancelled, so no earlier failure skips it). It has
+> full history and runs against the event's own base: a pull request's `HEAD^1`, a queue entry's
+> `base_sha`, a push's before-sha. An unresolvable base FAILS, never skips. Check 3 passes a
+> signing-file change only as an exact (base blob, new blob) pair listed in the script's
+> `APPROVED_CHANGES`, cited to a 40-hex commit holding the new blob. The one entry is
+> CeremonyEngine.swift d996a624 → 2e0c7624, held by 924c3c3c (55c113b2's 30 → 90 day line as
+> merged with main's 313d8f5a), so the beta → main merge passes.
+>
+> Deviations:
+> - the pull-request base is `HEAD^1`, not the kickoff's `github.base_ref` (exact even after the base
+>   moves);
+> - the entry cites 924c3c3c, not 55c113b2 (beta-2's blob first exists there);
+> - the step's place changed twice: ahead of the harness after splice run 1 skipped it behind the
+>   harness, then to the job's last step with `if: ${{ !cancelled() }}` after #775's delta review
+>   found that as the first step its failure skipped every later self-test.
+>
+> Pins proved to discriminate:
+> - splice PR #776 (head 4efa77da, run 40945425022, job 123699567063; the step then ran ahead of
+>   the harness): the step FAILs check 1
+>   (`Probe.swift`) and check 3 (`RootSigner.swift`, vs HEAD^1 828062a4);
+> - its twin, #775 at 828062a4 (run 40945416135, job 123699479502): all six checks PASS;
+> - the harness's check-3 cases P4 and M38–M44 plus an M0 for check 3. Local splices showed M40,
+>   M41 and M43 each discriminate.
+>
+> The two-commit procedure for future ruled edits is ruled (rr-t9-23-4); its ruleset alternative is
+> owed as t9/24.

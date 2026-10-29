@@ -64,7 +64,8 @@ only cross-cutting rules.
   marshaling-only; the committed mesh-cert vectors are the cross-language
   conformance contract.
 - Proxenos Root's egress is BOUNDED and the nine ceremony/signing files stay
-  byte-unchanged — asserted by `ios/tools/assert-bounded-egress.sh`.
+  byte-unchanged apart from listed, exact transitions — asserted by
+  `ios/tools/assert-bounded-egress.sh`, on the real tree in CI.
 - The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
   the structural `existing`/`new` split, phone-allocated uuids, REQUIRED
   `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse

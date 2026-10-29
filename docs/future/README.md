@@ -673,7 +673,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0320](./0320-the-exposure-gates-on-node-leg-read-error-once-on-two-seats.md)** the exposure gate's on-node leg read `error` once each on two seats — Open · defect · low. Not blocking. The gate fails closed on an inconclusive leg, so neither reading produced a wrong verdict.
 
-<!-- future/0321: unfiled -->
+**[0321](./0321-the-agent-hooks-checkout-fetches-every-blob-of-history.md)** the agent-hooks checkout fetches every blob of history — Open · deferred-refinement. Not blocking. The full clone costs about 1–2 s per agent-hooks run (measured), and a blobless partial clone would add a lazy-fetch dependency to every step in the job.
 
 <!-- future/0322: unfiled -->
 

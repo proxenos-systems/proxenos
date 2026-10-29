@@ -37,7 +37,8 @@
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
-# CI's `agent-hooks` job runs the harness above, on fixture repos, and then
+# CI's `agent-hooks` job runs the harness above, on fixture repos, and, as its
+# last step (unless the run is cancelled, so no earlier failure skips it),
 # this script on the real tree against the event's own base (a pull request's
 # base tip, a queue entry's base, a push's before-sha when preflight runs the
 # lanes on a main push; a full-history checkout, owed/release-readiness/t9/23).
@@ -50,7 +51,10 @@
 # list. Resisting a deliberate evasion is the reviewer's job on any change to
 # EntitlementClient.swift, Subscription.swift or the pbxproj — including a
 # runtime read routed through a helper in a file that never
-# names the client, which no grep here can see.
+# names the client, which no grep here can see. And CI runs the PR's own copy
+# of this script, so a PR that edits it (a check, SIGNING_FILES or
+# APPROVED_CHANGES) is judged by its own edit: review of ios/tools/ is the
+# guard (rr-t9-23-12; a GitHub-side guard is owed/release-readiness/t9/24).
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 #   The base ref is the FIRST ARGUMENT, never an environment variable: a
@@ -92,6 +96,8 @@ SIGNING_FILES=(
 # that new blob at that path;
 # any other byte still FAILs, and a listed pair whose base blob is gone simply
 # never matches again. Adding an entry is reviewed like editing SIGNING_FILES.
+# A deletion cannot be listed (there is no new blob to hold): removing a
+# signing file means editing SIGNING_FILES, reviewed the same way.
 # A ruled edit lands as two commits: the edit, then its entry (a commit cannot
 # cite itself). It needs one entry per base it is compared against: the
 # sub-PR's base, and later main's blob if that differs at the beta -> main
@@ -260,7 +266,9 @@ else
     to="none"
     [ ! -f "$f" ] || to="$(git hash-object "$f")"
     held_by=""
-    for entry in "${APPROVED_CHANGES[@]}"; do
+    # The ${…+…} form: macOS's /bin/bash 3.2 calls an empty array unbound
+    # under set -u.
+    for entry in ${APPROVED_CHANGES[@]+"${APPROVED_CHANGES[@]}"}; do
       read -r a_path a_from a_to a_commit a_extra <<<"$entry"
       [ "$a_path" = "$f" ] && [ "$a_from" = "$from" ] && [ "$a_to" = "$to" ] && [ -z "$a_extra" ] \
         && [[ $a_commit =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$a_commit^{commit}" 2>/dev/null \

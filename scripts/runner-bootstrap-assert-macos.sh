@@ -41,7 +41,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # --- Pins -------------------------------------------------------------------
 EXPECTED_ARCH="arm64"
-EXPECTED_MACOS_MAJOR="26"
+EXPECTED_MACOS_MAJOR="27"
 EXPECTED_XCODE_MAJOR="27"      # --ios only; a box's Xcode upgrade bumps it
 PROTOC_MIN_MINOR="15"          # proto3 `optional` needs >= 3.15
 WORK_MIN_GB="40"               # free space floor on the runner work volume
