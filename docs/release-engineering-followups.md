@@ -349,11 +349,16 @@ links here rather than carrying the detail inline.
   repository's credential tests carry `sk-ant-api03-…` ones) is withheld
   too; one that only names a prefix is not, unless a glob makes it read as
   a shape once markdown is stripped: the check strips every `*`, `` ` ``
-  and `~` (and `_`, in a second view) rather than pair them, because
-  pairing by hand let `**s*k***-ant-…`, which GitHub shows whole, through.
+  and `~`, every link destination, reference label, definition line and
+  bracket (adjacent links show as one run), decodes named entities and
+  drops invisible format characters (Unicode Cf and U+034F), then reads
+  that text as is, with every `_` removed (`sk-_ant_-…`), and with each
+  `_` run collapsed (`_ghp_\_…` shows `ghp_…`). It strips rather than
+  pairs, because pairing by hand let `**s*k***-ant-…`, which GitHub shows
+  whole, through.
   `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
-  accepted (operator, 2026-10-28) until a follow-up renders with a real GFM
-  parser. Part of the guarantee is
+  accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
+  own renderer. Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
   exact CLI version (about a cent on Haiku), runs the workflow's own pin step

@@ -680,6 +680,29 @@ class Credentials(unittest.TestCase):
         self.assertEqual(report.rendered("**s*k***-ant-oat01-cut"), "sk-ant-oat01-cut")
         self.assertEqual(report.rendered("github_pat_x_y"), "github_pat_x_y")
 
+    def test_a_credential_split_across_links_is_withheld(self):
+        # GitHub shows adjacent links' text as one run; the destinations are
+        # not shown. Inline `](…)`, reference `][…]` and definition lines.
+        token = self.TOKEN
+        chunks = [token[i:i + 20] for i in range(0, len(token), 20)]
+        for form in ("".join(f"[{c}](a)" for c in chunks),
+                     "".join(f"[{c}][1]" for c in chunks) + "\n\n[1]: a",
+                     "[sk-ant-oat](a)[01-cutcutcut](a)", "[sk-ant-oat][x][01-cutcutcut][x]\n\n[x]: https://a.invalid",
+                     # A definition line, not shown, between two halves the
+                     # window reads as one once whitespace is dropped.
+                     "\n\n[1]: a\n\n".join(chunks)):
+            self.assertTrue(all(len(report.alnum(c)) < report.TOKEN_WINDOW for c in chunks))
+            self.assertTrue(report.holds_credential(f"Summary: {form}", token), form)
+
+    def test_an_invisible_character_or_named_entity_split_is_withheld(self):
+        # GitHub shows nothing for these, so the token reads whole.
+        for mark in ("&ZeroWidthSpace;", "&zwj;", "&shy;", "&lrm;", "\u200e", "\u200f", "\u2060", "\u2061",
+                     "\u2062", "\u2063", "\u2064", "\u034f", "\u061c", "\u180e"):
+            for form in (f"sk-ant-oat01{mark}-cutcut", f"gh{mark}p_" + "a" * 36):
+                self.assertTrue(report.holds_credential(f"Summary: {form}."), repr(form))
+        token = self.TOKEN
+        self.assertTrue(report.holds_credential("Summary: " + "&ZeroWidthSpace;".join(token[i:i + 10] for i in range(0, len(token), 10)), token))
+
     def test_a_token_shorter_than_the_window_is_not_compared(self):
         # A placeholder GH_TOKEN (a local replay) would otherwise match prose.
         prose = "The test checks the token path; test coverage is complete."
@@ -687,8 +710,9 @@ class Credentials(unittest.TestCase):
         # A real run of the prose's own letters, one short of the window:
         # compared, it would match.
         short = report.alnum(prose)[:report.TOKEN_WINDOW - 1]
-        self.assertIn(short, report.alnum(prose))
         self.assertFalse(report.holds_credential(prose, short))
+        # One more letter of the same run is a token the window compares.
+        self.assertTrue(report.holds_credential(prose, report.alnum(prose)[:report.TOKEN_WINDOW]))
         self.assertTrue(report.holds_credential("x" + "T" * report.TOKEN_WINDOW, "T" * report.TOKEN_WINDOW))
         with tempfile.TemporaryDirectory() as tmp:
             args = run_files(tmp, CLEAN_RESULT + "\nThe test passes.")

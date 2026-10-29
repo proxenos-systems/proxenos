@@ -84,6 +84,7 @@
 # credential check reads the OAuth token from REVIEW_OAUTH_TOKEN and drops it
 # from the environment before any gh call.
 import argparse
+import html
 import json
 import os
 import re
@@ -91,6 +92,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import unicodedata
 
 MARKER_REVIEWED = "<!-- claude-review reviewed={sha} -->"
 MARKER_FINDING = "<!-- claude-review finding={run}/{n} -->"
@@ -624,18 +626,34 @@ def alnum(s):
     return re.sub(r"[^A-Za-z0-9]", "", s)
 
 
+# A link's destination, a reference label and a definition line are not
+# shown: GitHub shows only the link text, so adjacent links read as one run.
+LINK_DEST = re.compile(r"\]\([^)]*\)|\]\[[^\]]*\]")
+LINK_DEF = re.compile(r"(?m)^ {0,3}\[[^\]]+\]:.*$")
+# U+034F (combining grapheme joiner) is Mn, not Cf, but shows nothing either.
+INVISIBLE_EXTRA = {"\u034f"}
+
+
 def rendered(s):
     """An over-approximation of what GitHub shows of `s`: backslash escapes
-    and HTML tags gone, and every `*`, `` ` `` and `~` gone, paired as
-    emphasis or not. It over-strips on purpose: a glob's lone `*` goes too,
-    so a review that writes `` `sk-ant-oat*`-prefixed `` reads as the shape
+    and HTML tags gone; every `*`, `` ` `` and `~` gone, paired as emphasis
+    or not; link destinations, reference labels, definition lines and every
+    `[` and `]` gone; then entities decoded, named ones included
+    (`&ZeroWidthSpace;`), and every invisible format character (Unicode Cf,
+    and U+034F) gone. Only the check reads this text, never a post, so
+    decoding here cannot undo the sanitizer's `<!--` escape.
+
+    It over-strips on purpose: a glob's lone `*` goes too, so a review that
+    writes `` `sk-ant-oat*`-prefixed `` reads as the shape
     `sk-ant-oat-prefixed` and is withheld. That false withhold fails safe, and
-    is accepted (operator, 2026-10-28) until a follow-up renders with a real
-    GFM parser; pairing delimiters by hand let `**s*k***-ant-…`, which
-    GitHub shows as a contiguous `sk-ant-…`, through. `_` is stripped in a
-    second view (holds_credential), never here: `github_pat_` needs its own
+    is accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
+    own renderer; pairing delimiters by hand let `**s*k***-ant-…`, which
+    GitHub shows as a contiguous `sk-ant-…`, through. `_` is handled in two
+    more views (holds_credential), never here: `github_pat_` needs its own
     underscores."""
-    return re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
+    s = re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
+    s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
+    return "".join(c for c in html.unescape(s) if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
 
 
 def holds_credential(result, *tokens):
@@ -660,12 +678,13 @@ def holds_credential(result, *tokens):
         # `github_pat_` token that `*` also split; the `_`-collapsed view
         # catches emphasis on a prefix split at the token's own `_`
         # (`_ghp_\_…` shows `ghp_…`, which the `*`-only view reads `ghp__`).
-        for v in (t, u, r, r.replace("_", ""), re.sub(r"_+", "_", r)):
-            if CREDENTIAL.search(v):
-                return True
-            squashed = alnum(v)
-            if any(p in squashed for p in pieces):
-                return True
+        views = (t, u, r, r.replace("_", ""), re.sub(r"_+", "_", r))
+        if any(CREDENTIAL.search(v) for v in views):
+            return True
+        # The window reads letters and digits only, so the `_` views add
+        # nothing to it: one scan per distinct squashed text.
+        if any(p in squashed for squashed in {alnum(v) for v in views} for p in pieces):
+            return True
     return False
 
 

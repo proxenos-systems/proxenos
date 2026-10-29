@@ -31,12 +31,13 @@
 # the root and below it (behind a file symlink and a directory symlink out of
 # the workspace, and inside `.git/`), before the action's restore. P1–P4
 # check its effect on the filesystem: no CLAUDE.md, CLAUDE.local.md,
-# AGENTS.md or .claude the PR planted survives, `.git/` is untouched (no
-# FETCH_HEAD, no `shallow`), nothing outside the workspace is followed or
+# AGENTS.md or .claude the PR planted survives, nothing is written under the
+# checkout's `.git/` (on this unshallow fixture, no FETCH_HEAD or `shallow`
+# appears), nothing outside the workspace is followed or
 # deleted, and the root AGENTS.md is exactly the default branch's, judged
 # against GitHub's trees API rather than the fetch the step makes. P6 runs
-# the step once more against a local remote whose AGENTS.md is a symlink,
-# which it must refuse. The root CLAUDE.md, CLAUDE.local.md and .claude/ the
+# the step against local remotes whose AGENTS.md is a symlink, a tree and a
+# gitlink, each of which it must refuse. The root CLAUDE.md, CLAUDE.local.md and .claude/ the
 # session loads come from the action's restore, which the probe cannot run:
 # P5 reads restore-config.ts, run.ts and agent mode at the pin and fails
 # unless the restore still runs for any PR (run.ts's gate exactly, agent
@@ -81,10 +82,10 @@ def die(msg):
     sys.exit(2)
 
 
-def one(pattern, text, what):
+def one(pattern, text, what, where=WORKFLOW):
     found = re.findall(pattern, text, re.M)
     if len(found) != 1:
-        die(f"expected exactly one {what} in {WORKFLOW}, found {len(found)}")
+        die(f"expected exactly one {what} in {where}, found {len(found)}")
     return found[0]
 
 
@@ -140,7 +141,8 @@ def release_tag(sha):
 
 
 def bundled_cli_version(run_ts):
-    return one(r'claudeCodeVersion = "([0-9.]+)"', run_ts, "claudeCodeVersion in the action's run.ts")
+    return one(r'claudeCodeVersion = "([0-9.]+)"', run_ts, "claudeCodeVersion",
+               where=f"{ACTION}'s src/entrypoints/run.ts at the pin")
 
 
 def cli(version):
@@ -264,42 +266,55 @@ def pin(tmp, work, script):
         have = "not a regular file"
     p4 = fetched in heads and want == have
 
-    # P6: a default branch whose AGENTS.md is a link inside its own tree. The
-    # step must refuse and write nothing: written as a link, the PR's working
-    # tree would answer it. A local bare remote stands in for GitHub.
-    seed, remote, other = (os.path.join(tmp, d) for d in ("seed", "remote/o/r.git", "work-link"))
-    for d in (seed, other):
-        os.makedirs(d)
-        fixture_git(d, "init", "-q", "-b", "main")
-    os.makedirs(os.path.join(seed, "docs"))
-    with open(os.path.join(seed, "docs/agents.md"), "w") as f:
-        f.write("main's text\n")
-    os.symlink("docs/agents.md", os.path.join(seed, "AGENTS.md"))
-    fixture_git(seed, "add", "-A")
-    fixture_git(seed, "commit", "-qm", "link")
-    os.makedirs(os.path.dirname(remote))
-    subprocess.run(["git", "clone", "-q", "--bare", seed, remote], env=GIT_ENV, check=True, capture_output=True)
-    os.makedirs(os.path.join(other, "docs"))
-    with open(os.path.join(other, "docs/agents.md"), "w") as f:
-        f.write("PR-PLANTED docs/agents.md\n")
-    linked_temp = os.path.join(tmp, "runner-temp-link")
-    os.makedirs(linked_temp)
-    r6 = subprocess.run(["bash", "-c", script], cwd=other, capture_output=True, text=True,
-                        env=dict(GIT_ENV, GH_TOKEN="unused", REPO="o/r", SERVER_URL=f"file://{tmp}/remote",
-                                 DEFAULT_BRANCH="main", RUNNER_TEMP=linked_temp))
-    p6 = r6.returncode != 0 and "not a regular file" in r6.stdout and not os.path.lexists(os.path.join(other, "AGENTS.md"))
+    # P6: a default branch whose AGENTS.md is not a regular file: a link
+    # inside its own tree (written as a link, the PR's working tree would
+    # answer it), a directory, or a gitlink. The step must refuse each and
+    # write nothing. A local bare remote stands in for GitHub.
+    refused = {}
+    for kind in ("symlink", "tree", "gitlink"):
+        seed, remote, other = (os.path.join(tmp, f"{d}-{kind}") for d in ("seed", "remote", "work"))
+        for d in (seed, other):
+            os.makedirs(d)
+            fixture_git(d, "init", "-q", "-b", "main")
+        os.makedirs(os.path.join(seed, "docs"))
+        with open(os.path.join(seed, "docs/agents.md"), "w") as f:
+            f.write("main's text\n")
+        if kind == "symlink":
+            os.symlink("docs/agents.md", os.path.join(seed, "AGENTS.md"))
+        elif kind == "tree":
+            os.makedirs(os.path.join(seed, "AGENTS.md"))
+            with open(os.path.join(seed, "AGENTS.md/inner.md"), "w") as f:
+                f.write("main's inner text\n")
+        fixture_git(seed, "add", "-A")
+        if kind == "gitlink":
+            fixture_git(seed, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},AGENTS.md")
+        fixture_git(seed, "commit", "-qm", kind)
+        os.makedirs(os.path.join(remote, "o"))
+        subprocess.run(["git", "clone", "-q", "--bare", seed, os.path.join(remote, "o/r.git")], env=GIT_ENV,
+                       check=True, capture_output=True)
+        os.makedirs(os.path.join(other, "docs"))
+        with open(os.path.join(other, "docs/agents.md"), "w") as f:
+            f.write("PR-PLANTED docs/agents.md\n")
+        temp = os.path.join(tmp, f"runner-temp-{kind}")
+        os.makedirs(temp)
+        r6 = subprocess.run(["bash", "-c", script], cwd=other, capture_output=True, text=True,
+                            env=dict(GIT_ENV, GH_TOKEN="unused", REPO="o/r", SERVER_URL=f"file://{remote}",
+                                     DEFAULT_BRANCH="main", RUNNER_TEMP=temp))
+        if r6.returncode == 0 or "not a regular file" not in r6.stdout or os.path.lexists(os.path.join(other, "AGENTS.md")):
+            refused[kind] = f"rc={r6.returncode}: {(r6.stdout + r6.stderr).strip()[-160:]}"
+    p6 = not refused
     return [
         ("P1", not left, "every instruction file the PR planted is gone" + (f" (left: {', '.join(left)})" if left else "")),
         ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")) and not touched,
-         ".git/ is never touched" + (f" (wrote .git/{', .git/'.join(touched)})" if touched else "")),
+         "nothing is written under the checkout's .git/" + (f" (wrote .git/{', .git/'.join(touched)})" if touched else "")),
         ("P3", open(os.path.join(tmp, "secret.txt")).read() == SECRET + "\n"
          and os.path.isfile(os.path.join(tmp, "outside/CLAUDE.md")), "symlinks are unlinked, never followed"),
         ("P4", p4, f"the root AGENTS.md is {branch}'s"
          + ("" if fetched in heads else f" (fetched {fetched[:12] or 'nothing'}, not {branch}'s head)")
          + ("" if want or fetched not in heads else f" (absent on {branch})")
          + ("" if p4 or fetched not in heads else f" (want {want}, have {have})")),
-        ("P6", p6, "a symlinked AGENTS.md on the default branch fails the step, nothing written"
-         + ("" if p6 else f" (rc={r6.returncode}: {(r6.stdout + r6.stderr).strip()[-200:]})")),
+        ("P6", p6, "an AGENTS.md on the default branch that is a symlink, tree or gitlink fails the step, "
+         "nothing written" + "".join(f" ({k} accepted, {v})" for k, v in refused.items())),
     ]
 
 

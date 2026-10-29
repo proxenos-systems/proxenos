@@ -359,9 +359,9 @@ jobs:
       # like one is unlinked, never followed), then puts back the default
       # branch's root AGENTS.md, which the action never touches. Its source
       # is a depth-1 fetch of the branch's tip into a throwaway repository
-      # under $RUNNER_TEMP, so the checkout's .git/ is never written (no
-      # FETCH_HEAD, no `shallow` boundary for the session's `git log`); the
-      # job token rides in a header passed through the environment, never
+      # under $RUNNER_TEMP, so it adds no `shallow` boundary at the default
+      # branch's tip (the checkout's own depth is unchanged) and writes
+      # nothing under the checkout's .git/; the job token rides in a header passed through the environment, never
       # argv or a config file. Only a regular file is written, as the blob
       # itself (`git cat-file`: no attributes, the index left alone); a
       # symlink, gitlink or tree there fails the step, as a failed fetch does.
@@ -400,7 +400,7 @@ jobs:
             git -C "$src" fetch -q --depth=1 --no-tags --no-recurse-submodules \
               "${SERVER_URL}/${REPO}.git" "refs/heads/${DEFAULT_BRANCH}"
           entry=$(git -C "$src" ls-tree --format='%(objectmode) %(objectname)' FETCH_HEAD -- AGENTS.md)
-          read -r mode obj <<< "$entry" || true
+          read -r mode obj <<< "$entry"
           case "${mode:-}" in
             "")
               echo "${DEFAULT_BRANCH} has no AGENTS.md; none is left." ;;
