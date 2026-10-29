@@ -23,6 +23,7 @@ use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -33,6 +34,10 @@ use uuid::Uuid;
 pub trait CapabilityEngine: Send + Sync {
     /// Issue a new root capability. Used for template instantiation
     /// and direct user-level grants. Emits `capability.issued`.
+    ///
+    /// Refused [`CapabilityError::NotAuthorized`] when `binding` names, or
+    /// `issued_by` is, a session [`Self::revoke_session_capabilities`] has
+    /// sealed (every mint path below does the same).
     async fn issue(
         &self,
         grant: CapabilityGrant,
@@ -70,6 +75,11 @@ pub trait CapabilityEngine: Send + Sync {
     /// Emits one `capability.revoked` per newly-revoked row; the
     /// root's payload carries `cascade_count = N` (newly-revoked
     /// total), descendants carry `cascade_count = 0`. Returns N.
+    ///
+    /// Holds the session seal's write side across its walk and rows, so an
+    /// attenuation under the revoked subtree lands wholly before the walk
+    /// (and is revoked with it) or wholly after (and is refused); every mint
+    /// waits while it runs (`owed/release-readiness/t13/11`).
     async fn revoke(
         &self,
         id: CapabilityId,
@@ -162,6 +172,15 @@ pub trait CapabilityEngine: Send + Sync {
     /// descendants per the lifecycle audit's forensic rule.
     ///
     /// Called by the kernel before `IdentityStore::close_session`.
+    ///
+    /// It SEALS `session` first (`owed/release-readiness/t13/11`): from then
+    /// on every mint path refuses a capability bound to, or issued by, that
+    /// session. The seal waits for any mint already under way, so each mint
+    /// either landed before the snapshot below or is refused. A landed mint
+    /// BOUND to the session is revoked here; one only ISSUED by it (bound to
+    /// a task or the user) is not swept by this call (the snapshot reads
+    /// `bound_to_session`) unless its parent is. A task that outlives its
+    /// session (an async launch job) can mint nothing after the close.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,
@@ -189,6 +208,15 @@ pub struct CapabilityEngineImpl {
     audit: Arc<dyn AuditLog>,
     /// The revocation generation ([`CapabilityEngine::revocations`]).
     revocations: tokio::sync::watch::Sender<u64>,
+    /// Sessions [`CapabilityEngine::revoke_session_capabilities`] has sealed
+    /// (`owed/release-readiness/t13/11`). A mint holds the READ side across
+    /// its seal check, its store insert and its audit row (`attenuate` from
+    /// its parent load); both revoke paths hold the WRITE side across their
+    /// walk and rows, the session close from its seal on. So a mint never
+    /// interleaves with a seal or a cascade, and while a revoke runs or
+    /// waits, every mint in every session waits for it. Never pruned: one id
+    /// per closed session for the life of the process.
+    sealed: tokio::sync::RwLock<HashSet<SessionId>>,
 }
 
 impl CapabilityEngineImpl {
@@ -198,6 +226,7 @@ impl CapabilityEngineImpl {
             store: CapabilityStore::new(pool),
             audit,
             revocations: tokio::sync::watch::Sender::new(0),
+            sealed: tokio::sync::RwLock::new(HashSet::new()),
         }
     }
 
@@ -278,9 +307,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
         expires_at: Option<OffsetDateTime>,
         label: String,
     ) -> Result<Capability, CapabilityError> {
+        let sealed = self.sealed.read().await;
+        refuse_sealed(&sealed, &binding, issued_by)?;
         let cap = build_capability(grant, None, binding, owner, issued_by, expires_at, label)?;
         self.store.insert_capability(&cap).await?;
         self.emit_issued(&cap).await?;
+        drop(sealed);
         Ok(cap)
     }
 
@@ -291,6 +323,8 @@ impl CapabilityEngine for CapabilityEngineImpl {
         owner: UserId,
         issued_by: SessionId,
     ) -> Result<Capability, CapabilityError> {
+        let sealed = self.sealed.read().await;
+        refuse_sealed(&sealed, &binding, issued_by)?;
         let template = self
             .store
             .get_template(template_id)
@@ -313,6 +347,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
         )?;
         self.store.insert_capability(&cap).await?;
         self.emit_issued(&cap).await?;
+        drop(sealed);
         Ok(cap)
     }
 
@@ -325,6 +360,8 @@ impl CapabilityEngine for CapabilityEngineImpl {
         expires_at: Option<OffsetDateTime>,
         label: String,
     ) -> Result<Capability, CapabilityError> {
+        let sealed = self.sealed.read().await;
+        refuse_sealed(&sealed, &binding, issued_by)?;
         let parent = self
             .store
             .get_capability(parent_id)
@@ -352,6 +389,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
         )?;
         self.store.insert_capability(&cap).await?;
         self.emit_attenuated(&cap).await?;
+        drop(sealed);
         Ok(cap)
     }
 
@@ -367,6 +405,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
         if self.store.get_capability(id).await?.is_none() {
             return Err(CapabilityError::NotFound);
         }
+        // The write side across the walk and its rows: an `attenuate` (which
+        // holds the read side from its parent load to its row) lands wholly
+        // before the walk, which then revokes its child, or wholly after,
+        // and sees the parent revoked. Declared before the bump, so the bump
+        // fires first, still under the lock.
+        let _walk = self.sealed.write().await;
         let _bump = self.revocation_bump();
         let now = OffsetDateTime::now_utc();
         let revoked = self
@@ -553,6 +597,13 @@ impl CapabilityEngine for CapabilityEngineImpl {
         session: SessionId,
         reason: &str,
     ) -> Result<u32, CapabilityError> {
+        // Seal before the snapshot, and hold the write side to the last row:
+        // it waits out every mint already holding the read side, so the
+        // snapshot sees each of them; every later mint for this session is
+        // refused; and an `attenuate` under one of its roots lands wholly
+        // before the walk or wholly after it (as in `revoke`).
+        let mut sealed = self.sealed.write().await;
+        sealed.insert(session);
         let session_caps = self.store.list_by_session(session).await?;
         // Filter to "roots" within the session: caps whose parent is
         // either absent or bound to a different session/task. Cascading
@@ -818,6 +869,20 @@ fn label_uniquifier(binding: &CapabilityBinding) -> String {
         CapabilityBinding::Session(s) => s.0.to_string(),
         CapabilityBinding::User(u) => u.0.to_string(),
     }
+}
+
+/// Refuse a mint bound to, or issued by, a sealed session
+/// ([`CapabilityEngine::revoke_session_capabilities`]).
+fn refuse_sealed(
+    sealed: &HashSet<SessionId>,
+    binding: &CapabilityBinding,
+    issued_by: SessionId,
+) -> Result<(), CapabilityError> {
+    let bound_to_sealed = matches!(binding, CapabilityBinding::Session(s) if sealed.contains(s));
+    if bound_to_sealed || sealed.contains(&issued_by) {
+        return Err(CapabilityError::NotAuthorized);
+    }
+    Ok(())
 }
 
 /// Returns `Ok(())` if the capability's binding matches the caller's

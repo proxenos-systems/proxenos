@@ -366,10 +366,26 @@ pub async fn handle_connection(
     .await;
 
     // 8a. Drop the session's async jobs (v1.0/8.2): visibility is
-    //    session-scoped, so nothing can read them after this; running
-    //    tasks detach (their products are session-bound and cascade
-    //    with the session anyway) and their completions no-op.
-    kernel.jobs.drop_session(session_id);
+    //    session-scoped, so nothing can read them after this. A running
+    //    launch's stop fires here, before the revoke below, as the sync
+    //    door's does; the revoke then seals the session, so a launch still
+    //    running mints nothing live for it (owed/release-readiness/t13/11).
+    //    Their completions no-op.
+    //    The job's stop cause: a shutdown under way is `DaemonShutdown`
+    //    whatever the close reason (the loop's own shutdown arm, or an
+    //    attach or ssh relay a shutdown ended), as the sync door's stop
+    //    names it. Every other close is `ClientDisconnected`: for an async
+    //    job it means its session ended from the client's side, including a
+    //    session ended by a frame during a DIFFERENT, sync exec (that exec's
+    //    own row says `request_during_exec`). The teardown chooses once: a
+    //    client gone just before a shutdown began is labelled
+    //    `DaemonShutdown`. Both are existing reasons and carry no authority.
+    let job_stop = if shutdown.is_cancelled() {
+        ExecStopCause::DaemonShutdown
+    } else {
+        ExecStopCause::ClientDisconnected
+    };
+    kernel.jobs.drop_session(session_id, job_stop);
 
     // 8. Revoke any session-bound capabilities before closing the
     //    session, so the audit log reflects the right ordering
@@ -409,6 +425,13 @@ pub async fn handle_connection(
 /// purpose: an operator reading the chain must be able to tell a session that
 /// served requests and ended from one that never opened for business.
 const CLOSE_REASON_SETUP_FAILED: &str = "session_setup_failed";
+
+/// The close reason the dispatch loop's shutdown arm writes.
+const CLOSE_REASON_DAEMON_SHUTDOWN: &str = "daemon_shutdown";
+
+/// The close reason a sync exec stopped by a mid-exec frame writes
+/// ([`end_after_exec`]).
+const CLOSE_REASON_REQUEST_DURING_EXEC: &str = "request_during_exec";
 
 /// Session setup (the capability instantiation + the handshake response) and
 /// then the dispatch loop, separated from [`handle_connection`] so that its
@@ -481,7 +504,7 @@ fn end_after_exec(
     *close_reason = match gone {
         ExecStopCause::DaemonShutdown => return None,
         ExecStopCause::ClientDisconnected => "client_disconnect",
-        ExecStopCause::RequestDuringExec => "request_during_exec",
+        ExecStopCause::RequestDuringExec => CLOSE_REASON_REQUEST_DURING_EXEC,
     };
     Some(Ok(()))
 }
@@ -508,7 +531,7 @@ async fn run_dispatch(
                     error_codes::UNAVAILABLE,
                     "daemon shutting down",
                 ).await;
-                *close_reason = "daemon_shutdown";
+                *close_reason = CLOSE_REASON_DAEMON_SHUTDOWN;
                 return Ok(());
             }
             recv = conn.recv::<proto::ClientFrame>() => match recv {

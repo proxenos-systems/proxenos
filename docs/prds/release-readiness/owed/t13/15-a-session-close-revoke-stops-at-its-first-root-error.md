@@ -28,6 +28,12 @@ refusal, not on the revoke call.
   path every root is revoked.
 - The first failing root's own subtree is revoked if its store write
   committed and only the audit append failed. Otherwise it is untouched.
+- The same holds one step earlier: when the snapshot read itself
+  (`list_by_session`) fails, the function returns before any root, the
+  kernel WARNs and closes the session, and every grant bound to it stays
+  live (found by rr-t13-11's adversarial read, 2026-10-29; since
+  owed/release-readiness/t13/11 the session is sealed first, so later mints
+  are refused, but the grants it already held are not revoked).
 - Nothing retries: there is no later sweep of a closed session's grants.
   The WARN is the only record of what remains.
 

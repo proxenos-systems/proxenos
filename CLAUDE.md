@@ -184,6 +184,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Async jobs add no authority and no audit kinds: the submit doors run the
   sync internals verbatim; jobs are in-memory, session-scoped,
   restart-non-surviving.
+- A closed session mints no capability: `revoke_session_capabilities` seals
+  the session before its snapshot, and every capability mint path refuses a
+  sealed session under the same lock.
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing.
 - The seat boundary is the mesh ingress, NOT the host listener: per-principal

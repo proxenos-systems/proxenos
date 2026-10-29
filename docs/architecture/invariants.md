@@ -726,9 +726,16 @@ See also `docs/architecture/capabilities.md`,
   session-scoped: another session's job id reads `not_found` (opacity), the
   per-session ring caps at 256 (finished evicted oldest-first; running never
   evicted — a full-of-running ring refuses the submit), entries drop at
-  session close (running tasks detach; a launch's products are session-bound
-  and cascade with the session), and nothing survives daemon restart —
-  recorded limitations (design-notes decision 4 / `future/0018`).
+  session close (a running launch is signalled like the sync door's exec stop
+  and runs its create to its end; the engine seals the session before its
+  revoke, so no grant is minted for, or by, a closed session after the
+  cascade's snapshot), and nothing survives daemon restart — recorded
+  limitations (design-notes decision 4 / `future/0018`).
+- **A closed session mints no capability** (`owed/release-readiness/t13/11`):
+  `revoke_session_capabilities` seals the session before its snapshot, and
+  every capability mint path refuses a sealed session under the same lock (a
+  credential handle minted from an earlier pass stays unusable;
+  owed/release-readiness/t13/19).
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
   appear in row data (`capabilities.grant_kind`,
   `capability_templates.binding_kind`) and in audit payload BLOBs that consumers

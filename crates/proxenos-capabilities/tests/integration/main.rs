@@ -15,4 +15,7 @@ mod mesh_shape_proptest;
 mod mesh_shape_table;
 mod seed;
 mod session_less;
+mod session_seal_measure;
+mod session_seal_proptest;
+mod session_seal_table;
 mod store;

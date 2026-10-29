@@ -33,7 +33,7 @@ use uuid::Uuid;
 // Fixtures
 // =============================================================================
 
-async fn open_engine() -> (TempDir, Store, CapabilityEngineImpl) {
+pub(crate) async fn open_engine() -> (TempDir, Store, CapabilityEngineImpl) {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit =
@@ -42,7 +42,7 @@ async fn open_engine() -> (TempDir, Store, CapabilityEngineImpl) {
     (tmp, store, engine)
 }
 
-async fn seed_user_session(pool: &SqlitePool) -> (UserId, SessionId) {
+pub(crate) async fn seed_user_session(pool: &SqlitePool) -> (UserId, SessionId) {
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
     let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
         .format(&Rfc3339)

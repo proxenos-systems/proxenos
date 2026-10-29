@@ -67,6 +67,11 @@ pub(crate) struct HarnessSeams {
     /// the alternative, a client that vanishes mid-handshake, races the
     /// socket buffer.
     pub(crate) fail_session_capability_instantiation: bool,
+    /// Park the first recipe-launch `issue` call (label `recipe_launch.*`)
+    /// before it reaches the engine
+    /// (`owed/release-readiness/t13/11`): a launch past its `RecipeManage`
+    /// gate, at its first pre-issue, while the test closes its session.
+    pub(crate) hold_first_issue: Option<IssueHold>,
     pub(crate) pool_registry: bool,
     pub(crate) recipe_registry: bool,
     pub(crate) route_alias_registry: bool,
@@ -121,12 +126,16 @@ impl Harness {
             .seed_default_templates(default_templates())
             .await
             .unwrap();
-        let capabilities: Arc<dyn CapabilityEngine> = if seams.fail_session_capability_instantiation
-        {
-            Arc::new(FailsToInstantiate(Arc::new(engine)))
-        } else {
-            Arc::new(engine)
-        };
+        let capabilities: Arc<dyn CapabilityEngine> =
+            if seams.fail_session_capability_instantiation || seams.hold_first_issue.is_some() {
+                Arc::new(SeamEngine {
+                    inner: Arc::new(engine),
+                    fail_instantiate: seams.fail_session_capability_instantiation,
+                    hold_first_issue: std::sync::Mutex::new(seams.hold_first_issue),
+                })
+            } else {
+                Arc::new(engine)
+            };
         let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
             store.pool().clone(),
             Box::new(MemoryBackend::new()),
@@ -260,15 +269,33 @@ impl Harness {
     }
 }
 
-/// A [`CapabilityEngine`] that delegates everything except
-/// `instantiate_session_capabilities`, which always fails. Pure test seam for
-/// M10/R33: it makes the post-`open_session` failure deterministic, where the
-/// real-world trigger (a client dying between `OpenSession` and the response,
-/// surfacing as EPIPE on the write) depends on socket-buffer timing.
-struct FailsToInstantiate(Arc<dyn CapabilityEngine>);
+/// The checkpoints of a parked `issue` ([`HarnessSeams::hold_first_issue`]):
+/// `entered` once the call arrives, and it reaches the engine only after
+/// `release`; `returned` once the engine answered, with the answer in
+/// `outcome`.
+#[derive(Clone, Default)]
+pub(crate) struct IssueHold {
+    pub(crate) entered: Arc<tokio::sync::Notify>,
+    pub(crate) release: Arc<tokio::sync::Notify>,
+    pub(crate) returned: Arc<tokio::sync::Notify>,
+    /// The engine's answer: the minted id, or the error's `Debug` form.
+    pub(crate) outcome: Arc<std::sync::Mutex<Option<Result<proxenos_types::CapabilityId, String>>>>,
+}
+
+/// A [`CapabilityEngine`] that delegates everything, with two test seams.
+/// `fail_instantiate` makes `instantiate_session_capabilities` always fail
+/// (M10/R33: the post-`open_session` failure made deterministic, where the
+/// real-world trigger, a client dying between `OpenSession` and the response,
+/// surfacing as EPIPE on the write, depends on socket-buffer timing).
+/// `hold_first_issue` parks the first `issue` before the engine sees it.
+struct SeamEngine {
+    inner: Arc<dyn CapabilityEngine>,
+    fail_instantiate: bool,
+    hold_first_issue: std::sync::Mutex<Option<IssueHold>>,
+}
 
 #[async_trait::async_trait]
-impl CapabilityEngine for FailsToInstantiate {
+impl CapabilityEngine for SeamEngine {
     async fn issue(
         &self,
         grant: CapabilityGrant,
@@ -278,9 +305,29 @@ impl CapabilityEngine for FailsToInstantiate {
         expires_at: Option<time::OffsetDateTime>,
         label: String,
     ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
-        self.0
+        // Only a launch's pre-issue parks, so an earlier unrelated mint can
+        // never take the hold.
+        let hold = if label.starts_with("recipe_launch.") {
+            self.hold_first_issue.lock().unwrap().take()
+        } else {
+            None
+        };
+        let Some(hold) = hold else {
+            return self
+                .inner
+                .issue(grant, binding, owner, issued_by, expires_at, label)
+                .await;
+        };
+        hold.entered.notify_one();
+        hold.release.notified().await;
+        let got = self
+            .inner
             .issue(grant, binding, owner, issued_by, expires_at, label)
-            .await
+            .await;
+        *hold.outcome.lock().unwrap() =
+            Some(got.as_ref().map(|c| c.id).map_err(|e| format!("{e:?}")));
+        hold.returned.notify_one();
+        got
     }
 
     async fn issue_from_template(
@@ -290,7 +337,7 @@ impl CapabilityEngine for FailsToInstantiate {
         owner: proxenos_types::UserId,
         issued_by: proxenos_types::SessionId,
     ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
-        self.0
+        self.inner
             .issue_from_template(template_id, binding, owner, issued_by)
             .await
     }
@@ -304,7 +351,7 @@ impl CapabilityEngine for FailsToInstantiate {
         expires_at: Option<time::OffsetDateTime>,
         label: String,
     ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
-        self.0
+        self.inner
             .attenuate(
                 parent_id,
                 child_grant,
@@ -322,7 +369,7 @@ impl CapabilityEngine for FailsToInstantiate {
         reason: String,
         actor_session: proxenos_types::SessionId,
     ) -> Result<u32, proxenos_capabilities::CapabilityError> {
-        self.0.revoke(id, reason, actor_session).await
+        self.inner.revoke(id, reason, actor_session).await
     }
 
     async fn check(
@@ -332,7 +379,7 @@ impl CapabilityEngine for FailsToInstantiate {
         context: proxenos_capabilities::CheckContext,
     ) -> Result<proxenos_capabilities::CapabilityCheckPass, proxenos_capabilities::CapabilityError>
     {
-        self.0.check(id, required, context).await
+        self.inner.check(id, required, context).await
     }
 
     async fn get(
@@ -340,7 +387,7 @@ impl CapabilityEngine for FailsToInstantiate {
         id: proxenos_types::CapabilityId,
     ) -> Result<Option<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
     {
-        self.0.get(id).await
+        self.inner.get(id).await
     }
 
     async fn list_for_session(
@@ -348,7 +395,7 @@ impl CapabilityEngine for FailsToInstantiate {
         session: proxenos_types::SessionId,
     ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
     {
-        self.0.list_for_session(session).await
+        self.inner.list_for_session(session).await
     }
 
     async fn list_for_task(
@@ -356,7 +403,7 @@ impl CapabilityEngine for FailsToInstantiate {
         task: proxenos_types::TaskId,
     ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
     {
-        self.0.list_for_task(task).await
+        self.inner.list_for_task(task).await
     }
 
     async fn list_for_user(
@@ -364,7 +411,7 @@ impl CapabilityEngine for FailsToInstantiate {
         user: proxenos_types::UserId,
     ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
     {
-        self.0.list_for_user(user).await
+        self.inner.list_for_user(user).await
     }
 
     async fn list_live_user_bound(
@@ -373,7 +420,7 @@ impl CapabilityEngine for FailsToInstantiate {
         grant_kinds: &[&str],
     ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
     {
-        self.0.list_live_user_bound(user, grant_kinds).await
+        self.inner.list_live_user_bound(user, grant_kinds).await
     }
 
     async fn find_session_template(
@@ -384,16 +431,21 @@ impl CapabilityEngine for FailsToInstantiate {
         Option<proxenos_capabilities::CapabilityTemplate>,
         proxenos_capabilities::CapabilityError,
     > {
-        self.0.find_session_template(role_id, grant_kind).await
+        self.inner.find_session_template(role_id, grant_kind).await
     }
 
     async fn instantiate_session_capabilities(
         &self,
-        _role_ids: &[String],
-        _owner: proxenos_types::UserId,
-        _session: proxenos_types::SessionId,
+        role_ids: &[String],
+        owner: proxenos_types::UserId,
+        session: proxenos_types::SessionId,
     ) -> Result<Vec<proxenos_types::CapabilityId>, proxenos_capabilities::CapabilityError> {
-        Err(proxenos_capabilities::CapabilityError::NotFound)
+        if self.fail_instantiate {
+            return Err(proxenos_capabilities::CapabilityError::NotFound);
+        }
+        self.inner
+            .instantiate_session_capabilities(role_ids, owner, session)
+            .await
     }
 
     async fn revoke_session_capabilities(
@@ -401,11 +453,13 @@ impl CapabilityEngine for FailsToInstantiate {
         session: proxenos_types::SessionId,
         reason: &str,
     ) -> Result<u32, proxenos_capabilities::CapabilityError> {
-        self.0.revoke_session_capabilities(session, reason).await
+        self.inner
+            .revoke_session_capabilities(session, reason)
+            .await
     }
 
     fn revocations(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.0.revocations()
+        self.inner.revocations()
     }
 }
 
