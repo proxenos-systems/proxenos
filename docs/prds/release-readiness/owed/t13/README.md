@@ -35,7 +35,7 @@
 
 **[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/17: unfiled -->
+**[17](./17-the-sealed-session-set-is-never-pruned.md)** the engine's sealed-session set is never pruned — Owed · deferred-refinement · fix-optimization.
 
 <!-- owed/release-readiness/t13/18: unfiled -->
 
