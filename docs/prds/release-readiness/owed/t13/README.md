@@ -37,7 +37,7 @@
 
 **[17](./17-the-sealed-session-set-is-never-pruned.md)** the engine's sealed-session set is never pruned — Owed · deferred-refinement · fix-optimization.
 
-<!-- owed/release-readiness/t13/18: unfiled -->
+**[18](./18-an-async-calibrate-runs-on-after-its-session-closed.md)** an async calibrate keeps resolving and benchmarking after its session closed — Owed · defect · low · second-opinion.
 
 **[19](./19-issue-handle-accepts-a-pass-whose-capability-was-revoked.md)** issue_handle accepts a pass whose capability was revoked after its check — Owed · defect · low · second-opinion.
 
