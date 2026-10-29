@@ -414,3 +414,225 @@ async fn attenuate_holds_the_seal_off_until_its_row() {
 async fn instantiate_holds_the_seal_off_until_its_row() {
     assert_mint_holds_the_seal_off(Path::Instantiate).await;
 }
+
+/// An engine over a parking audit log that parks the first append of `kind`.
+async fn parking_engine(
+    kind: &'static str,
+) -> (
+    TempDir,
+    Arc<Store>,
+    Arc<ParkingAuditLog>,
+    Arc<CapabilityEngineImpl>,
+) {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let audit = Arc::new(ParkingAuditLog {
+        inner: Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()),
+        kind,
+        armed: AtomicBool::new(false),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
+    let engine = Arc::new(CapabilityEngineImpl::new(
+        store.pool().clone(),
+        audit.clone(),
+    ));
+    (tmp, Arc::new(store), audit, engine)
+}
+
+async fn live(store: &Store, id: proxenos_types::CapabilityId) -> bool {
+    let revoked: Option<String> =
+        sqlx::query_scalar("SELECT revoked_at FROM capabilities WHERE id = ?")
+            .bind(id.0.to_string())
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    revoked.is_none()
+}
+
+/// How a revoke reaches the parent.
+#[derive(Clone, Copy, Debug)]
+enum RevokeBy {
+    Id,
+    SessionClose,
+}
+
+/// An attenuation parked inside its row holds a revoke of its parent off:
+/// the revoke (by id, or by the parent's session closing) cannot finish until
+/// the child's row lands, and its walk then revokes the child too. Were the
+/// revoke's walk outside the lock, it would finish while the attenuation is
+/// parked, and the child would land live under a revoked parent.
+async fn assert_parked_attenuation_holds_the_revoke_off(by: RevokeBy) {
+    let (_tmp, store, audit, engine) = parking_engine("capability.attenuated").await;
+    let (user, parent_session) = seed_user_session(store.pool()).await;
+    let (_, other) = seed_user_session(store.pool()).await;
+    let parent = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(parent_session),
+            user,
+            parent_session,
+            None,
+            "seal.parent".into(),
+        )
+        .await
+        .unwrap();
+    audit.armed.store(true, Ordering::SeqCst);
+    let attenuating = {
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            engine
+                .attenuate(
+                    parent.id,
+                    CapabilityGrant::SystemMetadata,
+                    CapabilityBinding::User(user),
+                    other,
+                    None,
+                    "seal.child".into(),
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), audit.entered.notified())
+        .await
+        .expect("the attenuation reached its row");
+
+    let revoking = {
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            match by {
+                RevokeBy::Id => engine.revoke(parent.id, "owner".into(), other).await,
+                RevokeBy::SessionClose => {
+                    engine
+                        .revoke_session_capabilities(parent_session, "client_disconnect")
+                        .await
+                }
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !revoking.is_finished(),
+        "{by:?}: the revoke waited for the parked attenuation"
+    );
+    audit.release.notify_one();
+    let child = attenuating.await.unwrap().expect("landed before the walk");
+    assert_eq!(
+        revoking.await.unwrap().unwrap(),
+        2,
+        "{by:?}: parent and child"
+    );
+    assert!(
+        !live(&store, child.id).await,
+        "{by:?}: the child was revoked with its parent"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revoke_by_id_waits_for_a_parked_attenuation_then_revokes_its_child() {
+    assert_parked_attenuation_holds_the_revoke_off(RevokeBy::Id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_close_waits_for_a_parked_attenuation_then_revokes_its_child() {
+    assert_parked_attenuation_holds_the_revoke_off(RevokeBy::SessionClose).await;
+}
+
+/// The other order: a revoke parked inside its walk's rows holds an
+/// attenuation under that subtree off; released, the attenuation sees the
+/// parent revoked and mints nothing. For the session close the parked row is
+/// the FIRST root's and the attenuation targets a SECOND root, not yet
+/// walked: a close that released the lock after its seal would let that
+/// attenuation through, live.
+async fn assert_parked_revoke_holds_the_attenuation_off(by: RevokeBy) {
+    let (_tmp, store, audit, engine) = parking_engine("capability.revoked").await;
+    let (user, parent_session) = seed_user_session(store.pool()).await;
+    let (_, other) = seed_user_session(store.pool()).await;
+    let mut roots = Vec::new();
+    for label in ["seal.root_a", "seal.root_b"] {
+        roots.push(
+            engine
+                .issue(
+                    CapabilityGrant::SystemMetadata,
+                    CapabilityBinding::Session(parent_session),
+                    user,
+                    parent_session,
+                    None,
+                    label.into(),
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    audit.armed.store(true, Ordering::SeqCst);
+    let revoking = {
+        let (engine, first) = (engine.clone(), roots[0].id);
+        tokio::spawn(async move {
+            match by {
+                RevokeBy::Id => engine.revoke(first, "owner".into(), other).await,
+                RevokeBy::SessionClose => {
+                    engine
+                        .revoke_session_capabilities(parent_session, "client_disconnect")
+                        .await
+                }
+            }
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), audit.entered.notified())
+        .await
+        .expect("the revoke reached its first row");
+    // The root whose row is parked, for a revoke by id; whichever root the
+    // close has NOT reached yet, for a close (its snapshot order is the
+    // store's, so ask the store which one is still live).
+    let target = match by {
+        RevokeBy::Id => roots[0].id,
+        RevokeBy::SessionClose => {
+            let mut target = None;
+            for r in &roots {
+                if live(&store, r.id).await {
+                    target = Some(r.id);
+                }
+            }
+            target.expect("one root not yet walked")
+        }
+    };
+    let before = row_count(&store).await;
+    let attenuating = {
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            engine
+                .attenuate(
+                    target,
+                    CapabilityGrant::SystemMetadata,
+                    CapabilityBinding::User(user),
+                    other,
+                    None,
+                    "seal.late_child".into(),
+                )
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !attenuating.is_finished(),
+        "{by:?}: the attenuation waited for the parked revoke"
+    );
+    audit.release.notify_one();
+    revoking.await.unwrap().unwrap();
+    let got = attenuating.await.unwrap();
+    assert!(
+        matches!(got, Err(CapabilityError::Revoked)),
+        "{by:?}: the parent was revoked first, got {got:?}"
+    );
+    assert_eq!(row_count(&store).await, before, "{by:?}: no child row");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attenuation_waits_for_a_parked_revoke_by_id_then_is_refused() {
+    assert_parked_revoke_holds_the_attenuation_off(RevokeBy::Id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attenuation_waits_for_a_parked_session_close_then_is_refused() {
+    assert_parked_revoke_holds_the_attenuation_off(RevokeBy::SessionClose).await;
+}

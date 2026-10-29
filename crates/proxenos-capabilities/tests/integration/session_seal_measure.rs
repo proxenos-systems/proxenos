@@ -2,10 +2,12 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! `owed/release-readiness/t13/11`: what the seal's one daemon-wide lock
-//! costs. A mint holds the read side across its store insert and audit row;
-//! a close takes the write side, and `tokio::sync::RwLock` is
-//! write-preferring, so while a close waits every NEW mint, in every session,
-//! queues behind it. Both waits are bounded by the longest mint hold.
+//! costs. A mint holds the read side across its store insert and audit row
+//! (`attenuate` from its parent load); both revoke paths hold the write side
+//! across their walk and rows, the close from its seal on. `tokio::sync::
+//! RwLock` is write-preferring, so while a revoke runs or waits, every NEW
+//! mint, in every session, queues behind it: a close waits for the longest
+//! mint in flight, and a mint waits for the close's whole walk.
 //!
 //! A measurement, not a pin: it asserts nothing and is `#[ignore]`d. Run
 //!

@@ -75,6 +75,11 @@ pub trait CapabilityEngine: Send + Sync {
     /// Emits one `capability.revoked` per newly-revoked row; the
     /// root's payload carries `cascade_count = N` (newly-revoked
     /// total), descendants carry `cascade_count = 0`. Returns N.
+    ///
+    /// Holds the session seal's write side across its walk and rows, so an
+    /// attenuation under the revoked subtree lands wholly before the walk
+    /// (and is revoked with it) or wholly after (and is refused); every mint
+    /// waits while it runs (`owed/release-readiness/t13/11`).
     async fn revoke(
         &self,
         id: CapabilityId,
@@ -205,9 +210,12 @@ pub struct CapabilityEngineImpl {
     revocations: tokio::sync::watch::Sender<u64>,
     /// Sessions [`CapabilityEngine::revoke_session_capabilities`] has sealed
     /// (`owed/release-readiness/t13/11`). A mint holds the READ side across
-    /// its seal check, its store insert and its audit row; the seal takes the
-    /// WRITE side, so it lands between mints, never inside one. Never pruned:
-    /// one id per closed session for the life of the process.
+    /// its seal check, its store insert and its audit row (`attenuate` from
+    /// its parent load); both revoke paths hold the WRITE side across their
+    /// walk and rows, the session close from its seal on. So a mint never
+    /// interleaves with a seal or a cascade, and while a revoke runs or
+    /// waits, every mint in every session waits for it. Never pruned: one id
+    /// per closed session for the life of the process.
     sealed: tokio::sync::RwLock<HashSet<SessionId>>,
 }
 
@@ -397,6 +405,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
         if self.store.get_capability(id).await?.is_none() {
             return Err(CapabilityError::NotFound);
         }
+        // The write side across the walk and its rows: an `attenuate` (which
+        // holds the read side from its parent load to its row) lands wholly
+        // before the walk, which then revokes its child, or wholly after,
+        // and sees the parent revoked. Declared before the bump, so the bump
+        // fires first, still under the lock.
+        let _walk = self.sealed.write().await;
         let _bump = self.revocation_bump();
         let now = OffsetDateTime::now_utc();
         let revoked = self
@@ -583,10 +597,13 @@ impl CapabilityEngine for CapabilityEngineImpl {
         session: SessionId,
         reason: &str,
     ) -> Result<u32, CapabilityError> {
-        // Seal before the snapshot: the write side waits out every mint
-        // already holding the read side, so the snapshot sees each of them,
-        // and every later mint for this session is refused.
-        self.sealed.write().await.insert(session);
+        // Seal before the snapshot, and hold the write side to the last row:
+        // it waits out every mint already holding the read side, so the
+        // snapshot sees each of them; every later mint for this session is
+        // refused; and an `attenuate` under one of its roots lands wholly
+        // before the walk or wholly after it (as in `revoke`).
+        let mut sealed = self.sealed.write().await;
+        sealed.insert(session);
         let session_caps = self.store.list_by_session(session).await?;
         // Filter to "roots" within the session: caps whose parent is
         // either absent or bound to a different session/task. Cascading
