@@ -49,9 +49,9 @@ Each backend's gated close moved out of `destroy()` into one private method
 (`NativeLinuxBackend::close_with_stop`, `FirecrackerBackend::close_vm`);
 `destroy()` calls it and then appends `sandbox.destroyed` as before.
 `create`'s append-error arm unregisters the egress entry, runs that close with
-the production stop (Dead ⇒ `Killed { 9 }`, Unaddressable ⇒ `Orphaned`
-(on native Linux since 2026-10-29: the row stays ACTIVE with its entry,
-`owed/release-readiness/t11/07`),
+the production stop (Dead ⇒ `Killed { 9 }`; Unaddressable, an outcome only
+native Linux has ⇒ since 2026-10-29 the row stays ACTIVE with its entry,
+`owed/release-readiness/t11/07`, and `Orphaned` before;
 Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id; a row write
 that fails after the stop was observed leaves the sandbox stopped, its pid
 and state released, and the row ACTIVE until the next start's reconcile

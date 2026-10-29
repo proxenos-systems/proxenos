@@ -1127,16 +1127,7 @@ impl NativeLinuxBackend {
             }
         };
         // The listener drops on return, so no handshake can spend these.
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         if !dead {
             return false;
         }
@@ -1161,6 +1152,23 @@ impl NativeLinuxBackend {
             return false;
         }
         true
+    }
+
+    /// Drop a sandbox's pending handshake nonce and credentials, so a create
+    /// that failed cannot complete a handshake or be sent its `CredentialEnv`
+    /// (#773 review F1). The container tier holds only these two of the
+    /// control host's pending maps; a completed handshake is unaffected.
+    async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// Run the libcontainer create + start sequence. Returns the
@@ -1428,6 +1436,7 @@ impl NativeLinuxBackend {
                     "create: rollback found nothing addressable; the sandbox stays ACTIVE with \
                      its entry"
                 );
+                self.forfeit_pending_handshake(sandbox_id).await;
                 return Err(SandboxError::Backend(format!(
                     "create rollback found nothing addressable for sandbox {sandbox_id}; no kill \
                      issued"
@@ -1441,6 +1450,11 @@ impl NativeLinuxBackend {
                     "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
                      retry destroy"
                 );
+                // A destroy's retry needs the handshake state; a rollback's
+                // sandbox has no caller to serve.
+                if closer == CloseFor::CreateRollback {
+                    self.forfeit_pending_handshake(sandbox_id).await;
+                }
                 return Err(SandboxError::Backend(format!(
                     "destroy unconfirmed for sandbox {sandbox_id}: {detail}"
                 )));
@@ -4882,7 +4896,8 @@ mod tests {
     /// nothing addressable as the wall-clock arm does — it claims nothing,
     /// so the ACTIVE entry stays (the supervisor, the wall clock and destroy
     /// still reach the sandbox; the entry is the difference from t11/08's
-    /// entry-less row), the row stays ACTIVE and both dirs stay.
+    /// entry-less row), the row stays ACTIVE, both dirs and the egress policy
+    /// stay, and no terminal event is appended.
     #[tokio::test]
     async fn an_unaddressable_create_rollback_close_keeps_the_entry_the_row_and_the_dirs() {
         let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
@@ -4912,6 +4927,93 @@ mod tests {
         for dir in &dirs {
             assert!(dir.exists(), "{} was removed", dir.display());
         }
+        // The close itself releases nothing and records nothing: the egress
+        // policy is `create`'s arm's to drop, before the close.
+        assert!(
+            backend
+                .egress
+                .as_ref()
+                .expect("fixture wires an egress proxy")
+                .is_registered(sandbox_id)
+                .await,
+            "the close left the egress policy alone"
+        );
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+        // #773 review F1: a failed create's sandbox cannot spend a handshake.
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending nonce was kept"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending credentials were kept"
+        );
+    }
+
+    /// #773 review F1: an Unconfirmed create rollback also forfeits the
+    /// pending handshake (nothing else is claimed), while an Unconfirmed
+    /// destroy keeps it for the retry.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_close_forfeits_the_pending_handshake() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let destroyed = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, destroyed, user, session, cap).await;
+        backend
+            .destroy_with_stop(pass, destroyed, "op".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await
+            .expect_err("an unconfirmed destroy closes nothing");
+        assert!(
+            backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&destroyed),
+            "an unconfirmed destroy keeps the nonce for its retry"
+        );
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        backend
+            .close_with_stop(sandbox_id, CloseFor::CreateRollback, |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await
+            .expect_err("an unconfirmed stop closes nothing");
+
+        assert!(backend.active.read().await.contains_key(&sandbox_id));
+        assert_eq!(row_reason(&backend, sandbox_id).await, None, "row ACTIVE");
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending nonce was kept"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending credentials were kept"
+        );
     }
 
     /// owed/release-readiness/t11/07: the same evidence through an operator

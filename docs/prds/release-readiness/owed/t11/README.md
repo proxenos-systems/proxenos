@@ -20,7 +20,7 @@
 
 **[08](./08-a-non-death-create-rollback-leaves-an-entry-less-active-row.md)** a native Linux create rollback that observes no death leaves an ACTIVE row destroy cannot act on, with no wall-clock — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t11/09: unfiled -->
+**[09](./09-firecracker-0155-unconfirmed-rollback-keeps-the-pending-handshake.md)** Firecracker's future/0155 Unconfirmed create rollback keeps the sandbox's pending handshake — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t11/10: unfiled -->
 
