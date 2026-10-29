@@ -50,7 +50,7 @@
 
 **[23](./23-the-ios-bounded-egress-check-never-runs-in-ci-on-the-real-tree.md)** the iOS bounded-egress check never runs in CI on the real tree — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/24: unfiled -->
+**[24](./24-can-a-ruleset-path-rule-carry-the-signing-file-approvals.md)** can a ruleset path rule carry the signing-file approvals? — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/25: unfiled -->
 
