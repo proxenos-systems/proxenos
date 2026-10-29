@@ -291,24 +291,12 @@ impl AuditLog for ParkingAuditLog {
 /// while the mint is parked, and its `capability.revoked` would precede the
 /// mint's own row in the chain.
 async fn assert_mint_holds_the_seal_off(path: Path) {
-    let tmp = TempDir::new().unwrap();
-    let store = Store::open(tmp.path()).await.unwrap();
+    let (_tmp, store, audit, engine) = parking_engine(match path {
+        Path::Attenuate => "capability.attenuated",
+        _ => "capability.issued",
+    })
+    .await;
     let (user, session) = seed_user_session(store.pool()).await;
-    let audit = Arc::new(ParkingAuditLog {
-        inner: Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()),
-        kind: match path {
-            Path::Attenuate => "capability.attenuated",
-            _ => "capability.issued",
-        },
-        armed: AtomicBool::new(false),
-        entered: Notify::new(),
-        release: Notify::new(),
-    });
-    let engine = Arc::new(CapabilityEngineImpl::new(
-        store.pool().clone(),
-        audit.clone(),
-    ));
-    let store = Arc::new(store);
 
     // The attenuate path's parent is minted before the park is armed.
     audit

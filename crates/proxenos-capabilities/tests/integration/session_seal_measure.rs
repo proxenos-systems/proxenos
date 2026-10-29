@@ -176,3 +176,45 @@ async fn seal_lock_costs() {
     summary("loaded: mints with no close pending", other);
     summary("loaded: close (seal + revoke of its grants)", close_times);
 }
+
+/// Grant counts for [`seal_lock_costs_of_a_large_close`]: a long-lived session
+/// (the app keeps one) gains a launch's pre-issues per launch, roughly 5 to 8
+/// each, and its close revokes them all under the write side.
+const LARGE_CLOSES: [usize; 3] = [50, 200, 400];
+
+/// One close of a session holding `LARGE_CLOSES[i]` grants while `MINTERS`
+/// minters run: how long the close takes and how long a mint that started
+/// during it waited. Run as the module doc says, with
+/// `-E 'test(seal_lock_costs_of_a_large_close)'`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a measurement; run by hand (module doc)"]
+async fn seal_lock_costs_of_a_large_close() {
+    for grants in LARGE_CLOSES {
+        let (_tmp, store, engine) = open_engine().await;
+        let engine = Arc::new(engine);
+        let (user, big) = seed_user_session(store.pool()).await;
+        for _ in 0..grants {
+            engine
+                .issue(
+                    CapabilityGrant::SystemMetadata,
+                    CapabilityBinding::Session(big),
+                    user,
+                    big,
+                    None,
+                    "measure.held".into(),
+                )
+                .await
+                .unwrap();
+        }
+        let mut minting = Vec::new();
+        for _ in 0..MINTERS {
+            minting.push(seed_user_session(store.pool()).await.1);
+        }
+        let (during, _, close_times) = phase(engine.clone(), user, minting, vec![big]).await;
+        eprintln!(
+            "seal_lock_costs_of_a_large_close: one close of {grants} grants, {MINTERS} minters"
+        );
+        summary("  the close (seal + revoke)", close_times);
+        summary("  mints started while it was pending", during);
+    }
+}

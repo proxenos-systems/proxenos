@@ -371,10 +371,9 @@ pub async fn handle_connection(
     //    door's does; the revoke then seals the session, so a launch still
     //    running mints nothing live for it (owed/release-readiness/t13/11).
     //    Their completions no-op.
-    kernel.jobs.drop_session(
-        session_id,
-        job_stop_cause(shutdown.is_cancelled(), close_reason),
-    );
+    kernel
+        .jobs
+        .drop_session(session_id, job_stop_cause(shutdown.is_cancelled()));
 
     // 8. Revoke any session-bound capabilities before closing the
     //    session, so the audit log reflects the right ordering
@@ -419,8 +418,7 @@ const CLOSE_REASON_SETUP_FAILED: &str = "session_setup_failed";
 const CLOSE_REASON_DAEMON_SHUTDOWN: &str = "daemon_shutdown";
 
 /// The close reason a sync exec stopped by a mid-exec frame writes
-/// ([`end_after_exec`]); [`job_stop_cause`] keys on it, so the writer and
-/// the reader share one spelling.
+/// ([`end_after_exec`]).
 const CLOSE_REASON_REQUEST_DURING_EXEC: &str = "request_during_exec";
 
 /// Session setup (the capability instantiation + the handshake response) and
@@ -482,21 +480,20 @@ async fn run_session(
     run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
 }
 
-/// The cause a running async job's stop carries at session close: what
-/// ended the session, as the sync door's stop would name it. A shutdown is
-/// `DaemonShutdown` whatever the close reason (the loop's own shutdown arm,
-/// or an attach or ssh relay that a shutdown ended); a session ended by its
-/// sync exec's mid-exec frame is `RequestDuringExec`; every other close
-/// (the client gone, or ending the session itself) is `ClientDisconnected`.
-/// The teardown chooses once: a client that went away just before a
-/// shutdown began is labelled `DaemonShutdown`, where the sync door's
-/// first-cause-wins stop would have said `ClientDisconnected`. Both are
-/// existing reasons and the label carries no authority.
-fn job_stop_cause(shutting_down: bool, close_reason: &str) -> ExecStopCause {
+/// The cause a running async job's stop carries at session close. A shutdown
+/// under way is `DaemonShutdown` whatever the close reason (the loop's own
+/// shutdown arm, or an attach or ssh relay a shutdown ended), as the sync
+/// door's stop names it. Every other close is `ClientDisconnected`: for an
+/// async job it means "its session ended from the client's side", including
+/// a session ended by a frame during a DIFFERENT, sync exec (that exec's own
+/// row says `request_during_exec`; this job's did not see the frame). The
+/// teardown chooses once: a client gone just before a shutdown began is
+/// labelled `DaemonShutdown`, where the sync door's first-cause-wins stop
+/// would say `ClientDisconnected`. Both are existing reasons and the label
+/// carries no authority.
+fn job_stop_cause(shutting_down: bool) -> ExecStopCause {
     if shutting_down {
         ExecStopCause::DaemonShutdown
-    } else if close_reason == CLOSE_REASON_REQUEST_DURING_EXEC {
-        ExecStopCause::RequestDuringExec
     } else {
         ExecStopCause::ClientDisconnected
     }
@@ -907,7 +904,7 @@ mod os_identity_tests {
 
 #[cfg(test)]
 mod end_after_exec_tests {
-    use super::{CLOSE_REASON_SETUP_FAILED, end_after_exec, job_stop_cause};
+    use super::{end_after_exec, job_stop_cause};
     use proxenos_sandbox::ExecStopCause;
 
     /// The session close reasons a stopped sync exec writes are
@@ -930,40 +927,13 @@ mod end_after_exec_tests {
         }
     }
 
-    /// owed/release-readiness/t13/11: a running async job is stopped with the
-    /// cause of what ended its session, as the sync door's stop would name it:
-    /// a shutdown whatever the close reason (relays included), the sync
-    /// exec's mid-exec frame, or the client.
+    /// owed/release-readiness/t13/11: a running async job is stopped with
+    /// `DaemonShutdown` whenever a shutdown is under way (relay closes
+    /// included), else `ClientDisconnected`, whatever the close reason (a
+    /// frame during a different, sync exec included).
     #[test]
     fn job_stop_causes_are_the_pinned_table() {
-        for (shutting_down, close_reason, want) in [
-            (true, "daemon_shutdown", ExecStopCause::DaemonShutdown),
-            (true, "attach_closed", ExecStopCause::DaemonShutdown),
-            (true, "ssh_closed", ExecStopCause::DaemonShutdown),
-            (
-                false,
-                "request_during_exec",
-                ExecStopCause::RequestDuringExec,
-            ),
-            (
-                false,
-                "client_disconnect",
-                ExecStopCause::ClientDisconnected,
-            ),
-            (false, "client_requested", ExecStopCause::ClientDisconnected),
-            (false, "attach_closed", ExecStopCause::ClientDisconnected),
-            (false, "ssh_closed", ExecStopCause::ClientDisconnected),
-            (
-                false,
-                CLOSE_REASON_SETUP_FAILED,
-                ExecStopCause::ClientDisconnected,
-            ),
-        ] {
-            assert_eq!(
-                job_stop_cause(shutting_down, close_reason),
-                want,
-                "{shutting_down} {close_reason}"
-            );
-        }
+        assert_eq!(job_stop_cause(true), ExecStopCause::DaemonShutdown);
+        assert_eq!(job_stop_cause(false), ExecStopCause::ClientDisconnected);
     }
 }

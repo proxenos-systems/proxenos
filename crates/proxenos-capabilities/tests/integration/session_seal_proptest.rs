@@ -129,6 +129,18 @@ proptest! {
                     )
                     .await;
                 assert!(matches!(late, Err(CapabilityError::NotAuthorized)));
+                // Issued BY it, bound elsewhere, too: the seal's issuer arm.
+                let late_issued = engine
+                    .issue(
+                        CapabilityGrant::SystemMetadata,
+                        CapabilityBinding::User(user),
+                        user,
+                        sessions[i],
+                        None,
+                        "seal.late_issued".into(),
+                    )
+                    .await;
+                assert!(matches!(late_issued, Err(CapabilityError::NotAuthorized)));
             }
         });
     }

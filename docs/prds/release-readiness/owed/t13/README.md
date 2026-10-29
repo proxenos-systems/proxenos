@@ -43,9 +43,9 @@
 
 <!-- owed/release-readiness/t13/20: unfiled -->
 
-<!-- owed/release-readiness/t13/21: unfiled -->
+**[21](./21-the-seal-lock-is-daemon-wide.md)** the seal lock is daemon-wide: every revoke pauses every mint — Owed · deferred-refinement · fix-optimization.
 
-<!-- owed/release-readiness/t13/22: unfiled -->
+**[22](./22-a-launch-never-consults-its-fired-stop-before-the-create.md)** a launch never consults its fired stop before the pre-issues or the create — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/23: unfiled -->
 
@@ -62,5 +62,25 @@
 <!-- owed/release-readiness/t13/29: unfiled -->
 
 <!-- owed/release-readiness/t13/30: unfiled -->
+
+<!-- owed/release-readiness/t13/31: unfiled -->
+
+<!-- owed/release-readiness/t13/32: unfiled -->
+
+<!-- owed/release-readiness/t13/33: unfiled -->
+
+<!-- owed/release-readiness/t13/34: unfiled -->
+
+<!-- owed/release-readiness/t13/35: unfiled -->
+
+<!-- owed/release-readiness/t13/36: unfiled -->
+
+<!-- owed/release-readiness/t13/37: unfiled -->
+
+<!-- owed/release-readiness/t13/38: unfiled -->
+
+<!-- owed/release-readiness/t13/39: unfiled -->
+
+<!-- owed/release-readiness/t13/40: unfiled -->
 
 <!-- tracker:index:end -->
