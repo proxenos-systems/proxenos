@@ -23,9 +23,20 @@ closed either way (they refuse while `<state>/daemon.lock` is held, and hold
 it while they run), so the risk is a stalled or racing switch at W3, not a
 half-switched seat.
 
-Bounds: mjolnir only. W2's Windows seat is saga, whose runner is the same
-shape (`tools/fleet/test-mesh.md`) and is not measured either. Needed before
-W2, the rehearsal of the stop W3 uses on mjolnir.
+Two records touch it only indirectly.
+`../../../gortyn/results/transcripts/M8.4-mjolnir.txt` (:44) read back "one
+runner" after gortyn/8.4's install stopped and restarted the seat, but that
+install's script (`m84-install.ps1`) is not in the tree, so whether its stop
+also ended the runner is unknown. `../../../gortyn/results/M8.5-real-fleet.md`
+(:179) states that an `l3-install.ps1` ABORT after its stop leaves the seat
+down until `l3-rollback.ps1` runs, but no ABORT fired, so that is unobserved.
+A surviving runner would also correct that M8.5 statement (the operator's
+call, with the measurement).
+
+Bounds: mjolnir only. Needed before W3, measured ahead of W2. W2 does not
+exercise mjolnir's stop: its Windows seat, saga, stops with its own
+`stop-seat.ps1` (`tools/fleet/test-mesh.md`), and its runner, the same
+shape, is not measured either.
 
 ## The measurement
 

@@ -290,22 +290,25 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    `transcripts/M8-ops/e31/grants-seq13.json` beside it), rewritten onto the
    new uuids and given new ids:
    ```sh
-   "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
-     --stage ~/reroot-evidence/manifest-stage <old grants.json>
    rm -f ~/reroot-evidence/grants-new.json ~/reroot-evidence/grants-new.json.tmp
-   jq --argjson retire "$RETIRE" '.records |= map(select(.grant_id as $id
+   "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
+     --stage ~/reroot-evidence/manifest-stage <old grants.json> \
+   && jq --argjson retire "$RETIRE" '.records |= map(select(.grant_id as $id
          | $retire | index($id) | not) | .grant_id |= . + "-r1")' \
      ~/reroot-evidence/manifest-stage/1.staged > ~/reroot-evidence/grants-new.json.tmp \
-     && mv ~/reroot-evidence/grants-new.json.tmp ~/reroot-evidence/grants-new.json
+   && mv ~/reroot-evidence/grants-new.json.tmp ~/reroot-evidence/grants-new.json
    ```
    `RETIRE` is the JSON list of the grant ids being retired, set per
    profile before this runs. W3:
    `RETIRE='["ssh-signing-mac-dev-odin-dev-from-mjolnir-1","ssh-odin-dev-from-mjolnir-1"]'`
    ((c) and (d), below, plus any other you retire). W2: the test mesh's
    own, or `'[]'`. An unset or empty `RETIRE` makes `jq` fail ("invalid
-   JSON text passed to --argjson"), and the `rm -f` first means no
-   `grants-new.json` is left then, not even one from W2 or an earlier run
-   (checked 2026-10-29 in a scratch dir with a stale file planted, bash and
+   JSON text passed to --argjson"). `references.sh` refuses a `--stage`
+   directory that already exists ("stage into a fresh directory"), so a
+   `manifest-stage` left by W2 or an earlier run stops the chain before
+   `jq`; stage into a fresh directory. Because of the `rm -f` first, either
+   failure leaves no `grants-new.json`, not even one from W2 or an earlier
+   run (checked 2026-10-29 in a scratch dir with both left over, bash and
    zsh, jq 1.7.1).
    (Any id scheme works if every id is new: grant ids are never reused,
    gortyn/6.3 R2-Q08 — the ledger is keyed by id. W2 keeps the `test-`
@@ -482,10 +485,15 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    that token, per gortyn/phase-7 decisions 4 and 17
    (`../gortyn/phase-7-yubikey-approval.md`), WITH `--replace`: each seat
    already holds `yubikey_piv-<serial>-9c.json`, and `enroll` refuses a
-   duplicate slot without it (decision 4). Linux: `proxenos-factor enroll
-   <dir> --serial <n> --replace`; Mac: `proxenos-approval enroll --kind
-   yubikey_piv <dir> --replace --serial <n> --attestation <leaf.der>
-   --attestation-issuer <f9.der>`. A §13 rollback restores the
+   duplicate slot without it (decision 4). The overwrite is decision 4's
+   whole generation (the key, then its self-signed holder certificate, which
+   CryptoTokenKit needs to show the key on the Mac). Linux:
+   `proxenos-factor enroll <dir> --serial <n> --replace`. Mac: a FRESH
+   `leaf.der` and `f9.der` from the regenerated key (`ykman piv keys attest
+   9c`, `ykman piv certificates export f9`), then `proxenos-approval enroll
+   --kind yubikey_piv <dir> --replace --serial <n> --attestation leaf.der
+   --attestation-issuer f9.der` (`macos/proxenos-approval/README.md`
+   §Enroll). A §13 rollback restores the
    old enrollment, which no longer matches an overwritten key
    (`key_invalidated`).
 
@@ -518,12 +526,18 @@ relay passes only once both ends are on the new root.
 ## 10. The relay swap — LAST (staged `!` lines, operator-run on fsn1)
 
 agora reads `root_pub` at start, so the swap is a restart, and it fails
-HARD on a boot snapshot that does not verify (B4 §9). Stage the new files,
-check their digests against the Mac's, then install both in one restart:
+HARD on a boot snapshot that does not verify (B4 §9). Stage the new files
+with a digest file written on the Mac, check them against it on fsn1, then
+install both in one restart:
 
 ```sh
-scp <new root-pub.sec1> ~/reroot-evidence/snapshot-$E2.bin root@<fsn1>:/root/reroot-new/
-ssh root@<fsn1> 'sha256sum /root/reroot-new/* && \
+printf '%s  /root/reroot-new/root-pub.sec1\n%s  /root/reroot-new/snapshot-%s.bin\n' \
+  "$(shasum -a 256 <new root-pub.sec1> | cut -d' ' -f1)" \
+  "$(shasum -a 256 ~/reroot-evidence/snapshot-$E2.bin | cut -d' ' -f1)" "$E2" \
+  > ~/reroot-evidence/fsn1-sha256.txt
+scp <new root-pub.sec1> ~/reroot-evidence/snapshot-$E2.bin ~/reroot-evidence/fsn1-sha256.txt \
+  root@<fsn1>:/root/reroot-new/
+ssh root@<fsn1> 'sha256sum -c /root/reroot-new/fsn1-sha256.txt && \
   install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 /etc/proxenos-agora/root-pub.sec1 && \
   install -o proxenos -g proxenos -m 0600 /root/reroot-new/snapshot-'$E2'.bin /etc/proxenos-agora/snapshot.bin && \
   systemctl restart proxenos-agora'
@@ -531,8 +545,12 @@ ssh root@<fsn1> 'sha256sum /root/reroot-new/* && \
 
 EXPECT `boot-seeded slot loaded (hosted) members=N epoch=$E2
 policy=Production`, the relay and coordinator up, and every new-root seat
-re-admitted as a member of the boot slot (rehearsed, §15 step 10). There is
-no exit back to the old root (§13): recovery goes forward on the new root.
+re-admitted as a member of the boot slot (rehearsed, §15 step 10). The
+digest check runs before the first `install`, so a wrong, partial or missing
+file stops the chain before anything on fsn1 is overwritten (checked
+2026-10-29 in a scratch dir with macOS's `sha256sum -c`; its first run on a
+relay is W2's, §15). There is no exit back to the old root (§13): recovery
+goes forward on the new root (operator, 2026-10-29).
 
 ## 11. Validation (B4 §10) and the phone backup
 
@@ -567,12 +585,13 @@ After §11 passes end to end:
    connection grace and sweep settings (`[relay.entitlement]`, 1 day of
    grace by default) — read them from the live config (§3.6), not from
    these defaults.
-3. **Delete the old personal-team app** (W3's close, after steps 1 and 2).
-   One-way; nothing after §10 needs it (operator, 2026-10-29).
+3. **Delete the old personal-team app and each seat's kit** (W3's close,
+   after steps 1 and 2; the kit is §3 step 5's directory). One-way; nothing
+   after §10 needs them (operator, 2026-10-29).
 4. **W4** waits past the horizon PLUS the grace and one completed sweep,
    then confirms no old-root admission or connection survives. Only then:
-   retire superseded kits and identity notes (keep the redacted ceremony
-   record). The personal Developer ID stays unrevoked until RELEASE.
+   retire the identity map and notes (keep the redacted ceremony record).
+   The personal Developer ID stays unrevoked until RELEASE.
 
 ## 13. Rollback (inside the sitting, before §10's relay swap)
 
@@ -655,5 +674,6 @@ then signs epoch 2 / grant seq 1 over the new uuids). Neither replaces W2.
 **W2 — the test mesh** (README §W2 step 4): this runbook's W2 profile, end
 to end, with the beta relay in the ceremony's relay set: the new-root
 composer path, both signings, the kits on frigg, fulla and saga, the
-rollback on one seat, and the beta relay's swap last. It answers
+rollback on one seat, and the beta relay's swap last, §10's digest check
+included (its first run on a relay). It answers
 `future/0067` (the rollback drill on a dedicated testing fleet).

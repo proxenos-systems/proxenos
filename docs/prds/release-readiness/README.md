@@ -274,7 +274,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   **Restated 2026-10-29 (operator):** rollback only inside the W3 sitting
   and before the relay swap; after the swap, recovery goes forward on the
   new root, and the old app is deleted at W3's close (the re-root runbook
-  §12–§13).
+  §12–§13). This replaces the bullet's 'keep … anything else cheap to
+  retain' for the old app and the kits (§Data inventory); 'never delete the
+  old app to work around any other failure' still holds before W3's close.
 
 ### Rulings taken 2026-10-18
 
@@ -377,7 +379,7 @@ Other tracks carry their own inventories in their PRDs.
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Production DB backup | the house root's `--until never` comp row | box → the operator's backup | the operator's backup | Rolling; replaced at each backup, deleted at decommission |
-| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4; then delete superseded kits and identity notes, retaining the redacted ceremony record |
+| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep the kits until W3's close (rollback ends at §10), then delete them with the old app; keep the identity map and notes through W4, then delete them, retaining the redacted ceremony record |
 
 ### Custody table — the beta ring and the cutover
 
@@ -772,8 +774,8 @@ Record a conservative last-possible-mint cutoff that includes
 requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Rollback is allowed only inside the sitting and before
 the relay swap; after the swap, a failure is fixed forward on the new root
-(operator, 2026-10-29). Delete the old personal-team app at W3's close,
-after the mint cutoff; keep the kits through W4. R5 may merge after W3.
+(operator, 2026-10-29). Delete the old personal-team app and each seat's
+kit at W3's close, after the mint cutoff. R5 may merge after W3.
 **Fallback:** if W3 cannot start by D − 8, for any reason (for example W1 or
 W2 cutover readiness not done, where W2 needs R1–R4, or T3 pass 1 not merged
 into the beta branch), a same-root certs-only re-mint with the old app, and
@@ -789,9 +791,9 @@ retirement. W3 stops minting. W4 waits past the last possible voucher expiry
 **plus the live relay's connection grace and a completed sweep**, and
 confirms no old-root admission/connection survives. The current defaults
 are seven days of voucher validity and one day of relay grace; these are
-inputs to verify, not a fixed appointment. Only then retire superseded
-kits (the old app went at W3's close). The personal Developer ID
-stays unrevoked until RELEASE.
+inputs to verify, not a fixed appointment. Only then retire the identity
+map and notes (the old app and the kits went at W3's close). The personal
+Developer ID stays unrevoked until RELEASE.
 
 ### Sessions for T1 + T2
 
@@ -1349,7 +1351,7 @@ queued head. Sub-PR merges into integration are coordinated separately.
 | F1 disruptive repro | A bounded diagnostic script and reserved attended Wi-Fi window | Pause competing remote/evidence activity; the closing fix proof runs only on its CI-accepted head |
 | W2 | W1 and green R1–R4 | Separate cutover/distribution results above |
 | W3 | W2 cutover PASS; T3 on beta | Kits, signings and all seat checks |
-| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting the kits and identity notes; neither a date nor W2's upload alone opens BETA |
+| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting the identity map and notes; neither a date nor W2's upload alone opens BETA |
 
 R4b may start with R4 in wave 1; its READY PR lands on main independently.
 W2b waits for H6 and Paid Apps, then completes every deferred distribution
