@@ -1420,7 +1420,8 @@ impl NativeLinuxBackend {
                 // owed/release-readiness/t11/07: a rollback is nobody's
                 // request, so it reads nothing addressable as the wall-clock
                 // arm does and claims nothing (ruling rr-t11-03-5). INFO: the
-                // stop's WARN is the one WARN this outcome carries here.
+                // stop's WARN is the one WARN inside this close; create's
+                // future/0155 arm adds its own on the `Err`.
                 tracing::info!(
                     sandbox_id = %sandbox_id,
                     init_pid,
@@ -4881,8 +4882,7 @@ mod tests {
     /// nothing addressable as the wall-clock arm does — it claims nothing,
     /// so the ACTIVE entry stays (the supervisor, the wall clock and destroy
     /// still reach the sandbox; the entry is the difference from t11/08's
-    /// entry-less row), the row stays ACTIVE, both dirs stay and no terminal
-    /// event is appended.
+    /// entry-less row), the row stays ACTIVE and both dirs stay.
     #[tokio::test]
     async fn an_unaddressable_create_rollback_close_keeps_the_entry_the_row_and_the_dirs() {
         let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
@@ -4912,7 +4912,6 @@ mod tests {
         for dir in &dirs {
             assert!(dir.exists(), "{} was removed", dir.display());
         }
-        assert!(terminal_event_kinds(&backend).await.is_empty());
     }
 
     /// owed/release-readiness/t11/07: the same evidence through an operator

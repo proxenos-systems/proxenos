@@ -56,7 +56,9 @@ Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id; a row write
 that fails after the stop was observed leaves the sandbox stopped, its pid
 and state released, and the row ACTIVE until the next start's reconcile
 orphans it, with the same WARN), appends no
-audit event itself, and returns the original audit error, so `recipe_launch` still
+audit event itself, and returns the original audit error (on native Linux since
+2026-10-29, with a suffix naming the sandbox while its entry survives,
+t11/07), so `recipe_launch` still
 revokes its pre-issues. Firecracker keeps its identity check before claiming
 and its reap outside the gate. Ruling P3 (arbiter, operator `away`) is listed
 for the operator's veto. The operator ruled on 2026-10-12 that a rollback
@@ -66,6 +68,10 @@ append (the supervisor wins the gate; the close reads no entry), and an
 Unconfirmed rollback whose sandbox the supervisor later observes die (or
 Firecracker's "VMM already reaped" arm). Each appends
 `sandbox.unexpected_termination` for a sandbox with no `sandbox.created`.
+Since 2026-10-29 (`owed/release-readiness/t11/07`) a native-Linux
+Unaddressable rollback is a third: its kept entry is closed later by the
+supervisor or the wall-clock arm (`sandbox.unexpected_termination`) or by an
+operator destroy (`sandbox.destroyed`), again with no `sandbox.created`.
 
 Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 (hermetic fake VMM: `Err`, VMM dead and reaped, row closed,
