@@ -121,7 +121,8 @@ gortyn/7.1 the allowance row says "by any factor enrolled there"
 (`ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:541-560`). So a W3 build
 from a beta branch that has merged `main` carries it. Signing 2 re-issues
 those allowances under the new root if they are still needed, and the
-re-root may overwrite the YubiKeys' PIV contents (operator, 2026-10-25).
+re-root may overwrite the YubiKeys' slot 9c keys and nothing else on them
+(operator, 2026-10-25 and 2026-10-26; the re-root runbook §7).
 W3 must come before tester
 onboarding and any new house Touch ID enrollment. W2 may upload and install
 an **operator-only beta TestFlight build on a scratch root** to measure H2;
@@ -212,7 +213,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
-| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
+| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run; `owed/release-readiness/t1/01` (W3's validation does not exercise record (a) under the new uuids, filed 2026-10-26); `owed/release-readiness/t1/02` (whether mjolnir's seat runner survives the task stop, a measurement before W2, filed 2026-10-29) |
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12) |
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
@@ -270,6 +271,10 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   after that recovers forward, rebuilding and re-pairing on the new root,
   rather than restoring. Keep the rollback kits and anything else cheap to
   retain; never delete the old app to work around any other failure.
+  **Restated 2026-10-29 (operator):** rollback only inside the W3 sitting
+  and before the relay swap; after the swap, recovery goes forward on the
+  new root, and the old app is deleted at W3's close (the re-root runbook
+  §12–§13).
 
 ### Rulings taken 2026-10-18
 
@@ -372,7 +377,7 @@ Other tracks carry their own inventories in their PRDs.
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Production DB backup | the house root's `--until never` comp row | box → the operator's backup | the operator's backup | Rolling; replaced at each backup, deleted at decommission |
-| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
+| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4; then delete superseded kits and identity notes, retaining the redacted ceremony record |
 
 ### Custody table — the beta ring and the cutover
 
@@ -385,7 +390,7 @@ Other tracks carry their own inventories in their PRDs.
 | PBC Developer ID | CSR in the operator's login keychain → `.p12` (password) → each Mac seat's login keychain (the transport file is deleted after import) → a GitHub secret | keychain / encrypted `.p12` | the operator's sessions; CI's ephemeral keychain |
 | iOS signing certificates | Xcode-managed on the operator's Mac | keychain | the operator |
 | New house root; beta roots | the Secure Enclave, team-prefixed keychain group | hardware-held, non-extractable | that device, with user presence |
-| Old house root | the Secure Enclave, the personal team's group | hardware-held | only a personal-team-signed install (H3); retired at W4 |
+| Old house root | the Secure Enclave, the personal team's group | hardware-held | only a personal-team-signed install (H3); the app deleted at W3's close, the root's retirement confirmed at W4 |
 | ASC key `GGX4Z26KZB` | revoked at W2; both of its homes deleted | none | nobody |
 | Minisign updater key | unchanged (`tauri.conf.json:43`); not Apple-bound | secret | **not rotated** — shipped builds pin it |
 
@@ -514,21 +519,20 @@ pinned its issuer.
   on 2026-10-11 thor's only provisioning profile was the personal team's
   `XC Wildcard` (`9ZFZ9363G2.*`). So add no such capability, and create
   nothing for either id on the personal team, before the project moves to
-  the PBC team. **Do not rebuild the house app before W4:** the certs-only
-  fallback re-mint runs on the installed app (§Risks), and any tree that
-  carries R1 (`ef0b104e`), head included, builds with the
-  `__PBC_TEAM_ID__` placeholder team, which would not install over the
-  personal-team app (`ios/README.md`, "Never install a build from this
+  the PBC team. **Do not rebuild the house app before it is deleted at W3's
+  close:** the certs-only fallback re-mint runs on the installed app
+  (§Risks), and any tree that carries R1 (`ef0b104e`), head included, builds
+  with the `__PBC_TEAM_ID__` placeholder team, which would not install over
+  the personal-team app (`ios/README.md`, "Never install a build from this
   layout…"); head's production id is `systems.proxenos.Root`, and a device
   build pointed at the personal team would create it there (H1), so never
-  point one there. The
-  installed build's provisioning profile and signing certificate run to at
-  least 2027-07-04 (read 2026-10-26 from mac-dev's surviving device builds of
-  the house app; the M10.5.1 install's own product (2026-08-05,
-  `docs/prds/byzantion/results/M10.5.1.jsonl`) is gone, and its profile is
-  inferred to be the one in the 07-04 and 08-18 builds; assumes the
-  certificate is not revoked). If the house app stops launching before W4,
-  STOP and the operator re-rules.
+  point one there. The installed build's provisioning profile and signing
+  certificate run to at least 2027-07-04 (read 2026-10-26 from mac-dev's
+  surviving device builds of the house app; the M10.5.1 install's own
+  product (2026-08-05, `docs/prds/byzantion/results/M10.5.1.jsonl`) is gone,
+  and its profile is inferred to be the one in the 07-04 and 08-18 builds;
+  assumes the certificate is not revoked). If the house app stops launching
+  before W3's relay swap, STOP and the operator re-rules.
   *(Rewritten 2026-10-26: until the App ID rename this bullet allowed a
   wildcard-signed rebuild of the house app.)*
 - **Coexistence through the re-root** holds only if the installed house app's
@@ -739,14 +743,14 @@ re-issued standing grants (K_U, and gortyn/phase-8's records (a) and (b),
 first signed 2026-10-15), and gortyn/7.5's YubiKey allowances if they are
 still needed (§The re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
-Seat-by-seat at the console, mac-dev first: stop with the service
-manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats;
-on mjolnir the task stop and then a kill of any surviving runner or
-`proxd.exe`, the `stop-m74.ps1` shape — a leftover holds the state lock
-and the old root in memory; never a bare kill of a selfhost seat — the
-`KeepAlive` agent would relaunch mid-swap, boot with the OLD cached
-voucher, and `selfhost start` would answer "already running"), confirm
-nothing holds the state dir → install the new root,
+Seat-by-seat at the console, mac-dev first: stop with the service manager's
+verb (`tools/selfhost/selfhost stop` on the selfhost seats; on mjolnir the
+task stop and then a kill of the seat's own `proxd.exe` (under its `bin\`;
+never a host-wide kill by name, the re-root runbook §3) — a leftover holds
+the state lock and the old root in memory; never a bare kill of a selfhost
+seat — the `KeepAlive` agent would relaunch mid-swap, boot with the OLD
+cached voucher, and `selfhost start` would answer "already running"),
+confirm nothing holds the state dir → install the new root,
 snapshot, cert and grant set → clear the cached voucher → update mapped
 file/config references → start with the same verb → reissue mapped
 capabilities and update recipes through the supported
@@ -766,16 +770,17 @@ mint for it (a `/v1/voucher` request carrying the old root's SEC1 key
 answers 404 `unknown_root` or 403 `subscription_inactive`, never 200).
 Record a conservative last-possible-mint cutoff that includes
 requests already in flight, the actual voucher horizon and the live relay
-grace/sweep settings. Keep the old app and rollback kits through W4. A later
-rollback restores old-root comp before moving seats back and invalidates
-the retirement clock; repeat validation and establish a new cutoff. R5 may
-merge after W3. **Fallback:** if W3 cannot start by D − 8, for any reason
-(for example W1 or W2 cutover readiness not done, where W2 needs R1–R4, or
-T3 pass 1 not merged into the beta branch), a same-root certs-only
-re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
-mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
-app was deleted (H3), in which case the re-mint cannot be relied on and
-recovery goes forward on the new root (the team-cutover rollback ruling).
+grace/sweep settings. Rollback is allowed only inside the sitting and before
+the relay swap; after the swap, a failure is fixed forward on the new root
+(operator, 2026-10-29). Delete the old personal-team app at W3's close,
+after the mint cutoff; keep the kits through W4. R5 may merge after W3.
+**Fallback:** if W3 cannot start by D − 8, for any reason (for example W1 or
+W2 cutover readiness not done, where W2 needs R1–R4, or T3 pass 1 not merged
+into the beta branch), a same-root certs-only re-mint with the old app, and
+W3 moves to the next cycle. A W3 that fails before the relay swap rolls back
+(§Risks) and then takes the same re-mint, unless the old app was deleted
+(H3), in which case the re-mint cannot be relied on and recovery goes
+forward on the new root (the team-cutover rollback ruling).
 
 **W4 — cleanup (~30 min, after the recorded retirement horizon).** An
 active comp row can mint another seven-day voucher on every request;
@@ -784,8 +789,8 @@ retirement. W3 stops minting. W4 waits past the last possible voucher expiry
 **plus the live relay's connection grace and a completed sweep**, and
 confirms no old-root admission/connection survives. The current defaults
 are seven days of voucher validity and one day of relay grace; these are
-inputs to verify, not a fixed appointment. Only then ⚠ delete the old
-personal-team app and retire superseded kits. The personal Developer ID
+inputs to verify, not a fixed appointment. Only then retire superseded
+kits (the old app went at W3's close). The personal Developer ID
 stays unrevoked until RELEASE.
 
 ### Sessions for T1 + T2
@@ -1198,14 +1203,15 @@ NOT PROVEN.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
-  Stop each seat with the service manager's verb (as in the forward
+  Rollback is allowed only inside the sitting and before the relay swap;
+  after the swap the failure is fixed forward on the new root (operator,
+  2026-10-29). Stop each seat with the service manager's verb (as in the forward
   step; a relaunch mid-restore boots a mixed root/voucher state), restore
   mapped file/config references as well as root artifacts, the
   old signed grant set at its recorded path and the kit's cached voucher
   (or clear the new one), then start with the same verb;
   restore affected capability/recipe references through owner-session RPCs
-  after startup, then verify the old-root paths. If retirement has started,
-  restore old-root comp first and reset its clock. Both new-root signings
+  after startup, then verify the old-root paths. Both new-root signings
   are verified before any enforced seat moves.
 - **H6 or Paid Apps delays distribution.** R2 code and local archives may
   integrate; W2's local rehearsal, comp-backed relay proof and Mac/production
@@ -1241,10 +1247,10 @@ The scheduling and host assignments are reversible. The coordinator costs
 one session but removes races over integration heads and handoffs; splitting
 T9a adds a PR but keeps tooling work off the beta's critical path. W2's
 scratch-root TestFlight exception exposes signing problems earlier without
-moving the house root. Re-rooting has operational rollback only while the
-old app, valid artifacts and kits remain; deleting that app, revoking keys
-and registering Apple identifiers are one-way doors. W4 deliberately pays
-the extra retention time for that recovery option. The UUID map is temporary
+moving the house root. Re-rooting has operational rollback only inside the
+W3 sitting and before the relay swap, while the old app, valid artifacts and
+kits remain (operator, 2026-10-29); deleting that app, revoking keys and
+registering Apple identifiers are one-way doors. The UUID map is temporary
 procedure, not a permanent compatibility promise.
 
 ## Hypotheses
@@ -1343,7 +1349,7 @@ queued head. Sub-PR merges into integration are coordinated separately.
 | F1 disruptive repro | A bounded diagnostic script and reserved attended Wi-Fi window | Pause competing remote/evidence activity; the closing fix proof runs only on its CI-accepted head |
 | W2 | W1 and green R1–R4 | Separate cutover/distribution results above |
 | W3 | W2 cutover PASS; T3 on beta | Kits, signings and all seat checks |
-| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting recovery materials; neither a date nor W2's upload alone opens BETA |
+| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting the kits and identity notes; neither a date nor W2's upload alone opens BETA |
 
 R4b may start with R4 in wave 1; its READY PR lands on main independently.
 W2b waits for H6 and Paid Apps, then completes every deferred distribution

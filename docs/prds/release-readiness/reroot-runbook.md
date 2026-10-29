@@ -44,7 +44,8 @@ execute before the sitting; check it live and record what you saw.
 - **Abort is clean until a seat moves.** Before any seat installs, nothing
   has changed on the fleet: the new root is a second app, `comp add` for it
   is harmless, and both signings are files on the Mac. After a seat moves,
-  §13 governs.
+  §13 governs: rollback only inside the sitting and before §10's relay
+  swap, forward only after it.
 - **What changes forever:** every member gets a new device uuid under the
   new root (a fresh root allocates; ADR 0030), every standing grant is
   re-issued under a new grant id, and the house slot on agora becomes the
@@ -106,7 +107,9 @@ voucher check, §10) apply only once the beta relay is in its ceiling.
 - [ ] mjolnir's `config.toml` carries no gortyn/8.5 L3
       `ssh_agent_forward_seat` (it comes out at the seat's next update,
       `../gortyn/results/M8.5-real-fleet.md` §Close-out). If it does, that
-      pending seat update is done first, outside the sitting. [W2: none.]
+      pending seat update is done first, outside the sitting. Checked before
+      §3's kit capture, and again after that update: read `config.toml`, the
+      line is absent. [W2: none.]
 - [ ] **Config freeze** for the sitting (B4 §1): no `config.toml` edit on any
       seat except the reference edits §8 stages. `selfhost update` swaps AND
       restarts, so it is not run during the sitting.
@@ -134,7 +137,7 @@ never from memory.
 |---|---|---|---|
 | mac-dev | Thor console | selfhost launchd: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
 | odin-dev | Odin console | selfhost systemd --user: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
-| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`, then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`, and confirm none remains (gortyn/8.5's as-built stop, `../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`). The task's chain is conhost → powershell `run-seat.ps1` → cmd → proxd (`../gortyn/results/transcripts/M8.4-mjolnir.txt`); only `proxd.exe` is measured outliving the task stop (`future/0255`), and the kits refuse while `daemon.lock` is held (§8 step 2) / `Start-ScheduledTask -TaskName proxenos-seat` | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
+| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`, then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`, and confirm none remains / `Start-ScheduledTask -TaskName proxenos-seat`. The stop is seat-only, never a host-wide kill by name (`Stop-Process -Name proxd`); it is gortyn/8.5's as-built stop (`../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`). The task's chain is conhost → powershell `run-seat.ps1` → cmd → proxd (`../gortyn/results/transcripts/M8.4-mjolnir.txt`), and `run-seat.ps1` is a loop that starts proxd again 10 s after it exits (`../gortyn/phase-8-code-security-review.md` §Measurements, W14). Only `proxd.exe` is measured outliving the task stop (`future/0255`); whether the runner survives it, and so relaunches proxd, is UNMEASURED (`owed/release-readiness/t1/02`). The kits refuse while `daemon.lock` is held (§8 step 2) | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
 | agora | fsn1 | `systemctl restart proxenos-agora` — §10 only | `/etc/proxenos-agora/` |
 | pub | Thor | none (`coord-publish` CLI) — §11 only | `~/m24-artifacts/` |
 
@@ -190,18 +193,12 @@ Per proxd seat:
    repository (README §Data inventory: local secrets stay local).
    `seat-switch.sh` re-checks the captured digests, so a kit taken before a
    later change refuses (re-capture rather than force).
-6. **fsn1's restore script, staged now** (operator-run on fsn1, B4 §3's
-   shape): copy the current `root-pub.sec1` and boot snapshot to
-   `/root/reroot-old/` and write `/root/reroot-restore.sh`:
-   ```sh
-   install -o proxenos -g proxenos -m 0600 /root/reroot-old/root-pub.sec1 /etc/proxenos-agora/root-pub.sec1 && \
-   install -o proxenos -g proxenos -m 0600 /root/reroot-old/snapshot.bin /etc/proxenos-agora/snapshot.bin && \
-   systemctl restart proxenos-agora
-   ```
-   Read the live paths from `/etc/proxenos-agora/agora.toml` first
-   (`root_pub`, `boot_snapshot`) **(verify)**; the script uses whatever they
-   are. Also record `systemctl cat proxenos-agora` and the live
-   `[relay.entitlement]` voucher/grace settings (§12 needs them).
+6. **fsn1's live settings, recorded now** (operator-run on fsn1): the live
+   paths from `/etc/proxenos-agora/agora.toml` (`root_pub`,
+   `boot_snapshot`) **(verify)**, which §10 installs over;
+   `systemctl cat proxenos-agora`; and the live `[relay.entitlement]`
+   voucher/grace settings (§12 needs them). No restore script: rollback
+   stops before §10 (§13), so fsn1 never goes back to the old root.
 
 ## 4. The new root, and the phone gate
 
@@ -295,6 +292,7 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    ```sh
    "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
      --stage ~/reroot-evidence/manifest-stage <old grants.json>
+   rm -f ~/reroot-evidence/grants-new.json ~/reroot-evidence/grants-new.json.tmp
    jq --argjson retire "$RETIRE" '.records |= map(select(.grant_id as $id
          | $retire | index($id) | not) | .grant_id |= . + "-r1")' \
      ~/reroot-evidence/manifest-stage/1.staged > ~/reroot-evidence/grants-new.json.tmp \
@@ -305,8 +303,10 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    `RETIRE='["ssh-signing-mac-dev-odin-dev-from-mjolnir-1","ssh-odin-dev-from-mjolnir-1"]'`
    ((c) and (d), below, plus any other you retire). W2: the test mesh's
    own, or `'[]'`. An unset or empty `RETIRE` makes `jq` fail ("invalid
-   JSON text passed to --argjson"), and `grants-new.json` is then not
-   written.
+   JSON text passed to --argjson"), and the `rm -f` first means no
+   `grants-new.json` is left then, not even one from W2 or an earlier run
+   (checked 2026-10-29 in a scratch dir with a stale file planted, bash and
+   zsh, jq 1.7.1).
    (Any id scheme works if every id is new: grant ids are never reused,
    gortyn/6.3 R2-Q08 — the ledger is keyed by id. W2 keeps the `test-`
    prefix.) Check no old uuid survives (`references.sh` on the result lists
@@ -334,12 +334,14 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
      `touch-mac-dev-github-finite-2`) are re-issued here if they are still
      needed when the manifest is drawn up; else omit them. Under its new id
      a finite allowance starts a fresh budget (6 uses in seq 13), since the
-     ledger is keyed by id. The re-root may
-     overwrite the YubiKeys' PIV contents (operator, 2026-10-25; README §The
-     re-root). The phone's allowance card names no factor ("by any factor
-     enrolled there", `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift`, since
-     gortyn/7.1), so it is true for odin-dev's YubiKey as well as mac-dev's
-     Touch ID.
+     ledger is keyed by id. PIV slot 9c overwrites are allowed during W3;
+     the YubiKeys' FIDO application, PIN and touch policy are NEVER touched
+     (a regenerated 9c key is generated with `--pin-policy ALWAYS
+     --touch-policy ALWAYS`, phase-7 decision 4's command, which `enroll`
+     requires) (operator, 2026-10-26). The phone's allowance card names no
+     factor ("by any factor enrolled there",
+     `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift`, since gortyn/7.1), so
+     it is true for odin-dev's YubiKey as well as mac-dev's Touch ID.
 2. **gortyn/phase-8 adds nothing: none required at W3** (gortyn/phase-8
    decision 11, [`../gortyn/phase-8-windows-fleet-ssh.md`](../gortyn/phase-8-windows-fleet-ssh.md)).
    Mjolnir's records are STANDING, never an allowance, and step 1 already
@@ -397,8 +399,9 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
 2. **Stop with the service manager's verb** (§3's table). Never a bare kill
    of a selfhost seat: the `KeepAlive` agent relaunches mid-switch, boots
    the OLD cached voucher, and a later `selfhost start` answers "already
-   running". On mjolnir, end any surviving `proxd.exe` (§3's row) after the
-   task stop — a leftover holds the state lock and the old root in memory.
+   running". On mjolnir, after the task stop, end the seat's own `proxd.exe`
+   (the one under its `bin\`, §3's row), never a host-wide kill by name — a
+   leftover holds the state lock and the old root in memory.
    The kits never find, stop or kill a process: they refuse until
    `<state>/daemon.lock` is free, which is the evidence the daemon is gone,
    and then HOLD that lock until they exit, so a service manager that
@@ -474,10 +477,15 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
 7. **Touch ID** (Mac seats): re-enroll only if W2 step 7 read
    `key_invalidated`; the kit kept the old enrollment directory either way.
    **YubiKey** (`yubikey_piv` enrollments: odin-dev and mac-dev today):
-   if the sitting overwrites a YubiKey's PIV key (permitted, operator
-   2026-10-25; §7 step 1), the operator re-enrolls every seat that enrolled
+   if the sitting overwrites a YubiKey's slot 9c key (allowed, §7 step 1),
+   the operator re-enrolls every seat that enrolled
    that token, per gortyn/phase-7 decisions 4 and 17
-   (`../gortyn/phase-7-yubikey-approval.md`); a §13 rollback restores the
+   (`../gortyn/phase-7-yubikey-approval.md`), WITH `--replace`: each seat
+   already holds `yubikey_piv-<serial>-9c.json`, and `enroll` refuses a
+   duplicate slot without it (decision 4). Linux: `proxenos-factor enroll
+   <dir> --serial <n> --replace`; Mac: `proxenos-approval enroll --kind
+   yubikey_piv <dir> --replace --serial <n> --attestation <leaf.der>
+   --attestation-issuer <f9.der>`. A §13 rollback restores the
    old enrollment, which no longer matches an overwritten key
    (`key_invalidated`).
 
@@ -523,8 +531,8 @@ ssh root@<fsn1> 'sha256sum /root/reroot-new/* && \
 
 EXPECT `boot-seeded slot loaded (hosted) members=N epoch=$E2
 policy=Production`, the relay and coordinator up, and every new-root seat
-re-admitted as a member of the boot slot (rehearsed, §15 step 10). The exit
-is `/root/reroot-restore.sh` (§3.6).
+re-admitted as a member of the boot slot (rehearsed, §15 step 10). There is
+no exit back to the old root (§13): recovery goes forward on the new root.
 
 ## 11. Validation (B4 §10) and the phone backup
 
@@ -559,16 +567,19 @@ After §11 passes end to end:
    connection grace and sweep settings (`[relay.entitlement]`, 1 day of
    grace by default) — read them from the live config (§3.6), not from
    these defaults.
-3. **W4** waits past the horizon PLUS the grace and one completed sweep,
+3. **Delete the old personal-team app** (W3's close, after steps 1 and 2).
+   One-way; nothing after §10 needs it (operator, 2026-10-29).
+4. **W4** waits past the horizon PLUS the grace and one completed sweep,
    then confirms no old-root admission or connection survives. Only then:
-   delete the old personal-team app and retire superseded kits and identity
-   notes (keep the redacted ceremony record). The personal Developer ID
-   stays unrevoked until RELEASE.
+   retire superseded kits and identity notes (keep the redacted ceremony
+   record). The personal Developer ID stays unrevoked until RELEASE.
 
-## 13. Rollback (any point after a seat moves, before W4)
+## 13. Rollback (inside the sitting, before §10's relay swap)
 
-- **Retirement started?** Restore the old root's comp row FIRST and reset
-  the retirement clock; a later forward needs §12 again.
+Rollback is allowed only inside the W3 sitting and before §10's relay swap
+begins (its first `install` on fsn1); from then on, a failure is fixed
+forward on the new root (operator, 2026-10-29).
+
 - **Per seat, reverse order:** stop with the service verb →
   `seat-restore.sh --state-dir <state> --kit <kit>` (Windows: `-Mode
   Restore`) → start → verify the old-root paths (tag 98 at the old epoch,
@@ -580,7 +591,6 @@ After §11 passes end to end:
   Rehearsed on loopback (§15 steps 6 and 9).
 - **Then the `state.db` references:** re-arm and re-register under the OLD
   uuids, revoke the new-uuid ones.
-- **fsn1:** `/root/reroot-restore.sh` only if §10 ran.
 - **The new phone root never rolls back.** Its epochs stand; a later W3
   retry composes from the new app's baseline (`--existing`, a normal diff).
   The old app still holds the old root at its last epoch; its next ceremony
@@ -605,7 +615,8 @@ build signs):
 Import on the OLD app; EXPECT "Membership and relay ceiling unchanged — a
 re-mint refreshing validity windows". Distribute B4-style (copy beside +
 `mv`; fsn1's boot file by `systemctl reload`). W3 moves to the next cycle. A
-W3 that fails mid-way rolls back (§13) and then takes this re-mint.
+W3 that fails before §10 rolls back (§13) and then takes this re-mint; after
+§10, failures are fixed forward on the new root.
 
 ## 15. The rehearsals
 

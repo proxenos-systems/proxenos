@@ -6,7 +6,7 @@
 
 **[01](./01-w3-validation-does-not-exercise-record-a.md)** W3's validation does not exercise record (a) under the new uuids — Owed · deferred-refinement · second-opinion.
 
-<!-- owed/release-readiness/t1/02: unfiled -->
+**[02](./02-mjolnir-seat-runner-after-task-stop.md)** Does mjolnir's seat runner survive the task stop? — Owed · design-input · second-opinion.
 
 <!-- owed/release-readiness/t1/03: unfiled -->
 
