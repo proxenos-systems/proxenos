@@ -358,12 +358,11 @@ links here rather than carrying the detail inline.
   shows `ghp_…`). It strips rather than pairs, because pairing by hand let
   `**s*k***-ant-…`, which GitHub shows whole, through.
   `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
-  accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
-  own renderer. Three known gaps of this interim check, recorded by the
-  maintainer's ruling on #770 (2026-10-28) and closed by that follow-up;
-  each regex fix tried in that round regressed other inputs, so the check
-  is frozen at d2e1bcb8 and each gap is pinned by a test that asserts the
-  posted behaviour by name (`test_known_residual_…`):
+  accepted (operator, 2026-10-28). Three known gaps, recorded by the
+  maintainer's ruling on #770 (2026-10-28); each regex fix tried in that
+  round regressed other inputs, so the check is frozen at d2e1bcb8 and each
+  gap is pinned by a test that asserts the posted behaviour by name
+  (`test_known_residual_…`):
   (1) a real link inside a span that is not a link
   (`[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, or the same inside
   `][…]`) is posted, though GitHub shows the inner links' text as one run;
@@ -373,6 +372,36 @@ links here rather than carrying the detail inline.
   stripped view, so a shape split by an image (`sk-ant-oat01![](a)-cut…`)
   is posted, though a known token split that way is still caught by the
   24-character window.
+  **What the output check is, and is not** (operator, 2026-10-29): a
+  backstop for accidental leaks — a credential posted verbatim or naively
+  split, and the OAuth and job tokens as any 24 of their letters and digits
+  in a row. It does not stop deliberate exfiltration: a session holding a
+  token can base64 it, spell it out or spread it over several comments, and
+  no output filter, however faithfully it models the page, catches that.
+  The boundary is access control: the `--allowedTools` list and its scoped
+  Read/Grep/Glob; the `Read(./.git/**)` deny and the `git config`/`remote`/
+  `ls-remote`/`var` denies; `persist-credentials: false`; the job's minimal
+  permissions; hooks disabled; the instruction-file pin step; a Report step
+  that runs only the default branch's `report.py`, deterministically; and
+  `probe-permissions.py` on every action-pin bump. Findings 1–3 above and
+  the `` `sk-ant-oat*` `` false withhold stay as accepted limits of the
+  backstop. **A GitHub-renderer check was built and shelved** on 2026-10-29:
+  it rendered every postable body through `POST /markdown` and read the
+  visible text, with an element allow-list. Each pre-check round found a
+  new display class it misread (titles, `<ruby>`/`<rp>`/`<rt>`,
+  bidirectional reordering, `<details>` ordering), and even a perfect
+  renderer cannot stop encoding, so it bought little against the threat it
+  was for. It is kept, unpushed, on the local branch `ci/review-gfm-api` at
+  `8fdaee12`. **Planned: split the review job in two.** A model job whose
+  token is read-only (`contents: read`, `pull-requests: read`), and a
+  deterministic posting job that alone holds `pull-requests: write` and
+  runs `report.py` on the first job's uploaded record; then a token the
+  model somehow obtains can post or change nothing. To verify first: how
+  claude-code-action's `github_token` input and its credential handling
+  (the origin-URL token, `gh` in the session) behave with a read-only
+  token; what the session still needs (`gh pr diff`/`gh pr view` read
+  only); how the record crosses jobs (an artifact, read as data); and how
+  `probe-permissions.py` adapts to two jobs' permissions.
   Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
