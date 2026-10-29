@@ -18,10 +18,11 @@
 #      a plaintext or otherwise-weakened origin defeats (1) by widening what
 #      that one client may talk to;
 #   3. the ceremony and signing files listed in SIGNING_FILES are
-#      BYTE-UNCHANGED against the merge base — the claim "the signing paths
-#      were not touched" proven by diff rather than asserted in a commit
-#      message. (The count is interpolated from the array at run time; it has
-#      drifted in prose three times, so it is never written out here.)
+#      BYTE-UNCHANGED against the merge base, apart from the exact transitions
+#      listed in APPROVED_CHANGES — the claim "the signing paths were not
+#      touched" proven by diff rather than asserted in a commit message.
+#      (The count is interpolated from the array at run time; it has drifted
+#      in prose three times, so it is never written out here.)
 #   4. the entitlement origin is ONE immutable constant PER RING: a single
 #      `#if PROXENOS_RING_BETA / #else / #endif` block holding one declaration
 #      per arm, each arm's literal equal to a pinned origin, `baseURL` exactly
@@ -32,21 +33,28 @@
 #   5. the product ids are pinned per ring the same way, and agree with each
 #      ring's compose file and with Proxenos.storekit.
 #
-# Checks 4 and 5 are proven to still FAIL on injected violations by
+# Checks 3, 4 and 5 are proven to still FAIL on injected violations by
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
-# HONEST LIMIT: CI does not run this script on the real tree (check 3 needs a
-# merge base, and a shallow checkout has none); CI's `agent-hooks` job runs the
-# harness above, on fixture repos. The real-tree run is runbook-invoked, and its
-# output belongs in the commit body of any change to ios/. It is a tripwire for
-# accidental widening, not a sandbox: checks 4 and 5 grep for the SHAPE of an
-# honest client (one origin per ring, one request site, one session call that
-# refuses redirects, the flag in one place), and Swift can spell a deliberate evasion more ways than
-# a grep can list. Resisting a deliberate evasion is the reviewer's job on
-# any change to EntitlementClient.swift, Subscription.swift or the pbxproj —
-# including a runtime read routed through a helper in a file that never
-# names the client, which no grep here can see.
+# CI's `agent-hooks` job runs the harness above, on fixture repos, and, as its
+# last step (unless the run is cancelled, so no earlier failure skips it),
+# this script on the real tree against the event's own base (a pull request's
+# base tip, a queue entry's base, a push's before-sha when preflight runs the
+# lanes on a main push; a full-history checkout, owed/release-readiness/t9/23).
+# A hand run passes the base as its argument.
+#
+# HONEST LIMIT: it is a tripwire for accidental widening, not a sandbox:
+# checks 4 and 5 grep for the SHAPE of an honest client (one origin per ring,
+# one request site, one session call that refuses redirects, the flag in one
+# place), and Swift can spell a deliberate evasion more ways than a grep can
+# list. Resisting a deliberate evasion is the reviewer's job on any change to
+# EntitlementClient.swift, Subscription.swift or the pbxproj — including a
+# runtime read routed through a helper in a file that never
+# names the client, which no grep here can see. And CI runs the PR's own copy
+# of this script, so a PR that edits it (a check, SIGNING_FILES or
+# APPROVED_CHANGES) is judged by its own edit: review of ios/tools/ is the
+# guard (rr-t9-23-12; a GitHub-side guard is owed/release-readiness/t9/24).
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 #   The base ref is the FIRST ARGUMENT, never an environment variable: a
@@ -79,6 +87,27 @@ SIGNING_FILES=(
   # row strings the approver reads, so a quiet edit here changes what a
   # human believes they are signing.
   "$APP_DIR/GrantDiff.swift"
+)
+
+# The approved exceptions to check 3, one per signing-file change a human
+# approved: `<path> <blob at the base> <blob after> <commit holding the blob
+# after>`. A changed signing file passes only when its exact (base blob, new
+# blob) pair is listed AND the cited commit (a full 40-hex commit id) holds
+# that new blob at that path;
+# any other byte still FAILs, and a listed pair whose base blob is gone simply
+# never matches again. Adding an entry is reviewed like editing SIGNING_FILES.
+# A deletion cannot be listed (there is no new blob to hold): removing a
+# signing file means editing SIGNING_FILES, reviewed the same way.
+# A ruled edit lands as two commits: the edit, then its entry (a commit cannot
+# cite itself). It needs one entry per base it is compared against: the
+# sub-PR's base, and later main's blob if that differs at the beta -> main
+# merge.
+APPROVED_CHANGES=(
+  # 55c113b2 (member-cert validity 30 -> 90 days, future/0130): the one
+  # enumerated expected FAIL for the beta -> main merge. The base blob is
+  # main's after its own edit, 313d8f5a (release-readiness T3), and the new
+  # blob is that plus 55c113b2's one line, as first merged in 924c3c3c.
+  "$APP_DIR/CeremonyEngine.swift d996a624f3215002fafb4acb7a46c7554aff4c9b 2e0c762445555a9cebc9e5710e95a155dc511a02 924c3c3ccb764f4a4483e5444a02332f953c879a"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
@@ -226,11 +255,41 @@ if ! git rev-parse --verify --quiet "$BASE_REF" >/dev/null; then
   bad "base ref '$BASE_REF' not found — pass one explicitly"
 else
   merge_base="$(git merge-base HEAD "$BASE_REF")"
-  if git diff --quiet "$merge_base" -- "${SIGNING_FILES[@]}"; then
+  # Captured, not read from a process substitution: a failing diff must stop
+  # the script (set -e) rather than look like "nothing changed".
+  changed="$(git diff --no-renames --name-only "$merge_base" -- "${SIGNING_FILES[@]}")"
+  approved=0
+  unapproved=()
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    from="$(git rev-parse -q --verify "$merge_base:$f" || echo none)"
+    to="none"
+    [ ! -f "$f" ] || to="$(git hash-object "$f")"
+    held_by=""
+    # The ${…+…} form: macOS's /bin/bash 3.2 calls an empty array unbound
+    # under set -u.
+    for entry in ${APPROVED_CHANGES[@]+"${APPROVED_CHANGES[@]}"}; do
+      read -r a_path a_from a_to a_commit a_extra <<<"$entry"
+      [ "$a_path" = "$f" ] && [ "$a_from" = "$from" ] && [ "$a_to" = "$to" ] && [ -z "$a_extra" ] \
+        && [[ $a_commit =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$a_commit^{commit}" 2>/dev/null \
+        && [ "$(git rev-parse -q --verify "$a_commit:$f" || true)" = "$to" ] \
+        && { held_by="$a_commit"; break; }
+    done
+    if [ -n "$held_by" ]; then
+      pass "approved signing-file transition: $f ${from:0:12} -> ${to:0:12} (held by ${held_by:0:12})"
+      approved=$((approved + 1))
+    else
+      unapproved+=("$f")
+    fi
+  done <<<"$changed"
+  if [ "${#unapproved[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then
     pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12})"
+  elif [ "${#unapproved[@]}" -eq 0 ]; then
+    pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12}) apart from $approved approved transition(s)"
   else
-    bad "ceremony/signing files changed vs ${BASE_REF} (${merge_base:0:12})"
-    git diff --stat "$merge_base" -- "${SIGNING_FILES[@]}" | while read -r l; do note "$l"; done
+    bad "ceremony/signing files changed outside the approved transitions"
+    note "vs ${BASE_REF} (${merge_base:0:12}):"
+    git diff --stat "$merge_base" -- "${unapproved[@]}" | while read -r l; do note "$l"; done
   fi
 fi
 

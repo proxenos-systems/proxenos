@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The mutation harness for ios/tools/assert-bounded-egress.sh checks 4 and 5
-# (release-readiness R1).
+# The mutation harness for ios/tools/assert-bounded-egress.sh checks 3, 4 and 5
+# (release-readiness R1; check 3's approved transitions, owed/release-readiness/t9/23).
 #
 # Check 4 was widened from "exactly one origin literal" to "one literal per
 # ring, chosen at compile time", which is the change class behind audit
@@ -16,13 +16,15 @@
 #
 # Each case is a throwaway git repository (the tracked files the checks read,
 # taken from the working tree, committed as `main`) in which the FULL script
-# runs against `main`. Check 3 then passes trivially, so no check selector or
-# root override exists to be abused against the real tree; the cost is that
-# this harness says nothing about check 3, which the real-tree run in each
-# commit body covers.
+# runs against `main`, so no check selector or root override exists to be
+# abused against the real tree. Check 3 passes trivially there unless a case
+# edits a signing file; its cases do, and the approved-transition ones first
+# commit the edit on a side branch (the cited commit) and rewrite the fixture
+# script's APPROVED_CHANGES. CI's agent-hooks job also runs the script on the
+# real tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
-# check 4 (then check 5) can only PASS, EVERY case targeting that check must
+# check 3 (then 4, then 5) can only PASS, EVERY case targeting that check must
 # be reported missed.
 #
 # Usage: ios/tools/test-assert-bounded-egress.sh [--script PATH [--only LINE]]
@@ -67,6 +69,8 @@ BETA_FLAG_LINE='SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA $(inhe
 
 FAIL4='FAIL  the entitlement origin is not one immutable constant per ring'
 FAIL5='FAIL  the product ids are not pinned per ring'
+FAIL3='FAIL  ceremony/signing files changed outside the approved transitions'
+CE="$APP/CeremonyEngine.swift"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/egress-harness.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -171,15 +175,55 @@ m34() { add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = (\n
 m35() { edit "$EC" '{ print } /^[ \t]*var request = URLRequest\(/ { print "        request.url = EntitlementClient.defaultBaseURL" }'; }
 m36() { edit "$EC" '{ sub(/session\.data\(for: request, delegate: RefuseRedirects\(\)\)/, "session.data(for: request)"); print }'; }
 m37() { edit "$EC" '{ sub(/\{ completionHandler\(nil\) \}/, "{ completionHandler(request) }"); print }'; }
+# Check 3. ce_approved commits a one-line CeremonyEngine.swift edit on a side
+# branch (so `main` stays the base) and lists that exact transition, held by
+# that commit, as the fixture script's only approved change; the fields
+# default to the honest entry and $1-$3 override from, to and the commit; $4
+# overrides the listed path and $5 appends a fifth field.
+ce_approved() {
+  local from to commit
+  # Chained: `set -e` does not reach a function called from a `||` list.
+  edit "$CE" '{ print } END { print "// an approved edit" }' \
+    && git checkout -q -b approved \
+    && git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
+         -c core.hooksPath=/dev/null commit -q -am "approved edit" \
+    && from="${1:-$(git rev-parse "main:$CE")}" \
+    && to="${2:-$(git rev-parse "HEAD:$CE")}" \
+    && commit="${3:-$(git rev-parse HEAD)}" || return 1
+  local path="${4:-$CE}" extra="${5:+ $5}"
+  edit ios/tools/assert-bounded-egress.sh '
+    /^APPROVED_CHANGES=\($/ { print; print "  \"" entry "\""; skip = 1; next }
+    skip && /^\)$/ { skip = 0 }
+    !skip { print }' -v entry="$path $from $to $commit$extra"
+}
+m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
+m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
+m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
+m41() { ce_approved "" "" "$(git rev-parse main)"; }
+# Committed on a side branch, so the tracked-file count check 1's walk
+# compares against drops with it and only check 3 sees the deletion.
+m42() {
+  git checkout -q -b deleted \
+    && git rm -q "$APP/GrantDiff.swift" \
+    && git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
+         -c core.hooksPath=/dev/null commit -q -m "delete a signing file"
+}
+m43() { ce_approved && edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
+m44() { ce_approved "" "" HEAD; }
+m45() { ce_approved "" "" "" "" "trailing-token"; }
+m46() { ce_approved "" "" "" "$APP/RootSigner.swift"; }
+p4() { ce_approved; }
+
 p1() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /// Never read from Bundle.main, UserDefaults or ProcessInfo: the ring is compiled in." }'; }
 p2() { edit "$SUB" '{ sub(/var client = EntitlementClient\(\)$/, "var client = EntitlementClient() // not from UserDefaults"); print }'; }
 p3() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /* getenv and infoDictionary are"; print "       never consulted here */" }'; }
 
-# Edits the checks must PASS: id | edit | description
+# Edits the checks must PASS: id | edit | description [| a line that must print]
 PASS_CASES=(
   "P1|p1|a doc comment naming Bundle.main, UserDefaults and ProcessInfo in Subscription.swift"
   "P2|p2|a trailing comment naming UserDefaults"
   "P3|p3|a block comment naming getenv and infoDictionary"
+  "P4|p4|a CeremonyEngine.swift edit listed as an approved transition, held by its commit|PASS  approved signing-file transition: $CE "
 )
 
 # id | mutation | target FAIL line | reason note (a substring) | description
@@ -221,6 +265,15 @@ CASES=(
   "M35|m35|$FAIL4|URL construction outside|the request's url reassigned"
   "M36|m36|$FAIL4|the session is not used exactly as pinned|the call without RefuseRedirects (d41407e0's send)"
   "M37|m37|$FAIL4|the session is not used exactly as pinned|a delegate that follows the redirect"
+  "M38|m38|$FAIL3|RootSigner.swift|an unlisted signing-file edit"
+  "M39|m39|$FAIL3|CeremonyEngine.swift|a byte past an approved transition"
+  "M40|m40|$FAIL3|CeremonyEngine.swift|an approved transition listed from another base blob"
+  "M41|m41|$FAIL3|CeremonyEngine.swift|an approved transition cited to a commit that lacks its blob"
+  "M42|m42|$FAIL3|GrantDiff.swift|a deleted signing file"
+  "M43|m43|$FAIL3|RootSigner.swift|an approved transition beside an unlisted edit"
+  "M44|m44|$FAIL3|CeremonyEngine.swift|an approved transition cited by a ref, not a commit id"
+  "M45|m45|$FAIL3|CeremonyEngine.swift|an approved transition with a fifth field"
+  "M46|m46|$FAIL3|CeremonyEngine.swift|an approved transition listed under another signing file's path"
 )
 
 misses=0
@@ -246,11 +299,12 @@ fi
 # Must-PASS cases: edits the checks must NOT fire on (the other direction of
 # a clause that strips something, so stripping too much is caught too).
 for c in "${PASS_CASES[@]}"; do
-  IFS='|' read -r id fn desc <<<"$c"
+  IFS='|' read -r id fn desc must <<<"$c"
   fx="$(make_fixture)"
   ( cd "$fx" && "$fn" ) || { echo "MISS  $id ($desc): harness error applying the edit"; misses=$((misses + 1)); continue; }
   rc=0; run_script "$fx" || rc=$?
-  if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL'; then
+  if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL' \
+    && { [ -z "$must" ] || printf '%s\n' "$out" | grep -qF "$must"; }; then
     echo "ok    $id $desc: exit 0, every check PASS"
   else
     echo "MISS  $id $desc: exit $rc; expected exit 0 and no FAIL"
@@ -281,7 +335,8 @@ if [ "$RUN_M0" = true ]; then
   # once for each check; only those cases run (--only), since no other case
   # can change. The neutering is an exact-text edit of that check's one FAIL
   # call, and it must hit exactly once.
-  for m0 in "4|the entitlement origin is not one immutable constant per ring" \
+  for m0 in "3|ceremony/signing files changed outside the approved transitions" \
+            "4|the entitlement origin is not one immutable constant per ring" \
             "5|the product ids are not pinned per ring"; do
     IFS='|' read -r check text <<<"$m0"
     neutered="$WORK/neutered-$check.sh"
@@ -310,7 +365,7 @@ if [ "$RUN_M0" = true ]; then
 fi
 
 if [ "$misses" -eq 0 ]; then
-  echo "PASS  assert-bounded-egress.sh checks 4-5: clean tree passes, every mutation is caught for its own reason"
+  echo "PASS  assert-bounded-egress.sh checks 3-5: clean tree passes, every mutation is caught for its own reason"
   exit 0
 fi
 echo "FAIL  $misses harness case(s) missed"
