@@ -20,8 +20,9 @@
 #   3. the ceremony and signing files listed in SIGNING_FILES are
 #      BYTE-UNCHANGED against the merge base, apart from the exact transitions
 #      listed in APPROVED_CHANGES — the claim "the signing paths were not
-#      touched" proven by diff rather than asserted in a commit message. (The count is interpolated from the array at run time; it has
-#      drifted in prose three times, so it is never written out here.)
+#      touched" proven by diff rather than asserted in a commit message.
+#      (The count is interpolated from the array at run time; it has drifted
+#      in prose three times, so it is never written out here.)
 #   4. the entitlement origin is ONE immutable constant PER RING: a single
 #      `#if PROXENOS_RING_BETA / #else / #endif` block holding one declaration
 #      per arm, each arm's literal equal to a pinned origin, `baseURL` exactly
@@ -87,7 +88,8 @@ SIGNING_FILES=(
 # The approved exceptions to check 3, one per signing-file change a human
 # approved: `<path> <blob at the base> <blob after> <commit holding the blob
 # after>`. A changed signing file passes only when its exact (base blob, new
-# blob) pair is listed AND the cited commit holds that new blob at that path;
+# blob) pair is listed AND the cited commit (a full 40-hex commit id) holds
+# that new blob at that path;
 # any other byte still FAILs, and a listed pair whose base blob is gone simply
 # never matches again. Adding an entry is reviewed like editing SIGNING_FILES.
 # A ruled edit lands as two commits: the edit, then its entry (a commit cannot
@@ -247,6 +249,9 @@ if ! git rev-parse --verify --quiet "$BASE_REF" >/dev/null; then
   bad "base ref '$BASE_REF' not found — pass one explicitly"
 else
   merge_base="$(git merge-base HEAD "$BASE_REF")"
+  # Captured, not read from a process substitution: a failing diff must stop
+  # the script (set -e) rather than look like "nothing changed".
+  changed="$(git diff --no-renames --name-only "$merge_base" -- "${SIGNING_FILES[@]}")"
   approved=0
   unapproved=()
   while IFS= read -r f; do
@@ -258,6 +263,7 @@ else
     for entry in "${APPROVED_CHANGES[@]}"; do
       read -r a_path a_from a_to a_commit a_extra <<<"$entry"
       [ "$a_path" = "$f" ] && [ "$a_from" = "$from" ] && [ "$a_to" = "$to" ] && [ -z "$a_extra" ] \
+        && [[ $a_commit =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$a_commit^{commit}" 2>/dev/null \
         && [ "$(git rev-parse -q --verify "$a_commit:$f" || true)" = "$to" ] \
         && { held_by="$a_commit"; break; }
     done
@@ -267,7 +273,7 @@ else
     else
       unapproved+=("$f")
     fi
-  done < <(git diff --name-only "$merge_base" -- "${SIGNING_FILES[@]}")
+  done <<<"$changed"
   if [ "${#unapproved[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then
     pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12})"
   elif [ "${#unapproved[@]}" -eq 0 ]; then

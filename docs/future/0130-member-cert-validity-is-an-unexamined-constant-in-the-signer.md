@@ -39,8 +39,8 @@ per the table below. It reaches `main` with the beta branch, as check 3's
 one enumerated expected FAIL (`ios/tools/assert-bounded-egress.sh`), which
 the script's one `APPROVED_CHANGES` entry now passes
 (owed/release-readiness/t9/23). A phone signs 90-day certs only from a build
-carrying the change, so the old-app fallback still mints 30. Nothing else moved: no verifier ceiling,
-no composer flag, no approval-screen date (`future/0131`; T3 pass 1 adds
+carrying the change, so the old-app fallback still mints 30. Nothing else
+moved: no verifier ceiling, no composer flag, no approval-screen date (`future/0131`; T3 pass 1 adds
 the `not_after` line). This item stays **Open** until a 90-day ceremony is
 observed — the W2 test-mesh rehearsal — and the "What the ADR inherits"
 list below stays the ADR's.

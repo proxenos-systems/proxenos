@@ -23,7 +23,7 @@ merge base, and a shallow checkout has none. `docs/architecture/invariants.md` s
 
 So a change to `ios/` that widened the app's egress failed nothing on the pull request: a second
 networked file, an ATS exception, a second origin, or an edit to a ceremony/signing file. It was
-caught only if the author runs the script by hand and pastes its output into the commit body. The
+caught only if the author ran the script by hand and pasted its output into the commit body. The
 operator's 2026-10-26 ruling covers the W1–W3 phone builds by hand and owes this CI run.
 
 Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
@@ -35,9 +35,9 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
 - Measured 2026-10-29 on macOS:
   - the beta-2 tree (a5501249) passes against `origin/release-readiness/beta-2`;
   - main's tree (2ca3eabd) passes its older four-check copy against `origin/main`;
-  - the beta-2 tree against `origin/main` fails check 3 on `CeremonyEngine.swift` alone. That is
-    55c113b2 (member-cert validity 30 → 90 days), the enumerated expected FAIL for the beta → main
-    merge.
+  - the beta-2 tree against `origin/main` fails check 3 on `CeremonyEngine.swift` alone (before
+    the script's `APPROVED_CHANGES` entry). That is 55c113b2 (member-cert validity 30 → 90 days),
+    the enumerated expected FAIL for the beta → main merge.
 - Main has had no `ios/` or entitlement-compose change since its merge base with beta-2
   (d0e88927), so the gap has no exposure on main before that merge.
 

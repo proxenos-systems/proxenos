@@ -181,13 +181,14 @@ m37() { edit "$EC" '{ sub(/\{ completionHandler\(nil\) \}/, "{ completionHandler
 # default to the honest entry and $1-$3 override from, to and the commit.
 ce_approved() {
   local from to commit
-  edit "$CE" '{ print } END { print "// an approved edit" }' || return 1
-  git checkout -q -b approved
-  git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
-    -c core.hooksPath=/dev/null commit -q -am "approved edit"
-  from="${1:-$(git rev-parse "main:$CE")}"
-  to="${2:-$(git rev-parse "HEAD:$CE")}"
-  commit="${3:-$(git rev-parse HEAD)}"
+  # Chained: `set -e` does not reach a function called from a `||` list.
+  edit "$CE" '{ print } END { print "// an approved edit" }' \
+    && git checkout -q -b approved \
+    && git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
+         -c core.hooksPath=/dev/null commit -q -am "approved edit" \
+    && from="${1:-$(git rev-parse "main:$CE")}" \
+    && to="${2:-$(git rev-parse "HEAD:$CE")}" \
+    && commit="${3:-$(git rev-parse HEAD)}" || return 1
   edit ios/tools/assert-bounded-egress.sh '
     /^APPROVED_CHANGES=\($/ { print; print "  \"" entry "\""; skip = 1; next }
     skip && /^\)$/ { skip = 0 }
@@ -198,6 +199,8 @@ m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the a
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
 m41() { ce_approved "" "" "$(git rev-parse main)"; }
 m42() { rm "$APP/GrantDiff.swift"; }
+m43() { ce_approved && edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
+m44() { ce_approved "" "" HEAD; }
 p4() { ce_approved; }
 
 p1() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /// Never read from Bundle.main, UserDefaults or ProcessInfo: the ring is compiled in." }'; }
@@ -256,6 +259,8 @@ CASES=(
   "M40|m40|$FAIL3|CeremonyEngine.swift|an approved transition listed from another base blob"
   "M41|m41|$FAIL3|CeremonyEngine.swift|an approved transition cited to a commit that lacks its blob"
   "M42|m42|$FAIL3|GrantDiff.swift|a deleted signing file"
+  "M43|m43|$FAIL3|RootSigner.swift|an approved transition beside an unlisted edit"
+  "M44|m44|$FAIL3|CeremonyEngine.swift|an approved transition cited by a ref, not a commit id"
 )
 
 misses=0
