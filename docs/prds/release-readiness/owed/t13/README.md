@@ -41,7 +41,7 @@
 
 <!-- owed/release-readiness/t13/19: unfiled -->
 
-<!-- owed/release-readiness/t13/20: unfiled -->
+**[20](./20-a-busy-throttled-relay-stalls-interactive-ssh.md)** a busy throttled relay stalls interactive ssh past its bounds — Owed · design-input · later-phase.
 
 <!-- owed/release-readiness/t13/21: unfiled -->
 
@@ -62,5 +62,25 @@
 <!-- owed/release-readiness/t13/29: unfiled -->
 
 <!-- owed/release-readiness/t13/30: unfiled -->
+
+<!-- owed/release-readiness/t13/31: unfiled -->
+
+<!-- owed/release-readiness/t13/32: unfiled -->
+
+<!-- owed/release-readiness/t13/33: unfiled -->
+
+<!-- owed/release-readiness/t13/34: unfiled -->
+
+<!-- owed/release-readiness/t13/35: unfiled -->
+
+<!-- owed/release-readiness/t13/36: unfiled -->
+
+<!-- owed/release-readiness/t13/37: unfiled -->
+
+<!-- owed/release-readiness/t13/38: unfiled -->
+
+<!-- owed/release-readiness/t13/39: unfiled -->
+
+<!-- owed/release-readiness/t13/40: unfiled -->
 
 <!-- tracker:index:end -->
