@@ -4358,8 +4358,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
     the check looks.)
   - **The ceremony and signing paths stay byte-unchanged**, proven by diff
-    rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
-    `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
+    rather than asserted, apart from an exact, commit-cited transition listed
+    in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
+    `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
     `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless

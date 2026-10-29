@@ -50,7 +50,10 @@
 # list. Resisting a deliberate evasion is the reviewer's job on any change to
 # EntitlementClient.swift, Subscription.swift or the pbxproj — including a
 # runtime read routed through a helper in a file that never
-# names the client, which no grep here can see.
+# names the client, which no grep here can see. And CI runs the PR's own copy
+# of this script, so a PR that edits it (a check, SIGNING_FILES or
+# APPROVED_CHANGES) is judged by its own edit: review of ios/tools/ is the
+# guard (rr-t9-23-12; a GitHub-side guard is owed/release-readiness/t9/24).
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 #   The base ref is the FIRST ARGUMENT, never an environment variable: a

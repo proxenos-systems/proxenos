@@ -41,6 +41,11 @@ branch ruleset can carry the same rule is the first thing to establish.
    time?
 4. What does it cost to keep it right? That covers the path list kept in lockstep with
    `SIGNING_FILES`, and who holds the bypass.
+5. Would a `CODEOWNERS` rule with required review on `ios/tools/assert-bounded-egress.sh` and the
+   nine signing files close the gap #775's review found? CI runs the PR's own copy of the
+   script, so a PR can add its own `APPROVED_CHANGES` entry or drop a path from `SIGNING_FILES`,
+   and check 3 passes; today review of `ios/tools/` is the only guard. This question is decided
+   together with the push-rule measurement (rr-t9-23-12).
 
 ## Bounds
 
