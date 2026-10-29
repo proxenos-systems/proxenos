@@ -31,14 +31,19 @@ macOS dialer through the bridge exits normally (L3 arm (4) and 8.4's P8-24, both
 
 The session itself works. What hangs is the client's exit, so a script that runs a command over a
 `.mesh` alias from a Windows seat never returns, and the dial process outlives its parent.
+(2026-10-29: when ssh.exe's stdout is a pipe and the output is short, or the output is large; see
+the spike below.)
 
 ## As built (PR #767): the dial half only; the hang itself is NOT fixed
 
 Status stays **Follow-up**. #767 fixes only what happens AFTER ssh.exe is dead or stopped: the dial
 no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is alive.
 It is not reached by this change: a live ssh.exe holds the dial's stdin open, so no EOF arrives, and
-a script that runs a command over a `.mesh` alias from Windows still never returns until the deeper
-fix lands (the cause is localized below). Setting this item's fate is the operator's.
+a script that runs a short command over a `.mesh` alias from Windows still hangs when ssh.exe's
+stdout is a pipe. The 2026-10-29 spike (below) found that trigger in Win32-OpenSSH's client itself:
+it hangs with no dial and no ProxyCommand, against a real OpenSSH sshd too. None of the relay I/O
+shapes it tried made ssh.exe exit 0; ending the dial frees it, with exit 255. Setting this item's
+fate is the operator's.
 
 Superseded: #767's round 1 (9d914c6e) made a Windows stdin read error a failure (exit 255) with its
 own pins. That split was reverted in 3d5f38c2 (ruling `rr-ph8-04-5`): Rust std reports only some
@@ -63,16 +68,75 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
   reproduced 4 of 4: the installed dial and #767's fixed dial, each with ssh.exe's stdin held open
   and with `-n`. ssh.exe printed the output and was still alive with its dial at 30 s. Closing its
   stdin and `-n` changed nothing; stopping the dial ended ssh.exe within ~70 ms. So it is not
-  ssh.exe's own stdin (L3's case (a) is ruled out). ssh.exe is blocked in its overlapped pipe I/O
-  with the dial while the dial is idle and ready. In the four runs it stalls writing its final
-  DISCONNECT into the dial (its `-vvv` ends at `send packet: type 1`, and the write error 232 is
-  logged only once the dial is gone). In a fifth run with a traced diagnostic dial (never committed)
-  it stalls reading: the dial wrote the server's 220-byte reply to ssh.exe's pipe and that write
-  completed, its own stdin read pending, but ssh.exe never logged receiving it. The candidate cause
-  is ASSUMED, not shown: the dial reads and writes Win32-OpenSSH's FILE_FLAG_OVERLAPPED pipe ends
-  through Rust std's synchronous stdio from two threads. The real fix is a new plan with a spike on
-  mjolnir first (proxenos-cf writes its kickoff). Admission (d) lapses 2026-10-29T20:07:27Z, so a
-  spike after that needs a new mjolnir→odin admission.
+  ssh.exe's own stdin (L3's case (a) is ruled out). In the four runs ssh.exe stalls before its
+  final DISCONNECT reaches the dial (its `-vvv` ends at `send packet: type 1`, and the write error
+  232 is logged only once the dial is gone). In a fifth run with a traced diagnostic dial (never
+  committed) it stalls reading: the dial wrote the server's 220-byte reply to ssh.exe's pipe and
+  that write completed, its own stdin read pending, but ssh.exe never logged receiving it. The
+  candidate cause named here, the dial's Rust std synchronous stdio on Win32-OpenSSH's
+  FILE_FLAG_OVERLAPPED pipe ends, was ASSUMED; the spike below REFUTES it.
+- **The ssh.exe half, localized (2026-10-29 19:10–21:16Z, the stdio spike on mjolnir, no mesh;
+  transcript `../../results/transcripts/owed-8-04-stdio-spike.txt`).** Two targets. The first is a
+  spike-only loopback SSH server that answers like a real sshd: output, exit-status, EOF and close,
+  then it waits for the client. A Win32-OpenSSH `sshd.exe` run non-elevated could not serve a
+  session (SYSTEM was not tried), so it couldn't stand in. The second is a real OpenSSH sshd
+  (macOS OpenSSH 10.5p1, a scratch unprivileged instance on mac-dev's loopback), reached from
+  mjolnir through an SSH reverse forward, with no dial.
+  - **The trigger is ssh.exe's own stdout, measured with `cmd` and .NET pipes as the caller.** With
+    ssh.exe's stdout a pipe and a short output, ssh.exe hung in every run:
+    - 6 of 6 through the REAL dial (built from main 2ca3eabd, against a stub daemon);
+    - 5 of 5 through a relay with the dial's own stdio shape;
+    - 3 of 3 with NO ProxyCommand, ssh.exe straight to the spike target over TCP;
+    - 2 of 2 straight to the real sshd.
+
+    With its stdout a file, the same command exited 0 every time: 49–118 ms against the spike
+    target, the real dial 5 of 5, and 153 ms against the real sshd. A piped stderr made no
+    difference. The PowerShell captures (`$x = ssh host cmd`, `ssh host cmd | …`) use pipes the
+    same way; they were not run separately.
+  - **Two stall points, one trigger.**
+    - With no ProxyCommand, ssh.exe stalls closing its own stdout pipe. Its `-vvv` ends at
+      `chan_shutdown_write … wfd 6`, before it sends its channel close. For those sessions the real
+      sshd logged "Connection closed" and no "Received disconnect"; for the stdout-file session it
+      logged "Received disconnect … disconnected by user".
+    - Through a ProxyCommand, ssh.exe gets past that point and stalls after queuing its final
+      packets: `send packet: type 97` … `send packet: type 1`, which is Q2's signature. The target
+      never sees ssh.exe's channel close.
+  - **It also depends on size, so a file is not a full workaround.**
+    - Against the spike target with stdout a file: 32–128 KiB exited 0; 256 KiB and 1 MiB stalled
+      after 192 KiB direct, and 1 MiB stalled after 160 KiB through the dial.
+    - Against the real sshd: 256 KiB stalled after 191,488 bytes, although ssh.exe had logged
+      `rcvd close`. All the output had reached ssh.exe; it stopped writing its own stdout.
+    - Against the spike target, the bytes that arrived matched the pattern (a 16-hex sha256 prefix);
+      the real sshd's output was not hashed.
+    - One stdout-piped 64 KiB run against the spike target exited 0; its bytes were not checked.
+  - **None of the relay I/O shapes tried changes it, and neither did two ssh options.** These all
+    hung the same way:
+    - overlapped reads and writes with an event per operation;
+    - tokio `NamedPipeClient` on both ends;
+    - a one-thread control that reads stdin only when `PeekNamedPipe` shows bytes, so no read is
+      ever pending during a write; in 15 s not one byte of ssh.exe's close or DISCONNECT entered
+      the pipe;
+    - a zero-byte stdout write every 500 ms;
+    - `-o ServerAliveInterval=2` with the dial-shaped relay;
+    - Win32-OpenSSH's own `ssh.exe -W` as the ProxyCommand.
+
+    Re-opening the inherited ends is refused (`ReOpenFile`, 231 ERROR_PIPE_BUSY).
+  - **The handles.** ssh.exe gives its ProxyCommand two separate named-pipe ends,
+    `W32PosixPipe.<8 hex>.<8 hex>`: `…00000000` is stdin and `…00000001` is stdout, both
+    FILE_FLAG_OVERLAPPED. `CompareObjectHandles` says they are not one object.
+  - **Ending the dial frees ssh.exe, with exit 255.** Where it was timed, ssh.exe exited 10–17 ms
+    after the dial or relay stopped, never with the command's 0. A fix that ends the dial on a guess
+    would therefore report every scripted run as failed.
+  - **A newer client: the same.** Win32-OpenSSH 10.4p1 (the latest release; every
+    release on the project's GitHub is tagged Preview), run portable from a scratch folder with no
+    install, behaved as 9.5p2 did:
+    - stdout piped, direct: it stalled at `chan_shutdown_write`;
+    - stdout piped, through the dial: Q2's signature, freed by stopping the dial;
+    - stdout a file: exit 0, direct and through the dial.
+  - **Not measured.** The wait inside ssh.exe was not observed: no Process Monitor ran on the live
+    seat. The reading that the client's loop misses a wake-up after an I/O completion, and moves on
+    only when another descriptor fires (its stdin closing, the ProxyCommand dying), is ASSUMED.
+    The real sshd was not run through the dial; its direct runs already settle the question.
 - **The pin, proved to discriminate.** `crates/proxenos-ssh/tests/dial_exit.rs`
   `stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only`. It runs the real binary against
   a stub daemon that goes silent after the switch, then closes stdin.

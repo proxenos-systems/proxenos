@@ -1,0 +1,133 @@
+# owed/gortyn/phase-8/04, the stdio spike: is the Windows ssh.exe exit hang the dial's stdio?
+# 2026-10-29 19:10-21:16Z on mjolnir (the B13 spike; plan greenlit by the arbiter, rr-ph8-04-spike-1; the hermetic
+# target by rr-ph8-04-spike-2; the mjolnir token granted by the coordinator with the operator's consent, returned).
+# Read-only use of the live seat: proxd PID 22104 before and after, the listening-port list identical before and
+# after, no spike process left; writes only in C:\Users\Public\proxenos-ph8-04-spike\. No mesh dial.
+#
+# Client: C:\WINDOWS\System32\OpenSSH\ssh.exe, OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2.
+# Target (hermetic): a spike-only SSH server on 127.0.0.1:22220 (russh 0.65, ring backend; never in the workspace
+#   graph), run as dustin with a non-elevated token. It accepts the scratch client key; `exec` answers the output,
+#   exit-status 0, EOF and close, then waits for the client's own close and DISCONNECT, as a real sshd does.
+#   `exec "bulk N"` answers N bytes, byte i = i % 251. (A scratch Win32-OpenSSH sshd.exe was tried first; run
+#   non-elevated it never serves a session: the daemon never accepts, and -d stalls in KEX at
+#   "get_passwd: lookup_sid() failed: 1332".)
+# Relays (ProxyCommand), all cross-built for x86_64-pc-windows-gnu:
+#   dial = the REAL proxenos-ssh.exe built from main 2ca3eabd, `--pipe \\.\pipe\ph8-04-spike-<run> dial -- <uuid>.mesh`,
+#          against a stub daemon (tests/dial_exit.rs's, relaying to the target instead of going silent);
+#   std  = a relay with dial.rs's own stdio shape (a std stdin reader thread, a std stdout writer thread with
+#          write_all + flush; input EOF ends the relay);
+#   ovl / tokio / onethread / nudge = the alternatives below; none = no ProxyCommand (ssh.exe straight to the target).
+# Command: ssh.exe -vvv -E <log> -F <scratch cfg> -o ProxyCommand=<relay> [-n] dustin@spike-target <cmd>
+# Per run: wait 15-30 s; if ssh.exe is alive, stop its ProxyCommand child (+10 s), then ssh.exe.
+#   HUNG-freed-by-relay-stop = ssh.exe exited only after its ProxyCommand was stopped (exit 255; 10-17 ms later in
+#   the runs that timed it).
+#   HUNG-not-freed = no ProxyCommand to stop; ssh.exe had to be stopped.
+
+## S1: the handles ssh.exe gives its ProxyCommand (a probe as the ProxyCommand; -n run; the stdin-pipe run is identical)
+stdin:  type=3(pipe) client end, name="\\W32PosixPipe.0000782c.00000000" FileModeInformation=0x0 (FILE_FLAG_OVERLAPPED) access=0x120089 in/out buffers 4096 maxinst=1
+stdout: type=3(pipe) name="\\W32PosixPipe.0000782c.00000001" FileModeInformation=0x0 (FILE_FLAG_OVERLAPPED) access=0x120116 (GetNamedPipeInfo: error 5)
+CompareObjectHandles(stdin, stdout) = false
+ReOpenFile(stdin or stdout, either mode) = error 231 (ERROR_PIPE_BUSY)
+
+## S2: the hang, hermetic (ssh.exe's stdout and stderr redirected to .NET pipes, as Q2's harness did)
+s2-std-open-1   HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+s2-std-n-1      HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+acc-std-open-2  HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+acc-std-n-2     HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+s2-dial-open-1  HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+s2-dial-n-1     HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+acc-dial-open-2 HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+acc-dial-n-2    HUNG-freed-by-relay-stop exit=255 stdout="stub-host"
+acc-direct-open-1 (no ProxyCommand) HUNG-not-freed stdout="stub-host"
+acc-direct-n-1    (no ProxyCommand) HUNG-not-freed stdout="stub-host"
+# the -vvv tails, by path:
+# - through a ProxyCommand (std, dial): ... exit-status reply 0 / rcvd eof / rcvd close / send close / send packet:
+#   type 97 / channel 0: is dead / ... / send packet: type 1  -- then nothing until the relay is stopped; then
+#   "write ERROR from cb(2):232" and "client_loop: send disconnect: Unknown error";
+# - no ProxyCommand (acc-direct-*): ... rcvd close / obuf empty / chan_shutdown_write: channel 0: (i3 o1 sock -1
+#   wfd 6 efd 7 [write])  -- the last line: ssh.exe closing its own stdout, before it sends its channel close.
+# The target never logged the client's channel close.
+
+## S3/S4: the dial-side alternatives, each -n, the same harness
+s3-ovl-n-1        (overlapped ReadFile/WriteFile, an event per operation)        HUNG-freed-by-relay-stop exit=255
+s3-tokio-n-1      (tokio NamedPipeClient::from_raw_handle on both ends, IOCP)    HUNG-freed-by-relay-stop exit=255
+s3-onethread-n-1  (ONE thread; stdin read only when PeekNamedPipe shows bytes,   HUNG-freed-by-relay-stop exit=255
+                   so no read is ever pending during a write)
+w2-nudge-n-1 / w2-nudge-open-1 (std + a zero-byte stdout write every 500 ms)      HUNG-freed-by-relay-stop exit=255 (2/2)
+sa-std-n-1 / sa-std-open-1     (std; ssh -o ServerAliveInterval=2)                HUNG-freed-by-relay-stop exit=255 (2/2)
+w-sshW-n-1 / w-sshW-open-1     (ProxyCommand = Win32-OpenSSH's own              HUNG-freed-by-relay-stop exit=255 (2/2)
+                                ssh.exe -W 127.0.0.1:22220 via the target)
+s3-reopen-sync-n-1 / s3-reopen-ovl-n-1 (ReOpenFile the inherited ends)            not runnable: ReOpenFile error 231
+# the one-thread control's trace, the session's last events (microseconds): the target's 212-byte reply (data,
+# exit-status, eof, close) is written; for the next 15 s PeekNamedPipe never shows a byte of ssh.exe's close (97)
+# or DISCONNECT (1):
+#   60350686 read -> 88 / 60352253 write begin 212 / 60352287 write done 212   (no further event)
+
+## the trigger: ssh.exe's own stdout (cmd /c redirection; -n; 11-byte output "stub-host\r\n")
+io-direct-files-1   stdout=file  stderr=file  EXITED exit=0  82 ms
+io-std-files-1      stdout=file  stderr=file  EXITED exit=0  49 ms
+io-dial-files-1     stdout=file  stderr=file  EXITED exit=0  72 ms
+fin-dial-files-2    stdout=file  stderr=file  EXITED exit=0 118 ms
+fin-dial-files-3    stdout=file  stderr=file  EXITED exit=0  66 ms
+fin-dial-files-4    stdout=file  stderr=file  EXITED exit=0  51 ms
+io-direct-errpipe-1 stdout=file  stderr=pipe  EXITED exit=0  54 ms
+io-std-errpipe-1    stdout=file  stderr=pipe  EXITED exit=0  58 ms
+io-dial-errpipe-1   stdout=file  stderr=pipe  EXITED exit=0  64 ms
+io-direct-outpipe-1 stdout=pipe  stderr=file  HUNG-not-freed
+io-std-outpipe-1    stdout=pipe  stderr=file  HUNG-freed-by-relay-stop exit=255
+io-dial-outpipe-1   stdout=pipe  stderr=file  HUNG-freed-by-relay-stop exit=255
+fin-dial-outpipe-2  stdout=pipe  stderr=file  HUNG-freed-by-relay-stop exit=255
+
+## size dependence (exec "bulk N"; the delivered bytes' sha256 prefix vs the pattern's for that length)
+bulk-direct-files-32768    stdout=file EXITED exit=0  len=32768  09FED9CBFB98B6AB = pattern(32768)
+bulk-direct-files-65536    stdout=file EXITED exit=0  len=65536  4B640D85AB3BA30F = pattern(65536)
+bulk-direct-files-131072   stdout=file EXITED exit=0  len=131072 FEB1E4409D009E0E = pattern(131072)
+bulk-direct-files-262144   stdout=file HUNG-not-freed len=196608 11E854215BCFA5E4 = pattern(196608)
+fin-direct-files-bulk-1    stdout=file HUNG-not-freed len=196608 11E854215BCFA5E4 = pattern(196608)  (N=1048576)
+fin-dial-files-bulk-1      stdout=file HUNG-freed-by-relay-stop exit=255 len=163840 AC4BBAF8590C9DE8 = pattern(163840)  (N=1048576)
+fin-dial-files-bulk-2      stdout=file HUNG-freed-by-relay-stop exit=255 len=163840 AC4BBAF8590C9DE8 = pattern(163840)  (N=1048576)
+bulk-direct-outpipe-65536  stdout=pipe EXITED exit=0  (output read by the harness; its bytes were not checked)
+# prefixes compared: the first 16 hex digits of sha256.
+
+## a newer client: Win32-OpenSSH 10.4p1, the latest release, Preview-tagged (OpenSSH_for_Windows_10.4p1, LibreSSL 4.3.3), 20:11-20:30Z
+# OpenSSH-Win64.zip sha256 b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957, expanded into the scratch
+# folder and run from there: no install. The latest release; every release on the project's GitHub is tagged Preview.
+# The harness's timeout did not fire for the piped runs; the builder stopped the hung processes by hand.
+new-direct-outpipe-1  stdout=pipe  hung (533 s, stopped by hand); -vvv ends at chan_shutdown_write: channel 0: (i3 o1
+                      sock -1 wfd 6 efd 7 [write]), as 9.5p2
+new-dial-outpipe-1    stdout=pipe  hung; freed when the builder stopped the dial; -vvv: send packet: type 1 / write
+                      ERROR from cb(2):232 / client_loop: send disconnect: Unknown error
+new2-direct-files-1   stdout=file  EXITED exit=0 123 ms
+new2-dial-files-1     stdout=file  EXITED exit=0  64 ms
+
+## a real sshd, no dial: macOS OpenSSH 10.5p1 on mac-dev (scratch, unprivileged, key-only, the one scratch key,
+## AllowUsers dustin, bound to 127.0.0.1:22240 only), reached from mjolnir through `ssh -R 127.0.0.1:22240:127.0.0.1:22240`
+## (no LAN listener); 20:36-21:16Z; client = System32 ssh.exe 9.5p2
+real-direct-files-1      stdout=file  EXITED exit=0 153 ms; the sshd logged "Received disconnect ... disconnected by user"
+real-direct-outpipe-1    stdout=pipe  hung, stopped by hand; -vvv ends at chan_shutdown_write ... wfd 6 (as against the
+                         spike target); the sshd logged "Connection closed" and no "Received disconnect"
+real-direct-outpipe-2    stdout=pipe  hung (left running when the batch's local timeout cut it; stopped by hand later);
+                         -vvv ends at chan_shutdown_write ... wfd 6; the sshd logged "Connection closed" and no
+                         "Received disconnect"
+real-direct-files-256k   stdout=file  (dd if=/dev/zero bs=1024 count=256) hung, stopped by hand; 191488 bytes in the
+                         stdout file, while its -vvv shows "receive packet: type 97 / rcvd close": the whole output had
+                         reached ssh.exe
+# The planned real-sshd dial runs did not complete: real-dial-files-1's stub daemon could not bind its pipe ("Access
+# is denied": the previous batch's leftovers still held it), and the batch was cut before the rest.
+
+## excluded runs (harness-broken, not counted)
+# ts-std-open-1, ts-std-n-1: ssh.exe's stderr was read line by line but stayed buffered until exit, so the harness
+#   never drained it; ssh.exe blocked before starting its ProxyCommand (no relay process, no output).
+# s2-direct, s2-std-1, s2-direct-d: runs against the scratch Win32-OpenSSH sshd, which never served a session.
+# io-direct-file-1, io-std-file-1 (io-1.txt): the first file-stdout runs; both exited with the output in 65/53 ms, but
+#   the harness lost the exit code (blank); rerun as io-*-files-1 with the code captured.
+# the 10.4 batch after new-direct-outpipe-1/new-dial-outpipe-1 (new-2.txt): the stopped first batch's stub still held
+#   127.0.0.1:22220 (AddrInUse), so new-direct-files-1, new-direct-files-262144 and new-direct-outpipe-3 got
+#   "Connection refused" and new-dial-outpipe-2/3 and new-dial-files-bulk-1 got "kex_exchange_identification:
+#   Connection closed". new-direct-outpipe-2 reached the old stub and hung at chan_shutdown_write ... wfd 6, as -1 did
+#   (not counted). The file-stdout runs were redone as new2-*.
+
+## not measured
+# - the wait inside ssh.exe (no Process Monitor on the live seat);
+# - the real sshd through the dial (its direct runs already separate the client from the dial);
+# - PowerShell's own captures (`$x = ssh host cmd`, `ssh ... | ...`): measured only with cmd /c and .NET pipes.
