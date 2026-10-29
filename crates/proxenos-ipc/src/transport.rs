@@ -324,11 +324,10 @@ pub trait MeshConn: Send + Sync {
     /// path (relayed included); monotonic. A liveness signal, not a metric:
     /// the ssh dial leg reads it to tell a cached connection whose paths died
     /// (nothing arrives — not even the ACK for its own open frame) from one
-    /// that is merely slow (owed/release-readiness/t13/12). The default `0`
-    /// reads as "never heard", which only test stubs rely on.
-    fn rx_datagrams(&self) -> u64 {
-        0
-    }
+    /// that is merely slow (owed/release-readiness/t13/12). Required, with
+    /// no default: an implementor that read as "never heard" would have every
+    /// slow cached connection judged dead and torn down with its sessions.
+    fn rx_datagrams(&self) -> u64;
 
     /// Open a new bidirectional stream. Note QUIC streams are lazy: the peer's
     /// [`accept_stream`](Self::accept_stream) completes only once the first

@@ -47,7 +47,7 @@
 
 <!-- owed/release-readiness/t13/22: unfiled -->
 
-<!-- owed/release-readiness/t13/23: unfiled -->
+**[23](./23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md)** the agent dial leg keeps the cached-connection wedge — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t13/24: unfiled -->
 

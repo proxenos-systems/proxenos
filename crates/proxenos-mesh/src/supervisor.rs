@@ -3406,14 +3406,17 @@ impl SupervisorCore {
                         // The peer's other connections, any kind: the leg
                         // logs their receive count beside the cached one's
                         // (observation only, rr-t13-12-4).
-                        let others = self
-                            .registry
-                            .get(&audience)
-                            .into_iter()
-                            .flatten()
-                            .map(|e| e.conn.clone())
-                            .filter(|c| !cached.as_ref().is_some_and(|k| Arc::ptr_eq(k, c)))
-                            .collect();
+                        let others = match &cached {
+                            None => Vec::new(),
+                            Some(cached) => self
+                                .registry
+                                .get(&audience)
+                                .into_iter()
+                                .flatten()
+                                .map(|e| e.conn.clone())
+                                .filter(|c| !Arc::ptr_eq(cached, c))
+                                .collect(),
+                        };
                         let (relay_url, hints) = self.address_for_peer(audience);
                         self.tasks.spawn(crate::ssh::dial(
                             self.transport.clone(),
@@ -4221,8 +4224,11 @@ impl SupervisorCore {
     /// The per-peer dialed-conn cache (gortyn/2.1 P2-2) IS the registry: the
     /// ONE `ConnKind::Ssh` + `Direction::WeDialed` entry for the peer. The
     /// key lets fresh-dial registration replace an entry whose exact Arc was
-    /// proven stale by a failed `open_stream`; pointer identity prevents a
-    /// late failure from tearing down a newer winner.
+    /// proven stale — a failed `open_stream`, or a cached exchange that heard
+    /// NOTHING from the peer through `ssh::CACHED_ANSWER_TIMEOUT`
+    /// (owed/release-readiness/t13/12; that replacement closes the connection
+    /// and every session riding it); pointer identity prevents a late failure
+    /// from tearing down a newer winner.
     fn live_dialed_ssh(&self, peer: MeshId) -> Option<(ConnKey, Arc<dyn MeshConn>)> {
         let entry = self
             .registry
@@ -6816,6 +6822,9 @@ mod tests {
         }
         fn path(&self) -> PathMetrics {
             self.metrics.clone()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             Err(MeshError::Stream("stub".into()))
@@ -11240,6 +11249,9 @@ mod tests {
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
         }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             Err(MeshError::Stream("stub".into()))
         }
@@ -13179,6 +13191,9 @@ mod tests {
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             // Guard dropped before any await (Send-future discipline).

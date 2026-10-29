@@ -855,14 +855,23 @@ async fn handshake(
     let open = SshOpenFrame {
         target_service: target_service.to_owned(),
     };
+    // Every abandoned stream is RESET, as on the cached path, so the target
+    // ends its half instead of holding an admission for a dialer that left.
     if let Err(e) = write_frame(&mut *stream, &open).await {
+        stream.reset();
         return Err(A2aCallError::Unreachable(e.to_string()));
     }
     let decision: SshDecision =
         match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut *stream)).await {
             Ok(Ok(d)) => d,
-            Ok(Err(e)) => return Err(A2aCallError::Unreachable(e.to_string())),
-            Err(_) => return Err(A2aCallError::Unreachable("ssh decision timed out".into())),
+            Ok(Err(e)) => {
+                stream.reset();
+                return Err(A2aCallError::Unreachable(e.to_string()));
+            }
+            Err(_) => {
+                stream.reset();
+                return Err(A2aCallError::Unreachable("ssh decision timed out".into()));
+            }
         };
     decide(conn, stream, decision, false)
 }
@@ -912,7 +921,10 @@ async fn cached_exchange(
         // that STREAM's failure (a malformed frame, a reset), not evidence
         // the connection is dead: answer it, as the fresh path does, rather
         // than fall through and close every session riding the connection.
-        Waited::Done(Err(e)) if conn.rx_datagrams() != heard.this => {
+        // A CONNECTION_CLOSE or a stateless reset is itself a received
+        // datagram, so a connection the peer just closed reads as heard: its
+        // close is checked first, and a closed connection is a miss.
+        Waited::Done(Err(e)) if conn.rx_datagrams() != heard.this && !is_closed(conn).await => {
             stream.reset();
             Some(Err(A2aCallError::Unreachable(e.to_string())))
         }
@@ -927,6 +939,14 @@ async fn cached_exchange(
             )))
         }
     }
+}
+
+/// Whether `conn` has already closed — one poll of [`MeshConn::closed`],
+/// never a wait (`timeout` polls the inner future before its deadline).
+async fn is_closed(conn: &dyn MeshConn) -> bool {
+    tokio::time::timeout(Duration::ZERO, conn.closed())
+        .await
+        .is_ok()
 }
 
 /// Receive counts at one moment: the cached connection's own, and the sum
@@ -1297,6 +1317,9 @@ mod wire_tests {
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             Err(MeshError::Stream("stub".into()))
@@ -1921,6 +1944,8 @@ mod dial_tests {
         closes: Closes,
         /// What `rx_datagrams` reports; a test bumps it to say "heard".
         rx: std::sync::atomic::AtomicU64,
+        /// Once set, `closed()` resolves at once (the peer closed the conn).
+        peer_closed: std::sync::atomic::AtomicBool,
     }
 
     impl DialerConn {
@@ -1931,6 +1956,7 @@ mod dial_tests {
                     streams: Mutex::new(streams),
                     closes: closes.clone(),
                     rx: std::sync::atomic::AtomicU64::new(0),
+                    peer_closed: std::sync::atomic::AtomicBool::new(false),
                 }),
                 closes,
             )
@@ -1963,6 +1989,12 @@ mod dial_tests {
             self.closes.lock().unwrap().push((code, reason.to_vec()));
         }
         async fn closed(&self) -> CloseCause {
+            if self.peer_closed.load(Ordering::SeqCst) {
+                return CloseCause::Peer {
+                    code: 0,
+                    reason: b"closed".to_vec(),
+                };
+            }
             std::future::pending().await
         }
     }
@@ -2265,6 +2297,74 @@ mod dial_tests {
         leg.await.unwrap();
     }
 
+    /// A peer that CLOSES the cached conn mid-exchange is heard (its
+    /// CONNECTION_CLOSE is a datagram), yet the connection is dead, not one
+    /// stream: the leg falls through to a fresh dial (here the inert
+    /// transport's `mesh dial` error) rather than answer the stream error.
+    #[tokio::test(start_paused = true)]
+    async fn a_cached_conn_the_peer_closed_falls_through_although_heard() {
+        let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
+        let (conn, _closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        let peer = conn.clone();
+        let served = tokio::spawn(async move {
+            let _: SshOpenFrame = read_frame(&mut theirs).await.unwrap();
+            peer.rx.fetch_add(1, Ordering::SeqCst);
+            peer.peer_closed.store(true, Ordering::SeqCst);
+            drop(theirs);
+        });
+        let (loop_tx, _loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let leg = tokio::spawn(dial(
+            inert_transport().await,
+            [7u8; 32],
+            None,
+            vec![],
+            Some(conn),
+            vec![],
+            "ssh".into(),
+            loop_tx,
+            reply,
+        ));
+        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, rx)
+            .await
+            .expect("the leg answers")
+            .unwrap();
+        assert!(
+            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+            "a closed cached conn must fall through, got {:?}",
+            answer.map(|_| ())
+        );
+        served.await.unwrap();
+        leg.abort();
+    }
+
+    /// The FRESH path resets a stream it abandons, like the cached path:
+    /// a decision that never comes ends at `FIRST_FRAME_TIMEOUT` with the
+    /// stream reset, so the target does not hold an admission for a dialer
+    /// that left.
+    #[tokio::test(start_paused = true)]
+    async fn the_fresh_handshake_resets_a_stream_whose_decision_never_comes() {
+        let (theirs, ours) = tokio::io::duplex(64 * 1024);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let (conn, _closes) = DialerConn::new(vec![]);
+        let started = tokio::time::Instant::now();
+        let answer = handshake(&*conn, Box::new(ours), "ssh").await;
+        assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+        assert!(
+            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m == "ssh decision timed out"),
+            "got {:?}",
+            answer.map(|_| ())
+        );
+        assert!(
+            reset.load(Ordering::SeqCst),
+            "the abandoned stream is reset"
+        );
+        drop(theirs);
+    }
+
     /// Supervisor shutdown can win with `SshOutbound` still queued. Closing
     /// the receiver must wake the acknowledgment wait, explicitly close the
     /// unregistered connection, and leave its first stream unopened.
@@ -2485,34 +2585,6 @@ mod dial_tests {
             "the dying cached conn is never closed by the leg — the \
              watcher owns its removal"
         );
-    }
-
-    /// owed/release-readiness/t13/12: a cached conn that OPENS a stream but
-    /// never answers (a connection whose paths died in a network move) is a
-    /// cache miss in the same request too — at `CACHED_ANSWER_TIMEOUT`, not
-    /// `FIRST_FRAME_TIMEOUT` — and the abandoned stream is reset.
-    #[tokio::test]
-    async fn a_cached_conn_that_opens_but_never_answers_falls_through_in_the_same_request() {
-        let (silent_far_end, ours) = tokio::io::duplex(64 * 1024);
-        let ours = PlainMeshStream::new(ours);
-        let reset = ours.reset_observer();
-        let (silent, silent_closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
-        let started = std::time::Instant::now();
-        fall_through_from(silent).await;
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed >= CACHED_ANSWER_TIMEOUT && elapsed < FIRST_FRAME_TIMEOUT,
-            "the fall-through fires at the cached bound, got {elapsed:?}"
-        );
-        assert!(
-            reset.load(Ordering::SeqCst),
-            "the abandoned cached stream is reset"
-        );
-        assert!(
-            silent_closes.lock().unwrap().is_empty(),
-            "the leg never closes the cached conn itself — the loop does"
-        );
-        drop(silent_far_end);
     }
 
     /// The cached arm's bound and its two non-answers, on paused time, with
@@ -2765,8 +2837,7 @@ mod dial_tests {
 
         // Register-before-first-use: the leg parks until the loop confirms
         // that register + insert-then-current-set validation completed.
-        // A silent cached conn first waits out the cached bound.
-        match tokio::time::timeout(CACHED_ANSWER_TIMEOUT + PATIENCE, loop_rx.recv())
+        match tokio::time::timeout(PATIENCE, loop_rx.recv())
             .await
             .expect("the registration request arrives within the bound")
         {

@@ -9,8 +9,10 @@
 > 25 or more declaring sandboxes on one dialing seat can together exhaust
 > one target's ~100 concurrent QUIC streams per connection. (b) A dead seat
 > holds a slot for up to ~60 s, until QUIC's idle timeout ends the
-> connection. (c) The dial's `open_stream` and the dial loop's enqueue have
-> no timeout, so a stalled target holds the caller and its slot. (d) There
+> connection. (c) The dial loop's enqueue has no timeout, so a stalled loop
+> holds the caller and its slot; the dial's `open_stream` is bounded since
+> 2026-10-29 (#779: `FIRST_FRAME_TIMEOUT` on a registered candidate, and on
+> a cached connection the t13/12 silence bound). (d) There
 > is no per-target cap below the QUIC stream limit.
 > **Trigger:** a dialing seat running 25 or more declaring sandboxes, a slot
 > observed held against a stalled target, or a change to the iroh/noq
@@ -34,6 +36,6 @@ released.
 - **(a) and (d):** a per-TARGET bound on the dialing seat, below the
   transport's stream limit. This is the same shape `future/0122` asks of
   the agent-forwarding door.
-- **(b) and (c):** a timeout on `open_stream` and on the loop enqueue, each
-  releasing the slot. Each needs a pin that a stalled target frees the slot
-  within the bound.
+- **(b) and (c):** a timeout on the loop enqueue (the `open_stream` half
+  landed in #779), releasing the slot, with a pin that a stalled loop frees
+  the slot within the bound.

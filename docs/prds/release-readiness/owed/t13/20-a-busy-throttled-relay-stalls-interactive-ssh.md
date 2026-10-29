@@ -42,6 +42,11 @@ that at 50 kB/s an ssh dial fails outright.
 - **The same queue delays even a transport ACK** on the cached connection: its first receive took
   up to 7.6 s at 125 kB/s and 19.9 s at 50 kB/s. That is why t13/12's silence bound is 10 s and
   not 5 s.
+- **At 50 kB/s that silence also cuts live sessions.** A new dial waits out the 10 s silence bound,
+  falls through, and the fall-through closes the cached ssh connection
+  (`select_dialed_ssh`, `ssh-cache-stale`). That ends every ssh session already riding it, along
+  with the new dial's own failure. At 125 kB/s the measured silence (≤ 7.6 s) stays under the
+  bound.
 
 ## Bounds
 
