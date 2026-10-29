@@ -3403,6 +3403,17 @@ impl SupervisorCore {
                     }
                     Some(audience) => {
                         let cached = self.live_dialed_ssh(audience).map(|(_, conn)| conn);
+                        // The peer's other connections, any kind: the leg
+                        // logs their receive count beside the cached one's
+                        // (observation only, rr-t13-12-4).
+                        let others = self
+                            .registry
+                            .get(&audience)
+                            .into_iter()
+                            .flatten()
+                            .map(|e| e.conn.clone())
+                            .filter(|c| !cached.as_ref().is_some_and(|k| Arc::ptr_eq(k, c)))
+                            .collect();
                         let (relay_url, hints) = self.address_for_peer(audience);
                         self.tasks.spawn(crate::ssh::dial(
                             self.transport.clone(),
@@ -3410,6 +3421,7 @@ impl SupervisorCore {
                             relay_url,
                             hints,
                             cached,
+                            others,
                             target_service,
                             self.tx.clone(),
                             reply,

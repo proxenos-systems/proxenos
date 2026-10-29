@@ -622,19 +622,29 @@ where
 /// constant is module-private by the same reasoning.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Bound on the WHOLE exchange over a reused cached connection: the stream
-/// open, the open-frame write and the decision read. After a network move a
+/// How long a reused cached connection may stay SILENT before it is
+/// treated as dead (owed/release-readiness/t13/12). After a network move a
 /// cached connection whose paths died can still open a stream locally (QUIC
-/// needs no round trip for that), and then nothing ever answers; without
-/// this bound every dial waited out `FIRST_FRAME_TIMEOUT`, after the
-/// client's own give-up, until QUIC's idle timeout closed the connection
-/// (owed/release-readiness/t13/12). Expiry is a cache miss: the leg falls
-/// through to a fresh dial, which keeps `FIRST_FRAME_TIMEOUT`.
+/// needs no round trip for that), and then nothing ever answers; without a
+/// bound every dial waited out `FIRST_FRAME_TIMEOUT`, after the client's own
+/// give-up, until QUIC's idle timeout closed the connection.
 ///
-/// The value is pending the operator's ruling (rr-t13-12-2): shorter
-/// recovers sooner, but a fall-through closes the cached connection and so
-/// cuts any other ssh session riding a connection that was merely slow.
-const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Silence, not slowness, is the test: at this bound the leg falls through
+/// to a fresh dial ONLY if the connection has received nothing from its peer
+/// since the exchange began ([`MeshConn::rx_datagrams`]). A connection that
+/// has heard from its peer keeps waiting, up to `FIRST_FRAME_TIMEOUT` from
+/// the start, and is never cut: a fall-through closes the cached connection
+/// and with it every other ssh session riding it, and on a throttled relay
+/// the fresh dial shares the same queue, so cutting a slow one gains nothing.
+///
+/// Why 10 s (the operator's ruling, rr-t13-12-4): a LIVE connection can be
+/// silent too. On a rate-limited relay with a bulk transfer on another
+/// connection to the same peer, its first receive after the open frame took
+/// up to 7.6 s at 125 kB/s and 19.9 s at 50 kB/s (the
+/// `relay_liveness` rig in `proxenos-agora`, 2026-10-29); idle, under
+/// 100 ms. 10 s covers the 125 kB/s case and keeps a wedged connection's
+/// recovery (the bound plus one fresh dial) inside the client's 30 s.
+const CACHED_ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The dial leg's success payload: the RAW admitted stream (raw from byte 0
 /// past the decision frame — proxd never terminates SSH, the caller pumps),
@@ -678,6 +688,7 @@ pub(crate) async fn dial(
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
     cached: Option<Arc<dyn MeshConn>>,
+    others: Vec<Arc<dyn MeshConn>>,
     target_service: String,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<SshDialReply>,
@@ -691,9 +702,9 @@ pub(crate) async fn dial(
     // loop removes it before installing the candidate; if another dial
     // already replaced it, this leg must join that newer winner instead.
     let stale = if let Some(conn) = cached {
-        match cached_exchange(&*conn, &target_service).await {
-            Some((stream, decision)) => {
-                let _ = reply.send(decide(&*conn, stream, decision, true));
+        match cached_exchange(&*conn, &others, &target_service).await {
+            Some(answer) => {
+                let _ = reply.send(answer);
                 return;
             }
             None => Some(conn),
@@ -855,34 +866,130 @@ async fn handshake(
     decide(conn, stream, decision, reused)
 }
 
-/// The cached path's exchange under ONE deadline ([`CACHED_ANSWER_TIMEOUT`]):
-/// open, write [`SshOpenFrame`], read [`SshDecision`]. `None` is a cache
-/// miss; a stream that was opened and abandoned is RESET first, so the
-/// target ends its half instead of holding an admission for a dialer that
-/// has gone.
+/// The cached path's exchange: open, write [`SshOpenFrame`], read
+/// [`SshDecision`], each step under [`wait_heard`]. `None` is a cache miss
+/// (an error, or silence at [`CACHED_ANSWER_TIMEOUT`]); `Some` is the
+/// caller's answer — a decision, or a connection that heard from its peer
+/// yet never answered by `FIRST_FRAME_TIMEOUT`, which is NOT a stale
+/// connection and so is never cut. A stream that was opened and abandoned is
+/// RESET first, so the target ends its half instead of holding an admission
+/// for a dialer that has gone.
+///
+/// `others` are the peer's other registered connections. Their receive count
+/// is LOGGED beside this connection's at each decision, never decided on:
+/// arm 2 of the t13/12 repro reads it to show whether a per-peer silence test
+/// would also catch a wedged connection (rr-t13-12-4).
 async fn cached_exchange(
     conn: &dyn MeshConn,
+    others: &[Arc<dyn MeshConn>],
     target_service: &str,
-) -> Option<(Box<dyn MeshStream>, SshDecision)> {
-    let deadline = tokio::time::Instant::now() + CACHED_ANSWER_TIMEOUT;
-    let mut stream = tokio::time::timeout_at(deadline, conn.open_stream())
-        .await
-        .ok()?
-        .ok()?;
+) -> Option<SshDialReply> {
+    let started = tokio::time::Instant::now();
+    let heard = Heard::now(conn, others);
+    let mut stream = match wait_heard(conn, others, heard, started, conn.open_stream()).await {
+        Waited::Done(Ok(stream)) => stream,
+        Waited::Done(Err(_)) | Waited::Silent => return None,
+        Waited::Unanswered => {
+            return Some(Err(A2aCallError::Unreachable(
+                "ssh stream open timed out".into(),
+            )));
+        }
+    };
     let open = SshOpenFrame {
         target_service: target_service.to_owned(),
     };
-    let exchanged = tokio::time::timeout_at(deadline, async {
+    let exchanged = wait_heard(conn, others, heard, started, async {
         write_frame(&mut *stream, &open).await?;
         read_frame::<_, SshDecision>(&mut *stream).await
     })
     .await;
     match exchanged {
-        Ok(Ok(decision)) => Some((stream, decision)),
-        Ok(Err(_)) | Err(_) => {
+        Waited::Done(Ok(decision)) => Some(decide(conn, stream, decision, true)),
+        Waited::Done(Err(_)) | Waited::Silent => {
             stream.reset();
             None
         }
+        Waited::Unanswered => {
+            stream.reset();
+            Some(Err(A2aCallError::Unreachable(
+                "ssh decision timed out".into(),
+            )))
+        }
+    }
+}
+
+/// Receive counts at one moment: the cached connection's own, and the sum
+/// over the peer's other registered connections.
+#[derive(Clone, Copy)]
+struct Heard {
+    this: u64,
+    others: u64,
+}
+
+impl Heard {
+    fn now(conn: &dyn MeshConn, others: &[Arc<dyn MeshConn>]) -> Self {
+        Self {
+            this: conn.rx_datagrams(),
+            others: others.iter().map(|c| c.rx_datagrams()).sum(),
+        }
+    }
+}
+
+/// How a cached-path step ended under [`wait_heard`].
+enum Waited<T> {
+    Done(T),
+    /// Nothing arrived from the peer by [`CACHED_ANSWER_TIMEOUT`]: dead.
+    Silent,
+    /// The peer was heard, yet the step did not finish by
+    /// `FIRST_FRAME_TIMEOUT`: alive, unanswered.
+    Unanswered,
+}
+
+/// Run one cached-path step: to [`CACHED_ANSWER_TIMEOUT`] from `started`,
+/// then — only if the connection has received anything since `heard` was
+/// read — on to `FIRST_FRAME_TIMEOUT` from `started`. The step's future is
+/// kept across the two waits, never dropped and restarted, so a frame half
+/// read at the first deadline is not lost.
+async fn wait_heard<F: std::future::Future>(
+    conn: &dyn MeshConn,
+    others: &[Arc<dyn MeshConn>],
+    heard: Heard,
+    started: tokio::time::Instant,
+    step: F,
+) -> Waited<F::Output> {
+    tokio::pin!(step);
+    if let Ok(out) = tokio::time::timeout_at(started + CACHED_ANSWER_TIMEOUT, &mut step).await {
+        return Waited::Done(out);
+    }
+    let now = Heard::now(conn, others);
+    let path_kind = crate::supervisor::path_kind_str(conn.path().path_kind);
+    if now.this == heard.this {
+        tracing::info!(
+            target: "mesh",
+            peer = %hex(&conn.peer_id()),
+            rx_datagrams = now.this,
+            others = others.len(),
+            others_rx_before = heard.others,
+            others_rx = now.others,
+            path_kind,
+            "ssh cached connection silent at the cached bound; dialing fresh"
+        );
+        return Waited::Silent;
+    }
+    tracing::info!(
+        target: "mesh",
+        peer = %hex(&conn.peer_id()),
+        rx_datagrams_before = heard.this,
+        rx_datagrams = now.this,
+        others = others.len(),
+        others_rx_before = heard.others,
+        others_rx = now.others,
+        path_kind,
+        "ssh cached connection slow but heard from its peer; waiting on it"
+    );
+    match tokio::time::timeout_at(started + FIRST_FRAME_TIMEOUT, &mut step).await {
+        Ok(out) => Waited::Done(out),
+        Err(_) => Waited::Unanswered,
     }
 }
 
@@ -1801,6 +1908,8 @@ mod dial_tests {
     struct DialerConn {
         streams: Mutex<Vec<Box<dyn MeshStream>>>,
         closes: Closes,
+        /// What `rx_datagrams` reports; a test bumps it to say "heard".
+        rx: std::sync::atomic::AtomicU64,
     }
 
     impl DialerConn {
@@ -1810,6 +1919,7 @@ mod dial_tests {
                 Arc::new(Self {
                     streams: Mutex::new(streams),
                     closes: closes.clone(),
+                    rx: std::sync::atomic::AtomicU64::new(0),
                 }),
                 closes,
             )
@@ -1826,6 +1936,9 @@ mod dial_tests {
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            self.rx.load(Ordering::SeqCst)
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             // Guard dropped before any await (Send-future discipline).
@@ -2092,6 +2205,7 @@ mod dial_tests {
             None,
             vec![],
             Some(conn),
+            vec![],
             "ssh".into(),
             loop_tx,
             reply,
@@ -2280,9 +2394,9 @@ mod dial_tests {
         drop(silent_far_end);
     }
 
-    /// The cached arm's bound and its two non-answers, on paused time: a
-    /// far end that stays silent is abandoned at EXACTLY
-    /// `CACHED_ANSWER_TIMEOUT`, one that ends the stream at once falls
+    /// The cached arm's bound and its two non-answers, on paused time, with
+    /// NOTHING heard from the peer (`rx_datagrams` stays 0): a far end that
+    /// stays silent is abandoned at EXACTLY `CACHED_ANSWER_TIMEOUT`, one that ends the stream at once falls
     /// through at once, and both answer with the FRESH dial's error (the
     /// inert transport's `mesh dial` failure), never the cached decision
     /// timeout — a leg that kept today's 30 s wait would say "timed out".
@@ -2311,6 +2425,7 @@ mod dial_tests {
                 None,
                 vec![],
                 Some(conn),
+                vec![],
                 "ssh".into(),
                 loop_tx,
                 reply,
@@ -2336,6 +2451,122 @@ mod dial_tests {
             drop(held);
             leg.abort();
         }
+    }
+
+    /// The silence test's other half (rr-t13-12-2): a cached conn that is
+    /// SLOW but has heard from its peer since the exchange began is never
+    /// cut. Past `CACHED_ANSWER_TIMEOUT` the leg keeps waiting on it, takes
+    /// its decision as a reuse, and neither falls through (no `SshOutbound`)
+    /// nor resets the stream — a busy or throttled relay keeps the session
+    /// riding it.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_cached_conn_that_hears_from_its_peer_is_not_cut() {
+        let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let heard = conn.clone();
+        // The far end: the transport hears the peer at once (the open
+        // frame's ACK), the decision arrives at 12 s — past the cached bound.
+        let served = tokio::spawn(async move {
+            let open: SshOpenFrame = read_frame(&mut theirs).await.unwrap();
+            assert_eq!(open.target_service, "ssh");
+            heard.rx.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            write_frame(
+                &mut theirs,
+                &SshDecision {
+                    body: Some(ssh_decision::Body::Accepted(SshAccepted {
+                        host_keys: vec![HOST_KEY.into()],
+                    })),
+                },
+            )
+            .await
+            .unwrap();
+            theirs
+        });
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let started = tokio::time::Instant::now();
+        let leg = tokio::spawn(dial(
+            inert_transport().await,
+            [7u8; 32],
+            None,
+            vec![],
+            Some(conn),
+            vec![],
+            "ssh".into(),
+            loop_tx,
+            reply,
+        ));
+        let dialed = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, rx)
+            .await
+            .expect("the leg answers")
+            .unwrap()
+            .unwrap_or_else(|e| panic!("the slow cached conn's decision is taken: {e}"));
+        assert_eq!(started.elapsed(), Duration::from_secs(12));
+        assert!(dialed.reused, "the decision rode the cached conn");
+        assert!(!reset.load(Ordering::SeqCst), "the stream is not reset");
+        assert!(
+            loop_rx.try_recv().is_err(),
+            "no SshOutbound: a heard connection never falls through"
+        );
+        assert!(closes.lock().unwrap().is_empty());
+        let _theirs = served.await.unwrap();
+        leg.await.unwrap();
+    }
+
+    /// A cached conn that heard from its peer yet never answers ends the
+    /// request at `FIRST_FRAME_TIMEOUT` with today's "ssh decision timed
+    /// out" — a live connection is not stale, so no fall-through replaces
+    /// (and closes) it — and the abandoned stream is reset.
+    #[tokio::test(start_paused = true)]
+    async fn a_heard_but_unanswered_cached_conn_times_out_without_a_fall_through() {
+        let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let heard = conn.clone();
+        let served = tokio::spawn(async move {
+            let _: SshOpenFrame = read_frame(&mut theirs).await.unwrap();
+            heard.rx.fetch_add(1, Ordering::SeqCst);
+            theirs
+        });
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let started = tokio::time::Instant::now();
+        let leg = tokio::spawn(dial(
+            inert_transport().await,
+            [7u8; 32],
+            None,
+            vec![],
+            Some(conn),
+            vec![],
+            "ssh".into(),
+            loop_tx,
+            reply,
+        ));
+        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, rx)
+            .await
+            .expect("the leg answers")
+            .unwrap();
+        assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+        assert!(
+            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m == "ssh decision timed out"),
+            "got {:?}",
+            answer.map(|_| ())
+        );
+        assert!(
+            reset.load(Ordering::SeqCst),
+            "the abandoned stream is reset"
+        );
+        assert!(
+            loop_rx.try_recv().is_err(),
+            "no SshOutbound: a heard connection never falls through"
+        );
+        assert!(closes.lock().unwrap().is_empty());
+        let _theirs = served.await.unwrap();
+        leg.await.unwrap();
     }
 
     /// Drive the dial leg from `cached` over a real iroh pair whose target
@@ -2405,6 +2636,7 @@ mod dial_tests {
             None,
             hints,
             Some(cached),
+            vec![],
             "ssh".into(),
             loop_tx,
             reply,

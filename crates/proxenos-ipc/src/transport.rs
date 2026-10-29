@@ -320,6 +320,16 @@ pub trait MeshConn: Send + Sync {
     /// Current path observability for this connection.
     fn path(&self) -> PathMetrics;
 
+    /// Datagrams this connection has received from its peer so far, on any
+    /// path (relayed included); monotonic. A liveness signal, not a metric:
+    /// the ssh dial leg reads it to tell a cached connection whose paths died
+    /// (nothing arrives — not even the ACK for its own open frame) from one
+    /// that is merely slow (owed/release-readiness/t13/12). The default `0`
+    /// reads as "never heard", which only test stubs rely on.
+    fn rx_datagrams(&self) -> u64 {
+        0
+    }
+
     /// Open a new bidirectional stream. Note QUIC streams are lazy: the peer's
     /// [`accept_stream`](Self::accept_stream) completes only once the first
     /// bytes are sent.
@@ -940,6 +950,12 @@ impl MeshConn for IrohConn {
             // accessor reports 0 rather than guessing (H4 measures for real).
             path_changes: 0,
         }
+    }
+
+    fn rx_datagrams(&self) -> u64 {
+        // noq counts every datagram it decodes for this connection, on every
+        // path, into the connection-wide total.
+        self.conn.stats().udp_rx.datagrams
     }
 
     async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
