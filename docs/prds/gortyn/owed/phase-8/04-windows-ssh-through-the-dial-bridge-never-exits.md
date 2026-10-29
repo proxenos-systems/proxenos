@@ -31,8 +31,9 @@ macOS dialer through the bridge exits normally (L3 arm (4) and 8.4's P8-24, both
 
 The session itself works. What hangs is the client's exit, so a script that runs a command over a
 `.mesh` alias from a Windows seat never returns, and the dial process outlives its parent.
-(2026-10-29: when ssh.exe's stdout is a pipe and the output is short, or the output is large; see
-the spike below.)
+(2026-10-29, the spike below: observed with ssh.exe's stdout a pipe and an 11-byte output, and with
+outputs of 256 KiB and more even to a file. Not a complete envelope: console stdout, interactive
+sessions and the sizes between were not measured, and one piped 64 KiB run exited 0.)
 
 ## As built (PR #767): the dial half only; the hang itself is NOT fixed
 
@@ -40,10 +41,12 @@ Status stays **Follow-up**. #767 fixes only what happens AFTER ssh.exe is dead o
 no longer outlives it. The hang this item records is ssh.exe never exiting WHILE the dial is alive.
 It is not reached by this change: a live ssh.exe holds the dial's stdin open, so no EOF arrives, and
 a script that runs a short command over a `.mesh` alias from Windows still hangs when ssh.exe's
-stdout is a pipe. The 2026-10-29 spike (below) found that trigger in Win32-OpenSSH's client itself:
+stdout is a pipe, and a large output stalls even to a file. The 2026-10-29 spike (below) found that trigger in Win32-OpenSSH's client itself:
 it hangs with no dial and no ProxyCommand, against a real OpenSSH sshd too. None of the relay I/O
 shapes it tried made ssh.exe exit 0; ending the dial frees it, with exit 255. Setting this item's
-fate is the operator's.
+fate is the operator's. **Next (ruling `rr-ph8-04-spike-3`):** an upstream Win32-OpenSSH report with
+the spike's repro, due now that the newer client is measured. It waits for the operator's go and
+the filing account. The fate, and with it this header's Follow-up text, stays the close triage's.
 
 Superseded: #767's round 1 (9d914c6e) made a Windows stdin read error a failure (exit 255) with its
 own pins. That split was reverted in 3d5f38c2 (ruling `rr-ph8-04-5`): Rust std reports only some
@@ -74,7 +77,13 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
   committed) it stalls reading: the dial wrote the server's 220-byte reply to ssh.exe's pipe and
   that write completed, its own stdin read pending, but ssh.exe never logged receiving it. The
   candidate cause named here, the dial's Rust std synchronous stdio on Win32-OpenSSH's
-  FILE_FLAG_OVERLAPPED pipe ends, was ASSUMED; the spike below REFUTES it.
+  FILE_FLAG_OVERLAPPED pipe ends, was ASSUMED. The spike below does not support it as the cause:
+  ssh.exe hangs with no dial at all, and on the ProxyCommand path every relay I/O shape tried hung
+  alike, Win32-OpenSSH's own `ssh -W` included. It does not explain this fifth run's read-side
+  stall, which matches neither of the spike's stall points, nor why a 1 MiB output stalled earlier
+  through the dial (160 KiB) than direct (192 KiB); the alternative relay shapes ran once each,
+  with `-n`. So the dial is not needed for the hang, but a part for it on the ProxyCommand path is
+  not excluded.
 - **The ssh.exe half, localized (2026-10-29 19:10–21:16Z, the stdio spike on mjolnir, no mesh;
   transcript `../../results/transcripts/owed-8-04-stdio-spike.txt`).** Two targets. The first is a
   spike-only loopback SSH server that answers like a real sshd: output, exit-status, EOF and close,
@@ -82,7 +91,7 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
   session (SYSTEM was not tried), so it couldn't stand in. The second is a real OpenSSH sshd
   (macOS OpenSSH 10.5p1, a scratch unprivileged instance on mac-dev's loopback), reached from
   mjolnir through an SSH reverse forward, with no dial.
-  - **The trigger is ssh.exe's own stdout, measured with `cmd` and .NET pipes as the caller.** With
+  - **A piped stdout, measured with `cmd` and .NET pipes as the caller.** With
     ssh.exe's stdout a pipe and a short output, ssh.exe hung in every run:
     - 6 of 6 through the REAL dial (built from main 2ca3eabd, against a stub daemon);
     - 5 of 5 through a relay with the dial's own stdio shape;
@@ -91,9 +100,9 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
 
     With its stdout a file, the same command exited 0 every time: 49–118 ms against the spike
     target, the real dial 5 of 5, and 153 ms against the real sshd. A piped stderr made no
-    difference. The PowerShell captures (`$x = ssh host cmd`, `ssh host cmd | …`) use pipes the
-    same way; they were not run separately.
-  - **Two stall points, one trigger.**
+    difference. PowerShell's own captures (`$x = ssh host cmd`, `ssh host cmd | …`) were not
+    measured.
+  - **Where it stalls, by path.**
     - With no ProxyCommand, ssh.exe stalls closing its own stdout pipe. Its `-vvv` ends at
       `chan_shutdown_write … wfd 6`, before it sends its channel close. For those sessions the real
       sshd logged "Connection closed" and no "Received disconnect"; for the stdout-file session it
@@ -101,9 +110,11 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
     - Through a ProxyCommand, ssh.exe gets past that point and stalls after queuing its final
       packets: `send packet: type 97` … `send packet: type 1`, which is Q2's signature. The target
       never sees ssh.exe's channel close.
-  - **It also depends on size, so a file is not a full workaround.**
+  - **Large outputs stall too, with stdout a file: a second trigger, so a file is not a full
+    workaround.** It is a third stall point: ssh.exe stops writing its own stdout.
     - Against the spike target with stdout a file: 32–128 KiB exited 0; 256 KiB and 1 MiB stalled
-      after 192 KiB direct, and 1 MiB stalled after 160 KiB through the dial.
+      after 192 KiB direct, and 1 MiB stalled after 160 KiB through the dial. Why the dial path
+      stalls earlier is not known.
     - Against the real sshd: 256 KiB stalled after 191,488 bytes, although ssh.exe had logged
       `rcvd close`. All the output had reached ssh.exe; it stopped writing its own stdout.
     - Against the spike target, the bytes that arrived matched the pattern (a 16-hex sha256 prefix);

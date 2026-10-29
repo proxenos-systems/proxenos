@@ -1,8 +1,16 @@
 # owed/gortyn/phase-8/04, the stdio spike: is the Windows ssh.exe exit hang the dial's stdio?
-# 2026-10-29 19:10-21:16Z on mjolnir (the B13 spike; plan greenlit by the arbiter, rr-ph8-04-spike-1; the hermetic
-# target by rr-ph8-04-spike-2; the mjolnir token granted by the coordinator with the operator's consent, returned).
-# Read-only use of the live seat: proxd PID 22104 before and after, the listening-port list identical before and
-# after, no spike process left; writes only in C:\Users\Public\proxenos-ph8-04-spike\. No mesh dial.
+# 2026-10-29 19:10-21:16Z on mjolnir (the B13 spike). Rulings: plan greenlit by the arbiter, rr-ph8-04-spike-1; the
+# hermetic target, rr-ph8-04-spike-2; the newer client run, the operator in the builder's session (recorded under
+# rr-ph8-04-spike-3); the real-sshd arm, rr-ph8-04-spike-5 (the operator: a loopback sshd plus a reverse forward,
+# no LAN listener). Two mjolnir tokens from the coordinator, both returned (the second overran its window).
+# mjolnir: read-only use of the live seat; proxd PID 22104 before and after; the listening-port list identical at
+# the start and at 21:15:53Z; no spike process left (two timed-out batches left processes for up to ~35 min, then
+# stopped by PID); writes only in C:\Users\Public\proxenos-ph8-04-spike\; no install; no mesh dial.
+# mac-dev (real-sshd arm only): a scratch, unprivileged /usr/sbin/sshd on 127.0.0.1:22240, key-only, AllowUsers
+# dustin, its AuthorizedKeysFile = the spike's scratch client key alone, every file in the session's scratch
+# directory (no real authorized_keys touched); reached by `ssh -R 127.0.0.1:22240:127.0.0.1:22240 mjolnir`. Both
+# were stopped at 21:16Z: no 22240 listener and no scratch sshd left on mac-dev, and mjolnir's 22240 forward closed
+# with the session. The scratch key was authorized nowhere else.
 #
 # Client: C:\WINDOWS\System32\OpenSSH\ssh.exe, OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2.
 # Target (hermetic): a spike-only SSH server on 127.0.0.1:22220 (russh 0.65, ring backend; never in the workspace
