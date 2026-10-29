@@ -1,0 +1,56 @@
+# owed/release-readiness/t1/02 — Does mjolnir's seat runner survive the task stop?
+> **Status:** Owed
+> **Kind:** design-input
+> **Owed-because:** second-opinion
+> **Filed:** 2026-10-29 — PR #764's final delta (run 40439204121, finding 1), ruled into a measurement by the operator; rr-reroot-runbook-2 builder
+
+## The gap
+
+The re-root runbook's mjolnir stop (`../../reroot-runbook.md` §3's row, §8
+step 2) is gortyn/8.5's as-built stop: `Stop-ScheduledTask -TaskName
+proxenos-seat`, then `Stop-Process -Force` on each `proxd.exe` under the
+seat's `bin\`. The task's chain is conhost → powershell `run-seat.ps1` → cmd
+→ proxd (`../../../gortyn/results/transcripts/M8.4-mjolnir.txt`), and
+`run-seat.ps1` is a `while ($true)` loop that starts proxd again 10 s after
+it exits (read-only read on mjolnir, 2026-10-16,
+`../../../gortyn/phase-8-code-security-review.md` §Measurements, W14).
+
+`future/0255` measured that `proxd.exe` outlives the task stop. Nobody has
+recorded whether the PowerShell runner outlives it too. If it does, it
+relaunches proxd on the OLD root about 10 s after the seat-only kill, and a
+later `Start-ScheduledTask` starts a second runner beside it. The kits fail
+closed either way (they refuse while `<state>/daemon.lock` is held, and hold
+it while they run), so the risk is a stalled or racing switch at W3, not a
+half-switched seat.
+
+Two records touch it only indirectly.
+`../../../gortyn/results/transcripts/M8.4-mjolnir.txt` (:44) read back "one
+runner" after gortyn/8.4's install stopped and restarted the seat, but that
+install's script (`m84-install.ps1`) is not in the tree, so whether its stop
+also ended the runner is unknown. `../../../gortyn/results/M8.5-real-fleet.md`
+(:179) states that an `l3-install.ps1` ABORT after its stop leaves the seat
+down until `l3-rollback.ps1` runs, but no ABORT fired, so that is unobserved.
+This item closes with that M8.5 statement confirmed or corrected: a
+surviving runner makes it wrong, and the correction to gortyn/phase-8's
+record is the operator's, made with the measurement.
+
+Bounds: mjolnir only. Measured before W2, as the T1+T2 row says; W3's
+mjolnir stop depends on it. W2 does not exercise mjolnir's stop: its Windows
+seat, saga, stops with its own `stop-seat.ps1` (`tools/fleet/test-mesh.md`),
+and its runner, the same shape, is not measured either.
+
+## The measurement
+
+Read-only on mjolnir's live seat, on the operator's words, with the mjolnir
+token: the process tree (`Win32_Process`: name, pid, parent pid, command line,
+executable path) for the seat's conhost, powershell, cmd and proxd; one
+`Stop-ScheduledTask -TaskName proxenos-seat`; watch 30 s, reading the tree
+again; then `Start-ScheduledTask -TaskName proxenos-seat` and read it once
+more. Change nothing else. If the runner survived, the restart leaves two
+runners: the cleanup (end the orphan powershell whose command line names the
+seat's `run-seat.ps1`, then the seat's `proxd.exe`, then start the task and
+confirm one runner) needs its own words.
+
+The measured result replaces "UNMEASURED" in the runbook's §3 row. Only if the
+runner survives does the stop need a runner step, written from the measured
+process tree.
