@@ -195,6 +195,8 @@ impl JobRegistry {
             return;
         };
         row.finished_at = Some(OffsetDateTime::now_utc());
+        // A finished job has nothing left to stop.
+        row.stop = None;
         match outcome {
             Ok(payload) => {
                 row.state = JobState::Completed;
@@ -238,12 +240,13 @@ impl JobRegistry {
             .lock()
             .expect("job registry mutex poisoned")
             .remove(&session);
-        for row in dropped.into_iter().flat_map(|jobs| jobs.rows.into_values()) {
-            if row.state == JobState::Running
-                && let Some(stop) = row.stop
-            {
-                stop.stop(ExecStopCause::ClientDisconnected);
-            }
+        // Only a running job still holds its stop (`complete` clears it).
+        for stop in dropped
+            .into_iter()
+            .flat_map(|jobs| jobs.rows.into_values())
+            .filter_map(|row| row.stop)
+        {
+            stop.stop(ExecStopCause::ClientDisconnected);
         }
     }
 }

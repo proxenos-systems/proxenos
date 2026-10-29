@@ -171,9 +171,11 @@ pub trait CapabilityEngine: Send + Sync {
     /// It SEALS `session` first (`owed/release-readiness/t13/11`): from then
     /// on every mint path refuses a capability bound to, or issued by, that
     /// session. The seal waits for any mint already under way, so each mint
-    /// either landed before the snapshot below (and is revoked here) or is
-    /// refused; a task that outlives its session (an async launch job) can
-    /// mint nothing live after the close.
+    /// either landed before the snapshot below or is refused. A landed mint
+    /// BOUND to the session is revoked here; one only ISSUED by it (bound to
+    /// a task or the user) is not swept by this call (the snapshot reads
+    /// `bound_to_session`) unless its parent is. A task that outlives its
+    /// session (an async launch job) can mint nothing after the close.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,

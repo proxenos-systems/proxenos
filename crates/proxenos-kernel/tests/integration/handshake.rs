@@ -67,7 +67,8 @@ pub(crate) struct HarnessSeams {
     /// the alternative, a client that vanishes mid-handshake, races the
     /// socket buffer.
     pub(crate) fail_session_capability_instantiation: bool,
-    /// Park the first `issue` call before it reaches the engine
+    /// Park the first recipe-launch `issue` call (label `recipe_launch.*`)
+    /// before it reaches the engine
     /// (`owed/release-readiness/t13/11`): a launch past its `RecipeManage`
     /// gate, at its first pre-issue, while the test closes its session.
     pub(crate) hold_first_issue: Option<IssueHold>,
@@ -304,7 +305,13 @@ impl CapabilityEngine for SeamEngine {
         expires_at: Option<time::OffsetDateTime>,
         label: String,
     ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
-        let hold = self.hold_first_issue.lock().unwrap().take();
+        // Only a launch's pre-issue parks, so an earlier unrelated mint can
+        // never take the hold.
+        let hold = if label.starts_with("recipe_launch.") {
+            self.hold_first_issue.lock().unwrap().take()
+        } else {
+            None
+        };
         let Some(hold) = hold else {
             return self
                 .inner
