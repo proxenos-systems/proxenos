@@ -710,6 +710,17 @@ class Credentials(unittest.TestCase):
         token = self.TOKEN
         self.assertTrue(report.holds_credential("Summary: " + "&ZeroWidthSpace;".join(token[i:i + 10] for i in range(0, len(token), 10)), token))
 
+    def test_only_terminated_entity_references_are_decoded(self):
+        # GitHub decodes `&#53;` and `&copy;` but shows `&#53`, `&lt` and
+        # `&copy` as written (`gh api markdown`, 2026-10-28). Decoding an
+        # unterminated one would eat letters and digits GitHub shows.
+        self.assertEqual(report.rendered("a &#53 b &lt c &copy d &#53; e &copy; f"),
+                         "a &#53 b &lt c &copy d 5 e \u00a9 f")
+        token = "ghs_Ab3dEf7hIj1lMn5pQr9tUv2xYz4BcD6fGh8J"
+        form = ("Summary: ghs_Ab&#3dEf<b></b>&#7hIj&#1lMn&#5p<b></b>Qr&#9tUv&#2xYz<b></b>"
+                "&#4BcD&#6fGh&#8J")
+        self.assertTrue(report.holds_credential(form, token))
+
     def test_a_token_shorter_than_the_window_is_not_compared(self):
         # A placeholder GH_TOKEN (a local replay) would otherwise match prose.
         prose = "The test checks the token path; test coverage is complete."

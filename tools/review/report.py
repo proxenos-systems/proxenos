@@ -631,6 +631,10 @@ def alnum(s):
 # A destination may hold balanced parentheses, one level deep: `](a(b))`.
 LINK_DEST = re.compile(r"\]\((?:[^()]|\([^()]*\))*\)|\]\[[^\]]*\]")
 LINK_DEF = re.compile(r"(?m)^ {0,3}\[[^\]]+\]:.*$")
+# A character reference GitHub decodes: only one that ends in `;`. It shows
+# `&#53`, `&lt` and `&copy` as written (html.unescape would decode them, and
+# eat letters and digits GitHub shows).
+ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
 # U+034F (combining grapheme joiner) and the variation selectors are Mn, not
 # Cf, but show nothing either.
 INVISIBLE_EXTRA = ({"\u034f", "\u180b", "\u180c", "\u180d", "\u180f"}
@@ -641,8 +645,9 @@ def rendered(s, links=True):
     """An over-approximation of what GitHub shows of `s`: backslash escapes
     and HTML tags gone; every `*`, `` ` `` and `~` gone, paired as emphasis
     or not; link destinations, reference labels, definition lines and every
-    `[` and `]` gone; then entities decoded, named ones included
-    (`&ZeroWidthSpace;`), and every invisible format character (Unicode Cf,
+    `[` and `]` gone; then every `;`-terminated character reference decoded,
+    named ones included (`&ZeroWidthSpace;`; GitHub shows an unterminated one
+    as written), and every invisible format character (Unicode Cf,
     U+034F and the variation selectors) gone. With `links` false the link
     syntax is kept: a `][label]` with no definition, a `](…)` with no `[`
     and a definition-shaped line inside a paragraph are shown, so
@@ -660,7 +665,8 @@ def rendered(s, links=True):
     s = re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
     if links:
         s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
-    return "".join(c for c in html.unescape(s) if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
+    s = ENTITY.sub(lambda m: html.unescape(m.group(0)), s)
+    return "".join(c for c in s if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
 
 
 def holds_credential(result, *tokens):
