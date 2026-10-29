@@ -1677,8 +1677,18 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Logs `host_resumed` when the host was asleep, so the relay and peer
     // resets every wake produces are attributable. On every seat, mesh or not.
     let host_resume = host_clock::HostResumeSlot::default();
+    // On a mesh seat each wake is also reported to the supervisor (forwarded
+    // below once it exists), which retires the cached ssh connections a long
+    // sleep killed (owed/release-readiness/t13/12).
+    #[cfg(feature = "mesh")]
+    let (resume_tx, resume_rx) = tokio::sync::mpsc::channel::<Duration>(4);
+    #[cfg(feature = "mesh")]
+    let resume_tx = Some(resume_tx);
+    #[cfg(not(feature = "mesh"))]
+    let resume_tx = None;
     tasks.spawn(host_clock::resume_watch_task(
         host_resume.clone(),
+        resume_tx,
         shutdown.clone(),
     ));
 
@@ -2041,6 +2051,15 @@ async fn daemon_main() -> anyhow::Result<()> {
             serve_agent,
             shutdown.clone(),
         ));
+        // owed/release-readiness/t13/12: forward proxd's wakes to the loop.
+        // Ends when the clock task (the sender) ends at shutdown.
+        let resumes = supervisor.host_resume_client();
+        let mut resume_rx = resume_rx;
+        tasks.spawn(async move {
+            while let Some(slept) = resume_rx.recv().await {
+                resumes.host_resumed(slept).await;
+            }
+        });
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }
