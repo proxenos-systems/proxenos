@@ -36,16 +36,18 @@
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
-# HONEST LIMIT: CI does not run this script on the real tree (check 3 needs a
-# merge base, and a shallow checkout has none); CI's `agent-hooks` job runs the
-# harness above, on fixture repos. The real-tree run is runbook-invoked, and its
-# output belongs in the commit body of any change to ios/. It is a tripwire for
-# accidental widening, not a sandbox: checks 4 and 5 grep for the SHAPE of an
-# honest client (one origin per ring, one request site, one session call that
-# refuses redirects, the flag in one place), and Swift can spell a deliberate evasion more ways than
-# a grep can list. Resisting a deliberate evasion is the reviewer's job on
-# any change to EntitlementClient.swift, Subscription.swift or the pbxproj —
-# including a runtime read routed through a helper in a file that never
+# CI's `agent-hooks` job runs the harness above, on fixture repos, and then
+# this script on the real tree against the event's own base (a pull request's
+# base tip, a queue entry's base, a push's before-sha; a full-history checkout,
+# owed/release-readiness/t9/23). A hand run passes the base as its argument.
+#
+# HONEST LIMIT: it is a tripwire for accidental widening, not a sandbox:
+# checks 4 and 5 grep for the SHAPE of an honest client (one origin per ring,
+# one request site, one session call that refuses redirects, the flag in one
+# place), and Swift can spell a deliberate evasion more ways than a grep can
+# list. Resisting a deliberate evasion is the reviewer's job on any change to
+# EntitlementClient.swift, Subscription.swift or the pbxproj — including a
+# runtime read routed through a helper in a file that never
 # names the client, which no grep here can see.
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
