@@ -37,8 +37,8 @@ metrics): `docs/build/review-process.md`.
   untouched), before the action's `.claude-pr/` snapshot; the root
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` are the action's own
   unconditional restore after it. The probe runs that step on a planted
-  fixture (P1–P4, P4 against GitHub's trees API; P6 a symlinked AGENTS.md
-  refused) and reads the action's restore at the pin (P5), so a pin bump
+  fixture (P1–P4, P4 against GitHub's trees API; P6 an AGENTS.md that is a
+  symlink, a tree or a gitlink refused) and reads the action's restore at the pin (P5), so a pin bump
   that changes it fails. The pin step is
   the control; `report.py` is a backstop that withholds a review whose final
   message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, report.py only) or the

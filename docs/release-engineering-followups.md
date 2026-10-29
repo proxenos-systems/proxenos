@@ -329,8 +329,8 @@ links here rather than carrying the detail inline.
   at any depth (outside `.git/`, never following a link) and puts back the
   default branch's root `AGENTS.md`, which the action never touches, from a
   fetch of its tip into a throwaway repository (the checkout's `.git/` is
-  never written), and only as a regular file: a symlink there fails the
-  step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  never written), and only as a regular file: a symlink, a tree or a
+  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
   loads are the action's: after the step, it deletes each of its paths and
   checks it out from the default branch (agent mode's base on an
   `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
@@ -359,7 +359,15 @@ links here rather than carrying the detail inline.
   `**s*k***-ant-…`, which GitHub shows whole, through.
   `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
   accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
-  own renderer. Part of the guarantee is
+  own renderer. One known residual of this interim check, recorded by the
+  maintainer's ruling on #770 (2026-10-28) and closed by that follow-up: a
+  real link inside a span that is not a link
+  (`[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, or the same inside `][…]`)
+  is posted, though GitHub shows the inner links' text as one run; the stripped view drops the
+  whole outer span and the kept view keeps `](c)[`. A test pins the posted
+  behaviour by name
+  (`test_known_residual_a_real_link_inside_a_non_link_span_is_posted`).
+  Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
   exact CLI version (about a cent on Haiku), runs the workflow's own pin step

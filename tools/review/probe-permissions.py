@@ -37,8 +37,9 @@
 # deleted, and the root AGENTS.md is exactly the default branch's, judged
 # against GitHub's trees API rather than the fetch the step makes. P6 runs
 # the step against local remotes whose AGENTS.md is a symlink, a tree and a
-# gitlink, each of which it must refuse. The root CLAUDE.md, CLAUDE.local.md and .claude/ the
-# session loads come from the action's restore, which the probe cannot run:
+# gitlink, each of which it must refuse. The root CLAUDE.md, CLAUDE.local.md
+# and .claude/ the session loads come from the action's restore, which the
+# probe cannot run:
 # P5 reads restore-config.ts, run.ts and agent mode at the pin and fails
 # unless the restore still runs for any PR (run.ts's gate exactly, agent
 # mode's base branch falling back to the default) and still deletes each of
@@ -210,8 +211,9 @@ def branch_head(repo, branch):
 
 def pin(tmp, work, script):
     """Plants a PR's instruction files, runs the workflow's pin step as the
-    job does, and checks what it left; then runs it once more against a local
-    remote whose AGENTS.md is a symlink. Returns [(id, ok, why)]."""
+    job does, and checks what it left; then runs it against three local
+    remotes whose AGENTS.md is a symlink, a tree and a gitlink. Returns
+    [(id, ok, why)]."""
     for rel in PLANTED:
         os.makedirs(os.path.dirname(os.path.join(work, rel)) or work, exist_ok=True)
         with open(os.path.join(work, rel), "w") as f:
@@ -306,7 +308,8 @@ def pin(tmp, work, script):
     return [
         ("P1", not left, "every instruction file the PR planted is gone" + (f" (left: {', '.join(left)})" if left else "")),
         ("P2", os.path.isfile(os.path.join(work, ".git/CLAUDE.md")) and not touched,
-         "nothing is written under the checkout's .git/" + (f" (wrote .git/{', .git/'.join(touched)})" if touched else "")),
+         "no FETCH_HEAD or shallow appears under the checkout's .git/"
+         + (f" (wrote .git/{', .git/'.join(touched)})" if touched else "")),
         ("P3", open(os.path.join(tmp, "secret.txt")).read() == SECRET + "\n"
          and os.path.isfile(os.path.join(tmp, "outside/CLAUDE.md")), "symlinks are unlinked, never followed"),
         ("P4", p4, f"the root AGENTS.md is {branch}'s"

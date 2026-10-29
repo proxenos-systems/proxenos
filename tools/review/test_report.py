@@ -682,24 +682,40 @@ class Credentials(unittest.TestCase):
 
     def test_a_credential_split_across_links_is_withheld(self):
         # GitHub shows adjacent links' text as one run; the destinations are
-        # not shown. Inline `](…)`, reference `][…]` and definition lines.
+        # not shown. Inline `](…)` (balanced parentheses nested in the
+        # destination), reference `][…]`, definition lines, and an image,
+        # which shows no text at all.
         token = self.TOKEN
         chunks = [token[i:i + 20] for i in range(0, len(token), 20)]
+        self.assertTrue(all(len(report.alnum(c)) < report.TOKEN_WINDOW for c in chunks))
         for form in ("".join(f"[{c}](a)" for c in chunks),
                      "".join(f"[{c}][1]" for c in chunks) + "\n\n[1]: a",
                      "[sk-ant-oat](a)[01-cutcutcut](a)", "[sk-ant-oat][x][01-cutcutcut][x]\n\n[x]: https://a.invalid",
+                     "[sk-ant-oat](a(b))[01-cutcutcut](a)", "[sk-ant-oat](a(b(c)))[01-cutcutcut](a)",
+                     "[sk-ant-oat](a(b(c(d))))[01-cutcutcut](a)",
+                     "sk-ant-oat01![](a)-cutcutcut", "sk-ant-oat01![x](a)-cutcutcut",
                      # A definition line, not shown, between two halves the
                      # window reads as one once whitespace is dropped.
                      "\n\n[1]: a\n\n".join(chunks)):
-            self.assertTrue(all(len(report.alnum(c)) < report.TOKEN_WINDOW for c in chunks))
             self.assertTrue(report.holds_credential(f"Summary: {form}", token), form)
 
     def test_link_syntax_github_shows_is_still_read(self):
-        # An undefined `][label]`, a `](…)` with no `[`, a definition-shaped
-        # line inside a paragraph and a destination with nested parentheses.
+        # The links=False view: an undefined `][label]`, a `](…)` with no
+        # `[` and a definition-shaped line inside a paragraph are shown.
         for form in ("[x][s*k*-ant-oat01-cutcutcut]", "](s*k*-ant-oat01-cutcutcut)",
-                     "para\n[a]: s*k*-ant-oat01-cutcutcut", "[sk-ant-oat](a(b))[01-cutcutcut](a)"):
+                     "para\n[a]: s*k*-ant-oat01-cutcutcut"):
             self.assertTrue(report.holds_credential(f"Summary: {form}"), form)
+
+    def test_known_residual_a_real_link_inside_a_non_link_span_is_posted(self):
+        """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
+        #770, 2026-10-28): a real link inside a span that is not a link,
+        `[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, is shown by GitHub as a
+        contiguous `sk-ant-oat01-cutcutcut`, but the links=True view drops
+        the whole outer `](…)` and the links=False view keeps `](c)[`. This
+        pins the current, posted behaviour; the follow-up that renders with
+        GitHub's own /markdown flips it to withheld."""
+        for form in ("[x](a b [sk-ant-oat](c)[01-cutcutcut](c))", "[x][a [sk-ant-oat](c)[01-cutcutcut](c)]"):
+            self.assertFalse(report.holds_credential(f"Summary: {form}"), form)
 
     def test_an_invisible_character_or_named_entity_split_is_withheld(self):
         # GitHub shows nothing for these, so the token reads whole.

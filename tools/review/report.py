@@ -628,8 +628,12 @@ def alnum(s):
 
 # A link's destination, a reference label and a definition line are not
 # shown: GitHub shows only the link text, so adjacent links read as one run.
-# A destination may hold balanced parentheses, one level deep: `](a(b))`.
-LINK_DEST = re.compile(r"\]\((?:[^()]|\([^()]*\))*\)|\]\[[^\]]*\]")
+# A destination may hold balanced parentheses: cmark-gfm takes them 32 deep;
+# this takes them 4 deep (`](a(b(c(d))))`), as far as a regex stays clear.
+_PARENS = r"\([^()]*\)"
+for _ in range(3):
+    _PARENS = r"\((?:[^()]|" + _PARENS + r")*\)"
+LINK_DEST = re.compile(r"\]\((?:[^()]|" + _PARENS + r")*\)|\]\[[^\]]*\]")
 LINK_DEF = re.compile(r"(?m)^ {0,3}\[[^\]]+\]:.*$")
 # A character reference GitHub decodes: only one that ends in `;`. It shows
 # `&#53`, `&lt` and `&copy` as written (html.unescape would decode them, and
@@ -641,18 +645,21 @@ INVISIBLE_EXTRA = ({"\u034f", "\u180b", "\u180c", "\u180d", "\u180f"}
                    | {chr(c) for c in range(0xFE00, 0xFE10)} | {chr(c) for c in range(0xE0100, 0xE01F0)})
 
 
-def rendered(s, links=True):
+def rendered_views(s):
     """An over-approximation of what GitHub shows of `s`: backslash escapes
     and HTML tags gone; every `*`, `` ` `` and `~` gone, paired as emphasis
     or not; link destinations, reference labels, definition lines and every
     `[` and `]` gone; then every `;`-terminated character reference decoded,
     named ones included (`&ZeroWidthSpace;`; GitHub shows an unterminated one
     as written), and every invisible format character (Unicode Cf,
-    U+034F and the variation selectors) gone. With `links` false the link
-    syntax is kept: a `][label]` with no definition, a `](…)` with no `[`
-    and a definition-shaped line inside a paragraph are shown, so
-    holds_credential reads both views. Only the check reads this text, never
+    U+034F and the variation selectors) gone. The second view keeps the link
+    syntax: a `][label]` with no definition, a `](…)` with no `[` and a
+    definition-shaped line inside a paragraph are shown, so holds_credential
+    reads both views. Only the check reads this text, never
     a post, so decoding here cannot undo the sanitizer's `<!--` escape.
+    Returns (links stripped, links kept); everything before the link step is
+    computed once for both. In the stripped view, an image's `!` goes with
+    its brackets: an image shows no text (`sk-ant-oat01![](a)-cut…`).
 
     It over-strips on purpose: a glob's lone `*` goes too, so a review that
     writes `` `sk-ant-oat*`-prefixed `` reads as the shape
@@ -663,10 +670,15 @@ def rendered(s, links=True):
     more views (holds_credential), never here: `github_pat_` needs its own
     underscores."""
     s = re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
-    if links:
-        s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
     s = ENTITY.sub(lambda m: html.unescape(m.group(0)), s)
-    return "".join(c for c in s if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
+    kept = "".join(c for c in s if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
+    stripped = LINK_DEST.sub("", LINK_DEF.sub("", kept.replace("![", "[")))
+    return stripped.replace("[", "").replace("]", ""), kept
+
+
+def rendered(s, links=True):
+    """One view of rendered_views(s)."""
+    return rendered_views(s)[0 if links else 1]
 
 
 def holds_credential(result, *tokens):
@@ -691,7 +703,7 @@ def holds_credential(result, *tokens):
         # catches emphasis on a prefix split at the token's own `_`
         # (`_ghp_\_…` shows `ghp_…`, which the `*`-only view reads `ghp__`).
         views = [t, u]
-        for r in (rendered(u), rendered(u, links=False)):
+        for r in rendered_views(u):
             views += [r, r.replace("_", ""), re.sub(r"_+", "_", r)]
         if any(CREDENTIAL.search(v) for v in views):
             return True
