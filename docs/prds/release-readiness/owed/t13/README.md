@@ -39,7 +39,7 @@
 
 <!-- owed/release-readiness/t13/18: unfiled -->
 
-<!-- owed/release-readiness/t13/19: unfiled -->
+**[19](./19-issue-handle-accepts-a-pass-whose-capability-was-revoked.md)** issue_handle accepts a pass whose capability was revoked after its check — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/20: unfiled -->
 
