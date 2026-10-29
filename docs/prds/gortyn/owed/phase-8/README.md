@@ -11,7 +11,7 @@
 
 **[03](./03-the-policy-for-a-failed-audit-append.md)** the policy for a failed audit append — Promoted · design-input · fix-optimization. Promoted-to: future/0318
 
-**[04](./04-windows-ssh-through-the-dial-bridge-never-exits.md)** a Windows `ssh.exe` through `proxenos-ssh dial` never exits after its session ends — Follow-up · defect · moderate · cost. Follow-up: the next gortyn phase close (operator ruling, 2026-10-22): one sub-PR that finds which side holds the stream open, with a test on the windows lane
+**[04](./04-windows-ssh-through-the-dial-bridge-never-exits.md)** a Windows `ssh.exe` (Win32-OpenSSH) never exits after its session ends when its stdout is a pipe; first seen through `proxenos-ssh dial` — Promoted · defect · moderate · cost. Promoted-to: future/0322
 
 **[05](./05-the-no-grant-set-warning-fires-before-the-first-poll.md)** "NO grant set is installed" fires at boot on a seat that has one — Promoted · defect · low · cost. Promoted-to: future/0319
 
