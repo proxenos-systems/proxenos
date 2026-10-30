@@ -903,10 +903,12 @@ async fn a_session_close_revokes_every_root_past_a_failed_one() {
 /// owed/release-readiness/t13/15: a session close whose walk of one root
 /// fails (here a trigger refusing that root's `UPDATE`) still revokes the
 /// other root and returns the error. The refused root stays live, with no row.
-/// Run twice, refusing each of the two roots in turn: `list_by_session` has
-/// no order, and an early return past the failed walk leaves the other root
-/// live only when the refused root is walked first, which one of the two runs
-/// guarantees whatever order the store returns.
+/// Run twice, refusing each of the two roots in turn, on two fresh stores
+/// built by the same inserts: an early return past the failed walk leaves the
+/// other root live only when the refused root is walked first. `list_by_session`
+/// declares no order; the pin relies on two identically built stores walking
+/// the roots in the SAME order (SQLite's plan is deterministic for identical
+/// state; today, insertion order), not on which order that is.
 #[tokio::test]
 async fn a_session_close_revokes_every_root_past_a_failed_walk() {
     for refuse in 0..2 {

@@ -114,7 +114,8 @@ How the stop maps:
   window between the egress registration and the refused append stays open,
   and so do the VM's control, egress, inference and agent accept loops, until
   one of the supervisor, the wall clock or destroy observes the stop.
-- **An observed stop whose row write then fails** (the store faulting twice):
+- **An observed stop whose row write then fails** (two faults: the audit log
+  refuses the append, then the sandbox store refuses the row write):
   the close has already released the entry, so the row stays ACTIVE with no
   entry until the next start's reconcile, and the caller reads the bare audit
   error. This is the T7a twins' shape, unchanged.

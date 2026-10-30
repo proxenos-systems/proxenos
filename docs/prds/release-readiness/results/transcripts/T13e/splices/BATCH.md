@@ -1,14 +1,18 @@
 # rr-audit-attribution splice batch
 
-Authored by the independent splice verifier, 2026-10-29. Every patch was made
-against HEAD `3b263c78` (clean tree; nothing staged): edit, `git diff -- <path>
+Authored by the independent splice verifier, 2026-10-29. The first nine
+patches were made against HEAD `3b263c78` (clean tree; nothing staged); each
+row below names the head its CURRENT patch was made at where it differs (S6 at
+`ba2a7d69`, the pre-amend twin of `7879c629`; A1, A2, H1 and H2 re-authored at
+`07e22049`). engine.rs is byte-identical across all of them, so S1–S6 apply at
+every head named: edit, `git diff -- <path>
 > <patch>`, `git apply -R`. Each was then re-applied, checked with
 `git diff -- <path> | cmp -s - <patch>` (ok for all 9), hashed while spliced,
 and reversed. No cargo/build/test was run; discrimination is reasoned from the
 pins' assertions and still has to be proved by a run.
 
-Unspliced sha256 at `3b263c78`:
-- `crates/proxenos-capabilities/src/engine.rs` = `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+Unspliced sha256, per file, at the head each line names:
+- `crates/proxenos-capabilities/src/engine.rs` = `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670` at `3b263c78` through `07e22049` (unchanged)
 - `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` = `ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84` at HEAD `07e22049` (#788 round-1 fix). Earlier: `177765cf…` at `5b750ef4`, `a8880675…` at `8319ba75`, `14493a40…` at `3b263c78`/`7879c629`.
 - `crates/proxenos-sandbox/src/backend/native_windows_vm.rs` = `3412676995abecd42363bc05f54bf7371d22024cc79faea5cca2ade7830b5e05` at HEAD `07e22049`. Earlier: `c495c274…` at `3b263c78` (mjolnir runs -043742Z / -043808Z / -043820Z).
 
