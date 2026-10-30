@@ -320,7 +320,7 @@ params = ["target", "time"]
 parser = "generic"
 expect = "pass"
 timeout = "30m"
-description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind, the broker's, or voucher_decode|verify_voucher|verify_basic_voucher, mesh-cert's) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
 
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose

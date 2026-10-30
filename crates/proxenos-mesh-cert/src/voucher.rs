@@ -1054,6 +1054,19 @@ mod tests {
                 |p, _| p.tier = VOUCHER_TIER_BASIC,
                 VoucherError::UnknownTier,
             ),
+            // Non-zero values no tier names: the first unassigned one and the
+            // top of the range, so a gate that lists the tiers it refuses
+            // (`== BASIC || == 0`) rather than the one it admits goes red.
+            (
+                "unassigned tier",
+                |p, _| p.tier = 3,
+                VoucherError::UnknownTier,
+            ),
+            (
+                "max tier",
+                |p, _| p.tier = u32::MAX,
+                VoucherError::UnknownTier,
+            ),
             // The proto3-default tier: an omitted field decodes as 0, and the
             // refusal rests on a single `!=` no generated mutant can regress
             // into an ordering — pinned deterministically here.

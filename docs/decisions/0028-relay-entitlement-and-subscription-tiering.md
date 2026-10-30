@@ -810,7 +810,7 @@ invariants at the build.
     The copy is drafted in `future/0190` §10.
 13. **The tier gate stays in the library.**
     - **`verify_voucher` is unchanged**
-      (`crates/proxenos-mesh-cert/src/voucher.rs:513`): PREMIUM-only, with the
+      (in `crates/proxenos-mesh-cert/src/voucher.rs`): PREMIUM-only, with the
       same signature and behaviour.
     - **A distinct `verify_basic_voucher`** returns a distinct
       `VerifiedBasicVoucher`, so the PREMIUM gate cannot compile against a

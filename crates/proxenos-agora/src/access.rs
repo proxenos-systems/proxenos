@@ -746,6 +746,15 @@ mod tests {
             },
         )
         .expect("mint BASIC");
+        // Refused for its tier, not its signature or issuer: the gate folds
+        // both causes into one string, so the string alone cannot tell.
+        let pins = [iss.public_sec1()];
+        let pins: Vec<&[u8]> = pins.iter().map(Vec::as_slice).collect();
+        assert_eq!(
+            proxenos_mesh_cert::verify_voucher(&basic, &pins, now).err(),
+            Some(VoucherError::UnknownTier)
+        );
+        assert!(proxenos_mesh_cert::verify_basic_voucher(&basic, &pins, now).is_ok());
         let refused_basic = deny_reason(
             gate.on_connect(&request_with_token(
                 test_ids(1)[0],

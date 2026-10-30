@@ -511,7 +511,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0239](./0239-the-wall-clock-arm-could-kill-an-unaddressable-init-through-its-pidfd.md)** The wall-clock arm could kill an unaddressable init through its held pidfd — Open · deferred-refinement. Nothing. It was filed from PR #607 (release-readiness T7a) on the operator's ruling of 2026-10-12, "Use a) for the orphan case": the native-Linux wall-clock arm keeps recording nothing on an Unaddressable target and retries with a WARN, and the pidfd kill is deferred here. The coordinator schedules it. Arm 2, `destroy()`'s own Unaddressable case, is pre-existing on main.
 
-**[0240](./0240-the-advisories-lane-scans-two-of-nine-lockfiles.md)** The advisories lane scans two of nine lockfiles — Open · limitation. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md). Not built in T9, whose warrant adds no lane or check.
+**[0240](./0240-the-advisories-lane-scans-two-of-nine-lockfiles.md)** The advisories lane scans two of twelve lockfiles — Open · limitation. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md). Not built in T9, whose warrant adds no lane or check.
 
 <!-- future/0241: unfiled -->
 

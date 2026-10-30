@@ -390,7 +390,7 @@ carries the options for the ruling.*
 ## 5. The tier gate, the FREE tier value, and the connect token
 
 **The tier gate stays in the library (M3).**
-- Widening `verify_voucher` (`crates/proxenos-mesh-cert/src/voucher.rs:513`)
+- Widening `verify_voucher` (in `crates/proxenos-mesh-cert/src/voucher.rs`)
   to accept FREE would move the tier check into every caller. A miss in the
   paid gate's admission path would then let a FREE voucher create a slot and
   warm on a PAID box.
@@ -413,12 +413,19 @@ impact:
   - If the operator rules that a new tier needs a v2 label, decision 3's "a v2
     is a new label constant" path applies instead.
 - **Unit tests.** Three tests in `voucher.rs` use `tier = 2` as "unknown".
-  - `:756` is on the mint side. It moves to another unknown value if FREE
-    takes 2.
-  - `:826` and `:1000` test `verify_voucher`, which stays PAID-only. They stay
-    as they are, as the pins that `verify_voucher` refuses FREE.
-- **Mint.** Minting (`voucher.rs:340`) and the signing bytes (`:386`) gain a
-  FREE path. `verify_voucher`'s own PAID check (`:540`) stays as it is.
+  - The mint-side row (`mint_refuses_malformed_shapes_at_the_source`) moves
+    to another unknown value if FREE takes 2.
+  - `verify_refusal_matrix` and `ordering_tier_gate_precedes_expiry` test
+    `verify_voucher`, which stays PAID-only. They keep tier 2, as the pins
+    that `verify_voucher` refuses FREE.
+- **Mint.** Minting (`mint_voucher`) and the signing bytes
+  (`voucher_signing_bytes`) gain a FREE path. `verify_voucher`'s own PAID
+  check stays as it is.
+
+*As built (T8.4, 2026-10-30):* the mint row moved to 3; the two verify tests
+keep tier 2 under its name, `VOUCHER_TIER_BASIC`, and the refusal matrix adds
+3 and `u32::MAX` as the values no tier names; `verify_voucher` and
+`verify_basic_voucher` share one private tier check (`verify_for_tier`).
 
 **Crossing boxes (M4).**
 - **Suffix nesting.** Seats match managed relays on label suffix

@@ -723,8 +723,8 @@ executor flags either way in the PR).
 the byzantion/10.1 close. Since then `VOUCHER_TIER_PAID` is
 `VOUCHER_TIER_PREMIUM` (the same value, 1), and tier 2 is BASIC: `mint_voucher`
 builds it, `verify_basic_voucher` admits it, and `verify_voucher` still refuses
-it (ADR 0028 as amended). The refusal matrix's "unknown tier" row at mint now
-uses a value no tier names.
+it (ADR 0028 as amended). The "unknown tier" rows now use values no tier
+names: 3 at mint, and 3 and `u32::MAX` at verify (`verify_refusal_matrix`).
 
 **byzantion/10.2 — the relay gate + the slot registry
 (`proxenos-agora` + the ipc admission seam).** *What lands where:*
