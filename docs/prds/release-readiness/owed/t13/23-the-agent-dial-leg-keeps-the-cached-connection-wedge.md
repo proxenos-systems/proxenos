@@ -25,7 +25,7 @@ paths died can still open a stream locally, and `handshake` then waits the full
 ## Bounds
 
 - **An awake network move only,** while a cached agent connection is held. A sleep past 30 s is
-  covered.
+  covered on macOS and Linux (on Windows: owed/release-readiness/t13/26).
 - **It lasts until the connection's paths recover or QUIC's idle timeout closes it.** t13/12's
   awake hotspot arm saw paths recover in seconds; the long wedge needed a sleep.
 - **The inference leg has no cached arm** and is not affected.
