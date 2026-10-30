@@ -3058,6 +3058,169 @@ records what shipped and the evidence.)*
   - **Residual.** A failing `list_by_session` snapshot still returns before
     any root.
 
+*Close texts (2026-10-30, release-readiness/T13f — the referenced form, as
+T9's block above: the item below is indexed by `results/T13f.jsonl`,
+registered in `results/evidence-registry.json`. PR #786. The item's fate is
+recorded in its own header; this block records what shipped and the
+evidence. The splices ran on the PR's final code head 8b4f0476, by
+independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
+
+- **0194 — a model whose backend is known but down answers 503 +
+  `Retry-After`, not 404, on the local seat and across the mesh
+  (`docs/future/0194`, Gate RELEASE, REL-9)**
+  - **What shipped.** A request that resolves to nothing servable, while a
+    backend that serves its model is known-down, answers 503 +
+    `Retry-After: 60` naming the backend's seat. The two cases:
+    - a Local backend on this seat whose probe fails;
+    - a present mesh peer's backend whose cross-node view is `Unreachable`.
+    It covers an exact model id, a `Model` alias and an `Any` alias (every
+    seeded brokered recipe's `proxenos/default`). The mesh half is a
+    requester-side, RAM-only down set in `FleetView`
+    (`crates/proxenos-pools/src/fleet.rs`), carried across pulls from the
+    peer's previous slice while its view stays present and `Unreachable`.
+    No wire change: the a2a projection already sends every Local view with
+    its reachability, so a 0.31.0 server feeds it unchanged. Every entry
+    passes the same gates the engine would apply with the backend up:
+    - the flavor gate;
+    - Local sovereignty (a hosted backend never counts);
+    - the operator's fleet-use scope, per entry;
+    - the view's survival of this snapshot's merge.
+    An `Any` alias ignores a down backend on an absent peer: nothing clears
+    an absent peer's down set until this seat restarts, and under `Any` one
+    such entry would answer every request nothing else can serve; an exact
+    model keeps the peer-unreachable 503 there. A removed, deleted or
+    never-registered model, a disabled pool, and a class alias keep the
+    404. `route.decided` still records
+    `unresolved` / `no_eligible`, with no append to `ROUTE_OUTCOMES` or
+    `FilterStageProto`. Every such refusal logs a WARN naming each down
+    backend and its model.
+    `EndpointError` gains an optional `Retry-After`.
+  - **Rulings.** E1–E5 as a set (the operator, 2026-10-29):
+    - local and mesh;
+    - the backend-view discriminator plus the WARN, its costs accepted
+      knowingly (a backend stopped for good but never removed answers 503
+      until the operator removes it; no timed ceiling, since no measured
+      number exists);
+    - a constant 60 s `Retry-After`, read against Hermes's retry budget at
+      v2026.9.21 (at least 360 s; by reading, not measured);
+    - `route.decided` unchanged;
+    - the messages; on return, the operator widened the message to name a
+      refused credential.
+
+    Also: an alias to a down exact model is included (the arbiter,
+    provisional, then kept). On the peer-unreachable 503 path, only a LOCAL
+    down backend replaces the 503: an asleep peer's 503 is never hidden by
+    another peer's "retry shortly" (the operator, precedence (i)). A failed
+    pool read is a 500 on the 404 path; on the peer-unreachable path it
+    keeps the 503 in hand, unpinned for want of a fault seam, owed rather
+    than accepted (the operator, 2026-10-30). A 404 skips the read when no
+    backend in the snapshot could qualify. `Any` aliases are covered and
+    class aliases carved out (the operator, 2026-10-30, after the final
+    pre-check found the
+    seeded `proxenos/default` still answered 404). The review then found
+    that a backend down for good on an absent peer would answer every `Any`
+    request nothing else could serve; the operator narrowed `Any` to ignore
+    absent peers' entries (2026-10-30). The empty-catalog guard
+    (C4) was dropped, since it turned a deleted model into a 503.
+  - **Pinned by** `crates/proxenos-endpoint/tests/integration/backend_down.rs`
+    (25 tests), the pools table and proptest
+    (`crates/proxenos-pools/tests/integration/fleet_down/`, 17 rows, 512
+    cases), and `a2a_two_seat_end_to_end`'s real pull of a down view
+    (`crates/proxenos-daemon/src/a2a.rs`). Each was proved to discriminate:
+    fresh verifiers ran each splice with panoptest `discriminate` at
+    8b4f0476, each MET:
+    - S1 the local down check removed: `20261030-193145Z-6508-000000`, 5/5;
+    - S2 the mesh half skipped: `20261030-193301Z-8326-000000`, 2/2;
+    - S3 the carry ignores reachability: `20261030-194036Z-44258-000000`, 3/3;
+    - S4 a2a projects reachable views only: `20261030-193313Z-8952-000000`, 1/1;
+    - S5 no `Retry-After` header: `20261030-193335Z-9801-000000`, 4/4;
+    - S6b no Local-sovereignty gate: `20261030-193347Z-10328-000000`, 2/2;
+    - S7 no flavor gate: `20261030-193355Z-10770-000000`, 2/2;
+    - S8 no presence deferral: `20261030-193405Z-11286-000000`, 1/1;
+    - S9 the NoEligible arm skips the down check:
+      `20261030-194131Z-46501-000000`, 3/3;
+    - S12 no merge-survival filter: `20261030-193416Z-11859-000000`, 2/2;
+    - S13 the old 404-only gate on NoEligible:
+      `20261030-194202Z-48150-000000`, 2/1;
+    - S14 any down backend wins the peer-unreachable 503:
+      `20261030-194216Z-48737-000000`, 2/2;
+    - S15 a present peer's down backend hides the asleep peer:
+      `20261030-194225Z-49192-000000`, 2/1;
+    - S16 the message without the credential case:
+      `20261030-193425Z-12487-000000`, 2/2;
+    - S17 the `Any` arm removed:
+      `20261030-194239Z-50009-000000`, 8/3 (the two `Any`-503 pins and
+      the `Any` flavor pin's OpenAI 503 red; the class, nothing-down and
+      other `Any` 404 pins green);
+    - S19 `Any` keeps absent peers' entries:
+      `20261030-193448Z-13799-000000`, 2/1;
+    - S23 a down entry copies the wrong `model_variant_id`:
+      `20261030-193456Z-14288-000000`, 18/2;
+    - S25 the no-backend-qualifies early return made unconditional:
+      `20261030-193541Z-20056-000000`, 7/7.
+
+    The control is `20261030-194306Z-50985-000000` (41/41 pass). The
+    hermetic repro on the pre-fix source (39812f5f): 7 of the 12 first
+    pins red, so the local case was real before the fix.
+  - **Not discriminated.** S18 (the per-entry fleet-use scope filter
+    deleted): `20261030-193437Z-13210-000000`, VIOLATED, 14/0.
+    `fleet_use_patterns` has no production writer: `RegistrySnapshot::new`
+    sets `None`, and only the routing crate's tests set it otherwise, so
+    the filter cannot drop an entry in a running daemon today
+    (`owed/release-readiness/t13/34`).
+  - **Gates.**
+    - odin's full gate (`tools/fleet/remote-gate`, under fleet-lock) at
+      the final code head 8b4f0476, 2026-10-30 19:45–19:53Z: PASSED, 0
+      DEFERRED (the app-frontend lane skipped on odin for want of
+      `app/node_modules`; CI's app job runs it).
+    - mac-dev `gate.sh fast` at every round's head, PASSED at 8b4f0476's
+      code; `gate.sh win` (the pre-push hook) at every push.
+    - CI, including its linux lane, accepted the final head (the record
+      cites the run).
+  - **Prose sweep** (the corrected fact: "a down backend's model is a 404 /
+    not a known model"; `scripts/prose-grep.sh` over `crates/` and `docs/`
+    for `not a known alias`, `list_routable_pools`, `Unresolved`, `404`,
+    `503`, `Retry-After`), every hit classified at 72797269: `not a known
+    alias` 9 (1 updated, 1 still true, 7 historical); `list_routable_pools`
+    53 (1 updated, 1 historical, 51 unrelated); `Unresolved` 147 (5
+    updated, 58 still true, 10 historical, 74 unrelated); `404` 2015 (60
+    updated, 2 stale, 9 still true, 22 historical, 1922 unrelated); `503`
+    1718 (81 updated, 6 still true, 17 historical, 1614 unrelated);
+    `Retry-After` 32 (21 updated, 8 historical, 3 unrelated). The two
+    stale hits were fixed in 4aee9c95: the `not_found` doc in
+    `crates/proxenos-endpoint/src/error.rs`, and the host-listener guard
+    test's list of dispatch codes, whose "never a 403" was also stale
+    since gortyn/1.1's grant-plane refusal. Not stale but uncovered:
+    `docs/user/local-endpoint.md` does not mention the backend-down 503
+    (owed t13/37).
+  - **Residuals.** Every item below is owed under
+    `owed/release-readiness/t13/`:
+    - the WARN is not rate-limited (t13/28);
+    - an LM Studio or oMLX catalog that answers 200 empty is not a fault
+      (t13/29);
+    - a probe failure records no cause, so a refused credential answers the
+      same "retry shortly" 503 (t13/31);
+    - a class alias over a down backend answers 404 (t13/33);
+    - the unpinned scope filter (t13/34);
+    - the read-failure branch on the peer-unreachable path is unpinned, for
+      want of a pool-registry fault seam (t13/35, the operator's ruling of
+      2026-10-30);
+    - a peer that leaves the mesh keeps answering the peer-unreachable 503
+      for its models until this seat restarts, since no fleet slice is ever
+      deleted (t13/36);
+    - the user guide (`docs/user/local-endpoint.md`) does not describe the
+      backend-down 503 or `Retry-After` (t13/37).
+
+    The WARNs are log-only and unpinned: the tests do not capture tracing,
+    so no splice proves a refusal logs one.
+
+    A requester that restarts, or first pulls a peer, while that peer's
+    backend is already down has no previous slice to carry, so that outage
+    answers 404 (the requester-side design the operator chose, E1–E5).
+
+    Not measured live: the fix was proved
+    hermetically, not re-run against a real backend restart.
+
 *Close texts (2026-10-29, release-readiness/T13g — the referenced form, as
 T9's block above: the items below are indexed by `results/T13g.jsonl`,
 registered in `results/evidence-registry.json`. PR #787. Each future's fate
@@ -3287,10 +3450,13 @@ followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
-fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
-· 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
+fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
+2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
+2026-10-29, T13e) · 0158 (no resolved-IP deny floor
 on egress — Resolved 2026-10-29, T13g) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
-restarting backend answers 404, not 503) · 0214 (an agent learns a
+restarting backend answers 404, not 503 — Resolved 2026-10-30: T13f, #786, a known-but-down
+backend answers 503 + `Retry-After`, local and mesh; a class alias keeps the 404, owed
+t13/33) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on

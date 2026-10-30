@@ -1695,9 +1695,12 @@ model made only one of two requested tool calls in 3 of 13 two-tool prompts
   ([`future/0019`](../future/0019-pty-reattach-after-disconnect.md)); the app
   quit leaves an idle VM holding its full allocation
   ([`future/0073`](../future/0073-session-bound-network-policy-outlives-nothing.md));
-- a model restart on the serving seat answers 404, not 503, and Hermes gives
-  up on a 404, so a vLLM restart ends the run
+- a model restart on the serving seat answered 404, not 503, and Hermes gives
+  up on a 404, so a vLLM restart ended the run
   ([`future/0194`](../future/0194-a-restarting-backend-answers-404-not-503.md));
+  since release-readiness T13f a known-but-down backend answers 503 +
+  `Retry-After: 60`, local or on a mesh peer, which Hermes's retry ladder
+  waits out (by reading Hermes at its pinned v2026.9.21; not re-run live);
 - a fork bomb in the guest wedged it until a destroy (S4); since
   release-readiness T7b a guest's forks stop at the recipe's `pids_max`
   (counted over every exec's process tree, threads included), a new exec
