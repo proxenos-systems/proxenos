@@ -401,11 +401,14 @@ impl KernelSshHandler {
             }
             Verdict::Deny(reason) => {
                 // See `grants::egress::record`: the stale-set row is one per
-                // class per window; the refusal below is every time.
+                // class per window here, an admission having no local sandbox;
+                // the refusal below is every time.
                 if reason != DenyReason::GrantSetStale
-                    || self
-                        .plane
-                        .should_audit_stale_denial(GrantClass::SshAdmission, now_unix())
+                    || self.plane.should_audit_stale_denial(
+                        GrantClass::SshAdmission,
+                        None,
+                        now_unix(),
+                    )
                 {
                     self.audit
                         .append_or_log(proxenos_audit::build_event(

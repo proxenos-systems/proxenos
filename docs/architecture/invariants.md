@@ -6137,16 +6137,21 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   mapping each (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
   `FactorRegistration`, `FactorFailure`), pinned by
   `the_factor_vocabularies_are_append_only`.
-- **A `grant_set_stale` denial is audited once per class per window; every
-  other reason is unsuppressed.** `GrantPlane::should_audit_stale_denial` keys
-  on `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart cannot reset
-  the rate — and all three audit-writing points call it. A stale set denies
-  every operation in its class, so one identical row per request would bury the
-  chain under a fact its first occurrence already states. **Suppression governs
+- **A `grant_set_stale` denial is audited once per class, and per requesting
+  sandbox within the class, per window; every other reason is unsuppressed.**
+  `GrantPlane::should_audit_stale_denial` keys on (class, requesting sandbox)
+  within `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart adds at
+  most one row per key — and all three audit-writing points call it; a request
+  with no local sandbox (ssh admission, a host-loopback or host-door request)
+  shares its class's one row. A stale set denies every operation in its class,
+  so one identical row per request would bury the chain under a fact its first
+  occurrence already states; the sandbox key keeps a per-sandbox read of the
+  chain truthful, since every sandbox refused in the window has its row
+  (`future/0150`). **Suppression governs
   the CHAIN only**: the refusal still happens every time. Since gortyn/phase-6
   the window never withholds a row that records a spend (`counted` true, or
   absent after a ledger error) or a human's approval (`approved`); every other
-  stale row, an ask's included, keeps the one window (6.4b's call E, the
+  stale row, an ask's included, keeps its one window (6.4b's call E, the
   security review's S5), pinned by
   `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 - **On the `proxenos/agent/1` tenant a REMOTE party sets the refusal rate, so

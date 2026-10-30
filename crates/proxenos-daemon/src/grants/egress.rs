@@ -255,12 +255,13 @@ impl GrantEgressAuthorizer {
             }
             Verdict::Deny(reason) => {
                 // A stale set denies every request in the class, so the row is
-                // rate-limited to one per staleness window. The REFUSAL below
-                // is not: suppression is about the chain, never about what the
-                // seat serves.
+                // rate-limited to one per requester per staleness window. The
+                // REFUSAL below is not: suppression is about the chain, never
+                // about what the seat serves.
                 if reason != DenyReason::GrantSetStale
                     || self.plane.should_audit_stale_denial(
                         proxenos_grants::GrantClass::InferenceEgress,
+                        requester,
                         now_unix(),
                     )
                 {
@@ -1127,11 +1128,43 @@ mod tests {
         assert_eq!(
             rig.audit.kinds(),
             vec!["grant.denied".to_owned()],
-            "one row per class per window — a busy seat must not bury the rest \
+            "one row per requester per window — a busy seat must not bury the rest \
              of the chain under a fact its first occurrence already states"
         );
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert_eq!(row.reason, "grant_set_stale");
+    }
+
+    /// The row names its requester (future/0150), so the window is per
+    /// requester: one shared row would name whichever sandbox drew it first
+    /// and show the others as never refused.
+    #[tokio::test]
+    async fn a_stale_set_records_one_row_per_requesting_sandbox() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        rig.grant_issued_at(
+            None,
+            now_unix() - proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS - 1,
+        );
+        let other = SandboxId(uuid::Uuid::from_u128(0x0_7be2));
+
+        for requester in [Some(SANDBOX), Some(SANDBOX), Some(other), None, None] {
+            assert_eq!(
+                rig.ask_as(requester).await,
+                EgressVerdict::Deny {
+                    reason: "grant_set_stale".into()
+                },
+                "every request is refused, however many rows were written"
+            );
+        }
+        let actors: Vec<_> = rig
+            .audit
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| e.actor_sandbox)
+            .collect();
+        assert_eq!(actors, vec![Some(SANDBOX), Some(other), None]);
     }
 
     /// The suppression is keyed on the reason: a denial that names a specific

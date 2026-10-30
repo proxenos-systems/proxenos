@@ -408,7 +408,8 @@ refresh cadence is the binding half, `"local"` means your own
 ceremony, or raise the seat's ceiling.
 
 Past the ceiling, every new operation denies `grant_set_stale`. That row is
-written **once per class per ceiling-length window**, not once per request, so
-a busy seat does not bury the rest of the chain; the refusal itself still
-happens every time. If you are seeing one such row and a lot of refusals, that
-is the suppression working as intended, not a partial outage.
+written **once per class per ceiling-length window**, and once per sandbox
+within the class for a sandbox's request, not once per request, so a busy seat
+does not bury the rest of the chain; the refusal itself still happens every
+time. If you are seeing one such row per sandbox and a lot of refusals, that is
+the suppression working as intended, not a partial outage.
