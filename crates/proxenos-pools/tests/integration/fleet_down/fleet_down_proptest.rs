@@ -55,10 +55,30 @@ fn observed_down(fv: &FleetView, now: i64) -> Keys {
     let mut keys = Keys::new();
     for (m, model) in MODELS.iter().enumerate() {
         for e in fv.down_backends_for(model, t(now)) {
+            assert_eq!(e.model_variant_id, *model);
             let b = (1..=BACKENDS).find(|b| node(*b) == e.node).unwrap();
             keys.insert((m, b));
         }
     }
+    keys
+}
+
+/// [`observed_down`] through `down_backends_any`, one key per entry: no entry
+/// merged or repeated, each keyed by its own `model_variant_id`.
+fn observed_down_any(fv: &FleetView, now: i64) -> Vec<(usize, u8)> {
+    let mut keys: Vec<_> = fv
+        .down_backends_any(t(now))
+        .into_iter()
+        .map(|e| {
+            let m = MODELS
+                .iter()
+                .position(|x| *x == e.model_variant_id)
+                .unwrap();
+            let b = (1..=BACKENDS).find(|b| node(*b) == e.node).unwrap();
+            (m, b)
+        })
+        .collect();
+    keys.sort();
     keys
 }
 
@@ -90,6 +110,8 @@ proptest! {
             let now = 1000 + 30 * step as i64;
             fv.ingest("dev-a", views, pools, None, t(now));
             let down = observed_down(&fv, now);
+            // An Any alias asks for exactly the union of the per-model sets.
+            prop_assert_eq!(observed_down_any(&fv, now), down.iter().copied().collect::<Vec<_>>());
 
             let is_down = |b: u8| matches!(pull[b as usize - 1], Backend::Down);
             for (m, b) in &down {

@@ -153,3 +153,74 @@ fn the_entry_names_the_node_from_the_backend_view() {
     let fv = served_then_down();
     assert_eq!(fv.down_backends_for("m", t(1031))[0].node, node(1));
 }
+
+// --- down_backends_any (an Any alias's question) ----------------------------
+
+/// `(device, model, backend, present)` per entry, sorted.
+fn down_any(fv: &FleetView, now: i64) -> Vec<(String, String, u8, bool)> {
+    let mut rows: Vec<_> = fv
+        .down_backends_any(t(now))
+        .into_iter()
+        .map(|e| {
+            let b = (1..=4).find(|b| super::bid(*b) == e.backend).unwrap();
+            (e.device_uuid, e.model_variant_id, b, e.peer_present)
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn any_names_each_down_model_on_one_backend_with_its_own_variant() {
+    let fv = FleetView::new(POLL);
+    fv.ingest(
+        "dev-a",
+        vec![view(1, R)],
+        vec![pool(1, "m"), pool(1, "n")],
+        None,
+        t(1000),
+    );
+    fv.ingest("dev-a", vec![view(1, U)], vec![], None, t(1030));
+    assert_eq!(
+        down_any(&fv, 1031),
+        [
+            ("dev-a".into(), "m".into(), 1, true),
+            ("dev-a".into(), "n".into(), 1, true),
+        ]
+    );
+}
+
+#[test]
+fn any_leaves_out_a_model_still_served() {
+    let fv = FleetView::new(POLL);
+    fv.ingest(
+        "dev-a",
+        vec![view(1, R), view(2, R)],
+        vec![pool(1, "m"), pool(2, "x")],
+        None,
+        t(1000),
+    );
+    fv.ingest(
+        "dev-a",
+        vec![view(1, U), view(2, R)],
+        vec![pool(2, "x")],
+        None,
+        t(1030),
+    );
+    assert_eq!(down_any(&fv, 1031), [("dev-a".into(), "m".into(), 1, true)]);
+}
+
+#[test]
+fn any_spans_peers_and_reads_presence_per_peer() {
+    let fv = served_then_down();
+    fv.ingest("dev-b", vec![view(2, R)], vec![pool(2, "x")], None, t(1000));
+    fv.ingest("dev-b", vec![view(2, U)], vec![], None, t(1030));
+    fv.sync_presence(&HashMap::from([("dev-b".to_string(), None)]));
+    assert_eq!(
+        down_any(&fv, 1031),
+        [
+            ("dev-a".into(), "m".into(), 1, false),
+            ("dev-b".into(), "x".into(), 2, true),
+        ]
+    );
+}
