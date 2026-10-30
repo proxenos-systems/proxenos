@@ -27,8 +27,9 @@ reachable-with-no-pools", which a 200 body that parses as empty contradicts:
   `docs/prds/v1.0/phase-9-lmstudio-backend.md`, closed in 0.9.0): "an unreadable/failed
   `/api/v1/models` is `Err`, never reachable-with-no-pools".
 
-CLAUDE.md's headline "Destructive-empty binds EVERY adapter" is the third. Each is accurate
-about the inputs it names; none covers the 200-empty body.
+CLAUDE.md's headline "Destructive-empty binds EVERY adapter" is the third. All three claim
+more than the code delivers: the inputs each names do `Err`, but the rule's purpose, as stated,
+does not hold for the 200-empty body.
 
 Why it matters for future/0194: the fix there answers 503 + `Retry-After` while a backend's
 rows survive a down probe. If either engine answers 200-empty while it restarts or warms up, the
@@ -51,5 +52,5 @@ really answers empty during a restart is UNMEASURED**; the gap is read from the 
   the operator's call (option (a) in ruling rr-endpoint-503-4).
 - Or make the reconcile tell a clean down from a FAULT, and let the endpoint's backend-down
   check skip a faulted backend. That is a registry and schema change.
-- Whichever lands, correct invariants.md and CLAUDE.md to the code. Whether the closed PRD gets
-  a dated note is the close triage's call.
+- Whichever lands, correct all three texts to the code: invariants.md and CLAUDE.md in place,
+  the closed v1.0/phase-9 PRD by a dated note, never a rewrite.

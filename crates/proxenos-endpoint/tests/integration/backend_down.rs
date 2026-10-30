@@ -536,8 +536,8 @@ async fn an_asleep_peer_alone_still_answers_the_peer_unreachable_503() {
 async fn an_asleep_peers_503_is_not_replaced_by_another_asleep_peers() {
     // The model resolves through peer A's routable pool (A asleep: the
     // peer-unreachable 503 naming A). Peer B's backend went down before B fell
-    // asleep too, so the down set holds B, absent. That answer carries no
-    // Retry-After, so it must not replace the one the engine explained.
+    // asleep too, so the down set holds B, absent. Only a LOCAL restart
+    // replaces the 503 the engine explained, so B's never does.
     const PEER_B: &str = "b20d7c55-3e1a-4f6b-8c9d-0a1b2c3d4e5f";
     let a = Peer::new().await;
     let b = Peer::new_as(PEER_B).await;

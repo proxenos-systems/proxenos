@@ -586,6 +586,10 @@ fn exact_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<Strin
 /// view survives). A down backend on an absent peer is the peer's outage
 /// first: today's peer-unreachable `503`, no `Retry-After`.
 /// Pre-forward by construction: `RouterState` is never entered.
+///
+/// For the 404 and `Unresolved` paths only: when the engine already answered
+/// the peer-unreachable 503, the `NoEligible` arm calls [`local_down_error`]
+/// alone, since a down PEER backend must not hide the asleep peer it named.
 async fn backend_down_error(
     state: &EndpointState,
     flavor: ApiFlavor,
