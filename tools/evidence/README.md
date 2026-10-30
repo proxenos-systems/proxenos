@@ -202,9 +202,10 @@ diff from `merge-base(<base>, <head>)` and:
 - **fails** (exit 1) when the diff deletes or renames a pin's file, or a hunk
   lands inside a pin's span, unless a commit in the range re-verifies that pin
   in one of three forms (operator ruling, 2026-10-17):
-  `Re-verified: <record> <pin> — splice <run id or description> at <sha>`
-  (re-proved to discriminate), `Re-verified: <record> <pin> — mechanical:
-  <why the assertions are unchanged>`, or `Re-verified: <record> [<pin>] —
+  `Re-verified: <record> <pin> — splice [<label> ]<panoptest run id> at <sha>`
+  (re-proved to discriminate; since 2026-10-29 a prose "red" without a run id
+  is refused, operator), `Re-verified: <record> <pin> — mechanical: <why the
+  assertions are unchanged>`, or `Re-verified: <record> [<pin>] —
   operator ruling <YYYY-MM-DD>`. Only a ruling may name the record alone and
   cover all its pins. "CI run" is refused: CI passing a pin weakened with its
   code is the failure this exists for. A refused line is listed and covers

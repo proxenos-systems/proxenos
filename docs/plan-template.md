@@ -196,7 +196,7 @@ the claim, and the sweep tool had been in the tree since 2026-08-20.
 `docs-tracker` job runs `node tools/evidence/evidence.mjs touched <base>` on
 every PR and queue entry: a diff that edits or deletes a test a registered
 record's close texts cite fails until a commit in the range re-verifies each
-flagged pin: `splice <id> at <sha>` (re-proved to discriminate), `mechanical:
+flagged pin: `splice <run id> at <sha>` (re-proved to discriminate), `mechanical:
 <why the assertions are unchanged>`, or an operator ruling (the only form that
 may cover a whole record; a CI run is refused — CI passes a weakened pin). The PR template's "Evidence touched"
 block lists each record the tool names, with re-run green at the head,
