@@ -21,6 +21,17 @@
 //! presence keeps its slice — marked not-present, never deleted — so its
 //! pools stay visible to the routing engine and near-miss with an
 //! explanation (`PeerUnreachable`) instead of silently vanishing.
+//!
+//! Beside the slices sits a per-peer **down set** (future/0194): the models a
+//! peer advertised on a backend whose view now reads `Unreachable`. A serving
+//! seat advertises only routable pools, so a restarting backend's models leave
+//! the slice and an exact request for one resolves nowhere; the down set is
+//! what lets the endpoint answer "restarting, retry" (503) instead of "never
+//! existed" (404). The backend's VIEW is the discriminator — still projected
+//! and `Unreachable` means down; absent means removed; `Reachable` without the
+//! pool means no longer served — so an entry lives exactly as long as its down
+//! view. It is deliberately outside [`PeerFleetSlice`] and [`FleetView::read`]:
+//! nothing in it can become a routing candidate or a listed model.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -28,7 +39,9 @@ use std::sync::{PoisonError, RwLock};
 
 use time::OffsetDateTime;
 
-use crate::types::{CrossNodeBackendView, Pool, SovereigntyClass};
+use proxenos_types::{BackendInstanceId, NodeId};
+
+use crate::types::{BackendKind, CrossNodeBackendView, Pool, Reachability, SovereigntyClass};
 
 /// One peer's ingested slice of the fleet view.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +62,31 @@ pub struct PeerFleetSlice {
     /// Advisory smoothed round-trip time to the peer, in milliseconds.
     /// `None` = unmeasured (the scorer treats it neutrally).
     pub rtt_ms: Option<u32>,
+}
+
+/// One peer that last advertised a model on a backend now known down
+/// ([`FleetView::down_backends_for`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownEntry {
+    /// The origin peer's device UUID.
+    pub device_uuid: String,
+    /// The down backend's owning node (display-only, from its view).
+    pub node: NodeId,
+    /// The down backend's engine, from its view — what the flavor gate reads.
+    pub kind: BackendKind,
+    /// Advisory presence of the PEER, folded exactly as [`FleetView::read`]
+    /// folds it. A down backend on an absent peer is the peer's outage first.
+    pub peer_present: bool,
+}
+
+/// A (model, backend) a peer served before its backend's view went
+/// `Unreachable`. RAM-only; never a [`Pool`], so never routable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DownModel {
+    model_variant_id: String,
+    backend: BackendInstanceId,
+    node: NodeId,
+    kind: BackendKind,
 }
 
 /// What one snapshot merge refused, by reason. Returned by the merge and
@@ -113,6 +151,9 @@ pub struct FleetView {
     /// one missed pull is tolerated and the second is not).
     staleness: time::Duration,
     inner: RwLock<HashMap<String, PeerFleetSlice>>,
+    /// `device_uuid → down models`, rewritten on each ingest. Lock order:
+    /// `inner` before `down`.
+    down: RwLock<HashMap<String, Vec<DownModel>>>,
     /// Cumulative refusal occurrences since process start. A persistent
     /// collision contributes again whenever a routing decision rebuilds and
     /// merges the snapshot; these are historical event totals, not a gauge of
@@ -132,6 +173,7 @@ impl FleetView {
         Self {
             staleness,
             inner: RwLock::new(HashMap::new()),
+            down: RwLock::new(HashMap::new()),
             backend_id_collisions: AtomicU64::new(0),
             pools_without_accepted_backend: AtomicU64::new(0),
             pool_id_collisions: AtomicU64::new(0),
@@ -197,6 +239,11 @@ impl FleetView {
     /// hosted pool served cross-node would spend the serving seat's provider
     /// credential — never offered, never accepted), and a pool whose backend
     /// has no accepted view is dropped (it could not be reasoned about).
+    ///
+    /// The peer's down set is rewritten from the PREVIOUS slice's pools and
+    /// the previous down set: an entry survives only while its backend's view
+    /// is in this pull, reads `Unreachable`, and this pull has no pool for the
+    /// same (model, backend).
     pub fn ingest(
         &self,
         device_uuid: &str,
@@ -218,6 +265,47 @@ impl FleetView {
             pools_kept: kept_pools.len(),
             pools_dropped: dropped.len(),
         };
+        let mut inner = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        let mut down = self.down.write().unwrap_or_else(PoisonError::into_inner);
+        let previous = inner
+            .get(device_uuid)
+            .into_iter()
+            .flat_map(|s| s.pools.iter())
+            .map(|p| (p.model_variant_id.as_str(), p.backend_instance))
+            .chain(
+                down.get(device_uuid)
+                    .into_iter()
+                    .flatten()
+                    .map(|d| (d.model_variant_id.as_str(), d.backend)),
+            );
+        let mut now_down: Vec<DownModel> = Vec::new();
+        for (model, backend) in previous {
+            let Some(v) = kept_views
+                .iter()
+                .find(|v| v.id == backend && v.reachability == Reachability::Unreachable)
+            else {
+                continue;
+            };
+            let served = kept_pools
+                .iter()
+                .any(|p| p.backend_instance == backend && p.model_variant_id == model);
+            let seen = now_down
+                .iter()
+                .any(|d| d.backend == backend && d.model_variant_id == model);
+            if !served && !seen {
+                now_down.push(DownModel {
+                    model_variant_id: model.to_string(),
+                    backend,
+                    node: v.node.clone(),
+                    kind: v.kind,
+                });
+            }
+        }
+        if now_down.is_empty() {
+            down.remove(device_uuid);
+        } else {
+            down.insert(device_uuid.to_string(), now_down);
+        }
         let slice = PeerFleetSlice {
             device_uuid: device_uuid.to_string(),
             views: kept_views,
@@ -226,11 +314,40 @@ impl FleetView {
             present: true,
             rtt_ms,
         };
-        self.inner
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(device_uuid.to_string(), slice);
+        inner.insert(device_uuid.to_string(), slice);
         outcome
+    }
+
+    /// The peers that last advertised `model` on a backend now known down,
+    /// sorted by `device_uuid`. Empty when none did. Each entry's
+    /// `peer_present` folds freshness in exactly as [`Self::read`] does.
+    pub fn down_backends_for(&self, model: &str, now: OffsetDateTime) -> Vec<DownEntry> {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let down = self.down.read().unwrap_or_else(PoisonError::into_inner);
+        let mut entries: Vec<DownEntry> = down
+            .iter()
+            .flat_map(|(uuid, models)| {
+                let peer_present = inner.get(uuid).is_some_and(|s| self.reads_present(s, now));
+                models
+                    .iter()
+                    .filter(|d| d.model_variant_id == model)
+                    .map(move |d| DownEntry {
+                        device_uuid: uuid.clone(),
+                        node: d.node.clone(),
+                        kind: d.kind,
+                        peer_present,
+                    })
+            })
+            .collect();
+        entries.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
+        entries.dedup();
+        entries
+    }
+
+    /// Presence as every read reports it: the last sync's verdict, and a
+    /// slice staler than the window reads not-present regardless.
+    fn reads_present(&self, s: &PeerFleetSlice, now: OffsetDateTime) -> bool {
+        s.present && now - s.fetched_at <= self.staleness
     }
 
     /// Sync advisory presence from the puller pass: every stored slice whose
@@ -258,12 +375,9 @@ impl FleetView {
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         let mut slices: Vec<PeerFleetSlice> = inner
             .values()
-            .map(|s| {
-                let fresh = now - s.fetched_at <= self.staleness;
-                PeerFleetSlice {
-                    present: s.present && fresh,
-                    ..s.clone()
-                }
+            .map(|s| PeerFleetSlice {
+                present: self.reads_present(s, now),
+                ..s.clone()
             })
             .collect();
         slices.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
