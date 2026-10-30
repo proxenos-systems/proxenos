@@ -2,8 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The fleet view's down set (future/0194): a table of its transitions and a
-//! property twin over random pull sequences. One binary for both (the macOS
-//! test-binary count), each in its conventionally named module.
+//! property twin over random pull sequences, each in its conventionally named
+//! module.
 
 mod fleet_down_proptest;
 mod fleet_down_table;
