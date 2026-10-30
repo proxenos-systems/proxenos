@@ -100,7 +100,8 @@ CI before. Run the full crate or `cargo nextest run --workspace`.
 ## Doctests are not run by nextest
 The executable `compile_fail` structural-defense doctests
 (`proxenos-credentials/src/secret.rs`, `proxenos-capabilities/src/pass.rs`) only
-run under `cargo test --doc`. The gate runs it separately — keep it.
+run under `cargo test --doc`. The gate runs it separately — keep it. Their
+discrimination proof is panoptest's `discriminate-doc` suite (below).
 
 ## Integrity gates & mutation runs (panoptest)
 
@@ -218,6 +219,14 @@ touched`), and a splice re-verification cites a run id.
   by its full path (`test(=<module>::tests::<name>)`). A feature-gated
   crate's pin takes `discriminate-package`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
+- **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
+  `discriminate-doc --param package=<crate> --param filter=<substring of the
+  doctest name>`. Its parser is generic (exit code only), so the command
+  checks selection itself: MET means at least one selected doctest FAILED;
+  zero selected or a broken build prints `INSTRUMENT:` and exits 3. Cite its
+  `discriminate-doc: selected N, failed M` line for every run, the control
+  included. A splice that breaks the crate's build (a `missing_docs` field,
+  say) proves nothing: it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** panoptest 0.5.0 builds nextest's
