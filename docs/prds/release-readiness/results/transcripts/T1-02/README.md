@@ -62,12 +62,16 @@ One runner remains.
 
 Today's measurement started the task while the old chain still ran, so it
 does not show what the orphaned runner does once its proxd is killed. The
-seat's whole `seat-starts.log` (`06`) holds 7 task-stop-plus-kill events
-before today, and each has the same shape: the old runner logs `exit -1` for
-the killed proxd, then one `start` exactly 10 s later, and then never logs
-again.
+seat's whole `seat-starts.log` (`06`) holds 7 earlier kills (`exit -1`) with
+the same shape: one `start` exactly 10 s after the kill, then no further
+line from that runner. Two things are inferred, not recorded. First, the log
+is shared by every runner and its lines carry no PID, so which `start` is
+the old runner's and which the task's comes only from the 10 s offset (the
+loop's sleep); on 10-21 the two are 3.3 s apart. Second, a task stop before
+the kill is recorded only for 10-22 (`l3-install.ps1`); for the others it is
+inferred from the same pattern.
 
-| kill (`exit -1`) | old runner's +10 s `start` | task's new `start` | lock at +10 s | proxd.log at +10 s (`07`) |
+| kill (`exit -1`) | +10 s `start` (old runner, inferred) | other `start` (task, inferred) | lock at +10 s | proxd.log at +10 s (`07`) |
 |---|---|---|---|---|
 | 10-08 05:43:56 | 05:44:06.25 | 05:44:09.93 | free | no startup; the next is 05:44:09.99, the task's |
 | 10-14 06:21:58 | 06:22:08.22 | 06:23:34.62 | free (86 s) | no startup; the next is 06:23:34.68, the task's |
@@ -77,16 +81,39 @@ again.
 | 10-21 00:20:43 | 00:20:53.71 | 00:20:50.38 | held | one startup, 00:20:50.65, the task's |
 | 10-22 22:15:41 (M8.5 L3) | 22:15:51.88 | 22:15:45.92 | held | one startup, 22:15:45.98, the task's |
 
-So in every read case the orphaned runner's relaunch started no proxd, even
-with the lock free, and the runner was not seen again: no exit line, and no
-earlier runner in today's T0 tree. Why it dies there is unverified (a guess:
-its console host is gone). The re-root stop therefore ends the runner
-explicitly instead of relying on that. One earlier `exit -1` (10-08 00:35:18)
+What this shows, and no more:
+- **Lock free (3 read: 10-08, 10-14 06:21, 10-15):** no proxd started from
+  the relaunch, and on 10-14 and 10-15 the seat stayed down until the next
+  task start.
+- **Lock held (10-21, 10-22):** proxd.log cannot tell. A proxd refused by the
+  held lock writes no proxd.log line (today's second runner's starts left
+  none), so a relaunch that started and was refused looks the same as one
+  that started nothing. The missing exit line says only that the runner
+  wrote nothing more.
+- **The runner afterwards:** host boot was 2026-10-21T20:02:19Z (`05`), so 6
+  of the 7 events predate a reboot that would have ended any survivor. Only
+  10-22's is covered by today's T0 tree, which held no runner older than
+  22:15:45Z.
+
+Why the relaunch fails with the lock free is unverified (a guess: the
+runner's console host is gone). The re-root stop therefore ends the runner
+explicitly instead of relying on it. One earlier `exit -1` (10-08 00:35:18)
 has no +10 s start at all.
 
-`b-history.ps1`'s first pass read 0 lines from the open proxd.log through
-`[IO.File]::ReadLines` (`06`, first lines); the `c-07` reads use
-`Select-String`.
+**Instrument failures, disclosed.** `b-history.ps1`'s proxd.log pass
+(`06`: "lines in window: 0") and the `c-07` probe's `[IO.File]::ReadLines`
+("lines=0" on a 29 MB file) are failed reads, not zero-line measurements. The
+likely cause is `ReadLines` opening with `FileShare.Read` while cmd's `>>`
+writer holds the file, but stderr was not captured, so that is not
+confirmed. The `c-07` window reads use `Select-String`, which read the file
+(35 matches in M8.5's window). `c-04`'s first read truncates with the
+pre-strip line length, so every matched line shorter than 200 characters
+after the ANSI strip threw and was dropped to uncaptured stderr: of up to 8
+selected lines, only 3 long WARN lines were printed, and shorter ones the
+pattern selects (the ready line among them) were lost. The 03:12:43Z mesh
+connection comes from its second read, which cuts the long
+`conn_registered` lines at a fixed 140 and is unaffected. No batch captured
+stderr.
 
 ## The prose sweep
 
@@ -99,12 +126,12 @@ byzantion logs, `future/0194`, `m85`, saga's `test-mesh.md`).
 | hit | class |
 |---|---|
 | `reroot-runbook.md` §3 row, §8 steps 2 and 4; `README.md` (PRD) W3 stop line and the T1+T2 row | corrected in this PR |
-| `gortyn/results/M8.5-real-fleet.md` :70 and the ABORT clause | dated note / dated confirmation in this PR; both stand as written |
-| `future/0255` | dated note in this PR (the job-object option, the kill as the de-facto remedy) |
+| `gortyn/results/M8.5-real-fleet.md` :70 and the ABORT clause | a dated note at each in this PR; both stand as written, the ABORT clause on the 3 lock-free kills |
+| `future/0255` | dated note in this PR (the job-object option; the kill acted as the remedy in the lock-free stops) |
 | `tools/reroot/reroot-kit.ps1` :20, :172, :182 ("task stop, then any surviving runner or proxd.exe") | consistent |
 | `gortyn/phase-8-code-security-review.md` W14 (:584) and :760; `gortyn/phase-2-loopback-sshd-runbook.md` :590; `future/0317` :24 | consistent: a runner whose task is running restarts proxd after proxd's own exit, as today's second runner did; T1-02 concerns a runner orphaned by the task stop |
-| `gortyn/results/transcripts/M8.2-mjolnir.txt` :51, :68; `M8.3-mjolnir.txt` :65, :68; `M8.4-mjolnir.txt` :34; `windows-store-upgrade-mjolnir.txt` :50; `M8.5/l3-01-install-mjolnir.txt` :3 and `l3-install.ps1` :44; `T13c/mjolnir-seat-pause.log` :2; `M8.2.jsonl`, `M8.3.jsonl`; `phase-8-windows-fleet-ssh.md` :904 | raw records as run; true as stated: the "seat stopped" / "the seat is down" windows are kills in the table above (10-08, 10-14, 10-15, 10-21, 10-22), after which no orphaned runner was seen to start proxd |
-| `gortyn/results/transcripts/M8.4-mjolnir.txt` :44 ("one runner") | consistent: M8.4's kill (10-15 20:18:42) left the old runner one failed relaunch at 20:18:52, after which only the task's runner remained |
+| `gortyn/results/transcripts/M8.2-mjolnir.txt` :51, :68; `M8.3-mjolnir.txt` :65, :68; `M8.4-mjolnir.txt` :34; `windows-store-upgrade-mjolnir.txt` :50; `M8.5/l3-01-install-mjolnir.txt` :3 and `l3-install.ps1` :44; `T13c/mjolnir-seat-pause.log` :2; `M8.2.jsonl`, `M8.3.jsonl`; `phase-8-windows-fleet-ssh.md` :904 | raw records as run; true when read: each says proxd was gone and the pipe free at that moment, which the kills in the table above made so; what the orphaned runner did 10 s later is the table's |
+| `gortyn/results/transcripts/M8.4-mjolnir.txt` :44 ("one runner") | not determined: M8.4's kill (10-15 20:18:42) has a +10 s start at 20:18:52 with the lock held and proxd.log not read, so whether an old runner remained beside the task's is not recorded |
 | `owed/release-readiness/t1/02` body | the question as filed; the Fixed line answers it |
 
 ## Files

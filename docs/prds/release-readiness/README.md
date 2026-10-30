@@ -213,7 +213,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
-| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run; `owed/release-readiness/t1/01` (W3's validation does not exercise record (a) under the new uuids, filed 2026-10-26); `owed/release-readiness/t1/02` (Fixed: mjolnir's seat runner survives the task stop, so the re-root stop ends it before proxd, filed and measured 2026-10-29) |
+| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run; `owed/release-readiness/t1/01` (W3's validation does not exercise record (a) under the new uuids, filed 2026-10-26); `owed/release-readiness/t1/02` (Fixed: mjolnir's seat runner survives the task stop, so the re-root stop ends it before proxd, filed 2026-10-29, measured 2026-10-29 PDT / 2026-10-30 UTC) |
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12) |
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
@@ -754,13 +754,14 @@ task stop, then a kill of the seat's runner (the `powershell.exe` running
 its `run-seat.ps1`, which the task stop does not end; measured,
 `owed/release-readiness/t1/02`), then of the seat's own `proxd.exe` (under
 its `bin\`; never a host-wide kill by name, the re-root runbook §3) — a
-leftover holds the state lock and the old root in memory; after the start,
-one runner with one proxd; never a bare kill of a selfhost
+leftover holds the state lock and the old root in memory; never a bare
+kill of a selfhost
 seat — the `KeepAlive` agent would relaunch mid-swap, boot with the OLD
 cached voucher, and `selfhost start` would answer "already running"),
 confirm nothing holds the state dir → install the new root,
 snapshot, cert and grant set → clear the cached voucher → update mapped
-file/config references → start with the same verb → reissue mapped
+file/config references → start with the same verb (on mjolnir, then
+confirm one runner with one proxd) → reissue mapped
 capabilities and update recipes through the supported
 owner-session RPCs (these require the running daemon). Validate the local
 install and voucher admission before moving to the next seat; fsn1 creates
