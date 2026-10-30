@@ -63,7 +63,7 @@
 
 <!-- owed/release-readiness/t13/30: unfiled -->
 
-<!-- owed/release-readiness/t13/31: unfiled -->
+**[31](./31-a-probe-failure-records-no-cause.md)** a probe failure records no cause, so a refused credential reads as a down backend — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/32: unfiled -->
 
@@ -82,5 +82,25 @@
 <!-- owed/release-readiness/t13/39: unfiled -->
 
 <!-- owed/release-readiness/t13/40: unfiled -->
+
+<!-- owed/release-readiness/t13/41: unfiled -->
+
+<!-- owed/release-readiness/t13/42: unfiled -->
+
+<!-- owed/release-readiness/t13/43: unfiled -->
+
+<!-- owed/release-readiness/t13/44: unfiled -->
+
+<!-- owed/release-readiness/t13/45: unfiled -->
+
+<!-- owed/release-readiness/t13/46: unfiled -->
+
+<!-- owed/release-readiness/t13/47: unfiled -->
+
+<!-- owed/release-readiness/t13/48: unfiled -->
+
+<!-- owed/release-readiness/t13/49: unfiled -->
+
+<!-- owed/release-readiness/t13/50: unfiled -->
 
 <!-- tracker:index:end -->
