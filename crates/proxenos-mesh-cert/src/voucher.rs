@@ -3,7 +3,8 @@
 
 //! The relay-entitlement voucher (byzantion/10.1, ADR 0028 decision 3): a short
 //! signed token proving that a given mesh — named by its root public key — is
-//! entitled to a paid relay tier. The AGPL trust primitive the phase-10 billing
+//! entitled to a relay tier: PREMIUM (the paid relays) or BASIC (the free
+//! relays, ADR 0028's 2026-10-15 amendment). The AGPL trust primitive the phase-10 billing
 //! rail is built on; the commercial asset is the issuer *private key* + the
 //! payment linkage (both `ee/`), never the mint/verify code, which lives here.
 //!
@@ -55,12 +56,26 @@ pub const VOUCHER_FORMAT_VERSION: u32 = 1;
 /// never an edit here.
 pub const VOUCHER_DOMAIN_LABEL: &[u8] = b"proxenos-relay-voucher-v1\0";
 
-/// [`RelayVoucherPayload::tier`] discriminant: the paid relay tier — the only
-/// tier v1 admits. A closed enum by convention (bare `u32` + this const, never
-/// a prost `enumeration`, so an unknown discriminant is refused, not silently
-/// defaulted to zero); values are append-only, and every one is `≥ 1` so the
-/// proto3 default (0, omitted on the wire) reads as "unknown ⇒ reject".
-pub const VOUCHER_TIER_PAID: u32 = 1;
+/// [`RelayVoucherPayload::tier`] discriminant: the PREMIUM relay tier (the
+/// paid relays; named PAID until 2026-10-15). A closed enum by convention (bare
+/// `u32` + these consts, never a prost `enumeration`, so an unknown
+/// discriminant is refused, not silently defaulted to zero); values are
+/// append-only, and every one is `≥ 1` so the proto3 default (0, omitted on the
+/// wire) reads as "unknown ⇒ reject".
+pub const VOUCHER_TIER_PREMIUM: u32 = 1;
+
+/// [`RelayVoucherPayload::tier`] discriminant: the BASIC relay tier (the free
+/// relays; ADR 0028 binding rule 14, ruled 2026-10-15: value 2 under the
+/// existing v1 label). Only [`verify_basic_voucher`] accepts it;
+/// [`verify_voucher`] refuses it as [`VoucherError::UnknownTier`], so a BASIC
+/// voucher can never pass a PREMIUM gate (binding rule 13).
+pub const VOUCHER_TIER_BASIC: u32 = 2;
+
+/// The tiers a voucher may be minted for. Each verify function admits exactly
+/// one of them.
+fn mintable_tier(tier: u32) -> bool {
+    tier == VOUCHER_TIER_PREMIUM || tier == VOUCHER_TIER_BASIC
+}
 
 /// The hard maximum validity window (30 days) — the FORMAT ceiling, enforced at
 /// mint AND re-enforced at verify. This is *not* the operational validity:
@@ -91,8 +106,9 @@ pub struct RelayVoucherPayload {
     /// would hash differently — see [`VerifiedVoucher::root_pub_hash`]).
     #[prost(bytes = "vec", tag = "2")]
     pub root_pub_sec1: Vec<u8>,
-    /// The entitled tier — a closed enum ([`VOUCHER_TIER_PAID`]); an unknown
-    /// value is refused at verify (fail closed).
+    /// The entitled tier — a closed enum ([`VOUCHER_TIER_PREMIUM`],
+    /// [`VOUCHER_TIER_BASIC`]); an unknown value is refused at mint and verify,
+    /// and each verify function admits only its own tier (fail closed).
     #[prost(uint32, tag = "3")]
     pub tier: u32,
     /// Validity lower bound (unix seconds; [`VOUCHER_FORWARD_SKEW_SECS`] forward
@@ -228,7 +244,11 @@ pub enum VoucherError {
     /// differently, so the length is checked, not merely "parses".
     #[error("bad voucher root key")]
     BadRootKey,
-    /// The `tier` is not a known tier ([`VOUCHER_TIER_PAID`]) — fail closed.
+    /// The `tier` is not the tier the operation admits: at mint, neither
+    /// [`VOUCHER_TIER_PREMIUM`] nor [`VOUCHER_TIER_BASIC`]; at verify, not the
+    /// verify function's own tier — fail closed. A tier mismatch and a truly
+    /// unknown value are deliberately the SAME refusal (ADR 0028 binding rule
+    /// 1, "one generic refusal").
     #[error("unknown voucher tier")]
     UnknownTier,
     /// `issued_at` is more than [`VOUCHER_FORWARD_SKEW_SECS`] in the future.
@@ -326,7 +346,7 @@ fn check_voucher_shape(payload: &RelayVoucherPayload) -> Result<(), VoucherError
 /// Mint a voucher over `payload`, signed by `key` (the software issuer). Stamps
 /// [`VOUCHER_FORMAT_VERSION`] and `issuer_key_id` (from `key` — the mint, not
 /// the caller, owns both), and refuses at the source what a well-behaved issuer
-/// never emits: an unknown `tier`, a non-65-byte `root_pub_sec1`, or a validity
+/// never emits: a `tier` that is neither PREMIUM nor BASIC, a non-65-byte `root_pub_sec1`, or a validity
 /// window that is empty/inverted or over [`VOUCHER_MAX_VALIDITY_SECS`].
 ///
 /// Timestamps are the caller's (`issued_at_unix` = the caller's now) — this
@@ -337,7 +357,7 @@ pub fn mint_voucher(
 ) -> Result<RelayVoucher, VoucherError> {
     payload.format_version = VOUCHER_FORMAT_VERSION;
     payload.issuer_key_id = key.issuer_key_id().to_vec();
-    if payload.tier != VOUCHER_TIER_PAID {
+    if !mintable_tier(payload.tier) {
         return Err(VoucherError::UnknownTier);
     }
     if !valid_pub_sec1(&payload.root_pub_sec1) {
@@ -383,7 +403,7 @@ pub fn voucher_signing_bytes(
     }
     payload.format_version = VOUCHER_FORMAT_VERSION;
     payload.issuer_key_id = issuer_key_id_of(issuer_pub_sec1).to_vec();
-    if payload.tier != VOUCHER_TIER_PAID {
+    if !mintable_tier(payload.tier) {
         return Err(VoucherError::UnknownTier);
     }
     if !valid_pub_sec1(&payload.root_pub_sec1) {
@@ -452,7 +472,7 @@ impl VerifiedVoucher {
         root_pub_hash(&self.payload.root_pub_sec1)
     }
 
-    /// The entitled tier ([`VOUCHER_TIER_PAID`]).
+    /// The entitled tier ([`VOUCHER_TIER_PREMIUM`]).
     pub fn tier(&self) -> u32 {
         self.payload.tier
     }
@@ -479,7 +499,8 @@ impl VerifiedVoucher {
 ///    verifying key ⇒ [`VoucherError::BadSignature`];
 /// 3. `root_pub_sec1` is a full 65-byte SEC1 point
 ///    ([`VoucherError::BadRootKey`]);
-/// 4. `tier` is [`VOUCHER_TIER_PAID`] ([`VoucherError::UnknownTier`]);
+/// 4. `tier` is [`VOUCHER_TIER_PREMIUM`] ([`VoucherError::UnknownTier`] —
+///    a BASIC voucher included: [`verify_basic_voucher`] is its one verifier);
 /// 5. the validity window is within [`VOUCHER_MAX_VALIDITY_SECS`]
 ///    ([`VoucherError::ValidityWindowExceedsMax`]);
 /// 6. `now` sits inside the window ([`VoucherError::NotYetValid`] /
@@ -494,6 +515,80 @@ pub fn verify_voucher(
     issuers: &[&[u8]],
     now_unix: u64,
 ) -> Result<VerifiedVoucher, VoucherError> {
+    let payload = verify_for_tier(voucher, issuers, now_unix, VOUCHER_TIER_PREMIUM)?;
+    Ok(VerifiedVoucher { payload })
+}
+
+/// The result of a successful [`verify_basic_voucher`]: a BASIC voucher's
+/// verified payload, exposed read-only. A DISTINCT type from
+/// [`VerifiedVoucher`] (ADR 0028 binding rule 13), so a PREMIUM gate that takes
+/// a `VerifiedVoucher` cannot compile against a BASIC voucher:
+///
+/// ```compile_fail,E0308
+/// // If this ever compiles, a BASIC voucher can reach a PREMIUM gate.
+/// use proxenos_mesh_cert::{VerifiedBasicVoucher, VerifiedVoucher};
+///
+/// fn premium_gate(_: &VerifiedVoucher) {}
+/// fn admit(basic: &VerifiedBasicVoucher) {
+///     premium_gate(basic);
+/// }
+/// ```
+///
+/// **No public constructor** — only [`verify_basic_voucher`] builds one (the
+/// [`VerifiedVoucher`] discipline):
+///
+/// ```compile_fail,E0451
+/// // If this ever compiles, a VerifiedBasicVoucher is no longer evidence.
+/// use proxenos_mesh_cert::{RelayVoucherPayload, VerifiedBasicVoucher};
+///
+/// let _ = VerifiedBasicVoucher { payload: RelayVoucherPayload::default() };
+/// ```
+#[derive(Debug)]
+pub struct VerifiedBasicVoucher {
+    payload: RelayVoucherPayload,
+}
+
+impl VerifiedBasicVoucher {
+    /// The FULL 65-byte SEC1 public key of the entitled mesh root.
+    pub fn root_pub_sec1(&self) -> &[u8] {
+        &self.payload.root_pub_sec1
+    }
+
+    /// The 32-byte `SHA-256(root_pub_sec1)` — the root fingerprint
+    /// ([`root_pub_hash`]).
+    pub fn root_pub_hash(&self) -> [u8; 32] {
+        root_pub_hash(&self.payload.root_pub_sec1)
+    }
+
+    /// The validity upper bound (unix seconds, exclusive).
+    pub fn expires_at_unix(&self) -> u64 {
+        self.payload.expires_at_unix
+    }
+}
+
+/// Verify a BASIC voucher: [`verify_voucher`]'s six ordered checks, with step 4
+/// admitting [`VOUCHER_TIER_BASIC`] only — a PREMIUM voucher is refused as
+/// [`VoucherError::UnknownTier`], exactly as `verify_voucher` refuses a BASIC
+/// one (ADR 0028 binding rules 13 and 14). `issuers` is the BASIC issuer set,
+/// which a free box pins and a paid box never does; the tier check is the
+/// second, independent layer.
+pub fn verify_basic_voucher(
+    voucher: &RelayVoucher,
+    issuers: &[&[u8]],
+    now_unix: u64,
+) -> Result<VerifiedBasicVoucher, VoucherError> {
+    let payload = verify_for_tier(voucher, issuers, now_unix, VOUCHER_TIER_BASIC)?;
+    Ok(VerifiedBasicVoucher { payload })
+}
+
+/// The one verifier behind [`verify_voucher`] and [`verify_basic_voucher`]: the
+/// two differ ONLY in `tier`, so no check can drift between them.
+fn verify_for_tier(
+    voucher: &RelayVoucher,
+    issuers: &[&[u8]],
+    now_unix: u64,
+    tier: u32,
+) -> Result<RelayVoucherPayload, VoucherError> {
     // 1. decode + version gate (before the signature: the crate::verify_cert
     //    lesson — under labeled signing a wrong version otherwise surfaces as a
     //    bad signature; refuse it by name).
@@ -536,7 +631,7 @@ pub fn verify_voucher(
     if !valid_pub_sec1(&payload.root_pub_sec1) {
         return Err(VoucherError::BadRootKey);
     }
-    if payload.tier != VOUCHER_TIER_PAID {
+    if payload.tier != tier {
         return Err(VoucherError::UnknownTier);
     }
     check_voucher_shape(&payload)?;
@@ -547,7 +642,7 @@ pub fn verify_voucher(
         return Err(VoucherError::Expired);
     }
 
-    Ok(VerifiedVoucher { payload })
+    Ok(payload)
 }
 
 /// Encode a voucher as a base64url-no-pad token (~220 chars) — the carriage
@@ -597,7 +692,7 @@ mod tests {
         RelayVoucherPayload {
             format_version: 0, // stamped by mint
             root_pub_sec1: root_pub(),
-            tier: VOUCHER_TIER_PAID,
+            tier: VOUCHER_TIER_PREMIUM,
             issued_at_unix: NOW - 3600,
             expires_at_unix: NOW - 3600 + 7 * 24 * 3600,
             issuer_key_id: vec![], // stamped by mint
@@ -644,7 +739,7 @@ mod tests {
         let pinned = pin(&k);
         let verified = verify_voucher(&voucher, &[pinned.as_slice()], NOW).unwrap();
         assert_eq!(verified.root_pub_sec1(), root_pub().as_slice());
-        assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+        assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
         assert_eq!(verified.expires_at_unix(), NOW - 3600 + 7 * 24 * 3600);
         // root_pub_hash IS SHA-256 over the raw 65-byte SEC1 (the app recipe).
         let mut want = [0u8; 32];
@@ -681,7 +776,7 @@ mod tests {
         let verified = verify_voucher(&resigned, &[pinned.as_slice()], NOW)
             .expect("a signature-covered unknown payload field must verify");
         assert_eq!(verified.root_pub_sec1(), root_pub().as_slice());
-        assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+        assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
         // "Semantically inert" made exact: the decode equals the known-field
         // decode, field for field.
         assert_eq!(
@@ -753,7 +848,8 @@ mod tests {
         type Mutation = fn(&mut RelayVoucherPayload, &[u8]);
         let cases: &[(&str, Mutation, VoucherError)] = &[
             ("tier zero", |p, _| p.tier = 0, VoucherError::UnknownTier),
-            ("tier unknown", |p, _| p.tier = 2, VoucherError::UnknownTier),
+            // 2 is BASIC since 2026-10-15; 3 is the first unassigned value.
+            ("tier unknown", |p, _| p.tier = 3, VoucherError::UnknownTier),
             (
                 "compressed root",
                 |p, c| p.root_pub_sec1 = c.to_vec(),
@@ -801,6 +897,134 @@ mod tests {
     }
 
     #[test]
+    fn mint_and_signing_bytes_admit_exactly_the_two_tiers() {
+        let k = issuer();
+        for tier in [0, VOUCHER_TIER_PREMIUM, VOUCHER_TIER_BASIC, 3, u32::MAX] {
+            let mut p = valid_payload();
+            p.tier = tier;
+            let known = tier == VOUCHER_TIER_PREMIUM || tier == VOUCHER_TIER_BASIC;
+            assert_eq!(
+                mint_voucher(&k, p.clone()).is_ok(),
+                known,
+                "mint tier {tier}"
+            );
+            assert_eq!(
+                voucher_signing_bytes(p, &k.public_sec1()).is_ok(),
+                known,
+                "signing bytes tier {tier}"
+            );
+        }
+    }
+
+    #[test]
+    fn basic_round_trip_and_each_verifier_admits_only_its_own_tier() {
+        let k = issuer();
+        let pinned = pin(&k);
+        let mut p = valid_payload();
+        p.tier = VOUCHER_TIER_BASIC;
+        let basic = mint_voucher(&k, p).unwrap();
+        let premium = mint_voucher(&k, valid_payload()).unwrap();
+
+        let verified = verify_basic_voucher(&basic, &[pinned.as_slice()], NOW).unwrap();
+        assert_eq!(verified.root_pub_sec1(), root_pub().as_slice());
+        assert_eq!(verified.root_pub_hash(), root_pub_hash(&root_pub()));
+        assert_eq!(verified.expires_at_unix(), NOW - 3600 + 7 * 24 * 3600);
+
+        // The same issuer pinned on both sides: the tier alone refuses.
+        assert_eq!(
+            verify_voucher(&basic, &[pinned.as_slice()], NOW).unwrap_err(),
+            VoucherError::UnknownTier
+        );
+        assert_eq!(
+            verify_basic_voucher(&premium, &[pinned.as_slice()], NOW).unwrap_err(),
+            VoucherError::UnknownTier
+        );
+    }
+
+    #[test]
+    fn basic_verify_runs_the_same_ordered_checks() {
+        // verify_basic_voucher is verify_voucher with the tier swapped: every
+        // other refusal keeps its name and its place in the order.
+        let k = issuer();
+        let pinned = pin(&k);
+        let stamped = |tier: u32| {
+            let mut p = valid_payload();
+            p.format_version = VOUCHER_FORMAT_VERSION;
+            p.issuer_key_id = k.issuer_key_id().to_vec();
+            p.tier = tier;
+            p
+        };
+        type Mutation = fn(&mut RelayVoucherPayload);
+        let cases: &[(&str, Mutation, VoucherError)] = &[
+            (
+                "future version",
+                |p| p.format_version = VOUCHER_FORMAT_VERSION + 1,
+                VoucherError::UnsupportedVersion,
+            ),
+            ("zero tier", |p| p.tier = 0, VoucherError::UnknownTier),
+            ("unassigned tier", |p| p.tier = 3, VoucherError::UnknownTier),
+            (
+                "short root",
+                |p| p.root_pub_sec1 = vec![0x04; 10],
+                VoucherError::BadRootKey,
+            ),
+            (
+                "expired",
+                |p| {
+                    p.issued_at_unix = NOW - 7200;
+                    p.expires_at_unix = NOW - 3600;
+                },
+                VoucherError::Expired,
+            ),
+            (
+                "not yet valid",
+                |p| {
+                    p.issued_at_unix = NOW + VOUCHER_FORWARD_SKEW_SECS + 1;
+                    p.expires_at_unix = NOW + 7200;
+                },
+                VoucherError::NotYetValid,
+            ),
+            (
+                "over-max window",
+                |p| p.expires_at_unix = p.issued_at_unix + VOUCHER_MAX_VALIDITY_SECS + 1,
+                VoucherError::ValidityWindowExceedsMax,
+            ),
+            (
+                // tier precedes expiry, as in ordering_tier_gate_precedes_expiry
+                "premium and expired",
+                |p| {
+                    p.tier = VOUCHER_TIER_PREMIUM;
+                    p.issued_at_unix = NOW - 7200;
+                    p.expires_at_unix = NOW - 3600;
+                },
+                VoucherError::UnknownTier,
+            ),
+        ];
+        for (name, mutate, expected) in cases {
+            let mut p = stamped(VOUCHER_TIER_BASIC);
+            mutate(&mut p);
+            let v = sign_raw_voucher(&k, &p);
+            assert_eq!(
+                verify_basic_voucher(&v, &[pinned.as_slice()], NOW).unwrap_err(),
+                *expected,
+                "basic case {name:?}"
+            );
+        }
+        // Issuer selection: no pin, then a prefix-matching wrong key.
+        let v = sign_raw_voucher(&k, &stamped(VOUCHER_TIER_BASIC));
+        assert_eq!(
+            verify_basic_voucher(&v, &[], NOW).unwrap_err(),
+            VoucherError::UnknownIssuer
+        );
+        let other = VoucherIssuerKey::from_seed(&[0x22u8; 32]).unwrap();
+        let forged = sign_raw_voucher(&other, &stamped(VOUCHER_TIER_BASIC));
+        assert_eq!(
+            verify_basic_voucher(&forged, &[pinned.as_slice()], NOW).unwrap_err(),
+            VoucherError::BadSignature
+        );
+    }
+
+    #[test]
     fn verify_refusal_matrix() {
         let k = issuer();
         let pinned = pin(&k);
@@ -823,7 +1047,26 @@ mod tests {
                 |p, _| p.format_version = VOUCHER_FORMAT_VERSION + 1,
                 VoucherError::UnsupportedVersion,
             ),
-            ("unknown tier", |p, _| p.tier = 2, VoucherError::UnknownTier),
+            // BASIC at the PREMIUM verifier: the deliberate pin that a BASIC
+            // voucher never passes `verify_voucher` (binding rule 13).
+            (
+                "BASIC tier",
+                |p, _| p.tier = VOUCHER_TIER_BASIC,
+                VoucherError::UnknownTier,
+            ),
+            // Non-zero values no tier names: the first unassigned one and the
+            // top of the range, so a gate that lists the tiers it refuses
+            // (`== BASIC || == 0`) rather than the one it admits goes red.
+            (
+                "unassigned tier",
+                |p, _| p.tier = 3,
+                VoucherError::UnknownTier,
+            ),
+            (
+                "max tier",
+                |p, _| p.tier = u32::MAX,
+                VoucherError::UnknownTier,
+            ),
             // The proto3-default tier: an omitted field decodes as 0, and the
             // refusal rests on a single `!=` no generated mutant can regress
             // into an ordering — pinned deterministically here.
@@ -991,13 +1234,13 @@ mod tests {
 
     #[test]
     fn ordering_tier_gate_precedes_expiry() {
-        // An expired AND unknown-tier voucher returns UnknownTier (tier is
-        // checked before the expiry window).
+        // An expired BASIC voucher at the PREMIUM verifier returns
+        // UnknownTier (tier is checked before the expiry window).
         let k = issuer();
         let mut p = valid_payload();
         p.format_version = VOUCHER_FORMAT_VERSION;
         p.issuer_key_id = k.issuer_key_id().to_vec();
-        p.tier = 2;
+        p.tier = VOUCHER_TIER_BASIC;
         p.issued_at_unix = NOW - 7200;
         p.expires_at_unix = NOW - 3600; // expired
         let voucher = sign_raw_voucher(&k, &p);

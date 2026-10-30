@@ -1,4 +1,4 @@
-# future/0240 — The advisories lane scans two of nine lockfiles
+# future/0240 — The advisories lane scans two of twelve lockfiles
 
 > **Status:** Open
 > **Kind:** limitation
@@ -16,8 +16,9 @@ Filed by release-readiness T9 (2026-10-12).
 ## The gap
 
 `advisories.yml` runs `cargo deny check advisories` on the root and `ee/`
-workspaces. Nine `Cargo.lock` files are tracked. The other seven get no
-cargo-deny check from any lane:
+workspaces. Nine `Cargo.lock` files were tracked at filing, and twelve are now
+(see the update below). At filing, the other seven got no cargo-deny check
+from any lane:
 
 - `ios/mesh-cert-ffi` ships in the iOS app. It is the one shipped graph the
   lane misses (Dependabot alerts still reach it; see below).
@@ -60,9 +61,31 @@ Command per lock: `cargo deny --manifest-path <dir>/Cargo.toml check
 --config <minimal.toml> advisories`. The `--config` flag belongs to the
 `check` subcommand; placed before it, cargo-deny refuses the argument.
 
+## Update (2026-10-30): twelve lockfiles
+
+The trigger "a new tracked `Cargo.lock`" fired three times since filing, so
+twelve are tracked and ten get no cargo-deny run. The three new ones:
+
+- `spikes/piv-approval` (gortyn/7.0, 2026-10-13), a spike;
+- `macos/proxenos-factor-ffi` (gortyn/7.2b, 2026-10-14), a C-interface shim
+  with its own workspace;
+- `crates/proxenos-mesh-cert/fuzz` (release-readiness T8.4), test-only, in
+  the same Dependabot entry as the broker's fuzz package (grouped security
+  PRs).
+
+A one-off check of the mesh-cert fuzz lock (cargo-deny 0.19.8, advisory-db
+`2295466c`, the minimal config above) reported RUSTSEC-2026-0387
+(`crypto-bigint` 0.5.5). The root lock carries the same release, so the
+advisory belongs to the shipped graph, not to this item: it has its own
+release-readiness item (opened 2026-10-30 at the operator's request), which
+holds its disposition.
+
 ## What a fix looks like
 
 Add `ios/mesh-cert-ffi` to the lane (it needs the iOS targets in its graph,
-not the root `[graph].targets` list). Decide whether the test-only and spike
-locks are worth a check at all, and write the answer next to the lockfile
-lists, so the next tracked lockfile gets a decision instead of silence.
+not the root `[graph].targets` list). Decide the same for
+`macos/proxenos-factor-ffi`, the other shipped shim. Decide whether the
+test-only locks (both fuzz packages, the seccomp-probe fixture) and the spike
+locks (`spikes/context-delta`, `spikes/iroh-mesh`, `spikes/piv-approval`) are
+worth a check at all, and write the answer next to the lockfile lists, so the
+next tracked lockfile gets a decision instead of silence.

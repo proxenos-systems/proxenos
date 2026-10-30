@@ -13,9 +13,9 @@
 
 **[05](./05-nothing-in-repo-holds-a-relay-to-its-clock-contract.md)** Nothing in the repo holds a relay to its clock contract — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t8/06: unfiled -->
+**[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t8/07: unfiled -->
+**[07](./07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md)** The mesh-cert fuzz seeds predate the odin run's coverage — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t8/08: unfiled -->
 

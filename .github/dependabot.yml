@@ -83,6 +83,9 @@ updates:
   #   its crate directory. It builds proxenos-grants, so a url/IDNA-stack bump
   #   here stays red (check-lockfiles.sh's IDNA_STACK) until the root lock
   #   takes the same bump by hand; that red is the intended refusal.
+  # - the mesh-cert fuzz package (release-readiness T8.4): the same fuzz
+  #   lane replays its seeds, and its change filter covers
+  #   crates/proxenos-mesh-cert, so a bad bump shows up red on the PR.
   # - the seccomp-probe fixture: the linux job builds it and runs the probe
   #   tests with PROXENOS_REQUIRE_SECCOMP_PROBE set, so a bump that breaks
   #   the build fails the PR instead of turning those tests into skips.
@@ -96,6 +99,7 @@ updates:
   - package-ecosystem: "cargo"
     directories:
       - "/ee"
+      - "/crates/proxenos-mesh-cert/fuzz"
       - "/crates/proxenos-ssh-agent-broker/fuzz"
       - "/crates/proxenos-sandbox/tests/fixtures/seccomp-probe"
       - "/macos/proxenos-factor-ffi"

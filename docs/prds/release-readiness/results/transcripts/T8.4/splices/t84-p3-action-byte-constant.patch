@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-mesh-cert/src/relay_registration.rs b/crates/proxenos-mesh-cert/src/relay_registration.rs
+index 80e56ff4..be070a1e 100644
+--- a/crates/proxenos-mesh-cert/src/relay_registration.rs
++++ b/crates/proxenos-mesh-cert/src/relay_registration.rs
+@@ -118,7 +118,8 @@ pub fn relay_registration_signing_bytes(
+         return Err(RelayRegistrationError::BadRootKey);
+     }
+     let mut body = Vec::with_capacity(1 + RELAY_REGISTRATION_NONCE_LEN + 65);
+-    body.push(action.as_byte());
++    let _ = action;
++    body.push(1);
+     body.extend_from_slice(nonce);
+     body.extend_from_slice(root_pub_sec1);
+     Ok(crate::labeled(RELAY_REGISTRATION_DOMAIN_LABEL, &body))
