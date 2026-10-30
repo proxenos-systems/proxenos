@@ -1,8 +1,9 @@
 # owed/release-readiness/t1/02 — Does mjolnir's seat runner survive the task stop?
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** design-input
 > **Owed-because:** second-opinion
 > **Filed:** 2026-10-29 — PR #764's final delta (run 40439204121, finding 1), ruled into a measurement by the operator; rr-reroot-runbook-2 builder
+> **Fixed:** 233c2a80, c6cc14e1 (2026-10-29) — measured on mjolnir's live seat on the operator's words (`../../results/transcripts/T1-02/`): the runner SURVIVES `Stop-ScheduledTask` (only the task's conhost ends; the runner, its cmd and proxd live on, so the seat never left the mesh), and a later `Start-ScheduledTask` adds a second runner, which retried proxd every 10 s, exit 1; the re-root runbook's §3 row (UNMEASURED replaced) and §8 step 2, and the PRD's W3 stop line, now stop the runner by its command line BEFORE proxd and confirm one runner after the start; gortyn/8.5's own stop showed the same shape (its old runner started proxd again 10 s after the kill, `05-log.txt`), so the M8.5 record's "the seat stays down after an ABORT" is corrected in place with a dated tag (the operator's call, 2026-10-29), and future/0255 gains a dated note; deviations: the two-runner cleanup ran on the operator's own words with the kickoff's final task start dropped (the task was already Running under the second runner), what ended M8.5's old runner after 22:15:51.88Z is not recorded, the second runner's exit-1 cause (presumably the held `daemon.lock`) was not read, and saga's runner, the same shape, is still unmeasured (W2 stops it with its own `stop-seat.ps1`); no pin: this is a manual procedure, and the measurement is its evidence.
 
 ## The gap
 
