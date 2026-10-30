@@ -15,10 +15,14 @@
 //! (nothing survives daemon restart), session-scoped visibility
 //! (another session's job id reads as absent — the opacity rule), and
 //! entries drop at session close: a running launch is stopped as the sync
-//! door's exec is (its setup command or ready wait ends; its create runs to
-//! its end), and the capability engine refuses any grant it would still
-//! mint for the closed session (`owed/release-readiness/t13/11`), so an
-//! unreachable result is coherent, not a leak.
+//! door's launch is (it stops before its first pre-issue, minting nothing,
+//! or before its create, revoking what it minted, or its setup command or
+//! ready wait ends; a prepared harness folder stays, as after a create
+//! refusal, and a create already under way runs to its end,
+//! `owed/release-readiness/t13/22`), and the capability engine refuses any
+//! grant it would still mint for the closed session
+//! (`owed/release-readiness/t13/11`), so an unreachable result is coherent,
+//! not a leak.
 
 use proxenos_sandbox::{ExecStop, ExecStopCause};
 use proxenos_types::{JobId, SessionId};

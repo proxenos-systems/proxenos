@@ -227,6 +227,18 @@ pub enum RecipeLaunchError {
     #[error("sandbox error during setup exec: {0}")]
     Sandbox(#[from] SandboxError),
 
+    /// The launch's caller went away (its client disconnected, or the daemon
+    /// began shutting down) before the launch minted its pre-issues or before
+    /// it began the create (`owed/release-readiness/t13/22`). Either stop
+    /// leaves what a create refusal leaves: a prepared harness folder or image
+    /// directory stays on disk. A stop before the pre-issues minted nothing; a
+    /// stop before the create revoked the pre-issues first, and any credential
+    /// handle rows stay, disarmed because each use re-validates its revoked
+    /// capability. A create already under way is never interrupted; it runs to
+    /// its end.
+    #[error("recipe launch stopped: its caller is gone")]
+    Stopped,
+
     /// The `recipe.launched` audit append failed AFTER full provisioning
     /// — the sandbox is up; do not blindly retry the launch.
     #[error("recipe.launched audit append failed (the launch itself succeeded): {0}")]
@@ -260,8 +272,12 @@ pub async fn recipe_launch(
 /// setup command ([`SandboxRegistry::exec_in_until`]; one
 /// `sandbox.exec_failed` names the cause) or the wait for the sandbox to
 /// become ready (no row: no command started, so there is no
-/// `sandbox.exec_started` to close). It never interrupts the create, which
-/// runs to its end either way.
+/// `sandbox.exec_started` to close). The stop is checked at two more points,
+/// just before the first pre-issue and just before the create; a stop fired
+/// by then ends the launch there with [`RecipeLaunchError::Stopped`]
+/// (`owed/release-readiness/t13/22`; the pre-issues revoked first in the
+/// second case). It never interrupts the create, which runs to its end
+/// either way.
 pub async fn recipe_launch_until(
     kernel: &Kernel,
     user_id: UserId,
@@ -425,6 +441,14 @@ pub async fn recipe_launch_until(
             }
         )
     });
+    // A caller already gone gets nothing minted (t13/22). Any harness folder
+    // or image directory prepared above stays, as a create refusal leaves
+    // it. The stop marks itself as what ended the launch, as the ready wait's
+    // does, so the sync door's shutdown arm answers it.
+    if stop.is_stopped() {
+        stop.mark_ended();
+        return Err(RecipeLaunchError::Stopped);
+    }
     let lifecycle = kernel
         .capabilities
         .issue(
@@ -605,6 +629,14 @@ pub async fn recipe_launch_until(
     }
 
     // ---- create (the shared gate validates the two pre-issues) ----------
+    // Nor does a caller gone during the pre-issues start a create no one will
+    // hold (t13/22): its pre-issues are revoked first, as a failed create's are
+    // (with their own reason).
+    if stop.is_stopped() {
+        revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CALLER_GONE).await;
+        stop.mark_ended();
+        return Err(RecipeLaunchError::Stopped);
+    }
     let lifecycle_id_str = lifecycle.id.0.to_string();
     let network_policy_id_str = network_policy.id.0.to_string();
     let sandbox = match create_sandbox_in_process(
@@ -625,11 +657,13 @@ pub async fn recipe_launch_until(
         // it unheld here: B-lite cannot name a holder it was never told of
         // (`future/0250` carries the durable lease that would).
         Ok(Err(refusal)) => {
-            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
+                .await;
             return Err(RecipeLaunchError::Create(refusal));
         }
         Err(e) => {
-            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
+                .await;
             return Err(e.into());
         }
     };
@@ -979,33 +1013,40 @@ async fn blocking<T: Send + 'static>(
         })
 }
 
-/// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;
-/// the module docs). Best effort: a revocation that fails is logged and the
-/// rest still run, and the create's own error is what the caller gets. The
-/// engine commits a revocation before it appends `capability.revoked`, so a
-/// failed call may have revoked the capability without its row; one it did
-/// not revoke is still session-bound, and session close revokes it.
+/// The `capability.revoked` reason for a failed create's pre-issues.
+const REVOKE_REASON_CREATE_FAILED: &str = "recipe_launch: the sandbox create failed";
+
+/// The `capability.revoked` reason for a stopped launch's pre-issues
+/// (`owed/release-readiness/t13/22`): its caller went away before the create.
+const REVOKE_REASON_CALLER_GONE: &str = "recipe_launch: its caller is gone";
+
+/// Revoke a launch's pre-issues when it ends before holding a sandbox: a
+/// failed create (the gortyn/5.3 security review's U2; the module docs), or a
+/// stop before the create (t13/22). `reason` says which. Best effort: a
+/// revocation that fails is logged and the rest still run, and the launch's
+/// own error is what the caller gets. The engine commits a revocation before
+/// it appends `capability.revoked`, so a failed call may have revoked the
+/// capability without its row; one it did not revoke is still session-bound,
+/// and session close revokes it.
 async fn revoke_after_failed_create(
     kernel: &Kernel,
     preissued: &[CapabilityId],
     session_id: SessionId,
+    reason: &'static str,
 ) {
     for &id in preissued {
         if let Err(e) = kernel
             .capabilities
-            .revoke(
-                id,
-                "recipe_launch: the sandbox create failed".into(),
-                session_id,
-            )
+            .revoke(id, reason.into(), session_id)
             .await
         {
             tracing::warn!(
                 capability_id = %id.0,
                 error = %e,
-                "recipe_launch: revoking a failed create's pre-issued capability returned an \
-                 error; it may be revoked without its capability.revoked row, or still live \
-                 until its session closes"
+                reason,
+                "recipe_launch: revoking a pre-issued capability returned an error; it may \
+                 be revoked without its capability.revoked row, or still live until its \
+                 session closes"
             );
         }
     }
