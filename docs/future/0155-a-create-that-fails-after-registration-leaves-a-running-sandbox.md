@@ -5,10 +5,10 @@
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux and Firecracker
-> arms are fixed (T7a, 2026-10-12; see the as-built at the end). Still open, owner the
-> release-readiness coordinator: the AVF (`native_macos_vm.rs`) and HCS
-> (`native_windows_vm.rs`) arms, which append `sandbox.created` with `?` after spawning the
-> supervisor and registering egress. Residuals of the fixed arms: a rollback that closes the
+> arms are fixed (T7a, 2026-10-12), and the AVF arm (release-readiness T13, 2026-10-29); see
+> the as-builts at the end. Still open, owner the release-readiness coordinator: the HCS
+> (`native_windows_vm.rs`) arm's pin and forfeit (its rollback shipped with #701,
+> `8dcdca26`). Residuals of the fixed arms: a rollback that closes the
 > row itself leaves no audit trace (no audit change, ruled 2026-10-12; it reopens on
 > future/0087's triggers: the first multi-user seat, or any audit consumer outside the
 > operator's seats), while one the
@@ -86,3 +86,41 @@ Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 container on odin). Both use an `AuditLog` that refuses only
 `sandbox.created`. Proved to discriminate on odin by hand splice: the rollback
 call dropped ⇒ each red.
+
+## As-built: AVF (release-readiness T13, 2026-10-29)
+
+`destroy()`'s gated close moved into `NativeMacOsVmBackend::close_vm_with`
+(the T7a shape; `destroy()` calls it with the production `stop_vm_async`, then
+appends `sandbox.destroyed` as before). `create`'s bare `?` became
+`roll_back_failed_append` (arbiter-relayed operator ruling
+rr-audit-attribution-2, 2026-10-29). Before any stop it unregisters the egress
+policy and forfeits the pending handshake, then runs that close and returns
+the original audit error, appending nothing.
+
+This tier holds four pending maps per sandbox, and the forfeit drops all four:
+the nonce, credentials, client files and notices. All three post-hello
+deliveries are forfeited with the nonce; the container tier holds only the
+first two.
+
+How the stop maps:
+- **An observed stop:** the row closes `Killed { 9 }`, and the entry, the
+  supervisor and the accept loops go.
+- **A failed or timed-out `stop()`:** this is not an observation, so it claims
+  nothing. The row and entry stay ACTIVE for the supervisor, the wall clock
+  and destroy, and the caller's error says the sandbox may still be running.
+  Egress is already unregistered and the handshake forfeited. The VM's
+  inference and agent accept loops stay up until one of the supervisor, the
+  wall clock or destroy observes the stop.
+
+The T7a residuals carry over unchanged: no audit trace for a rollback that
+closes the row, and a `sandbox.unexpected_termination` with no
+`sandbox.created` when the supervisor wins or later observes an Unconfirmed
+one.
+
+Pinned live (`PROXENOS_LIVE_AVF_TESTS`, a signed test binary) in
+`native_macos_vm::tests`:
+- `a_failed_created_append_stops_the_vm_and_releases_its_egress`: `create` with
+  an audit log refusing only `sandbox.created`, against a real VM;
+- `the_create_rollback_forfeits_the_handshake_before_its_stop`: the stop seam
+  records the four maps at the stop;
+- `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
