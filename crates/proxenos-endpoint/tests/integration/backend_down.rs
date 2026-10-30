@@ -294,15 +294,24 @@ async fn a_down_model_that_still_resolves_through_a_gated_pool_answers_503() {
 struct Peer {
     h: Harness,
     backend: BackendInstanceId,
+    device_uuid: &'static str,
 }
 
 impl Peer {
     async fn new() -> Self {
+        Self::new_as(PEER).await
+    }
+
+    async fn new_as(device_uuid: &'static str) -> Self {
         let h = Harness::new().await;
         let backend = h
             .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
             .await;
-        Self { h, backend }
+        Self {
+            h,
+            backend,
+            device_uuid,
+        }
     }
 
     async fn pull_into(&self, fleet: &FleetView) {
@@ -331,7 +340,13 @@ impl Peer {
             views.iter_mut().for_each(|v| v.id = id);
             pools.iter_mut().for_each(|p| p.backend_instance = id);
         }
-        fleet.ingest(PEER, views, pools, Some(5), time::OffsetDateTime::now_utc());
+        fleet.ingest(
+            self.device_uuid,
+            views,
+            pools,
+            Some(5),
+            time::OffsetDateTime::now_utc(),
+        );
     }
 }
 
@@ -514,5 +529,35 @@ async fn an_asleep_peer_alone_still_answers_the_peer_unreachable_503() {
         message(true, &body).contains("is served only by mesh peer"),
         "{body}"
     );
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_asleep_peers_503_is_not_replaced_by_another_asleep_peers() {
+    // The model resolves through peer A's routable pool (A asleep: the
+    // peer-unreachable 503 naming A). Peer B's backend went down before B fell
+    // asleep too, so the down set holds B, absent. That answer carries no
+    // Retry-After, so it must not replace the one the engine explained.
+    const PEER_B: &str = "b20d7c55-3e1a-4f6b-8c9d-0a1b2c3d4e5f";
+    let a = Peer::new().await;
+    let b = Peer::new_as(PEER_B).await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    a.pull_into(&fleet).await;
+    b.pull_into(&fleet).await;
+    mark_down(&b.h, &b.backend).await;
+    b.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::new());
+
+    let h = Harness::new().await;
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, MODEL).await;
+    assert_eq!((status, retry_after), (503, None), "{body}");
+    let msg = message(true, &body);
+    assert!(
+        msg.contains("(6f1c2a9e)"),
+        "names A, whose pool resolved it: {msg}"
+    );
+    assert!(!msg.contains("(b20d7c55)"), "does not swap in B: {msg}");
+    assert_eq!(outcomes(&h).await, ["no_eligible"]);
     s.stop().await;
 }
