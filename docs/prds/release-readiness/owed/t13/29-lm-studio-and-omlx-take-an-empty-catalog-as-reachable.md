@@ -1,0 +1,44 @@
+# owed/release-readiness/t13/29 — LM Studio and oMLX take an empty catalog as a reachable probe with no pools
+
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** moderate
+> **Owed-because:** cost
+> **Filed:** 2026-10-29 — rr-endpoint-503 (future/0194). The plan's adversarial reader found it; the PR's first local review round dropped its fix (arbiter ruling, provisional while the operator was away); number reserved by proxenos-cf
+
+## The gap
+
+Both adapters parse their model list with `#[serde(default)]`:
+- `ModelsResponse.models` in `crates/proxenos-backends/src/lmstudio.rs`;
+- `ModelsStatus.models` in `crates/proxenos-backends/src/mlx.rs`, read after `/health`
+  passes.
+
+So ANY 200 JSON body (`{}`, or `{"models":[]}`) parses to a reachable probe with zero pools.
+`reconcile_one_backend`'s reachable path then removes every pool the probe did not name, which
+here is all of them. invariants.md's destructive-empty rule (the bullet at `:2333`) says the
+guard lives in the adapter. vLLM and llama.cpp `Err` on an empty list; these two do not.
+`:2370` says LM Studio honours the rule, but only a non-success status or an unparseable body
+errs.
+
+Why it matters for future/0194: the fix there answers 503 + `Retry-After` while a backend's
+rows survive a down probe. If either engine answers 200-empty while it restarts or warms up, the
+rows are deleted. The local check then finds nothing and answers 404 for the rest of that
+outage, and the next pull drops a peer requester's down entry too. **Whether either engine
+really answers empty during a restart is UNMEASURED**; the gap is read from the code.
+
+## Bounds
+
+- It predates future/0194's fix: a 200-empty answer has always removed the pools, and the next
+  healthy probe upserts them again.
+- A user who really deletes every model gets the right answer today: pools removed, 404.
+
+## Candidate fixes (unverified)
+
+- Both adapters `Err` on an empty RAW list, as vLLM and llama.cpp do. This was C4 of
+  rr-endpoint-503, dropped from its PR, with a 4-row table pin; the patch is kept in that
+  session's report. Its cost: combined with future/0194's 503, "the user deleted every model"
+  answers 503 "restarting; retry shortly" until the backend is removed. That is a loosening,
+  the operator's call (option (a) in ruling rr-endpoint-503-4).
+- Or make the reconcile tell a clean down from a FAULT, and let the endpoint's backend-down
+  check skip a faulted backend. That is a registry and schema change.
+- Whichever lands, correct invariants.md `:2370`'s LM Studio claim to the code.

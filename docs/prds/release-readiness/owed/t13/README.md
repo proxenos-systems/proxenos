@@ -59,7 +59,7 @@
 
 <!-- owed/release-readiness/t13/28: unfiled -->
 
-<!-- owed/release-readiness/t13/29: unfiled -->
+**[29](./29-lm-studio-and-omlx-take-an-empty-catalog-as-reachable.md)** LM Studio and oMLX take an empty catalog as a reachable probe with no pools — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t13/30: unfiled -->
 
