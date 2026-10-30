@@ -69,4 +69,7 @@ remaining rows of the cascade are still appended, and the first error is
 returned. Pinned by `a_failed_row_does_not_skip_the_rest_of_the_cascade`.
 
 Residual: a revocation is unrecorded only under an audit-store fault, and the
-ERROR log names it. No repair path re-appends a lost row.
+ERROR log names it. No repair path re-appends a lost row. A session close's
+failed walk moves the revocation generation before the mark, by
+owed/release-readiness/t13/04's pinned order: a spurious re-check, never a
+missed one.

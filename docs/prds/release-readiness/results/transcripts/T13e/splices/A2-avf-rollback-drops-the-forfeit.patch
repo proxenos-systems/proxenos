@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
-index 30b7f78e..73c5657e 100644
+index 9815ddf4..ffa2a8ae 100644
 --- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
 +++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
-@@ -1600,6 +1600,7 @@ impl NativeMacOsVmBackend {
+@@ -1598,6 +1598,7 @@ impl NativeMacOsVmBackend {
      /// (credentials, client files, notices), so none is sent (the #773
      /// shape; this tier holds all four, where the container tier holds the
      /// first two). A hello that took the nonce first keeps its channel.

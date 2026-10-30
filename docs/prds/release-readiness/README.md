@@ -2948,7 +2948,8 @@ records what shipped and the evidence.)*
     given the forfeit (nonce and credentials, the two maps HCS fills) before
     `close_uvm`. On both tiers an unconfirmed stop now says the sandbox may
     still be running. 8319ba75 makes the live AVF pins fail, not skip, when
-    opted in but unable to run.
+    opted in but unable to run. 5b750ef4 (the pre-push review round)
+    narrows AVF destroy's unconfirmed WARN to the stop's own error.
   - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
     both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
     (arbiter): the Resolved status waits for these proofs.
@@ -2962,20 +2963,22 @@ records what shipped and the evidence.)*
       `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`.
     - Splices, authored and judged by a non-author verifier; panoptest
       0.5.0 on both boxes:
-      - splice A1 (`fb582b0b81253f08`) at 8319ba75: discriminate
-        `20261030-045009Z-46082-000000` MET, 1 selected / 1 failed;
-      - splice A2 (`1be81c68040543d2`) at 8319ba75: discriminate
-        `20261030-045031Z-48232-000000` MET, 1 selected / 1 failed;
-      - AVF control `20261030-045052Z-50900-000000` VIOLATED, 2 passed.
-        Earlier AVF runs at 7879c629 are superseded, because a pin could
-        then pass by skipping;
+      - splice A1 (`62f137889d8036a5`) at 5b750ef4: discriminate
+        `20261030-050929Z-91552-000000` MET, 1 selected / 1 failed;
+      - splice A2 (`5d862c1c3de51fea`) at 5b750ef4: discriminate
+        `20261030-050951Z-93001-000000` MET, 1 selected / 1 failed;
+      - AVF control `20261030-051011Z-94244-000000` VIOLATED, 2 passed.
+        Earlier AVF runs are superseded: those at 7879c629 because a pin
+        could then pass by skipping, those at 8319ba75 because 5b750ef4
+        changed `close_vm_with`;
       - splice H1 (`919c7ad0228f67a6`) at 3b263c78 (mjolnir,
         `discriminate-package`, proxenos-sandbox): discriminate
         `20261030-043742Z-33164-000000` MET, 1 selected / 1 failed;
       - splice H2 (`30f3bc0818fa9252`) at 3b263c78: discriminate
         `20261030-043808Z-16852-000000` MET, 1 selected / 1 failed;
       - mjolnir control `20261030-043820Z-7132-000000` VIOLATED, 2 passed.
-        `native_windows_vm.rs` is byte-identical from 3b263c78 to 8319ba75.
+        `native_windows_vm.rs` differs after 3b263c78 only in doc comments
+        (5b750ef4).
     - A1 drops the rollback, A2 and H2 the forfeit, H1 the `close_uvm`.
   - **Residuals.** An unconfirmed stop leaves the row and entry ACTIVE, with
     egress unregistered and the handshake forfeited:
@@ -3021,7 +3024,9 @@ records what shipped and the evidence.)*
     - the IPC door's row, in `capability_lifecycle_through_ipc` (daemon e2e;
       no splice).
   - **Residuals.** A revocation is unrecorded only under an audit-store
-    fault, and the ERROR log names it; no repair path re-appends it. Not yet
+    fault, and the ERROR log names it; no repair path re-appends it. A
+    session close's failed walk moves the revocation generation before the
+    mark, by t13/04's pinned order: a spurious re-check, never a missed one. Not yet
     landed: the invariants.md:2510 / harness-recipes.md:313 rewording ("the
     rows are unattributed"), which waits on the operator's words and on
     their confirmation of -7. Status stays Open until then.
