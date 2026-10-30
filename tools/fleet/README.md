@@ -44,7 +44,9 @@ delete `tools/fleet/` and nothing else breaks.
    # PROXENOS_GATE_NO_PCSC=1 to have gate.sh skip both crates by name.
    export PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'
    # Mutation sweeps: cargo-mutants reads this natively. Size it to the box —
-   # 8 on odin (32 cores / 30 GiB; a 1-job sweep left it idle).
+   # 8 on odin (32 threads / 60 GiB, 26 GiB available with a vLLM unit up,
+   # measured 2026-10-29; a 1-job sweep left it idle). Some crates need 1:
+   # the `testing` skill's diff-scoped sweep.
    export CARGO_MUTANTS_JOBS=8
    # The gate's app tier, in the app lanes' CI container — see
    # "The app tier on an atomic box" below.
@@ -59,9 +61,9 @@ delete `tools/fleet/` and nothing else breaks.
    copies land on disk, not the 16 GiB `/tmp` tmpfs (measured 2026-09-17: 8 jobs
    ≈ 4.7 GiB of copies; the tmpfs is what the sandbox crate's image hatch
    exhausted at byzantion/8.5). A sweep is a gate-class job: run it under
-   `fleet-lock.sh`, never beside another gate. `panoptest` is not installed on
-   odin today — the suite's exact `cargo mutants … --test-tool=nextest` line by
-   hand is the same instrument; read `mutants.out/{missed,timeout,unviable}.txt`.
+   `fleet-lock.sh`, never beside another gate. `panoptest` is installed on odin
+   in the user area (`~/.cargo/bin`, 0.5.0 from 2026-10-29, kept at mac-dev's
+   version); the `testing` skill's "Discrimination proofs" has the odin steps.
 
 4. **GNU rsync on the Mac.** `brew install rsync` — macOS ships BSD `openrsync`,
    which mishandles the `--filter=':- .gitignore'` rule. `remote-gate` auto-prefers

@@ -375,9 +375,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
-- Mutant-shaped discrimination proofs run via `panoptest check integrity-file`;
-  semantic mutations no generator emits stay hand-spliced, observed through
-  the `discriminate` suite.
+- A discrimination proof is a panoptest run, cited by run id and counts: a hand
+  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
+  a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
+  nothing: zero-selected must read as an instrument error (`testing` skill).
 - **Show the commit message for review before running `git commit`**; bodies
   are verbose (what changed, tests, deps, deviations).
 - **Draft commit messages on a local model by default**: the `local-draft`

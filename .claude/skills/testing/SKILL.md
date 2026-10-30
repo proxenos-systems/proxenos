@@ -113,7 +113,7 @@ cargo-mutants on PATH.
 ```
 panoptest list                                          # suites + gates
 panoptest check verify                                  # warm-up + workspace tests
-panoptest check integrity-file --param file=crates/x/src/y.rs
+panoptest check integrity-file --param file=crates/x/src/y.rs   # a whole-file sweep, not a per-splice proof
 panoptest check integrity-crate --param package=proxenos-grants
 panoptest run mutants-binary --param package=proxenos-grants --param binary=integration
 panoptest run discriminate --param filter='test(some_test)'   # expects a FAILING test
@@ -177,6 +177,126 @@ suite's: cargo-mutants reads `CARGO_MUTANTS_JOBS`, and each devbox's
 (`.claude/worktrees/<name>`). Running `panoptest` from a worktree whose branch
 predates `panoptest.toml` binds to the MAIN checkout's registry and runs cargo
 there. Check `panoptest list` names the suites you expect before trusting a run.
+
+## Discrimination proofs (what a close text cites)
+
+A pin "proved to discriminate" is proved by a panoptest run, cited by its run
+id. Prose ("S7 red on odin") is not a proof: a filter that selects nothing
+fails like a real red, and only the run record tells them apart
+(`docs/future/0072` (b)). panoptest reads zero selected as
+`instrument_error (zero_selected)`, exit 4 (measured 2026-10-29 on the mac-dev
+junit path, odin's junit path and an ssh wrapper's Summary-line path). The rule
+applies to proofs made from 2026-10-29 on. Earlier close texts stand as
+recorded, with their recorded deviations (W46, M8.x-pins); a later diff that
+touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
+touched`), and a splice re-verification cites a run id.
+
+- **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
+  worktree: make the edit, `git diff -- <path> > <patch>`, restore with
+  `git apply -R <patch>`. Re-apply it with `git apply` IN THE WORKTREE (at
+  the head under proof), then check it landed as made: `git diff -- <path> |
+  cmp -s - <patch>`, and stop if it differs. `git apply` refuses a patch whose
+  context no longer matches, but applies at an OFFSET when the context
+  matches elsewhere, exit 0; the `cmp` fails on that (measured 2026-10-29:
+  "Hunk #1 succeeded at 8 (offset 3 lines)", and the index line and hunk
+  header differed) and on any patch not made against the current file. Note
+  the spliced file's sha256 there, then `git apply -R` before syncing: on odin
+  or mjolnir, whose trees have no `.git` (so `git diff` cannot run), the box
+  applies the patch to the unspliced head, and the file's sha256 after `git
+  apply` must equal the local one, compared case-insensitively (`Get-FileHash`
+  prints uppercase hex: mjolnir's `C1FC6DA5…` was the local `c1fc6da5…`,
+  2026-10-29), else stop. On the box too, reverse it (`git apply -R`) before
+  the next splice or the control, and check the file's sha256 is the
+  unspliced one again: one splice in the tree at a time. Never re-splice with
+  `perl -0pi`, `sed` or `str.replace`: on a moved anchor they leave the file
+  unchanged and exit 0 (`docs/future/0072` (a)). Reverse the patch on every
+  exit path (a `trap`).
+- **One `discriminate` run per splice:** `panoptest run discriminate --root
+  "$PWD" --param filter='<filterset>'`, read MET with ≥ 1 selected and ≥ 1
+  failed. Name the pin by an anchored regex (`test(/(^|::)<name>$/)`; a bare
+  `<name>$` also selects a `…_<name>` sibling, whose failure would read MET) or
+  by its full path (`test(=<module>::tests::<name>)`). A feature-gated
+  crate's pin takes `discriminate-package`. Name the failing test
+  from `panoptest output`, not `verdict.violations`.
+- **One control per batch:** the union of the batch's filters on the unspliced
+  head, read VIOLATED with every selected test passed.
+- **`--root` is an absolute path.** panoptest 0.5.0 builds nextest's
+  `--tool-config-file` from it and nextest refuses a relative one, so every
+  nextest suite reads `instrument_error (unparseable_output)`.
+- **Linux-only pins run on odin** (the privileged sandbox tests cfg out on macOS
+  and false-pass there), with odin's panoptest (a user-area `cargo install`,
+  kept at mac-dev's version) inside `tools/fleet/fleet-lock.sh`, in your own
+  `~/fleet/proxenos-<tab>` tree. **Windows-only pins run on mjolnir** (its
+  panoptest is a user-area install too), under the mjolnir token, in the
+  session's one folder, each remote batch with its own deadline. On either box,
+  stage the tree exactly as `tools/fleet/remote-gate` does (sync, touch every
+  source file skipping `target/`, then apply), with the patch copied over
+  separately; the step-by-step is owed (`owed/release-readiness/t9/25`).
+  `remote-gate` itself cannot carry a filterset: it runs `gate.sh` tiers only.
+  Record `panoptest --version` from both boxes in the PR body. Measured
+  2026-10-29 on both boxes: control VIOLATED, splice MET, zero-selected
+  `instrument_error`.
+- **A generator's mutant** (one `cargo mutants --list` emits) runs as that one
+  mutant through `mutants-one-workspace`, not as a file sweep: `integrity-file`
+  sweeps every mutant in the file and can outrun its suite's timeout (134 in
+  `host_door.rs` at gortyn/8).
+- **The close text cites, per splice:** ``splice S<n> (`<patch sha256, 16
+  hex>`) at <head sha8>: discriminate `<run id>` MET, <n> selected / <n>
+  failed; control `<run id>` VIOLATED``. `tools/evidence`'s `--scrape-splices`
+  collects the backticked run ids. A `Re-verified: <record> <pin> — splice …`
+  line names the run id too (its grammar, `tools/evidence/README.md`,
+  requires one). When panoptest applies splices itself, the patch stays the
+  input and the run id the output; only the script goes.
+- **Keep the cited runs.** A run id resolves only in the store where it ran, and
+  `[retention] runs = 100` prunes the oldest at every new run. At close, copy
+  each cited run dir (minus `artifacts/`) into your worktree's `.claude/runs/`,
+  and keep your odin tree until the PR merges, with the ids in the PR body
+  (ruled 2026-10-29). After the merge a cited id may resolve nowhere: the
+  durable home is owed (`owed/release-readiness/t9/04`).
+
+**The diff-scoped sweep** (run when a mutation gate is relevant to the work,
+before the first `/review`; operator, standing, 2026-10-29):
+
+1. At code-complete, `cargo mutants --in-diff <diff file> --list` (seconds, no
+   build). In the PR body, map each listed mutant to the pin that kills it, or
+   "no pin" (a gap to fix or file as owed).
+2. When the sweep is relevant, `panoptest run mutants-diff --root <abs> --param
+   diff=<diff file>` on odin, wrapped EXPLICITLY in `tools/fleet/fleet-lock.sh
+   --name <tab> --eta <min> --` (neither cargo-mutants nor panoptest takes the
+   lock; it then queues with the gates like any odin job), with
+   `TMPDIR=$HOME/fleet/mutants-tmp`. Set `CARGO_MUTANTS_JOBS=1` EXPLICITLY
+   (the box env exports 8) for a diff in any crate that `cargo tree -i
+   proxenos-sandbox --workspace --target all` names, or one that owns a
+   `serial-sandboxes` test (`.config/nextest.toml`), on every box (mac-dev
+   too, over its 2–3: there the build script builds the macOS guest image):
+   the sandbox build script runs a podman image build in every mutant tree (the
+   2026-08-19 sweep beside two gates took odin to load 109, `sshd` unable to
+   fork, ~35 min unreachable: `tools/fleet/README.md`), and
+   `serial-sandboxes` serializes within one nextest process only, so parallel
+   scratch trees would create containers concurrently (`docs/future/0009`).
+   Parallel jobs only outside that set (capabilities, grants, types and the
+   like).
+   Check memory before choosing jobs: each job builds and links its own tree,
+   and a resident model holds most of a box (2026-10-29: odin 60 GiB, 26 GiB
+   available with the `vllm-qwen38fn` unit up; mjolnir 127 GB, 69 GB free;
+   both 16 cores / 32 threads). If the headroom is short, lower the jobs or ask
+   the operator to stop the model first; the builder stops no service.
+   Stop a stuck sweep by TERMing its cargo-mutants pid first, then the
+   wrapper (the pid fleet-lock's busy message prints); never a `pkill` that
+   also matches other sessions' cargo-mutants. The box counts as free only once
+   `pgrep -af mutants-tmp` lists nothing (a child left in its own process group
+   outlives both) and, on Linux, `systemctl --user list-units 'proxenos-*'`
+   shows no unit the sweep's tests added since it began: the sandbox backends
+   leave a container or VM behind by design, and the dogfood seat runs its
+   own. Defer the sweep when it would complicate or block other work, and
+   state the reason in the PR body.
+   mac-dev, odin and mjolnir may each sweep when available (fleet-lock, or
+   mjolnir's token); frigg and its hlin/syn guests are CI runners and take
+   none. Estimated 2026-10-29
+   (per-package rebuild and test times timed on odin, times the `--list`
+   count; no sweep was timed, and the per-tree podman build is unmeasured):
+   #778's 9 capabilities mutants ≈ 2 min at any jobs, its 9 kernel mutants
+   ≥ 6 min at jobs 1; #773's 12 sandbox mutants ≥ 31 min at jobs 1.
 
 ## Evidence records (`tools/evidence`, NOT panoptest)
 A milestone's `results/M<phase>.<milestone>.jsonl` indexes its PRD's close texts
