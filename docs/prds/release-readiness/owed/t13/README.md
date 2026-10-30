@@ -71,7 +71,7 @@
 
 **[34](./34-the-per-entry-fleet-use-scope-filter-is-unpinned.md)** the backend-down 503's per-entry fleet-use scope filter is unpinned: `fleet_use_patterns` has no production writer — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/35: unfiled -->
+**[35](./35-the-backend-down-503s-read-failure-branch-is-unpinned.md)** the backend-down 503's read-failure branch is unpinned: the pool registry has no fault seam — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/36: unfiled -->
 
