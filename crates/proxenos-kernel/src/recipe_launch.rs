@@ -227,6 +227,15 @@ pub enum RecipeLaunchError {
     #[error("sandbox error during setup exec: {0}")]
     Sandbox(#[from] SandboxError),
 
+    /// The launch's caller went away (its client disconnected, or the daemon
+    /// began shutting down) before the launch minted its pre-issues or before
+    /// it began the create (`owed/release-readiness/t13/22`). Nothing is left
+    /// behind: a stop before the pre-issues minted nothing, and one before
+    /// the create revoked them first. A create already under way is never
+    /// interrupted; it runs to its end.
+    #[error("recipe launch stopped: its caller is gone")]
+    Stopped,
+
     /// The `recipe.launched` audit append failed AFTER full provisioning
     /// — the sandbox is up; do not blindly retry the launch.
     #[error("recipe.launched audit append failed (the launch itself succeeded): {0}")]
@@ -260,8 +269,11 @@ pub async fn recipe_launch(
 /// setup command ([`SandboxRegistry::exec_in_until`]; one
 /// `sandbox.exec_failed` names the cause) or the wait for the sandbox to
 /// become ready (no row: no command started, so there is no
-/// `sandbox.exec_started` to close). It never interrupts the create, which
-/// runs to its end either way.
+/// `sandbox.exec_started` to close). A stop already fired before the
+/// pre-issues, or before the create, ends the launch there with
+/// [`RecipeLaunchError::Stopped`] (`owed/release-readiness/t13/22`; the
+/// pre-issues revoked first in the second case). It never interrupts the
+/// create, which runs to its end either way.
 pub async fn recipe_launch_until(
     kernel: &Kernel,
     user_id: UserId,
@@ -425,6 +437,13 @@ pub async fn recipe_launch_until(
             }
         )
     });
+    // A caller already gone gets nothing minted (t13/22). The stop marks
+    // itself as what ended the launch, as the ready wait's does, so the sync
+    // door's shutdown arm answers it.
+    if stop.is_stopped() {
+        stop.mark_ended();
+        return Err(RecipeLaunchError::Stopped);
+    }
     let lifecycle = kernel
         .capabilities
         .issue(
@@ -605,6 +624,13 @@ pub async fn recipe_launch_until(
     }
 
     // ---- create (the shared gate validates the two pre-issues) ----------
+    // Nor does a caller gone during the pre-issues start a create no one will
+    // hold (t13/22): its pre-issues are revoked first, as a failed create's.
+    if stop.is_stopped() {
+        revoke_after_failed_create(kernel, &preissued, session_id).await;
+        stop.mark_ended();
+        return Err(RecipeLaunchError::Stopped);
+    }
     let lifecycle_id_str = lifecycle.id.0.to_string();
     let network_policy_id_str = network_policy.id.0.to_string();
     let sandbox = match create_sandbox_in_process(

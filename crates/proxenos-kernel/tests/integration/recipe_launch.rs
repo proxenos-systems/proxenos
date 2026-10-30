@@ -18,7 +18,9 @@ use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, Secret};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_kernel::harness_folder::HarnessFolderError;
-use proxenos_kernel::{EnforcePosture, GrantPlane, Kernel, RecipeLaunchError, recipe_launch};
+use proxenos_kernel::{
+    EnforcePosture, GrantPlane, Kernel, RecipeLaunchError, recipe_launch, recipe_launch_until,
+};
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
     ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, LaunchParams, Lifetime,
@@ -3033,4 +3035,34 @@ async fn an_unreadable_image_holder_is_a_conflict() {
         "{err}"
     );
     assert!(!err.to_string().contains("explicit harness path"), "{err}");
+}
+
+/// owed/release-readiness/t13/22: a launch whose caller is already gone
+/// (its stop fired) mints nothing and creates nothing, and the stop records
+/// that it ended the launch. Without the check before the pre-issues it
+/// would mint them and only the check before the create would stop it.
+#[tokio::test]
+async fn a_launch_whose_caller_is_already_gone_mints_nothing() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("claude-code"), h.session)
+        .await
+        .unwrap();
+    let issued_before = count_kind(&h.audit, "capability.issued").await;
+    let stop = proxenos_sandbox::ExecStop::new();
+    stop.stop(proxenos_sandbox::ExecStopCause::ClientDisconnected);
+
+    let err = recipe_launch_until(&h.kernel, h.user, h.session, id, params(), stop.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeLaunchError::Stopped), "got {err}");
+    assert!(stop.ended(), "the stop ended the launch");
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        issued_before,
+        "nothing minted"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
 }

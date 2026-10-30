@@ -72,6 +72,10 @@ pub(crate) struct HarnessSeams {
     /// (`owed/release-readiness/t13/11`): a launch past its `RecipeManage`
     /// gate, at its first pre-issue, while the test closes its session.
     pub(crate) hold_first_issue: Option<IssueHold>,
+    /// Park the session close's `revoke_session_capabilities` before it
+    /// reaches the engine (`owed/release-readiness/t13/22`): the teardown has
+    /// fired its jobs' stops (step 8a) but not yet sealed the session.
+    pub(crate) hold_session_revoke: Option<IssueHold>,
     pub(crate) pool_registry: bool,
     pub(crate) recipe_registry: bool,
     pub(crate) route_alias_registry: bool,
@@ -126,16 +130,19 @@ impl Harness {
             .seed_default_templates(default_templates())
             .await
             .unwrap();
-        let capabilities: Arc<dyn CapabilityEngine> =
-            if seams.fail_session_capability_instantiation || seams.hold_first_issue.is_some() {
-                Arc::new(SeamEngine {
-                    inner: Arc::new(engine),
-                    fail_instantiate: seams.fail_session_capability_instantiation,
-                    hold_first_issue: std::sync::Mutex::new(seams.hold_first_issue),
-                })
-            } else {
-                Arc::new(engine)
-            };
+        let capabilities: Arc<dyn CapabilityEngine> = if seams.fail_session_capability_instantiation
+            || seams.hold_first_issue.is_some()
+            || seams.hold_session_revoke.is_some()
+        {
+            Arc::new(SeamEngine {
+                inner: Arc::new(engine),
+                fail_instantiate: seams.fail_session_capability_instantiation,
+                hold_first_issue: std::sync::Mutex::new(seams.hold_first_issue),
+                hold_session_revoke: std::sync::Mutex::new(seams.hold_session_revoke),
+            })
+        } else {
+            Arc::new(engine)
+        };
         let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
             store.pool().clone(),
             Box::new(MemoryBackend::new()),
@@ -287,11 +294,13 @@ pub(crate) struct IssueHold {
 /// (M10/R33: the post-`open_session` failure made deterministic, where the
 /// real-world trigger, a client dying between `OpenSession` and the response,
 /// surfacing as EPIPE on the write, depends on socket-buffer timing).
-/// `hold_first_issue` parks the first `issue` before the engine sees it.
+/// `hold_first_issue` parks the first `issue` before the engine sees it;
+/// `hold_session_revoke` parks the session close's revoke the same way.
 struct SeamEngine {
     inner: Arc<dyn CapabilityEngine>,
     fail_instantiate: bool,
     hold_first_issue: std::sync::Mutex<Option<IssueHold>>,
+    hold_session_revoke: std::sync::Mutex<Option<IssueHold>>,
 }
 
 #[async_trait::async_trait]
@@ -453,6 +462,11 @@ impl CapabilityEngine for SeamEngine {
         session: proxenos_types::SessionId,
         reason: &str,
     ) -> Result<u32, proxenos_capabilities::CapabilityError> {
+        let hold = self.hold_session_revoke.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.entered.notify_one();
+            hold.release.notified().await;
+        }
         self.inner
             .revoke_session_capabilities(session, reason)
             .await
