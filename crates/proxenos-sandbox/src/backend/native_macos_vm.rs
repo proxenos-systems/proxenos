@@ -1537,8 +1537,9 @@ impl NativeMacOsVmBackend {
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 error = %e,
-                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
-                 retry destroy"
+                "close: the stop is unconfirmed; the sandbox stays ACTIVE with its entry \
+                 intact (a destroy can be retried; a create rollback leaves it to the \
+                 supervisor and the wall clock)"
             );
             SandboxError::Backend(format!("destroy unconfirmed for sandbox {sandbox_id}: {e}"))
         })?;
@@ -1560,26 +1561,7 @@ impl NativeMacOsVmBackend {
         }
 
         self.attribution.unregister_vsock(active.cid).await;
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_client_files
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_notices
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         self.control
             .live_control_channels
             .write()
@@ -1593,7 +1575,9 @@ impl NativeMacOsVmBackend {
         Ok(true)
     }
 
-    /// Drop a sandbox's pending handshake on a failed create: the nonce, so
+    /// Drop a sandbox's pending handshake (a failed create's rollback, before
+    /// its stop, and the close's release, after one; ONE list, so a new
+    /// pending map is added once): the nonce, so
     /// no hello from then on completes, and the three post-hello deliveries
     /// (credentials, client files, notices), so none is sent (the #773
     /// shape; this tier holds all four, where the container tier holds the
@@ -1631,7 +1615,10 @@ impl NativeMacOsVmBackend {
     /// supervisor, the wall clock and destroy. Unregistering egress refuses
     /// only NEW connections: a tunnel spliced in the window before the
     /// refused append, and the VM's control, egress, inference and agent
-    /// accept loops, stay up until one of them observes the stop. No terminal
+    /// accept loops, stay up until one of them observes the stop. A confirmed
+    /// stop whose row write then fails leaves the row ACTIVE with no entry
+    /// (the close released it) until the next start's reconcile, and the
+    /// caller reads the bare audit error (the T7a twins' shape). No terminal
     /// event is appended: the store just refused one, and there is no
     /// `sandbox.created` for it to close. Returns the error `create` returns.
     async fn roll_back_failed_append<F, Fut>(

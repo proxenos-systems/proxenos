@@ -1227,7 +1227,10 @@ impl NativeWindowsVmBackend {
     /// destroy, or the next start's reconcile (this tier's supervisor has no
     /// spontaneous-exit arm). Unregistering egress refuses only NEW
     /// connections: a tunnel spliced before the refused append, and the UVM's
-    /// control, egress and inference accept loops, stay up until then. No terminal event: there is no `sandbox.created` for
+    /// control, egress and inference accept loops, stay up until then.
+    /// A confirmed shutdown whose row write then fails leaves the row ACTIVE
+    /// with no entry until the next start's reconcile, and the caller reads
+    /// the bare audit error (the T7a twins' shape). No terminal event: there is no `sandbox.created` for
     /// it to close. Returns the error `create` returns.
     async fn roll_back_failed_append(
         &self,
@@ -1259,7 +1262,8 @@ impl NativeWindowsVmBackend {
         SandboxError::Backend(format!("audit append: {audit_err}"))
     }
 
-    /// Drop a sandbox's pending handshake on a failed create (the #773
+    /// Drop a sandbox's pending handshake (a failed create's rollback, before
+    /// its stop, and the close's release, after one; ONE list; the #773
     /// shape): the nonce, so no hello from then on completes, and the
     /// credentials, so no `CredentialEnv` is sent. A hello that took the
     /// nonce first keeps its channel. This tier fills only these two of the
@@ -1319,8 +1323,9 @@ impl NativeWindowsVmBackend {
                 sandbox_id = %sandbox_id,
                 %vm_id,
                 error = %format!("{e:#}"),
-                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
-                 retry destroy"
+                "close: the shutdown is unconfirmed; the sandbox stays ACTIVE with its \
+                 entry intact (a destroy can be retried; a create rollback leaves it to the \
+                 wall clock)"
             );
             SandboxError::Backend(format!(
                 "shutdown Windows UVM {vm_id} for sandbox {sandbox_id}: {e:#}"
@@ -1347,16 +1352,7 @@ impl NativeWindowsVmBackend {
         }
 
         self.vm_attribution.write().await.remove(&active.vm_id);
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         self.control
             .live_control_channels
             .write()

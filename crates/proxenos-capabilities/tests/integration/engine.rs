@@ -903,71 +903,76 @@ async fn a_session_close_revokes_every_root_past_a_failed_one() {
 /// owed/release-readiness/t13/15: a session close whose walk of one root
 /// fails (here a trigger refusing that root's `UPDATE`) still revokes the
 /// other root and returns the error. The refused root stays live, with no row.
-/// The refused root is the one the close's snapshot lists FIRST
-/// (`list_by_session` has no order), so an early return would leave the
-/// other root unwalked whatever order the store returns.
+/// Run twice, refusing each of the two roots in turn: `list_by_session` has
+/// no order, and an early return past the failed walk leaves the other root
+/// live only when the refused root is walked first, which one of the two runs
+/// guarantees whatever order the store returns.
 #[tokio::test]
 async fn a_session_close_revokes_every_root_past_a_failed_walk() {
-    let (_tmp, store, engine) = open_engine().await;
-    let (user, session) = seed_user_session(store.pool()).await;
-    let audit =
-        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
-    for label in ["first root", "second root"] {
-        engine
-            .issue(
-                CapabilityGrant::SystemMetadata,
-                CapabilityBinding::Session(session),
-                user,
-                session,
-                None,
-                label.into(),
-            )
-            .await
-            .unwrap();
-    }
-    let listed = CapabilityStore::new(store.pool().clone())
-        .list_by_session(session)
+    for refuse in 0..2 {
+        let (_tmp, store, engine) = open_engine().await;
+        let (user, session) = seed_user_session(store.pool()).await;
+        let audit = Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap())
+            as Arc<dyn AuditLog>;
+        let mut roots = Vec::new();
+        for label in ["first root", "second root"] {
+            roots.push(
+                engine
+                    .issue(
+                        CapabilityGrant::SystemMetadata,
+                        CapabilityBinding::Session(session),
+                        user,
+                        session,
+                        None,
+                        label.into(),
+                    )
+                    .await
+                    .unwrap()
+                    .id,
+            );
+        }
+        let (refused, other) = (roots[refuse], roots[1 - refuse]);
+        sqlx::query(&format!(
+            "CREATE TRIGGER refuse_one_revoke BEFORE UPDATE OF revoked_at ON capabilities \
+             WHEN OLD.id = '{}' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            refused.0
+        ))
+        .execute(store.pool())
         .await
         .unwrap();
-    let [refused, other] = [listed[0].id, listed[1].id];
-    sqlx::query(&format!(
-        "CREATE TRIGGER refuse_one_revoke BEFORE UPDATE OF revoked_at ON capabilities \
-         WHEN OLD.id = '{}' BEGIN SELECT RAISE(ABORT, 'refused'); END",
-        refused.0
-    ))
-    .execute(store.pool())
-    .await
-    .unwrap();
 
-    assert!(
-        engine
-            .revoke_session_capabilities(session, "session close")
-            .await
-            .is_err()
-    );
+        assert!(
+            engine
+                .revoke_session_capabilities(session, "session close")
+                .await
+                .is_err(),
+            "run {refuse}"
+        );
 
-    assert!(
-        engine
-            .get(refused)
-            .await
-            .unwrap()
-            .unwrap()
-            .revoked_at
-            .is_none()
-    );
-    assert!(
-        engine
-            .get(other)
-            .await
-            .unwrap()
-            .unwrap()
-            .revoked_at
-            .is_some(),
-        "the other root is revoked past the failed walk"
-    );
-    let rows = revoked_rows(&audit).await;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].0, other.0.to_string());
+        assert!(
+            engine
+                .get(refused)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_none(),
+            "run {refuse}: the refused root stays live"
+        );
+        assert!(
+            engine
+                .get(other)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some(),
+            "run {refuse}: the other root is revoked past the failed walk"
+        );
+        let rows = revoked_rows(&audit).await;
+        assert_eq!(rows.len(), 1, "run {refuse}");
+        assert_eq!(rows[0].0, other.0.to_string(), "run {refuse}");
+    }
 }
 
 // =============================================================================

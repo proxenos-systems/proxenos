@@ -2990,9 +2990,11 @@ records what shipped and the evidence.)*
       the accept loops the entry holds (AVF: control, egress, inference,
       agent; HCS: control, egress, inference), until the stop is observed.
 
-    The T7a residuals carry over unchanged. HCS `create`'s call into the
-    rollback is unpinned (a hermetic create cannot reach the append), and
-    covered only by reading the code.
+    An observed stop whose row write then fails leaves the row ACTIVE with
+    no entry until the next start's reconcile, and the caller reads the bare
+    audit error (the T7a twins' shape, on both tiers). The T7a residuals
+    carry over unchanged. HCS `create`'s call into the rollback is unpinned:
+    a hermetic create cannot reach the append (`owed/release-readiness/t13/30`).
 - **future/0156 — a direct capability revoke names its requestor**
   - **What shipped** (8ea57b2e). Every `capability.revoked` row from
     `revoke` names the root's owner, read in its existing pre-check outside

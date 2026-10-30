@@ -114,6 +114,10 @@ How the stop maps:
   window between the egress registration and the refused append stays open,
   and so do the VM's control, egress, inference and agent accept loops, until
   one of the supervisor, the wall clock or destroy observes the stop.
+- **An observed stop whose row write then fails** (the store faulting twice):
+  the close has already released the entry, so the row stays ACTIVE with no
+  entry until the next start's reconcile, and the caller reads the bare audit
+  error. This is the T7a twins' shape, unchanged.
 
 The T7a residuals carry over unchanged: no audit trace for a rollback that
 closes the row, and a `sandbox.unexpected_termination` with no
@@ -163,6 +167,9 @@ the shutdown:
 - `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`:
   both maps were empty when the helper was asked to stop.
 
+A confirmed shutdown whose row write then fails leaves the row ACTIVE with no
+entry until the next start's reconcile, as on AVF.
+
 A hermetic `create` cannot reach the append, because the HvSocket bind needs a
-real compute system. So `create`'s call into the rollback is covered by
-reading the code, not by a pin.
+real compute system. So `create`'s call into the rollback has no pin; it is
+`owed/release-readiness/t13/30`.
