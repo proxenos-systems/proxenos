@@ -83,6 +83,15 @@ pub struct DownEntry {
     pub peer_present: bool,
 }
 
+/// One peer's stored state: the routable slice every read sees, and beside it
+/// — under the same lock, rewritten by the same ingest — the down models no
+/// read of the slice can reach.
+#[derive(Debug)]
+struct PeerEntry {
+    slice: PeerFleetSlice,
+    down: Vec<DownModel>,
+}
+
 /// A (model, backend) a peer served before its backend's view went
 /// `Unreachable`. RAM-only; never a [`Pool`], so never routable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,10 +163,7 @@ pub struct FleetView {
     /// staleness is a latency miss under the standing advisory contract, so
     /// one missed pull is tolerated and the second is not).
     staleness: time::Duration,
-    inner: RwLock<HashMap<String, PeerFleetSlice>>,
-    /// `device_uuid → down models`, rewritten on each ingest. Lock order:
-    /// `inner` before `down`.
-    down: RwLock<HashMap<String, Vec<DownModel>>>,
+    inner: RwLock<HashMap<String, PeerEntry>>,
     /// Cumulative refusal occurrences since process start. A persistent
     /// collision contributes again whenever a routing decision rebuilds and
     /// merges the snapshot; these are historical event totals, not a gauge of
@@ -177,7 +183,6 @@ impl FleetView {
         Self {
             staleness,
             inner: RwLock::new(HashMap::new()),
-            down: RwLock::new(HashMap::new()),
             backend_id_collisions: AtomicU64::new(0),
             pools_without_accepted_backend: AtomicU64::new(0),
             pool_id_collisions: AtomicU64::new(0),
@@ -270,18 +275,17 @@ impl FleetView {
             pools_dropped: dropped.len(),
         };
         let mut inner = self.inner.write().unwrap_or_else(PoisonError::into_inner);
-        let mut down = self.down.write().unwrap_or_else(PoisonError::into_inner);
-        let previous = inner
-            .get(device_uuid)
-            .into_iter()
-            .flat_map(|s| s.pools.iter())
-            .map(|p| (p.model_variant_id.as_str(), p.backend_instance))
-            .chain(
-                down.get(device_uuid)
-                    .into_iter()
-                    .flatten()
-                    .map(|d| (d.model_variant_id.as_str(), d.backend)),
-            );
+        let previous = inner.get(device_uuid).into_iter().flat_map(|e| {
+            e.slice
+                .pools
+                .iter()
+                .map(|p| (p.model_variant_id.as_str(), p.backend_instance))
+                .chain(
+                    e.down
+                        .iter()
+                        .map(|d| (d.model_variant_id.as_str(), d.backend)),
+                )
+        });
         let mut now_down: Vec<DownModel> = Vec::new();
         for (model, backend) in previous {
             let Some(v) = kept_views
@@ -305,11 +309,6 @@ impl FleetView {
                 });
             }
         }
-        if now_down.is_empty() {
-            down.remove(device_uuid);
-        } else {
-            down.insert(device_uuid.to_string(), now_down);
-        }
         let slice = PeerFleetSlice {
             device_uuid: device_uuid.to_string(),
             views: kept_views,
@@ -318,7 +317,13 @@ impl FleetView {
             present: true,
             rtt_ms,
         };
-        inner.insert(device_uuid.to_string(), slice);
+        inner.insert(
+            device_uuid.to_string(),
+            PeerEntry {
+                slice,
+                down: now_down,
+            },
+        );
         outcome
     }
 
@@ -327,12 +332,11 @@ impl FleetView {
     /// `peer_present` folds freshness in exactly as [`Self::read`] does.
     pub fn down_backends_for(&self, model: &str, now: OffsetDateTime) -> Vec<DownEntry> {
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        let down = self.down.read().unwrap_or_else(PoisonError::into_inner);
-        let mut entries: Vec<DownEntry> = down
+        let mut entries: Vec<DownEntry> = inner
             .iter()
-            .flat_map(|(uuid, models)| {
-                let peer_present = inner.get(uuid).is_some_and(|s| self.reads_present(s, now));
-                models
+            .flat_map(|(uuid, e)| {
+                let peer_present = self.reads_present(&e.slice, now);
+                e.down
                     .iter()
                     .filter(|d| d.model_variant_id == model)
                     .map(move |d| DownEntry {
@@ -361,7 +365,7 @@ impl FleetView {
     /// an absent peer's pools stay visible and near-miss as unreachable.
     pub fn sync_presence(&self, present: &HashMap<String, Option<u32>>) {
         let mut inner = self.inner.write().unwrap_or_else(PoisonError::into_inner);
-        for (uuid, slice) in inner.iter_mut() {
+        for (uuid, PeerEntry { slice, .. }) in inner.iter_mut() {
             match present.get(uuid) {
                 Some(rtt) => {
                     slice.present = true;
@@ -380,9 +384,9 @@ impl FleetView {
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         let mut slices: Vec<PeerFleetSlice> = inner
             .values()
-            .map(|s| PeerFleetSlice {
-                present: self.reads_present(s, now),
-                ..s.clone()
+            .map(|e| PeerFleetSlice {
+                present: self.reads_present(&e.slice, now),
+                ..e.slice.clone()
             })
             .collect();
         slices.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));

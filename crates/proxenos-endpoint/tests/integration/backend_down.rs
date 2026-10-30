@@ -466,3 +466,53 @@ async fn a_down_peer_view_the_merge_refuses_answers_404() {
     );
     s.stop().await;
 }
+
+#[tokio::test]
+async fn a_local_restart_beside_an_asleep_peer_answers_the_local_503() {
+    // The model is served here (down) and by a peer that is asleep: the peer's
+    // routable pool near-misses PeerUnreachable, but the restart is local and
+    // clears in seconds — the local backend-down 503, not "served only by".
+    let h = Harness::new().await;
+    let local = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    mark_down(&h, &local).await;
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::new());
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, MODEL).await;
+    assert_eq!(
+        (status, retry_after.as_deref()),
+        (503, Some("60")),
+        "{body}"
+    );
+    assert!(
+        message(true, &body).starts_with(&format!(
+            "model `{MODEL}` is served by a backend on this seat"
+        )),
+        "{body}"
+    );
+    assert_eq!(outcomes(&h).await, ["no_eligible"]);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_asleep_peer_alone_still_answers_the_peer_unreachable_503() {
+    // The status quo the fix above must keep: nothing is down here, so the
+    // peer-unreachable 503 stands, without Retry-After.
+    let h = Harness::new().await;
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::new());
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, MODEL).await;
+    assert_eq!((status, retry_after), (503, None), "{body}");
+    assert!(
+        message(true, &body).contains("is served only by mesh peer"),
+        "{body}"
+    );
+    s.stop().await;
+}
