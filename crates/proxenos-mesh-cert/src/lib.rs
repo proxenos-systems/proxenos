@@ -154,7 +154,7 @@ pub use subscribe_bind::{
 };
 pub use voucher::{
     RelayVoucher, RelayVoucherPayload, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
-    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifiedVoucher,
+    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PREMIUM, VerifiedVoucher,
     VoucherError, VoucherIssuerKey, assemble_voucher, decode_token, encode_token, issuer_key_id_of,
     mint_voucher, root_pub_hash, valid_pub_sec1, verify_voucher, voucher_signing_bytes,
 };

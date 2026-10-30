@@ -44,7 +44,7 @@ use proxenos_mesh_cert::{
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SUPPORTED_GRANT_PROFILES,
     SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
     VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
-    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
+    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
     assemble_cert_from_signing_bytes, assemble_grant_record, assemble_grant_set,
     assemble_snapshot_from_signing_bytes, confirmation_words, external_cert_signing_bytes,
     external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
@@ -1427,7 +1427,7 @@ const VECTOR_VOUCHER_VALIDITY_SECS: u64 = 7 * 24 * 3600;
 fn voucher_domain_label_and_constants_are_pinned() {
     assert_eq!(VOUCHER_DOMAIN_LABEL, b"proxenos-relay-voucher-v1\0");
     assert_eq!(VOUCHER_FORMAT_VERSION, 1);
-    assert_eq!(VOUCHER_TIER_PAID, 1);
+    assert_eq!(VOUCHER_TIER_PREMIUM, 1);
     assert_eq!(VOUCHER_MAX_VALIDITY_SECS, 2_592_000);
     assert_eq!(VOUCHER_FORWARD_SKEW_SECS, 300);
 }
@@ -1448,7 +1448,7 @@ fn build_voucher_vector_artifacts() -> (Vec<u8>, RelayVoucher) {
         RelayVoucherPayload {
             format_version: 0, // stamped by mint
             root_pub_sec1,
-            tier: VOUCHER_TIER_PAID,
+            tier: VOUCHER_TIER_PREMIUM,
             issued_at_unix: VECTOR_VOUCHER_ISSUED_AT,
             expires_at_unix: VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS,
             issuer_key_id: vec![], // stamped by mint
@@ -1485,7 +1485,7 @@ fn voucher_golden_vectors_pin_the_encoding() {
     let committed = RelayVoucher::decode(&include_bytes!("vectors/voucher.bin")[..]).unwrap();
     let verified = verify_voucher(&committed, &[issuer_pub.as_slice()], NOW)
         .expect("the committed voucher must verify under the fixed clock");
-    assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+    assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
     assert_eq!(
         verified.expires_at_unix(),
         VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS

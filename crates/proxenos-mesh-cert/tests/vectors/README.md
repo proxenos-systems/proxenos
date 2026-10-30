@@ -465,8 +465,8 @@ second implementation must not infer the rule from the grant section.
 
 The hazards are identical, because the format is the same shape in the same
 crate under the same decoder. `RelayVoucherPayload.tier` (tag 3, `uint32`) is
-the exact analogue of a grant record's `class`: `VOUCHER_TIER_PAID` is 1, and
-`verify_voucher` compares `tier != VOUCHER_TIER_PAID` against the *decoded*
+the exact analogue of a grant record's `class`: `VOUCHER_TIER_PREMIUM` is 1, and
+`verify_voucher` compares `tier != VOUCHER_TIER_PREMIUM` against the *decoded*
 value, so a minimal five-byte varint of `0x1_0000_0001` truncates to 1 and reads
 as paid. Non-minimal varints, last-wins duplicate tags, and group wire types are
 all accepted here too. `RelayVoucher` is additionally decoded whole from

@@ -542,14 +542,15 @@ Stop-and-ask, a signed format (binding rule 14).
 - The existing paid tier's identifier PAID becomes PREMIUM. It is a name
   change only: value 1 and its frozen golden vectors stay byte-identical.
   Once BASIC is purchased too, "PAID" no longer separates the tiers.
-- ADR 0028's binding rules 1, 13 and 14 name the FREE issuer key, the
-  FREE-only route, `verify_free_voucher` and `VerifiedFreeVoucher`. Those
-  ADR names change in the operator's words at the START of B3 (its step
-  0), before any code name freezes. T8.4 starts once they are worded.
+- ADR 0028's binding rules 1, 13 and 14 named the FREE issuer key, the
+  FREE-only route, `verify_free_voucher` and `VerifiedFreeVoucher`. B3's
+  step 0 renamed them in the operator's words (2026-10-30), before any
+  code name froze.
 - Identifiers stay plain and descriptive. Branding sits above the format
   and never enters spec text, the ADR or code names.
-- This PRD's prose says "FREE" for the test-period tier, the ratified
-  ADR's word. Code names follow the BASIC/PREMIUM identity from B3 on.
+- This PRD's prose was written with "FREE", the ADR's word until
+  2026-10-30: read its FREE tier identifier as BASIC and its PAID as
+  PREMIUM. Code names follow the BASIC/PREMIUM identity from B3 on.
 
 ### D3. The gate, staged (needed before broad testing and before REL-6)
 

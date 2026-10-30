@@ -21,8 +21,8 @@ singular tags, same crate, same prost 0.13.5 decoder — so it inherits every
 behaviour the grant scan was written to refuse:
 
 - **`tier` truncation.** `tier` (tag 3) is `uint32`, and prost's arm is
-  `value as u32`. `VOUCHER_TIER_PAID` is 1, and `verify_voucher` compares
-  `tier != VOUCHER_TIER_PAID` against the *decoded* value — so a minimal
+  `value as u32`. `VOUCHER_TIER_PREMIUM` is 1, and `verify_voucher` compares
+  `tier != VOUCHER_TIER_PREMIUM` against the *decoded* value — so a minimal
   five-byte varint of `0x1_0000_0001` truncates to 1 and reads as paid. This is
   the exact analogue of a grant record's `class` selecting the ssh-admission
   label from bits no encoder intended.

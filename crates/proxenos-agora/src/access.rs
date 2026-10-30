@@ -270,9 +270,9 @@ impl MeshAccessControl {
             }
             // ADR 0028 binding rule 1, "one generic refusal": a voucher of
             // another tier is refused exactly as a voucher from an issuer this
-            // box does not pin, and nothing here records its tier. A FREE
+            // box does not pin, and nothing here records its tier. A BASIC
             // voucher already lands on that arm (free boxes sign with keys a
-            // paid box never pins); this arm makes an authenticated non-PAID
+            // paid box never pins); this arm makes an authenticated non-PREMIUM
             // tier indistinguishable from it on the wire and in every log.
             Err(VoucherError::UnknownTier) => {
                 return self.entitlement_deny(
@@ -473,7 +473,7 @@ mod tests {
     use super::*;
     use prost::Message;
     use proxenos_mesh_cert::{
-        CertPayload, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PAID, VerifierPolicy,
+        CertPayload, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VerifierPolicy,
         VoucherIssuerKey, encode_token, mint_voucher,
     };
 
@@ -576,7 +576,7 @@ mod tests {
             RelayVoucherPayload {
                 format_version: 0, // stamped by mint
                 root_pub_sec1: root.root_public_sec1(),
-                tier: VOUCHER_TIER_PAID,
+                tier: VOUCHER_TIER_PREMIUM,
                 issued_at_unix: now.saturating_sub(60),
                 expires_at_unix: now + valid_secs,
                 issuer_key_id: vec![], // stamped by mint
@@ -689,7 +689,7 @@ mod tests {
     /// ADR 0028 binding rule 1: a tier mismatch is refused with the same
     /// string as an unknown issuer, byte for byte. The voucher is signed by
     /// the PINNED issuer, so only its tier can refuse it. Tier 0 stands in
-    /// for any non-PAID value: no tier-2 voucher is built before D2's ruling
+    /// for any non-PREMIUM value: no tier-2 voucher is built before D2's ruling
     /// (binding rule 14), and `mint_voucher` refuses one, so it is signed by
     /// hand here.
     #[tokio::test]

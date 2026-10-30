@@ -51,6 +51,13 @@ renew.
 The amendment was ratified on 2026-10-15. Its decisions 15–20 record the
 rulings. Where this note disagrees with the amendment, the amendment governs.
 
+**Names (2026-10-30).** ADR 0028 now names the tiers BASIC (value 2 under the
+v1 label, ruled 2026-10-15, which settles Q5 below) and PREMIUM (value 1,
+formerly PAID). Read this note's FREE tier identifier as BASIC and its PAID as
+PREMIUM; `verify_free_voucher` and `VerifiedFreeVoucher` are
+`verify_basic_voucher` and `VerifiedBasicVoucher`. Lowercase "free" and "paid"
+describe the offer.
+
 **§13's questions, by how they were settled:**
 - **Q1:** sustained transport at a capped rate (decision 16).
 - **Q3:** $9.99/yr, yearly only, with the trial kept and offer codes for

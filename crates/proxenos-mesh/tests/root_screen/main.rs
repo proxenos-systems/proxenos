@@ -25,7 +25,7 @@ fn unsigned_token(root: &[u8]) -> String {
     let payload = proxenos_mesh_cert::RelayVoucherPayload {
         format_version: proxenos_mesh_cert::VOUCHER_FORMAT_VERSION,
         root_pub_sec1: root.to_vec(),
-        tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+        tier: proxenos_mesh_cert::VOUCHER_TIER_PREMIUM,
         issued_at_unix: 1_000,
         expires_at_unix: 2_000,
         issuer_key_id: vec![0; 8],

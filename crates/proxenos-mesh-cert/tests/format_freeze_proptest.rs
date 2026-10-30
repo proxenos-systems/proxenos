@@ -41,7 +41,7 @@ use proxenos_mesh_cert::{
     MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, RelayVoucher,
     RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION, SignedSnapshot,
     SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
-    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
+    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
     external_cert_signing_bytes, is_canonical_device_uuid, mint_envelope, mint_voucher,
     verify_cert, verify_envelope, verify_voucher,
 };
@@ -672,7 +672,7 @@ fn voucher_fixture() -> &'static VoucherFixture {
             RelayVoucherPayload {
                 format_version: 0, // stamped by mint
                 root_pub_sec1,
-                tier: VOUCHER_TIER_PAID,
+                tier: VOUCHER_TIER_PREMIUM,
                 issued_at_unix: NOW - 3600,
                 expires_at_unix: NOW - 3600 + 7 * 24 * 3600,
                 issuer_key_id: vec![], // stamped by mint
@@ -733,7 +733,7 @@ proptest! {
             RelayVoucherPayload {
                 format_version: 0, // stamped by mint
                 root_pub_sec1: root_pub_sec1.clone(),
-                tier: VOUCHER_TIER_PAID,
+                tier: VOUCHER_TIER_PREMIUM,
                 issued_at_unix: issued,
                 expires_at_unix: issued + window,
                 issuer_key_id: vec![], // stamped by mint
@@ -743,7 +743,7 @@ proptest! {
         let verified = verify_voucher(&voucher, &[f.issuer_pub.as_slice()], NOW)
             .expect("a well-shaped mint inside the window must verify");
         prop_assert_eq!(verified.root_pub_sec1(), root_pub_sec1.as_slice());
-        prop_assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+        prop_assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
     }
 }
 

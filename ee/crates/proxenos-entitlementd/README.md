@@ -187,9 +187,9 @@ release-readiness T8.1's RT2-03):
 
 | rail | plan | buys |
 |---|---|---|
-| `comp` | none | PAID |
-| `app_store` | `systems.proxenos.relay.yearly` | PAID |
-| `app_store` | `systems.proxenos.beta.relay.yearly` | PAID |
+| `comp` | none | PREMIUM |
+| `app_store` | `systems.proxenos.relay.yearly` | PREMIUM |
+| `app_store` | `systems.proxenos.beta.relay.yearly` | PREMIUM |
 | anything else | | nothing |
 
 A root whose rows buy nothing answers `404 unknown_root`, as if it had none.
@@ -197,7 +197,7 @@ The table applies before a row is selected, so a row of another product never
 hides a paying one. Adding a product to the table is a release, not a
 configuration change.
 
-A PAID voucher runs 7 days from the fetch, but never past the selected row's
+A PREMIUM voucher runs 7 days from the fetch, but never past the selected row's
 period end plus 48 hours (`VOUCHER_PERIOD_GRACE_SECS`). A subscription that
 lapses at its period end therefore admits no new relay connection after about
 two days, and the relay drops the live ones a day after that (its 24-hour

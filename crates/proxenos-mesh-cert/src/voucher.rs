@@ -60,7 +60,7 @@ pub const VOUCHER_DOMAIN_LABEL: &[u8] = b"proxenos-relay-voucher-v1\0";
 /// a prost `enumeration`, so an unknown discriminant is refused, not silently
 /// defaulted to zero); values are append-only, and every one is `≥ 1` so the
 /// proto3 default (0, omitted on the wire) reads as "unknown ⇒ reject".
-pub const VOUCHER_TIER_PAID: u32 = 1;
+pub const VOUCHER_TIER_PREMIUM: u32 = 1;
 
 /// The hard maximum validity window (30 days) — the FORMAT ceiling, enforced at
 /// mint AND re-enforced at verify. This is *not* the operational validity:
@@ -91,7 +91,7 @@ pub struct RelayVoucherPayload {
     /// would hash differently — see [`VerifiedVoucher::root_pub_hash`]).
     #[prost(bytes = "vec", tag = "2")]
     pub root_pub_sec1: Vec<u8>,
-    /// The entitled tier — a closed enum ([`VOUCHER_TIER_PAID`]); an unknown
+    /// The entitled tier — a closed enum ([`VOUCHER_TIER_PREMIUM`]); an unknown
     /// value is refused at verify (fail closed).
     #[prost(uint32, tag = "3")]
     pub tier: u32,
@@ -228,7 +228,7 @@ pub enum VoucherError {
     /// differently, so the length is checked, not merely "parses".
     #[error("bad voucher root key")]
     BadRootKey,
-    /// The `tier` is not a known tier ([`VOUCHER_TIER_PAID`]) — fail closed.
+    /// The `tier` is not a known tier ([`VOUCHER_TIER_PREMIUM`]) — fail closed.
     #[error("unknown voucher tier")]
     UnknownTier,
     /// `issued_at` is more than [`VOUCHER_FORWARD_SKEW_SECS`] in the future.
@@ -337,7 +337,7 @@ pub fn mint_voucher(
 ) -> Result<RelayVoucher, VoucherError> {
     payload.format_version = VOUCHER_FORMAT_VERSION;
     payload.issuer_key_id = key.issuer_key_id().to_vec();
-    if payload.tier != VOUCHER_TIER_PAID {
+    if payload.tier != VOUCHER_TIER_PREMIUM {
         return Err(VoucherError::UnknownTier);
     }
     if !valid_pub_sec1(&payload.root_pub_sec1) {
@@ -383,7 +383,7 @@ pub fn voucher_signing_bytes(
     }
     payload.format_version = VOUCHER_FORMAT_VERSION;
     payload.issuer_key_id = issuer_key_id_of(issuer_pub_sec1).to_vec();
-    if payload.tier != VOUCHER_TIER_PAID {
+    if payload.tier != VOUCHER_TIER_PREMIUM {
         return Err(VoucherError::UnknownTier);
     }
     if !valid_pub_sec1(&payload.root_pub_sec1) {
@@ -452,7 +452,7 @@ impl VerifiedVoucher {
         root_pub_hash(&self.payload.root_pub_sec1)
     }
 
-    /// The entitled tier ([`VOUCHER_TIER_PAID`]).
+    /// The entitled tier ([`VOUCHER_TIER_PREMIUM`]).
     pub fn tier(&self) -> u32 {
         self.payload.tier
     }
@@ -479,7 +479,7 @@ impl VerifiedVoucher {
 ///    verifying key ⇒ [`VoucherError::BadSignature`];
 /// 3. `root_pub_sec1` is a full 65-byte SEC1 point
 ///    ([`VoucherError::BadRootKey`]);
-/// 4. `tier` is [`VOUCHER_TIER_PAID`] ([`VoucherError::UnknownTier`]);
+/// 4. `tier` is [`VOUCHER_TIER_PREMIUM`] ([`VoucherError::UnknownTier`]);
 /// 5. the validity window is within [`VOUCHER_MAX_VALIDITY_SECS`]
 ///    ([`VoucherError::ValidityWindowExceedsMax`]);
 /// 6. `now` sits inside the window ([`VoucherError::NotYetValid`] /
@@ -536,7 +536,7 @@ pub fn verify_voucher(
     if !valid_pub_sec1(&payload.root_pub_sec1) {
         return Err(VoucherError::BadRootKey);
     }
-    if payload.tier != VOUCHER_TIER_PAID {
+    if payload.tier != VOUCHER_TIER_PREMIUM {
         return Err(VoucherError::UnknownTier);
     }
     check_voucher_shape(&payload)?;
@@ -597,7 +597,7 @@ mod tests {
         RelayVoucherPayload {
             format_version: 0, // stamped by mint
             root_pub_sec1: root_pub(),
-            tier: VOUCHER_TIER_PAID,
+            tier: VOUCHER_TIER_PREMIUM,
             issued_at_unix: NOW - 3600,
             expires_at_unix: NOW - 3600 + 7 * 24 * 3600,
             issuer_key_id: vec![], // stamped by mint
@@ -644,7 +644,7 @@ mod tests {
         let pinned = pin(&k);
         let verified = verify_voucher(&voucher, &[pinned.as_slice()], NOW).unwrap();
         assert_eq!(verified.root_pub_sec1(), root_pub().as_slice());
-        assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+        assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
         assert_eq!(verified.expires_at_unix(), NOW - 3600 + 7 * 24 * 3600);
         // root_pub_hash IS SHA-256 over the raw 65-byte SEC1 (the app recipe).
         let mut want = [0u8; 32];
@@ -681,7 +681,7 @@ mod tests {
         let verified = verify_voucher(&resigned, &[pinned.as_slice()], NOW)
             .expect("a signature-covered unknown payload field must verify");
         assert_eq!(verified.root_pub_sec1(), root_pub().as_slice());
-        assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+        assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
         // "Semantically inert" made exact: the decode equals the known-field
         // decode, field for field.
         assert_eq!(
