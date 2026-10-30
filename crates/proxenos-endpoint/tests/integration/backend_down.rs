@@ -130,7 +130,8 @@ async fn a_local_backend_restarting_answers_503_with_retry_after_in_both_flavors
             msg,
             format!(
                 "model `{MODEL}` is served by a backend on this seat that is not answering \
-                 right now (restarting or stopped); retry shortly"
+                 its probe right now (restarting, stopped, or refusing its credential); \
+                 retry shortly"
             )
         );
         assert!(!msg.contains("127.0.0.1"), "no endpoint_url in the message");
@@ -371,7 +372,8 @@ async fn a_peer_backend_restarting_answers_503_naming_the_peer_in_both_flavors()
             message(anthropic, &body),
             format!(
                 "model `{MODEL}` is served by mesh peer {node} (6f1c2a9e), whose backend is \
-                 not answering right now (restarting or stopped); retry shortly"
+                 not answering its probe right now (restarting, stopped, or refusing its \
+                 credential); retry shortly"
             )
         );
     }

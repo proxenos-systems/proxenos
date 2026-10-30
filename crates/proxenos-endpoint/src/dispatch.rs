@@ -640,7 +640,8 @@ async fn local_down_error(
                 flavor,
                 format!(
                     "model `{requested}` is served by a backend on this seat that is not \
-                     answering right now (restarting or stopped); retry shortly"
+                     answering its probe right now (restarting, stopped, or refusing its \
+                     credential); retry shortly"
                 ),
             )
             .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
@@ -706,7 +707,8 @@ fn peer_down_error(
                 flavor,
                 format!(
                     "model `{requested}` is served by {noun} {peers}, {whose} not answering \
-                     right now (restarting or stopped); retry shortly"
+                     its probe right now (restarting, stopped, or refusing its credential); \
+                     retry shortly"
                 ),
             )
             .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
