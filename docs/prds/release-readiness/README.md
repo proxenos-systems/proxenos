@@ -2987,7 +2987,8 @@ accepted risk) · 0129
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
 · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
 on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
-restarting backend answers 404, not 503) · 0214 (an agent learns a
+restarting backend answers 404, not 503 — Resolved 2026-10-29: T13f, #786, a known-but-down
+backend answers 503 + `Retry-After`, local and mesh) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on

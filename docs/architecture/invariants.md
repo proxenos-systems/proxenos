@@ -2947,7 +2947,9 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   not verbatim in either direction** — the request side strips the ingress
   auth plus hop-by-hop/entity headers, and the response side exposes only
   `Content-Type` (detail below; the two clauses of this bullet used to
-  contradict each other). Exactly `{model, stream}`
+  contradict each other). This governs FORWARDED upstream responses; the
+  endpoint's own refusals (`EndpointError`) set their own headers, today only
+  `Retry-After` on the backend-down 503. Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
   owns its own validation). **The body must be a JSON OBJECT, and that gate is
@@ -3048,6 +3050,20 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   stays removed while a later generation's seed still lands exactly once on
   existing state dirs. Seeding stays silent (no audit) and never overwrites
   an existing name.
+- **A known-but-down backend answers 503, never 404** (release-readiness
+  T13f, `future/0194`). A model whose servable pool is on a known-but-down
+  backend answers 503 + `Retry-After` (60 s), never 404, for as long as that
+  backend stays known-down. Known-but-down means an enabled local pool on an
+  `Unreachable` backend, or a pool a peer last advertised whose backend view
+  now reads `Unreachable`. Servable means it is on a `Local` backend and
+  passes the flavor gate and the fleet-use scope it would face when up. A
+  removed backend, a locally disabled pool, or a model a reachable backend no
+  longer serves stays 404; a peer pool disabled during the outage answers 503
+  until the backend returns. A down backend on an unreachable peer keeps the
+  PeerUnreachable 503, and when the engine already answers that 503, only a
+  local down backend replaces it. The peer half is RAM-only requester memory
+  outside the routable view, never a routing candidate. `route.decided` is
+  unchanged (`unresolved` / `no_eligible`).
 
 ---
 
