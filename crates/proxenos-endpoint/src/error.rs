@@ -160,11 +160,6 @@ impl EndpointError {
     pub fn status(&self) -> StatusCode {
         self.status
     }
-
-    /// The `Retry-After` seconds this error renders with, if any.
-    pub fn retry_after(&self) -> Option<u32> {
-        self.retry_after
-    }
 }
 
 impl IntoResponse for EndpointError {

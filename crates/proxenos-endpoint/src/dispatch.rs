@@ -200,14 +200,21 @@ async fn dispatch_inner(
             let err = no_eligible_error(flavor, &model, n, &snapshot);
             // A model that still resolves (an alias to it, or one of its pools
             // is routable but filtered out) can have its servable pool down.
-            // That answer replaces the 404, and replaces the peer-unreachable
-            // 503 only when it is a backend-down one (it carries Retry-After):
-            // a local restart beside an asleep peer is the restart.
-            if let Some(target) = exact_target(n, &snapshot)
-                && let Some(down) =
+            let Some(target) = exact_target(n, &snapshot) else {
+                return Err(err);
+            };
+            if err.status() == StatusCode::NOT_FOUND {
+                if let Some(down) =
                     backend_down_error(state, flavor, &model, &target, &snapshot).await?
-                && (err.status() == StatusCode::NOT_FOUND || down.retry_after().is_some())
+                {
+                    return Err(down);
+                }
+            } else if let Ok(Some(down)) =
+                local_down_error(state, flavor, &model, &target, &snapshot).await
             {
+                // The peer-unreachable 503: only a LOCAL restart replaces it. A
+                // down peer backend never hides the asleep peer the engine
+                // named, and a failed read keeps the 503 already in hand.
                 return Err(down);
             }
             return Err(err);
@@ -585,6 +592,21 @@ async fn backend_down_error(
     target: &str,
     snapshot: &RegistrySnapshot,
 ) -> Result<Option<EndpointError>, EndpointError> {
+    if let Some(down) = local_down_error(state, flavor, requested, target, snapshot).await? {
+        return Ok(Some(down));
+    }
+    Ok(peer_down_error(state, flavor, requested, target, snapshot))
+}
+
+/// The local half of [`backend_down_error`]: an enabled pool for `target` on a
+/// `Local` backend that reads `Unreachable` and admits the flavor.
+async fn local_down_error(
+    state: &EndpointState,
+    flavor: ApiFlavor,
+    requested: &str,
+    target: &str,
+    snapshot: &RegistrySnapshot,
+) -> Result<Option<EndpointError>, EndpointError> {
     // A failed read is a 500, as `build_snapshot`'s own read failure is: it
     // cannot tell "never existed" (404) from "restarting" (503), and only a 5xx
     // keeps a retrying client alive through an outage it cannot see.
@@ -619,16 +641,27 @@ async fn backend_down_error(
             .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
         ));
     }
+    Ok(None)
+}
 
+/// The mesh half of [`backend_down_error`]: the fleet view's down set, gated
+/// as the model would be while up. RAM only, so it cannot fail.
+fn peer_down_error(
+    state: &EndpointState,
+    flavor: ApiFlavor,
+    requested: &str,
+    target: &str,
+    snapshot: &RegistrySnapshot,
+) -> Option<EndpointError> {
     let Some(fleet) = &state.fleet_view else {
-        return Ok(None);
+        return None;
     };
     let in_scope = snapshot
         .fleet_use_patterns
         .as_ref()
         .is_none_or(|ps| ps.iter().any(|p| target.starts_with(p.as_str())));
     if !in_scope {
-        return Ok(None);
+        return None;
     }
     let entries: Vec<_> = fleet
         .down_backends_for(target, time::OffsetDateTime::now_utc())
@@ -663,7 +696,7 @@ async fn backend_down_error(
             last_probe = "unreachable",
             "endpoint dispatch: refused a model whose peer backend is known but down (503)"
         );
-        return Ok(Some(
+        return Some(
             EndpointError::service_unavailable(
                 flavor,
                 format!(
@@ -672,16 +705,16 @@ async fn backend_down_error(
                 ),
             )
             .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
-        ));
+        );
     }
     let absent: BTreeSet<(String, String)> = entries
         .iter()
         .map(|e| (e.node.to_string(), e.device_uuid.clone()))
         .collect();
     if absent.is_empty() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(peer_unreachable_error(flavor, requested, &absent)))
+    Some(peer_unreachable_error(flavor, requested, &absent))
 }
 
 /// `node (uuid8), …` — the display form both peer `503`s name peers in.

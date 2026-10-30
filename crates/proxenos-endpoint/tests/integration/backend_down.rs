@@ -561,3 +561,33 @@ async fn an_asleep_peers_503_is_not_replaced_by_another_asleep_peers() {
     assert_eq!(outcomes(&h).await, ["no_eligible"]);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn a_present_peers_down_backend_does_not_hide_the_asleep_peer() {
+    // The model resolves through asleep peer A's routable pool, so the engine
+    // explains a 503 naming A. Peer B is PRESENT and its backend is down. Only
+    // a LOCAL restart replaces A's 503: B's "retry shortly" must not hide the
+    // peer the model actually resolved through.
+    const PEER_B: &str = "b20d7c55-3e1a-4f6b-8c9d-0a1b2c3d4e5f";
+    let a = Peer::new().await;
+    let b = Peer::new_as(PEER_B).await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    a.pull_into(&fleet).await;
+    b.pull_into(&fleet).await;
+    mark_down(&b.h, &b.backend).await;
+    b.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::from([(PEER_B.to_string(), Some(5))]));
+    assert!(fleet.down_backends_for(MODEL, time::OffsetDateTime::now_utc())[0].peer_present);
+
+    let h = Harness::new().await;
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, MODEL).await;
+    assert_eq!((status, retry_after), (503, None), "{body}");
+    let msg = message(true, &body);
+    assert!(
+        msg.contains("(6f1c2a9e)"),
+        "names A, whose pool resolved it: {msg}"
+    );
+    assert!(!msg.contains("(b20d7c55)"), "does not swap in B: {msg}");
+    s.stop().await;
+}
