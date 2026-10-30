@@ -1,0 +1,120 @@
+remote pid=31584 host=Mjolnir deadline=03:11:47Z
+=== T0 before stop @ 2026-10-30T03:09:17.133Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=17732 ppid=3980 name=conhost.exe created=22:15:45Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+  bound  udp 0.0.0.0:5353 pid=22104
+=== Stop-ScheduledTask returned @ 03:09:18.379Z
+=== T+2s after stop @ 2026-10-30T03:09:20.502Z  task.State=Ready
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== T+6s after stop @ 2026-10-30T03:09:24.567Z  task.State=Ready
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== T+12s after stop @ 2026-10-30T03:09:30.458Z  task.State=Ready
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+  bound  udp 0.0.0.0:5353 pid=22104
+=== T+16s after stop @ 2026-10-30T03:09:34.512Z  task.State=Ready
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== T+22s after stop @ 2026-10-30T03:09:40.637Z  task.State=Ready
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== T+30s after stop @ 2026-10-30T03:09:48.572Z  task.State=Ready
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== Start-ScheduledTask returned @ 03:09:49.252Z
+=== T+5s after start @ 2026-10-30T03:09:54.474Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  pid=7804 ppid=3980 name=conhost.exe created=03:09:49Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=11660 ppid=7804 name=powershell.exe created=03:09:49Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== T+20s after start @ 2026-10-30T03:10:09.405Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  pid=7804 ppid=3980 name=conhost.exe created=03:09:49Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=11660 ppid=7804 name=powershell.exe created=03:09:49Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  bound  udp :::61095 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== end

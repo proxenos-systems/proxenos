@@ -52,3 +52,25 @@ Make stopping the seat stop its daemon:
 
 Pin it with a seat-level test on the Windows lane, or an attended check on
 mjolnir: stop the task, and no `proxd.exe` from the seat directory survives.
+
+## 2026-10-29 (PDT): the wrapper outlives the stop too (owed t1/02)
+
+Measured on mjolnir's live seat (`docs/prds/release-readiness/results/transcripts/T1-02/`).
+The task stop ends only the conhost. The PowerShell runner `run-seat.ps1`, its
+`cmd.exe` and proxd all survive it. A `Start-ScheduledTask` while that chain
+lives starts a second runner beside the first; it retried proxd every 10 s,
+each try exiting 1, while the survivor held the seat.
+
+After a `Stop-Process` on proxd, the surviving runner logs one relaunch 10 s
+later and nothing more in `seat-starts.log`. In the 3 such stops where the
+state lock was free and proxd.log was read, no proxd started from it, so the
+kill has acted as the remedy there. Why is unverified, and with the lock held
+the record cannot tell, so the manual stop now ends the runner explicitly:
+the task, then the runner (by its command line), then proxd (re-root runbook
+§3).
+
+For the outline above: a kill-on-close job object fires only when its last
+handle closes. If the runner holds it, the task stop (which leaves the runner
+alive) does not close it, so that option needs the job held by the process the
+task stop actually ends, or proxd as the task's own action. The attended
+check should also find no runner from the seat directory.

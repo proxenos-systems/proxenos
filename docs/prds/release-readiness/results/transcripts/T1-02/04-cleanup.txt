@@ -1,0 +1,84 @@
+remote pid=32752 host=Mjolnir
+=== C0 before cleanup @ 2026-10-30T03:12:22.915Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=28776 ppid=17732 name=powershell.exe created=22:15:45Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=25228 ppid=28776 name=cmd.exe created=22:15:45Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=22104 ppid=25228 name=proxd.exe created=22:15:45Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  pid=7804 ppid=3980 name=conhost.exe created=03:09:49Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=11660 ppid=7804 name=powershell.exe created=03:09:49Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  bound  udp :::61095 pid=22104
+  bound  udp :::5353 pid=22104
+  bound  udp 0.0.0.0:61093 pid=22104
+=== stopped 28776 @ 03:12:24.191Z
+=== stopped 22104 @ 03:12:24.210Z
+=== C+5s @ 2026-10-30T03:12:29.403Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=7804 ppid=3980 name=conhost.exe created=03:09:49Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=11660 ppid=7804 name=powershell.exe created=03:09:49Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  (no proxd.exe)
+=== C+15s @ 2026-10-30T03:12:39.320Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=7804 ppid=3980 name=conhost.exe created=03:09:49Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=11660 ppid=7804 name=powershell.exe created=03:09:49Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=32856 ppid=11660 name=cmd.exe created=03:12:29Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=33260 ppid=32856 name=proxd.exe created=03:12:30Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::52811 pid=33260
+  bound  udp 0.0.0.0:52809 pid=33260
+  bound  udp 0.0.0.0:5353 pid=33260
+=== C+25s @ 2026-10-30T03:12:49.343Z  task.State=Running
+  pid=2136 ppid=1792 name=wininit.exe created=20:02:35Z exe=
+      cmd=
+  pid=2264 ppid=2136 name=services.exe created=20:02:37Z exe=
+      cmd=
+  pid=3980 ppid=2264 name=svchost.exe created=20:02:37Z exe=C:\WINDOWS\system32\svchost.exe
+      cmd=C:\WINDOWS\system32\svchost.exe -k netsvcs -p -s Schedule
+  pid=7804 ppid=3980 name=conhost.exe created=03:09:49Z exe=C:\WINDOWS\system32\conhost.exe
+      cmd="conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\dustin\proxenos-seat\run-seat.ps1"
+  pid=11660 ppid=7804 name=powershell.exe created=03:09:49Z exe=C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+      cmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\dustin\proxenos-seat\run-seat.ps1
+  pid=32856 ppid=11660 name=cmd.exe created=03:12:29Z exe=C:\WINDOWS\system32\cmd.exe
+      cmd="C:\WINDOWS\system32\cmd.exe" /c ""C:\Users\dustin\proxenos-seat\bin\proxd.exe" --state-dir "C:\Users\dustin\proxenos-seat\state" >> "C:\Users\dustin\proxenos-seat\proxd.log" 2>&1"
+  pid=33260 ppid=32856 name=proxd.exe created=03:12:30Z exe=C:\Users\dustin\proxenos-seat\bin\proxd.exe
+      cmd="C:\Users\dustin\proxenos-seat\bin\proxd.exe"  --state-dir "C:\Users\dustin\proxenos-seat\state" 
+  bound  udp :::52811 pid=33260
+  bound  udp 0.0.0.0:52809 pid=33260
+  bound  udp 0.0.0.0:5353 pid=33260
+=== seat-starts tail
+exit 1 2026-10-30T03:12:09.8444776Z
+start 2026-10-30T03:12:19.8581352Z
+exit 1 2026-10-30T03:12:19.8738736Z
+start 2026-10-30T03:12:29.8782815Z
+=== end
+2026-10-30T03:12:30.344192Z  WARN agent: the host agent door is OPEN: every process of this account, in any session, can ask the named seat to sign, under the owner's capabilities, and its requests ar
+2026-10-30T03:12:30.353723Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester ƒ?" within its validity window, any principal on that seat can ask for these keys grant_id=ssh-sig
+2026-10-30T03:12:30.354375Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=13 age_secs=630021 effective_ceiling_secs=7
+procs: 7804/conhost.exe 11660/powershell.exe 32856/cmd.exe 33260/proxd.exe
+matches: 5
+2026-10-30T03:12:43.431593Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they
+2026-10-30T03:13:03.348817Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they

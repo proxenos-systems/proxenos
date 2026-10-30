@@ -1,0 +1,7 @@
+# Three inline (-c) commands whose output is 07-proxd-log-windows.txt, in order.
+# 1: proxd.log's size and creation (b-history.ps1's ReadLines pass read 0 lines from the open log)
+$f=Get-Item C:\Users\dustin\proxenos-seat\proxd.log; "size=$($f.Length) created=$($f.CreationTimeUtc.ToString("o"))"; Get-ChildItem C:\Users\dustin\proxenos-seat -Filter "proxd*.log*" | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.ToString("o"))" }; $r=[IO.File]::ReadLines($f.FullName); $i=0; foreach($l in $r){ if($i -lt 2){ ($l -replace "$([char]27)\[[0-9;]*m","").Substring(0,60) }; $i++ }; "lines=$i"
+# 2: M8.5 L3's restart window
+$e=[char]27; $m = Select-String -Path C:\Users\dustin\proxenos-seat\proxd.log -Pattern "2026-10-22T22:1(5:[45]\d|6:[0-2]\d|6:30)"; "matches=$(@($m).Count)"; $m | ForEach-Object { $c = $_.Line -replace "$e\[[0-9;]*m",""; "L$($_.LineNumber) " + $c.Substring(0,[Math]::Min(200,$c.Length)) }
+# 3: the old runners' relaunch windows
+$e=[char]27; foreach ($w in "2026-10-08T05:4[3-4]","2026-10-14T06:2[1-3]","2026-10-15T05:49:[2-5]|2026-10-15T05:5[0-2]","2026-10-21T00:2[0-1]") { "=== window $w"; $m = Select-String -Path C:\Users\dustin\proxenos-seat\proxd.log -Pattern ("^.{0,8}(" + $w + ")") ; "  lines: $(@($m).Count)"; $m | ForEach-Object { $c = $_.Line -replace "$e\[[0-9;]*m",""; $c } | Where-Object { $_ -match "resolved node identity|proxd: ready|mesh_started|ERROR|lock|shutting|shutdown" } | ForEach-Object { "  " + $_.Substring(0,[Math]::Min(160,$_.Length)) } }

@@ -1,0 +1,49 @@
+=== run-seat.ps1
+# mjolnir seat runner - executed BY the proxenos-seat scheduled task: Interactive logon
+# token, at logon, unelevated, in the user's desktop session (the m74 precedent). The
+# session is what a Windows Hello approval prompt needs and what gives proxd DPAPI for
+# Credential Manager; S4U (session 0) would preclude both. Launched through
+# `conhost --headless`, so no console window sits on the desktop. proxd ONLY: no HCS
+# helper (live HCS stays manual on mjolnir). cmd-style redirection keeps the log raw
+# bytes (PowerShell `>` would write UTF-16). The loop restarts proxd 10 s after any
+# exit. ASCII-only.
+$base = 'C:\Users\dustin\proxenos-seat'
+while ($true) {
+  Add-Content -Path "$base\seat-starts.log" -Value ('start ' + (Get-Date).ToUniversalTime().ToString('o'))
+  cmd /c "`"$base\bin\proxd.exe`" --state-dir `"$base\state`" >> `"$base\proxd.log`" 2>&1"
+  Add-Content -Path "$base\seat-starts.log" -Value ('exit ' + $LASTEXITCODE + ' ' + (Get-Date).ToUniversalTime().ToString('o'))
+  Start-Sleep -Seconds 10
+}
+=== proxd.log tail
+2026-10-30T03:06:33.314978Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:07:03.315555Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:07:03.316781Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:07:33.320838Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:07:33.322162Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:08:03.322608Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:08:03.323700Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:08:33.325229Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:08:33.326486Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:09:03.329666Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:09:03.330591Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:09:33.329102Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:09:33.331075Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+2026-10-30T03:10:03.333519Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+2026-10-30T03:10:03.335013Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+=== 03:10:24 children of runners: 28776/17732/powershell.exe 25228/28776/cmd.exe 11660/7804/powershell.exe
+=== 03:10:29 children of runners: 28776/17732/powershell.exe 25228/28776/cmd.exe 11660/7804/powershell.exe
+=== 03:10:34 children of runners: 28776/17732/powershell.exe 25228/28776/cmd.exe 11660/7804/powershell.exe
+=== 03:10:39 children of runners: 28776/17732/powershell.exe 25228/28776/cmd.exe 11660/7804/powershell.exe
+start 2026-10-30T03:09:59.5463358Z
+exit 1 2026-10-30T03:09:59.5671419Z
+start 2026-10-30T03:10:09.5786235Z
+exit 1 2026-10-30T03:10:09.5879005Z
+start 2026-10-30T03:10:19.6026015Z
+exit 1 2026-10-30T03:10:19.6203763Z
+start 2026-10-30T03:10:29.6233502Z
+exit 1 2026-10-30T03:10:29.6362837Z
+start 2026-10-30T03:10:39.6456388Z
+exit 1 2026-10-30T03:10:39.6613132Z
+start 2026-10-30T03:10:49.6700561Z
+exit 1 2026-10-30T03:10:49.6837342Z
+2026-10-30T03:10:49.6837342Z
