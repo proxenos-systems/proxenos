@@ -34,18 +34,20 @@ use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CapabilityEnvelope, CapabilityEnvelopePayload,
-    CapabilityKey, CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS,
-    ENVELOPE_MAX_VALIDITY_SECS, ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
-    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MEMBER_CERT_CLOCK_SKEW_SECS,
-    MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot, RELAY_REGISTRATION_NONCE_LEN, RELAY_ROLE_RELAY,
-    RelayEntry, RelayRegistrationAction, RelayVoucher, RelayVoucherPayload,
-    SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION, SignedSnapshot, SnapshotPayload,
-    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
-    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
-    VerifierPolicy, VoucherIssuerKey, external_cert_signing_bytes, is_canonical_device_uuid,
-    issuer_key_id_of, mint_envelope, mint_voucher, relay_registration_signing_bytes,
-    verify_basic_voucher, verify_cert, verify_envelope, verify_voucher,
+    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CONNECT_TOKEN_MAX_LEN, CapabilityEnvelope,
+    CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload, ConnectTokenError,
+    DeviceCert, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, ExternalKeyCustody,
+    FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX,
+    MEMBER_CERT_CLOCK_SKEW_SECS, MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot,
+    RELAY_REGISTRATION_NONCE_LEN, RELAY_ROLE_RELAY, RelayEntry, RelayRegistrationAction,
+    RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
+    SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL,
+    VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS,
+    VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
+    decode_connect_token, decode_token, encode_connect_token, external_cert_signing_bytes,
+    is_canonical_device_uuid, issuer_key_id_of, mint_envelope, mint_voucher,
+    relay_registration_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
+    verify_voucher,
 };
 
 /// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
@@ -872,6 +874,40 @@ proptest! {
             root.verifying_key().verify(&other_bytes, &sig).is_err(),
             "a {:?} proof verified as {:?}", signed, other
         );
+    }
+}
+
+// =============================================================================
+// 6d. The connect token (release-readiness T8.4): over arbitrary voucher and
+//     cert contents, a token round-trips both artifacts byte-for-byte, a paid
+//     relay's `decode_token` never reads it as a voucher, and any token over
+//     the cap is refused for length before decode. The table twins are the
+//     `connect_token` module's tests and the freeze table's composite vector.
+// =============================================================================
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn connect_token_round_trips_and_never_reads_as_a_voucher(
+        v_payload in proptest::collection::vec(any::<u8>(), 1..256),
+        v_sig in proptest::collection::vec(any::<u8>(), 1..80),
+        c_payload in proptest::collection::vec(any::<u8>(), 1..1024),
+        c_sig in proptest::collection::vec(any::<u8>(), 1..80),
+    ) {
+        let voucher = RelayVoucher { payload: v_payload, signature: v_sig };
+        let cert = DeviceCert { payload: c_payload, root_sig: c_sig };
+        let token = encode_connect_token(&voucher, &cert).unwrap();
+        prop_assert!(token.len() <= CONNECT_TOKEN_MAX_LEN);
+        prop_assert_eq!(decode_connect_token(&token).unwrap(), (voucher, cert));
+        prop_assert!(decode_token(&token).is_err(), "a connect token read as a voucher");
+    }
+
+    #[test]
+    fn an_over_cap_token_is_refused_for_length(extra in 1usize..4096, fill in any::<u8>()) {
+        let c = char::from(b'A' + fill % 26);
+        let token: String = std::iter::repeat_n(c, CONNECT_TOKEN_MAX_LEN + extra).collect();
+        prop_assert_eq!(decode_connect_token(&token).unwrap_err(), ConnectTokenError::TooLong);
     }
 }
 

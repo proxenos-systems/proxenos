@@ -529,6 +529,30 @@ each action against the files and verifies each committed signature;
 ordered pair: a signature verifies over its own action's bytes only, and never
 as a subscribe-bind proof over the same nonce and root.
 
+## The connect-token composite (release-readiness T8.4, ADR 0028 decision 12 — live pins)
+
+What a seat presents to a free relay: an UNSIGNED `RelayConnectToken`
+container (`format_version = 1` at tag 1, the encoded `RelayVoucher` at tag 2,
+the encoded `DeviceCert` at tag 3), carried as base64url without padding. Tag 1
+is a varint here and length-delimited in `RelayVoucher`, so neither token
+decodes as the other. The length cap (`CONNECT_TOKEN_MAX_LEN`, N8) is checked
+before any decode.
+
+The composite is a coherent admission: a BASIC voucher for the v3 vector root
+(`root-pub.sec1`), issued by the fixed `VECTOR_CONNECT_ISSUER_SCALAR`
+(`0xc1..=0xe0`), beside the committed `cert-v3.bin`, at the v3 clock
+`VECTOR_NOW`.
+
+| File | Contents |
+|---|---|
+| `connect-token-issuer-pub.sec1` | The composite voucher's issuer public key (the BASIC pin a free relay would hold) |
+| `connect-token.txt` | The base64url token (599 characters), no trailing newline |
+
+`connect_token_composite_vector_pins_the_container` byte-compares a rebuild
+against `connect-token.txt`, checks the carried cert is `cert-v3.bin` byte for
+byte, and runs the four admission checks on the committed token: the voucher on
+the BASIC path, the cert under the voucher's root, and a PREMIUM gate's refusal.
+
 ## The v2 family (refusal fixtures — frozen, never regenerated)
 
 Superseded at gortyn/1.1 (ADR 0030): the v3 verifiers refuse every file
@@ -569,7 +593,8 @@ via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
 vector change. This writes only the v3 + envelope + voucher (PREMIUM and
-BASIC) + subscribe-bind + relay-registration families; the grant family has its own **separate** `regenerate_grant_vectors`
+BASIC) + subscribe-bind + relay-registration + connect-token families; the
+grant family has its own **separate** `regenerate_grant_vectors`
 runner in the same test binary, writing only the six launch-v1 grant stems
 permitted by the manifest above — never any of the seven frozen stems
 (three max-version + three canonical-encoding + the decode-granularity stem;

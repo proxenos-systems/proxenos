@@ -120,12 +120,17 @@ use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
 
+mod connect_token;
 mod envelope;
 mod grant;
 mod relay_registration;
 mod subscribe_bind;
 mod voucher;
 
+pub use connect_token::{
+    CONNECT_TOKEN_FORMAT_VERSION, CONNECT_TOKEN_MAX_LEN, ConnectTokenError, decode_connect_token,
+    encode_connect_token,
+};
 pub use envelope::{
     CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, ENVELOPE_DEFAULT_TTL_SECS,
     ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS,
