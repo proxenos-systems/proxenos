@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+index bfe20280..ab648e99 100644
+--- a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+@@ -1243,15 +1243,6 @@ impl NativeWindowsVmBackend {
+             egress.unregister_sandbox_policy(sandbox_id).await;
+         }
+         self.forfeit_pending_handshake(sandbox_id).await;
+-        let Err(close) = self.close_uvm(sandbox_id).await else {
+-            return SandboxError::Backend(format!("audit append: {audit_err}"));
+-        };
+-        tracing::warn!(
+-            sandbox_id = %sandbox_id,
+-            error = %close,
+-            "create: the sandbox.created append failed and the rollback did not close \
+-             the row; egress is unregistered (future/0155)"
+-        );
+         // The caller never learns this id; say what may be left.
+         if self.active_vms.read().await.contains_key(&sandbox_id) {
+             return SandboxError::Backend(format!(

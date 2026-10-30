@@ -333,6 +333,11 @@ impl AuditPayload for proxenos_proto::audit::SandboxOrphanReconciledPayload {
 //   dns_resolution_failed
 //   destination_unreachable
 //   internal
+//   destination_address_forbidden  (future/0158: a resolved address in the
+//                                   always-deny set; before allowed)
+//   destination_address_private    (future/0158: a private resolved address
+//                                   and no admitting destination opts in;
+//                                   before allowed)
 // The set is documented in `proto/audit_events.proto` and exercised
 // by the smoke test `network_denial_reason_strings_round_trip`.
 impl AuditPayload for proxenos_proto::audit::NetworkConnectionAttemptedPayload {
@@ -608,6 +613,14 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     // gortyn/5.3 P5-7: the sandbox already holds its cap of concurrent
     // `.mesh` streams (`MESH_STREAM_LIMIT`).
     "mesh_stream_limit",
+    // future/0158 (release-readiness egress hardening, 2026-10-29): the
+    // resolved-address floor, judged after the capability rows and before
+    // `allowed` — an answer holding an always-deny address (loopback,
+    // `0/8`, link-local, multicast, broadcast, and their IPv6, mapped and
+    // NAT64 forms), or a private address no admitting destination opts in
+    // to (`allow_private_addresses`).
+    "destination_address_forbidden",
+    "destination_address_private",
 ];
 
 /// Append-only reason-string set for

@@ -46,6 +46,12 @@ operator's own sandboxes is acceptable and useful). A model whose only
 eligible pools sit on mesh peers that are gone or stale
 (`FilterStage::PeerUnreachable`) is a `503` naming those peers, not a `404`:
 the condition clears when the peer reconnects, and clients retry a 5xx.
+A model whose backend is known but down (a local backend whose probe failed,
+or a peer backend whose view reads `Unreachable`) is likewise a 503, with
+`Retry-After: 60` (future/0194); a removed or never-registered model stays a
+404. That covers an exact model, an alias to one and an `Any` alias; a class
+alias keeps the 404 (owed/release-readiness/t13/33), and an `Any` alias ignores
+a down backend on a peer that is unreachable.
 
 ## Two ingress sources, one seam
 

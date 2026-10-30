@@ -1,0 +1,51 @@
+===== 20261030-053717Z-30980-000000 show
+suite discriminate-package: MET (strong evidence, 26.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-053717Z-30980-000000
+full output: .panoptest/runs/20261030-053717Z-30980-000000/
+===== 20261030-053717Z-30980-000000 stdout PASS/FAIL
+===== 20261030-053717Z-30980-000000 stderr PASS/FAIL
+        FAIL [  10.044s] (1/1) proxenos-sandbox backend::native_windows_vm::tests::a_confirmed_create_rollback_closes_the_row_and_releases_egress
+    thread 'backend::native_windows_vm::tests::a_confirmed_create_rollback_closes_the_row_and_releases_egress' (21396) panicked at crates\proxenos-sandbox\src\backend\native_windows_vm.rs:4539:9:
+    assertion `left == right` failed
+      left: "backend error: audit append: refused; sandbox b8a811c3-2a12-46a7-9995-4eeec1b3eeb9 may still be running; its row stays active for its wall clock"
+     right: "backend error: audit append: refused"
+     Summary [  10.046s] 1 test run: 0 passed, 1 failed, 158 skipped
+        FAIL [  10.044s] (1/1) proxenos-sandbox backend::native_windows_vm::tests::a_confirmed_create_rollback_closes_the_row_and_releases_egress
+===== 20261030-053743Z-22152-000000 show
+suite discriminate-package: MET (strong evidence, 12.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-053743Z-22152-000000
+full output: .panoptest/runs/20261030-053743Z-22152-000000/
+===== 20261030-053743Z-22152-000000 stdout PASS/FAIL
+===== 20261030-053743Z-22152-000000 stderr PASS/FAIL
+        FAIL [   0.040s] (1/1) proxenos-sandbox backend::native_windows_vm::tests::an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown
+    thread 'backend::native_windows_vm::tests::an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown' (29880) panicked at crates\proxenos-sandbox\src\backend\native_windows_vm.rs:4569:9:
+    assertion `left == right` failed: the shutdown must be asked with the nonce and credentials already forfeited
+      left: Some((true, true))
+     right: Some((false, false))
+     Summary [   0.042s] 1 test run: 0 passed, 1 failed, 158 skipped
+        FAIL [   0.040s] (1/1) proxenos-sandbox backend::native_windows_vm::tests::an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown
+===== 20261030-053756Z-8620-000000 show
+suite discriminate-package: VIOLATED (strong evidence, 12.4s, tool exit 0)
+tests: 2 run, 2 passed, 0 failed, 0 skipped
+run 20261030-053756Z-8620-000000
+full output: .panoptest/runs/20261030-053756Z-8620-000000/
+===== 20261030-053756Z-8620-000000 stdout PASS/FAIL
+===== 20261030-053756Z-8620-000000 stderr PASS/FAIL
+        PASS [   0.039s] (1/2) proxenos-sandbox backend::native_windows_vm::tests::a_confirmed_create_rollback_closes_the_row_and_releases_egress
+        PASS [   0.040s] (2/2) proxenos-sandbox backend::native_windows_vm::tests::an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown
+     Summary [   0.041s] 2 tests run: 2 passed, 157 skipped
+===== end state
+2026-10-29T22:38:18.1462662-07:00
+
+   Id StartTime             Path                                       
+   -- ---------             ----                                       
+33260 10/29/2026 8:12:30 PM C:\Users\dustin\proxenos-seat\bin\proxd.exe
+
+
+
+proxd TCP listeners:
+
+== leftovers naming the folder
+

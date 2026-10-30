@@ -1,0 +1,46 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..3d235b01 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -410,15 +410,14 @@ impl CapabilityEngine for CapabilityEngineImpl {
+         &self,
+         id: CapabilityId,
+         reason: String,
+-        actor_session: SessionId,
++        _actor_session: SessionId,
+     ) -> Result<u32, CapabilityError> {
+         // Confirm the capability exists; the cascade helper would also
+         // return NotFound for a missing root, but a pre-check makes the
+-        // error path explicit. Its owner is the requestor the rows name, read
+-        // here, outside the lock: a row's owner never changes.
+-        let Some(root) = self.store.get_capability(id).await? else {
++        // error path explicit.
++        if self.store.get_capability(id).await?.is_none() {
+             return Err(CapabilityError::NotFound);
+-        };
++        }
+         // The write side across the walk and its rows: an `attenuate` (which
+         // holds the read side from its parent load to its row) lands wholly
+         // before the walk, which then revokes its child, or wholly after,
+@@ -431,9 +430,18 @@ impl CapabilityEngine for CapabilityEngineImpl {
+             .store
+             .mark_descendants_revoked(id, now, &reason)
+             .await?;
+-        self.append_revoked_rows(&revoked, &reason, root.owner_user, actor_session)
+-            .await?;
+-        Ok(revoked.len() as u32)
++        let cascade_count = revoked.len() as u32;
++        for (idx, revoked_id) in revoked.iter().enumerate() {
++            let payload = audit_proto::CapabilityRevokedPayload {
++                capability_id: revoked_id.0.to_string(),
++                reason: reason.clone(),
++                cascade_count: if idx == 0 { cascade_count } else { 0 },
++            };
++            self.audit
++                .append(build_event(payload, None, None, None, None))
++                .await?;
++        }
++        Ok(cascade_count)
+     }
+ 
+     async fn check(

@@ -229,12 +229,17 @@ async fn build_fixture_with_landlock(landlock: LandlockSupport) -> Fixture {
 /// standing in for the daemon's endpoint sink.
 async fn build_wired_fixture() -> Fixture {
     let deps = build_deps().await;
-    let egress = Arc::new(EgressProxy::new(
-        deps.capabilities.clone(),
-        deps.audit.clone(),
-        deps.attribution.clone(),
-        deps.sandbox_store.clone(),
-    ));
+    // The loopback seam (future/0158): the egress test tunnels to a
+    // `127.0.0.1` echo server, which the address floor otherwise refuses.
+    let egress = Arc::new(
+        EgressProxy::new(
+            deps.capabilities.clone(),
+            deps.audit.clone(),
+            deps.attribution.clone(),
+            deps.sandbox_store.clone(),
+        )
+        .with_loopback_upstream_for_tests(),
+    );
     let sink = Arc::new(RecordingSink::default());
     build_fixture_with(
         deps,

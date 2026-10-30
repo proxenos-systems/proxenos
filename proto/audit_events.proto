@@ -318,6 +318,11 @@ message NetworkConnectionAllowedPayload {
 //                                  contact)
 //   mesh_stream_limit             (gortyn/5.3: the sandbox holds its cap of
 //                                  concurrent .mesh streams; before allowed)
+//   destination_address_forbidden (future/0158: the name resolved to an
+//                                  always-deny address; before allowed)
+//   destination_address_private   (future/0158: the name resolved to a
+//                                  private address and no admitting
+//                                  destination opts in; before allowed)
 message NetworkConnectionDeniedPayload {
   string event_id = 1;
   string denial_reason = 2;

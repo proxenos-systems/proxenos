@@ -923,6 +923,38 @@ pub fn https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::Network
     (policy, proto)
 }
 
+/// [`https_policy`] with the destination's private-address opt-in set
+/// (future/0158): the policy for an upstream bound on
+/// [`primary_dialable_ipv4`], which is a private address on a LAN host
+/// (on a host whose address is public the opt-in is inert).
+pub fn lan_https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
+    let (mut policy, _) = https_policy(host, port);
+    for destination in &mut policy.allowed_destinations {
+        destination.allow_private_addresses = true;
+    }
+    let proto = proxenos_capabilities::network_policy_to_proto(&policy);
+    (policy, proto)
+}
+
+/// This host's primary non-loopback IPv4 address, or `None` when it has
+/// none (future/0158). The egress proxy refuses a loopback upstream with no
+/// override, so a daemon-tier test whose sandbox must reach a host-side
+/// upstream binds it here instead, with the destination's private-address
+/// opt-in. Found as the source address the kernel picks for a route to a
+/// documentation address (RFC 5737): a UDP `connect` sends nothing. An
+/// address the floor forbids (link-local APIPA, `0/8`, loopback) is `None`
+/// too: the proxy would refuse it, so such a host skips rather than failing
+/// as if the product were broken.
+pub fn primary_dialable_ipv4() -> Option<std::net::Ipv4Addr> {
+    use proxenos_capabilities::address::{AddressClass, classify};
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) if classify(v4.into()) != AddressClass::Forbidden => Some(v4),
+        _ => None,
+    }
+}
+
 /// Issue a session-bound `NetworkPolicy` capability granting `policy`,
 /// returning its id for `sandbox_create`'s `network_policy_capability_id`.
 pub async fn issue_network_policy(
@@ -938,13 +970,15 @@ pub async fn issue_network_policy(
     .await
 }
 
-/// A localhost TCP echo server bound on an ephemeral port. Each accepted
+/// A TCP echo server bound on `ip` at an ephemeral port. Each accepted
 /// connection echoes bytes until the peer half-closes. The daemon's egress
 /// proxy `connect`s here host-side (the sandbox's empty netns / NIC-less
 /// guest cannot reach it directly), so it is a reachable, deterministic
-/// in-policy destination on both backends. Used by the allow-path E2E.
-pub async fn spawn_echo_server() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+/// in-policy destination on both backends. Used by the allow-path E2E, on
+/// [`primary_dialable_ipv4`]: the egress proxy refuses a loopback
+/// upstream (future/0158).
+pub async fn spawn_echo_server(ip: std::net::Ipv4Addr) -> u16 {
+    let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
@@ -1596,14 +1630,18 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
 /// payload. Everything else (mounts, policy, endpoint env, the npm-prefix
 /// `extra_env`) stays the seeded shape, so the resolution under test is the
 /// shipping one.
+/// The never-contacted endpoint of [`no_internet_launch_recipe_proto`].
+pub const NO_INTERNET_BASE_URL: &str = "http://inference.example:8000";
+
 pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
     // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
     // mount): a no-internet node-version launch never does inference, and the
-    // placeholder loopback endpoint is never contacted — it just mirrors the
-    // shipping recipe's mounts/env/policy shape.
-    let mut r =
-        proxenos_recipes::claude_code_variant(name, Some("http://127.0.0.1:8000"), None, None)
-            .expect("the no-internet launch recipe must build");
+    // placeholder endpoint is never contacted — it just mirrors the shipping
+    // recipe's mounts/env/policy shape. Not a loopback address: the direct
+    // variant derives an egress destination from it, and the write doors
+    // refuse a loopback one (future/0158).
+    let mut r = proxenos_recipes::claude_code_variant(name, Some(NO_INTERNET_BASE_URL), None, None)
+        .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
     // The CONTAINER-tier launch recipe (its VM twin is below): pinned, since
     // the builder now requests the VM floor (release-readiness T7f). A daemon
@@ -1990,11 +2028,11 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     // injected verbatim — there is no `proxenos://broker` sentinel to translate.
     // (Reading expectations from the broker seed was a latent bug after the
     // 0.10.5 claude-code-local drop: it expected the rewritten in-guest pump
-    // address, never the direct endpoint the launch actually injects. Keep this
-    // base_url in sync with `no_internet_launch_recipe_proto`.)
+    // address, never the direct endpoint the launch actually injects. Both read
+    // `NO_INTERNET_BASE_URL`.)
     let expected_recipe = proxenos_recipes::claude_code_variant(
         "claude-code-live",
-        Some("http://127.0.0.1:8000"),
+        Some(NO_INTERNET_BASE_URL),
         None,
         None,
     )

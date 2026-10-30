@@ -415,6 +415,14 @@ pub struct AllowedDestinationView {
     /// the wire enum (no canonical string set exists for it; v1.0
     /// egress enforces HTTPS-CONNECT regardless).
     pub protocols: Vec<String>,
+    /// The private-address opt-in (future/0158): `true` lets the egress
+    /// proxy dial a PRIVATE address this row's name resolves to. Absent =
+    /// false. Carried verbatim — the editor has no control for it yet
+    /// (owed/release-readiness/t13/27) — so a save never drops it; a row the
+    /// editor adds leaves it absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub allow_private_addresses: Option<bool>,
 }
 
 /// One named egress group (release-readiness F3): a curated, measured set of

@@ -34,8 +34,9 @@
 > `docs/architecture/harness-recipes.md`,
 > `prds/v1.0/phase-7-*` (the brokered endpoint),
 > `crates/proxenos-daemon/tests/integration/recipes_live_e2e_macos.rs`
-> (`live_macos_recipe_launch_claude_code_against_omlx`, the opt-in DIRECT-path
-> probe — still auto-promoting if the direct limitation ever lifts;
+> (`live_macos_recipe_launch_claude_code_against_omlx`, the DIRECT-path
+> probe — since future/0158 (2026-10-29) it asserts that a loopback base URL
+> is refused at registration;
 > `live_macos_recipe_launch_claude_code_broker_flagship`, the brokered proof).
 
 ## The finding (live-validated at v1.0/4.7)
@@ -51,7 +52,14 @@ two independent client-side reasons:
    `127.0.0.1` on the HOST (where the daemon-side proxy dials), e.g.
    `http://127-0-0-1.nip.io:8000` or an operator hosts-file alias — the client
    then hands the name to the relay via CONNECT and the daemon resolves it
-   host-side.
+   host-side. **Since future/0158 (2026-10-29) this workaround no longer
+   works:** the egress proxy judges the address a name resolves to and refuses
+   a loopback answer with no override, and a direct recipe whose base URL is a
+   loopback address is refused at registration. A sandbox reaches a host-local
+   model server through the broker (`proxenos://broker`, the designed
+   resolution), or through the server bound on the host's LAN address with the
+   destination's private-address opt-in, which exposes that server to the LAN
+   while it runs.
 2. **Absolute-form HTTP proxying.** For a plain-`http://` target, Claude Code's
    HTTP stack speaks classic absolute-form proxying (`POST http://host:port/...`),
    NOT a CONNECT tunnel. The v1.0 egress proxy is **CONNECT-only by normative
@@ -94,7 +102,9 @@ suffix; the SDK appends `/v1/messages`), replying correctly.
 
 ## What "addressed" looks like
 
-- `live_macos_recipe_launch_claude_code_against_omlx` (and the Linux twin's
+- (Superseded 2026-10-29: future/0158 closes the direct loopback route by
+  design, and the probe below now asserts the refusal.)
+  `live_macos_recipe_launch_claude_code_against_omlx` (and the Linux twin's
   equivalent, when added) passes WITHOUT its documented-limitation skip arm —
   the skip recognizes exactly the bodyless-400 outcome, so the test
   auto-promotes the day the limitation lifts.

@@ -299,16 +299,14 @@ impl Harness {
         self.set_model_alias_with_hosted(name, model, false).await;
     }
 
-    /// [`Self::set_model_alias`] with an explicit `allow_hosted` — the ONLY
-    /// widening surface for a hosted candidate (the request-level flag is
-    /// hard-`false` over HTTP), so the gortyn/1.1 egress-gate tests need it to
-    /// get a hosted pool into a real `forward_chain` walk.
-    pub async fn set_model_alias_with_hosted(&self, name: &str, model: &str, allow_hosted: bool) {
+    /// Register `name` as an alias with an arbitrary target (an `Any` or class
+    /// alias, as the seeded `proxenos/default` and `proxenos/mid` are).
+    pub async fn set_alias_target(&self, name: &str, target: AliasTarget, allow_hosted: bool) {
         self.aliases
             .set_alias(
                 RouteAlias {
                     name: name.to_string(),
-                    target: AliasTarget::Model(model.to_string()),
+                    target,
                     policy: None,
                     allow_hosted,
                 },
@@ -316,6 +314,15 @@ impl Harness {
             )
             .await
             .unwrap();
+    }
+
+    /// [`Self::set_model_alias`] with an explicit `allow_hosted` — the ONLY
+    /// widening surface for a hosted candidate (the request-level flag is
+    /// hard-`false` over HTTP), so the gortyn/1.1 egress-gate tests need it to
+    /// get a hosted pool into a real `forward_chain` walk.
+    pub async fn set_model_alias_with_hosted(&self, name: &str, model: &str, allow_hosted: bool) {
+        self.set_alias_target(name, AliasTarget::Model(model.to_string()), allow_hosted)
+            .await;
     }
 
     /// Build an `EndpointState` over the harness registries + resolver, with the
@@ -346,6 +353,26 @@ impl Harness {
             http,
             adapters,
             None,
+        )
+    }
+
+    /// Like [`Self::state`], with a fleet view merged into every snapshot —
+    /// what the daemon passes under `use_fleet_inference`.
+    pub fn state_with_fleet(
+        &self,
+        default_preset: PolicyPreset,
+        fleet: Arc<proxenos_pools::FleetView>,
+    ) -> EndpointState {
+        EndpointState::new(
+            self.pools.clone() as Arc<dyn PoolRegistry>,
+            self.aliases.clone() as Arc<dyn RouteAliasRegistry>,
+            self.router_state.clone(),
+            self.resolver.clone(),
+            self.audit.clone(),
+            default_preset,
+            proxenos_endpoint::dispatch_client().unwrap(),
+            Arc::from(Vec::new()),
+            Some(fleet),
         )
     }
 }

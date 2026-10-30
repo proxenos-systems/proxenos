@@ -23,7 +23,7 @@ use proxenos_store::Store;
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -633,6 +633,348 @@ async fn a_failed_revoked_append_still_moves_the_generation() {
             .is_some()
     );
     assert_eq!(*observer.borrow_and_update(), 1, "one move");
+}
+
+/// `capability.revoked` rows, decoded to (capability id, actor user, actor
+/// session), in chain order.
+async fn revoked_rows(
+    audit: &Arc<dyn AuditLog>,
+) -> Vec<(String, Option<UserId>, Option<SessionId>)> {
+    audit
+        .query(AuditQuery {
+            event_kind: Some("capability.revoked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let p = audit_proto::CapabilityRevokedPayload::decode(e.payload.as_slice()).unwrap();
+            (p.capability_id, e.actor_user, e.actor_session)
+        })
+        .collect()
+}
+
+/// future/0156: a direct revoke's rows name the capability's OWNER and the
+/// revoking session. The two come from different sessions (and users) here so
+/// each is pinned on its own source: the owner from the row, the session from
+/// the argument (the doors make the two one user — `handle_revoke_capability`
+/// answers `not_found` to a non-owner).
+#[tokio::test]
+async fn a_revoke_rows_carry_the_owner_and_the_revoking_session() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (owner, issuing) = seed_user_session(store.pool()).await;
+    let (_, revoking) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    let root = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::User(owner),
+            owner,
+            issuing,
+            None,
+            "root".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::User(owner),
+            issuing,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        engine
+            .revoke(root.id, "owner".into(), revoking)
+            .await
+            .unwrap(),
+        2
+    );
+
+    let rows = revoked_rows(&audit).await;
+    assert_eq!(rows.len(), 2);
+    for id in [root.id, child.id] {
+        let row = rows
+            .iter()
+            .find(|(cap, ..)| *cap == id.0.to_string())
+            .unwrap_or_else(|| panic!("no row for {id:?}"));
+        assert_eq!(row.1, Some(owner), "actor_user is the owner");
+        assert_eq!(
+            row.2,
+            Some(revoking),
+            "actor_session is the revoking session"
+        );
+    }
+}
+
+/// future/0156: a session close's rows name each root's owner beside the
+/// closing session.
+#[tokio::test]
+async fn a_session_close_rows_carry_the_owner_and_the_session() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    let root = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root".into(),
+        )
+        .await
+        .unwrap();
+    engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap(),
+        2
+    );
+
+    let rows = revoked_rows(&audit).await;
+    assert_eq!(rows.len(), 2);
+    for (cap, actor_user, actor_session) in rows {
+        assert_eq!(actor_user, Some(user), "{cap}: actor_user is the owner");
+        assert_eq!(actor_session, Some(session), "{cap}: actor_session");
+    }
+}
+
+/// Fails the `capability.revoked` appends at the given 0-based ordinals and
+/// delegates everything else.
+struct FailRevokedAppends {
+    inner: Arc<dyn AuditLog>,
+    fail_at: &'static [usize],
+    seen: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl AuditLog for FailRevokedAppends {
+    async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+        if event.kind == "capability.revoked"
+            && self
+                .fail_at
+                .contains(&self.seen.fetch_add(1, Ordering::SeqCst))
+        {
+            return Err(AuditError::Storage(sqlx::Error::PoolClosed));
+        }
+        self.inner.append(event).await
+    }
+
+    async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+        self.inner.query(filter).await
+    }
+
+    async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError> {
+        self.inner.verify_chain(fast).await
+    }
+}
+
+async fn fail_revoked_engine(
+    fail_at: &'static [usize],
+) -> (TempDir, Store, Arc<dyn AuditLog>, CapabilityEngineImpl) {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let audit: Arc<dyn AuditLog> = Arc::new(FailRevokedAppends {
+        inner: Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()),
+        fail_at,
+        seen: AtomicUsize::new(0),
+    });
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), audit.clone());
+    (tmp, store, audit, engine)
+}
+
+/// future/0156 (revoke wins): a failed row loses only itself. The root's row
+/// fails; the revocation stands, the child's row still lands, and the caller
+/// is told.
+#[tokio::test]
+async fn a_failed_row_does_not_skip_the_rest_of_the_cascade() {
+    let (_tmp, store, audit, engine) = fail_revoked_engine(&[0]).await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let root = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        engine
+            .revoke(root.id, "owner".into(), session)
+            .await
+            .is_err()
+    );
+
+    for id in [root.id, child.id] {
+        assert!(engine.get(id).await.unwrap().unwrap().revoked_at.is_some());
+    }
+    let rows = revoked_rows(&audit).await;
+    assert_eq!(rows.len(), 1, "only the failed row is missing");
+    assert_eq!(rows[0].0, child.id.0.to_string());
+}
+
+/// owed/release-readiness/t13/15: a session close whose first root's row
+/// fails still revokes the next root, moves the generation once per root and
+/// returns the error. `list_by_session` has no order, so the roots are told
+/// apart by their state, never by issue order.
+#[tokio::test]
+async fn a_session_close_revokes_every_root_past_a_failed_one() {
+    let (_tmp, store, audit, engine) = fail_revoked_engine(&[0]).await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let mut roots = Vec::new();
+    for label in ["first root", "second root"] {
+        roots.push(
+            engine
+                .issue(
+                    CapabilityGrant::SystemMetadata,
+                    CapabilityBinding::Session(session),
+                    user,
+                    session,
+                    None,
+                    label.into(),
+                )
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let generation = engine.revocations();
+
+    assert!(
+        engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .is_err()
+    );
+
+    for id in &roots {
+        assert!(
+            engine.get(*id).await.unwrap().unwrap().revoked_at.is_some(),
+            "every root is revoked"
+        );
+    }
+    let rows = revoked_rows(&audit).await;
+    assert_eq!(
+        rows.len(),
+        1,
+        "one root's row was refused, the other's landed"
+    );
+    assert!(roots.iter().any(|id| rows[0].0 == id.0.to_string()));
+    assert_eq!(*generation.borrow(), 2, "one move per root");
+}
+
+/// owed/release-readiness/t13/15: a session close whose walk of one root
+/// fails (here a trigger refusing that root's `UPDATE`) still revokes the
+/// other root and returns the error. The refused root stays live, with no row.
+/// Run twice, refusing each of the two roots in turn, on two fresh stores
+/// built by the same inserts: an early return past the failed walk leaves the
+/// other root live only when the refused root is walked first. `list_by_session`
+/// declares no order; the pin relies on two identically built stores walking
+/// the roots in the SAME order (SQLite's plan is deterministic for identical
+/// state; today, insertion order), not on which order that is.
+#[tokio::test]
+async fn a_session_close_revokes_every_root_past_a_failed_walk() {
+    for refuse in 0..2 {
+        let (_tmp, store, engine) = open_engine().await;
+        let (user, session) = seed_user_session(store.pool()).await;
+        let audit = Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap())
+            as Arc<dyn AuditLog>;
+        let mut roots = Vec::new();
+        for label in ["first root", "second root"] {
+            roots.push(
+                engine
+                    .issue(
+                        CapabilityGrant::SystemMetadata,
+                        CapabilityBinding::Session(session),
+                        user,
+                        session,
+                        None,
+                        label.into(),
+                    )
+                    .await
+                    .unwrap()
+                    .id,
+            );
+        }
+        let (refused, other) = (roots[refuse], roots[1 - refuse]);
+        sqlx::query(&format!(
+            "CREATE TRIGGER refuse_one_revoke BEFORE UPDATE OF revoked_at ON capabilities \
+             WHEN OLD.id = '{}' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            refused.0
+        ))
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        assert!(
+            engine
+                .revoke_session_capabilities(session, "session close")
+                .await
+                .is_err(),
+            "run {refuse}"
+        );
+
+        assert!(
+            engine
+                .get(refused)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_none(),
+            "run {refuse}: the refused root stays live"
+        );
+        assert!(
+            engine
+                .get(other)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some(),
+            "run {refuse}: the other root is revoked past the failed walk"
+        );
+        let rows = revoked_rows(&audit).await;
+        assert_eq!(rows.len(), 1, "run {refuse}");
+        assert_eq!(rows[0].0, other.0.to_string(), "run {refuse}");
+    }
 }
 
 // =============================================================================
@@ -1950,6 +2292,7 @@ async fn a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everythi
             host_pattern: DnsHostPattern::parse("*.mesh").unwrap(),
             ports: vec![],
             protocols: vec![Protocol::Ssh],
+            allow_private_addresses: false,
         }],
         allow_http: false,
         mitm_enabled: false,

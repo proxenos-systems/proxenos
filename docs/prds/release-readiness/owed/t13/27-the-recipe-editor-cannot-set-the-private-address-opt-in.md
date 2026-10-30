@@ -1,0 +1,37 @@
+# owed/release-readiness/t13/27 — the recipe editor cannot set a destination's private-address opt-in
+
+> **Status:** Owed
+> **Kind:** deferred-feature
+> **Owed-because:** cost
+> **Filed:** 2026-10-29 — rr-egress-hardening (future/0158), by the operator's ruling that this PR ships the opt-in without an editor control (CLI only); number claimed from proxenos-cf
+
+## The gap
+
+future/0158 gave every egress destination an opt-in to a PRIVATE resolved
+address, `AllowedDestination.allow_private_addresses` (RFC 1918, CGNAT,
+IPv6 unique-local; absent = deny). Without it the egress proxy refuses a
+LAN answer as `destination_address_private`. The app's recipes editor
+(`app/src/lib/panes/RecipesPane.svelte`) has no control for it. Its
+destination view (`AllowedDestinationView`, `app/src-tauri/src/types.rs`)
+carries the bit through unchanged, so an app save never drops it
+(`recipe_editor_preserves_a_private_address_opt_in_it_does_not_touch`). But
+an operator who builds a homelab recipe in the app cannot turn it on, and
+cannot see it is on.
+
+## What reaches it today
+
+- `proxenos-test-client recipe register --ssh-private HOST[:PORT]` for a new
+  `Ssh` row;
+- `proxenos-test-client recipe allow-private <recipe_id> <HOST> [--off]` for a
+  stored row, in place (`UpdateRecipe`, same id);
+- the JSON views (`recipe get`, `recipe policy`) print the bit.
+
+## What closing it needs
+
+A per-row control in the allow-list editor, shown only on rows where it means
+something (not a `.mesh` seat), with plain-language copy: what a private
+address is, and that loopback and link-local stay refused whatever the box
+says. Also a read-only indicator on rows that carry the bit. The frontend
+types already have the optional field; the egress-group presence read
+(`egress_group_presence`) must keep treating a row with the bit set as the
+same row.

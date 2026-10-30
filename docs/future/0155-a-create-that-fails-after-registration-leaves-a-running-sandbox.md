@@ -1,14 +1,15 @@
 # future/0155 — A create that fails after registration leaves a running sandbox
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness T13e (2026-10-29) — the AVF and HCS arms, each pin proved
+> to discriminate (docs/prds/release-readiness/README.md, the T13e close texts); native Linux
+> and Firecracker at T7a (2026-10-12).
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux and Firecracker
-> arms are fixed (T7a, 2026-10-12; see the as-built at the end). Still open, owner the
-> release-readiness coordinator: the AVF (`native_macos_vm.rs`) and HCS
-> (`native_windows_vm.rs`) arms, which append `sandbox.created` with `?` after spawning the
-> supervisor and registering egress. Residuals of the fixed arms: a rollback that closes the
+> arms are fixed (T7a, 2026-10-12), and the AVF and HCS arms (release-readiness T13,
+> 2026-10-29; HCS's rollback shipped with #701, `8dcdca26`); see the as-builts at the end. Residuals of the fixed arms: a rollback that closes the
 > row itself leaves no audit trace (no audit change, ruled 2026-10-12; it reopens on
 > future/0087's triggers: the first multi-user seat, or any audit consumer outside the
 > operator's seats), while one the
@@ -86,3 +87,90 @@ Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 container on odin). Both use an `AuditLog` that refuses only
 `sandbox.created`. Proved to discriminate on odin by hand splice: the rollback
 call dropped ⇒ each red.
+
+## As-built: AVF (release-readiness T13, 2026-10-29)
+
+`destroy()`'s gated close moved into `NativeMacOsVmBackend::close_vm_with`
+(the T7a shape; `destroy()` calls it with the production `stop_vm_async`, then
+appends `sandbox.destroyed` as before). `create`'s bare `?` became
+`roll_back_failed_append` (arbiter-relayed operator ruling
+rr-audit-attribution-2, 2026-10-29). Before any stop it unregisters the egress
+policy and forfeits the pending handshake, then runs that close and returns
+the original audit error, appending nothing.
+
+This tier holds four pending maps per sandbox, and the forfeit drops all four:
+the nonce, credentials, client files and notices. All three post-hello
+deliveries are forfeited with the nonce; the container tier holds only the
+first two.
+
+How the stop maps:
+- **An observed stop:** the row closes `Killed { 9 }`, and the entry, the
+  supervisor and the accept loops go.
+- **A failed or timed-out `stop()`:** this is not an observation, so it claims
+  nothing. The row and entry stay ACTIVE for the supervisor, the wall clock
+  and destroy, and the caller's error says the sandbox may still be running.
+  Egress is already unregistered and the handshake forfeited, but
+  unregistering refuses only NEW connections. An egress tunnel spliced in the
+  window between the egress registration and the refused append stays open,
+  and so do the VM's control, egress, inference and agent accept loops, until
+  one of the supervisor, the wall clock or destroy observes the stop.
+- **An observed stop whose row write then fails** (two faults: the audit log
+  refuses the append, then the sandbox store refuses the row write):
+  the close has already released the entry, so the row stays ACTIVE with no
+  entry until the next start's reconcile, and the caller reads the bare audit
+  error. This is the T7a twins' shape, unchanged.
+
+The T7a residuals carry over unchanged: no audit trace for a rollback that
+closes the row, and a `sandbox.unexpected_termination` with no
+`sandbox.created` when the supervisor wins or later observes an Unconfirmed
+one.
+
+Pinned live (`PROXENOS_LIVE_AVF_TESTS`, a signed test binary) in
+`native_macos_vm::tests`:
+- `a_failed_created_append_stops_the_vm_and_releases_its_egress`: `create` with
+  an audit log refusing only `sandbox.created`, against a real VM;
+- `the_create_rollback_forfeits_the_handshake_before_its_stop`: the stop seam
+  records the four maps at the stop;
+- `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
+
+## As-built: HCS (release-readiness T13, 2026-10-29)
+
+The rollback itself shipped with #701 (`8dcdca26`, 2026-10-21): on a refused
+`sandbox.created` the append-error arm unregistered egress, ran `close_uvm`
+(`destroy()`'s gated close: flush, shutdown, release only on the helper's
+confirmation) and returned the original audit error. It had no pin and no
+forfeit. T13 extracts the arm into `NativeWindowsVmBackend::roll_back_failed_append`
+(native Linux's shape) and adds `forfeit_pending_handshake` before the close
+(arbiter-relayed operator ruling rr-audit-attribution-2, 2026-10-29). The
+forfeit drops the nonce and the credentials, the two pending maps this tier
+fills; client files and notices are never filled on HCS. When the close is
+unconfirmed, the caller's error now says the sandbox may still be running.
+
+How the stop maps:
+- **A confirmed shutdown:** the row closes `Killed { 9 }`, and the entry, the
+  harness image's lock and ACE, the supervisor and the accept loops go.
+- **A shutdown the helper does not confirm:** it claims nothing. The row and
+  entry stay ACTIVE, and egress is already unregistered and the handshake
+  forfeited. This tier's supervisor is wall-clock-only: there is no
+  spontaneous-exit arm (`windows_uvm_supervisor_task.rs`). So the row stays
+  ACTIVE until the wall clock closes it, an explicit destroy, or the next
+  start's reconcile. As on AVF, unregistering egress refuses only new
+  connections: an egress tunnel spliced before the refused append, and the
+  UVM's control, egress and inference accept loops (this tier has no agent
+  door), stay up until then.
+
+The T7a residuals carry over unchanged.
+
+Pinned hermetically (cfg(windows), CI's Windows lane and mjolnir) in
+`native_windows_vm::tests`, on a seeded live entry with a helper that parks
+the shutdown:
+- `a_confirmed_create_rollback_closes_the_row_and_releases_egress`;
+- `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`:
+  both maps were empty when the helper was asked to stop.
+
+A confirmed shutdown whose row write then fails leaves the row ACTIVE with no
+entry until the next start's reconcile, as on AVF.
+
+A hermetic `create` cannot reach the append, because the HvSocket bind needs a
+real compute system. So `create`'s call into the rollback has no pin; it is
+`owed/release-readiness/t13/30`.
