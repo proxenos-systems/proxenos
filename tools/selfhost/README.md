@@ -100,8 +100,8 @@ few seconds of each wake. A lid-closed Mac also makes short scheduled
 "DarkWake"s through the night, so expect a burst every few minutes, some on a
 fixed minute of the hour. The Fleet pane's "Host last woke" row shows the
 same fact, and while a seat sleeps, other seats' requests for a model only it
-serves get a `503` naming it rather than a `404`. Windows seats may not log
-the line ([future/0154](../../docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
+serves get a `503` naming it rather than a `404`. Windows seats do not log
+the line (measured blind 2026-10-13) ([future/0154](../../docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
 
 To confirm on macOS, match the times in `pmset -g log | grep -E 'DarkWake|Wake from|Entering Sleep'`
 (local time) against the log (UTC).
