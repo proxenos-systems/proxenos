@@ -56,7 +56,7 @@ tauri = { workspace = true, optional = true }
 # The production endpoint + pinned pubkey config (plugins.updater in
 # tauri.conf.json) + the signed manifest are the founder's keygen-bound
 # release step — see docs/build/updater.md.
-tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 tauri-plugin-process = { version = "2", optional = true }
 # `process` + `io-util`: the dev-only critic pane (critic.rs) spawns
 # `offload stage --json` and drains its stdout/stderr while writing stdin
